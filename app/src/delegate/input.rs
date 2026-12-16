@@ -1,6 +1,7 @@
 //! The first message of a worker: its mark, the code index, the findings of the automatic checks,
 //! the plan as background, and the task. The texts come from `worker/prompts/notes.md`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -13,6 +14,8 @@ pub(super) struct Parts<'a> {
     pub mark: Option<&'a str>,
     pub index: &'a str,
     pub hidden: Option<&'a str>,
+    /// The setting `iteration_runs_product` of `[review]`.
+    pub runs_product: bool,
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -47,19 +50,27 @@ pub(super) fn checks(worker: &Worker) -> String {
         eprintln!("warning: the automatic checks do not run: {error:#}");
         return String::new();
     }
-    let run = |check: &str| {
+    let run = |check: &str, names: &[String]| {
         let script = worker.worker_dir.join("checks").join(check);
         Command::new("python3")
             .arg(script)
             .arg(&worker.work)
             .arg(&file)
+            .args(names)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
             .map(|done| String::from_utf8_lossy(&done.stdout).into_owned())
             .unwrap_or_default()
     };
-    ["comments.py", "copies.py"].map(run).concat()
+    run("comments.py", &checklist_names(worker)) + &run("copies.py", &[])
+}
+
+/// The checklist lines that the task and its plan name. They mean nothing in the code once the plan is gone.
+fn checklist_names(worker: &Worker) -> Vec<String> {
+    let texts = [Some(worker.task.as_path()), worker.settings.plan.as_deref()].into_iter().flatten();
+    let names: BTreeSet<String> = texts.filter_map(|file| std::fs::read_to_string(file).ok()).flat_map(|text| crate::plan::checklist_names(&text)).collect();
+    names.into_iter().collect()
 }
 
 pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
@@ -78,6 +89,12 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
         }
     }
     text += &background(worker)?;
+    if worker.role() == "reviewer" {
+        text += &format!("{}\n\n", note(&worker.worker_dir, change_note(worker), "")?);
+        if parts.runs_product {
+            text += &format!("{}\n\n", read(&worker.worker_dir.join("prompts/review-run.md"))?.trim());
+        }
+    }
     text += &format!("## Task\n\n{}", read(&worker.task)?);
     if let Some(note) = &worker.settings.note {
         text += &format!("\n\n{}", read(note)?);
@@ -86,6 +103,17 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
         text += &format!("\n\n{hidden}\n");
     }
     Ok(text)
+}
+
+/// The name of the note that says with which command a reviewer sees the change. A task reviewer has
+/// it in its task, and a plan has no change.
+fn change_note(worker: &Worker) -> &'static str {
+    let subject = || crate::git::subject(&worker.work);
+    match worker.place.tree {
+        Tree::Copy if subject().is_ok_and(|subject| subject == crate::git::STAGED) => "change-staged",
+        Tree::Copy => "change-range",
+        _ => "change-tree",
+    }
 }
 
 /// The plan of the whole work and the answers of its planner. A reviewer gets an outline, as a long

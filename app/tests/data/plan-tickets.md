@@ -18,6 +18,10 @@ Services: the Jellyfin `/Sessions` call, as the research notes give it.
 |---|---|---|
 | `completed = percentComplete >= 90.0` | Task 7 | SPEC names no threshold; consumers filter ≥60 s watch time |
 
+## Facts to prove
+
+none
+
 ## Task 1: Base — build, wrapper, config, schema types, ports, resource stubs
 
 Role: senior — writes everything later tasks share, so its files must be complete.

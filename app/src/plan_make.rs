@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
 use crate::plan::PlanRole;
-use crate::plan_check::Findings;
+use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_session::PlanSession;
 use crate::{plan_check, skeleton};
 
@@ -63,36 +63,15 @@ fn fields() -> String {
 }
 
 pub fn make(config: &Config, goal: &Path, checklist_file: &Path) -> Result<String> {
-    make_with(config, goal, checklist_file, &mut |task, session| {
+    let mut ask = |task: &Path, session: Option<&str>| {
         let mut env = vec![("CHECKLIST", checklist_file.as_os_str())];
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
         planner(task, &env)
-    })
-}
-
-fn correct(
-    config: &Config,
-    goal: &Path,
-    checklist: &str,
-    skeleton_rows: &[skeleton::Row],
-    plan: String,
-    session: &str,
-    ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>,
-) -> Result<(String, Findings)> {
-    // The tickets can bring back the chains that the skeleton removed, and move its lines.
-    let check = |plan: &str| {
-        let drift = skeleton::drift(skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), checklist);
-        (plan_check::check_for(plan, Some(checklist), plan_check::Purpose::Goal), drift)
     };
-    let mut ask = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(session));
-    let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, &check, &mut ask)?;
-    for left in drift {
-        found.warnings.push(format!("The plan left its skeleton: {}", left.text));
-    }
-    Ok((plan, found))
+    with_proofs(|proofs| make_with(config, goal, checklist_file, proofs, &mut ask))
 }
 
-fn make_with(config: &Config, goal: &Path, checklist_file: &Path, ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>) -> Result<String> {
+fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proofs, ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>) -> Result<String> {
     let goal_text = std::fs::read_to_string(goal).with_context(|| format!("cannot read {}", goal.display()))?;
     let checklist = std::fs::read_to_string(checklist_file).with_context(|| format!("cannot read {}", checklist_file.display()))?;
     plan_check::checklist::refuse_escapes(&config.worker_dir, &checklist)?;
@@ -115,7 +94,18 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, ask: &mut dyn 
     let text = prompt(config, "plan-from-skeleton.md")?.replace("{MEASURES}", &skeleton::report(&measures)).replace("{FIELDS}", &fields());
     let skeleton_rows = skeleton::parse(&report);
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
-    let (plan, found) = correct(config, goal, &checklist, &skeleton_rows, plan, &session, ask)?;
+    // The tickets can bring back the chains that the skeleton removed, and move its lines.
+    let check = |plan: &str| {
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist);
+        let mut found = plan_check::check_for(plan, Some(&checklist), plan_check::Purpose::Goal);
+        proofs.check(plan, &mut found);
+        (found, drift)
+    };
+    let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
+    let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, &check, &mut correct)?;
+    for left in drift {
+        found.warnings.push(format!("The plan left its skeleton: {}", left.text));
+    }
     // A planner that answers ask_planner later starts from the goal, not from the step of the skeleton.
     Ok(format!("{}\n{}\n{}\n", plan.trim_end(), found.section(), noted.with_goal(goal).line()))
 }
@@ -124,7 +114,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, ask: &mut dyn 
 mod tests {
     use super::*;
 
-    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nBase: yes\n\
+    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nBase: yes\n\
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
         ## Task 2: Part\n\nRole: coder, about 20 minutes\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/a.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n\n\
@@ -139,6 +129,10 @@ mod tests {
             assert_eq!(set("RESUME_LATER"), Some(None), "{env:?}");
             assert_eq!(set("SESSION_ID").is_some(), !env.is_empty());
         }
+    }
+
+    fn no_proofs() -> Proofs<'static> {
+        Proofs::new(&|_| anyhow::bail!("no command runs in this test"))
     }
 
     type Steps = Vec<(String, Option<String>)>;
@@ -158,7 +152,7 @@ mod tests {
         std::fs::write(&checklist, "- C1 the build\n- C2 a part\n").unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let (mut steps, mut texts) = (Vec::new(), Vec::new());
-        let out = make_with(&config, &goal, &checklist, &mut |task, session| {
+        let out = make_with(&config, &goal, &checklist, &no_proofs(), &mut |task, session| {
             let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("goal.").trim_end_matches(".md").to_string();
             steps.push((step.clone(), session.map(String::from)));
             texts.push(std::fs::read_to_string(task).unwrap());
@@ -180,7 +174,7 @@ mod tests {
         std::fs::write(&checklist, "- C1 the build. Check: `make`\n- C2 old CPUs. Check: it runs on an emulated CPU if an emulator is installed here.\n").unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let mut asked = 0;
-        let error = make_with(&config, &goal, &checklist, &mut |_, _| {
+        let error = make_with(&config, &goal, &checklist, &no_proofs(), &mut |_, _| {
             asked += 1;
             Ok(String::new())
         })

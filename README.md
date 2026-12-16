@@ -53,7 +53,7 @@ The project is young, and we want to be open about where it stands.
 
 - In our tests, a team of workers gave better reviewed code than one agent alone with the same plan.
 - It was not faster. Planning, checks and reviews take time, and a full run of a small service takes hours. Workers run side by side, and we want that to pay off in time too, but it does not yet.
-- The result depends on the models. The planner and the reviewers need a strong one. Very small models fail at tool calls.
+- The result depends on the models. The planner and the reviewers need a strong one. Small models write good code from exact tickets, and very small ones are hardly tested. [Models](docs/models/README.md) says what we saw.
 - Claude Code is the only lead that we tested. The instructions are a normal agent skill, so another strong agent may work.
 - Settings and file formats can still change.
 
@@ -78,6 +78,7 @@ Follow [Getting started](docs/getting-started.md). It leads you step by step to 
 | [Run in a container](docs/container.md) | How do I keep it all in one place? |
 | [Concepts](docs/concepts.md) | What are the roles, plans and reviews? |
 | [Running a plan](docs/running-a-plan.md) | How do I run a plan and decide what comes back? |
+| [Models](docs/models/README.md) | Which model fits which role, and what did we see in tests? |
 | [Configuration](docs/configuration.md) | Which settings are there? |
 | [Isolation](docs/isolation.md) | What can a worker reach on my computer? |
 | [Monitoring](docs/monitoring.md) | What are my workers doing? |

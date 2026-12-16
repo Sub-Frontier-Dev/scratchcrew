@@ -229,8 +229,8 @@ fn check_identity(text: &str, found: &mut Findings) {
     }
 }
 
-/// The inputs of rule 12 of the standards (`worker/prompts/standards.md`) by their names, in its
-/// order. A test keeps both lists the same.
+/// The inputs of rule 12 of the standards (`worker/prompts/standards-plan.md`) that concern stored
+/// data, by their names. A test checks that the rule has each of them.
 const CASES: [&str; 6] = ["Shared value", "Repeat", "Final state", "Restart", "Existing data", "Shipped configuration"];
 
 /// The cases of rule 12 for the records of the data model: what the product does with each input

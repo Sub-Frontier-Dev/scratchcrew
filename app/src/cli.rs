@@ -523,6 +523,11 @@ pub(crate) struct RunArgs {
     /// Stop a check command after this many minutes
     #[arg(long, default_value_t = 30)]
     pub(crate) check_minutes: u64,
+    /// A check of the whole project, such as a linter, that runs after the Check of each task, in
+    /// the same sandbox and before the merge. The run keeps it: a --resume without it keeps it, and
+    /// a --resume with it replaces it. An empty COMMAND removes it
+    #[arg(long, value_name = "COMMAND")]
+    pub(crate) project_check: Option<String>,
     /// Go on with the run of this plan, after a crash or after decisions. While the run runs, it
     /// hands the decisions to the running run, which applies them on its next step
     #[arg(long)]

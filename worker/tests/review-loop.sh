@@ -10,7 +10,7 @@ start_model
 # coder starts from staged work of others, which is neither its change nor a finding of its review.
 for i in $(seq 1 20); do echo "// other $i"; echo "val o$i = $i"; done >"$dir/repo/src/Other.kt"
 git -C "$dir/repo" add src/Other.kt
-printf '## Task\n\nREVIEW-LOOP: add a count.\n' >"$dir/review.md"
+printf '## Task\n\nREVIEW-LOOP: add a count (checklist C12).\n' >"$dir/review.md"
 out=$(run coder "$dir/review.md" REVIEW=1 2>"$dir/err") || fail "the coder with a review failed: $(tail -3 "$dir/err")"
 grep -q 'review 2 of 2' "$dir/err" || fail "no second review: $(grep -i review "$dir/err")"
 grep -q '^Fixed REVIEW-FINDING-1' <<<"$out" || fail "the fixed report is not the report: $out"
@@ -18,6 +18,7 @@ grep -q '^Review 2 of the task-reviewer: ship' <<<"$out" || fail "no ship after 
 grep -q '^scratchcrew-usage-review: role=task-reviewer ' "$dir/err" || fail "no token count of the review: $(cat "$dir/err")"
 tail -n 1 "$dir/err" | grep -q '^scratchcrew-usage: role=coder requests=3 ' || fail "the last token line is not that of the coder: $(tail -n 2 "$dir/err")"
 grep -q "src/UserCount.kt: 50% of the lines are comments" "$dir/log.jsonl" || fail "the review copy does not hold the change of the coder: $(grep -o "Tool said: .*" <<<"$out" | head -1)"
+grep -q "src/UserCount.kt:41: a comment that" "$dir/log.jsonl" || fail "the review got no finding for a comment with the checklist line of the task"
 # The change of the coder is kept under refs/scratchcrew/work, also after its work tree is gone.
 kept=$(git -C "$dir/repo" for-each-ref --sort=-committerdate --format='%(refname)' refs/scratchcrew/work | head -n 1)
 [ -n "$kept" ] || fail "no change was kept under refs/scratchcrew/work"
@@ -65,4 +66,21 @@ git -C "$dir/repo" -c user.name=test -c user.email=test@localhost commit -qm "ta
 out=$(run coder "$dir/plan.md" TASK_NO=2 REVIEW=1 2>"$dir/err") || fail "the join task failed: $(tail -3 "$dir/err")"
 grep -q "This task joins the tasks 1 of the plan.*git diff $first HEAD" "$dir/log.jsonl" || fail "the review of the join does not see its group"
 grep -q '^Review 2 of the task-reviewer: ship' <<<"$out" || fail "the join review did not ship: $out"
-echo "ok: the review loop, the kept change, the event log and the join review work"
+
+# The reviewer of an iteration hears where its change is, and hears of a run of the product only with
+# the setting. The fake model ships each task that starts with "# Review of one task".
+printf '# Review of one task\n\nITERATION-REVIEW\n' >"$dir/iteration.md"
+seen() { grep 'ITERATION-REVIEW' "$dir/log.jsonl" | tail -n 1; }
+run reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review of committed work failed: $(tail -3 "$dir/err")"
+grep -q 'Your task names the range of the change' <<<"$(seen)" || fail "a reviewer of committed work does not hear of the range"
+echo 'val staged = 1' >"$dir/repo/src/Staged.kt"
+git -C "$dir/repo" add src/Staged.kt
+run reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review of staged work failed: $(tail -3 "$dir/err")"
+grep -q 'The last commit of your copy holds the change' <<<"$(seen)" || fail "a reviewer of staged work does not hear where the change is"
+! grep -q '## Run the product' <<<"$(seen)" || fail "a reviewer runs the product without the setting"
+printf '\n[review]\niteration_runs_product = true\n' >>"$dir/cfg/scratchcrew.toml"
+run reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review with a run of the product failed: $(tail -3 "$dir/err")"
+grep -q '## Run the product' <<<"$(seen)" || fail "a reviewer does not hear that it runs the product"
+run plan-reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review of a plan failed: $(tail -3 "$dir/err")"
+! grep -q '## The change under review' <<<"$(seen)" || fail "a reviewer of a plan gets the instructions of another review"
+echo "ok: the review loop, the kept change, the event log, the join review and the kinds of review work"

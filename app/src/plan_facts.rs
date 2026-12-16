@@ -1,0 +1,278 @@
+//! The section `## Facts to prove` of a plan: facts about the computer, the build and the libraries
+//! that the tickets rest on, each with a command that proves it. `scratchcrew plan make` and
+//! `scratchcrew plan revise` run the commands before any coder starts, in a copy of the repository and in
+//! the sandbox of a coder. A fact that does not hold goes back to the planner as an error of the plan.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result};
+
+use crate::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
+use crate::plan::{Heading, code_span, numbers, parse_plan, sections};
+use crate::plan_check::Findings;
+
+pub const SECTION: &str = "Facts to prove";
+pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
+
+/// The longest time of one command.
+const SECONDS: u32 = 120;
+/// The most facts of a plan, so that the proofs end within minutes.
+const MOST: usize = 12;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub text: String,
+    pub tasks: BTreeSet<u64>,
+    pub command: String,
+    /// A text that the output must hold. Without one, the exit status 0 is the proof.
+    pub expected: Option<String>,
+}
+
+/// The cells of a row of a table. A `|` in code marks or after a backslash is text: a command
+/// often holds a pipe.
+fn cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let (mut cells, mut cell, mut code) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                cell.push('|');
+            }
+            '|' if !code => cells.push(std::mem::take(&mut cell).trim().to_string()),
+            _ => {
+                code ^= c == '`';
+                cell.push(c);
+            }
+        }
+    }
+    if !cell.trim().is_empty() {
+        cells.push(cell.trim().to_string());
+    }
+    cells
+}
+
+fn section(plan: &str) -> Option<&str> {
+    sections(plan).into_iter().find(|s| matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SECTION))).map(|s| s.text)
+}
+
+/// The facts of a plan, and the errors of the section. An empty section, or one that says `none`,
+/// holds no facts.
+pub fn parse(plan: &str) -> (Vec<Fact>, Vec<String>) {
+    let form = format!("a table with the columns `{}`, or `none` if the tickets rest on no such fact", COLUMNS.join("`, `"));
+    let Some(text) = section(plan) else {
+        return (Vec::new(), vec![format!("The plan has no section `## {SECTION}`. Write it: {form}.")]);
+    };
+    let rows: Vec<Vec<String>> = text.lines().filter(|l| l.trim_start().starts_with('|')).map(cells).collect();
+    let Some((head, rows)) = rows.split_first() else {
+        let none = text.lines().skip(1).all(|l| l.trim().is_empty()) || text.to_lowercase().contains("none");
+        return (Vec::new(), if none { vec![] } else { vec![format!("The section `## {SECTION}` has no table. Write {form}.")] });
+    };
+    let at = COLUMNS.map(|name| head.iter().position(|cell| cell.trim_matches('*').eq_ignore_ascii_case(name)));
+    let [Some(fact), Some(tasks), Some(command), Some(expected)] = at else {
+        return (Vec::new(), vec![format!("The table of `## {SECTION}` has other columns. Write {form}.")]);
+    };
+    let known: BTreeSet<u64> = parse_plan(plan).iter().map(|t| t.number).collect();
+    let (mut facts, mut errors) = (Vec::new(), Vec::new());
+    for row in rows.iter().filter(|row| !row.iter().all(|c| c.chars().all(|c| "-: ".contains(c)))) {
+        let cell = |at: usize| row.get(at).map(String::as_str).unwrap_or_default();
+        let name = cell(fact);
+        let needed: BTreeSet<u64> = numbers(cell(tasks)).into_iter().filter(|n| known.contains(n)).collect();
+        let Some(command) = code_span(cell(command)) else {
+            errors.push(format!("The fact `{name}` of `## {SECTION}` has no command in code marks."));
+            continue;
+        };
+        if needed.is_empty() {
+            errors.push(format!("The fact `{name}` of `## {SECTION}` names no task of the plan under `{}`.", COLUMNS[1]));
+        }
+        facts.push(Fact { text: name.to_string(), tasks: needed, command, expected: code_span(cell(expected)) });
+    }
+    if facts.len() > MOST {
+        errors.push(format!("`## {SECTION}` has {} facts. Keep the {MOST} whose failure would change the most tickets.", facts.len()));
+        facts.truncate(MOST);
+    }
+    (facts, errors)
+}
+
+/// What a command gave: its exit status and its output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub status: i32,
+    pub output: String,
+}
+
+/// The status of `timeout` after the time is over.
+const TIME_OVER: i32 = 124;
+
+/// Why the outcome does not prove the fact, or None if it does.
+fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
+    let last: Vec<&str> = outcome.output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let last = last[last.len().saturating_sub(4)..].join(" / ");
+    let last: String = last.chars().skip(last.chars().count().saturating_sub(400)).collect();
+    let why = match (&fact.expected, outcome.status) {
+        (_, TIME_OVER) => format!("did not end within {SECONDS} seconds"),
+        (Some(text), 0) if !outcome.output.contains(text.as_str()) => format!("gave no `{text}`"),
+        (_, 0) => return None,
+        (_, status) => format!("ended with the exit status {status}"),
+    };
+    Some(format!("{why}. The end of its output: {}", if last.is_empty() { "nothing" } else { &last }))
+}
+
+/// The proofs of one plan while its planner corrects it. A command runs once, however often the
+/// plan comes back with it.
+pub struct Proofs<'a> {
+    run: &'a dyn Fn(&str) -> Result<Outcome>,
+    done: RefCell<HashMap<String, Outcome>>,
+}
+
+impl<'a> Proofs<'a> {
+    pub fn new(run: &'a dyn Fn(&str) -> Result<Outcome>) -> Proofs<'a> {
+        Proofs { run, done: RefCell::default() }
+    }
+
+    fn outcome(&self, command: &str) -> Result<Outcome> {
+        if let Some(known) = self.done.borrow().get(command) {
+            return Ok(known.clone());
+        }
+        let outcome = (self.run)(command)?;
+        self.done.borrow_mut().insert(command.to_string(), outcome.clone());
+        Ok(outcome)
+    }
+
+    /// Proves the facts of the plan, and adds what does not hold to its findings. A command that
+    /// cannot start says nothing about its fact, so it is a warning.
+    pub fn check(&self, plan: &str, found: &mut Findings) {
+        let (facts, errors) = parse(plan);
+        found.errors.extend(errors);
+        for fact in &facts {
+            match self.outcome(&fact.command) {
+                Err(error) => found.warnings.push(format!("Nobody proved the fact `{}`: {error:#}", fact.text)),
+                Ok(outcome) => {
+                    let Some(why) = disproved(fact, &outcome) else { continue };
+                    found.tickets.extend(&fact.tasks);
+                    found.errors.push(format!(
+                        "The fact `{}` does not hold here: `{}` {why}. If the fact is wrong, correct it and each ticket that rests on it. If only \
+                         the command is wrong, correct the command.",
+                        fact.text, fact.command
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// A copy of the repository for the commands, which goes when this is dropped.
+pub struct Copy {
+    repo: PathBuf,
+    work: PathBuf,
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        remove_worktree(&self.repo, &self.work);
+    }
+}
+
+impl Copy {
+    pub fn of(repo: &Path) -> Result<Copy> {
+        let repo = repo.canonicalize().with_context(|| format!("cannot find {}", repo.display()))?;
+        let work = add_worktree(&repo, &worktrees_folder()?, "facts", TreeKind::Detach, None)?;
+        Ok(Copy { repo, work })
+    }
+
+    /// Runs a command as `scratchcrew check` runs the check of a task.
+    pub fn run(&self, command: &str) -> Result<Outcome> {
+        let mut limited = Command::new("timeout");
+        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(crate::procs::own_program()?).arg("check").args([&self.repo, &self.work]).arg(command);
+        let out = limited.stdin(Stdio::null()).output().context("cannot run timeout")?;
+        let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let status = crate::delegate::turns::status_of(out.status);
+        if status == crate::sandbox_run::CANNOT_START && output.contains(crate::sandbox_run::FAILURE) {
+            anyhow::bail!("{}", output.trim());
+        }
+        Ok(Outcome { status, output })
+    }
+}
+
+/// Runs `check` with the proofs of the repository in the current folder. Without a copy of the
+/// repository, each fact becomes a warning.
+pub fn with_proofs<T>(check: impl FnOnce(&Proofs) -> T) -> T {
+    let copy = RefCell::new(None);
+    let run = |command: &str| {
+        let mut copy = copy.borrow_mut();
+        if copy.is_none() {
+            *copy = Some(Copy::of(Path::new("."))?);
+        }
+        copy.as_ref().map(|copy| copy.run(command)).context("no copy of the repository")?
+    };
+    check(&Proofs::new(&run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(section: &str) -> String {
+        format!("# Plan\n\n{section}\n\n## Task 1: a\n\nRole: senior\n\n## Task 2: b\n\nRole: coder\n")
+    }
+
+    const HEAD: &str = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|:--|---|\n";
+
+    #[test]
+    fn a_row_keeps_the_pipes_of_its_command() {
+        let (facts, errors) =
+            parse(&plan(&format!("{HEAD}| the tool is new | Task 1, 2 | `tool --version | head -1` | `tool 4` |\n| a file | 2 | `ls a \\| wc -l` | exit status 0 |\n")));
+        assert_eq!(errors, Vec::<String>::new());
+        assert_eq!(facts[0], Fact { text: "the tool is new".into(), tasks: [1, 2].into(), command: "tool --version | head -1".into(), expected: Some("tool 4".into()) });
+        assert_eq!((facts[1].command.as_str(), facts[1].expected.as_deref()), ("ls a | wc -l", None));
+    }
+
+    #[test]
+    fn a_section_without_a_fact_needs_the_word_none_and_a_bad_row_is_named() {
+        for (section, wrong) in [
+            ("", Some("has no section `## Facts to prove`")),
+            ("## Facts to prove\n\nnone", None),
+            ("## Facts to prove\n\nThe shop runs.", Some("has no table")),
+            ("## Facts to prove\n\n| Fact | Command |\n|---|---|\n| a | `b` |", Some("other columns")),
+            (&format!("{HEAD}| a | 1 | run it | x |"), Some("`a` of `## Facts to prove` has no command")),
+            (&format!("{HEAD}| a | 7 | `b` | x |"), Some("names no task")),
+        ] {
+            let (_, errors) = parse(&plan(section));
+            assert_eq!(errors.len(), usize::from(wrong.is_some()), "{section}: {errors:?}");
+            assert!(wrong.is_none_or(|w| errors[0].contains(w)), "{section}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn a_fact_that_does_not_hold_is_an_error_of_its_tickets_and_each_command_runs_once() {
+        let runs = RefCell::new(Vec::new());
+        let run = |command: &str| {
+            runs.borrow_mut().push(command.to_string());
+            match command {
+                "old" => Ok(Outcome { status: 0, output: "tool 3\n".into() }),
+                "missing" => Ok(Outcome { status: 127, output: String::new() }),
+                "slow" => Ok(Outcome { status: TIME_OVER, output: String::new() }),
+                "broken" => anyhow::bail!("no sandbox"),
+                _ => Ok(Outcome { status: 0, output: "tool 4\n".into() }),
+            }
+        };
+        let proofs = Proofs::new(&run);
+        let text = plan(&format!(
+            "{HEAD}| new | 1 | `new` | `tool 4` |\n| old | 2 | `old` | `tool 4` |\n| missing | 2 | `missing` | status 0 |\n| slow | 2 | `slow` | status 0 |\n| broken | 1 | `broken` | x |\n"
+        ));
+        let mut found = Findings::default();
+        proofs.check(&text, &mut found);
+        assert_eq!(found.errors.len(), 3, "{:?}", found.errors);
+        assert!(found.errors[0].contains("`old` gave no `tool 4`. The end of its output: tool 3"), "{:?}", found.errors);
+        assert!(found.errors[1].contains("exit status 127") && found.errors[2].contains("within 120 seconds"), "{:?}", found.errors);
+        assert_eq!(found.tickets, BTreeSet::from([2]));
+        assert!(found.warnings[0].contains("Nobody proved the fact `broken`: no sandbox"), "{:?}", found.warnings);
+        proofs.check(&text, &mut Findings::default());
+        assert_eq!(runs.borrow().iter().filter(|c| *c == "old").count(), 1);
+    }
+}

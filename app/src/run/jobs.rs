@@ -101,7 +101,8 @@ impl Runner<'_> {
     }
 
     pub(super) fn start_check(&mut self, n: u64) -> Result<()> {
-        let command = self.check_of(n).context("no check")?;
+        let commands = self.checks_of(n);
+        anyhow::ensure!(!commands.is_empty(), "no check");
         let tree = self.state.tasks[&n].worktree.clone().context("the worker named no work tree")?;
         // The check runs on what the merge of the change will give: the work that other tasks
         // merged while this one worked comes into its work tree first. A task that this one
@@ -143,7 +144,7 @@ impl Runner<'_> {
             .arg("check")
             .args([&self.repo, &tree])
             .arg("--")
-            .arg(&command)
+            .args(&commands)
             .env("SCRATCHCREW_SANDBOX_SETTINGS", &settings)
             .current_dir(&tree)
             .stdin(Stdio::null())
@@ -152,7 +153,7 @@ impl Runner<'_> {
             .process_group(0)
             .spawn()
             .with_context(|| format!("cannot run {}", self.exe.display()))?;
-        self.log(&format!("task {n}: the check runs: {command}"));
+        self.log(&format!("task {n}: the check runs: {}", self.check_line(n)));
         let job = Job { kind: Kind::Check, pid: child.id(), ticks: None, started: now(), worker: None, err: out.clone(), out, result: None, new_worker: false, stopped: false };
         self.keep(n, child, job);
         Ok(())

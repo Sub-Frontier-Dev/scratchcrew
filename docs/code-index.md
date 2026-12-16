@@ -114,7 +114,7 @@ Where a library has no sources, a provider writes signature files. They show the
 
 ## Who gets which tools
 
-The planner, the senior, the coder, the frontend worker, the reviewers and the code researcher get all code tools. The scout gets four short tools and `code_lookup`. The researcher gets none, because it works on the web. The file [roles.toml](../worker/prompts/roles.toml) sets this with the entry `code`.
+The planner, the senior, the reviewers and the researchers get all code tools. The coder and the frontend worker get the ones that find and read code, and not those that list projects or query the structure of a graph. The scout gets four short tools and `code_lookup`. The researcher gets none, because it works on the web. The file [roles.toml](../worker/prompts/roles.toml) sets this with the entry `code`.
 
 A worker sees the code index of its own repository only.
 

@@ -1,0 +1,395 @@
+//! The tests of the config of crewhand that scratchcrew writes for a worker.
+
+use super::*;
+use crate::harness::{Mode, Switches, Worker};
+
+fn shipped() -> PathBuf {
+    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap()
+}
+
+fn choice(config: &Config, role: &str) -> Choice {
+    let limits = Role::resolve(config, role).unwrap();
+    Choice { model: limits.model.clone(), limits, note: None }
+}
+
+#[test]
+fn the_server_of_a_role_with_the_setting_parallel_serves_that_many_requests() {
+    // crewhand refuses 0, which scratchcrew reads as 1.
+    for (set, written) in [(2, 2), (1, 1), (0, 1)] {
+        let mut config = Config::default();
+        config.llm.base_url = "http://m/v1".into();
+        config.roles.entry("senior".into()).or_default().parallel = Some(set);
+        let main = choice(&config, "senior");
+        let persona = crate::prompts::load(&shipped(), "senior").unwrap();
+        let m = Models {
+            config: &config,
+            main: &main,
+            helpers: &[],
+            most: 3,
+            persona: &persona,
+            main_skills: None,
+            loaded: &[],
+            planned_minutes: 20,
+            worker_dir: &shipped(),
+            resume_later: true,
+        };
+        let part = serde_json::to_value(models(&m).unwrap()).unwrap();
+        assert_eq!(part["endpoint"]["parallel"], written, "parallel = {set}");
+    }
+}
+
+#[test]
+fn each_server_gets_the_stream_limit_of_its_address_or_its_setting() {
+    let mut config = Config::default();
+    config.llm.base_url = "https://router.example.org/v1".into();
+    assert_eq!(endpoint(&config, None).idle_timeout_ms, 300_000, "a hosted service");
+    config.llm.scheduler = "http://127.0.0.1:9000".into();
+    assert_eq!(endpoint(&config, None).idle_timeout_ms, 1_500_000, "a request can wait for the scheduler");
+    let local = crate::config::Server { base_url: "http://127.0.0.1:8080/v1".into(), ..Default::default() };
+    assert_eq!(named("local", &local).idle_timeout_ms, 1_500_000);
+    let set = crate::config::Server { base_url: "https://api.example.org/v1".into(), idle_timeout_secs: Some(90), ..Default::default() };
+    assert_eq!(named("set", &set).idle_timeout_ms, 90_000);
+}
+
+#[test]
+fn a_role_can_name_its_own_server_and_whether_its_reasoning_goes_back() {
+    let text = r#"
+[llm]
+base_url = "http://router/v1"
+api_key_env = "ROUTER_KEY"
+extra_body = { provider = { order = ["a"], allow_fallbacks = false } }
+
+[endpoints.sub]
+base_url = "http://sub/v1/"
+api_key_env = "SUB_KEY"
+headers = { "User-Agent" = "scratchcrew-worker/1" }
+session_header = "x-session"
+
+[roles.senior]
+model = "lead-model"
+endpoint = "sub"
+reasoning_history = "keep"
+reasoning_field = "reasoning_content"
+compact_at_end_tokens = 65536
+
+[roles.researcher]
+model = "helper-model"
+reasoning_history = "drop"
+"#;
+    let config: Config = toml::from_str(text).unwrap();
+    let main = choice(&config, "senior");
+    let helpers: Vec<Helper> = vec![("researcher".to_string(), choice(&config, "researcher"))];
+    let persona = crate::prompts::load(&shipped(), "senior").unwrap();
+    let loaded = vec![(crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    let m = Models {
+        config: &config,
+        main: &main,
+        helpers: &helpers,
+        most: 3,
+        persona: &persona,
+        main_skills: None,
+        loaded: &loaded,
+        planned_minutes: 20,
+        worker_dir: &shipped(),
+        resume_later: true,
+    };
+    let part = serde_json::to_value(models(&m).unwrap()).unwrap();
+    assert_eq!(part["endpoint"]["extra_body"], json!({"provider": {"order": ["a"], "allow_fallbacks": false}}), "the main server gets the fields of [llm]");
+    let sub = &part["endpoints"][0];
+    assert_eq!((sub["name"].as_str(), sub["base_url"].as_str(), sub["api_key_env"].as_str()), (Some("sub"), Some("http://sub/v1"), Some("SUB_KEY")));
+    assert_eq!((sub["headers"]["User-Agent"].as_str(), sub["session_header"].as_str()), (Some("scratchcrew-worker/1"), Some("x-session")));
+    assert_eq!(part["endpoints"].as_array().unwrap().len(), 1, "only the servers that its models use");
+    let by_id = |id: &str| part["models"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
+    assert_eq!((by_id("lead-model")["endpoint"].as_str(), by_id("lead-model")["reasoning_history"].as_str()), (Some("sub"), Some("keep")));
+    assert_eq!(by_id("lead-model")["reasoning_field"], "reasoning_content");
+    assert_eq!(by_id("lead-model")["compaction"]["end_above_tokens"], 65536);
+    assert!(by_id("helper-model")["compaction"].get("end_above_tokens").is_none(), "only the role that sets it");
+    let at_once = serde_json::to_value(models(&Models { resume_later: false, ..m }).unwrap()).unwrap();
+    let lead = at_once["models"].as_array().unwrap().iter().find(|m| m["id"] == "lead-model").unwrap();
+    assert!(lead["compaction"].get("end_above_tokens").is_none(), "no compaction at the end of a turn that the next one follows at once");
+    assert_eq!(lead["compaction"]["headroom_tokens"], by_id("lead-model")["compaction"]["headroom_tokens"], "the compaction of a full window stays");
+    assert_eq!((by_id("helper-model").get("endpoint"), by_id("helper-model")["reasoning_history"].as_str()), (None, Some("drop")));
+    let unknown: Config = toml::from_str("[roles.coder]\nendpoint = \"nowhere\"\n").unwrap();
+    let error = format!("{:#}", Role::resolve(&unknown, "coder").unwrap_err());
+    assert!(error.contains("nowhere") && error.contains("[endpoints"), "{error}");
+}
+
+#[test]
+fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
+    let (inline, read) = (crate::config::INLINE_OUTPUT_BYTES, crate::config::READ_BYTES);
+    for (text, written) in [
+        ("", (inline, read)),
+        ("[worker]\ninline_output_bytes = 64000", (64000, read)),
+        ("[worker]\ninline_output_bytes = 1024\nread_bytes = 0", (1024, 0)),
+        ("[worker]\nread_bytes = 32768", (inline, 32768)),
+    ] {
+        let config: Config = toml::from_str(text).unwrap();
+        let main = choice(&config, "coder");
+        let persona = crate::prompts::load(&shipped(), "coder").unwrap();
+        let m = Models {
+            config: &config,
+            main: &main,
+            helpers: &[],
+            most: 3,
+            persona: &persona,
+            main_skills: None,
+            loaded: &[],
+            planned_minutes: 20,
+            worker_dir: &shipped(),
+            resume_later: true,
+        };
+        let part = serde_json::to_value(models(&m).unwrap()).unwrap();
+        assert_eq!(part["tool_output"], serde_json::json!({"inline_bytes": written.0, "read_bytes": written.1}), "{text:?}");
+    }
+}
+
+#[test]
+fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
+    let mut config = Config::default();
+    config.llm.base_url = "http://m/v1/".into();
+    config.llm.api_key_env = "KEY".into();
+    config.roles.entry("scout".into()).or_default().efforts = [("low".to_string(), "low".to_string())].into();
+    let main = choice(&config, "planner");
+    let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
+    let persona = crate::prompts::load(&shipped(), "planner").unwrap();
+    let loaded: Vec<(Persona, Option<PathBuf>)> =
+        vec![(crate::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())), (crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    let m = Models {
+        config: &config,
+        main: &main,
+        helpers: &helpers,
+        most: 3,
+        persona: &persona,
+        main_skills: Some(Path::new("/run/skills")),
+        loaded: &loaded,
+        planned_minutes: 20,
+        worker_dir: &shipped(),
+        resume_later: true,
+    };
+    let part = serde_json::to_value(models(&m).unwrap()).unwrap();
+    assert_eq!(part["endpoint"]["base_url"], "http://m/v1", "the slash at the end goes");
+    assert_eq!(part["endpoint"]["retry"], json!({"max": 10, "first_delay_ms": 1000, "max_delay_ms": 60000}));
+    assert_eq!((part["endpoint"]["name"].as_str(), part["endpoint"]["idle_timeout_ms"].as_u64()), (Some("router"), Some(1_500_000)));
+    assert!(part["endpoint"].get("parallel").is_none(), "a role without the setting parallel leaves the default of crewhand");
+    let planner_model = &part["models"][0];
+    assert_eq!(planner_model["compaction"], json!({"headroom_tokens": 16384, "summary_max_tokens": 16384}));
+    assert_eq!(part["models"].as_array().unwrap().len(), 3, "planner, scout and researcher each name their own model");
+    assert_eq!(part["models"][1]["efforts"], json!({"low": "low", "off": null}));
+    assert_eq!((part["agent"]["write"].as_bool(), part["agent"]["edit"].as_bool()), (Some(false), Some(false)), "a planner only reads");
+    assert_eq!(part["agent"]["persona"], persona_text(&shipped(), &persona, &loaded).unwrap());
+    assert_eq!(part["agent"]["skill_dirs"], json!(["/run/skills"]));
+    assert_eq!(part["helpers"]["max_active"], 3);
+    let scout = &part["helpers"]["roles"][0];
+    assert_eq!((scout["tool"].as_str(), scout["model"].as_str()), (Some("start_scout"), Some("scout")));
+    assert_eq!(scout["hide_tools"], json!(hidden_from(crate::prompts::Code::Short)));
+    assert_eq!(scout["skill_dirs"], json!(["/run/helper-skills-scout", "/run/skills"]), "its own skills first, then those of its worker");
+    assert_eq!(part["helpers"]["roles"][1]["skill_dirs"], json!(["/run/skills"]), "a helper without skills of its own sees those of its worker");
+    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", crate::config::random_hex(6)));
+    write(&file, &models(&m).unwrap()).unwrap();
+    assert_eq!(main_model(&file), Some(main.model.clone()), "the dashboard names the model of the worker");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(main_model(&file), None);
+    let alone = Models { main_skills: None, ..m };
+    let part = serde_json::to_value(models(&alone).unwrap()).unwrap();
+    assert_eq!(part["helpers"]["roles"][1]["skill_dirs"], json!([]), "a worker without skills gives none");
+    assert_eq!(part["notes"], json!({"time_after_secs": 1200, "context": true, "continue_after_limit": {}}));
+    assert!(part["prompts"]["rule-facts"].as_str().unwrap().contains("the code index"));
+    // Each command of the sandbox has processes of its own, so a job is stopped by its tool.
+    let jobs = part["prompts"]["rule-jobs"].as_str().unwrap();
+    assert!(jobs.contains("job_kill") && jobs.contains("processes of its own") && jobs.contains("wait_for"), "{jobs}");
+    assert!(part.get("hooks").is_none() && part.get("permission").is_none(), "the other part holds these");
+}
+
+fn run_dir(code: &str) -> PathBuf {
+    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", crate::config::random_hex(6)));
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(run.join("code-tools"), code).unwrap();
+    run
+}
+
+fn worker(run: &Path, role: &str) -> Worker {
+    Worker {
+        role: role.into(),
+        worker_dir: shipped(),
+        run: run.to_path_buf(),
+        mode: Mode::WorkspaceWrite,
+        repo: "/r".into(),
+        task: "/t.md".into(),
+        plan: Some("/p.md".into()),
+        answers: Some("/p.answers.md".into()),
+        task_no: Some("".into()),
+        sandboxed: true,
+        tmp: Some(run.join("tmp")),
+        sessions: Some("/h/.scratchcrew/sessions/--w--".into()),
+        hard_limit: Some("15m".into()),
+    }
+}
+
+fn switches() -> Switches {
+    Switches { index: true, build: true, ask: true, ask_seconds: Some("900".into()), crewhand_bin: "crewhand".into() }
+}
+
+#[test]
+fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_opens() {
+    let run = run_dir("manage");
+    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", crate::config::random_hex(6)));
+    let inputs = crate::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
+    let view = crate::sandbox::View::new(&inputs);
+    let w = worker(&run, "coder");
+    let s = Setup {
+        worker: &w,
+        switches: &switches(),
+        scratchcrew: Path::new("/bin/scratchcrew"),
+        url: "http://o/mcp".into(),
+        view: Some(&view),
+        work: Path::new("/w/tree"),
+        own: "",
+        user_hooks: &[],
+    };
+    let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
+    let shown: Vec<PathBuf> = serde_json::from_value(part["sandbox"]["shown"].clone()).unwrap();
+    // Copies that the code index makes after the start of the worker, of a library and of a
+    // source repository, lie in a folder that the file tools show. The before_tool hook then
+    // judges each one with the view of that moment, as the runner of the commands does.
+    for later in [".cache/scratchcrew/lib/lib-maven-made-later-1.0", ".cache/scratchcrew/src/src-github.com-o-r-v2"] {
+        let file = home.join(later).join("action.yaml");
+        assert!(shown.iter().any(|f| file.starts_with(f)), "{} in none of {shown:?}", file.display());
+    }
+    assert!(!shown.iter().any(|f| home.join(".cache/scratchcrew/repos/x.json").starts_with(f)), "only the folders of the copies");
+}
+
+#[test]
+fn a_worker_with_helpers_gets_the_note_after_a_run_of_lookups_for_its_main_agent_only() {
+    let run = run_dir("none");
+    std::fs::write(run.join("crewhand-models.json"), r#"{"agent": {"model": "m"}, "helpers": {"max_active": 2, "roles": [{"tool": "start_scout"}]}}"#).unwrap();
+    assert_eq!(crate::run_dir::RunDir(run.clone()).crewhand_models(), run.join("crewhand-models.json"), "the file of the models part");
+    let w = Worker { mode: Mode::ReadOnly, ..worker(&run, "reviewer") };
+    let s = Setup {
+        worker: &w,
+        switches: &switches(),
+        scratchcrew: Path::new("/bin/scratchcrew"),
+        url: "http://o/mcp".into(),
+        view: None,
+        work: Path::new("/w/tree"),
+        own: "",
+        user_hooks: &[],
+    };
+    let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
+    let hooks = part["hooks"].as_array().unwrap();
+    let last = hooks.last().unwrap();
+    let command = json!(["/bin/scratchcrew", "hook", "lookups", "--worker-dir", shipped().display().to_string(), "--run", run.display().to_string()]);
+    assert_eq!((&last["event"], &last["command"], &last["helpers"]), (&json!("after_tool"), &command, &json!(false)));
+    assert_eq!(hooks.len(), 2, "the fence and the note, without the code index: lookups of the web count too");
+}
+
+#[test]
+fn the_hooks_of_the_user_for_the_role_come_before_the_fence() {
+    let run = run_dir("none");
+    let text = "[[hooks.worker]]\nevent = \"before_tool\"\ncommand = [\"/opt/fix\", \"-q\"]\nroles = [\"coder\"]\ntools = [\"read\"]\n\
+                [[hooks.worker]]\nevent = \"run_end\"\ncommand = [\"/opt/log\"]\ntimeout_secs = 5\n\
+                [[hooks.worker]]\nevent = \"after_tool\"\ncommand = [\"/opt/senior\"]\nroles = [\"senior\"]\n";
+    let user = toml::from_str::<Config>(text).unwrap().hooks.worker;
+    let hooks_of = |role: &str| {
+        let w = worker(&run, role);
+        let s = Setup {
+            worker: &w,
+            switches: &switches(),
+            scratchcrew: Path::new("/bin/scratchcrew"),
+            url: "http://o/mcp".into(),
+            view: None,
+            work: Path::new("/w/tree"),
+            own: "",
+            user_hooks: &user,
+        };
+        serde_json::to_value(super::worker(&s).unwrap()).unwrap()["hooks"].as_array().unwrap().clone()
+    };
+    let coder = hooks_of("coder");
+    assert_eq!(coder[0], json!({"event": "before_tool", "command": ["/opt/fix", "-q"], "tools": ["read"], "timeout_secs": 30, "helpers": true}));
+    assert_eq!(coder[1], json!({"event": "run_end", "command": ["/opt/log"], "timeout_secs": 5, "helpers": true}));
+    assert_eq!((&coder[2]["command"][1], &coder[2]["command"][2]), (&json!("sandbox"), &json!("call")), "the fence comes after the hooks of the user");
+    assert!(!coder.iter().any(|h| h["command"][0] == "/opt/senior"), "a hook of another role");
+    let senior = hooks_of("senior");
+    assert_eq!(senior.iter().map(|h| h["command"][0].clone()).take(2).collect::<Vec<_>>(), [json!("/opt/log"), json!("/opt/senior")]);
+}
+
+#[test]
+fn the_worker_part_holds_the_hooks_and_the_command_tool() {
+    let run = run_dir("manage");
+    let view = crate::sandbox::View {
+        hidden: vec!["/home/u".into()],
+        readable: vec!["/home/u/.cargo/bin".into()],
+        writable: vec![crate::sandbox::Writable { folder: "/home/u/.cache/scratchcrew/cargo/registry".into(), place: Some("/home/u/.cargo/registry".into()) }],
+        var_tmp: Some(run.join("tmp/.var-tmp")),
+        ..Default::default()
+    };
+    let w = worker(&run, "coder");
+    let s = Setup {
+        worker: &w,
+        switches: &switches(),
+        scratchcrew: Path::new("/bin/scratchcrew"),
+        url: "http://o/mcp".into(),
+        view: Some(&view),
+        work: Path::new("/w/tree"),
+        own: "",
+        user_hooks: &[],
+    };
+    let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
+    assert_eq!(part["permission"], "workspace-write");
+    let mcp = &part["mcp"][0];
+    assert_eq!((mcp["url"].as_str(), mcp["bearer_env"].as_str(), mcp["timeout_ms"].as_u64()), (Some("http://o/mcp"), Some("SCRATCHCREW_TOKEN"), Some(MCP_TIMEOUT_MS)));
+    assert_eq!(mcp["headers"]["X-Scratchcrew-Code"], "manage");
+    assert!(mcp["headers"]["X-Scratchcrew-Agent"].as_str().unwrap().starts_with("crewhand-scratchcrew-crewhand-"));
+    assert_eq!(mcp["headers"]["X-Scratchcrew-Work"], "/w/tree");
+    assert_eq!(part["limits"]["turn_timeout_secs"], 900 + BACKUP_MARGIN_SECS);
+    assert_eq!(part["sessions"]["dir"], "/h/.scratchcrew/sessions/--w--");
+    assert_eq!(part["sandbox"]["failure_signatures"], json!(["bwrap: ", "scratchcrew-sandbox: "]), "a failure of the runner is one of the sandbox");
+    assert_eq!(part["sandbox"]["hidden"], json!(["/home/u"]));
+    assert_eq!(part["sandbox"]["shown"], json!(["/home/u/.cargo/bin", "/home/u/.cache/scratchcrew/cargo/registry"]));
+    let hooks = part["hooks"].as_array().unwrap();
+    assert_eq!(hooks[0]["command"], json!(["/bin/scratchcrew", "sandbox", "call", "--worker-dir", shipped().display().to_string()]), "the hook finds its texts");
+    assert_eq!(hooks[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["command", "event", "helpers", "timeout_secs"], "no empty list of tools");
+    assert_eq!(hooks[1]["event"], "after_tool");
+    let notes: Vec<&str> = hooks[1]["command"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(notes.windows(2).any(|p| p == ["--runner", shipped().join("sandbox/bwrap-keep-tmp").to_str().unwrap()]), "{notes:?}");
+    let ask = &part["tools"][0];
+    assert_eq!((ask["name"].as_str(), ask["helpers"].as_bool()), (Some("ask_planner"), Some(false)));
+    let command: Vec<&str> = ask["command"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(!command.contains(&"--task-no"), "an empty task number is none: {command:?}");
+    assert!(ask["timeout_secs"].as_u64().unwrap() > 900);
+    assert_eq!(part["sandbox"]["runner"], json!([shipped().join("sandbox/bwrap-keep-tmp")]));
+    assert_eq!(part["sandbox"]["var_tmp_dir"], json!(run.join("tmp/.var-tmp")), "a view that hides a folder gets its own /var/tmp");
+    assert!(run.join("tmp/.var-tmp").is_dir());
+    assert!(part["sandbox"]["own_places"].as_array().unwrap().contains(&json!("/home/u")));
+
+    assert_eq!(hooks.len(), 2, "a coder without helpers gets no note after a run of lookups");
+
+    std::fs::write(run.join("code-tools"), "none").unwrap();
+    let r = Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(&run, "reviewer") };
+    let s = Setup {
+        worker: &r,
+        switches: &switches(),
+        scratchcrew: Path::new("/bin/scratchcrew"),
+        url: "http://o/mcp".into(),
+        view: None,
+        work: Path::new("/w/tree"),
+        own: "",
+        user_hooks: &[],
+    };
+    let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
+    assert_eq!(part["permission"], "read-only");
+    assert_eq!(part["hooks"].as_array().unwrap().len(), 1, "only the fence");
+    assert_eq!(part["tools"], json!([]));
+    assert_eq!(part["sandbox"]["runner"], "auto");
+    assert!(part["sandbox"].get("var_tmp_dir").is_none() && part["limits"].get("turn_timeout_secs").is_none());
+    std::fs::remove_dir_all(run).unwrap();
+}
+
+#[test]
+fn a_hard_limit_of_timeout_in_seconds() {
+    for (text, secs) in [("900s", Some(900)), ("15m", Some(900)), (" 8 ", Some(8)), ("1.5h", Some(5400)), ("1d", Some(86_400)), ("0", None), ("0m", None)] {
+        assert_eq!(timeout_secs(text).unwrap(), secs, "{text}");
+    }
+    for wrong in ["", "m", "5x", "-3s", "abc", "inf"] {
+        assert!(timeout_secs(wrong).is_err(), "{wrong}");
+    }
+}

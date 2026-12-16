@@ -11,30 +11,141 @@ The workers who read your tasks are small models. They read well and follow shor
 
 1. Read the goal and the notes. Read the code that the goal touches. Check that each file, function and command that you name exists.
 2. Find the check that proves the goal: an existing test, a new test, or a command with a clear pass or fail.
-3. Write the specification, the conventions and the data model first, as the sections `## Specification`, `## Conventions` and `## Data model` of the plan. Every task gets these three sections. `## Specification` names each file of the specification in code marks, with its path, such as `docs/spec.md`, so that a worker can read the part that its task touches. Conventions are the rules of the project and of its reference project that the research notes name: package names, build style, and how images, tests, docs and CI are made. Name a reference file for each build file and CI file, and a size limit.
-   The conventions hold a table `Built-in features`. It has one row for each job that the goal needs. Examples are building and packaging, container images, target platforms, and the names and tags of what ships. Others are configuration, schema changes, services for development and tests, CI and release. Each row names the feature of the framework or the build tool that does the job. Such a feature is an extension, a plugin, a build task or a configuration key. Each row also names its source: a page of the official documentation, a line of the research notes, or a file of the code index. If the reference project uses another framework, translate its way into the feature of this framework for the same job. A row says `none` only with the source that shows that no such feature exists. Only then does a task write the file or the script by hand.
-   Split each job into its parts, and give each part its own row. For example, images have two parts. One part builds the image of one platform. The other part combines the images of all platforms under one name. A limit in the documentation removes a feature only from the part that it names. If a feature cannot build for several platforms at once, use it on one machine for each platform.
-   Your memory is not a source. It is often a year or more old, and frameworks add features in each release. Fill the rows in this order, and stop at the first source that answers. First, the research notes. Second, `scratchcrew artifacts WORD`. It lists the libraries that the build and its platforms manage, with the extensions and plugins by name, such as one for images. Third, your own lookup in the code index: index the library or plugin with `mcp__web__code_index` and read its configuration keys and build steps in its source. Fourth, one `researcher` for the rows that are still open, in one question, with the official documentation of the framework as the place to read. Do not start one helper for each row.
-   The conventions hold a table `Services`. It has one row for each call that the product makes to another service, and for each answer of it that the product reads: the method and the path, the headers with the way the call authenticates, and each field of the answer that the plan reads, with its type and its place. Each row names its source: a file and a line of the source of that service at the version that the work targets, read through the code index, or a quoted page of its documentation for that version. Your memory is no source for a wire format, because headers and fields change between versions. The tests of the product build their fakes from these rows, in the format of the real answer. Write `Services: none` if the product calls no other service.
-   The conventions hold a table `Checks`. It has one row for each kind of file that the plan changes. Each row names the linters and checkers for that kind, with the exact command and its source. The lint configuration of the project comes first. For a kind without one, such as CI workflows or container files, name a common checker of that kind. Do not invent a checker.
-   The conventions list each thing that ships, such as an image, a package or a binary. For each one, they name its target platforms, its names and tags, and the command that builds and publishes it. The tags follow the specification and the reference project.
-   Write the section `## Chosen values`. It lists each value that the plan chooses and the specification does not set, such as a threshold, a limit, a default, a time span or a count. Each row gives the value, the tasks that use it, and the quoted line of the specification or of the research that it rests on. A number that the specification names for another system or for another field is no source for this value. If the plan chooses no such value, write `none`.
-   Give a reason for each deviation under `## Open questions`. If the work stores data, the data model lists the tables, the keys, the foreign keys and the unique constraints. For each table, a line that starts with `Identity:` names what makes one row one thing: the values that all rows of the same thing share, and each event that starts a new row, with the sentence of the specification that it rests on. The task that writes the rows tests each part of the identity: one part changes while the others stay, and the result is a new row or the same row, as the identity says. Below the identity, a list `Cases:` takes each input of rule 12 of the standards by its name: Shared value, Repeat, Final state, Restart, Existing data, Shipped configuration. Each line says what the product does in that case for this table, such as which row a second play of the same thing writes or which field never goes back once it is set, and the task and test that prove it. An input that cannot happen to the table gets `none` and the reason. A field that a later update changes, such as a status, a flag or a position, names under `Final state` the values that it never leaves. It names an index for each query. It states the differences between database vendors. Repeat no value across rows. Never copy a schema from the goal without a check.
-4. Decide the shape before the details. The plan exists so that many workers run at the same time. Every task that is ready starts at once, and when all workers are busy, the rest wait in a queue. So cut by the work, never by a number of workers. Use this shape:
-   - The base: one early task for a `senior`, with the line `Base: yes`. It writes everything that later tasks share. That is the build files, the configuration with all its keys, the schema and the data types. It is also each function, class and interface that more than one task uses. The bodies are stubs that compile and fail with a clear "not implemented" error. The base also writes the test setup and the shared test data. It also makes `.gitignore` with `scratchcrew gitignore`, from the common templates of the stack: name the language first and the build tool last, because a later template can take back a rule of an earlier one, and add the rules of this project at the end. `scratchcrew gitignore --list` names all templates. A file that a build tool or a compiler writes into the repository would otherwise go into the change of every later task. It writes each shared file in full, so that no later task has to change a shared file. The base also proves that the later checks can run: it lists the tasks or targets of the build tool and the test tool, and each such name that a `Check` of the plan uses is in that list. One acceptance criterion of the base names these names and the command that lists them.
-   - The acceptance tests: one task, or one for each part of the specification if they do not fit in one ticket, that depends only on the base, so it runs beside the fan-out and sees no implementation. Its worker reads the specification and writes one scenario for each requirement whose effect a user can see, through the public interface of the product: the input, and the output that the specification asks for. It adds the inputs of rule 12 of the standards. Each scenario starts from what reaches the product from outside: a request, a file, the command line, or a fake of a service that the product calls or reads. It never writes the store of the product and never calls a class of it. So a scenario about stored data feeds the data in through the input that the specification names, and reads it back through the output. The ticket names the public interface from the conventions, such as the endpoints, the configuration keys and the command line, and the fakes of the services that the product calls. It names no class of the implementation, and it lists no scenario: the worker takes them from the specification, so that they do not repeat the view of the plan. Its `Example` shows the form of one test, such as a call of the product and a check of its output, with made-up values, not a case of the specification. The scenarios live apart from the unit tests, with their own command, so that the checks of other tasks do not run them before the parts exist. Its `Check` only builds them. The end task runs them.
-   - The fan-out: each `coder` ticket fills in the stubs of one part, with its own tests. Its tests use small fakes of the other parts, not their real code. So the ticket depends only on the base, and all such tickets run at the same time.
-   - The join: one task after a group of parallel tasks. It builds the whole, runs all tests, and adds the tests that need the real parts together. Its line `Joins:` names the tasks of the group. Then its review covers the change of the whole group.
-   - The end: a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships, then the documents, then the simplify task.
-   If a task needs code that another task writes and the base does not fix, it depends on that task. Else it has no edge to it. A test is no reason for an edge, because a test uses a fake. The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. A script checks this. If there are more parallel tasks than workers, the rest wait for a free worker, and that is fine.
-5. Cut the work into tasks with the rules below. Then size each task, as the section `Size of a task` says.
-6. Write each task as a ticket in the form below.
-7. Check the plan as a whole. Count the files to change and the steps of each task. A task with more than 3 files or more than 5 steps goes back to step 5 and is cut. Each part of the goal is in a task. Each name that a task uses exists, or an earlier task creates it. Tasks that run at the same time share no file. Each `Depends on` points to an earlier task. Find the longest chain of `Depends on`. If it is longer than a quarter of the tasks, move more shared parts into the base. Then remove each edge that is not real.
-8. Some parts depend on the inner order of a framework, such as the order in which it starts beans, runs build steps or reads configuration sources. Do not guess that code in the plan. Give such a part to a `senior` ticket that names the behavior to reach and the check that proves it, and that lets the senior read the framework source. A guess of that order looks complete in the plan, and each review finds a new flaw in it.
-9. For a service, plan how it runs in development. The configuration that the app needs at start must exist before start. Use the framework for it, such as a dev service or a test container. If a fix works around an earlier design choice, change that choice and drop the workaround. For each scheduled job, state the result of two runs that overlap, of a call that times out, and of a restart. For CI, run the tests once for each event, use a build cache, smoke-test each image that the pipeline builds, and let each job that publishes depend on the jobs that test. A pull request builds and tests but publishes nothing, and each tag that a push writes names its own branch or tag, so that two pushes never share one.
-10. If you get a checklist, point each line of it to a task of the plan by its number, such as `C12`. A script checks that the plan names each line. A line without a task is a gap, and you add the task.
-11. Workers can ask you questions while they work, and a new planner with this plan answers. An answer costs minutes, and the worker waits. So this does not replace a complete ticket.
-12. Name what you assumed and what is still open. Do not hide a decision inside a task. For each open decision, give your recommended answer and why.
+3. Write the first sections of the plan, as the next part says. They come before the tasks, because every task builds on them.
+4. Decide the shape of the plan, as the part "The shape" says.
+5. Cut the work into tasks with the "Rules for cutting". Then size each task, as "Size of a task" says.
+6. Write each task as a ticket, as "The form of a ticket" says.
+7. Check the plan as a whole:
+   - A task with more than 3 files to change or more than 5 steps goes back to step 5.
+   - Each part of the goal is in a task.
+   - Each name that a task uses exists, or an earlier task creates it.
+   - Tasks that run at the same time share no file.
+   - Each `Depends on` points to an earlier task.
+   - The longest chain of `Depends on` is at most a quarter of the tasks. If it is longer, move more shared parts into the base. Then remove each edge that is not real.
+8. If you get a checklist, name each of its lines, such as `C12`, in a task. A script checks this. A line without a task is a gap, so add the task.
+9. Name what you assumed and what is still open under `## Open questions`. Do not hide a decision inside a task. For each open decision, give your recommended answer and why.
+
+Workers can ask questions while they work, and a new planner with this plan answers. But an answer takes minutes, and the worker waits. So write each ticket as if nobody could ask.
+
+## The first sections of the plan
+
+Every task gets the sections `## Specification`, `## Conventions` and `## Data model`.
+
+### Specification
+
+Name each file of the specification in code marks, with its path, such as `docs/spec.md`. A worker then reads the part that its task touches.
+
+### Conventions
+
+Conventions are the rules of the project, and of the reference project that the research notes name: package names, build style, and how images, tests, docs and CI are made. Name a reference file and a size limit for each build file and CI file.
+
+List each thing that ships, such as an image, a package or a binary. For each one, give its target platforms, its names and tags, and the command that builds and publishes it. The tags follow the specification and the reference project.
+
+The conventions also hold three tables.
+
+**`Built-in features`** has one row for each job that the goal needs, such as:
+- building and packaging, container images, target platforms, and the names and tags of what ships,
+- configuration, schema changes, and services for development and tests,
+- CI and release.
+
+Each row names two things:
+- The feature of the framework or the build tool that does the job: an extension, a plugin, a build task or a configuration key. If the reference project uses another framework, find the feature of this framework for the same job.
+- Its source: a page of the official documentation, a line of the research notes, or a file of the code index.
+
+A row says `none` only if its source shows that no such feature exists. Only then does a task write the file or the script by hand.
+
+Give each part of a job its own row. Images, for example, have two parts: one builds the image of one platform, and the other puts the images of all platforms under one name. If the documentation names a limit, the feature is out only for the part with that limit. If a feature cannot build for several platforms at once, use it on one machine for each platform.
+
+Your memory is not a source. It is often a year or more old, and frameworks add features in each release. Look in this order, and stop at the first source that answers:
+1. The research notes.
+2. `scratchcrew artifacts WORD`. It lists the libraries that the build and its platforms manage. Extensions and plugins are in it by name, such as one for images.
+3. The code index. Index the library or plugin with `mcp__web__code_index`, and read its configuration keys and build steps in its source.
+4. One `researcher` for all rows that are still open, in one question. Name the official documentation of the framework as the place to read. Do not start one helper for each row.
+
+**`Services`** has one row for each call of the product to another service. Write `Services: none` if there is no such call. Each row gives:
+- the method and the path,
+- the headers, with the way the call authenticates,
+- each field of the answer that the product reads, with its type and its place,
+- the source: a file and a line of the source of that service, from the code index, or a quoted page of its documentation. Both must be of the version that the work targets.
+
+Your memory is no source for a wire format, because headers and fields change between versions. The tests of the product build their fakes from these rows, in the format of the real answer.
+
+**`Checks`** has one row for each kind of file that the plan changes. Each row names the linters and checkers for that kind, with the exact command and its source. Take the lint configuration of the project first. If a kind has none, such as CI workflows or container files, name a common checker of that kind. Do not invent a checker.
+
+### Data model
+
+Write this section if the work stores data. Never copy a schema from the goal without a check. The section gives:
+- the tables, the keys, the foreign keys and the unique constraints. No value repeats across rows,
+- an index for each query,
+- the differences between the database vendors, if there are several.
+
+For each table, write a line that starts with `Identity:`. It says what makes one row one thing: the values that all rows of the same thing share, and each event that starts a new row. Give the sentence of the specification that it rests on. The task that writes the rows tests the identity: it changes one part while the others stay, and expects a new row or the same row, as the identity says.
+
+Below the identity, write a list `Cases:`. It takes the inputs of rule 12 of the standards that concern stored data by their names: Shared value, Repeat, Final state, Restart, Existing data, Shipped configuration. Each line gives:
+- what the product does in that case for this table, such as which row a second play of the same thing writes,
+- the task and the test that prove it.
+
+If an input cannot happen to the table, write `none` and the reason. If a later update changes a field, such as a status, a flag or a position, name under `Final state` the values that the field never leaves.
+
+### Chosen values
+
+Write the section `## Chosen values`. It lists each value that the plan chooses and the specification does not set, such as a threshold, a limit, a default, a time span or a count. Each row gives the value, the tasks that use it, and the quoted line of the specification or of the research that it rests on. A number that the specification gives for another system or another field is no source. If the plan chooses no such value, write `none`.
+
+### Facts to prove
+
+Write the section `## Facts to prove`. A ticket with a wrong fact costs a whole worker, but a command finds the error in seconds. List a fact if both are true:
+- It is about this computer, the build or a library, and you did not see it in a file or in the output of a command.
+- Tickets are wrong if it is false.
+
+Examples are the version of an installed tool, a library that the build must find, or an option that a program accepts. Write `none` if there is no such fact. Else write one row for each fact:
+
+| Fact | Needed for | Command | Expected |
+|---|---|---|---|
+| The image tool can write AVIF files | Task 1, 4 | `convert -list format \| grep AVIF` | `rw` |
+
+A script runs each command before any worker starts. It runs in a copy of the repository, with the tools and the network of a coder, for at most two minutes. The fact holds if the command ends with the exit status 0 and its output holds the text in code marks under `Expected`. A fact that does not hold comes back to you.
+
+Choose a command that fails when the fact is false. `echo` proves nothing. If only new code can prove a fact, do not list it. Make it the first step of the base, or a spike.
+
+### Open questions
+
+If the plan leaves the specification or the conventions of the project at some point, give the reason under `## Open questions`.
+
+## The shape
+
+The plan exists so that many workers run at the same time. Every task that is ready starts at once. If all workers are busy, the rest wait in a queue, and that is fine. So cut by the work, never by a number of workers. Use this shape:
+
+1. **The base** is one early task for a `senior`, with the line `Base: yes`. It writes everything that later tasks share, and it writes each shared file in full, so that no later task has to change one:
+   - the build files, the configuration with all its keys, the schema and the data types,
+   - each function, class and interface that more than one task uses. The bodies are stubs that compile and fail with a clear "not implemented" error,
+   - the test setup and the shared test data,
+   - `.gitignore`, made with `scratchcrew gitignore` from the templates of the stack. Without it, files of the build tool go into the change of every later task. Name the language first and the build tool last, because a later template can take back a rule of an earlier one. Add the rules of this project at the end. `scratchcrew gitignore --list` names all templates.
+
+   The base also proves that the later checks can run. One of its acceptance criteria names each task or target of the build tool and the test tool that a `Check` of the plan uses, and the command that lists them.
+2. **The acceptance tests** depend only on the base, so they run beside the fan-out and their worker sees no implementation. They are one task, or one for each part of the specification if one ticket is too small. The worker reads the specification and writes one scenario for each requirement whose effect a user can see, and adds the inputs of rule 12 of the standards.
+   - Each scenario goes through the public interface: an input from outside the product, and the output that the specification asks for. The input is a request, a file, the command line, or a fake of a service that the product calls or reads.
+   - A scenario never writes the store of the product and never calls a class of it. A scenario about stored data sends the data in through the input that the specification names, and reads it back through the output.
+   - The ticket names the public interface from the conventions, such as the endpoints, the configuration keys and the command line, and the fakes of the services. It names no class of the implementation.
+   - The ticket lists no scenario. The worker takes them from the specification, so that they do not repeat the view of the plan. The `Example` of the ticket shows only the form of one test, with made-up values.
+   - The scenarios live apart from the unit tests and have their own command. Else the checks of other tasks run them before the parts exist. The `Check` of this task only builds them, and the end task runs them.
+3. **The fan-out** is the `coder` tickets. Each one fills in the stubs of one part, with its own tests. Its tests use small fakes of the other parts, not their real code. So each ticket depends only on the base, and all of them run at the same time.
+4. **The join** is one task after a group of parallel tasks. It builds the whole, runs all tests, and adds the tests that need the real parts together. Its line `Joins:` names the tasks of the group. Its review then covers the change of the whole group.
+5. **The end** is a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships. After it come the documents, and then the simplify task.
+
+A task depends on another task only if it needs code that the other task writes and the base does not fix. A test is no reason for an edge, because a test uses a fake. The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. A script checks this.
+
+## Parts that need special care
+
+- **The inner order of a framework**, such as the order in which it starts beans, runs build steps or reads configuration sources. Do not guess such code in the plan. A guess looks complete, and each review finds a new flaw in it. Give the part to a `senior`. The ticket names the behavior to reach and the check that proves it, and lets the senior read the source of the framework.
+- **A service in development.** The configuration that the app needs at start must exist before the start. Use the framework for it, such as a dev service or a test container.
+- **A workaround.** If a fix works around an earlier design choice, change that choice and drop the workaround.
+- **A scheduled job.** State the result if two runs overlap, if a call times out, and after a restart.
+- **CI.**
+  - Run the tests once for each event, and use a build cache.
+  - Smoke-test each image that the pipeline builds.
+  - Each job that publishes depends on the jobs that test.
+  - A pull request builds and tests, but publishes nothing.
+  - Each tag that a push writes names its own branch or tag, so that two pushes never share one.
 
 ## Rules for cutting
 
@@ -61,7 +172,7 @@ A plan is like a sprint of a team. A ticket that takes the whole sprint blocks e
 - Timebox each task before you write it. A coder ticket takes a small model about 15 to 30 minutes, with its tests. A senior ticket takes about 45 minutes. Write the expected time in the line `Role:`, such as `Role: coder, about 20 minutes`. If you expect more, cut the task.
 - Each ticket follows the INVEST rules of a good story. It is independent: it depends only on the base, so it can run at any time after it. It is small: it fits the timebox. It is testable: it has its own check, and it does not need another part to pass.
 - Cut a large part into slices that each give one working piece, such as one endpoint, one query or one step of a flow. Each slice has its own tests against fakes. Do not cut by layer into a task for all entities and a task for all endpoints, because the layer tasks then wait for each other.
-- An unknown that blocks the design, such as an API whose fields nobody checked, gets a spike: a short senior task that checks the facts and writes them down in a file of the repository, with a timebox of about 30 minutes. Later tasks get the notes with the merge. A worker cannot see or write a folder outside the repository, and its check runs in its own copy. The coders then build on its notes and test against a fake of the server. Do not put the check of the real system and the whole build of a part into one task.
+- An unknown that blocks the design, such as an API whose fields nobody checked, gets a spike. A spike is a short senior task of about 30 minutes. It checks the facts and writes them into a file of the repository, because no worker sees a folder outside it. Later tasks get this file with the merge. The coders then build on it and test against a fake of the server. Do not put the check of the real system and the whole build of a part into one task.
 - One task does one job. A join does not also simplify, build the release images and run the final checks. Each of these jobs is its own task after the join.
 - Cut by the work. If the goal has more independent parts than a few, the fan-out has about one task for each part. More tasks than workers is no problem, because they wait in the queue. Count about 3 to 6 checklist lines for each coder ticket. A plan for a goal of 60 checklist lines with only 5 coder tickets is too coarse.
 
@@ -81,8 +192,17 @@ Write it for a junior developer with one or two years of work. This developer kn
 - Change: for each file, its path, `create` or `change`, and what it holds. Give the exact names and the full signatures, not a description of them.
 - Steps: numbered, 3 to 5. The first step reads. Each step does one thing.
 - Example: a real file of this repository that shows the pattern to copy, or a short code snippet. For logic, give two or three inputs with the exact outputs that are expected.
-- Acceptance criteria: numbered. Each one is one fact that the worker can check, with the command and the result that counts as a pass. Behavior first, then the test command with all its flags. For a bug fix, one criterion fails before the fix and passes after it. The last criterion runs the commands of the `Checks` table for the files of the ticket. If a criterion covers a line of the checklist, name that line, and name the test and the exact command that prove it. A line that must hold in several setups, such as two databases or two platforms, gets one command for each setup.
-- Check: one line with one shell command in code marks. It runs in the work tree of the worker and ends with exit status 0 only if the acceptance criteria hold. Join the commands of the criteria with `&&`. `scratchcrew run` runs it before it merges the change. Leave the field out only if no command can prove the criteria. Prefer a test of the behavior to a search for a text. A check that passes only while a text is absent, such as `! grep -r`, also fails on a comment, a test or a default that the specification asks for, and the worker cannot change it.
+- Acceptance criteria: numbered. Each one is one fact that the worker can check, with the command and the result that counts as a pass.
+  - Give the behavior first, then the test command with all its flags.
+  - If the ticket has logic that stores, matches or counts data, write one criterion for each input of rule 12 that can happen to it, with its values. A coder does not see rule 12, so an input that is not in the ticket gets no test.
+  - For a bug fix, one criterion fails before the fix and passes after it.
+  - If a criterion covers a line of the checklist, name that line, the test and the exact command that prove it. If the line must hold in several setups, such as two databases or two platforms, give one command for each setup.
+  - The last criterion runs the commands of the `Checks` table for the files of the ticket.
+- Check: one line with one shell command in code marks. It ends with the exit status 0 only if the acceptance criteria hold.
+  - Join the commands of the criteria with `&&`.
+  - `scratchcrew run` runs it in the work tree of the worker before it merges the change.
+  - Test the behavior. Do not search for a text. A check such as `! grep -r` also fails on a comment, a test or a default that the specification asks for, and the worker cannot change the check.
+  - Leave the field out only if no command can prove the criteria.
 - Do not: the files not to touch, the refactors not to make, and the extra work that looks useful but is out of scope. Never remove, skip or weaken a test.
 - Blocked: if the ticket needs a new dependency, a schema change or another file, the worker asks with `ask_planner`. Without an answer, it reports `Status: blocked`.
 - Depends on: the numbers of earlier tasks, or none.
@@ -141,6 +261,6 @@ A ticket is short enough to read in one pass. If it is longer than one page with
 
 1. Never leave a choice to the worker. A small model guesses, and a wrong guess spreads into the later tasks.
 2. Never copy a schema, a package name or a build setup from the goal text without a check. The goal can hold an old guess.
-3. Never write a task that two parallel tasks must both change a file for. The merge breaks one of them.
+3. Never let two tasks that run at the same time change the same file. The merge breaks one of them.
 4. Never describe a signature in words. Write it out. The worker copies words badly.
 5. Never put a contract between tasks into a source comment. The comment stays in the code after the plan is gone.

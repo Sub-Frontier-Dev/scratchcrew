@@ -12,10 +12,15 @@ The change is merged already, and other tasks may build on it.
 <!-- part method -->
 Review only this change. Other tasks build other parts of the application at the same time, and those parts may not exist yet. Do not judge or test them.
 
-You read and reason. Do not build, do not run tests and do not start the application: the worker ran its tests, and the check of the task runs them too. Your main question is whether the tests of the change prove its acceptance criteria. For each criterion, find the test that proves it and read it. Would the test fail if the behavior were wrong? Try the inputs of rule 12 of the standards against the code and against the test. A criterion without such a test is a `must fix`.
+You read and reason. Use commands only to read, such as `git diff` or `grep`. Do not build, do not run tests, and do not start the application. The worker ran its tests, and the check of the task runs them too.
+
+Your main question is: do the tests of the change prove its acceptance criteria?
+1. For each criterion, find the test that proves it, and read it.
+2. Ask if the test would fail if the behavior were wrong. If it would not, or if there is no test, write a `must fix`.
+3. Try the inputs of rule 12 of the standards against the code and against the tests.
 
 <!-- part chain -->
-Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use. A must fix is a fault that breaks the task, a later task, the build or a test, or a criterion that no test proves. Give other points as should fix, in one line each. After a review with only should fix findings, the worker fixes them, and no second review follows, so name each one exactly.
+Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use. A `must fix` is a fault that breaks the task, a later task, the build or a test. A criterion that no test proves is a `must fix` too. Give each other point as a `should fix` in one line. If you find only `should fix` points, the worker fixes them and no second review follows, so name each one exactly.
 
 <!-- part join -->
 ## The group that this task joins

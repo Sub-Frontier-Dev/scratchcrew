@@ -5,7 +5,7 @@
 #         "skill:" puts the body of that skill into the prompt, for a role whose
 #         main job the skill describes. HTML comments are removed.
 # skills: skills in ../skills that the worker can load when it needs them.
-# code: which code index tools the role gets: "full" (default), "short" or "none".
+# code: which code index tools the role gets: "full" (default), "basic" (find and read code), "short" or "none".
 # files: "write" if the file tools of the role can write and edit files. Else they only read.
 # helper_use: what a role with helpers gives to a helper of this role.
 
@@ -26,38 +26,44 @@ skills = []
 helper_use = "every question about code or a library, such as where something is defined, who calls it, or how a library call works in the version of the repository. It can search the web too."
 
 [planner]
-prompt = ["planner.md", "standards.md", "skill:planning", "shared.md", "code-index.md"]
+prompt = ["planner.md", "standards.md", "standards-plan.md", "skill:planning", "shared.md", "code-index.md"]
 skills = ["researching"]
 
 [coder]
 files = "write"
-prompt = ["coder.md", "standards.md", "change.md", "shared.md", "code-index.md"]
+code = "basic"
+prompt = ["coder.md", "standards.md", "change.md", "shared.md", "code-index-coder.md"]
 skills = ["debugging", "writing-tests"]
 
 [frontend]
 files = "write"
-prompt = ["frontend.md", "standards.md", "change.md", "shared.md", "code-index.md"]
+code = "basic"
+prompt = ["frontend.md", "standards.md", "change.md", "shared.md", "code-index-coder.md"]
 skills = ["debugging", "writing-tests"]
 
 [senior]
 files = "write"
-prompt = ["senior.md", "standards.md", "change.md", "shared.md", "code-index.md"]
+prompt = ["senior.md", "standards.md", "standards-plan.md", "change.md", "shared.md", "code-index.md"]
 skills = ["debugging", "writing-tests", "reviewing-changes", "researching", "planning"]
 
 [reviewer]
-prompt = ["reviewer.md", "standards.md", "skill:reviewing-changes", "shared.md", "code-index.md"]
+prompt = ["reviewer.md", "review-iteration.md", "standards.md", "standards-plan.md", "skill:reviewing-changes", "findings.md", "shared.md", "code-index.md"]
 skills = []
 
 [task-reviewer]
-prompt = ["reviewer.md", "standards.md", "skill:reviewing-changes", "shared.md", "code-index.md"]
+prompt = ["reviewer.md", "standards.md", "standards-plan.md", "skill:reviewing-changes", "findings.md", "shared.md", "code-index.md"]
+skills = []
+
+[plan-reviewer]
+prompt = ["reviewer.md", "review-plan.md", "standards.md", "standards-plan.md", "findings.md", "shared.md", "code-index.md"]
 skills = []
 
 # A second reviewer beside the reviewer, such as for a plan, on a model of another family, so that
 # each finds what the other misses.
 [reviewer-alternative]
-prompt = ["reviewer.md", "standards.md", "skill:reviewing-changes", "shared.md", "code-index.md"]
+prompt = ["reviewer.md", "review-plan.md", "standards.md", "standards-plan.md", "findings.md", "shared.md", "code-index.md"]
 skills = []
 
 [final-reviewer]
-prompt = ["reviewer.md", "final-reviewer.md", "standards.md", "skill:reviewing-changes", "shared.md", "code-index.md"]
+prompt = ["reviewer.md", "final-reviewer.md", "review-run.md", "standards.md", "standards-plan.md", "skill:reviewing-changes", "findings.md", "shared.md", "code-index.md"]
 skills = []

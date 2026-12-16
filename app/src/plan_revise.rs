@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail};
 use crate::config::Config;
 use crate::plan::{Heading, sections, splice};
 use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
+use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
 use crate::plan_session::PlanSession;
 use crate::{plan_fix, prompts};
@@ -43,7 +44,7 @@ fn written(plan: &str) -> String {
 }
 
 pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
-    revise_with(config, plan, review, checklist, &mut |task, session| {
+    let mut ask = |task: &Path, session: Option<&PlanSession>| {
         let mut env: Vec<(&str, &OsStr)> = Vec::new();
         match session {
             Some(session) => {
@@ -55,7 +56,8 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
             None => env.push(("PLAN", plan.as_os_str())),
         }
         planner(task, &env)
-    })
+    };
+    with_proofs(|proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str) -> Result<PathBuf> {
@@ -78,6 +80,7 @@ fn revise_with(
     plan_file: &Path,
     review_file: &Path,
     checklist_file: Option<&Path>,
+    proofs: &Proofs,
     ask: &mut dyn FnMut(&Path, Option<&PlanSession>) -> Result<String>,
 ) -> Result<Revised> {
     let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
@@ -123,6 +126,7 @@ fn revise_with(
         let kept = plan_check::check_cases_kept(&base, plan);
         found.errors.extend(kept.errors);
         found.warnings.extend(kept.warnings);
+        proofs.check(plan, &mut found);
         (found, Vec::new())
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(plan_file, &format!("revise-corrections-{round}"), text)?, session.as_ref());
@@ -154,6 +158,10 @@ mod tests {
         format!("## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n{}", rows.concat())
     }
 
+    fn no_proofs() -> Proofs<'static> {
+        Proofs::new(&|_| anyhow::bail!("no command runs in this test"))
+    }
+
     type Steps = Vec<(String, Option<String>)>;
 
     /// Revise a plan whose mark says `done` rounds, or that has no mark, under a limit of `most`
@@ -168,7 +176,7 @@ mod tests {
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         config.plan.review_rounds = most;
         let answer = format!("Status: done\n\n{}\n{}", task_7(), findings(&[ROW_1, ROW_2]));
-        let revised = revise_with(&config, &plan, &review, None, &mut |_, _| Ok(answer.clone()));
+        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()));
         std::fs::remove_dir_all(dir).unwrap();
         revised
     }
@@ -201,7 +209,7 @@ mod tests {
         std::fs::write(&review, review_text).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let (mut steps, mut texts) = (Vec::new(), Vec::new());
-        let revised = revise_with(&config, &plan, &review, None, &mut |task, session| {
+        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, session| {
             let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("plan.").trim_end_matches(".md").to_string();
             steps.push((step.clone(), session.map(|s| s.id.clone())));
             texts.push(std::fs::read_to_string(task).unwrap());
@@ -224,7 +232,7 @@ mod tests {
         std::fs::write(&review, REVIEW).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let mut texts = Vec::new();
-        let revised = revise_with(&config, &plan, &review, None, &mut |task, _| {
+        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, _| {
             let text = std::fs::read_to_string(task).unwrap();
             texts.push(text.clone());
             let final_state = if text.contains("Keep the line as it was") { latch } else { "the values of the last poll win." };
@@ -246,7 +254,7 @@ mod tests {
         std::fs::write(&review, REVIEW).unwrap();
         std::fs::write(&checklist, "- C1 the scan. Check: run it against a real server where possible.\n").unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
-        let error = revise_with(&config, &plan, &review, Some(&checklist), &mut |_, _| panic!("no planner starts")).unwrap_err().to_string();
+        let error = revise_with(&config, &plan, &review, Some(&checklist), &no_proofs(), &mut |_, _| panic!("no planner starts")).unwrap_err().to_string();
         std::fs::remove_dir_all(dir).unwrap();
         assert!(error.contains("- C1: \"where possible\""), "{error}");
     }
@@ -311,7 +319,7 @@ mod tests {
         std::fs::write(&review, "Status: done\n\n- must fix: the header is wrong.\n\n**Verdict:** fix first\n").unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let mut asked = 0;
-        let result = revise_with(&config, &plan, &review, None, &mut |_, _| {
+        let result = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| {
             asked += 1;
             Ok(String::new())
         });

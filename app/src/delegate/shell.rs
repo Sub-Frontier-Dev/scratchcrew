@@ -1,6 +1,6 @@
-//! `scratchcrew check`: one check command of `scratchcrew run` in the work tree of a task, in the same sandbox as
-//! the commands of a worker that writes. The command comes from a plan that a model wrote, so without
-//! a working bwrap it does not run.
+//! `scratchcrew check`: the check commands of `scratchcrew run` in the work tree of a task, in the same sandbox as
+//! the commands of a worker that writes: the `Check` of the task, then the check of the project. A
+//! command comes from a plan that a model wrote, so without a working bwrap none runs.
 
 use std::path::Path;
 use std::process::Command;
@@ -18,12 +18,13 @@ pub struct Check {
     pub repo: std::path::PathBuf,
     /// The work tree, where the command runs
     pub work: std::path::PathBuf,
-    /// A line for bash. A failed part of a list or of a pipe fails it, so `make test | tail` cannot
-    /// pass while the tests fail
-    pub command: String,
+    /// Lines for bash, run one after the other until one fails. A failed part of a list or of a
+    /// pipe fails a line, so `make test | tail` cannot pass while the tests fail
+    #[arg(required = true)]
+    pub commands: Vec<String>,
 }
 
-/// Runs the check and gives its exit status.
+/// Runs the commands and gives the exit status of the first that fails, or 0.
 pub fn run(config: &Config, check: &Check) -> Result<i32> {
     if !crate::sandbox_run::bwrap_works() {
         eprintln!("{}bwrap does not work here, so the check does not run. scratchcrew doctor says how to fix it", crate::sandbox_run::FAILURE);
@@ -42,11 +43,18 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
     sandbox::network(&mut vars, &scratchcrew)?;
     let room = sandbox::writing_room(&vars, &scratchcrew, &work, &left)?;
     let wrapper = crate::harness::sandbox_wrapper(&worker_dir);
-    let mut command = Command::new(&wrapper);
-    sandbox::in_room(&vars, &room)?.give(&mut command);
-    command.args(crate::sandbox_run::PROFILE).arg("--bind").args([&work, &work]).arg("--chdir").arg(&work);
-    command.args(["--", "bash", "-o", "errexit", "-o", "pipefail", "-c", &check.command]).current_dir(&work);
-    let status = command.status().with_context(|| format!("cannot run {}", wrapper.display()))?;
+    let in_room = sandbox::in_room(&vars, &room)?;
+    let mut status = 0;
+    for line in &check.commands {
+        let mut command = Command::new(&wrapper);
+        in_room.give(&mut command);
+        command.args(crate::sandbox_run::PROFILE).arg("--bind").args([&work, &work]).arg("--chdir").arg(&work);
+        command.args(["--", "bash", "-o", "errexit", "-o", "pipefail", "-c", line]).current_dir(&work);
+        status = super::turns::status_of(command.status().with_context(|| format!("cannot run {}", wrapper.display()))?);
+        if status != 0 {
+            break;
+        }
+    }
     left.hold();
-    Ok(super::turns::status_of(status))
+    Ok(status)
 }

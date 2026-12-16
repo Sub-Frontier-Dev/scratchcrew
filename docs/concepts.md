@@ -77,8 +77,9 @@ The [running a plan](running-a-plan.md) page shows these steps with real files.
 | `coder` | Does one planned task | Yes | Small and fast. Many run at once. |
 | `frontend` | Does one easy interface task | Yes | Small and fast |
 | `task-reviewer` | Reviews the change of one task | No | Stronger than the coder |
-| `reviewer` | Reviews plans and the whole merged change | No | Large, and another model than the coders |
-| `reviewer-alternative` | Reviews the plan beside the `reviewer`, on a model of another family | No | Another family than the planner and the reviewer |
+| `plan-reviewer` | Reviews the plan before any worker starts | No | Large, and another model than the planner |
+| `reviewer` | Reviews the whole merged change | No | Large, and another model than the coders |
+| `reviewer-alternative` | Reviews the plan beside the `plan-reviewer`, on a model of another family | No | Another family than the planner and the plan reviewer |
 | `final-reviewer` | Builds and runs the product against the checklist | No | The largest model that you have |
 | `researcher` | Collects facts from sources and the web | No | The smallest model that you have |
 | `code-researcher` | Collects facts from the code and its libraries | No | The smallest model that you have |
@@ -90,7 +91,7 @@ The planner, the senior and the reviewers can start helpers of the research role
 
 A role that writes works in its own git work tree, which is a second working folder of the same repository. Your folder stays as it is until a change is merged into it.
 
-Each role is a model, a prompt and a few settings. [Configuration](configuration.md) shows how to choose the models.
+Each role is a model, a prompt and a few settings. [Which model for which role](models/README.md) says what we saw in our tests, and [configuration](configuration.md) shows how to set the models.
 
 ## Why the strong model only decides
 

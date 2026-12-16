@@ -160,10 +160,10 @@ pub fn final_review(review: &crate::config::ReviewSettings) -> &'static str {
 }
 
 /// What the review of an iteration does, for the line of `scratchcrew status` and the last line of `scratchcrew
-/// run`. The orchestrator writes the task of that review, so both tell it what to ask for.
+/// run`. `scratchcrew delegate` tells the reviewer itself.
 pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str {
     match (review.iteration_runs_product, review.final_review) {
-        (true, _) => "runs the product too: the acceptance tests, the commands of the checklist and scenarios of its own. Ask for that in its task file",
+        (true, _) => "runs the product too: the acceptance tests, the commands of the checklist and scenarios of its own",
         (false, true) => "reads the merged change against the plan and the specification and runs nothing. The final review runs the product",
         (false, false) => "reads the merged change against the plan and the specification and runs nothing. The final review is off, so no review runs the product",
     }
@@ -172,10 +172,10 @@ pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str 
 fn plan_review(plan: &crate::config::PlanSettings) -> String {
     let alternative = crate::roles::SECOND_REVIEWER;
     let who = match (plan.second_reviewer, plan.second_reviewer_every_round) {
-        (true, true) => format!("reviewer and {alternative} at the same time in every round"),
-        (true, false) => format!("reviewer and {alternative} at the same time in the first round, then the reviewer alone"),
-        (false, true) => "reviewer only, as second_reviewer_every_round needs second_reviewer".to_string(),
-        (false, false) => "reviewer only".to_string(),
+        (true, true) => format!("plan-reviewer and {alternative} at the same time in every round"),
+        (true, false) => format!("plan-reviewer and {alternative} at the same time in the first round, then the plan-reviewer alone"),
+        (false, true) => "plan-reviewer only, as second_reviewer_every_round needs second_reviewer".to_string(),
+        (false, false) => "plan-reviewer only".to_string(),
     };
     format!("{who}, at most {} rounds of review and revision of one plan", plan.review_rounds)
 }
@@ -222,16 +222,16 @@ mod tests {
     #[test]
     fn the_status_names_the_reviewers_of_a_plan_and_its_rounds() {
         let mut plan = crate::config::PlanSettings::default();
-        assert_eq!(plan_review(&plan), "reviewer only, at most 5 rounds of review and revision of one plan");
+        assert_eq!(plan_review(&plan), "plan-reviewer only, at most 5 rounds of review and revision of one plan");
         plan.second_reviewer_every_round = true;
-        assert!(plan_review(&plan).starts_with("reviewer only, as second_reviewer_every_round needs second_reviewer"));
+        assert!(plan_review(&plan).starts_with("plan-reviewer only, as second_reviewer_every_round needs second_reviewer"));
         (plan.second_reviewer, plan.second_reviewer_every_round, plan.review_rounds) = (true, false, 2);
         assert_eq!(
             plan_review(&plan),
-            "reviewer and reviewer-alternative at the same time in the first round, then the reviewer alone, at most 2 rounds of review and revision of one plan"
+            "plan-reviewer and reviewer-alternative at the same time in the first round, then the plan-reviewer alone, at most 2 rounds of review and revision of one plan"
         );
         plan.second_reviewer_every_round = true;
-        assert!(plan_review(&plan).starts_with("reviewer and reviewer-alternative at the same time in every round,"));
+        assert!(plan_review(&plan).starts_with("plan-reviewer and reviewer-alternative at the same time in every round,"));
         let config: crate::config::Config = toml::from_str("[plan]\nsecond_reviewer = true\nsecond_reviewer_every_round = true\n").unwrap();
         assert!(config.plan.second_reviewer_every_round, "the table of scratchcrew.toml sets it");
         assert!(!crate::config::PlanSettings::default().second_reviewer_every_round, "off by default");

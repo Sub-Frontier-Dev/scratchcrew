@@ -6,6 +6,18 @@ code tools of scratchcrew serve. -->
 ## Automatic checks
 
 A script of the harness found these in the change. Treat each one as a finding to confirm.
+<!-- part change-staged -->
+## The change under review
+
+The last commit of your copy holds the change: `git diff HEAD~1` shows it. If your task names another range, use that range.
+<!-- part change-range -->
+## The change under review
+
+Your task names the range of the change. Give that range to `git diff`. If it names no range, the change is the last commit: `git diff HEAD~1`.
+<!-- part change-tree -->
+## The change under review
+
+The change is not committed. `git status` lists its files, and `git diff` shows the changed ones. Read each new file itself. If your task names a range, use that range.
 <!-- part plan-background -->
 ## The plan of the whole work
 
@@ -33,13 +45,13 @@ The planner answered questions of workers in the file {TEXT}. The answers are pa
 <!-- part graph-projects -->
 The projects of this task are: {TEXT}.
 <!-- part graph-projects-some -->
-The projects of this task nearest to it are: {TEXT} more. mcp__web__list_projects names all of them.
+The projects of this task nearest to it are: {TEXT} more. mcp__web__code_lookup searches all of them at once.
 <!-- part graph-no-project -->
 Name the project in the argument project. To search all projects of this task at once, use mcp__web__code_lookup.
 <!-- part graph-other-project -->
-The project `{TEXT}` does not belong to this task. To read a library of any version, also one that the build does not use, call mcp__web__code_index first with this repository as repo and the name of the library as library, such as group:artifact:version or name@version. Then use the project that it names.
+The project `{TEXT}` does not belong to this task. If you have the tool mcp__web__code_index, you can add a library in any version, also one that the build does not use. Give this repository as repo and the name of the library as library, such as group:artifact:version or name@version. Then use the project that it names.
 <!-- part code-repo -->
-The argument repo is the full path of the folder of a git repository, such as the folder that you work in. To search the code of a library, name its project in mcp__web__search_graph, mcp__web__search_code or mcp__web__get_code_snippet. mcp__web__list_projects names the projects of this task.
+The argument repo is the full path of the folder of a git repository, such as the folder that you work in. To search the code of a library, name its project in mcp__web__search_graph, mcp__web__search_code or mcp__web__get_code_snippet. The top of your task names the projects.
 <!-- part code-repo-project -->
 `{TEXT}` is a project of the code graph, not a repository. Search it with mcp__web__search_graph, mcp__web__search_code or mcp__web__get_code_snippet, with `{TEXT}` as project.
 <!-- part graph-nothing -->
@@ -66,16 +78,24 @@ A script checked your plan and found these errors. Fix each one. Then write the 
 
 {TEXT}
 <!-- part plan-sections -->
-A script puts each section that you write in place of the section with the same heading, and it keeps all other sections as they are. A ticket that you change keeps its number and its title. A new ticket takes a number that the plan does not use. To delete a ticket, for example after you merge it into another one, write the heading `## Task N: removed` and one line that says why. Then fix each `Depends on` that names it. To move a ticket to another number, write it in full at the new number, and write its old number with a new ticket or as removed. The script refuses an answer that puts a ticket at the number of another ticket, or that writes a ticket of the plan at a second number.
+A script puts each section that you write in place of the section with the same heading. It keeps all other sections as they are.
+- To change a ticket, keep its number and its title.
+- To add a ticket, take a number that the plan does not use.
+- To delete a ticket, write the heading `## Task N: removed` and one line that says why. Then fix each `Depends on` that names it.
+- To move a ticket, write it in full at the new number. Write its old number with a new ticket or as removed.
+
+The script refuses an answer that puts a ticket at the number of another ticket, or that writes a ticket of the plan at a second number.
 <!-- part plan-refused -->
 Your last answer would lose or double a ticket of the plan, so the script did not apply it. These tickets of the answer do that:
 {TEXT}
 <!-- part long-session -->
-Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it goes in circles, waits on a command that hangs, or misses a fact, step in: `scratchcrew worker {WORKER} --end-command` ends a hung command, and `scratchcrew worker {WORKER} --note 'TEXT'` continues its session with your note, such as the fact or a smaller next step. If it makes progress, let it go on.
+Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
+- `scratchcrew worker {WORKER} --end-command` ends a command that hangs.
+- `scratchcrew worker {WORKER} --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
 <!-- part checklist-escapes -->
 The checklist lets the proof of these lines drop out on this computer, so that a review can end with them not checked:
 {TEXT}
-The proof of a checklist line must be able to fail here. Name a check that this computer runs and that fails when the line is not met, such as a property of the built artifact that a command reads. A part that only another computer can run, such as a build for another CPU architecture, goes into the CI workflow, and the check here proves that the workflow runs it. Change these lines in the checklist, then run the command again.
+The proof of a checklist line must be able to fail here. Name a check that this computer runs and that fails if the line is not met. An example is a command that reads a property of the built artifact. Some parts can only run on another computer, such as a build for another CPU architecture. Put such a part into the CI workflow. The check here then proves that the workflow runs it. Change these lines in the checklist, then run the command again.
 <!-- part plan-drift -->
 The tickets also differ from your skeleton, which met its targets. Give each task back what the skeleton gave it:
 {TEXT}
@@ -95,7 +115,7 @@ Review {TEXT} of the task-reviewer: ship.
 <!-- part waited -->
 Your change waited for tasks {TEXT} of the plan. They are merged now, and the harness merged their code into your work tree. Their code is the intended state and takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part merged-work -->
-Other tasks of the plan merged their work while you worked, and the harness merged it into your work tree before your check, so that the check runs on what the merge of your change will give. Their work is merged already and takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
+Other tasks of the plan merged their work while you worked. Before your check, the harness merged that work into your work tree. So the check runs on what the merge of your change will give. Their work takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part base-moved -->
 Task {TEXT} of the plan, which your task builds on, changed after its review, and the harness merged that change into your work tree. Its change is the intended state of the code and takes priority over yours. Where the two conflict, keep the names, signatures, files and behavior of task {TEXT}, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part bad-arguments -->

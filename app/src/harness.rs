@@ -234,7 +234,8 @@ pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path
     let url = vars.get("SCRATCHCREW_URL").unwrap_or_else(|| config.mcp_url());
     let own = vars.get("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default();
     let view = worker.sandboxed.then(|| crate::sandbox::Inputs::of(vars).map(|i| crate::sandbox::View::new(&i))).transpose()?;
-    let launch = setup_crewhand(&crate::crewhand::Setup { worker, switches: &switches, scratchcrew: &scratchcrew, url, view: view.as_ref(), work, own: &own })?;
+    let setup = crate::crewhand::Setup { worker, switches: &switches, scratchcrew: &scratchcrew, url, view: view.as_ref(), work, own: &own, user_hooks: &config.hooks.worker };
+    let launch = setup_crewhand(&setup)?;
     // The code index notes build the index again when a build file changes after this stamp.
     if let Some(indexer) = &indexer {
         let patterns = indexer.build_file_patterns(work).await;
@@ -308,8 +309,16 @@ mod tests {
     }
 
     fn parts(w: &Worker, s: &Switches) -> Result<(Vec<String>, Vec<String>)> {
-        let setup =
-            crate::crewhand::Setup { worker: w, switches: s, scratchcrew: Path::new("/bin/scratchcrew"), url: "http://o/mcp".into(), view: None, work: Path::new("/w"), own: "" };
+        let setup = crate::crewhand::Setup {
+            worker: w,
+            switches: s,
+            scratchcrew: Path::new("/bin/scratchcrew"),
+            url: "http://o/mcp".into(),
+            view: None,
+            work: Path::new("/w"),
+            own: "",
+            user_hooks: &[],
+        };
         let part = serde_json::to_value(crate::crewhand::worker(&setup)?)?;
         let names = |key: &str, field: &str| part[key].as_array().unwrap().iter().map(|h| h[field].as_str().unwrap().to_string()).collect();
         Ok((names("hooks", "event"), names("tools", "name")))

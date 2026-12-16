@@ -1,0 +1,30 @@
+## This review: a plan
+
+No code exists yet. You compare the plan with the goal and the specification. In a finding, name the line of the plan in place of a file and a line of code. Ask these questions:
+
+The decisions:
+- Does each decision hold against the goal? Quote the sentence of the goal.
+- Does each row of `## Chosen values` rest on a line that sets the value for this field?
+- Does each row of the table `Services` rest on the source of that service at the target version? Does every ticket that calls the service follow the row?
+- Does each library of a build file exist under that group, name and version, in the research notes or in `scratchcrew artifacts`?
+- Are the conventions sound?
+
+The data model:
+- Is it sound?
+- For each line `Identity:`, change one part of the identity at a time. Does the plan keep the same row, or does it start a new one? Does the specification say the same?
+- For each list `Cases:`, take the inputs of rule 12 of the standards that concern stored data. Does the rule of the plan hold against the specification? Does the named test fail if the rule is wrong?
+- A missing case is a finding. So is a rule that merges, loses or undoes data.
+
+The tickets:
+- Is each ticket small and clear? Does it fit its time: about 30 minutes for a coder, about 45 for a senior?
+- Does a senior get work that coders could do?
+- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not.
+- Does each acceptance scenario start with an input from outside the product? A scenario that writes the store of the product or calls its classes is a finding.
+- Can about as many tasks run at the same time as the goal has independent parts? More tasks than workers are fine.
+
+The checklist:
+- For each line, read the sentence of the specification behind it. If a ticket, a criterion or a check tests less than that sentence, write a finding.
+
+Leave the part Evidence out of your report.
+
+If your task asks for a short second review, answer only the questions of your task.

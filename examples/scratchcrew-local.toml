@@ -30,3 +30,16 @@ parallel = 4
 # model = "your-larger-model"
 # [roles.reviewer]
 # model = "your-larger-model"
+
+# A program of yours that hears of each escalation, each merged task and the end of a run, for
+# example to show a desktop notice. See "A notice when the run needs you" in docs/running-a-plan.md.
+# [hooks]
+# run = ["~/.config/scratchcrew/hooks/notify"]
+
+# A program of yours that a worker runs after each compaction, for example to give the key part of
+# its task again. It runs outside the sandbox with your rights, so keep it where no worker can
+# write. See "Hooks of your own for workers" in docs/configuration.md.
+# [[hooks.worker]]
+# event = "after_compact"
+# command = ["~/.config/scratchcrew/hooks/restate-task"]
+# roles = ["coder", "senior"]

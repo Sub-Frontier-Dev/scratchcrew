@@ -119,10 +119,13 @@ impl Decisions {
 /// start each task twice. `load` runs only under the gate and after the try of the lock: a run
 /// that ends holds both until its last save, so a start that waited at the gate never goes on
 /// with the state from before that save.
-pub(super) fn lock_or_hand_over(folder: &RunFolder, decisions: &Decisions, load: impl FnOnce() -> Result<RunState>) -> Result<Option<(Held, RunState)>> {
+pub(super) fn lock_or_hand_over(folder: &RunFolder, decisions: &Decisions, own_only: bool, load: impl FnOnce() -> Result<RunState>) -> Result<Option<(Held, RunState)>> {
     let gate = folder.take_gate()?;
     if let Some(held) = Held::try_take(flock::open(&folder.lock())?).with_context(|| format!("cannot lock {}", folder.lock().display()))? {
         return Ok(Some((held, load()?)));
+    }
+    if own_only {
+        bail!("another scratchcrew run of this plan runs now, and --project-check changes only a run that this call starts. Give it with --resume after the run has ended");
     }
     if decisions.is_empty() {
         bail!("another scratchcrew run of this plan runs now");
@@ -430,6 +433,7 @@ pub(super) mod tests {
             jobs: None,
             checks: 1,
             check_minutes: 1,
+            project_check: None,
             resume: true,
             decisions: Decisions::default(),
             poll: std::time::Duration::from_millis(10),
@@ -455,7 +459,44 @@ pub(super) mod tests {
             memory: Default::default(),
             queued_since: HashMap::new(),
             lock: None,
+            notify: super::super::notify::Notifier::new(&[], Path::new("/")),
         }
+    }
+
+    #[test]
+    fn the_check_of_a_task_is_its_own_then_that_of_the_project() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-checks-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = dir.join("plan.md");
+        std::fs::write(&plan, "## Task 1: one\n\nRole: coder\nCheck: `make test`\n\n## Task 2: two\n\nRole: coder\n").unwrap();
+        let config = crate::config::Config::default();
+        let mut run = runner(&config, &plan, RunState::default());
+        assert_eq!((run.checks_of(1), run.checks_of(2)), (vec!["make test".to_string()], vec![]), "without a check of the project");
+        run.state.project_check = Some("lint --all".into());
+        assert_eq!((run.checks_of(1), run.checks_of(2)), (vec!["make test".to_string(), "lint --all".into()], vec!["lint --all".to_string()]));
+        run.state.tasks.insert(1, Task { check_command: Some("make unit".into()), ..Task::new("coder") });
+        assert_eq!(run.checks_of(1), ["make unit", "lint --all"], "a check of the orchestrator keeps the check of the project");
+        run.state.project_check = Some("lint || true".into());
+        assert_eq!((run.check_line(1), run.check_line(2)), ("(make unit) && (lint || true)".to_string(), "lint || true".to_string()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_check_of_the_project_is_refused_while_another_run_of_the_plan_runs() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-project-{}", crate::config::random_hex(6)));
+        let folder = RunFolder::of(&dir.join("plan.md"));
+        std::fs::create_dir_all(folder.path()).unwrap();
+        let tasks = BTreeMap::from([(2, Task { state: State::Failed, ..Task::new("coder") })]);
+        RunState { tasks, project_check: Some("lint".into()), ..RunState::default() }.save(&folder.state()).unwrap();
+        let held = Held::try_take(flock::open(&folder.lock()).unwrap()).unwrap().unwrap();
+        let decisions = Decisions { done: vec![2], ..Decisions::default() };
+        let refused = lock_or_hand_over(&folder, &decisions, true, || RunState::load(&folder.state())).unwrap_err();
+        assert!(refused.to_string().contains("--project-check changes only a run that this call starts"), "{refused}");
+        assert!(folder.pending_decisions().unwrap().is_empty(), "the decisions of a refused call are not handed over either");
+        drop(held);
+        let (_, state) = lock_or_hand_over(&folder, &decisions, true, || RunState::load(&folder.state())).unwrap().unwrap();
+        assert_eq!(state.project_check.as_deref(), Some("lint"), "the state keeps the check of the project for a resume");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -528,7 +569,7 @@ pub(super) mod tests {
         let start = {
             let folder = RunFolder::of(&dir.join("plan.md"));
             std::thread::spawn(move || {
-                let started = lock_or_hand_over(&folder, &decisions, || RunState::load(&folder.state()));
+                let started = lock_or_hand_over(&folder, &decisions, false, || RunState::load(&folder.state()));
                 tx.send(()).unwrap();
                 started.map(|s| s.map(|(_, state)| state))
             })

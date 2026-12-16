@@ -69,7 +69,7 @@ Check: `python3 -m unittest`
 Depends on: none.
 ```
 
-Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. Before the tasks, the plan has a section `## Chosen values` that says `none`, because the plan chooses no value that the goal leaves open.
+Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. Before the tasks, the plan has a section `## Chosen values` that says `none`, because the plan chooses no value that the goal leaves open. The section `## Facts to prove` lists the facts about your computer and your build that the tickets rest on, each with a command. `scratchcrew plan make` runs these commands in a copy of the repository before any worker starts, and a fact that does not hold goes back to the planner.
 
 Check the form of the plan:
 
@@ -93,13 +93,13 @@ Each ticket has the fields of its role. Each `Depends on` points to an earlier t
 
 ## Review the plan
 
-The plan decides most of a run, so reviewers read it before any worker starts. Give the goal and the plan to a `reviewer`:
+The plan decides most of a run, so reviewers read it before any worker starts. Give the goal and the plan to a `plan-reviewer`:
 
 ```bash
-PLAN=plan.md scratchcrew delegate reviewer review-task.md
+PLAN=plan.md scratchcrew delegate plan-reviewer review-task.md
 ```
 
-The task file asks the reviewer to check each decision of the plan against the goal. Ask for findings as numbered lines that start with their severity:
+The task file names the goal, the plan and the checklist. The reviewer knows what to check in a plan. Ask for findings as numbered lines that start with their severity:
 
 ```text
 1. must fix: task 2 does not return exit status 2 for a missing file (goal, last line).
@@ -122,6 +122,8 @@ The settings `[plan]` in [configuration](configuration.md#plan) set a second rev
 scratchcrew run plan.md --checklist checklist.md
 ```
 
+If you revised the plan, use the newest file here and in all commands below, such as `plan-v2.md`.
+
 `scratchcrew run` does this for each task:
 
 1. It starts the task when the tasks of its `Depends on` line are merged. It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
@@ -138,8 +140,21 @@ These options set the limits:
 | `--jobs N` | The most workers and reviews at once. The setting `parallel` of a role caps that role too. |
 | `--checks N` | The most `Check` commands at once. The default is 2. |
 | `--check-minutes N` | A check that runs longer fails. The default is 30. |
+| `--project-check COMMAND` | A check of the whole project for every task, such as a linter. See below. |
 
-A task without a `Check` field has no check. The report of the worker and the review decide.
+A task without a `Check` field has no check, unless the run has a check of the project. The report of the worker and the review decide.
+
+### A check for every task
+
+Some rules hold for the whole project, such as a linter or a format check. Give such a command once, for the whole run:
+
+```bash
+scratchcrew run plan.md --project-check 'make lint'
+```
+
+It runs after the `Check` of each task, in the same sandbox and in the same work tree, before the merge. A task without a `Check` gets it too. If it fails, the worker gets its output back, as for a failed `Check`.
+
+The run keeps the command in its state. A `--resume` without the option keeps it, and a `--resume` with the option replaces it. `--project-check ''` removes it. A new command takes effect only in a call that runs the run itself, so give it after the run has stopped. `--set-check` changes only the `Check` of one task.
 
 `scratchcrew run` also looks at the free memory of the computer before it starts a job. See [configuration](configuration.md#run).
 
@@ -209,6 +224,46 @@ While the run goes on, the same command hands the decision to the running run. I
 If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew run plan.md --resume` without a decision. It reads its state and goes on. Without `--resume`, it refuses to start when a state file exists.
 
 The exit status is 0 if every task is merged, 3 if escalations remain, and 1 for an error of `scratchcrew run`.
+
+## A notice when the run needs you
+
+A run can take hours. A program of yours can tell you when a task needs a decision, when a task is merged, and when the run ends. Name it in `scratchcrew.toml`:
+
+```toml
+[hooks]
+run = ["~/.config/scratchcrew/hooks/notify"]
+```
+
+`scratchcrew run` starts the program once for each event and writes one JSON object to its standard input:
+
+```json
+{"event": "escalation", "plan": "/work/plan.md", "task": 3, "state": "failed", "reason": "the check `make test` fails after 2 workers"}
+{"event": "merged", "plan": "/work/plan.md", "task": 2}
+{"event": "run_end", "plan": "/work/plan.md", "status": 3, "merged": 5, "tasks": 6, "escalated": [3], "text": "scratchcrew run: 5 of 6 tasks are merged and reviewed, after 42 minutes. …"}
+```
+
+`status` is the exit status of `scratchcrew run`. This program shows a desktop notice. It needs `jq` and `notify-send`:
+
+```sh
+#!/bin/sh
+notice=$(cat)
+field() { printf '%s' "$notice" | jq -r "$1"; }
+case $(field .event) in
+  escalation) notify-send "Task $(field .task) needs a decision" "$(field .reason)" ;;
+  run_end) notify-send "The run ended" "$(field .text)" ;;
+esac
+```
+
+This one sends each event to a web address of yours:
+
+```sh
+#!/bin/sh
+curl -fsS --max-time 5 -H 'Content-Type: application/json' --data-binary @- https://hooks.example.org/scratchcrew
+```
+
+The program never holds up the run. It runs beside the run, and it gets 10 seconds. Then scratchcrew stops it. If it cannot start, fails or runs too long, `scratchcrew run` writes a warning to its log and goes on. At the end, `scratchcrew run` waits for the last programs, at most for those 10 seconds, after the run has ended.
+
+The program runs outside the sandbox with the rights of your user. Keep it in a folder that no worker can write, as [hooks of your own for workers](configuration.md#hooks-of-your-own-for-workers) says.
 
 ## After the run
 

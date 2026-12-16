@@ -34,8 +34,11 @@ A test of `scratchcrew` gives it a specification and measures how good the resul
 | File | Reaches | Put here |
 |---|---|---|
 | `standards.md` | the planner, the writers and the reviewers | rules for the code itself. The planner plans for them, the coder follows them and the reviewer checks them. |
+| `standards-plan.md` | the planner, the senior and the reviewers | the rules 9 to 12: the data model and what a check must prove. The planner puts what applies into a ticket. |
 | `change.md` | coder, frontend, senior | how to change files and prove the change |
 | `shared.md` | every role, also the scout on the smallest model | only rules that every role needs. Keep it short. |
+| `findings.md` | every reviewer | the form of a finding |
+| `review-*.md`, `final-reviewer.md` | one kind of review | what this kind of review checks and which commands it runs |
 | `<role>.md` | one role | the job of the role, its method and its report form |
 | `worker/skills/<name>` | the roles that `roles.toml` names | a procedure that a role needs only sometimes. A `skill:NAME` entry puts the main skill of a role into its prompt. |
 | `skills/orchestrate/SKILL.md` | the orchestrator | its loop, the roles to pick and the decisions that are left to it |
@@ -54,6 +57,9 @@ Each line goes into every request of every worker of that role. Small models fol
 ## 5. Write for a small model
 
 - Plain English as `AGENTS.md` demands: short sentences, active voice, one instruction in each sentence.
+- Put the condition before the command: "If the build fails, read the log." Explain a term before you use it.
+- A list in place of a sentence with three or more parts. The test `no_prompt_has_an_overlong_sentence_or_the_review_of_another_role` fails if a sentence has more than 40 words or a paragraph more than 100. That is a limit, not a goal.
+- Tell a role only about its own work. A model must not have to find out where in the process it stands. If the harness knows something, such as the kind of review or the range of a change, let the harness write it into the task.
 - Concrete words. Do not write "as needed", "appropriate" or "etc.". Name each thing the same way each time.
 - No shouting, such as capitals or "CRITICAL". Strong words make models overdo a rule.
 - Give an example with input and the expected output, in place of a long description.
@@ -72,6 +78,11 @@ Each line goes into every request of every worker of that role. Small models fol
 
 ## 7. Finish the change
 
+- Read the whole prompt of each role that your change reaches, from top to bottom: the files that `roles.toml` lists for it, in that order, and `helpers.md`. One file can look right while two files contradict each other. Ask for each line:
+  - Does it apply to this role?
+  - Can the role do it, with its tools and its rights?
+  - Does another line say something else?
+  - Does a cited rule number, section or file still exist, and does it say what the line claims?
 - Update the table in `docs/development.md` that says which file reaches which role.
 - If a role changes, update the role tables in `docs/concepts.md` and `skills/orchestrate/SKILL.md` too.
 - Give the reason in the commit message. Say whether it rests on a source that you can link, on a test that you ran, or on your judgment.

@@ -281,7 +281,7 @@ mod tests {
             })
         };
         for n in 0..2000 {
-            let started = super::super::decide::lock_or_hand_over(&folder, &Default::default(), || Ok(RunState::default()));
+            let started = super::super::decide::lock_or_hand_over(&folder, &Default::default(), false, || Ok(RunState::default()));
             assert!(started.as_ref().is_ok_and(Option::is_some), "start {n} saw a run: {started:?}");
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);

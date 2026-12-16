@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check the comments of the change of a work tree.
 
-Usage: comments.py WORKTREE CHANGE
+Usage: comments.py WORKTREE CHANGE [NAME...]
 CHANGE is the JSON of "scratchcrew change": the files of the change and the lines that it wrote.
+Each NAME is a checklist line that the task or its plan names, such as C12.
 It prints nothing if all is well. Otherwise it prints findings for the worker or the
 reviewer. The exit status is always 0, because the checks only advise.
 """
@@ -27,6 +28,11 @@ HISTORY = re.compile(
     r"\bformerly\b|\biteration \d|(?-i:\b(?:Task|Ticket|Review) #?\d{1,3}\b)|\bwas changed\b|\bnow uses\b",
     re.IGNORECASE,
 )
+
+
+def names_pattern(names):
+    """A pattern for the given names as words of their own, or None without names."""
+    return re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b") if names else None
 
 
 def load_change(path):
@@ -92,6 +98,7 @@ def classify(lines, kind):
 
 def main():
     root, change = Path(sys.argv[1]), load_change(sys.argv[2])
+    checklist = names_pattern(sys.argv[3:])
     findings = []
     for name in change["files"]:
         path = root / name
@@ -108,7 +115,7 @@ def main():
         if total >= MIN_LINES and len(comments) / total > MAX_RATIO:
             findings.append(f"{name}: {round(100 * len(comments) / total)}% of the lines are comments, in the lines that this change wrote. The limit is {round(100 * MAX_RATIO)}%. Delete the comments that repeat the code or tell history.")
         for number, text in comments:
-            if HISTORY.search(text):
+            if HISTORY.search(text) or (checklist and checklist.search(text)):
                 findings.append(f"{name}:{number}: a comment that tells history or points to the plan, the spec or a review: {text[:90]}")
     if findings:
         print("Comment check of the harness. Fix these: a comment says why the code is so, as it is now.")

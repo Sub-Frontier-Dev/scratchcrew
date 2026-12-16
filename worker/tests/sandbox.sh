@@ -21,6 +21,10 @@ grep -q java-runs <<<"$out" || fail "a worker cannot run a toolchain: $out"
 grep -q 'gpu = "auto"' <<<"$out" || fail "a worker cannot read scratchcrew.toml: $out"
 grep -q cached "$fake/.cache/scratchcrew/workers/gradle/probe" 2>/dev/null || fail "a worker cannot write the shared Gradle cache: $out"
 [ ! -e "$fake/.bashrc" ] || fail "a worker wrote into the real home folder"
+# The hooks of the user run outside the sandbox, so no command may change them or the settings.
+mkdir -p "$fake/.config/scratchcrew/hooks" && printf '#!/bin/sh\n' >"$fake/.config/scratchcrew/hooks/tell"
+for shown in 1 0; do box writes 'echo changed >>~/.config/scratchcrew/scratchcrew.toml; echo changed >>~/.config/scratchcrew/hooks/tell' SCRATCHCREW_SANDBOX_HOME=$shown >/dev/null; done
+! grep -q changed "$fake/.config/scratchcrew/scratchcrew.toml" "$fake/.config/scratchcrew/hooks/tell" || fail "a command changed the settings or a hook of the user"
 grep -q var-tmp-writable <<<"$out" || fail "a worker that writes cannot write /var/tmp: $out"
 [ ! -e /var/tmp/probe ] || fail "a worker wrote into the /var/tmp of the computer"
 # No command can swap a folder that a later command gets mounted for a link to a hidden one: its

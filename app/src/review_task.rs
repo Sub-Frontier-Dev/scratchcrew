@@ -185,7 +185,10 @@ mod tests {
         );
         assert!(full.contains("A claim in the report is not proof. The change is merged already"), "{full}");
         for text in [&full, &plain] {
-            assert!(text.contains("Review only this change.") && text.contains("Would the test fail if the behavior were wrong?"), "the method is in every review task: {text}");
+            assert!(
+                text.contains("Review only this change.") && text.contains("Ask if the test would fail if the behavior were wrong."),
+                "the method is in every review task: {text}"
+            );
         }
         assert!(full.contains("This task joins the tasks 2, 3 of the plan. Their changes and this one together: `git diff abc123 HEAD`."));
         assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));

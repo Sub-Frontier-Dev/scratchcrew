@@ -47,6 +47,7 @@ pub struct Config {
     pub worker: WorkerSettings,
     pub plan: PlanSettings,
     pub review: ReviewSettings,
+    pub hooks: crate::user_hooks::Hooks,
 }
 
 /// Which reviews a run gets after its plan. A review costs mostly input tokens, because the change,
@@ -336,6 +337,7 @@ impl Default for Config {
             worker: WorkerSettings::default(),
             plan: PlanSettings::default(),
             review: ReviewSettings::default(),
+            hooks: crate::user_hooks::Hooks::default(),
         }
     }
 }
@@ -404,11 +406,15 @@ impl Config {
     /// Read `scratchcrew.toml`. A missing file means the default settings.
     pub fn load(dir: &Path) -> Result<Config> {
         let path = dir.join("scratchcrew.toml");
-        match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("bad {}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
-        }
+        let mut config: Config = match std::fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("bad {}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        };
+        let roles = config.roles.clone();
+        let known = |role: &str| roles.contains_key(role) || crate::roles::BUILT_IN.contains(&role);
+        config.hooks.resolve(home, known).with_context(|| format!("bad {}", path.display()))?;
+        Ok(config)
     }
 }
 

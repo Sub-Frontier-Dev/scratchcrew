@@ -9,6 +9,7 @@ pub mod folder;
 mod jobs;
 mod long;
 mod memory;
+pub mod notify;
 mod process;
 pub mod state;
 pub mod wait;
@@ -51,6 +52,8 @@ pub struct Options {
     pub jobs: Option<u32>,
     pub checks: u32,
     pub check_minutes: u64,
+    /// A new check of the whole project for each task. None keeps the one of the run.
+    pub project_check: Option<String>,
     pub resume: bool,
     pub decisions: Decisions,
     pub poll: Duration,
@@ -141,6 +144,7 @@ struct Runner<'a> {
     /// such as the order of the merges for the reviews. Not saved: a resume starts the order anew.
     queued_since: HashMap<(u64, u8), f64>,
     lock: Option<crate::flock::Held>,
+    notify: notify::Notifier,
 }
 
 pub async fn run(config: &Config, options: Options) -> Result<i32> {
@@ -158,9 +162,13 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
     let repo = git::top(&std::env::current_dir()?).context("run scratchcrew run inside the git repository of the work");
     let folder = RunFolder::of(&plan_file);
     let dir = folder.path().to_path_buf();
-    let Some((lock, state)) = decide::lock_or_hand_over(&folder, &options.decisions, || start_state(&folder, &plan_file, options.resume))? else {
+    let own_only = options.project_check.is_some();
+    let Some((lock, mut state)) = decide::lock_or_hand_over(&folder, &options.decisions, own_only, || start_state(&folder, &plan_file, options.resume))? else {
         return Ok(0);
     };
+    if let Some(command) = &options.project_check {
+        state.project_check = Some(command.clone()).filter(|c| !c.trim().is_empty());
+    }
     let repo = repo?;
     let checklist = options.checklist.as_ref().map(|f| std::fs::read_to_string(f).with_context(|| format!("cannot read {}", f.display()))).transpose()?;
     // The workers of the run need the code index, so the run does not start without it.
@@ -172,6 +180,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
     } else {
         None
     };
+    let notify = notify::Notifier::new(&config.hooks.run, &folder.log());
     let mut runner = Runner {
         config,
         repo,
@@ -191,6 +200,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         index_due: false,
         memory: memory::Memory::default(),
         queued_since: HashMap::new(),
+        notify,
         options,
         lock: Some(lock),
     };
@@ -316,6 +326,8 @@ impl Runner<'_> {
                 let status = self.finish();
                 drop(self.lock.take());
                 drop(gate);
+                // After the lock: a caller that waits for the end of the run does not wait for these.
+                self.notify.wait();
                 return Ok(status);
             }
             tokio::time::sleep(self.options.poll).await;
@@ -389,7 +401,7 @@ impl Runner<'_> {
         } else {
             String::new()
         };
-        let has_check = self.check_of(n).is_some();
+        let has_check = !self.checks_of(n).is_empty();
         let check_wrong = outcome.check_wrong.clone().or_else(|| report::check_wrong(&report));
         let waits_for = self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() });
         let task = self.task(n);
@@ -418,12 +430,23 @@ impl Runner<'_> {
         named.into_iter().filter(|w| *w != n && self.tasks.contains_key(w) && !graph.ancestors(*w).contains(&n)).collect()
     }
 
-    fn check_of(&self, n: u64) -> Option<String> {
-        self.state.tasks.get(&n).and_then(|t| t.check_command.clone()).or_else(|| self.tasks.get(&n).and_then(|t| t.check.clone()))
+    /// The commands of the check of task `n`: its own, from the orchestrator or the plan, then the
+    /// check of the project.
+    fn checks_of(&self, n: u64) -> Vec<String> {
+        let own = self.state.tasks.get(&n).and_then(|t| t.check_command.clone()).or_else(|| self.tasks.get(&n).and_then(|t| t.check.clone()));
+        own.into_iter().chain(self.state.project_check.clone()).collect()
+    }
+
+    /// The check of task `n` as one line for the log and the worker. It is never run.
+    fn check_line(&self, n: u64) -> String {
+        match self.checks_of(n).as_slice() {
+            [one] => one.clone(),
+            all => all.iter().map(|c| format!("({c})")).collect::<Vec<_>>().join(" && "),
+        }
     }
 
     fn check_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
-        let command = self.check_of(n).unwrap_or_default();
+        let command = self.check_line(n);
         let passed = code == Some(0);
         let output = tail(&job.out, 40);
         let stopped = job.stopped.then_some(self.options.check_minutes);
@@ -466,6 +489,9 @@ impl Runner<'_> {
         let (now_state, worker) = (task.state, task.worker.clone());
         if now_state != before {
             self.event(Event::State { id: worker, task_no: n, state: now_state.name() });
+            if now_state == State::Merged {
+                self.notify.send(&notify::Notice::Merged { plan: &self.plan_file, task: n });
+            }
         }
         match effect {
             Effect::Wait => {}
@@ -483,7 +509,9 @@ impl Runner<'_> {
     fn escalation(&mut self, n: u64) {
         self.state.escalations += 1;
         let task = &self.state.tasks[&n];
-        self.say(&format!("escalation: task {n} is {}: {}", task.state.name(), task.reason.clone().unwrap_or_default()));
+        let (state, reason) = (task.state.name(), task.reason.clone().unwrap_or_default());
+        self.say(&format!("escalation: task {n} is {state}: {reason}"));
+        self.notify.send(&notify::Notice::Escalation { plan: &self.plan_file, task: n, state: &state, reason: &reason });
     }
 
     /// After a merge of a blocking task that fixes its review: each task that builds on it and is not
@@ -777,7 +805,10 @@ impl Runner<'_> {
         for line in &lines {
             self.say(line);
         }
-        if escalated.is_empty() && merged == tasks.len() { 0 } else { ESCALATED }
+        let status = if escalated.is_empty() && merged == tasks.len() { 0 } else { ESCALATED };
+        let (tasks, text) = (tasks.len(), lines[0].clone());
+        self.notify.send(&notify::Notice::RunEnd { plan: &self.plan_file, status, merged, tasks, escalated, text: &text });
+        status
     }
 }
 

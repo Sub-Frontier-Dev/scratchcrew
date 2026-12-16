@@ -8,8 +8,8 @@ use serde::Deserialize;
 use crate::config::Config;
 
 /// The roles that scratchcrew knows without a table in `scratchcrew.toml`, each with an entry in `worker/prompts/roles.toml`.
-pub const BUILT_IN: [&str; 11] =
-    ["planner", "senior", "coder", "frontend", "researcher", "code-researcher", "scout", "reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer"];
+pub const BUILT_IN: [&str; 12] =
+    ["planner", "senior", "coder", "frontend", "researcher", "code-researcher", "scout", "reviewer", "plan-reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer"];
 
 /// The role of the second reviewer of a plan, which the setting `second_reviewer` of `[plan]`
 /// turns on.
@@ -126,12 +126,12 @@ impl Role {
             bail!("the role {FINAL_REVIEWER} is off: the setting final_review of [review] in scratchcrew.toml is false. The run ends after its last iteration");
         }
         // Without its own settings, the code researcher is the researcher with more tools, and
-        // the task reviewer and the final reviewer are the reviewer. The alternative reviewer
+        // the reviewers of a plan, of a task and of the product are the reviewer. The alternative reviewer
         // takes the settings of the senior, so that it runs on another model than the reviewer
         // and the planner, and its blind spots differ from theirs.
         let like = match name {
             "code-researcher" => "researcher",
-            "task-reviewer" | "final-reviewer" => "reviewer",
+            "plan-reviewer" | "task-reviewer" | "final-reviewer" => "reviewer",
             "reviewer-alternative" => "senior",
             _ => name,
         };
@@ -141,7 +141,7 @@ impl Role {
         }
         let usual: &[&str] = match name {
             "planner" => &["scout", "researcher", "code-researcher"],
-            "senior" | "reviewer" | "reviewer-alternative" | "task-reviewer" | "final-reviewer" => &["scout", "researcher", "code-researcher"],
+            "senior" | "reviewer" | "plan-reviewer" | "reviewer-alternative" | "task-reviewer" | "final-reviewer" => &["scout", "researcher", "code-researcher"],
             _ => &[],
         };
         // An empty list of helper roles or max_helpers = 0 means no helpers, and so no helper tools.
@@ -183,7 +183,7 @@ mod tests {
         let mut config = Config::default();
         config.plan.second_reviewer = true;
         let research = Some((vec!["scout".to_string(), "researcher".to_string(), "code-researcher".to_string()], 8));
-        for name in ["reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer", "senior"] {
+        for name in ["reviewer", "plan-reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer", "senior"] {
             assert_eq!(helpers(&config, name), research, "{name}");
         }
         assert_eq!(helpers(&config, "planner").map(|h| h.0.len()), Some(3), "the planner has the scout too");
@@ -201,6 +201,7 @@ mod tests {
         let model = |config: &Config, name: &str| Role::resolve(config, name).unwrap().model;
         assert_eq!(model(&config, "reviewer-alternative"), "model-b", "another model than the reviewer");
         assert_eq!(model(&config, "task-reviewer"), "model-a", "the other reviewers stay with the reviewer");
+        assert_eq!(model(&config, "plan-reviewer"), "model-a");
         config.roles.entry("reviewer-alternative".into()).or_default().model = Some("model-c".into());
         assert_eq!(model(&config, "reviewer-alternative"), "model-c");
         let mut bare = Config::default();
@@ -219,7 +220,7 @@ mod tests {
         config.review.final_review = false;
         let error = Role::resolve(&config, FINAL_REVIEWER).unwrap_err().to_string();
         assert!(error.contains("final_review of [review]"), "{error}");
-        assert!(Role::resolve(&config, "reviewer").is_ok(), "the review of an iteration and of a plan stays");
+        assert!(Role::resolve(&config, "reviewer").is_ok(), "the review of an iteration stays");
     }
 
     #[test]

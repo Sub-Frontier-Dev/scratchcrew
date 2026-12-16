@@ -58,7 +58,7 @@ impl Turn {
     }
 }
 
-pub(super) fn status_of(status: ExitStatus) -> i32 {
+pub(crate) fn status_of(status: ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }

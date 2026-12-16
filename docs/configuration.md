@@ -55,7 +55,7 @@ A few roles take the settings of another role when they have no table of their o
 | Role | Takes the settings of |
 |---|---|
 | `code-researcher` | `researcher` |
-| `task-reviewer`, `final-reviewer` | `reviewer` |
+| `plan-reviewer`, `task-reviewer`, `final-reviewer` | `reviewer` |
 | `reviewer-alternative` | `senior` |
 
 ### Two servers
@@ -142,6 +142,32 @@ After a review, `scratchcrew run` sends the findings into the session of the wor
 
 A model that reasons sends its reasoning in a field of its answer. `reasoning_history = "keep"` sends the reasoning of earlier answers back with each request. `"drop"` leaves it out and makes each request smaller. Some APIs ask for it back when a request has tools. `reasoning_field` names the field that it goes back in, such as `reasoning_content`.
 
+### Hooks of your own for workers
+
+A worker runs in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand). crewhand can run a program of yours at points of the loop of a worker: before or after a tool call, after an answer, around a compaction, and at the start and the end of a run. The file `docs/hooks.md` of crewhand describes each event, the JSON that the program gets, and its answer. Add one table for each hook:
+
+```toml
+[[hooks.worker]]
+event = "after_compact"
+command = ["~/.config/scratchcrew/hooks/restate-task"]
+roles = ["coder", "senior"]
+
+[[hooks.worker]]
+event = "before_tool"
+command = ["~/.config/scratchcrew/hooks/fix-paths"]
+tools = ["read", "write", "edit"]
+timeout_secs = 10
+```
+
+The hooks of a worker come before the hooks of scratchcrew. A `before_tool` hook can deny a call, or correct its arguments. It cannot get a call past the sandbox: crewhand asks the sandbox hook of scratchcrew about each corrected call, and that hook judges the arguments that run.
+
+A hook of yours runs outside the sandbox, with all the rights of your user. It can read your keys and change every file that you can change. So it must be a program that you trust, and no worker may change it:
+
+- Keep the programs in a folder that no worker can write. The folder `~/.config/scratchcrew/hooks` is a good place: the commands of a worker do not see it, and the file tools of a worker write only in its work tree and its own `/tmp`. scratchcrew refuses a relative path, because it would start in the work tree.
+- Do not put a program into the repository, `/tmp`, or a folder of `write` in `[sandbox]`. A worker can change those, and a merge brings its change into the repository.
+- A program that reads files of the repository, or runs a tool of it, runs what a worker wrote. Treat such input as untrusted.
+- `scratchcrew.toml` itself is safe in the normal setup: the commands of a worker see it read-only, and the file tools cannot write outside the work tree. With `hide_home = false`, the commands see it read-only too.
+
 ## Reference
 
 Paths with `~/` start in your home folder.
@@ -192,7 +218,7 @@ Another model server. It takes `base_url`, `api_key_env`, `headers`, `extra_body
 
 ### `[roles.NAME]`
 
-Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend`, `researcher`, `code-researcher`, `scout`, `reviewer`, `reviewer-alternative`, `task-reviewer` and `final-reviewer`.
+Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend`, `researcher`, `code-researcher`, `scout`, `reviewer`, `plan-reviewer`, `reviewer-alternative`, `task-reviewer` and `final-reviewer`.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -222,7 +248,7 @@ The plan decides most of a run, so it gets reviews before any worker starts.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `second_reviewer` | `false` | A `reviewer-alternative` reviews each plan beside the `reviewer`, on another model, so that the two reviews find different faults. It doubles the tokens of a plan review. With it off, scratchcrew refuses to start a `reviewer-alternative`. |
+| `second_reviewer` | `false` | A `reviewer-alternative` reviews each plan beside the `plan-reviewer`, on another model, so that the two reviews find different faults. It doubles the tokens of a plan review. With it off, scratchcrew refuses to start a `reviewer-alternative`. |
 | `second_reviewer_every_round` | `false` | The `reviewer-alternative` also reviews each later round. Later rounds mostly find what the fixes broke, so a second model finds less there. It needs `second_reviewer`. |
 | `review_rounds` | `5` | The most rounds of review and revision of one plan. `scratchcrew plan revise` refuses one more. `0` allows no revision. |
 
@@ -293,6 +319,24 @@ An optional caching proxy for the commands of workers. Read [the trade-off](web-
 | `max_entry_mb` | `64` | A larger answer passes through and is not stored |
 | `max_total_mb` | `2048` | Past this size, the oldest answers go first |
 | `refuse_source_downloads` | `true` | Refuse downloads of library code by `curl`, `wget` and scripts, and name the `code_index` call instead |
+
+### `[hooks]`
+
+Programs of yours. They run outside the sandbox with the rights of your user. Read [hooks of your own for workers](#hooks-of-your-own-for-workers) before you add one.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `run` | `[]` | A program and its arguments, as a list. `scratchcrew run` gives it one JSON object for each escalation, each merged task and the end of the run. See [a notice when the run needs you](running-a-plan.md#a-notice-when-the-run-needs-you). |
+
+`[[hooks.worker]]` adds one hook of crewhand to workers:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `event` | none | `before_tool`, `after_tool`, `after_answer`, `before_compact`, `after_compact`, `run_start` or `run_end` |
+| `command` | none | The program and its arguments, as a list. A full path, a path that starts with `~/`, or a name that `PATH` finds. |
+| `roles` | `[]` | The roles whose workers get the hook. An empty list means every role. Their helpers get it too. |
+| `tools` | `[]` | For `before_tool` and `after_tool`: glob patterns of the tool names that the hook sees, such as `"mcp__*"`. An empty list means all tools. |
+| `timeout_secs` | `30` | After this time the program stops. A `before_tool` hook that stops denies the call. |
 
 ## Environment variables
 

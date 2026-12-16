@@ -37,6 +37,8 @@ pub enum Files {
 pub enum Code {
     #[default]
     Full,
+    /// The tools that find and read code, without those that list graphs or query their structure.
+    Basic,
     /// A few short lookup tools of `scratchcrew`, for a model with little room.
     Short,
     None,
@@ -233,7 +235,7 @@ mod tests {
         assert_eq!(code("scout"), Code::Short);
         assert_eq!(code("researcher"), Code::Full);
         assert_eq!(code("code-researcher"), Code::Full);
-        assert_eq!(code("coder"), Code::Full);
+        assert_eq!(code("coder"), Code::Basic);
         assert!(load(&shipped(), "researcher").unwrap().text.contains("## Code index"));
         assert!(load(&shipped(), "code-researcher").unwrap().text.contains("## Code index"));
         for role in ["scout", "researcher", "code-researcher"] {
@@ -248,9 +250,35 @@ mod tests {
         assert!(!reviewer.text.contains("name: reviewing-changes"));
         assert!(reviewer.skills.is_empty());
         let task = load(&shipped(), "task-reviewer").unwrap();
-        assert!(task.text.contains("# Reviewing a change") && task.text.contains("One task: you read and reason"));
+        assert!(task.text.contains("# Reviewing a change") && !task.text.contains("## This review"), "the task of a task reviewer says what it checks");
         let last = load(&shipped(), "final-reviewer").unwrap();
-        assert!(last.text.contains("# Reviewing a change") && last.text.contains("This is the final review"));
+        assert!(last.text.contains("# Reviewing a change") && last.text.contains("## This review: the final review") && last.text.contains("## Run the product"));
+        assert!(reviewer.text.contains("## This review: the merged work of an iteration"));
+        for name in ["plan-reviewer", "reviewer-alternative"] {
+            assert!(load(&shipped(), name).unwrap().text.contains("## This review: a plan"), "{name}");
+        }
+    }
+
+    /// A small model loses the rule in a long sentence, and a reader of a change does too. The test
+    /// reads each prompt as its role gets it.
+    #[test]
+    fn no_prompt_has_an_overlong_sentence_or_the_review_of_another_role() {
+        let orchestrate = fs::read_to_string(shipped().join("../skills/orchestrate/SKILL.md")).unwrap();
+        let roles = crate::roles::BUILT_IN.map(|role| (role, load(&shipped(), role).unwrap().text));
+        for (role, text) in roles.iter().chain([&("orchestrator", orchestrate)]) {
+            let mut code = false;
+            for line in text.lines() {
+                code ^= line.trim_start().starts_with("```");
+                let words = line.split_whitespace().count();
+                assert!(code || words <= 100, "{role}: a paragraph of {words} words: {line}");
+                let sentences = line.replace(". ", ".\n").replace(": ", ":\n").replace("? ", "?\n");
+                for sentence in sentences.lines().filter(|_| !code) {
+                    let words = sentence.split_whitespace().count();
+                    assert!(words <= 40, "{role}: a sentence of {words} words: {sentence}");
+                }
+            }
+            assert!(text.matches("## This review").count() <= 1, "{role} gets the instructions of two kinds of review");
+        }
     }
 
     #[test]

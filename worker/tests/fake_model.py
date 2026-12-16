@@ -86,7 +86,7 @@ Depends on: Task 4
 GOOD_PLAN = BAD_PLAN.replace("Read first: `src/UserRepository.kt`.\nChange: create", "Read first: `src/UserRepository.kt`.\nUse: `UserRepository.findActive`.\nChange: create") \
     .replace("Role: coder. One method.\nGoal: `UserService.all()`", "Role: coder. One method.\nBase: yes\nGoal: `UserService.all()`") \
     .replace("Depends on: Task 4", "Depends on: Task 1, Task 2").replace("number of users.", "number of users (C2).") \
-    .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n")
+    .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n")
 
 
 def text_of(content):
@@ -198,8 +198,11 @@ def reply(body):
     if "You are a planner" in system and "SKELETON-GOAL" in users:
         # scratchcrew plan make: a skeleton that misses a target, a corrected one, then the tickets.
         head = "Status: done\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
+        facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n"
         if "Step 2 of the plan: the tickets" in last:
-            return {"content": GOOD_PLAN}, tools
+            return {"content": GOOD_PLAN.replace("## Facts to prove\n\nnone\n", facts + "| the tool is new | Task 3 | `echo tool 3` | `tool 4` |\n")}, tools
+        if "The fact `the tool is new` does not hold here" in last:
+            return {"content": "Status: done\n\n" + facts}, tools
         if "Change the skeleton" in last:
             return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
         return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n"
@@ -245,7 +248,7 @@ def reply(body):
             return {"content": "Status: done\n\nFixed REVIEW-FINDING-1.\n\nNot done: none\nNot checked: none"}, tools
         if not any(m.get("role") == "tool" for m in messages):
             # A file with many comments, so that the comment check of the review copy names it.
-            command = "for i in $(seq 1 20); do echo \"// note $i\"; echo \"val v$i = $i\"; done > src/UserCount.kt"
+            command = "for i in $(seq 1 20); do echo \"// note $i\"; echo \"val v$i = $i\"; done > src/UserCount.kt; printf '// C12: the count\\nval count = 20\\n' >> src/UserCount.kt"
             return {"tool_calls": [{"id": "call_1", "type": "function",
                                     "function": {"name": "bash", "arguments": json.dumps({"description": "write the count", "command": command})}}]}, tools
         result = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"][-1]

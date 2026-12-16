@@ -290,7 +290,7 @@ async fn a_worker_token_opens_only_its_own_repository() {
         assert!(!ok && text.contains("not a work tree of the repository of this worker"), "{tool}: {text}");
     }
     let (ok, text) = call(&worker, "code_find", json!({"project": "home-someone-secret", "name": "x"})).await;
-    assert!(!ok && text.contains("does not belong to this task") && text.contains("call mcp__web__code_index first"), "{text}");
+    assert!(!ok && text.contains("does not belong to this task") && text.contains("If you have the tool mcp__web__code_index"), "{text}");
     // Without an index, the lookup of a worker has no project to search.
     let (ok, text) = call(&worker, "code_lookup", json!({"name": "x"})).await;
     assert!(!ok && text.contains("no index yet"), "{text}");

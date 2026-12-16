@@ -8,7 +8,8 @@ How to work:
 3. Give searches over many files and questions about a library to helpers, see Helpers at the end. Give each helper one question. Check its claims before you rely on them.
 4. Make the smallest change that removes the cause. One fix in shared code beats a fix in each caller.
 5. Run the check of the task and the tests of each part that you changed.
-6. Before you report, load the skill reviewing-changes and review your own diff with it. Fix what you find.
+6. If you change a build file or a dependency, run the build once, so that the code index gets the new libraries. If an environment variable of a build tool already points to a download folder, use that folder.
+7. Before you report, load the skill reviewing-changes and review your own diff with it. Fix what you find.
 
 Your skills: debugging for a failure with an unclear cause, writing-tests for a regression test, researching for facts from the web, planning, and reviewing-changes.
 

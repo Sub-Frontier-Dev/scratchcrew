@@ -62,8 +62,14 @@ The files of `worker/prompts` reach these roles:
 | `<role>.md` | That role |
 | `shared.md` | Every role |
 | `standards.md` | The planner, the writers and the reviewers. One list of rules for the code. |
+| `standards-plan.md` | The planner, the senior and the reviewers. The rules 9 to 12, for the data model and the checks. A coder gets them through its ticket. |
 | `change.md` | The coder, the frontend worker and the senior |
-| `code-index.md` | Every role with code tools. The scout gets `code-index-small.md`. |
+| `reviewer.md`, `findings.md` | Every reviewer. How to review, and the form of a finding. |
+| `review-plan.md` | The reviewers of a plan |
+| `review-iteration.md` | The reviewer of an iteration. If the setting `iteration_runs_product` is on, its task also holds `review-run.md`. |
+| `final-reviewer.md`, `review-run.md` | The final reviewer |
+| `task-review.md` | The task of a `task-reviewer`, filled by `scratchcrew` |
+| `code-index.md` | Every role that plans, researches or reviews. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
 
 Put a rule into the one file that reaches exactly the roles that need it. Search `worker/prompts`, `worker/skills` and `skills/orchestrate` for the rule first. Two texts of one rule drift apart.
@@ -89,7 +95,9 @@ Some rules need no model. They know no language or framework.
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
 | Command tool `scratchcrew ask` | Gives a worker the tool `ask_planner` |
-| `worker/checks/comments.py` | Flags a change with many comments, or comments that tell history |
+| The run hook of the user, `run` of `[hooks]` | A program that hears of each escalation, each merged task and the end of a run. It runs beside the run with a time limit, and a failure is a warning. |
+| Hooks of the user, `[[hooks.worker]]` | The hooks of crewhand that a user adds for the workers of some roles. They come before the hooks of scratchcrew, and the `before_tool` hook of the sandbox judges each call that they correct. |
+| `worker/checks/comments.py` | Flags a change with many comments, or comments that tell history or name a task or a line of the checklist |
 | `worker/checks/copies.py` | Flags copied code, with [jscpd](https://github.com/kucherenko/jscpd) if it is installed |
 | `scratchcrew plan check` | Checks the form of a plan: the fields of each ticket, the dependencies, the checklist lines and the width |
 | The report gate of `scratchcrew delegate` | Asks a worker once more for a report without a status line |

@@ -89,7 +89,7 @@ pub struct Worker<'a> {
 }
 
 /// The roles that judge a change or a plan.
-const REVIEWERS: [&str; 4] = ["reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer"];
+const REVIEWERS: [&str; 5] = ["reviewer", "plan-reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer"];
 
 pub(crate) fn is_reviewer(role: &str) -> bool {
     REVIEWERS.contains(&role)

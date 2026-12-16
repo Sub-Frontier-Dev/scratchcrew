@@ -85,4 +85,12 @@ git -C "$repo" worktree add -q --detach "$dir/review" scratchcrew/task
 run_checks "$dir/review" "$repo" --base "$(git -C "$dir/review" rev-parse HEAD~1)"
 own "the checks of a review"
 
+# A comment that names a line of the checklist points to the plan. Only names that the task or its
+# plan gives count, as C1 can also be a name of the project.
+printf '%s\n' '-- C7: a second play makes a new row' '-- the note C4 in the scale of C' '-- C70 is a color' 'local c = 1 -- plain' >"$dir/task/src/names.lua"
+"$scratchcrew" change "$dir/task" --repo "$repo" >"$dir/change.json"
+python3 "$checks/comments.py" "$dir/task" "$dir/change.json" C7 C12 >"$dir/out"
+grep -q 'src/names.lua:1: ' "$dir/out" || fail "the comment check missed the name of a checklist line: $(cat "$dir/out")"
+! grep -q 'src/names.lua:[23]: ' "$dir/out" || fail "the comment check took another name for a checklist line: $(cat "$dir/out")"
+
 echo "ok: the comment check and the copy check work"

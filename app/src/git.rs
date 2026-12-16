@@ -193,10 +193,18 @@ pub fn file_diff(tree: &Tree, from: &str, to: &str, path: &str) -> Result<String
     git(At::Tree(tree), &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", from, to, "--", path])
 }
 
+/// The subject of the commit that the work tree `work` is at.
+pub fn subject(work: &Path) -> Result<String> {
+    git(At::Repo(work), &["log", "-1", "--format=%s"])
+}
+
+/// The subject of the commit with the staged changes that a work tree starts from.
+pub const STAGED: &str = "scratchcrew: staged changes";
+
 /// The staged changes of the repository, as a tree and as a commit on HEAD.
 fn staged(repo: &Path) -> Result<(String, String)> {
     let tree = git(At::Repo(repo), &["write-tree"])?;
-    let commit = git(At::Repo(repo), &["commit-tree", &tree, "-p", "HEAD", "-m", "scratchcrew: staged changes"])?;
+    let commit = git(At::Repo(repo), &["commit-tree", &tree, "-p", "HEAD", "-m", STAGED])?;
     Ok((tree, commit))
 }
 

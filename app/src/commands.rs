@@ -102,13 +102,14 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
 }
 
 pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()> {
-    let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, resume, retry, done, note, set_check } = cli;
+    let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, project_check, resume, retry, done, note, set_check } = cli;
     let options = scratchcrew::run::Options {
         plan,
         checklist,
         jobs,
         checks,
         check_minutes,
+        project_check,
         resume,
         decisions: scratchcrew::run::decide::Decisions::from_args(&retry, done, &note, &set_check)?,
         poll: std::time::Duration::from_millis(1000),

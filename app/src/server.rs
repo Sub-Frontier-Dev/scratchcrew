@@ -499,17 +499,18 @@ fn own_tools() -> Vec<Tool> {
 }
 
 /// The tools of `scratchcrew` itself for a client. The header `X-Scratchcrew-Code` picks the code tools:
-/// "none", or a list of "manage" and "short". Without it, a client gets "manage".
+/// "none", or a list of "manage", "basic" and "short". Without it, a client gets "manage".
 fn tools_for(code: Option<&str>) -> Vec<Tool> {
     let wanted = wanted_code(code);
     let mut tools = own_tools();
-    if !wanted.contains(&"manage") {
+    let builds = wanted.contains(&"manage") || wanted.contains(&"basic");
+    if !builds {
         tools.retain(|t| !t.name.starts_with("code_"));
     }
     if wanted.contains(&"short") {
         tools.extend(short_tools());
     }
-    if wanted.contains(&"manage") || wanted.contains(&"short") {
+    if builds || wanted.contains(&"short") {
         tools.push(lookup_all_tool());
     }
     tools
@@ -519,10 +520,19 @@ fn wanted_code(code: Option<&str>) -> Vec<&str> {
     code.unwrap_or("manage").split(',').map(str::trim).collect()
 }
 
-/// True if the client gets the full code tools: the ones that list and build graphs, and the
-/// tools of the graph program.
-fn wants_manage(code: Option<&str>) -> bool {
-    wanted_code(code).contains(&"manage")
+/// The tools of the graph program that find and read code. The others list the graphs or query
+/// their structure, which a worker with an exact task does not need.
+const BASIC_GRAPH_TOOLS: [&str; 3] = ["search_graph", "get_code_snippet", "search_code"];
+
+/// True for a tool of the graph program in the set "basic", with or without the start `mcp__web__`.
+pub(crate) fn is_basic(tool: &str) -> bool {
+    BASIC_GRAPH_TOOLS.contains(&tool.trim_start_matches("mcp__web__"))
+}
+
+/// True if the client gets this tool of the graph program.
+fn wants_graph_tool(code: Option<&str>, tool: &str) -> bool {
+    let wanted = wanted_code(code);
+    wanted.contains(&"manage") || (wanted.contains(&"basic") && is_basic(tool))
 }
 
 fn owner(context: &RequestContext<RoleServer>) -> String {
@@ -546,9 +556,14 @@ impl ServerHandler for Handler {
         let headers = context.extensions.get::<Parts>().map(|p| &p.headers);
         let code = headers.and_then(|h| h.get("x-scratchcrew-code")?.to_str().ok());
         let mut tools = tools_for(code);
-        if wants_manage(code) {
+        if GRAPH_TOOLS.iter().any(|tool| wants_graph_tool(code, tool)) {
             let graph = self.0.index.graph_tools().await;
-            tools.extend(graph.into_iter().filter(|t| t["name"].as_str().is_some_and(|n| GRAPH_TOOLS.contains(&n))).filter_map(|t| serde_json::from_value::<Tool>(t).ok()));
+            tools.extend(
+                graph
+                    .into_iter()
+                    .filter(|t| t["name"].as_str().is_some_and(|n| GRAPH_TOOLS.contains(&n) && wants_graph_tool(code, n)))
+                    .filter_map(|t| serde_json::from_value::<Tool>(t).ok()),
+            );
         }
         match self.0.pool.tools().await {
             Ok(browser) => tools.extend(browser),
@@ -672,7 +687,7 @@ mod tests {
         assert_eq!(graph_rule("list_projects", &args(json!({})), &mine, note).unwrap().unwrap(), "The projects of this task are: `lib-x`, `repo-a`.");
         assert!(graph_rule("search_graph", &args(json!({"project": "repo-a"})), &mine, note).is_none());
         let other = graph_rule("search_graph", &args(json!({"project": "other"})), &mine, note).unwrap().unwrap_err();
-        let refused = "The project `other` does not belong to this task. To read a library of any version, also one that the build does not use, call mcp__web__code_index first with this repository as repo and the name of the library as library, such as group:artifact:version or name@version. Then use the project that it names. The projects of this task are: `lib-x`, `repo-a`.";
+        let refused = "The project `other` does not belong to this task. If you have the tool mcp__web__code_index, you can add a library in any version, also one that the build does not use. Give this repository as repo and the name of the library as library, such as group:artifact:version or name@version. Then use the project that it names. The projects of this task are: `lib-x`, `repo-a`.";
         assert_eq!(other, refused);
         // The short lookup tools refuse with the same text.
         assert_eq!(other_project("other", &mine, note).unwrap(), refused);
@@ -690,6 +705,17 @@ mod tests {
     }
 
     #[test]
+    fn a_coder_gets_the_tools_that_find_and_read_code_and_no_tool_that_lists_graphs() {
+        let offered = |code: &str| -> Vec<&str> { GRAPH_TOOLS.into_iter().filter(|tool| wants_graph_tool(Some(code), tool)).collect() };
+        assert_eq!(offered("basic"), BASIC_GRAPH_TOOLS);
+        assert_eq!(offered("manage"), GRAPH_TOOLS);
+        assert_eq!(offered("manage,short"), GRAPH_TOOLS);
+        assert!(offered("short").is_empty() && offered("none").is_empty());
+        let own = |code: &str| tools_for(Some(code)).iter().map(|tool| tool.name.to_string()).collect::<Vec<_>>();
+        assert_eq!(own("basic"), own("manage"));
+    }
+
+    #[test]
     fn a_refusal_names_the_nearest_projects_of_a_long_list_within_its_budget() {
         let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
         let note = |part: &str, text: &str| crate::prompts::note(&worker_dir, part, text).unwrap();
@@ -704,7 +730,7 @@ mod tests {
         let unknown = other_project("zzz", &many, note).unwrap();
         for refusal in [&other, &none, &unknown] {
             assert!(refusal.len() <= 2 * LISTED_BYTES, "a refusal stays short: {} bytes", refusal.len());
-            assert!(refusal.contains("more. mcp__web__list_projects names all of them."), "{refusal}");
+            assert!(refusal.contains("more. mcp__web__code_lookup searches all of them at once."), "{refusal}");
         }
         assert!(other.contains(&format!("are: `{near}`, ")), "the nearest project comes first: {other}");
         // A rare word counts for more than the words that many projects share.

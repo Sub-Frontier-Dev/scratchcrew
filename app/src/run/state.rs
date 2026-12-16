@@ -530,6 +530,8 @@ pub struct RunState {
     pub looks: Vec<String>,
     /// The workers that have their line in `looks`, so that each gets one.
     pub looked: BTreeSet<String>,
+    /// The check of the whole project that runs after the check of each task, from --project-check.
+    pub project_check: Option<String>,
 }
 
 impl RunState {

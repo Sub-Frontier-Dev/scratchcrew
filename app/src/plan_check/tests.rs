@@ -385,7 +385,7 @@ fn a_data_model_names_the_cases_of_rule_12_for_its_tables() {
     assert!(error(&plan("Identity: none, the work stores no rows.\n"), checklist).is_none(), "no rows, no cases");
     assert!(error(&plan(identity), None).is_none(), "a check without a checklist judges no goal");
     // The names of the check are the names of rule 12 of the standards.
-    let standards = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../worker/prompts/standards.md")).unwrap();
+    let standards = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../worker/prompts/standards-plan.md")).unwrap();
     for name in CASES {
         assert!(standards.contains(&format!("   - {name}: ")), "rule 12 names {name}");
     }

@@ -1,0 +1,309 @@
+#!/usr/bin/env -S python3 -I
+"""Provider for Python: the standard library and the installed packages of the
+virtual environment (.venv) of the project. "list" only reads files. "resolve" gets
+one more package from PyPI. See README.md."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import tomllib
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+SKIP = {"target", "node_modules", "dist", "build", "venv", "__pycache__"}
+SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+!-]*")
+# Well-known packages whose import name differs from their name on PyPI.
+IMPORTS = {
+    "yaml": "PyYAML", "PIL": "pillow", "sklearn": "scikit-learn", "skimage": "scikit-image", "cv2": "opencv-python",
+    "bs4": "beautifulsoup4", "dateutil": "python-dateutil", "dotenv": "python-dotenv", "jwt": "PyJWT", "jose": "python-jose",
+    "attr": "attrs", "Crypto": "pycryptodome", "OpenSSL": "pyOpenSSL", "serial": "pyserial", "usb": "pyusb", "zmq": "pyzmq",
+    "socks": "PySocks", "magic": "python-magic", "multipart": "python-multipart", "docx": "python-docx", "pptx": "python-pptx",
+    "fitz": "PyMuPDF", "gi": "PyGObject", "MySQLdb": "mysqlclient", "slugify": "python-slugify", "google.protobuf": "protobuf",
+}
+
+
+# Downloads for "resolve". Each provider has its own copy of this part, so that each
+# provider stays one file that you can replace alone.
+LARGEST = 512 * 1024 * 1024
+
+
+class Absent(Exception):
+    """The registry has no such file."""
+
+
+def get(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "scratchcrew-provider"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            body = answer.read(LARGEST + 1)
+    except urllib.error.HTTPError as problem:
+        if problem.code in (404, 410):
+            raise Absent(url) from None
+        raise OSError(f"{url}: HTTP {problem.code}") from None
+    except urllib.error.URLError as problem:
+        if isinstance(problem.reason, FileNotFoundError):
+            raise Absent(url) from None
+        raise OSError(f"{url}: {problem.reason}") from None
+    if len(body) > LARGEST:
+        raise OSError(f"{url}: larger than {LARGEST} bytes")
+    return body
+
+
+def download(url, path, digest=None):
+    """Save a URL as path, once. digest is (algorithm, hex digits)."""
+    if path.is_file():
+        return path
+    body = get(url)
+    if digest and hashlib.new(digest[0], body).hexdigest() != digest[1].lower():
+        raise OSError(f"{url}: the checksum does not match")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
+        part.write(body)
+    os.replace(part.name, path)
+    return path
+
+
+def unpack(archive, target, strip=1, largest=4 * 1024 * 1024):
+    """Unpack the plain files of a zip or tar archive into target, once, without the
+    first strip parts of each path. Links and paths that leave target stay out."""
+    if target.is_dir():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{target.name}."))
+
+    def place(name, size, read):
+        parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")][strip:]
+        if not parts or ".." in parts or size > largest:
+            return
+        path = part.joinpath(*parts)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with read() as source, open(path, "wb") as sink:
+                shutil.copyfileobj(source, sink)
+        except (IsADirectoryError, NotADirectoryError, FileExistsError):
+            pass
+
+    try:
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as packed:
+                for entry in packed.infolist():
+                    if not entry.is_dir():
+                        place(entry.filename, entry.file_size, lambda e=entry: packed.open(e))
+        else:
+            with tarfile.open(archive) as packed:
+                for member in packed:
+                    if member.isfile():
+                        place(member.name, member.size, lambda m=member: packed.extractfile(m))
+        try:
+            os.rename(part, target)
+        except OSError:
+            # Another call was faster.
+            if not target.is_dir():
+                raise
+    except (tarfile.TarError, zipfile.BadZipFile) as problem:
+        raise OSError(f"{archive.name}: {problem}") from None
+    finally:
+        shutil.rmtree(part, ignore_errors=True)
+    return target
+
+
+def files(root, wanted, depth=4):
+    for entry in sorted(os.scandir(root), key=lambda e: e.name):
+        if entry.is_dir(follow_symlinks=False) and depth and entry.name not in SKIP and not entry.name.startswith("."):
+            yield from files(entry.path, wanted, depth - 1)
+        elif entry.is_file(follow_symlinks=False) and wanted(entry.name):
+            yield Path(entry.path)
+
+
+def out(**library):
+    print(json.dumps({"ecosystem": "python", "import": "from {module} import {name}", **library}))
+
+
+def plain(name):
+    """Names compare without case, and with "-" for "_" and "."."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def requirement(line):
+    found = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+    return plain(found[1]) if found else None
+
+
+def named(manifests):
+    names = set()
+    for path in manifests:
+        try:
+            if path.suffix == ".txt":
+                names.update(filter(None, map(requirement, path.read_text().splitlines())))
+            elif path.name == "pyproject.toml":
+                table = tomllib.loads(path.read_text())
+                project = table.get("project", {})
+                lists = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(), *table.get("dependency-groups", {}).values()]
+                names.update(filter(None, (requirement(line) for group in lists for line in group if isinstance(line, str))))
+                names.update(plain(n) for n in table.get("tool", {}).get("poetry", {}).get("dependencies", {}) if n != "python")
+        except (OSError, ValueError):
+            continue
+    return names
+
+
+def installed(site):
+    """Installed packages: name, version and the folders or files that they own."""
+    for info in sorted(site.glob("*.dist-info")):
+        name, _, version = info.name.removesuffix(".dist-info").partition("-")
+        try:
+            record = (info / "RECORD").read_text().splitlines()
+        except OSError:
+            record = []
+        owned = (line.split(",")[0] for line in record)
+        tops = {p.split("/")[0] for p in owned if p.endswith((".py", ".pyi"))}
+        yield plain(name), version, sorted(t for t in tops if t not in ("..", "") and not t.startswith("/") and (site / t).exists())
+
+
+def virtual(tree):
+    """The virtual environment of the project, and its lib/pythonX.Y folder."""
+    environment = next((tree / n for n in (".venv", "venv") if (tree / n / "pyvenv.cfg").is_file()), None)
+    lib = environment and next((p for p in sorted(environment.glob("lib/python*")) if (p / "site-packages").is_dir()), None)
+    return environment, lib
+
+
+def modules(parts):
+    """The import names of the top folders and files of a package."""
+    return sorted({p.split("/")[0].removesuffix(".pyi").removesuffix(".py") for p in parts} - {""})
+
+
+def main(tree):
+    manifests = list(files(tree, lambda n: n in ("pyproject.toml", "setup.py") or (n.startswith("requirements") and n.endswith(".txt"))))
+    if not manifests:
+        return
+    environment, lib = virtual(tree)
+    if environment is None:
+        out(name="dependencies", version="missing", direct=True, missing="no .venv in the repository, create it and install the dependencies")
+        return
+    if lib is None:
+        return
+    settings = dict(re.findall(r"^\s*(\S+)\s*=\s*(.*?)\s*$", (environment / "pyvenv.cfg").read_text(), re.M))
+    # The Python that made the environment decides the standard library.
+    standard = Path(settings.get("home", "/nonexistent")).parent / "lib" / lib.name
+    if (standard / "os.py").is_file():
+        version = settings.get("version_info") or settings.get("version") or lib.name.removeprefix("python")
+        out(name="std", version=version, standard=True, direct=True, source=str(standard),
+            include=[".py", ".pyi"], exclude=["site-packages", "test", "tests"])
+    wanted = named(manifests)
+    site = lib / "site-packages"
+    for name, version, parts in installed(site):
+        library = {"name": name, "version": version, "direct": name in wanted, "include": [".py", ".pyi", ".md"]}
+        if parts:
+            out(**library, source=str(site), parts=parts, names=modules(parts))
+        else:
+            out(**library, missing="the package lists no source files")
+
+
+def related(tree):
+    """The installed packages that the direct packages require, one level, from the
+    Requires-Dist lines of their metadata. Extras do not count."""
+    manifests = list(files(tree, lambda n: n in ("pyproject.toml", "setup.py") or (n.startswith("requirements") and n.endswith(".txt"))))
+    _, lib = virtual(tree)
+    if not manifests or lib is None:
+        return
+    wanted, site = named(manifests), lib / "site-packages"
+    packages = {name: (version, parts) for name, version, parts in installed(site)}
+    printed = set(wanted)
+    for info in sorted(site.glob("*.dist-info")):
+        owner = plain(info.name.removesuffix(".dist-info").partition("-")[0])
+        if owner not in wanted:
+            continue
+        try:
+            lines = (info / "METADATA").read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line.startswith("Requires-Dist:") or "extra ==" in line:
+                continue
+            name = requirement(line.removeprefix("Requires-Dist:"))
+            if name and name in packages and name not in printed and packages[name][1]:
+                printed.add(name)
+                version, parts = packages[name]
+                out(name=name, version=version, direct=False, include=[".py", ".pyi", ".md"], source=str(site), parts=parts, names=modules(parts), near=owner)
+
+
+def locked(tree, wanted):
+    """The version that a lock file or a requirements file pins."""
+    pins = lambda n: n in ("uv.lock", "poetry.lock", "pylock.toml") or (n.startswith("requirements") and n.endswith(".txt"))
+    for path in files(tree, pins):
+        try:
+            if path.suffix == ".txt":
+                for line in path.read_text().splitlines():
+                    found = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^]]*\])?\s*==\s*([A-Za-z0-9._+!-]+)", line)
+                    if found and plain(found[1]) == wanted:
+                        return found[3]
+                continue
+            table = tomllib.loads(path.read_text())
+            for package in table.get("package", []) + table.get("packages", []):
+                if plain(str(package.get("name"))) == wanted and SAFE.fullmatch(str(package.get("version"))):
+                    return package["version"]
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def resolve(tree, name, version=None):
+    """Get one package, whether the project names it or not: the installed copy, else
+    the archive on PyPI. NAME is its name on PyPI or its import name."""
+    name, _, pinned = name.partition("==")
+    name, version = re.sub(r"\[.*\]$", "", name.strip()), version or pinned.strip() or None
+    if not SAFE.fullmatch(name) or (version and not SAFE.fullmatch(version)):
+        return
+    _, lib = virtual(tree)
+    site = lib / "site-packages" if lib else None
+    for have, number, parts in installed(site) if site else []:
+        if plain(name) == have or name.split(".")[0] in modules(parts):
+            if version in (None, number):
+                return out(name=have, version=number, source=str(site), parts=parts, include=[".py", ".pyi", ".md"], names=modules(parts))
+    package = IMPORTS.get(name, name)
+    version = version or locked(tree, plain(package))
+    index = os.environ.get("SCRATCHCREW_PYPI_URL", "https://pypi.org").rstrip("/")
+    url = f"{index}/pypi/{package}/{version}/json" if version else f"{index}/pypi/{package}/json"
+    try:
+        about = json.loads(get(url))
+        version = str(about["info"]["version"])
+        offered = [f for f in about.get("urls", []) if SAFE.fullmatch(str(f.get("filename"))) and not f.get("yanked")]
+        # A wheel holds the files under their import names. A source archive often has
+        # an extra "src" or "lib" folder, and the C code and build files of the package.
+        # The Python files of a wheel for one system are the same for each system.
+        wanted = [lambda f: f["filename"].endswith("-none-any.whl"), lambda f: f["filename"].endswith(".whl"),
+                  lambda f: f["packagetype"] == "sdist"]
+        chosen = next((f for test in wanted for f in offered if test(f)), None)
+        if chosen is None or not SAFE.fullmatch(version):
+            sys.exit(f"PyPI has no files for {package} {version}: {url}")
+        cache = Path(os.environ["SCRATCHCREW_CACHE"]) / "pypi"
+        digest = chosen.get("digests", {}).get("sha256")
+        archive = download(chosen["url"], cache / chosen["filename"], digest and ("sha256", digest))
+        library = {"name": plain(package), "version": version, "include": [".py", ".pyi", ".md"], "exclude": ["tests", "test"]}
+        if chosen["filename"].endswith(".whl"):
+            with zipfile.ZipFile(archive) as wheel:
+                names = modules(n for n in wheel.namelist() if n.endswith((".py", ".pyi")) and ".dist-info/" not in n)
+            return out(**library, source=str(archive), names=names)
+        out(**library, source=str(unpack(archive, cache / f"{plain(package)}-{version}")))
+    except Absent:
+        known = f" The import name {name} belongs to the package {package}." if package != name else ""
+        sys.exit(f"PyPI has no package {package}: {url}.{known} If the import name differs from the package name, give the package name.")
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as problem:
+        sys.exit(f"cannot get {package} from PyPI: {problem}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["list"]:
+        main(Path(sys.argv[2]).resolve())
+    elif sys.argv[1:2] == ["resolve"] and len(sys.argv) in (4, 5):
+        resolve(Path(sys.argv[2]).resolve(), *sys.argv[3:])
+    elif sys.argv[1:2] == ["related"]:
+        related(Path(sys.argv[2]).resolve())
+    elif sys.argv[1:2] == ["build-files"]:
+        print("pyproject.toml\nsetup.py\nsetup.cfg\nrequirements*.txt\nuv.lock\npoetry.lock\npylock.toml\nPipfile\nPipfile.lock")

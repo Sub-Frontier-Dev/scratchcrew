@@ -1,0 +1,25 @@
+# The llama-swap side of examples/scheduler.toml. Use the same pools and numbers,
+# so that llama-swap unloads nothing that the scheduler wants to keep.
+# This file is a starting point. llama-swap accepts its format, but nobody ran these models.
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          vram_mb: 15000
+          ram_mb: 20000
+
+models:
+  coder:
+    cmd: |
+      llama-server --port ${PORT} -m /models/coder.gguf -ngl 99
+    capacities:
+      vram_mb: 10000
+  planner:
+    cmd: |
+      llama-server --port ${PORT} -m /models/planner.gguf -ngl 60
+    capacities:
+      vram_mb: 12000
+      ram_mb: 8000

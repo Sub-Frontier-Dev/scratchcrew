@@ -1,0 +1,530 @@
+//! Settings from `~/.config/scratchcrew/scratchcrew.toml` and the client token.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use crate::roles::RoleSettings;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Address of the MCP server. Keep it on 127.0.0.1.
+    pub listen: String,
+    pub searxng_url: String,
+    /// "auto", "amd", "intel" or a render node such as "/dev/dri/renderD128".
+    pub gpu: String,
+    /// Report a fixed Intel GPU to web pages.
+    pub spoof_webgl: bool,
+    /// Keep the sandbox of Chromium. Switching it off removes a safety wall.
+    pub browser_sandbox: bool,
+    pub site_isolation: bool,
+    /// Private or local hosts that agents may open, as "host" or "host:port".
+    pub allow_hosts: Vec<String>,
+    pub browsers: Vec<BrowserSlot>,
+    pub lease_idle_secs: u64,
+    pub lease_wait_secs: u64,
+    pub challenge_hold_secs: u64,
+    pub challenge_settle_secs: u64,
+    pub search_min_interval_ms: u64,
+    pub notify: bool,
+    pub deploy_dir: PathBuf,
+    pub worker_dir: PathBuf,
+    /// Folder with the language providers of the code index. Providers in the
+    /// "providers" folder of the settings folder replace those with the same name.
+    pub providers_dir: PathBuf,
+    pub llm: Llm,
+    pub roles: BTreeMap<String, RoleSettings>,
+    pub endpoints: BTreeMap<String, Server>,
+    pub web_cache: WebCache,
+    pub sandbox: Sandbox,
+    pub run: RunSettings,
+    pub worker: WorkerSettings,
+    pub plan: PlanSettings,
+    pub review: ReviewSettings,
+}
+
+/// Which reviews a run gets after its plan. A review costs mostly input tokens, because the change,
+/// the ticket and the plan go into each request. Users: `scratchcrew run`, `Role::resolve`, `scratchcrew status`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewSettings {
+    /// A task-reviewer reviews the change of each task right after its check passes, while the worker
+    /// can still fix it in its own session. Turning it off saves tokens and time on a plan of small,
+    /// clear tasks, and a fault then waits for the review of the iteration. On by default.
+    pub task_reviews: bool,
+    /// One final review runs the product after the last iteration: the acceptance tests, the commands
+    /// of the checklist, and scenarios of its own. It is the longest review of a run. On by default.
+    pub final_review: bool,
+    /// The reviewer of each iteration also builds and runs the product, as the final review does. It
+    /// finds a fault that only the running product shows one iteration earlier, but costs a full build
+    /// and test run in the middle of the work. Off by default: the review then reads the merged change
+    /// against the plan and the specification.
+    pub iteration_runs_product: bool,
+}
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false }
+    }
+}
+
+/// How much automatic review a plan gets before workers start on it. Users: `Role::resolve`,
+/// `scratchcrew plan revise` and `scratchcrew status`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlanSettings {
+    /// A `reviewer-alternative` reviews each plan beside the `reviewer`, on a model of another family.
+    /// It doubles the tokens of each plan review, so it is off by default.
+    pub second_reviewer: bool,
+    /// The `reviewer-alternative` also reviews each later round of a plan, not only the first. Off by
+    /// default, because a later round mostly finds what the fixes broke. It needs `second_reviewer`.
+    pub second_reviewer_every_round: bool,
+    /// The most rounds of review and revision of one plan. 0 allows no revision.
+    pub review_rounds: u32,
+}
+
+/// Enough rounds for a review to confirm the fixes of the must fix findings of the one before.
+pub const REVIEW_ROUNDS: u32 = 5;
+
+impl Default for PlanSettings {
+    fn default() -> Self {
+        PlanSettings { second_reviewer: false, second_reviewer_every_round: false, review_rounds: REVIEW_ROUNDS }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkerSettings {
+    /// The most bytes of the output of one tool call that a worker reads whole. A longer output
+    /// stays whole in a file, and the model reads a digest with its path. crewhand checks the range.
+    pub inline_output_bytes: u32,
+    /// The most bytes of a file that a read without a line limit gives a worker, at whole lines,
+    /// with how to read on. Each later request of the worker carries all that it read, so it reads
+    /// a long file in parts, and the whole file only when it asks for every line. 0 turns it off.
+    pub read_bytes: u32,
+}
+
+/// Small enough that a large output becomes a digest, and large enough that an output a little over
+/// it does not: crewhand shows a digest only when it saves half of the output.
+pub const INLINE_OUTPUT_BYTES: u32 = 2048;
+
+pub const READ_BYTES: u32 = 8192;
+
+impl Default for WorkerSettings {
+    fn default() -> Self {
+        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunSettings {
+    /// The free memory in MB that `scratchcrew run` keeps: below it, no new job starts while another runs.
+    /// Without the setting, 10% of the total memory. 0 turns it off.
+    pub min_free_mb: Option<u64>,
+    /// The memory in MB that one job needs, with its harness and a build: `scratchcrew run` starts new jobs
+    /// only as far as the free memory above `min_free_mb` holds them. Without the setting, `scratchcrew
+    /// run` measures the jobs of the run (see `free_memory`). 0 turns it off.
+    pub job_memory_mb: Option<u64>,
+    /// The memory pressure in percent at which no new job starts: the share of the last 10
+    /// seconds in which some processes waited for memory, or a third of it for all of them.
+    /// Without the setting, 30. 0 turns the brake off.
+    pub max_memory_pressure: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sandbox {
+    /// Hide the home folder, the runtime folder and /tmp from the commands.
+    pub hide_home: bool,
+    /// More files and folders that the commands can read. "~/" is the home folder, and
+    /// "-PATH" removes an entry of the defaults.
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub hide: Vec<String>,
+    /// Roles whose commands get the socket of the container service in DOCKER_HOST.
+    pub containers: Vec<String>,
+    /// The most memory in MB of each command of a worker, with the processes that it starts.
+    /// 0 means no limit.
+    pub memory_max_mb: u64,
+    /// Roles whose commands share the network of the computer. The other roles get a network of
+    /// their own, see `sandbox_net`.
+    pub host_network: Vec<String>,
+    pub host_ports: Vec<u16>,
+}
+
+impl Default for Sandbox {
+    fn default() -> Self {
+        Sandbox {
+            hide_home: true,
+            read: Vec::new(),
+            write: Vec::new(),
+            hide: Vec::new(),
+            containers: Vec::new(),
+            memory_max_mb: 0,
+            host_network: Vec::new(),
+            host_ports: Vec::new(),
+        }
+    }
+}
+
+impl Sandbox {
+    pub fn json(&self, role: &str) -> String {
+        serde_json::to_string(&self.settings(role)).unwrap_or_default()
+    }
+
+    pub fn settings(&self, role: &str) -> crate::sandbox::Settings {
+        crate::sandbox::Settings {
+            read: self.read.clone(),
+            write: self.write.clone(),
+            hide: self.hide.clone(),
+            containers: self.containers.iter().any(|r| r == role),
+            hide_home: Some(self.hide_home),
+            memory_mb: (self.memory_max_mb > 0).then_some(self.memory_max_mb),
+            host_network: self.host_network.iter().any(|r| r == role),
+            host_ports: self.host_ports.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebCache {
+    /// Off by default, because the workers then trust a certificate authority of this computer.
+    pub enabled: bool,
+    /// Address of the proxy. Keep it on 127.0.0.1.
+    pub listen: String,
+    pub max_age_hours: u64,
+    pub max_entry_mb: u64,
+    pub max_total_mb: u64,
+    /// Refuse downloads of library code by curl, wget and scripts, with a note that names the
+    /// code_index call that reads it whole. Build tools and package managers pass.
+    pub refuse_source_downloads: bool,
+}
+
+impl Default for WebCache {
+    fn default() -> Self {
+        WebCache { enabled: false, listen: "127.0.0.1:8891".into(), max_age_hours: 24, max_entry_mb: 64, max_total_mb: 2048, refuse_source_downloads: true }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Llm {
+    /// One OpenAI-compatible address, for example a LiteLLM router or OpenRouter.
+    pub base_url: String,
+    /// Name of the variable that holds the key for that address.
+    pub api_key_env: String,
+    /// The model of each role that names none. Without it, the role name is the model name.
+    pub model: Option<String>,
+    /// Address of an external scheduler. Empty means: each role gets its own model.
+    pub scheduler: String,
+    /// Name of the variable that holds a token for the scheduler. Optional.
+    pub scheduler_token_env: String,
+    pub scheduler_wait_secs: u64,
+    /// Thinking budget in tokens for each reasoning level, sent as `thinking_token_budget`.
+    /// Leave it out for a server that does not know that field.
+    pub thinking_budgets: Option<ThinkingBudgets>,
+    pub headers: BTreeMap<String, String>,
+    /// Fields of each request body, such as the order of the providers of a router.
+    pub extra_body: serde_json::Map<String, serde_json::Value>,
+    /// A header that gets the session of each request, for a server that routes by session.
+    pub session_header: Option<String>,
+    /// How long a stream of this server may send nothing before the worker asks again. Without
+    /// it, `idle_secs` decides.
+    pub idle_timeout_secs: Option<u64>,
+}
+
+/// One more model server, a table `[endpoints.NAME]`, for the roles that name it in `endpoint`. Its
+/// fields mean what those of `[llm]` mean.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Server {
+    pub base_url: String,
+    pub api_key_env: String,
+    pub headers: BTreeMap<String, String>,
+    pub extra_body: serde_json::Map<String, serde_json::Value>,
+    pub session_header: Option<String>,
+    pub idle_timeout_secs: Option<u64>,
+}
+
+/// The keys of the orchestrator, which stay with it. A worker keeps only those that the settings of
+/// its models name.
+pub const ORCHESTRATOR_KEYS: [&str; 4] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"];
+
+/// The stream limit of a hosted service behind https. Such a service answers or sends keep-alive
+/// lines within seconds, so a stream that sends nothing for this long hangs.
+pub const HOSTED_IDLE_SECS: u64 = 300;
+/// The stream limit of a server on plain http, most often on this computer or near it. It can take
+/// many minutes to read a long history, and a request can wait in the scheduler for its model.
+pub const LOCAL_IDLE_SECS: u64 = 1500;
+
+/// How long a stream of a model server may send nothing: its setting `idle_timeout_secs`, else a
+/// limit by its address. `scheduled` says that a scheduler loads its models, for which a request
+/// can wait at any address.
+pub fn idle_secs(base_url: &str, set: Option<u64>, scheduled: bool) -> u64 {
+    set.unwrap_or(if !scheduled && base_url.trim_start().to_ascii_lowercase().starts_with("https://") { HOSTED_IDLE_SECS } else { LOCAL_IDLE_SECS })
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ThinkingBudgets {
+    pub minimal: u32,
+    pub low: u32,
+    pub medium: u32,
+    pub high: u32,
+}
+
+impl Default for Llm {
+    fn default() -> Self {
+        Llm {
+            base_url: "http://127.0.0.1:4000/v1".into(),
+            api_key_env: "LLM_API_KEY".into(),
+            model: None,
+            scheduler: String::new(),
+            scheduler_token_env: String::new(),
+            scheduler_wait_secs: 900,
+            thinking_budgets: None,
+            headers: BTreeMap::new(),
+            extra_body: serde_json::Map::new(),
+            session_header: None,
+            idle_timeout_secs: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserSlot {
+    pub mcp: String,
+    pub viewer: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let slot = |mcp: u16, viewer: u16| BrowserSlot { mcp: format!("http://127.0.0.1:{mcp}/mcp"), viewer: format!("http://127.0.0.1:{viewer}") };
+        Config {
+            listen: "127.0.0.1:8890".into(),
+            searxng_url: "http://127.0.0.1:8888".into(),
+            gpu: "auto".into(),
+            spoof_webgl: false,
+            browser_sandbox: true,
+            site_isolation: true,
+            allow_hosts: Vec::new(),
+            browsers: vec![slot(8941, 6081), slot(8942, 6082)],
+            lease_idle_secs: 300,
+            lease_wait_secs: 90,
+            challenge_hold_secs: 900,
+            challenge_settle_secs: 8,
+            search_min_interval_ms: 1500,
+            notify: true,
+            deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../deploy"),
+            worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"),
+            providers_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers"),
+            llm: Llm::default(),
+            roles: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+            web_cache: WebCache::default(),
+            sandbox: Sandbox::default(),
+            run: RunSettings::default(),
+            worker: WorkerSettings::default(),
+            plan: PlanSettings::default(),
+            review: ReviewSettings::default(),
+        }
+    }
+}
+
+/// A folder of scratchcrew: the variable `own`, else the folder `scratchcrew` in the variable `xdg`, else
+/// `default` in the home folder. An empty variable counts as unset, as the XDG rules and the shell
+/// scripts of scratchcrew take it.
+fn folder(own: Option<OsString>, xdg: Option<OsString>, home: impl FnOnce() -> Result<PathBuf>, default: &str) -> Result<PathBuf> {
+    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    match (set(own), set(xdg)) {
+        (Some(dir), _) => Ok(dir),
+        (None, Some(dir)) => Ok(dir.join("scratchcrew")),
+        (None, None) => Ok(home()?.join(default)),
+    }
+}
+
+/// Folder for things that `scratchcrew` can make again.
+pub fn cache_dir() -> Result<PathBuf> {
+    folder(std::env::var_os("SCRATCHCREW_CACHE_DIR"), std::env::var_os("XDG_CACHE_HOME"), home, ".cache/scratchcrew")
+}
+
+/// Folder for state that `scratchcrew` cannot make again, such as the key of its certificate authority.
+pub fn state_dir() -> Result<PathBuf> {
+    folder(std::env::var_os("SCRATCHCREW_STATE_DIR"), std::env::var_os("XDG_STATE_HOME"), home, ".local/state/scratchcrew")
+}
+
+/// The home folder of the user, from HOME. This is the one reader of HOME.
+pub fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).context("HOME is not set")
+}
+
+pub fn config_dir() -> Result<PathBuf> {
+    folder(std::env::var_os("SCRATCHCREW_CONFIG_DIR"), std::env::var_os("XDG_CONFIG_HOME"), home, ".config/scratchcrew")
+}
+
+impl Config {
+    /// The variables with the keys that the settings name: of each model server and of the scheduler.
+    /// The harness of a worker keeps them, as a reviewer or a planner that it starts can use another
+    /// server.
+    pub fn key_variables(&self) -> Vec<String> {
+        let servers = self.endpoints.values().map(|server| &server.api_key_env);
+        let mut names: Vec<String> = servers.chain([&self.llm.api_key_env, &self.llm.scheduler_token_env]).filter(|name| !name.is_empty()).cloned().collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The variables that no command of a worker, no check command and no build tool of a project
+    /// gets: they run code that a model wrote.
+    pub fn secret_variables(&self) -> Vec<String> {
+        let keys = self.key_variables();
+        let orchestrator = ORCHESTRATOR_KEYS.iter().map(|name| name.to_string()).filter(|name| !keys.contains(name)).collect();
+        [keys, orchestrator].concat()
+    }
+
+    /// The address of the MCP server that `scratchcrew serve` opens. The workers connect to it.
+    pub fn mcp_url(&self) -> String {
+        format!("http://{}/mcp", self.listen)
+    }
+
+    /// Folders with language providers. Never a folder of an indexed repository.
+    pub fn providers(&self) -> Result<Vec<PathBuf>> {
+        Ok(vec![self.providers_dir.clone(), config_dir()?.join("providers")])
+    }
+
+    /// Read `scratchcrew.toml`. A missing file means the default settings.
+    pub fn load(dir: &Path) -> Result<Config> {
+        let path = dir.join("scratchcrew.toml");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("bad {}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+    }
+}
+
+/// A random string of lowercase hex digits.
+pub fn random_hex(bytes: usize) -> String {
+    (0..bytes).map(|_| format!("{:02x}", rand::random::<u8>())).collect()
+}
+
+/// The file of the token of the scratchcrew server in the settings folder.
+pub fn token_file(dir: &Path) -> PathBuf {
+    dir.join("token")
+}
+
+/// Read the client token, or create it with access for the owner only.
+pub fn load_or_create_token(dir: &Path) -> Result<String> {
+    let path = token_file(dir);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let token = text.trim();
+        anyhow::ensure!(!token.is_empty(), "{} is empty, delete it", path.display());
+        return Ok(token.to_string());
+    }
+    std::fs::create_dir_all(dir)?;
+    let token = random_hex(32);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).with_context(|| format!("cannot create {}", path.display()))?;
+    writeln!(file, "{token}")?;
+    Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hosted_server_gets_a_short_stream_limit_and_a_local_one_a_long_one() {
+        // A hosted service that sends nothing for minutes has hung, and the local limit would hold the
+        // worker until the connection breaks.
+        assert_eq!(idle_secs("https://openrouter.ai/api/v1", None, false), HOSTED_IDLE_SECS);
+        assert_eq!(idle_secs("HTTPS://api.example.org/v1", None, false), HOSTED_IDLE_SECS);
+        assert_eq!(idle_secs("http://127.0.0.1:8080/v1", None, false), LOCAL_IDLE_SECS);
+        assert_eq!(idle_secs("http://gpu.lan:8000/v1", None, false), LOCAL_IDLE_SECS);
+        assert_eq!(idle_secs("https://router.example.org/v1", None, true), LOCAL_IDLE_SECS, "a request waits for the scheduler");
+        assert_eq!(idle_secs("https://openrouter.ai/api/v1", Some(60), false), 60, "the setting wins");
+        assert_eq!(idle_secs("http://127.0.0.1:8080/v1", Some(7200), false), 7200);
+    }
+
+    #[test]
+    fn an_empty_folder_variable_counts_as_unset() {
+        let home = || Ok(PathBuf::from("/h"));
+        let v = |s: &str| Some(OsString::from(s));
+        assert_eq!(folder(v("/own"), v("/xdg"), home, ".cache/scratchcrew").unwrap(), PathBuf::from("/own"));
+        assert_eq!(folder(None, v("/xdg"), home, ".cache/scratchcrew").unwrap(), PathBuf::from("/xdg/scratchcrew"));
+        assert_eq!(folder(v(""), v("/xdg"), home, ".cache/scratchcrew").unwrap(), PathBuf::from("/xdg/scratchcrew"), "an empty own variable");
+        assert_eq!(folder(v(""), v(""), home, ".cache/scratchcrew").unwrap(), PathBuf::from("/h/.cache/scratchcrew"), "both empty");
+        assert_eq!(folder(None, None, home, ".config/scratchcrew").unwrap(), PathBuf::from("/h/.config/scratchcrew"));
+    }
+
+    #[test]
+    fn the_workers_connect_to_the_listen_address() {
+        let config: Config = toml::from_str("listen = \"127.0.0.1:8893\"").unwrap();
+        assert_eq!(config.mcp_url(), "http://127.0.0.1:8893/mcp");
+        assert_eq!(Config::default().mcp_url(), "http://127.0.0.1:8890/mcp");
+    }
+
+    #[test]
+    fn token_is_stable_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("scratchcrew-token-{}", random_hex(6)));
+        let first = load_or_create_token(&dir).unwrap();
+        assert_eq!(first, load_or_create_token(&dir).unwrap());
+        assert_eq!(first.len(), 64);
+        let mode = std::fs::metadata(dir.join("token")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_setting_is_an_error() {
+        assert!(toml::from_str::<Config>("alow_hosts = []").is_err());
+        let config: Config = toml::from_str("gpu = \"intel\"").unwrap();
+        assert_eq!(config.gpu, "intel");
+        assert_eq!(config.browsers.len(), 2);
+        assert!(!config.web_cache.enabled);
+        let config: Config = toml::from_str("[web_cache]\nenabled = true\nmax_age_hours = 2").unwrap();
+        assert!(config.web_cache.enabled);
+        assert_eq!((config.web_cache.max_age_hours, config.web_cache.max_entry_mb), (2, 64));
+        assert!(toml::from_str::<Config>("[web_cache]\nmax_age = 2").is_err());
+    }
+
+    #[test]
+    fn the_sandbox_settings_of_one_role_go_out_as_json_and_come_back() {
+        use crate::sandbox::Settings;
+        let back = |json: String| serde_json::from_str::<Settings>(&json).unwrap();
+        assert_eq!(back(Config::default().sandbox.json("coder")), Settings { hide_home: Some(true), ..Settings::default() });
+        let text = "[sandbox]\nread = [\"~/.m2/settings.xml\", \"-~/.local/lib\"]\nwrite = [\"/data/cache\"]\ncontainers = [\"coder\"]\nmemory_max_mb = 64";
+        let config: Config = toml::from_str(text).unwrap();
+        let coder = back(config.sandbox.json("coder"));
+        assert_eq!((coder.read.len(), coder.write, coder.containers, coder.memory_mb), (2, vec!["/data/cache".to_string()], true, Some(64)));
+        assert!(!back(config.sandbox.json("planner")).containers);
+        assert!(!back(config.sandbox.json("coder")).host_network, "the own network is the default");
+        let config: Config = toml::from_str("[sandbox]\nhost_network = [\"frontend\"]\nhost_ports = [5432]").unwrap();
+        let (frontend, coder) = (back(config.sandbox.json("frontend")), back(config.sandbox.json("coder")));
+        assert!(frontend.host_network && !coder.host_network);
+        assert_eq!(coder.host_ports, vec![5432]);
+        assert!(toml::from_str::<Config>("[sandbox]\nhost_ports = [70000]").is_err(), "a port out of range is an error");
+        let config: Config = toml::from_str("[sandbox]\nhide_home = false").unwrap();
+        assert_eq!(back(config.sandbox.json("coder")).hide_home, Some(false));
+        assert!(toml::from_str::<Config>("[sandbox]\nbind = []").is_err());
+        assert!(serde_json::from_str::<Settings>(r#"{"memory_mb": "4g"}"#).is_err(), "a value that does not parse is an error");
+        assert!(serde_json::from_str::<Settings>(r#"{"reed": []}"#).is_err(), "an unknown key is an error");
+    }
+
+    #[test]
+    fn the_key_variables_are_those_of_each_server_and_the_scheduler() {
+        let text = "[llm]\napi_key_env = \"MAIN\"\nscheduler_token_env = \"SCHED\"\n[endpoints.a]\napi_key_env = \"OPENAI_API_KEY\"\n[endpoints.b]\napi_key_env = \"MAIN\"\n[endpoints.c]\nbase_url = \"http://c\"\n";
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.key_variables(), ["MAIN", "OPENAI_API_KEY", "SCHED"]);
+        assert_eq!(config.secret_variables(), ["MAIN", "OPENAI_API_KEY", "SCHED", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+    }
+}

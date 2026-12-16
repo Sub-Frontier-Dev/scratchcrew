@@ -1,0 +1,195 @@
+//! The task of a task-reviewer: the change of one worker against its task. This module builds its
+//! text from `worker/prompts/task-review.md`, and finds the start of the group of a join task.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::{plan, prompts};
+
+#[derive(Debug, Default)]
+pub struct Parts {
+    pub merged: bool,
+    /// Others or the end of the run wait for this task, so the review keeps to what matters.
+    pub chain: bool,
+    pub join: Option<(Vec<u64>, String)>,
+    pub checklist: Vec<String>,
+    pub earlier: Option<String>,
+    pub answers: Option<String>,
+    pub task: String,
+    pub report: String,
+}
+
+pub fn text(template: &str, parts: &Parts) -> String {
+    let mut out = String::new();
+    for (name, body) in prompts::parts(template) {
+        let filled = match name {
+            "intro" | "method" => prompts::fill(body, &[]),
+            "merged" if parts.merged => prompts::fill(body, &[]),
+            "chain" if parts.chain => prompts::fill(body, &[]),
+            "join" => match &parts.join {
+                Some((tasks, base)) => prompts::fill(body, &[("TASKS", &list(tasks)), ("BASE", base)]),
+                None => continue,
+            },
+            "checklist" if !parts.checklist.is_empty() => prompts::fill(body, &[("LINES", &parts.checklist.join("\n"))]),
+            "earlier" => match &parts.earlier {
+                Some(earlier) => prompts::fill(body, &[("EARLIER", earlier.trim_end())]),
+                None => continue,
+            },
+            "answers" => match parts.answers.as_deref().filter(|a| !a.trim().is_empty()) {
+                Some(answers) => prompts::fill(body, &[("ANSWERS", answers.trim_end())]),
+                None => continue,
+            },
+            "task" => prompts::fill(body, &[("TASK", parts.task.trim_end()), ("REPORT", parts.report.trim_end())]),
+            _ => continue,
+        };
+        // The text that follows the intro belongs to its paragraph, such as the sentence on a merge.
+        if name == "merged" {
+            let end = out.trim_end().len();
+            out.truncate(end);
+            out.push(' ');
+            out.push_str(filled.trim());
+            out.push_str("\n\n");
+        } else {
+            out.push_str(filled.trim());
+            out.push_str("\n\n");
+        }
+    }
+    out.trim_end().to_string() + "\n"
+}
+
+fn list(numbers: &[u64]) -> String {
+    numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// The change of one worker that the harness reviews before the worker ends.
+pub struct OfWorker<'a> {
+    pub task: &'a str,
+    pub report: &'a str,
+    /// The findings of the review before this one.
+    pub earlier: Option<&'a str>,
+    pub answers: Option<PathBuf>,
+    pub plan: Option<&'a Path>,
+    pub task_no: Option<u64>,
+    pub checklist: Option<&'a Path>,
+}
+
+pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
+    let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
+    let checklist = of.checklist.map(read).transpose()?;
+    let plan = of.plan.map(read).transpose()?;
+    let answers = match &of.answers {
+        Some(file) => crate::ask::read_for_task(worker_dir, file, plan.as_deref(), of.task_no)?,
+        None => None,
+    };
+    let (join, lines) = match (of.plan, of.task_no) {
+        (Some(plan), Some(number)) => from_plan(plan, number, checklist.as_deref()),
+        _ => (None, Vec::new()),
+    };
+    let own = |text: &str| crate::report::without_worktree_line(text).to_string();
+    let parts = Parts { merged: false, chain: false, join, checklist: lines, earlier: of.earlier.map(own), answers, task: of.task.to_string(), report: own(of.report) };
+    Ok(text(&template(worker_dir)?, &parts))
+}
+
+/// The section "Review of the harness" below the report of a worker, after `rounds` reviews:
+/// the review gave no report, findings remain, or it ships. `review` is the last review.
+pub fn summary(worker_dir: &Path, rounds: u32, review: Option<&str>) -> Result<String> {
+    let rounds = rounds.to_string();
+    let body = match review.map(crate::report::without_worktree_line).filter(|r| !r.trim().is_empty()) {
+        None => prompts::note(worker_dir, "review-failed", &rounds)?,
+        Some(text) if crate::report::needs_fix(text) => format!("{}\n\n{}", prompts::note(worker_dir, "review-remains", &rounds)?, text.trim_end()),
+        Some(text) => {
+            // A review without findings can have no verdict line. That is no error.
+            let verdict = text.lines().rfind(|l| l.to_lowercase().contains("verdict"));
+            [Some(prompts::note(worker_dir, "review-ship", &rounds)?), verdict.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join("\n")
+        }
+    };
+    Ok(format!("\n## Review of the harness\n\n{body}\n"))
+}
+
+pub fn starts_file(plan_file: &Path) -> PathBuf {
+    plan_file.with_extension("starts")
+}
+
+pub fn group_start(plan_file: &Path, group: &[u64]) -> Option<String> {
+    let starts = std::fs::read_to_string(starts_file(plan_file)).ok()?;
+    starts.lines().find_map(|l| {
+        let (n, commit) = l.split_once(' ')?;
+        group.contains(&n.parse().ok()?).then(|| commit.trim().to_string())
+    })
+}
+
+pub fn checklist_lines(checklist: &str, names: &[String]) -> Vec<String> {
+    crate::plan_check::checklist::entries(checklist).into_iter().filter(|e| names.contains(&e.name)).map(|e| e.line).collect()
+}
+
+pub fn template(worker_dir: &Path) -> Result<String> {
+    let file = worker_dir.join("prompts/task-review.md");
+    std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))
+}
+
+pub fn from_plan(plan_file: &Path, number: u64, checklist: Option<&str>) -> (Option<(Vec<u64>, String)>, Vec<String>) {
+    let Ok(text) = std::fs::read_to_string(plan_file) else { return (None, Vec::new()) };
+    let tasks = plan::parse_plan(&text);
+    let Some(task) = tasks.iter().find(|t| t.number == number) else { return (None, Vec::new()) };
+    let join = (!task.joins.is_empty()).then(|| group_start(plan_file, &task.joins).map(|base| (task.joins.clone(), base))).flatten();
+    let lines = checklist.map(|c| checklist_lines(c, &task.lines)).unwrap_or_default();
+    (join, lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEMPLATE: &str = include_str!("../../worker/prompts/task-review.md");
+
+    #[test]
+    fn a_review_gets_the_checklist_lines_of_its_task_as_the_plan_check_reads_them() {
+        let checklist = "# Checklist\n- C3 (§2) the poller. Check: `make poll`\nNote: C3 and C4 share a fake.\n- [ ] C4 the store\n| C9 | a table line |\n";
+        let names = vec!["C3".to_string(), "C9".to_string()];
+        assert_eq!(checklist_lines(checklist, &names), ["- C3 (§2) the poller. Check: `make poll`", "| C9 | a table line |"], "a note that names C3 is no line of it");
+    }
+
+    #[test]
+    fn the_summary_of_the_reviews_says_what_the_caller_does() {
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        assert!(summary(&worker_dir, 1, None).unwrap().contains("Review 1 of the task-reviewer gave no report."));
+        let remains = summary(&worker_dir, 2, Some("worktree: /w\nmust fix: x\nVerdict: fix first")).unwrap();
+        assert!(remains.contains("After 2 reviews, these findings remain. Send the task back with them.\n\nmust fix: x"), "{remains}");
+        assert!(!remains.contains("worktree:"));
+        let ship = summary(&worker_dir, 2, Some("All fine.\nVerdict: ship")).unwrap();
+        assert!(ship.ends_with("Review 2 of the task-reviewer: ship.\nVerdict: ship\n"), "{ship}");
+        assert!(summary(&worker_dir, 1, Some("All fine.")).unwrap().ends_with("ship.\n"), "no verdict line is a ship");
+    }
+
+    #[test]
+    fn a_review_task_holds_only_the_parts_that_apply() {
+        let plain = text(TEMPLATE, &Parts { task: "## Task 3\n\nDo it.".into(), report: "Status: done".into(), ..Parts::default() });
+        assert!(plain.starts_with("# Review of one task\n\nA worker did the task below."), "{plain}");
+        assert!(plain.contains("## The task of the worker\n\n## Task 3\n\nDo it.\n\n## The report of the worker\n\nStatus: done\n"), "{plain}");
+        for absent in ["merged already", "joins", "checklist", "earlier review", "Answers", "<!--"] {
+            assert!(!plain.contains(absent), "{absent}: {plain}");
+        }
+        let full = text(
+            TEMPLATE,
+            &Parts {
+                merged: true,
+                chain: true,
+                join: Some((vec![2, 3], "abc123".into())),
+                checklist: vec!["- C4 a line".into()],
+                earlier: Some("must fix: x".into()),
+                answers: Some("## Answer 1".into()),
+                task: "Use `{REPORT}` as a name.".into(),
+                report: "Status: done".into(),
+            },
+        );
+        assert!(full.contains("A claim in the report is not proof. The change is merged already"), "{full}");
+        for text in [&full, &plain] {
+            assert!(text.contains("Review only this change.") && text.contains("Would the test fail if the behavior were wrong?"), "the method is in every review task: {text}");
+        }
+        assert!(full.contains("This task joins the tasks 2, 3 of the plan. Their changes and this one together: `git diff abc123 HEAD`."));
+        assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));
+        assert!(full.contains("Use `{REPORT}` as a name."), "a value is not filled again");
+        assert!(full.contains("\n\nOther tasks or the end of the run wait for this review") && !plain.contains("wait for this review"), "{full}");
+    }
+}

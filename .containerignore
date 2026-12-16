@@ -1,0 +1,4 @@
+.git
+app/target
+deploy/.env
+**/__pycache__

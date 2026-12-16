@@ -1,0 +1,36 @@
+# Copy this file to ~/.config/scratchcrew/scratchcrew.toml.
+# All models come from OpenRouter, a hosted service. Replace each
+# "vendor/model-name" with a model name that OpenRouter lists.
+# Every setting is explained in docs/configuration.md.
+
+[llm]
+base_url = "https://openrouter.ai/api/v1"
+# The name of the variable that holds your key. Set it with
+# `export OPENROUTER_API_KEY=your-key`.
+api_key_env = "OPENROUTER_API_KEY"
+
+# A large model for planning. Its context size is in tokens.
+[roles.planner]
+model = "vendor/model-name"
+context_window = 200000
+
+# One model for each other role. A small and fast model fits the coders.
+[roles.senior]
+model = "vendor/model-name"
+[roles.coder]
+model = "vendor/model-name"
+[roles.frontend]
+model = "vendor/model-name"
+# The code-researcher uses these settings too, until it gets its own table.
+[roles.researcher]
+model = "vendor/model-name"
+[roles.scout]
+model = "vendor/model-name"
+[roles.reviewer]
+model = "vendor/model-name"
+
+# An optional caching proxy for curl, pip and similar commands of the workers.
+# It is off, because the workers then trust a certificate authority of this
+# computer. Read docs/web-tools.md before you turn it on.
+[web_cache]
+enabled = false

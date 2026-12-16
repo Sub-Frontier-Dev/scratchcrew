@@ -1,0 +1,32 @@
+# Copy this file to ~/.config/scratchcrew/scratchcrew.toml.
+# It uses one model server on this computer, such as Ollama, vLLM, llama.cpp or
+# LM Studio, and one model for every role.
+# Every setting is explained in docs/configuration.md.
+
+# Start no real browsers. The web tools then read pages without one, and you
+# need no AMD or Intel graphics card.
+browsers = []
+
+[llm]
+# The address of your server.
+# Ollama: http://127.0.0.1:11434/v1. vLLM and llama.cpp: often http://127.0.0.1:8000/v1.
+base_url = "http://127.0.0.1:11434/v1"
+# The name of the variable that holds the key. Set it, for example with
+# `export LLM_API_KEY=any-text`. A local server that needs no key accepts any text.
+api_key_env = "LLM_API_KEY"
+# The model for every role. Use the name that your server lists.
+model = "your-model"
+
+# Settings for one role. This table is optional.
+[roles.coder]
+# The context size that one request of your server really gets, in tokens.
+# Other roles use 131072 unless you set it.
+context_window = 131072
+# How many coders run at once. Use the number of requests that your server serves at the same time.
+parallel = 4
+
+# A larger model for the roles that think most, if your server has one:
+# [roles.planner]
+# model = "your-larger-model"
+# [roles.reviewer]
+# model = "your-larger-model"

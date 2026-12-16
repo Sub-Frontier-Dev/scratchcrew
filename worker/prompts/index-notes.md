@@ -1,0 +1,13 @@
+<!-- The notes of the code index after a tool call of a worker of crewhand. Each part starts with a
+comment line that names it, and takes the values in braces. User: scratchcrew hook after-tool
+(app/src/index/notes.rs). -->
+<!-- part how -->
+To find a name, call mcp__web__code_lookup with the name. It searches all projects at once. Then read it with mcp__web__get_code_snippet.
+<!-- part order -->
+Code index first. This command reads a library by hand. Find the name with mcp__web__code_lookup, then read it with mcp__web__get_code_snippet. A library without a project, or with only signatures, comes into the index with mcp__web__code_index, this folder and its registry name, such as group:artifact. Only if that fails, read the source package of that version with text tools. Decompile only as the last resort, and say why in your report.
+<!-- part rebuilt -->
+The build files changed, so the code index was built again.
+{LINES}
+{HOW}
+<!-- part library -->
+Code index: use the project {PROJECT} for the library {LIBRARY}, not the files. {HOW}

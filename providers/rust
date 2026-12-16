@@ -1,0 +1,320 @@
+#!/usr/bin/env -S python3 -I
+"""Provider for Rust: the standard library of the toolchain that the project names,
+and the crates of Cargo.lock. "list" only reads files, and asks the installed compiler
+for its version from outside the repository. "resolve" gets one more crate from
+crates.io. See README.md."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+SKIP = {"target", "node_modules", "vendor"}
+SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+
+
+# Downloads for "resolve". Each provider has its own copy of this part, so that each
+# provider stays one file that you can replace alone.
+LARGEST = 512 * 1024 * 1024
+
+
+class Absent(Exception):
+    """The registry has no such file."""
+
+
+def get(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "scratchcrew-provider"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            body = answer.read(LARGEST + 1)
+    except urllib.error.HTTPError as problem:
+        if problem.code in (404, 410):
+            raise Absent(url) from None
+        raise OSError(f"{url}: HTTP {problem.code}") from None
+    except urllib.error.URLError as problem:
+        if isinstance(problem.reason, FileNotFoundError):
+            raise Absent(url) from None
+        raise OSError(f"{url}: {problem.reason}") from None
+    if len(body) > LARGEST:
+        raise OSError(f"{url}: larger than {LARGEST} bytes")
+    return body
+
+
+def download(url, path, digest=None):
+    """Save a URL as path, once. digest is (algorithm, hex digits)."""
+    if path.is_file():
+        return path
+    body = get(url)
+    if digest and hashlib.new(digest[0], body).hexdigest() != digest[1].lower():
+        raise OSError(f"{url}: the checksum does not match")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
+        part.write(body)
+    os.replace(part.name, path)
+    return path
+
+
+def unpack(archive, target, strip=1, largest=4 * 1024 * 1024):
+    """Unpack the plain files of a zip or tar archive into target, once, without the
+    first strip parts of each path. Links and paths that leave target stay out."""
+    if target.is_dir():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{target.name}."))
+
+    def place(name, size, read):
+        parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")][strip:]
+        if not parts or ".." in parts or size > largest:
+            return
+        path = part.joinpath(*parts)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with read() as source, open(path, "wb") as sink:
+                shutil.copyfileobj(source, sink)
+        except (IsADirectoryError, NotADirectoryError, FileExistsError):
+            pass
+
+    try:
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as packed:
+                for entry in packed.infolist():
+                    if not entry.is_dir():
+                        place(entry.filename, entry.file_size, lambda e=entry: packed.open(e))
+        else:
+            with tarfile.open(archive) as packed:
+                for member in packed:
+                    if member.isfile():
+                        place(member.name, member.size, lambda m=member: packed.extractfile(m))
+        try:
+            os.rename(part, target)
+        except OSError:
+            # Another call was faster.
+            if not target.is_dir():
+                raise
+    except (tarfile.TarError, zipfile.BadZipFile) as problem:
+        raise OSError(f"{archive.name}: {problem}") from None
+    finally:
+        shutil.rmtree(part, ignore_errors=True)
+    return target
+
+
+def files(root, name, depth=4):
+    for entry in sorted(os.scandir(root), key=lambda e: e.name):
+        if entry.is_dir(follow_symlinks=False) and depth and entry.name not in SKIP and not entry.name.startswith("."):
+            yield from files(entry.path, name, depth - 1)
+        elif entry.is_file(follow_symlinks=False) and entry.name == name:
+            yield Path(entry.path)
+
+
+def toml(path):
+    try:
+        with open(path, "rb") as file:
+            return tomllib.load(file)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def out(**library):
+    if library.get("name") and not library.get("standard"):
+        # The crate name with "_" for "-", then the module path below "src".
+        crate = library["name"].replace("-", "_")
+        library = {"import": f"use {crate}::{{module::}}::{{name}};", "import_skip": 1, **library}
+    print(json.dumps({"ecosystem": "rust", **library}))
+
+
+def pinned_channel(tree):
+    """The toolchain that the project asks for. Only a plain name counts: a "path"
+    entry could name any program."""
+    for name in ("rust-toolchain.toml", "rust-toolchain"):
+        path = tree / name
+        if not path.is_file():
+            continue
+        channel = toml(path).get("toolchain", {}).get("channel")
+        if channel is None and name == "rust-toolchain":
+            text = path.read_text(errors="replace").strip()
+            channel = text if "\n" not in text else None
+        if channel and SAFE.fullmatch(channel):
+            return channel
+    return None
+
+
+def ask(program, *arguments):
+    try:
+        return subprocess.run([program, *arguments], cwd="/", capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def standard_library(tree):
+    channel = pinned_channel(tree)
+    if channel:
+        store = Path(os.environ.get("RUSTUP_HOME", Path.home() / ".rustup")) / "toolchains"
+        host = re.compile(re.escape(channel) + r"(-(x86_64|aarch64|i686|armv7|riscv64gc)-.+)?")
+        root = next((p for p in sorted(store.glob("*")) if host.fullmatch(p.name)), None)
+        if root is None:
+            return {"version": channel, "missing": f"the project asks for Rust {channel}, run: rustup toolchain install {channel} --component rust-src"}
+        compiler = root / "bin/rustc"
+    else:
+        found = ask("rustc", "--print", "sysroot")
+        if not found:
+            return {"version": "unknown", "missing": "no Rust toolchain found"}
+        root, compiler = Path(found), Path(found) / "bin/rustc"
+    words = ask(str(compiler), "--version").split()
+    version = words[1] if len(words) > 1 else channel or "unknown"
+    library = root / "lib/rustlib/src/rust/library"
+    if not library.is_dir():
+        wanted = f" --toolchain {channel}" if channel else ""
+        return {"version": version, "missing": f"run: rustup component add rust-src{wanted}"}
+    return {"version": version, "source": str(library), "include": [".rs", ".md", "Cargo.toml"]}
+
+
+def git_source(cargo_home, source, name):
+    """The folder of a git dependency in the checkouts of Cargo."""
+    commit = source.rsplit("#", 1)[-1][:7]
+    if not commit.isalnum():
+        return None
+    for checkout in sorted((cargo_home / "git/checkouts").glob(f"*/{commit}")):
+        for manifest in files(checkout, "Cargo.toml"):
+            if toml(manifest).get("package", {}).get("name") == name:
+                return manifest.parent
+    return None
+
+
+def named_crates(manifests):
+    """The crates that the manifests name, and the crates of the repository itself."""
+    named, own = set(), set()
+    for manifest in manifests:
+        table = toml(manifest)
+        own.add(table.get("package", {}).get("name"))
+        holders = [table, table.get("workspace", {}), *table.get("target", {}).values()]
+        for holder in holders:
+            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for key, value in holder.get(kind, {}).items():
+                    named.add(value.get("package", key) if isinstance(value, dict) else key)
+    return named, own
+
+
+def locked(tree):
+    """The packages of the lock files that come from a registry or from git. Packages
+    without a source are part of the repository, or a path on this computer."""
+    for lock in files(tree, "Cargo.lock"):
+        for package in toml(lock).get("package", []):
+            name, version = package.get("name", ""), package.get("version", "")
+            if package.get("source") and SAFE.fullmatch(name) and SAFE.fullmatch(version):
+                yield package
+
+
+def crate(package, direct, **more):
+    """Print one package of a lock file."""
+    name, version, source = package["name"], package["version"], package["source"]
+    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    library = {"name": name, "version": version, "direct": direct, "include": [".rs", ".md", "Cargo.toml"], **more}
+    if source.startswith("git+"):
+        folder = git_source(cargo_home, source, name)
+        library["version"] = f"{version}-git-{source.rsplit('#', 1)[-1][:7]}"
+    else:
+        folder = next((r / f"{name}-{version}" for r in sorted((cargo_home / "registry/src").glob("*")) if (r / f"{name}-{version}").is_dir()), None)
+    if folder:
+        library["source"] = str(folder)
+    else:
+        library["missing"] = "not downloaded, run: cargo fetch"
+    out(**library)
+
+
+def main(tree):
+    manifests = list(files(tree, "Cargo.toml"))
+    if not manifests:
+        return
+    out(name="std", standard=True, direct=True, **standard_library(tree))
+    named, own = named_crates(manifests)
+    for package in locked(tree):
+        if package["name"] not in own:
+            crate(package, package["name"] in named)
+
+
+def related(tree):
+    """The crates that the direct crates use: one level, from the lock files."""
+    named, own = named_crates(list(files(tree, "Cargo.toml")))
+    packages = list(locked(tree))
+    printed = set(named | own)
+    for package in [p for p in packages if p["name"] in named]:
+        for dependency in package.get("dependencies", []):
+            name, _, version = dependency.partition(" ")
+            used = next((p for p in packages if p["name"] == name and version in ("", p["version"])), None)
+            if used and name not in printed:
+                printed.add(name)
+                crate(used, False, near=package["name"])
+
+
+def numbers(version):
+    return [int(n) for n in re.findall(r"\d+", re.split(r"[-+]", version)[0])]
+
+
+def resolve(tree, name, version=None):
+    """Get one crate, whether the project uses it or not: from the folders of Cargo,
+    else from crates.io. NAME is "name" or "name@version"."""
+    name, _, pinned = name.partition("@")
+    version = version or pinned or None
+    if not SAFE.fullmatch(name) or (version and not SAFE.fullmatch(version)):
+        return
+    if version is None:
+        locked = [p.get("version", "") for lock in files(tree, "Cargo.lock") for p in toml(lock).get("package", [])
+                  if p.get("name") == name and p.get("source", "").startswith("registry+")]
+        version = max(filter(SAFE.fullmatch, locked), key=numbers, default=None)
+    library = {"include": [".rs", ".md", "Cargo.toml"]}
+    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    cache = Path(os.environ["SCRATCHCREW_CACHE"]) / "crates"
+    if version:
+        for folder in sorted((cargo_home / "registry/src").glob(f"*/{name}-{version}")):
+            return out(**library, name=name, version=version, source=str(folder))
+        for archive in sorted((cargo_home / "registry/cache").glob(f"*/{name}-{version}.crate")):
+            return out(**library, name=name, version=version, source=str(unpack(archive, cache / f"{name}-{version}")))
+    index = os.environ.get("SCRATCHCREW_CRATES_INDEX", "https://index.crates.io").rstrip("/")
+    lower = name.lower()
+    prefix = {1: "1", 2: "2", 3: f"3/{lower[0]}"}.get(len(lower), f"{lower[:2]}/{lower[2:4]}")
+    try:
+        lines = [json.loads(line) for line in get(f"{index}/{prefix}/{lower}").decode().splitlines() if line.strip()]
+        usable = [line for line in lines if SAFE.fullmatch(str(line.get("vers"))) and SAFE.fullmatch(str(line.get("name")))]
+        if version:
+            entry = next((line for line in usable if line["vers"] == version), None)
+        else:
+            current = [line for line in usable if not line.get("yanked")]
+            entry = max([line for line in current if "-" not in line["vers"]] or current, key=lambda line: numbers(line["vers"]), default=None)
+        if entry is None:
+            sys.exit(f"crates.io has no version {version} of {name}" if version else f"crates.io has no usable version of {name}")
+        name, version = entry["name"], entry["vers"]
+        dl = json.loads(get(f"{index}/config.json"))["dl"]
+        marks = {"{crate}": name, "{version}": version, "{prefix}": prefix, "{lowerprefix}": prefix, "{sha256-checksum}": entry.get("cksum", "")}
+        url = dl if "{" in dl else f"{dl}/{{crate}}/{{version}}/download"
+        for mark, value in marks.items():
+            url = url.replace(mark, value)
+        archive = download(url, cache / f"{name}-{version}.crate", entry.get("cksum") and ("sha256", entry["cksum"]))
+        out(**library, name=name, version=version, source=str(unpack(archive, cache / f"{name}-{version}")))
+    except Absent:
+        sys.exit(f"crates.io has no crate {name}: {index}/{prefix}/{lower}")
+    except (OSError, ValueError, KeyError) as problem:
+        sys.exit(f"cannot get {name} from crates.io: {problem}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["list"]:
+        main(Path(sys.argv[2]))
+    elif sys.argv[1:2] == ["resolve"] and len(sys.argv) in (4, 5):
+        resolve(Path(sys.argv[2]).resolve(), *sys.argv[3:])
+    elif sys.argv[1:2] == ["related"]:
+        related(Path(sys.argv[2]))
+    elif sys.argv[1:2] == ["build-files"]:
+        print("Cargo.toml\nCargo.lock\nrust-toolchain.toml\nrust-toolchain")
+    elif sys.argv[1:2] == ["caches"]:
+        cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+        print(f"{cargo_home / 'registry'}\n{cargo_home / 'git'}")

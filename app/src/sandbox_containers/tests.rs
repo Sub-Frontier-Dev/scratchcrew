@@ -1,0 +1,146 @@
+use super::*;
+use std::sync::{Arc, Mutex};
+
+async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else { return };
+        let calls = calls.clone();
+        tokio::spawn(async move {
+            let Ok(Some((head, rest))) = read_head(&mut stream).await else { return };
+            let head = Head::parse(&head).unwrap();
+            let body = read_body(&mut stream, &head, rest).await.unwrap();
+            calls.lock().unwrap().push(format!("{} {} {}", head.method, head.target, String::from_utf8_lossy(&body)));
+            let (status, answer) = match head.target.as_str() {
+                "/containers/mine/json" => ("200 OK", r#"{"Config":{"Labels":{"scratchcrew.owner":"room-a"}}}"#),
+                "/containers/theirs/json" => ("200 OK", r#"{"Config":{"Labels":{"scratchcrew.owner":"room-b"}}}"#),
+                "/containers/old/json" => ("200 OK", r#"{"Config":{"Labels":null}}"#),
+                "/containers/gone/json" => ("404 Not Found", r#"{"message":"no such container"}"#),
+                t if t.starts_with("/containers/json?all=1&filters=") => {
+                    ("200 OK", r#"[{"Id":"c1","Labels":{"scratchcrew.room":"room-a.1"}},{"Id":"c2","Labels":{"scratchcrew.room":"gone.2"}}]"#)
+                }
+                t if t.starts_with("/volumes?filters=") => ("200 OK", r#"{"Volumes":[{"Name":"v1","Labels":{"scratchcrew.room":"gone.2"}}]}"#),
+                t if t.starts_with("/libpod/pods/json") => ("404 Not Found", r#"{"message":"no pods here"}"#),
+                t if t.starts_with("/networks?filters=") => ("200 OK", "[]"),
+                _ => ("200 OK", r#"{"done":true}"#),
+            };
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            let _ = stream.write_all(reply.as_bytes()).await;
+        });
+    }
+}
+
+async fn call(socket: &Path, request: &str) -> String {
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
+    // The service lies outside the room, as the room ends before its cleanup.
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::config::random_hex(6)));
+    let dir = base.join("room-a.1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
+    let ctx = Socket { upstream: upstream.clone(), owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None };
+    let serving = tokio::spawn(serve(UnixListener::bind(&own).unwrap(), ctx));
+    let record = calls.clone();
+
+    let body = r#"{"Image":"postgres","Labels":{"org.testcontainers":"true"}}"#;
+    let made = call(&own, &format!("POST /v1.41/containers/create HTTP/1.1\r\nHost: d\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n{body}", body.len())).await;
+    assert!(made.starts_with("HTTP/1.1 200") && made.contains("done"), "{made}");
+    // A chunked body, as some clients send it, gets the label too.
+    let chunked = format!("POST /v5.0.0/libpod/containers/create HTTP/1.1\r\nHost: d\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{{\"image\":\"x\"}}\r\n0\r\n\r\n", 13);
+    assert!(call(&own, &chunked).await.starts_with("HTTP/1.1 200"));
+    let theirs = call(&own, "DELETE /v1.41/containers/theirs?force=1 HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(theirs.starts_with("HTTP/1.1 403") && theirs.contains("belongs to another worker"), "{theirs}");
+    let old = call(&own, "POST /containers/old/stop HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(old.starts_with("HTTP/1.1 403"), "a container without an owner is no worker's own: {old}");
+    let prune = call(&own, "POST /v1.41/containers/prune HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(prune.starts_with("HTTP/1.1 200"), "a prune of the own containers passes: {prune}");
+    let all = call(&own, "POST /libpod/system/prune HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(all.starts_with("HTTP/1.1 403") && all.contains("prune"), "{all}");
+    // A start of an own container passes and its answer comes back whole. A start of the container
+    // of another worker never reaches the service.
+    let started = call(&own, "POST /v1.41/containers/mine/start HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(started.starts_with("HTTP/1.1 200") && started.contains("done"), "{started}");
+    let theirs_started = call(&own, "POST /containers/theirs/start HTTP/1.1\r\nHost: d\r\n\r\n").await;
+    assert!(theirs_started.starts_with("HTTP/1.1 403") && theirs_started.contains("belongs to another worker"), "{theirs_started}");
+    for passed in ["DELETE /containers/mine", "POST /containers/gone/stop", "GET /containers/json?all=1", "GET /containers/theirs/logs"] {
+        let answer = call(&own, &format!("{passed} HTTP/1.1\r\nHost: d\r\n\r\n")).await;
+        assert!(answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 404"), "{passed}: {answer}");
+    }
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls[0].contains(r#""org.testcontainers":"true""#) && calls[0].contains(r#""scratchcrew.owner":"room-a""#) && calls[0].contains(r#""scratchcrew.room":"room-a.1""#),
+        "{calls:?}"
+    );
+    assert!(calls.iter().any(|c| c.starts_with("POST /v5.0.0/libpod/containers/create") && c.contains(r#""scratchcrew.owner":"room-a""#)), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("DELETE /v1.41/containers/theirs") || c.starts_with("POST /containers/old/stop") || c.contains("system/prune")), "{calls:?}");
+    assert!(calls.iter().any(|c| c.starts_with("POST /v1.41/containers/mine/start")) && !calls.iter().any(|c| c.starts_with("POST /containers/theirs/start")), "{calls:?}");
+    let pruned: Vec<&String> = calls.iter().filter(|c| c.contains("/containers/prune")).collect();
+    assert!(pruned.len() == 1 && pruned[0].starts_with("POST /v1.41/containers/prune?filters=") && pruned[0].contains("scratchcrew.owner%3Droom-a"), "{pruned:?}");
+    for reached in ["DELETE /containers/mine", "POST /containers/gone/stop", "GET /containers/json?all=1", "GET /containers/theirs/logs"] {
+        assert!(calls.iter().any(|c| c.starts_with(reached)), "{reached}: {calls:?}");
+    }
+    // The socket ends with its room, and removes what the room made, and nothing else.
+    std::fs::remove_dir_all(&dir).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), serving).await.expect("the socket ends with its room").unwrap();
+    let calls = record.lock().unwrap().clone();
+    assert!(calls.iter().any(|c| c.starts_with("GET /containers/json?all=1&filters=") && c.contains("scratchcrew.room%3Droom-a.1")), "{calls:?}");
+    let killed = calls.iter().position(|c| c.starts_with("POST /containers/c1/kill"));
+    let removed = calls.iter().position(|c| c.starts_with("DELETE /containers/c1?force=1&v=1"));
+    assert!(killed.is_some() && killed < removed, "a container is killed, not stopped with grace, then removed: {calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("DELETE /containers/c2") || c.starts_with("DELETE /volumes/v1")), "the things of other rooms stay: {calls:?}");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[tokio::test]
+async fn a_new_room_removes_what_rooms_left_that_are_gone() {
+    let dir = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::config::random_hex(6)));
+    let rooms = dir.join("rooms");
+    std::fs::create_dir_all(rooms.join("room-a.1")).unwrap();
+    let upstream = dir.join("service.sock");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
+    // The room of c1 is there, the room of c2 and of v1 is gone, and a service without pods is fine.
+    assert_eq!(clean::gone_rooms(&upstream, &rooms).await.unwrap(), 2);
+    let calls = calls.lock().unwrap().clone();
+    assert!(calls.iter().any(|c| c.starts_with("DELETE /containers/c2?force=1&v=1")) && calls.iter().any(|c| c.starts_with("DELETE /volumes/v1?force=1")), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("DELETE /containers/c1")), "a room that is there keeps its things: {calls:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_waits() {
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::config::random_hex(6)));
+    let dir = base.join("rooms").join("room-a.1");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A service that takes each call and never answers, as a slow removal of many things looks.
+    let upstream = base.join("service.sock");
+    let service = UnixListener::bind(&upstream).unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = service.accept().await {
+            held.push(stream);
+        }
+    });
+    let own = dir.join("c.sock");
+    let ctx = Socket { upstream, owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None };
+    let serving = tokio::spawn(serve_room(ctx));
+    let mut seen = false;
+    for _ in 0..20 {
+        if own.exists() {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    serving.abort();
+    std::fs::remove_dir_all(&base).unwrap();
+    assert!(seen, "the socket was not there within a second");
+}

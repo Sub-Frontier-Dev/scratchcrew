@@ -1,0 +1,335 @@
+//! The dashboard: one web page about the workers of a run. The state of the workers comes from
+//! `workers.rs`, and this module adds the totals, the plan, the orchestrator and the models.
+//! It changes nothing. See docs/monitoring.md.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
+use tokio_util::sync::CancellationToken;
+
+use crate::plan::parse_plan;
+use crate::run::folder::RunFolder;
+use crate::run::state::RunState;
+
+const PAGE: &str = include_str!("dash.html");
+/// The window for the tokens per second of the whole run.
+const RECENT: f64 = 30.0;
+pub struct Sources {
+    pub events: Option<PathBuf>,
+    pub sessions: PathBuf,
+    pub scheduler: Option<String>,
+    pub orchestrator: Option<PathBuf>,
+    pub since: Option<f64>,
+    pub web_cache: Option<PathBuf>,
+}
+
+pub struct Dash {
+    sources: Sources,
+    workers: Workers,
+    client: reqwest::Client,
+}
+
+impl Dash {
+    pub fn new(sources: Sources) -> Arc<Dash> {
+        let workers = Workers::new(sources.events.clone(), sources.sessions.clone(), sources.since);
+        Arc::new(Dash { sources, workers, client: reqwest::Client::new() })
+    }
+
+    pub fn snapshot(&self) -> Value {
+        let at = now();
+        let (workers, sessions) = self.workers.workers();
+        let views: Vec<WorkerView> = workers.iter().map(|w| Workers::view(w, sessions.get(&w.id), at)).collect();
+        // Workers that run at each moment: +1 at each start and -1 at each end.
+        let mut steps: Vec<(f64, i64)> = Vec::new();
+        for w in &views {
+            steps.push((w.start, 1));
+            steps.push((w.start + w.seconds, -1));
+        }
+        steps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let (mut running, mut peak, mut series) = (0i64, 0i64, Vec::new());
+        for (time, change) in steps {
+            running += change;
+            peak = peak.max(running);
+            series.push(json!([time, running]));
+        }
+        let mut by_role: Map<String, Value> = Map::new();
+        let mut by_model: Map<String, Value> = Map::new();
+        let mut zero = json!({"workers": 0, "requests": 0, "compactions": 0, "input": 0, "output": 0, "cached": 0, "seconds": 0.0});
+        for key in INDEX_COUNTS {
+            zero[key] = json!(0);
+        }
+        let (mut recent, mut total) = (0u64, zero.clone());
+        for (w, worker) in views.iter().zip(&workers) {
+            for (map, key) in [(&mut by_role, &w.role), (&mut by_model, &w.model)] {
+                let entry = map.entry(key.clone()).or_insert_with(|| zero.clone());
+                add(entry, w);
+            }
+            add(&mut total, w);
+            if let Some(session) = sessions.get(&worker.id) {
+                recent += Workers::requests(worker, Some(session)).iter().filter(|r| at - r.done <= RECENT).map(|r| r.output).sum::<u64>();
+            }
+        }
+        let start = views.iter().map(|w| w.start).reduce(f64::min);
+        let end = views.iter().map(|w| w.start + w.seconds).reduce(f64::max);
+        let running = views.iter().filter(|w| w.state == WorkerState::Running).count();
+        let plan = Self::plan(&workers, &views);
+        let mut list: Vec<Value> = views.iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
+        let web_cache = self.web_cache(&mut list);
+        json!({
+            "now": at,
+            "start": start,
+            "end": end,
+            "running": running,
+            "peak": peak,
+            "output_per_second": recent as f64 / RECENT,
+            "total": total,
+            "by_role": by_role,
+            "by_model": by_model,
+            "series": series,
+            "workers": list,
+            "orchestrator": self.orchestrator(),
+            "plan": plan,
+            "web_cache": web_cache,
+        })
+    }
+
+    fn web_cache(&self, list: &mut [Value]) -> Value {
+        let Some(counts) = self.sources.web_cache.as_deref().and_then(crate::webcache::stats::read) else { return Value::Null };
+        let mut run = crate::webcache::stats::Counts::default();
+        for w in list.iter_mut() {
+            let Some(mine) = w["id"].as_str().and_then(|id| counts.workers.get(id)) else { continue };
+            let c = mine.counts;
+            (run.hits, run.misses, run.passed, run.stored) = (run.hits + c.hits, run.misses + c.misses, run.passed + c.passed, run.stored + c.stored);
+            (run.hit_bytes, run.miss_bytes) = (run.hit_bytes + c.hit_bytes, run.miss_bytes + c.miss_bytes);
+            w["web"] = json!(c);
+        }
+        json!({"run": run, "all": counts.total, "entries": counts.entries, "bytes": counts.bytes, "updated": counts.updated})
+    }
+
+    /// The tasks of the newest plan that workers got a task of, with their links and states. The
+    /// state of a task is the one that `scratchcrew run` keeps for it. A plan without a run of `scratchcrew run`
+    /// gets a state from its last worker.
+    fn plan(workers: &[Worker], list: &[WorkerView]) -> Value {
+        let Some(file) = workers.iter().rev().find(|w| w.task_no.is_some()).and_then(|w| w.plan.clone()) else { return Value::Null };
+        let Ok(text) = std::fs::read_to_string(&file) else { return Value::Null };
+        let tasks = parse_plan(&text);
+        let run = RunState::load(&RunFolder::of(std::path::Path::new(&file)).state()).ok();
+        let mut out = Vec::new();
+        for task in tasks {
+            let mine: Vec<&WorkerView> = list
+                .iter()
+                .zip(workers)
+                .filter(|(_, w)| w.task_no == Some(task.number) && w.plan.as_deref() == Some(file.as_str()) && !w.role.contains("review"))
+                .map(|(v, _)| v)
+                .collect();
+            let guessed = match mine.last() {
+                None => "waiting",
+                Some(w) if w.state == WorkerState::Running => "running",
+                Some(w) if w.state == WorkerState::Done && w.report.as_deref().unwrap_or("done").contains("done") => "done",
+                Some(w) if w.state == WorkerState::Done => "blocked",
+                Some(_) => "failed",
+            };
+            let state = match &run {
+                Some(run) => run.tasks.get(&task.number).map_or_else(|| "waiting".to_string(), |t| t.state.name()),
+                None => guessed.to_string(),
+            };
+            out.push(json!({"number": task.number, "title": task.title, "role": task.role, "depends": task.depends, "joins": task.joins,
+                            "state": state, "workers": mine.iter().map(|w| w.id.clone()).collect::<Vec<_>>(),
+                            "seconds": mine.iter().map(|w| w.seconds).sum::<f64>()}));
+        }
+        json!({"file": name_of(&file), "tasks": out})
+    }
+
+    fn orchestrator(&self) -> Value {
+        let Some(path) = &self.sources.orchestrator else { return Value::Null };
+        let Ok(text) = std::fs::read_to_string(path) else { return Value::Null };
+        let (mut turns, mut input, mut output, mut cached, mut written) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            if record["type"] != "assistant" {
+                continue;
+            }
+            // One answer can come in several lines with the same id and the same usage.
+            let id = record["message"]["id"].as_str().unwrap_or("").to_string();
+            if !id.is_empty() && !seen.insert(id) {
+                continue;
+            }
+            let usage = &record["message"]["usage"];
+            turns += 1;
+            input += usage["input_tokens"].as_u64().unwrap_or(0);
+            output += usage["output_tokens"].as_u64().unwrap_or(0);
+            cached += usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
+            written += usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+        }
+        json!({"turns": turns, "input": input, "output": output, "cached": cached, "cache_written": written})
+    }
+
+    pub fn detail(&self, id: &str, messages: bool) -> Option<Value> {
+        self.workers.detail(id, messages)
+    }
+
+    async fn models(&self) -> Value {
+        let Some(address) = &self.sources.scheduler else { return Value::Null };
+        let url = format!("{}/status", address.trim_end_matches('/').trim_end_matches("/v1"));
+        match self.client.get(&url).timeout(Duration::from_secs(3)).send().await {
+            Ok(answer) => answer.json::<Value>().await.unwrap_or(Value::Null),
+            Err(error) => json!({"error": error.to_string()}),
+        }
+    }
+}
+
+fn add(entry: &mut Value, worker: &WorkerView) {
+    let mut plus = |key: &str, n: u64| entry[key] = json!(entry[key].as_u64().unwrap_or(0) + n);
+    plus("workers", 1);
+    for (key, n) in [("requests", worker.requests), ("compactions", worker.compactions as u64), ("input", worker.input), ("output", worker.output), ("cached", worker.cached)] {
+        plus(key, n);
+    }
+    for key in INDEX_COUNTS {
+        plus(key, worker.index.as_ref().and_then(|i| i[key].as_u64()).unwrap_or(0));
+    }
+    entry["seconds"] = json!(entry["seconds"].as_f64().unwrap_or(0.0) + worker.seconds);
+}
+
+#[derive(Deserialize)]
+struct DetailQuery {
+    messages: Option<u8>,
+}
+
+async fn page() -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], PAGE).into_response()
+}
+
+async fn snapshot(State(dash): State<Arc<Dash>>) -> Response {
+    match tokio::task::spawn_blocking(move || dash.snapshot()).await {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+async fn detail(State(dash): State<Arc<Dash>>, UrlPath(id): UrlPath<String>, Query(query): Query<DetailQuery>) -> Response {
+    let messages = query.messages.unwrap_or(0) != 0;
+    match tokio::task::spawn_blocking(move || dash.detail(&id, messages)).await {
+        Ok(Some(value)) => Json(value).into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "no such worker").into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+async fn models(State(dash): State<Arc<Dash>>) -> Json<Value> {
+    Json(dash.models().await)
+}
+
+pub fn router(dash: Arc<Dash>) -> Router {
+    Router::new()
+        .route("/", get(page))
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/api/run", get(snapshot))
+        .route("/api/workers/{id}", get(detail))
+        .route("/api/models", get(models))
+        .with_state(dash)
+}
+
+pub async fn serve(dash: Arc<Dash>, listener: tokio::net::TcpListener, cancel: CancellationToken) -> Result<()> {
+    axum::serve(listener, router(dash)).with_graceful_shutdown(cancel.cancelled_owned()).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::state::State;
+
+    #[test]
+    fn a_task_of_the_plan_shows_the_state_that_scratchcrew_run_gave_it() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("plan.run")).unwrap();
+        let plan = dir.join("plan.md");
+        let section = |n: u64, depends: &str| format!("## Task {n}: Part {n}\n\nRole: coder.\nGoal: g.\nDepends on: {depends}\n\n");
+        std::fs::write(&plan, format!("# Plan\n\n{}{}{}{}", section(1, "none"), section(2, "1"), section(3, "1"), section(4, "1"))).unwrap();
+        // The workers of tasks 1 to 3 ended well. The run merged 1, sent 2 back for a fix after its
+        // review, and still reviews 3. Task 4 had no worker yet.
+        let mut events = String::new();
+        for n in 1..=3 {
+            events
+                .push_str(&format!("{{\"time\":1000,\"event\":\"start\",\"id\":\"w-{n}\",\"role\":\"coder\",\"model\":\"m\",\"task_no\":{n},\"plan\":\"{}\"}}\n", plan.display()));
+            events.push_str(&format!("{{\"time\":1003,\"event\":\"end\",\"id\":\"w-{n}\",\"status\":0,\"report\":\"done\"}}\n"));
+        }
+        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+        let mut state = crate::run::state::RunState::default();
+        for (n, task_state) in [(1, State::Merged), (2, State::Fix), (3, State::Reviewing)] {
+            state.tasks.insert(n, crate::run::state::Task { state: task_state, ..crate::run::state::Task::new("coder") });
+        }
+        state.save(&crate::run::folder::RunFolder::of(&plan).state()).unwrap();
+        let dash =
+            Dash::new(Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None });
+        let run = dash.snapshot();
+        let shown: Vec<(u64, String)> =
+            run["plan"]["tasks"].as_array().unwrap().iter().map(|t| (t["number"].as_u64().unwrap(), t["state"].as_str().unwrap().to_string())).collect();
+        // Without the state of the run, the plan guesses from the workers.
+        std::fs::remove_file(crate::run::folder::RunFolder::of(&plan).state()).unwrap();
+        let guessed = dash.snapshot()["plan"]["tasks"][1]["state"].clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(shown, [(1, "merged".into()), (2, "fix".into()), (3, "reviewing".into()), (4, "waiting".into())]);
+        assert_eq!(guessed, "done");
+    }
+
+    #[test]
+    fn totals_by_role_count_each_role_on_its_own() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut events = String::new();
+        for (n, role, output) in [(1, "coder", 100), (2, "senior", 40), (3, "coder", 10)] {
+            let folder = dir.join("sessions").join(format!("--w{n}--")).join(format!("session-{n}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let lines = [
+                format!(r#"{{"type":"session","id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}"}}"#),
+                r#"{"type":"step/start","time":1001000,"data":{}}"#.to_string(),
+                format!(r#"{{"type":"assistant/message","time":1002000,"data":{{"usage":{{"inputTokens":5,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#),
+            ];
+            std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
+            events.push_str(&format!(r#"{{"time":1000,"event":"start","id":"w-{n}","role":"{role}","model":"m"}}"#));
+            events.push('\n');
+            let counts = if n == 1 { r#","index_lookups":5,"hand_reads":2,"index_notes":3,"notes_followed":2,"notes_ignored":1"# } else { "" };
+            events.push_str(&format!(r#"{{"time":1003,"event":"end","id":"w-{n}","status":0,"session":"session-{n}"{counts}}}"#));
+            events.push('\n');
+        }
+        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+        let dash = Dash::new(Sources {
+            events: Some(dir.join("events.jsonl")),
+            sessions: dir.join("sessions"),
+            scheduler: None,
+            orchestrator: None,
+            since: Some(0.0),
+            web_cache: Some(dir.join("web-cache.json")),
+        });
+        std::fs::write(dir.join("web-cache.json"), r#"{"total":{"hits":9},"workers":{"w-1":{"hits":2,"misses":1,"hit_bytes":10},"w-x":{"hits":7}},"entries":3}"#).unwrap();
+        let run = dash.snapshot();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(run["by_role"]["coder"]["workers"], 2);
+        assert_eq!(run["by_role"]["coder"]["output"], 110);
+        assert_eq!(run["by_role"]["senior"]["workers"], 1);
+        assert_eq!(run["by_role"]["senior"]["output"], 40);
+        assert_eq!(run["total"]["output"], 150);
+        assert_eq!(run["web_cache"]["run"]["hits"], 2);
+        assert_eq!(run["web_cache"]["all"]["hits"], 9);
+        assert_eq!(run["web_cache"]["entries"], 3);
+        let first = run["workers"].as_array().unwrap().iter().find(|w| w["id"] == "w-1").unwrap();
+        assert_eq!(first["index"]["hand_reads"], 2);
+        assert!(run["workers"].as_array().unwrap().iter().find(|w| w["id"] == "w-2").unwrap()["index"].is_null());
+        assert_eq!((&run["by_role"]["coder"]["index_lookups"], &run["total"]["notes_followed"]), (&json!(5), &json!(2)));
+        assert_eq!(run["workers"][0]["web"]["hit_bytes"], 10);
+    }
+}

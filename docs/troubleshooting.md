@@ -1,0 +1,44 @@
+# Troubleshooting
+
+Start with `scratchcrew doctor`. It checks every part of the setup and names the fix.
+
+## The worker does not start
+
+**`scratchcrew-sandbox: no own network for the command`, or pasta says `Permission denied`.** SELinux blocks it. This is the normal case on Fedora and RHEL. Run scratchcrew in [a container](container.md), or let the workers share the network of your computer: `export SCRATCHCREW_SANDBOX_HOST_NETWORK=1`. [Isolation](isolation.md#fedora-and-other-systems-with-selinux) says what you give up.
+
+**`bwrap: setting up uid map: Permission denied` or `Operation not permitted`.** The system does not let normal users make namespaces. Ubuntu 24.04 and newer do this through AppArmor. Run scratchcrew in [a container](container.md), or allow it for all programs of the system:
+
+```bash
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-userns.conf
+sudo sysctl --system
+```
+
+**`this version of pasta cannot forward the published ports of containers`.** Only roles that use Docker or Podman need this. Debian 13 and Ubuntu 24.04 ship a pasta that is too old for it. Run scratchcrew in [a container](container.md), or install a newer `passt` package.
+
+**`crewhand` is not found.** Install it with `cargo install --locked --path crewhand`, or set `CREWHAND_BIN` to the full path of the program.
+
+**The error names codebase-memory-mcp.** Run `scratchcrew graph install`. To work without the code index, set `export SCRATCHCREW_INDEX=0`.
+
+## The worker starts and fails
+
+**A connection error.** The model server does not answer. Check `base_url` in `scratchcrew.toml`. Inside the container, `127.0.0.1` is the container and not your computer: see [A model server on your computer](container.md#a-model-server-on-your-computer).
+
+**401 or 403.** The key is wrong, or the variable that `api_key_env` names is not set in this shell.
+
+**The worker forgets its task or stops in the middle.** The context of the server is often smaller than `context_window` says. Set both to the same size. We recommend 128,000 tokens or more.
+
+**The report shows text such as `<function name=...>`.** The model writes tool calls as plain text. The server needs the right tool call parser or chat template for this model. Look into the documentation of your model server, or take another model.
+
+**All workers are slow.** The server gets more requests at once than it can serve. Set `parallel` of the roles to the number of requests that it serves at the same time.
+
+## Other problems
+
+**The task names a file that the worker cannot find.** Workers do not see your home folder. Add the folder to `read` in the table `[sandbox]` of `scratchcrew.toml`, and start the worker again.
+
+**`scratchcrew up` says that there is no usable graphics card.** The browsers need an AMD or Intel card. Set `browsers = []` in `scratchcrew.toml`. Web search and page reading work without them.
+
+**Web search gives nothing.** Look at `scratchcrew status`. If SearXNG is `DOWN`, run `scratchcrew up` and wait some seconds. Search engines also block an address for a while when it asks too often.
+
+**The disk fills up.** `scratchcrew clean --unused` removes libraries of the code index that no repository uses. The folder `~/.cache/scratchcrew` holds only things that scratchcrew can make again. Delete it only when no worker runs.
+
+If none of this helps, open an issue with the output of `scratchcrew doctor` and the last lines of the error. Look for keys and private paths in it first.

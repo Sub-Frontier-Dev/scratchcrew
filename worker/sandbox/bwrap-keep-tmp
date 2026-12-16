@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The runner of the commands of workers. The harness calls it with the arguments of its own
+# bwrap profile, then -- and the command, and scratchcrew delegate sets the variables. "scratchcrew sandbox run"
+# decides the mounts from the view of "scratchcrew sandbox view", and starts bwrap in the network and
+# with the memory limit of the worker (app/src/sandbox_run.rs).
+#
+# "bwrap-keep-tmp --list" prints the view, as "scratchcrew sandbox view" does.
+set -euo pipefail
+scratchcrew=${SCRATCHCREW_SANDBOX_BIN:-}
+if [ -z "$scratchcrew" ] || [ ! -x "$scratchcrew" ]; then
+  echo "scratchcrew-sandbox: no scratchcrew program to start the command (set SCRATCHCREW_SANDBOX_BIN to it), so the command does not run" >&2
+  exit 126
+fi
+if [ "${1:-}" = --list ]; then
+  exec "$scratchcrew" sandbox view
+fi
+# exec keeps the process, so a namespace that scratchcrew makes for a command outside a worker ends with it.
+exec "$scratchcrew" sandbox run -- "$@"

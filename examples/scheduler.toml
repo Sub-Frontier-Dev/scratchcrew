@@ -1,0 +1,45 @@
+# Settings of "scratchcrew scheduler". Copy to ~/.config/scratchcrew/scheduler.toml, or pass
+# the path with --config. Replace the numbers with your own measurements.
+
+listen = "127.0.0.1:8900"
+# token_env = "SCHEDULER_TOKEN"   # necessary if you listen on another address
+
+# A machine with llama-swap. The capacity units are your choice.
+[nodes.desktop]
+kind = "llama-swap"
+url = "http://127.0.0.1:9292"
+capacity = { vram_mb = 15000, ram_mb = 20000 }
+
+# A small computer whose model is always loaded.
+[nodes.mini]
+kind = "always"
+url = "http://mini-pc:8080"
+
+# A rented service.
+[nodes.cloud]
+kind = "always"
+url = "https://openrouter.ai/api"
+api_key_env = "OPENROUTER_API_KEY"
+
+# The table name is the model name that clients ask for.
+[models.coder]
+swap = "hot"        # "hot", "normal" (default) or "heavy", see docs/scheduler.md
+load_secs = 30      # first guess, the scheduler measures it
+job_secs = 180      # typical time of one worker job
+parallel = 2        # jobs that the server runs at the same time
+context_window = 131072   # size that one request gets, optional
+at = [{ node = "desktop", needs = { vram_mb = 10000 } }]
+
+[models.planner]
+swap = "heavy"      # keep it while it has work
+load_secs = 60
+job_secs = 240
+at = [{ node = "desktop", needs = { vram_mb = 12000, ram_mb = 8000 } }]
+
+[models.scout]
+job_secs = 30
+parallel = 4
+at = [{ node = "mini" }]
+
+[models.reviewer]
+at = [{ node = "cloud", id = "vendor/model-name" }]

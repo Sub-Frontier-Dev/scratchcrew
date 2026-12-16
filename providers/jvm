@@ -1,0 +1,775 @@
+#!/usr/bin/env -S python3 -I
+"""Provider for Java and Kotlin: the JDK that the project asks for, the API of Gradle or
+Maven itself, and the libraries of the build. JDKs and build tools come from SDKMAN
+first. Only with a build folder it runs the build tool, which downloads the sources
+archives, and installs a missing JDK or build tool with SDKMAN. A library without
+sources gets signature files, made with javap from the compiled archive. See README.md."""
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree
+
+SKIP = {"target", "node_modules", "build", "out"}
+GRADLE = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+SAFE = re.compile(r"[A-Za-z0-9._+-]+")
+
+
+# Downloads for "resolve". Each provider has its own copy of this part, so that each
+# provider stays one file that you can replace alone.
+LARGEST = 512 * 1024 * 1024
+
+
+class Absent(Exception):
+    """The registry has no such file."""
+
+
+def get(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "scratchcrew-provider"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            body = answer.read(LARGEST + 1)
+    except urllib.error.HTTPError as problem:
+        if problem.code in (404, 410):
+            raise Absent(url) from None
+        raise OSError(f"{url}: HTTP {problem.code}") from None
+    except urllib.error.URLError as problem:
+        if isinstance(problem.reason, FileNotFoundError):
+            raise Absent(url) from None
+        raise OSError(f"{url}: {problem.reason}") from None
+    if len(body) > LARGEST:
+        raise OSError(f"{url}: larger than {LARGEST} bytes")
+    return body
+
+
+def download(url, path, digest=None):
+    """Save a URL as path, once. digest is (algorithm, hex digits)."""
+    if path.is_file():
+        return path
+    body = get(url)
+    if digest and hashlib.new(digest[0], body).hexdigest() != digest[1].lower():
+        raise OSError(f"{url}: the checksum does not match")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
+        part.write(body)
+    os.replace(part.name, path)
+    return path
+
+
+def files(root, wanted, depth=4):
+    for entry in sorted(os.scandir(root), key=lambda e: e.name):
+        if entry.is_dir(follow_symlinks=False) and depth and entry.name not in SKIP and not entry.name.startswith("."):
+            yield from files(entry.path, wanted, depth - 1)
+        elif entry.is_file(follow_symlinks=False) and wanted(entry.name):
+            yield Path(entry.path)
+
+
+def build_files(root):
+    return files(root, lambda n: n.endswith((".gradle", ".gradle.kts", ".versions.toml")) or n in ("pom.xml", "gradle.properties"))
+
+
+def build_tool(root):
+    if any((root / n).is_file() for n in GRADLE):
+        return "gradle"
+    return "maven" if (root / "pom.xml").is_file() else None
+
+
+def stamp(root):
+    # A newer version of the provider can find more, so it counts too.
+    here = Path(__file__).resolve()
+    digest = hashlib.sha256(here.read_bytes() + (here.parent / "jvm-sources.gradle").read_bytes())
+    for path in build_files(root):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def out(**library):
+    print(json.dumps(library))
+
+
+class BuildFailed(Exception):
+    pass
+
+
+def sdkman():
+    home = Path(os.environ.get("SDKMAN_DIR") or Path.home() / ".sdkman")
+    return home if (home / "bin/sdkman-init.sh").is_file() else None
+
+
+def sdk(*arguments):
+    """Run one SDKMAN command. "n": do not make a new installation the default."""
+    script = 'source "$1/bin/sdkman-init.sh" >/dev/null && shift && sdk "$@"'
+    done = subprocess.run(["bash", "-c", script, "sdk", str(sdkman()), *arguments], input="n\n",
+                          capture_output=True, text=True, timeout=1500, env={**os.environ, "PAGER": "cat"})
+    return done.returncode == 0, done.stdout + done.stderr
+
+
+def installed(candidate, name):
+    """The folder of one version that SDKMAN installed, or of the current one."""
+    if not sdkman():
+        return None
+    folder = sdkman() / "candidates" / candidate / name
+    return folder.resolve() if folder.is_dir() else None
+
+
+def program_of(name, candidate):
+    """A build tool without wrapper: from PATH, else the current one of SDKMAN."""
+    if shutil.which(name):
+        return name
+    home = installed(candidate, "current")
+    return str(home / "bin" / name) if home else name
+
+
+def run(folder, wrapper, program, *arguments):
+    local = folder / wrapper
+    program = str(local) if wrapper and local.is_file() else program
+    try:
+        done = subprocess.run([program, *arguments], cwd=folder, capture_output=True, text=True, timeout=1500)
+    except OSError as problem:
+        raise BuildFailed(f"cannot run {program}: {problem}")
+    if done.returncode:
+        lines = [line for line in (done.stderr + done.stdout).splitlines() if line.strip()]
+        raise BuildFailed(f"{program} failed:\n" + "\n".join(lines[:12]))
+    return done.stdout
+
+
+def gradle(folder):
+    script = Path(__file__).resolve().parent / "jvm-sources.gradle"
+    text = run(folder, "gradlew", os.environ.get("SCRATCHCREW_GRADLE") or program_of("gradle", "gradle"),
+               "--init-script", str(script), "orchSources", "--quiet", "--no-configuration-cache")
+    libraries, jdk, tool, platforms = {}, None, None, set()
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if fields[0] == "SCRATCHCREW-GRADLE" and len(fields) == 3 and SAFE.fullmatch(fields[1]):
+            tool = {"version": fields[1], "home": fields[2]}
+        elif fields[0] == "SCRATCHCREW-POM" and len(fields) == 2:
+            platforms.add(fields[1])
+        elif fields[0] == "SCRATCHCREW-JDK":
+            jdk = fields[1]
+        # A plugin marker has no code. The library that it points to has its own line.
+        elif fields[0] == "SCRATCHCREW-LIB" and len(fields) == 7 and all(SAFE.fullmatch(f) for f in fields[1:4]) and not fields[2].endswith(".gradle.plugin"):
+            _, group, artifact, version, direct, sources, binary = fields
+            library = libraries.setdefault(f"{group}:{artifact}:{version}",
+                                           {"group": group, "artifact": artifact, "version": version, "direct": False})
+            library["direct"] |= direct == "direct"
+            library["sources"] = library.get("sources") or sources
+            library["binary"] = library.get("binary") or binary
+    return {"jdk": jdk, "gradle": tool, "libraries": list(libraries.values()), "managed": managed(platforms)}
+
+
+def managed(poms):
+    """The libraries, as "group:artifact:version", that platform files manage."""
+    found = set()
+    for path in sorted(poms):
+        try:
+            root = ElementTree.parse(path).getroot()
+        except (OSError, ElementTree.ParseError):
+            continue
+        for element in root.iter():
+            element.tag = element.tag.rsplit("}", 1)[-1]
+        values = {p.tag: (p.text or "").strip() for p in root.findall("properties/*")}
+        values["project.version"] = (root.findtext("version") or root.findtext("parent/version") or "").strip()
+        for entry in root.findall("dependencyManagement/dependencies/dependency"):
+            fields = [(entry.findtext(n) or "").strip() for n in ("groupId", "artifactId", "version")]
+            fields = [re.sub(r"\$\{([^}]+)\}", lambda m: values.get(m[1], m[0]), f) for f in fields]
+            if all(SAFE.fullmatch(f) for f in fields):
+                found.add(":".join(fields))
+    return sorted(found)
+
+
+def imported(folder, store):
+    """The platform files that the pom files of a Maven project import or inherit from
+    their parents, such as the platform of Spring Boot."""
+    found, todo = set(), [p for p in build_files(folder) if p.name == "pom.xml"]
+    while todo:
+        try:
+            root = ElementTree.parse(todo.pop()).getroot()
+        except (OSError, ElementTree.ParseError):
+            continue
+        for element in root.iter():
+            element.tag = element.tag.rsplit("}", 1)[-1]
+        values = {p.tag: (p.text or "").strip() for p in root.findall("properties/*")}
+        entries = [e for e in root.findall("dependencyManagement/dependencies/dependency") if e.findtext("scope", "").strip() == "import"]
+        for entry in entries + root.findall("parent"):
+            fields = [(entry.findtext(n) or "").strip() for n in ("groupId", "artifactId", "version")]
+            group, artifact, version = (re.sub(r"\$\{([^}]+)\}", lambda m: values.get(m[1], m[0]), f) for f in fields)
+            if all(SAFE.fullmatch(f) for f in (group, artifact, version)):
+                pom = store / group.replace(".", "/") / artifact / version / f"{artifact}-{version}.pom"
+                if pom.is_file() and str(pom) not in found:
+                    found.add(str(pom))
+                    todo.append(pom)
+    return found
+
+
+def catalog(tree):
+    """The libraries and plugins of the version catalogs of a Gradle build, as
+    "group:artifact:version". A plugin is its marker: "id:id.gradle.plugin:version"."""
+    found = set()
+    for path in build_files(tree):
+        if not path.name.endswith(".versions.toml"):
+            continue
+        try:
+            table = tomllib.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        versions = table.get("versions", {})
+
+        def version(value):
+            """A version, a reference to [versions], or a table with "strictly" or "require"."""
+            if isinstance(value, dict) and "ref" in value:
+                value = versions.get(value["ref"])
+            if isinstance(value, dict):
+                value = value.get("strictly") or value.get("require") or value.get("prefer")
+            return value if isinstance(value, str) else None
+
+        for entry in table.get("libraries", {}).values():
+            if isinstance(entry, str):
+                fields = entry.split(":")
+            elif isinstance(entry, dict):
+                fields = [*str(entry.get("module") or f"{entry.get('group')}:{entry.get('name')}").split(":"), version(entry.get("version"))]
+            else:
+                continue
+            if len(fields) == 3 and all(isinstance(f, str) and SAFE.fullmatch(f) for f in fields):
+                found.add(":".join(fields))
+        for entry in table.get("plugins", {}).values():
+            plugin, number = (entry.split(":") + [None])[:2] if isinstance(entry, str) else (entry.get("id"), version(entry.get("version")))
+            if isinstance(plugin, str) and isinstance(number, str) and SAFE.fullmatch(plugin) and SAFE.fullmatch(number):
+                found.add(f"{plugin}:{plugin}.gradle.plugin:{number}")
+    return sorted(found)
+
+
+def listed(path):
+    """Lines of "mvn dependency:list", such as "group:artifact:jar:1.0:compile"."""
+    found = set()
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        fields = (line.split() or [""])[0].split(":")
+        if len(fields) in (5, 6):
+            group, artifact, version = fields[0], fields[1], fields[-2]
+            if all(SAFE.fullmatch(f) for f in (group, artifact, version)):
+                found.add((group, artifact, version))
+    return found
+
+
+def maven_store():
+    """The local repository of Maven: SCRATCHCREW_M2, else the last -Dmaven.repo.local in MAVEN_ARGS,
+    which Maven reads and scratchcrew adds for the build tools of workers, else ~/.m2/repository."""
+    if os.environ.get("SCRATCHCREW_M2"):
+        return Path(os.environ["SCRATCHCREW_M2"])
+    named = [a.partition("=")[2] for a in shlex.split(os.environ.get("MAVEN_ARGS", "")) if a.startswith("-Dmaven.repo.local=")]
+    return Path(named[-1]) if named else Path.home() / ".m2/repository"
+
+
+def maven(folder, state):
+    program = os.environ.get("SCRATCHCREW_MVN")
+    wrapper, program = ("", program) if program else ("mvnw", program_of("mvn", "maven"))
+    every, direct = state / "all.txt", state / "direct.txt"
+    for path in (every, direct):
+        path.unlink(missing_ok=True)
+    common = ("-B", "-q", "dependency:list", "-DappendOutput=true")
+    run(folder, wrapper, program, "dependency:sources", *common, f"-DoutputFile={every}")
+    run(folder, wrapper, program, *common, f"-DoutputFile={direct}", "-DexcludeTransitive=true")
+    store = maven_store()
+    named, libraries = listed(direct), []
+    for group, artifact, version in sorted(listed(every)):
+        stem = store / group.replace(".", "/") / artifact / version / f"{artifact}-{version}"
+        sources, binary = Path(f"{stem}-sources.jar"), Path(f"{stem}.jar")
+        libraries.append({"group": group, "artifact": artifact, "version": version, "direct": (group, artifact, version) in named,
+                          "sources": str(sources) if sources.is_file() else "", "binary": str(binary) if binary.is_file() else ""})
+    return {"jdk": None, "libraries": libraries, "managed": managed(imported(folder, store))}
+
+
+def release(home):
+    try:
+        text = (home / "release").read_text()
+    except OSError:
+        return None
+    found = re.search(r'^JAVA_VERSION="([^"]+)"', text, re.M)
+    return found[1] if found and SAFE.fullmatch(found[1].replace("_", "")) else None
+
+
+def major(version):
+    numbers = re.findall(r"\d+", version)
+    if not numbers:
+        return None
+    return int(numbers[1]) if numbers[0] == "1" and len(numbers) > 1 else int(numbers[0])
+
+
+def pinned_java(tree):
+    """The Java version that the files of the project name."""
+    for name, pattern in ((".sdkmanrc", r"^java=(\S+)"), (".java-version", r"(\d[\w.]*)")):
+        path = tree / name
+        if path.is_file() and (found := re.search(pattern, path.read_text(), re.M)):
+            return major(found[1])
+    pattern = re.compile(r"(?:JavaLanguageVersion\.of\(|jvmToolchain\()\s*(\d+)|<(?:maven\.compiler\.release|maven\.compiler\.source|java\.version|release)>\s*([\d.]+)\s*<")
+    for path in build_files(tree):
+        if found := pattern.search(path.read_text(errors="replace")):
+            return major(found[1] or found[2])
+    return None
+
+
+def java_homes():
+    """JDKs of this computer. Those of SDKMAN come first."""
+    homes = []
+    if sdkman():
+        homes += [str(p) for p in sorted((sdkman() / "candidates/java").glob("*"), reverse=True)]
+    homes.append(os.environ.get("JAVA_HOME"))
+    if javac := shutil.which("javac"):
+        homes.append(str(Path(javac).resolve().parent.parent))
+    for pattern in (Path.home() / ".gradle/jdks", Path("/usr/lib/jvm")):
+        homes += [str(p) for p in sorted(pattern.glob("*"), reverse=True)]
+    return [Path(h) for h in homes if h and release(Path(h))]
+
+
+def sources_of(home):
+    return next((p for p in (home / "lib/src.zip", home / "src.zip") if p.is_file()), None)
+
+
+def install_jdk(wanted):
+    """Install the newest Temurin JDK of one Java version with SDKMAN."""
+    ok, text = sdk("list", "java")
+    found = [name for name in re.findall(r"(?<![\w.+])(\d+(?:[.+]\d+)*-tem)\b", text) if major(name) == wanted]
+    if ok and found:
+        newest = max(found, key=lambda name: [int(n) for n in re.findall(r"\d+", name)])
+        print(f"installing Java {newest} with SDKMAN", file=sys.stderr)
+        sdk("install", "java", newest)
+
+
+def standard_library(tree, resolved, build):
+    wanted = pinned_java(tree)
+    used = Path(resolved["jdk"]) if resolved and resolved.get("jdk") and release(Path(resolved["jdk"])) else None
+    if used and wanted and major(release(used)) != wanted:
+        used = None
+    if wanted is None and used:
+        wanted = major(release(used))
+
+    def fitting():
+        homes = ([used] if used else []) + java_homes()
+        return [h for h in homes if wanted is None or major(release(h)) == wanted]
+
+    if build and wanted and sdkman() and not any(sources_of(h) for h in fitting()):
+        install_jdk(wanted)
+    fits = fitting()
+    chosen = next((h for h in fits if sources_of(h)), None)
+    if chosen:
+        # From Java 9 on, src.zip has a folder for each module, such as java.base.
+        try:
+            with zipfile.ZipFile(sources_of(chosen)) as packed:
+                modular = any(n.startswith("java.base/") for n in packed.namelist()[:2000])
+        except (OSError, zipfile.BadZipFile):
+            modular = False
+        return {"version": release(chosen), "source": str(sources_of(chosen)), "include": [".java", ".kt"], "import": IMPORT, "import_skip": int(modular)}
+    advice = f"Run: sdk install java <{wanted or 'version'}.x-tem>, see: sdk list java"
+    if fits:
+        return {"version": release(fits[0]), "missing": f"the JDK in {fits[0]} has no src.zip. {advice}"}
+    text = f"the project asks for Java {wanted}, which is not installed" if wanted else "no JDK found"
+    return {"version": str(wanted or "unknown"), "missing": f"{text}. {advice}"}
+
+
+def wrapper_version(tree, file, pattern):
+    path = tree / file
+    if path.is_file() and (found := re.search(pattern, path.read_text(errors="replace"))):
+        return found[1] if SAFE.fullmatch(found[1]) else None
+    return None
+
+
+def distribution(tool, tree, resolved, build):
+    """The API of Gradle or Maven itself, from the installed distribution. Build files
+    use it, and it needs no working build."""
+    if tool == "gradle":
+        used = (resolved or {}).get("gradle") or {}
+        version = wrapper_version(tree, "gradle/wrapper/gradle-wrapper.properties", r"gradle-([\w.-]+?)-(?:bin|all)\.zip") or used.get("version")
+        stores = [Path(p) / "wrapper/dists" for p in (os.environ.get("GRADLE_USER_HOME"), Path.home() / ".gradle") if p]
+        pattern = "gradle-{0}-*/*/gradle-{0}"
+    else:
+        used = {}
+        version = wrapper_version(tree, ".mvn/wrapper/maven-wrapper.properties", r"apache-maven-([\w.-]+?)-bin\.")
+        stores = [Path.home() / ".m2/wrapper/dists"]
+        pattern = "apache-maven-{0}*/*"
+    if version is None and (current := installed(tool, "current")):
+        version = current.name
+
+    def find():
+        if version is None:
+            return None
+        homes = [Path(used["home"])] if used.get("version") == version else []
+        for store in stores:
+            homes += sorted(store.glob(pattern.format(version)))
+        homes.append(installed(tool, version))
+        return next((h for h in homes if h and (h / "lib").is_dir() and any((h / "lib").glob(f"{tool}-*.jar"))), None)
+
+    home = find()
+    if home is None and build and sdkman():
+        print(f"installing {tool} {version or ''} with SDKMAN", file=sys.stderr)
+        sdk("install", tool, *([version] if version else []))
+        if version is None and (current := installed(tool, "current")):
+            version = current.name
+        home = find()
+    entry = {"ecosystem": tool, "name": f"{tool}-api", "direct": True, "include": [".java"], "import": IMPORT}
+    if home:
+        out(**entry, version=f"{version}-signatures", fetch=str(home / "lib"))
+    else:
+        out(**entry, version=version or "unknown", missing=f"not installed. Run: sdk install {tool} {version or ''}".strip())
+
+
+def main(tree):
+    tool = build_tool(tree)
+    if not tool and not next(files(tree, lambda n: n.endswith((".java", ".kt"))), None):
+        return
+    state = Path(os.environ["SCRATCHCREW_STATE"])
+    saved = state / "resolved.json"
+    resolved = json.loads(saved.read_text()) if saved.is_file() else None
+    build = os.environ.get("SCRATCHCREW_BUILD_IN")
+    failure = None
+    if build and (kind := build_tool(Path(build))):
+        folder = Path(build)
+        now = stamp(folder)
+        gone = resolved and any(p and not Path(p).is_file() for lib in resolved["libraries"] for p in (lib["sources"], lib["binary"]))
+        if not resolved or resolved["stamp"] != now or gone:
+            # A build that fails must not hide the JDK and the build tool.
+            try:
+                made = gradle(folder) if kind == "gradle" else maven(folder, state)
+                made["stamp"] = now
+                saved.write_text(json.dumps(made))
+                resolved = made
+            except BuildFailed as problem:
+                # Without the folder: a worker that reads this must not go there, because
+                # it works in another work tree.
+                text = str(problem).replace(f"file://{folder}/", "").replace(f"{folder}/", "").replace(str(folder), "the repository")
+                failure = " ".join(text.split())[:400]
+                print(f"the build failed: {failure}", file=sys.stderr)
+    out(ecosystem="jdk", name="std", standard=True, direct=True, **standard_library(tree, resolved, bool(build)))
+    if tool:
+        distribution(tool, tree, resolved, bool(build))
+    platforms = sorted(set((resolved or {}).get("managed", [])) | set(catalog(tree)))
+    if platforms:
+        out(ecosystem="maven", name="platforms", version="managed", direct=False, manages=platforms)
+    if resolved is None:
+        if tool:
+            reason = f"the build failed: {failure}" if failure else "run in the repository: scratchcrew index --build"
+            out(ecosystem="maven", name="dependencies", version="unresolved", direct=True, missing=reason)
+        return
+    if resolved["stamp"] != stamp(tree):
+        print("the build files differ from the last build, run: scratchcrew index --build", file=sys.stderr)
+    libraries = resolved["libraries"]
+    # A multiplatform library keeps its Java code in a second artifact with "-jvm".
+    named = {(lib["group"], lib["artifact"] + "-jvm", lib["version"]) for lib in libraries if lib["direct"]}
+    for lib in libraries:
+        emit(lib, lib["direct"] or (lib["group"], lib["artifact"], lib["version"]) in named)
+
+
+# Java and Kotlin both take this form. The folders of a file are its package.
+IMPORT = "import {folder}.{name};"
+
+
+def emit(lib, direct, **more):
+    """Print one library of the last build."""
+    entry = {"ecosystem": "maven", "name": f"{lib['group']}.{lib['artifact']}", "version": lib["version"],
+             "direct": direct, "include": [".java", ".kt"], "import": IMPORT, **more}
+    if lib["sources"] and Path(lib["sources"]).is_file():
+        out(**entry, source=lib["sources"])
+    elif lib["binary"] and Path(lib["binary"]).is_file() and shutil.which(javap()):
+        # No sources are published. The signatures are in the compiled archive.
+        entry["version"] += "-signatures"
+        out(**entry, fetch=lib["binary"], signatures=True)
+    elif not lib["binary"]:
+        out(**entry, missing="it has no archive, such as a platform or a library under a new name")
+    else:
+        out(**entry, missing="no sources archive, run: scratchcrew index --build")
+
+
+# The usual names of the other modules of a library, such as the parts of a framework
+# extension. The modules of its parent file come first.
+SIBLINGS = ("deployment", "spi", "api", "common", "core", "runtime", "deployment-spi", "runtime-spi", "processor", "annotations")
+MOST_SIBLINGS = 6
+
+
+def pom(places, group, artifact, version, tried):
+    """The parsed pom file of one library, without name spaces, or None."""
+    path = fetch_file(places, group, artifact, version, ".pom", tried)
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (TypeError, OSError, ElementTree.ParseError):
+        return None
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    return root
+
+
+def sibling(places, group, artifact, version, near, tried):
+    """Print a module of the same group and version from the registry: its sources, else
+    the signatures of its compiled archive. False if the registry has none of them."""
+    if not fetch_file(places, group, artifact, version, ".pom", tried):
+        return False
+    entry = {"ecosystem": "maven", "name": f"{group}.{artifact}", "version": version, "include": [".java", ".kt"], "import": IMPORT, "near": near}
+    if found := fetch_file(places, group, artifact, version, "-sources.jar", tried):
+        out(**entry, source=str(found))
+        return True
+    if (jar := fetch_file(places, group, artifact, version, ".jar", tried)) and shutil.which(javap()):
+        entry["version"] += "-signatures"
+        out(**entry, fetch=str(jar), signatures=True)
+        return True
+    return False
+
+
+def related(tree):
+    """The libraries next to the direct ones of the last build: the other modules of each
+    one in its group, such as "-deployment" or "-spi", and the libraries that its pom file
+    names. This downloads pom files and archives, and runs no build tool."""
+    saved = Path(os.environ["SCRATCHCREW_STATE"]) / "resolved.json"
+    if not saved.is_file():
+        return
+    libraries = json.loads(saved.read_text())["libraries"]
+    known = {(lib["group"], lib["artifact"]): lib for lib in libraries}
+    places, tried = repositories(tree), []
+    # Names that the registries do not have, so that the next call does not ask again.
+    absent_file = Path(os.environ["SCRATCHCREW_CACHE"]) / "maven-absent.json"
+    try:
+        absent = set(json.loads(absent_file.read_text()))
+    except (OSError, ValueError):
+        absent = set()
+    printed = {(lib["group"], lib["artifact"]) for lib in libraries if lib["direct"]}
+    for lib in [lib for lib in libraries if lib["direct"] and lib["binary"]]:
+        group, artifact, version = lib["group"], lib["artifact"], lib["version"]
+        near = f"{group}.{artifact}"
+        root = pom(places, group, artifact, version, tried)
+        base = next((artifact[:-len(end) - 1] for end in SIBLINGS if artifact.endswith(f"-{end}")), artifact)
+        ends = list(SIBLINGS)
+        parent = root.find("parent") if root is not None else None
+        if parent is not None and (parent.findtext("groupId") or "").strip() == group:
+            fields = [(parent.findtext(n) or "").strip() for n in ("groupId", "artifactId", "version")]
+            above = pom(places, *fields, tried) if all(SAFE.fullmatch(f) for f in fields) else None
+            modules = [(m.text or "").strip() for m in above.findall("modules/module")] if above is not None else []
+            ends = [m for m in modules if SAFE.fullmatch(m)] + [e for e in ends if e not in modules]
+        count = 0
+        for name in [base] + [f"{base}-{end}" for end in ends]:
+            if count >= MOST_SIBLINGS:
+                break
+            if (group, name) in printed or not SAFE.fullmatch(name):
+                continue
+            if (group, name) in known:
+                printed.add((group, name))
+                emit(known[(group, name)], False, near=near)
+                count += 1
+            elif f"{group}:{name}:{version}" not in absent:
+                if sibling(places, group, name, version, near, tried):
+                    printed.add((group, name))
+                    count += 1
+                else:
+                    absent.add(f"{group}:{name}:{version}")
+        for dependency in root.findall("dependencies/dependency") if root is not None else []:
+            scope = (dependency.findtext("scope") or "compile").strip()
+            if scope not in ("compile", "runtime") or (dependency.findtext("optional") or "").strip() == "true":
+                continue
+            used = ((dependency.findtext("groupId") or "").strip().replace("${project.groupId}", group), (dependency.findtext("artifactId") or "").strip())
+            if used in known and used not in printed:
+                printed.add(used)
+                emit(known[used], False, near=near)
+    absent_file.parent.mkdir(parents=True, exist_ok=True)
+    absent_file.write_text(json.dumps(sorted(absent)))
+
+
+def javap():
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin/javap") if home else "javap"
+
+
+def classes(archive):
+    with zipfile.ZipFile(archive) as jar:
+        return [n[:-6] for n in jar.namelist() if n.endswith(".class") and not n.startswith("META-INF/") and not n.endswith("module-info.class")]
+
+
+def signatures(archive, target):
+    """Write one file for each class, with its public and protected members. "archive"
+    is a compiled archive, or the "lib" folder of Gradle or Maven."""
+    if os.path.isdir(archive):
+        lib = Path(archive)
+        tool, package = ("gradle", "org/gradle/") if any(lib.glob("gradle-*.jar")) else ("maven", "org/apache/maven/")
+        jars = sorted(lib.glob(f"{tool}-*.jar")) + sorted((lib / "plugins").glob(f"{tool}-*.jar"))
+        names = sorted({n for jar in jars for n in classes(jar) if n.startswith(package) and "/internal/" not in n})
+        archive = os.pathsep.join(str(jar) for jar in jars)
+    else:
+        names = classes(archive)
+    # Classes without a name of their own are of no use here.
+    names = [n for n in names if not re.search(r"\$\d", n)]
+    for start in range(0, len(names), 200):
+        batch = [n.replace("/", ".") for n in names[start:start + 200]]
+        done = subprocess.run([javap(), "-protected", "-classpath", archive, *batch], capture_output=True, text=True, check=True)
+        for block in re.split(r"(?m)^\}\n", done.stdout):
+            lines = [line for line in block.splitlines() if not line.startswith("Compiled from")]
+            head = next((line for line in lines if re.search(r"\b(class|interface|enum)\b", line)), None)
+            if head is None:
+                continue
+            full = re.search(r"\b(?:class|interface|enum)\s+([\w.$]+)", head)[1]
+            package, _, simple = full.rpartition(".")
+            body = "\n".join(lines).replace(head, head.replace(full, simple, 1)).replace(f" {full}(", f" {simple}(")
+            path = target / package.replace(".", "/") / f"{simple}.java"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text((f"package {package};\n\n" if package else "") + body + "\n}\n")
+
+
+CENTRAL = "https://repo1.maven.org/maven2"
+GOOGLE = "https://dl.google.com/dl/android/maven2"
+PLUGINS = "https://plugins.gradle.org/m2"
+UNSTABLE = re.compile(r"(?i)snapshot|alpha|beta|preview|[.-](rc|cr|m|ea|eap|dev)[.-]?\d*$")
+
+
+def order(version):
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.findall(r"\d+|[A-Za-z]+", version)]
+
+
+def repositories(tree):
+    """Maven Central, the repositories that the build files name, then those of Google
+    (Android) and of the Gradle plugins."""
+    if os.environ.get("SCRATCHCREW_MAVEN_REPOSITORIES"):
+        return os.environ["SCRATCHCREW_MAVEN_REPOSITORIES"].split()
+    named = []
+    for path in build_files(tree) if build_tool(tree) else []:
+        text = path.read_text(errors="replace")
+        named += re.findall(r"""maven\s*(?:\(\s*(?:url\s*=\s*)?(?:uri\()?|\{[^}]*?url\s*=?\s*(?:uri\()?)\s*["'](https://[^"'\s]+)["']""", text)
+        named += re.findall(r"<(?:pluginR|r)epository>.*?<url>\s*(https://[^<\s]+?)\s*</url>", text, re.S)
+    return list(dict.fromkeys(url.rstrip("/") for url in (CENTRAL, *named, GOOGLE, PLUGINS)))
+
+
+def fetch_file(repositories, group, artifact, version, end, tried):
+    """One file of a library, from the first repository that has it, into the cache."""
+    name = f"{artifact}-{version}{end}"
+    folder = f"{group.replace('.', '/')}/{artifact}/{version}"
+    local = Path(os.environ["SCRATCHCREW_CACHE"]) / "maven" / folder / name
+    if local.is_file():
+        return local
+    for repository in repositories:
+        try:
+            download(f"{repository}/{folder}/{name}", local)
+        except Absent:
+            continue
+        except OSError as problem:
+            tried.append(str(problem))
+            continue
+        # A web page under the same address is no archive.
+        if end.endswith(".pom") or zipfile.is_zipfile(local):
+            return local
+        local.unlink()
+    return None
+
+
+def newest(repositories, group, artifact, tried):
+    """The newest stable version that the first repository with this library knows."""
+    for repository in repositories:
+        url = f"{repository}/{group.replace('.', '/')}/{artifact}/maven-metadata.xml"
+        try:
+            root = ElementTree.fromstring(get(url))
+        except Absent:
+            continue
+        except (OSError, ElementTree.ParseError) as problem:
+            tried.append(str(problem))
+            continue
+        versions = [v.text.strip() for v in root.iter("version") if v.text and SAFE.fullmatch(v.text.strip())]
+        stable = [v for v in versions if not UNSTABLE.search(v)]
+        if stable or versions:
+            return max(stable or versions, key=order)
+    return None
+
+
+def known(tree, name):
+    """The libraries of the last build, of its platforms and of its version catalogs
+    that a name means: "artifact", "group.artifact" or "group:artifact"."""
+    saved = Path(os.environ["SCRATCHCREW_STATE"]) / "resolved.json"
+    resolved = json.loads(saved.read_text()) if saved.is_file() else {}
+    found = [(lib["group"], lib["artifact"], lib["version"], lib.get("binary") or "") for lib in resolved.get("libraries", [])]
+    managed = resolved.get("managed", []) + (catalog(tree) if build_tool(tree) else [])
+    found += [(*line.split(":"), "") for line in managed if line.count(":") == 2]
+    return [f for f in found if name in (f[1], f"{f[0]}.{f[1]}", f"{f[0]}:{f[1]}")]
+
+
+def plugin(name, version, repositories, tried):
+    """The library behind a Gradle plugin id. Its marker file names it."""
+    marker = f"{name}.gradle.plugin"
+    version = version or newest(repositories, name, marker, tried)
+    pom = version and fetch_file(repositories, name, marker, version, ".pom", tried)
+    try:
+        root = ElementTree.parse(pom).getroot()
+    except (TypeError, OSError, ElementTree.ParseError):
+        return None
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    fields = [(root.findtext(f"dependencies/dependency/{n}") or "").strip() for n in ("groupId", "artifactId", "version")]
+    return fields if all(SAFE.fullmatch(f) for f in fields) else None
+
+
+def resolve(tree, name, version=None):
+    """Get the sources archive of one library from a Maven repository, whether the build
+    uses it or not. NAME is group:artifact[:version], or a short name that the last
+    build or its platforms know, or the id of a Gradle plugin."""
+    fields = name.split("@")[0].split(":")
+    version = version or (fields[2] if len(fields) >= 3 else None)
+    if not all(SAFE.fullmatch(f) for f in fields[:3]) or (version and not SAFE.fullmatch(version)):
+        return
+    hits = known(tree, ":".join(fields[:2]))
+    places, tried = repositories(tree), []
+    if len(fields) >= 2:
+        group, artifact = fields[:2]
+    elif hits:
+        group, artifact = hits[0][:2]
+    elif "." in name and (target := plugin(name, version or next((h[2] for h in known(tree, f"{name}:{name}.gradle.plugin")), None), places, tried)):
+        group, artifact, version = target
+    else:
+        more = f" The plugin portal has no plugin {name}." if "." in name else ""
+        sys.exit(f"{name} is not a library of this build or of its platforms.{more} Give the full name group:artifact[:version].")
+    if version is None:
+        same = [h for h in hits if (h[0], h[1]) == (group, artifact)]
+        version = same[0][2] if same else newest(places, group, artifact, tried)
+    where = f" Tried: {', '.join(places)}." + (f" Problems: {'; '.join(tried[:3])}" if tried else "")
+    if version is None:
+        sys.exit(f"no repository knows {group}:{artifact}.{where}")
+    entry = {"ecosystem": "maven", "name": f"{group}.{artifact}", "version": version, "include": [".java", ".kt"], "import": IMPORT}
+    # A Kotlin multiplatform library can keep its Java code in a second artifact.
+    kinds = [artifact] + ([] if artifact.endswith("-jvm") else [f"{artifact}-jvm"])
+    for kind in kinds:
+        if found := fetch_file(places, group, kind, version, "-sources.jar", tried):
+            return out(**entry, source=str(found))
+    # No sources archive: signatures of the compiled archive, as for "list".
+    built = next((h[3] for h in hits if h[:3] == (group, artifact, version) and Path(h[3]).is_file()), None)
+    jar = Path(built) if built else None
+    for kind in [] if jar else reversed(kinds):
+        jar = fetch_file(places, group, kind, version, ".jar", tried)
+        if jar is None and (aar := fetch_file(places, group, kind, version, ".aar", tried)):
+            # An Android library keeps its compiled code in classes.jar.
+            with zipfile.ZipFile(aar) as packed:
+                if "classes.jar" in packed.namelist():
+                    jar = aar.with_suffix(".classes.jar")
+                    jar.write_bytes(packed.read("classes.jar"))
+        if jar:
+            break
+    if jar is None:
+        sys.exit(f"{group}:{artifact}:{version} has no sources archive and no compiled archive.{where}")
+    entry["version"] += "-signatures"
+    if not shutil.which(javap()):
+        return out(**entry, missing="no sources archive, and no javap to write signatures. Install a JDK.")
+    out(**entry, fetch=str(jar), signatures=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["list"]:
+        main(Path(sys.argv[2]).resolve())
+    elif sys.argv[1:2] == ["fetch"]:
+        signatures(sys.argv[2], Path(sys.argv[3]))
+    elif sys.argv[1:2] == ["resolve"] and len(sys.argv) in (4, 5):
+        resolve(Path(sys.argv[2]).resolve(), *sys.argv[3:])
+    elif sys.argv[1:2] == ["related"]:
+        related(Path(sys.argv[2]).resolve())
+    elif sys.argv[1:2] == ["build-files"]:
+        print("*.gradle\n*.gradle.kts\n*.versions.toml\ngradle.properties\npom.xml")
+    elif sys.argv[1:2] == ["caches"]:
+        gradle = Path(os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle")
+        print(f"{maven_store()}\n{gradle / 'caches'}\n{Path.home() / '.gradle/jdks'}")

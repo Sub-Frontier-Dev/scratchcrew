@@ -1,0 +1,252 @@
+# Running a plan
+
+This page shows the steps from a goal to merged code, with the commands. The orchestrator runs these commands for you in orchestration mode. You can also run them yourself. The [concepts](concepts.md) page explains the words.
+
+Run the commands inside the git repository that holds your code. Keep the files of the run, such as the goal and the plan, in one folder without secrets. A worker can read the folder of its task file, but nothing else of your home folder.
+
+## The steps
+
+1. Write a goal file and a checklist.
+2. Make a plan: `scratchcrew plan make goal.md --checklist checklist.md > plan.md`.
+3. Have the plan reviewed, and revise it.
+4. Run it: `scratchcrew run plan.md --checklist checklist.md`.
+5. Wait for it: `scratchcrew wait plan.md`.
+6. Decide each escalation, and wait again.
+7. Review the whole change, run the fix tasks, and start the final review.
+
+Steps 2, 4 and 5 can take a long time. Start them as background commands.
+
+## An example
+
+The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that passes `scratchcrew plan check`. The files show the form. Nobody ran this plan with a real model.
+
+The goal file states the goal and the inputs. It does not set the form of the tasks or their order, because the planner does that.
+
+```text
+# Goal: a word counter
+
+Write a small command line program `wcount` in Python 3. It reads a text file and prints
+the most common words with their counts.
+
+## Inputs
+
+- Python 3.11 with the standard library only. No other package.
+- Tests run with `python3 -m unittest`.
+
+## Behavior
+
+- `wcount FILE` prints the ten most common words, one per line, as `COUNT WORD`.
+- `wcount --top N FILE` prints the N most common words.
+- Words are made of letters. Case does not matter, so `The` and `the` are one word.
+- Words with the same count are sorted in alphabetical order.
+- A missing file prints an error to standard error and exits with status 2.
+```
+
+The checklist has one line for each requirement. Each line starts with `C` and a number, and ends with a proof after `Check:`. A proof must be able to fail on this computer.
+
+```text
+- C1. `wcount FILE` prints at most ten lines, in the form `COUNT WORD`. Check: run it on a file with twelve different words and count the lines.
+- C2. `The` and `the` count as one word. Check: run it on a file that holds `The the THE` and see `3 the`.
+- C3. Words with the same count come in alphabetical order. Check: run it on a file that holds `b a` and see `a` before `b`.
+- C4. `wcount --top 2 FILE` prints two lines. Check: run it on a file with five different words and count the lines.
+- C5. A missing file gives exit status 2 and a message on standard error. Check: run `wcount missing.txt` and read the exit status and the error output.
+```
+
+The plan has one section for each task. This is the first task of three. The first task is the base when no task says `Base: yes`: the other tasks need its function.
+
+```text
+## Task 1: Counting function
+
+Role: senior, about 20 minutes. It sets up the project and the function that the other tasks use.
+Goal: `wcount/counting.py` has `top_words(text, limit)`, and `python3 -m unittest` runs its tests.
+Read first: `goal.md`.
+Constraints: Python standard library only. Do not write the command line.
+Acceptance criteria:
+1. `top_words("The the THE b a", 10)` returns `[("the", 3), ("a", 1), ("b", 1)]` (checklist C2, C3).
+2. `top_words` returns at most `limit` pairs (checklist C1, C4).
+3. `python3 -m unittest` passes with at least 3 tests.
+Check: `python3 -m unittest`
+Depends on: none.
+```
+
+Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. Before the tasks, the plan has a section `## Chosen values` that says `none`, because the plan chooses no value that the goal leaves open.
+
+Check the form of the plan:
+
+```bash
+scratchcrew plan check plan.md checklist.md
+```
+
+It prints the errors and warnings, and a line `shape` with the tasks at each level. The exit status is 0 if the plan has no error.
+
+A plan for a larger goal has more sections, such as `## Specification`, `## Conventions` and `## Data model`. A planner writes them. You do not write them by hand.
+
+## Make the plan
+
+```bash
+scratchcrew plan make goal.md --checklist checklist.md > plan.md
+```
+
+The planner first writes a table of its tasks, the skeleton. `scratchcrew` measures it: one base, a short longest chain, a wide level, small tickets, and every checklist line in a task. The planner gets the numbers back for up to two rounds. Then it writes the tickets, and a script checks their form again.
+
+Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A longer chain than a quarter of the tasks is an error, because many workers should run at the same time. Two tasks that run at the same time and change the same file are an error too.
+
+## Review the plan
+
+The plan decides most of a run, so reviewers read it before any worker starts. Give the goal and the plan to a `reviewer`:
+
+```bash
+PLAN=plan.md scratchcrew delegate reviewer review-task.md
+```
+
+The task file asks the reviewer to check each decision of the plan against the goal. Ask for findings as numbered lines that start with their severity:
+
+```text
+1. must fix: task 2 does not return exit status 2 for a missing file (goal, last line).
+2. should fix: task 3 has no example output.
+```
+
+Then revise the plan with the findings:
+
+```bash
+scratchcrew plan revise plan.md findings.md --checklist checklist.md > plan-v2.md
+```
+
+The planner of the plan answers in its own session. It writes only the tickets that change, and a row for each `must fix` in a section `## Review findings`. The command ends with exit status 3 while a `must fix` has no row with a task and a test.
+
+The settings `[plan]` in [configuration](configuration.md#plan) set a second reviewer and the most rounds. `scratchcrew status` shows them.
+
+## Run the plan
+
+```bash
+scratchcrew run plan.md --checklist checklist.md
+```
+
+`scratchcrew run` does this for each task:
+
+1. It starts the task when the tasks of its `Depends on` line are merged. It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
+2. When the worker reports `Status: done`, it runs the `Check` command in the work tree of the worker. First it merges the work that other tasks merged meanwhile, so the check sees the state that the merge will give.
+3. If the check passes, it merges the change into your repository and stages it. It commits nothing.
+4. A `task-reviewer` reads the change while the next tasks already run. A finding goes back to the same worker session. Only the base and the joins, which are tasks that combine a group, wait for their review.
+5. A task that fails a check or a review gets a fix. After the second review, only a `must fix` stops the task.
+
+These options set the limits:
+
+| Option | Meaning |
+|---|---|
+| `--checklist FILE` | Each review gets the checklist lines that its task names |
+| `--jobs N` | The most workers and reviews at once. The setting `parallel` of a role caps that role too. |
+| `--checks N` | The most `Check` commands at once. The default is 2. |
+| `--check-minutes N` | A check that runs longer fails. The default is 30. |
+
+A task without a `Check` field has no check. The report of the worker and the review decide.
+
+`scratchcrew run` also looks at the free memory of the computer before it starts a job. See [configuration](configuration.md#run).
+
+### The states of a task
+
+| State | Meaning |
+|---|---|
+| `waiting` | A task that it depends on is not merged yet, or no worker slot is free |
+| `running` | A worker does the task |
+| `checking` | The worker said `done`, and the check runs |
+| `reviewing` | The change is merged and a `task-reviewer` reads it |
+| `fix` | A check or a review found problems, and a worker fixes them |
+| `merged` | The change is merged and its review said "ship" |
+| `failed` | The task needs a decision |
+| `blocked` | The worker reported `Status: blocked`. The task needs a decision. |
+
+```text
+waiting -> running -> checking -> (merge) -> reviewing -> merged
+              ^          |                      |
+              |          v                      v
+              +------- fix <--------------------+
+```
+
+A task without a check skips `checking`. With `task_reviews = false`, a task is `merged` when its check passes.
+
+## Wait
+
+```bash
+scratchcrew wait plan.md
+```
+
+It blocks until the run ends. It returns at once when a new escalation waits for a decision, and when the run answers a decision that you handed over. After `--minutes` (30 by default) it returns with a line that the run still runs. Call it again.
+
+Do not write a loop of your own that waits for the run. A loop that searches for the process with `pgrep -f` finds itself and never ends.
+
+While a run goes on, look at the workers. See [monitoring](monitoring.md).
+
+## Decide escalations
+
+`scratchcrew run` prints each escalation when it comes, and `scratchcrew wait` shows it. The run goes on with the other tasks.
+
+| Escalation | What you can do |
+|---|---|
+| A task failed twice | Give it to a stronger role, or change the plan |
+| A report says `blocked` | Answer the question, or change the plan |
+| A `must fix` remains after the second review | Accept the task, or give it one more try |
+| A merge conflict that cannot be solved | Give the task one more try on the merged work |
+| A review gave no report twice | Accept the change, or try again |
+| The worker writes `Check wrong: REASON` | Set a new check, accept the task, or give it one more try |
+
+A worker that has run for more than twice the planned time of its task is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID` and step in only if it goes in circles.
+
+Give a decision with `--resume`:
+
+```bash
+scratchcrew run plan.md --resume --retry 3            # one more worker, with the reason of the failure
+scratchcrew run plan.md --resume --retry 3:senior     # one more worker of another role
+scratchcrew run plan.md --resume --note 3=answer.md   # text for the next worker of task 3
+scratchcrew run plan.md --resume --done 3             # accept task 3 as it is
+scratchcrew run plan.md --resume --set-check '3=make test'   # a new check for task 3
+```
+
+While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, the command says why.
+
+`--done` merges the work tree of the task without its check. The task then gets the review that its check could not give. If that review finds problems, the task comes back to you.
+
+If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew run plan.md --resume` without a decision. It reads its state and goes on. Without `--resume`, it refuses to start when a state file exists.
+
+The exit status is 0 if every task is merged, 3 if escalations remain, and 1 for an error of `scratchcrew run`.
+
+## After the run
+
+When all tasks are merged:
+
+1. A `reviewer` reads the whole change against the plan and the specification. Start it with `PLAN=plan.md scratchcrew delegate reviewer task-file.md`.
+2. Give its report to the planner: `scratchcrew delegate planner review-report.md > fixes.md`. The planner turns the findings into fix tasks.
+3. Run the fix tasks like the first ones: `scratchcrew run fixes.md --checklist checklist.md`.
+4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
+5. Read the staged changes and commit them.
+
+The settings `[review]` in [configuration](configuration.md#review) turn the task review and the final review off, or let the review of an iteration run the product.
+
+## What scratchcrew run never does
+
+- It does not write tasks, change the plan or judge a decision. The planner and the orchestrator do that.
+- It does not commit. The merged changes stay staged in your repository, and a new worker starts from them. You commit with your own rules.
+- It does not run the review of the whole change or the final review. You or the orchestrator start them after the run.
+
+## Where the files are
+
+| File or folder | Content |
+|---|---|
+| `plan.run/` next to `plan.md` | The state of each task in `state.json`, the milestones in `summary.md`, each step in `log.txt`, and the reports, reviews and check output of each task |
+| `plan.answers.md` | The questions that workers asked the planner, and the answers |
+| `~/.cache/scratchcrew-worktrees` | The work tree of each worker. A failed task keeps its work tree. Set `SCRATCHCREW_WORKTREES` to move it. |
+| `refs/scratchcrew/work/ID` in your repository | The change of each worker that writes, also after a failure. `git show refs/scratchcrew/work/ID --stat` shows it. |
+| `~/.scratchcrew/sessions` | The session of each worker, as compressed JSON lines. Set `SCRATCHCREW_WORKER_HOME` to move it. |
+| `~/.local/state/scratchcrew/events.jsonl` | One line for each start and end of a worker. The dashboard reads it. Set `SCRATCHCREW_EVENTS` to move it. |
+
+## Without `scratchcrew run`
+
+For one task that is not part of a plan, start one worker:
+
+```bash
+scratchcrew delegate coder task.md
+```
+
+The first line of the output names the work tree of the worker. Read its report, then bring the change into your repository with `scratchcrew take WORKTREE`. It stages the change and commits nothing.
+
+For several workers of one role, run `scratchcrew model ROLE --jobs N` first and pass the printed model to each call.

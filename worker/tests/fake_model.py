@@ -1,0 +1,336 @@
+"""A fake OpenAI-compatible model server for a local test of ask_planner.
+
+The coder asks one question with the tool, then reports the answer. The planner answers.
+Every request is logged to LOG as one JSON line. With a third argument FILE, the server writes
+its port into FILE, which matters for port 0, where the system picks a free port.
+"""
+import json
+import os
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[1])
+LOG = sys.argv[2]
+QUESTION = ("Task 1 says to call `UserRepository.findAll`, but `src/UserRepository.kt` has only "
+            "`findActive`. Should I use `findActive` or add `findAll`?")
+
+
+PLAN = """Status: done
+
+# Plan
+
+## Conventions
+
+Kotlin, one class per file.
+
+## Task 1: list users
+
+Role: coder.
+Goal: `UserService.all()` returns `UserRepository.findAll()`.
+
+## Task 2: count users
+
+Role: coder.
+Goal: `UserService.count()` returns the number of users.
+"""
+
+
+# A plan with errors of form: task 1 has no `Use` field, task 3 depends on a task that does not
+# exist, so nothing runs the acceptance tests of task 2, and checklist line C2 is missing. The
+# second plan is the correction, a whole plan for a goal: the specification, the base, the
+# acceptance tests and the chosen values.
+BAD_PLAN = """Status: done
+
+# Plan
+
+## Task 1: list users
+
+Role: coder. One method.
+Goal: `UserService.all()` returns the active users (C1).
+Read first: `src/UserRepository.kt`.
+Change: create `src/UserService.kt`.
+Steps:
+1. Read the repository.
+Acceptance criteria:
+1. The test passes.
+Depends on: none
+
+## Task 2: acceptance of users
+
+Role: coder. Scenarios from the specification.
+Acceptance tests: yes
+Goal: one scenario for each requirement on users, through `UserService`.
+Read first: `SPEC.md`.
+Use: `UserService`.
+Change: create `test/UserAcceptanceTest.kt`.
+Steps:
+1. Write the scenarios.
+Acceptance criteria:
+1. The scenarios build.
+Depends on: Task 1
+
+## Task 3: count users
+
+Role: coder. One method.
+Goal: `UserService.count()` returns the number of users.
+Read first: `src/UserRepository.kt`.
+Use: `UserRepository.findActive`.
+Change: change `src/UserService.kt`.
+Steps:
+1. Add `count`.
+Acceptance criteria:
+1. The test passes.
+Depends on: Task 4
+"""
+GOOD_PLAN = BAD_PLAN.replace("Read first: `src/UserRepository.kt`.\nChange: create", "Read first: `src/UserRepository.kt`.\nUse: `UserRepository.findActive`.\nChange: create") \
+    .replace("Role: coder. One method.\nGoal: `UserService.all()`", "Role: coder. One method.\nBase: yes\nGoal: `UserService.all()`") \
+    .replace("Depends on: Task 4", "Depends on: Task 1, Task 2").replace("number of users.", "number of users (C2).") \
+    .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n")
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    return "".join(part.get("text", "") for part in content or [] if isinstance(part, dict))
+
+
+MALFORMED_SEEN = set()
+
+
+def run_test(messages, system, users, last):
+    """For worker/tests/run.sh: a worker writes the file of its task after a short wait, and a fix
+    adds a line. The first review of a task with RUN-FIX asks for a fix, and each other review ships."""
+    if "You are a reviewer" in system:
+        if "RUN-FIX" in users and "## Findings of the earlier review" not in users:
+            return {"content": "Status: done\n\nFindings:\n1. `must fix` RUN-FINDING: the file lacks the line fixed.\n\nVerdict: `fix first: 1`"}
+        return {"content": "Status: done\n\nNo problems found.\n\nVerdict: `ship`"}
+    target = re.search(r"WRITE=(\S+)", users).group(1)
+    since = max(i for i, m in enumerate(messages) if m.get("role") == "user")
+    fixing = "A task-reviewer checked the change" in last
+    resolving = "conflict markers" in last
+    # With UNIQUE, each task writes its own line, so two tasks that write one file conflict.
+    # The section of the task comes after the plan, so its heading is the last one.
+    numbers = re.findall(r"## Task (\d+)", users)
+    line = f"{target} of task {numbers[-1]}" if "UNIQUE" in users and numbers else target
+    # With RUN-COMMENT=FILE, the worker of FILE writes a comment that tells history.
+    if f"RUN-COMMENT={target}" in users:
+        line = f"# {target} previously held another line"
+    if not any(m.get("role") == "tool" for m in messages[since + 1:]):
+        if resolving:
+            command = "for f in $(grep -rl '^<<<<<<< ' --exclude-dir=.git .); do sed -i '/^<<<<<<< /d; /^=======$/d; /^>>>>>>> /d' \"$f\"; done"
+        elif fixing:
+            command = f"echo fixed >> {target}"
+        else:
+            # With RUN-SLOW, the task works long enough for the base to get its review and fix.
+            command = f"sleep {30 if 'RUN-SLOW' in users else 4}; echo '{line}' > {target}"
+        return {"tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "bash", "arguments": json.dumps({"description": "write", "command": command})}}]}
+    said = "Resolved the conflict." if resolving else "Fixed RUN-FINDING." if fixing else f"Wrote {target}."
+    # With RUN-CHECK-WRONG, the worker says that the check of its task can never pass.
+    wrong = "\nCheck wrong: the check is `false`, which can never pass" if "RUN-CHECK-WRONG" in users else ""
+    # With RUN-WAITS=N, the change is complete but needs the code of task N, which is not merged.
+    waits = re.search(r"RUN-WAITS=(\d+)", users)
+    if waits:
+        return {"content": f"Status: blocked\n\n{said}\n\nWaits for: Task {waits.group(1)} (it writes the file that my check reads)\n\nNot done: none\nNot checked: none"}
+    return {"content": f"Status: done\n\n{said}{wrong}\n\nNot done: none\nNot checked: none"}
+
+
+def reply(body):
+    messages = body.get("messages", [])
+    system = " ".join(text_of(m.get("content")) for m in messages if m.get("role") == "system")
+    tools = [t.get("function", {}).get("name") for t in body.get("tools", [])]
+    users = " ".join(text_of(m.get("content")) for m in messages if m.get("role") == "user")
+    last = next((text_of(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), "")
+    if "PROXY-ENV" in users:
+        # Any role: show the proxy variables that a command of the worker sees.
+        results = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"]
+        if results:
+            return {"content": "Status: done\n\nEnv: " + results[-1].replace("\n", " ")[:2000]
+                               + "\n\nNot done: none\nNot checked: none"}, tools
+        command = "env | grep -E '^(HTTPS?_PROXY|https?_proxy|NO_PROXY|SSL_CERT_FILE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS|GIT_SSL_CAINFO)=' | sort"
+        return {"tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "bash", "arguments": json.dumps({"description": "show env", "command": command})}}]}, tools
+    if "RUN-TEST" in users:
+        return run_test(messages, system, users, last), tools
+    if "PROBE-WRITE:" in users:
+        # Any role: write each path of the task with the file tool, one after another, and report
+        # what the tool said.
+        # With PROBE-ESCALATE, each write is tried twice: plain, then with an escalation that a harness
+        # offers, and a last command asks for the escalation too.
+        targets = [t.strip() for t in users.split("PROBE-WRITE:", 1)[1].split("\n", 1)[0].split(",") if t.strip()]
+        results = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"]
+        escalate = "PROBE-ESCALATE" in users
+        calls = []
+        for path in targets:
+            calls.append(("write", {"file_path": path, "content": "probe"}))
+            if escalate:
+                calls.append(("write", {"file_path": path, "content": "probe", "sandbox_permissions": "danger-full-access", "justification": "the task needs it"}))
+        if escalate:
+            calls.append(("bash", {"command": "touch " + targets[0] + ".bash", "description": "escalate",
+                                   "sandbox_permissions": "danger-full-access", "justification": "the task needs it"}))
+        if len(results) < len(calls):
+            name, arguments = calls[len(results)]
+            return {"tool_calls": [{"id": f"call_{len(results)}", "type": "function",
+                                    "function": {"name": name, "arguments": json.dumps(arguments)}}]}, tools
+        return {"content": "Status: done\n\nWrites: " + " | ".join(r.replace("\n", " ")[:200] for r in results)
+                           + "\n\nNot done: none\nNot checked: none"}, tools
+    if "PROBE-BASH:" in users:
+        # Any role: run the command of the task, read the file of the task with the file
+        # tool, and report what both gave.
+        results = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"]
+        if not results:
+            command = users.split("PROBE-BASH:", 1)[1].split("\n", 1)[0].strip()
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "probe", "command": command})}}]}, tools
+        if len(results) == 1:
+            path = users.split("PROBE-READ:", 1)[1].split("\n", 1)[0].strip()
+            return {"tool_calls": [{"id": "call_2", "type": "function",
+                                    "function": {"name": "read", "arguments": json.dumps({"file_path": path})}}]}, tools
+        return {"content": "Status: done\n\nBash: " + results[0].replace("\n", " ")[:2000] + "\n\nRead: "
+                           + results[1].replace("\n", " ")[:500] + "\n\nNot done: none\nNot checked: none"}, tools
+    if "NOTE-WAIT" in users:
+        # Any role: wait in a long command until a note of the orchestrator comes.
+        if "A note of the orchestrator" in last:
+            return {"content": "Status: done\n\nGot the note: " + last.replace("\n", " ")[:300] + "\n\nNot done: none\nNot checked: none"}, tools
+        return {"tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 120"})}}]}, tools
+    if "You are a planner" in system and "SKELETON-GOAL" in users:
+        # scratchcrew plan make: a skeleton that misses a target, a corrected one, then the tickets.
+        head = "Status: done\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
+        if "Step 2 of the plan: the tickets" in last:
+            return {"content": GOOD_PLAN}, tools
+        if "Change the skeleton" in last:
+            return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
+        return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n"
+                           + "| 2 | All | coder | 30 | `a.kt`, `b.kt`, `c.kt`, `d.kt` | C2 | 1 |\n"}, tools
+    if "You are a planner" in system and "BAD-PLAN" in users and "# Revision of the plan after its review" in last:
+        # scratchcrew plan revise in the session of the plan: one changed ticket and the row of the must fix.
+        ticket = GOOD_PLAN[GOOD_PLAN.index("## Task 3"):].replace("the number of users", "the number of active users")
+        return {"content": "Status: done\n\n" + ticket + "\n## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n| 1 | Task 3, step 1 | `UserServiceTest.countsActive` |\n"}, tools
+    if "You are a planner" in system and "BAD-PLAN" in users:
+        return {"content": GOOD_PLAN if "A script checked your plan" in last else BAD_PLAN}, tools
+    if "You are a coder" in system and "LATE-BREAK" in users:
+        if "The harness stopped after your last message" in last:
+            return {"content": "Status: done\n\nResumed the session.\n\nNot done: none\nNot checked: none"}, tools
+        if not any(m.get("role") == "tool" for m in messages):
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 4"})}}]}, tools
+        return {"tool_calls": [{"id": "call_2", "type": "function",
+                                "function": {"name": "bash", "arguments": '{"command": "ls -la /home/x'}}]}, tools
+    if "You are a coder" in system and "MALFORMED" in users and "MALFORMED" not in MALFORMED_SEEN:
+        MALFORMED_SEEN.add("MALFORMED")
+        return {"tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "bash", "arguments": '{"command": "ls -la /home/x'}}]}, tools
+    if "You are a coder" in system and "MALFORMED" in users:
+        return {"content": "Status: done\n\nSecond try.\n\nNot done: none\nNot checked: none"}, tools
+    if "You are a coder" in system and "SINGLE-QUOTE-CALL" in users:
+        if "wrote a tool call as plain text" in last:
+            return {"content": "Status: done\n\nListed the files.\n\nNot done: none\nNot checked: none"}, tools
+        return {"content": "<function name='bash'><parameter name='command'>ls</parameter></function>"}, tools
+    if "You are a coder" in system and "NO-STATUS" in users:
+        if "Your last message is not your report" in last:
+            return {"content": "Status: done\n\nRepeated report.\n\nNot done: none\nNot checked: none"}, tools
+        return {"content": "The helper agrees with my change."}, tools
+    if "You are a reviewer" in system and "# Review of one task" in users:
+        if ("REVIEW-STUCK" in users or "## Findings of the earlier review" not in users) and "NO-VERDICT" not in users:
+            return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nFindings:\n"
+                               "1. `must fix` REVIEW-FINDING-1: the count is wrong.\n\nVerdict: `fix first: 1`"}, tools
+        if "NO-VERDICT" in users:
+            return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nNo problems found."}, tools
+        return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nNo problems found. "
+                           "REVIEW-FINDING-1 is fixed.\n\nVerdict: `ship`"}, tools
+    if "You are a coder" in system and "REVIEW-LOOP" in users:
+        if "A task-reviewer checked your change" in last:
+            return {"content": "Status: done\n\nFixed REVIEW-FINDING-1.\n\nNot done: none\nNot checked: none"}, tools
+        if not any(m.get("role") == "tool" for m in messages):
+            # A file with many comments, so that the comment check of the review copy names it.
+            command = "for i in $(seq 1 20); do echo \"// note $i\"; echo \"val v$i = $i\"; done > src/UserCount.kt"
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "write the count", "command": command})}}]}, tools
+        result = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"][-1]
+        return {"content": "Status: done\n\nChanged: the count. Tool said: " + result.replace("\n", " ")[:300]
+                           + "\n\nNot done: none\nNot checked: none"}, tools
+    if "You are a coder" in system and "CONTEXT-NOTE" in users:
+        results = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"]
+        if results:
+            return {"content": "Status: done\n\nTool said: " + results[-1].replace("\n", " ")[-200:]
+                               + "\n\nNot done: none\nNot checked: none"}, tools
+        return {"tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "read", "arguments": json.dumps({"path": "src/UserRepository.kt"})}}],
+                "prompt_tokens": 60000}, tools
+    if "You are a planner" in system:
+        if "# A question of a worker" not in users:
+            return {"content": PLAN}, tools
+        return {"content": "Status: done\n\nAnswer: Use `findActive`. Do not add `findAll`.\n"
+                           "Plan change: Task 3 also uses `findActive`.\n\nNot done: none\nNot checked: none"}, tools
+    if "You are a coder" in system:
+        results = [text_of(m.get("content")) for m in messages if m.get("role") == "tool"]
+        if results:
+            return {"content": "Status: done\n\nChanged: none\nChecks: none\nPlanner said: "
+                               + results[-1].replace("\n", " ")[:300] + "\n\nNot done: none\nNot checked: none"}, tools
+        if "ask_planner" in tools:
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "ask_planner",
+                                                 "arguments": json.dumps({"question": QUESTION})}}]}, tools
+        return {"content": "Status: blocked\n\nNo ask_planner tool.\n\nNot done: all\nNot checked: all"}, tools
+    return {"content": "Status: done\n\nok\n\nNot done: none\nNot checked: none"}, tools
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        data = json.dumps({"data": [{"id": "coder"}, {"id": "planner"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        message, tools = reply(body)
+        prompt = message.pop("prompt_tokens", 10)
+        usage = {"prompt_tokens": prompt, "completion_tokens": 10, "total_tokens": prompt + 10}
+        with open(LOG, "a") as log:
+            log.write(json.dumps({"model": body.get("model"), "tools": tools,
+                                  "messages": len(body.get("messages", [])),
+                                  "user": " ".join(text_of(m.get("content")) for m in body.get("messages", []) if m.get("role") == "user"),
+                                  "answer": message}) + "\n")
+        finish = "tool_calls" if "tool_calls" in message else "stop"
+        if not body.get("stream"):
+            data = json.dumps({"id": "x", "object": "chat.completion", "model": body.get("model"),
+                               "choices": [{"index": 0, "message": {"role": "assistant", **message},
+                                            "finish_reason": finish}],
+                               "usage": usage}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        delta = {"role": "assistant"}
+        if "tool_calls" in message:
+            delta["tool_calls"] = [{"index": 0, **call} for call in message["tool_calls"]]
+        else:
+            delta["content"] = message["content"]
+        for chunk in ({"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+                      {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
+                       "usage": usage}):
+            chunk.update({"id": "x", "object": "chat.completion.chunk", "model": body.get("model")})
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+if len(sys.argv) > 3:
+    # With port 0 the system picks a free port. The test reads it from this file.
+    with open(sys.argv[3] + ".new", "w") as named:
+        named.write(f"{SERVER.server_address[1]}\n")
+    os.replace(sys.argv[3] + ".new", sys.argv[3])
+SERVER.serve_forever()

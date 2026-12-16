@@ -1,0 +1,23 @@
+{
+  "browser": {
+    "browserName": "chromium",
+    "userDataDir": "/profile",
+    "launchOptions": {
+      "channel": "chromium",
+      "headless": false,
+      "ignoreDefaultArgs": ["--enable-automation", "--enable-unsafe-swiftshader"],
+      "args": [
+        "--disable-dev-shm-usage",
+        "--disable-blink-features=AutomationControlled",
+        "--disable-extensions",
+        "--start-maximized",
+        "--use-gl=angle",
+        "--use-angle=gl-egl",
+        "--enable-gpu-rasterization",
+        "--enable-oop-rasterization",
+        "--ozone-platform=wayland"
+      ]
+    },
+    "contextOptions": { "viewport": null, "userAgent": "__USER_AGENT__" }
+  }
+}

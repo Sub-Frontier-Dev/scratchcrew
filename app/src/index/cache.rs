@@ -1,0 +1,128 @@
+//! The layout of the cache of the code index: the folders, and the files of each project, with
+//! their locks. This module owns the names. A lock file is never deleted: a job that holds an old
+//! file and a job that opens a new one would then both hold "the" lock.
+
+use std::path::{Path, PathBuf};
+
+/// The kind of a project in the cache: a copy of a library or of a source repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copy {
+    Library,
+    Source,
+}
+
+impl Copy {
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Copy::Library => "lib-",
+            Copy::Source => "src-",
+        }
+    }
+
+    /// The kind of a graph project by its name, or None for the project of a repository.
+    pub fn of_project(name: &str) -> Option<Copy> {
+        [Copy::Library, Copy::Source].into_iter().find(|copy| name.starts_with(copy.prefix()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Layout {
+    root: PathBuf,
+}
+
+impl Layout {
+    pub fn new(root: &Path) -> Layout {
+        Layout { root: root.to_path_buf() }
+    }
+
+    /// The copies of libraries.
+    pub fn lib(&self) -> PathBuf {
+        self.root.join("lib")
+    }
+
+    /// The copies and clones of source repositories.
+    pub fn src(&self) -> PathBuf {
+        self.root.join("src")
+    }
+
+    /// The catalogs of repositories and work trees, and the records of their sources.
+    pub fn repos(&self) -> PathBuf {
+        self.root.join("repos")
+    }
+
+    /// The state of jobs: locks, logs and marks.
+    pub fn state(&self) -> PathBuf {
+        self.root.join("state")
+    }
+
+    /// The download caches of the providers.
+    pub fn shared(&self) -> PathBuf {
+        self.root.join("shared")
+    }
+
+    fn folder(&self, copy: Copy) -> PathBuf {
+        match copy {
+            Copy::Library => self.lib(),
+            Copy::Source => self.src(),
+        }
+    }
+
+    pub fn copy(&self, copy: Copy, name: &str) -> PathBuf {
+        self.folder(copy).join(name)
+    }
+
+    /// The mark of a finished index of a project.
+    pub fn done(&self, copy: Copy, name: &str) -> PathBuf {
+        self.folder(copy).join(format!("{name}.done"))
+    }
+
+    /// The lock of a project, which each job on its copy holds.
+    pub fn lock(&self, copy: Copy, name: &str) -> PathBuf {
+        self.folder(copy).join(format!("{name}.lock"))
+    }
+
+    /// The download of a library, which its job fills while it holds the lock of the library.
+    pub fn made(&self, name: &str) -> PathBuf {
+        self.lib().join(format!("{name}.made"))
+    }
+
+    /// The project of a folder of the library folder: the name of a project, also for its download.
+    pub fn project_of_folder(name: &str) -> &str {
+        name.strip_suffix(".made").unwrap_or(name)
+    }
+
+    /// The clone of a source repository at one ref, which all folders of that ref share.
+    pub fn clone(&self, base: &str) -> PathBuf {
+        self.src().join(format!("{base}.clone"))
+    }
+
+    pub fn clone_id(&self, base: &str) -> PathBuf {
+        self.src().join(format!("{base}.clone-id"))
+    }
+
+    pub fn clone_lock(&self, base: &str) -> PathBuf {
+        self.src().join(format!("{base}.clone.lock"))
+    }
+
+    /// True if a file name in the source folder belongs to the bookkeeping, not to a project.
+    pub fn is_bookkeeping(name: &str) -> bool {
+        name.ends_with(".lock") || name.ends_with(".clone") || name.ends_with(".clone-id") || name.ends_with(".done")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_file_of_a_project_has_one_name() {
+        let layout = Layout::new(Path::new("/c"));
+        assert_eq!(layout.lock(Copy::Library, "lib-x-1"), PathBuf::from("/c/lib/lib-x-1.lock"));
+        let kinds = ["lib-maven-a.b-1", "src-github.com-o-r-v1", "home-me-repo", "library"].map(Copy::of_project);
+        assert_eq!(kinds, [Some(Copy::Library), Some(Copy::Source), None, None]);
+        assert_eq!(layout.done(Copy::Source, "src-h-o-r-v1"), PathBuf::from("/c/src/src-h-o-r-v1.done"));
+        assert_eq!(layout.clone_lock("src-h-o-r-v1"), PathBuf::from("/c/src/src-h-o-r-v1.clone.lock"));
+        assert_eq!(Layout::project_of_folder("lib-x-1.made"), "lib-x-1", "a download belongs to its library");
+        assert!(Layout::is_bookkeeping("src-h-o-r-v1.clone-id") && !Layout::is_bookkeeping("src-h-o-r-v1"));
+    }
+}

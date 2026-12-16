@@ -1,0 +1,14 @@
+use_default_settings: true
+search:
+  formats:
+    - html
+    - json   # the search tool needs this
+server:
+  limiter: false   # the port is open to this computer only
+# With the default engines only two answer a general question, and both soon refuse
+# a computer that asks often. Then no research is possible.
+engines:
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false

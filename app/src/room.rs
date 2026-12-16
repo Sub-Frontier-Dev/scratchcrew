@@ -1,0 +1,348 @@
+//! The room of a worker that writes: a folder of its own in the cache of scratchcrew, with the /tmp of its
+//! commands, their home folder, their /var/tmp, a folder for podman and the own caches of the tools
+//! of `OWN_CACHES` (`own_cache`), and the folders of the cache that the commands of all workers
+//! write. This module owns their layout, the lists of the caches and the variables that the
+//! commands get.
+
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use crate::index::cache::Layout;
+use crate::own_cache::{OwnCache, Seeds};
+
+/// The variables of the build tools that point a shared download cache into the folder `workers`,
+/// each with its folder there.
+const CACHES: [(&str, &str); 8] = [
+    ("npm_config_cache", "npm"),
+    ("npm_config_store_dir", "pnpm"),
+    ("YARN_CACHE_FOLDER", "yarn"),
+    ("PIP_CACHE_DIR", "pip"),
+    ("UV_CACHE_DIR", "uv"),
+    ("GOMODCACHE", "go/mod"),
+    ("GOCACHE", "go/build"),
+    ("NUGET_PACKAGES", "nuget"),
+];
+
+/// The caches that each worker keeps on its own, filled from a snapshot (`own_cache`). Gradle asks
+/// the owner of a lock of its caches over the loopback, which each worker has of its own, so a
+/// shared home makes builds fail after a minute of waiting. Its wrapper versions and toolchain JDKs
+/// stay shared, as Gradle locks those by locks of files. An init script turns off the cleanup of
+/// its caches, as the cache becomes the next snapshot.
+pub const OWN_CACHES: [OwnCache; 1] = [OwnCache {
+    name: "gradle",
+    variable: "GRADLE_USER_HOME",
+    snapshot: "caches/modules-2",
+    fixed: "files-2.1",
+    shared: &["wrapper", "jdks"],
+    files: &[("init.d/scratchcrew-no-cache-cleanup.gradle", include_str!("gradle-no-cache-cleanup.gradle"))],
+}];
+
+pub struct Folders {
+    root: PathBuf,
+}
+
+impl Folders {
+    pub fn new(root: &Path) -> Folders {
+        Folders { root: root.to_path_buf() }
+    }
+
+    pub fn rooms(&self) -> PathBuf {
+        self.root.join("rooms")
+    }
+
+    pub fn workers(&self) -> PathBuf {
+        self.root.join("workers")
+    }
+
+    pub fn seeds<'a>(&self, cache: &'a OwnCache) -> Seeds<'a> {
+        Seeds::new(&self.root, cache)
+    }
+
+    pub fn kotlin(&self) -> PathBuf {
+        self.root.join("kotlin")
+    }
+
+    /// The folder that the workers share in place of `entry` of ~/.cargo, `registry` or `git`. It
+    /// lies outside `workers`, as a command could swap a folder there for a link.
+    pub fn cargo(&self, entry: &str) -> PathBuf {
+        self.root.join("cargo").join(entry)
+    }
+
+    /// Every folder of the cache of scratchcrew that the commands of workers can write, also through a
+    /// place of the sandbox: a link in it can come from a command.
+    pub fn written_by_commands(&self) -> Vec<PathBuf> {
+        let layout = Layout::new(&self.root);
+        vec![layout.state(), layout.shared(), self.workers(), self.kotlin(), self.root.join("cargo"), self.rooms()]
+    }
+
+    /// SCRATCHCREW_WRITABLE: the folders that the commands of a worker that writes may write, with the
+    /// Kotlin folder of the user shown as the one of the workers.
+    fn writable(&self, home: &Path) -> String {
+        let layout = Layout::new(&self.root);
+        format!("{}:{}:{}:{}={}", layout.state().display(), layout.shared().display(), self.workers().display(), self.kotlin().display(), kotlin_of_user(home).display())
+    }
+}
+
+fn kotlin_of_user(home: &Path) -> PathBuf {
+    home.join(".local/share/kotlin")
+}
+
+/// The room of a worker that writes: a folder of its own that no command can reach. Its folder
+/// `tmp` is the /tmp of the commands for the whole run (SCRATCHCREW_TMP). The home folder, the /var/tmp and
+/// the folder of podman lie beside it and not in it, as a command could swap a folder in its /tmp
+/// for a link to a hidden folder, which the next command would get.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Room {
+    pub tmp: PathBuf,
+    pub home: PathBuf,
+    pub var_tmp: PathBuf,
+    pub libpod: PathBuf,
+    /// The folder of settings of the podman program for a worker that only reads, whose home is
+    /// empty and cannot be written.
+    pub config: PathBuf,
+}
+
+impl Room {
+    /// The room whose `tmp` is this folder. None for a folder that is not named `tmp`.
+    pub fn of(tmp: &Path) -> Option<Room> {
+        let room = tmp.parent().filter(|_| tmp.file_name().is_some_and(|n| n == "tmp"))?;
+        Some(Room { tmp: tmp.to_path_buf(), home: room.join("home"), var_tmp: room.join("var-tmp"), libpod: room.join("libpod"), config: room.join("config") })
+    }
+
+    pub fn folder(&self) -> &Path {
+        self.tmp.parent().unwrap_or(&self.tmp)
+    }
+
+    pub fn make(folders: &Folders, home: &Path, work: &Path) -> Result<Room> {
+        let layout = Layout::new(&folders.root);
+        for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.workers().join("m2"), folders.kotlin(), kotlin_of_user(home)] {
+            std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
+        }
+        let room = Room::bare(folders, work)?;
+        for cache in &OWN_CACHES {
+            let taken = folders.seeds(cache).fill(&cache.home(&room.tmp), &folders.workers().join(cache.name))?;
+            std::fs::write(room.seed_file(cache), taken.map_or(String::new(), |n| n.to_string())).context("cannot write the snapshot of the room")?;
+        }
+        Ok(room)
+    }
+
+    /// Makes a room for the container socket of a worker that only reads: its owner, its socket and
+    /// its end, without the caches of a worker that writes.
+    pub fn for_containers(folders: &Folders, work: &Path) -> Result<Room> {
+        Room::bare(folders, work)
+    }
+
+    fn bare(folders: &Folders, work: &Path) -> Result<Room> {
+        std::fs::create_dir_all(folders.rooms()).with_context(|| format!("cannot make {}", folders.rooms().display()))?;
+        // The wrapper shows a folder of the room in place of this one, for the podman program.
+        let podman = std::env::var("DOCKER_HOST").is_ok_and(|h| h.starts_with("unix://") && h.ends_with("podman.sock"));
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|r| podman && !r.is_empty()) {
+            let libpod = PathBuf::from(runtime).join("libpod");
+            std::fs::create_dir_all(&libpod).with_context(|| format!("cannot make {}", libpod.display()))?;
+        }
+        let name = work.file_name().map_or("work".into(), |n| n.to_string_lossy().into_owned());
+        let folder = loop {
+            let folder = folders.rooms().join(format!("{name}.{}", crate::config::random_hex(6)));
+            match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+                Ok(()) => break folder,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).with_context(|| format!("cannot make the room {}", folder.display())),
+            }
+        };
+        let tmp = folder.join("tmp");
+        std::fs::create_dir(&tmp).with_context(|| format!("cannot make {}", tmp.display()))?;
+        let room = Room::of(&tmp).context("a room without its folder tmp")?;
+        std::fs::write(folder.join("owner"), Room::owner_of(work)).context("cannot write the owner of the room")?;
+        Ok(room)
+    }
+
+    /// The owner of the containers that the commands of this room make (`sandbox_containers`): one
+    /// for each work tree, so that a check or a later worker of the task stops what an earlier
+    /// worker started there. A room without its owner file owns only what it made itself.
+    pub fn owner(&self) -> String {
+        match std::fs::read_to_string(self.folder().join("owner")) {
+            Ok(owner) if !owner.trim().is_empty() => owner.trim().to_string(),
+            _ => self.folder().file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+        }
+    }
+
+    /// The owner for the work tree `work`: its name and a number of its full path, as two trees of
+    /// one name can lie in two places.
+    fn owner_of(work: &Path) -> String {
+        let work = work.canonicalize().unwrap_or_else(|_| work.components().collect());
+        let name = work.file_name().map_or("work".into(), |n| n.to_string_lossy().into_owned());
+        format!("{name}.{:012x}", crate::index::hash(work.as_os_str().as_encoded_bytes()) & 0xffff_ffff_ffff)
+    }
+
+    /// The container socket of the room (`sandbox_containers`), beside its tmp, where no command
+    /// writes. A short name, as the path of a socket has at most 107 bytes.
+    pub fn containers_socket(&self) -> PathBuf {
+        self.folder().join("c.sock")
+    }
+
+    fn seed_file(&self, cache: &OwnCache) -> PathBuf {
+        self.folder().join(format!("{}-seed", cache.name))
+    }
+
+    /// The variables of the commands of a worker in this room. `inherited` gives a variable of the
+    /// caller, whose options the commands keep.
+    pub fn variables(&self, folders: &Folders, home: &Path, inherited: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+        let workers = folders.workers();
+        let mut vars = vec![
+            ("SCRATCHCREW_TMP".to_string(), self.tmp.display().to_string()),
+            // The runner shows the folder at this place too, which services outside the sandbox
+            // find, while /tmp is the same folder only inside it.
+            ("TMPDIR".to_string(), self.tmp.display().to_string()),
+            ("SCRATCHCREW_WRITABLE".to_string(), folders.writable(home)),
+            // The commands build no graph of the code index: scratchcrew does that outside the sandbox.
+            ("SCRATCHCREW_NO_GRAPH".to_string(), "1".to_string()),
+        ];
+        vars.extend(CACHES.iter().map(|(name, folder)| (name.to_string(), workers.join(folder).display().to_string())));
+        let with = |name: &str, option: String| (name.to_string(), format!("{} {option}", inherited(name).unwrap_or_default()));
+        // Maven shares its repository and locks it by locks of files, which reach across the
+        // network of each worker. Its default locks hold only in one process.
+        let locks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav";
+        vars.push(with("MAVEN_ARGS", format!("-Dmaven.repo.local={} {locks}", workers.join("m2").display())));
+        // The daemons of Gradle belong to each worker too: "gradle --stop" of one worker stops only
+        // the daemons of that worker. The commands see the room only at /tmp.
+        vars.extend(OWN_CACHES.iter().map(|c| (c.variable.to_string(), c.place_for_commands())));
+        vars.push(with("GRADLE_OPTS", "-Dorg.gradle.daemon.registry.base=/tmp/gradle-daemons".to_string()));
+        vars
+    }
+
+    /// Removes the room whose /tmp is `tmp`, with all that its commands left in it. A folder that
+    /// is not a room in `rooms`, or a link in place of one, stays, so that a wrong path never
+    /// removes other files.
+    pub fn remove(folders: &Folders, tmp: &Path) -> Result<()> {
+        let Some(room) = Room::of(tmp) else { bail!("{} is no folder tmp of a room", tmp.display()) };
+        if std::fs::symlink_metadata(room.folder()).is_ok_and(|m| m.file_type().is_symlink()) {
+            bail!("{} is a link, not a room", room.folder().display());
+        }
+        let rooms = folders.rooms().canonicalize().with_context(|| format!("cannot find {}", folders.rooms().display()))?;
+        let folder = room.folder().canonicalize().with_context(|| format!("cannot find {}", room.folder().display()))?;
+        if folder.parent() != Some(rooms.as_path()) {
+            bail!("{} is no room in {}", room.folder().display(), rooms.display());
+        }
+        // The builds of the worker have ended, so its own caches can become the next snapshots. A
+        // failure loses only the downloads of this worker for the next ones.
+        for cache in &OWN_CACHES {
+            let taken = std::fs::read_to_string(room.seed_file(cache)).ok().and_then(|n| n.trim().parse().ok());
+            if let Err(e) = folders.seeds(cache).give_back(&cache.home(&room.tmp), taken) {
+                eprintln!("scratchcrew: the {} cache of {} is no snapshot for the next workers: {e:#}", cache.name, room.folder().display());
+            }
+        }
+        crate::shared_files::remove_tree(&folder).with_context(|| format!("cannot remove {}", folder.display()))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_room_is_made_with_its_variables_and_removed_only_in_its_place() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", crate::config::random_hex(6)));
+        let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
+        let room = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
+        assert!(room.tmp.is_dir() && room.folder().parent() == Some(folders.rooms().as_path()));
+        assert!(room.folder().file_name().unwrap().to_string_lossy().starts_with("coder-x."));
+        assert_eq!(std::fs::metadata(room.folder()).unwrap().permissions().mode() & 0o777, 0o700, "only the user enters a room");
+        for made in [root.join("cache/state"), root.join("cache/shared"), folders.workers().join("gradle"), folders.kotlin(), home.join(".local/share/kotlin")] {
+            assert!(made.is_dir(), "{}", made.display());
+        }
+        let vars: BTreeMap<String, String> = room.variables(&folders, &home, |name| (name == "GRADLE_OPTS").then(|| "-Xmx1g".to_string())).into_iter().collect();
+        assert_eq!(vars["SCRATCHCREW_TMP"], room.tmp.display().to_string());
+        assert_eq!(vars["TMPDIR"], room.tmp.display().to_string(), "a temporary file has a path that services outside the sandbox find");
+        let cache = root.join("cache").display().to_string();
+        assert_eq!(vars["SCRATCHCREW_WRITABLE"], format!("{cache}/state:{cache}/shared:{cache}/workers:{cache}/kotlin={}/.local/share/kotlin", home.display()));
+        // Gradle locks its caches by asking the owner over the loopback, which each worker has of its
+        // own, so each worker gets a home of its own. Maven locks its shared repository by files.
+        assert_eq!(vars["GRADLE_USER_HOME"], "/tmp/gradle-home");
+        assert_eq!(vars["GRADLE_OPTS"], "-Xmx1g -Dorg.gradle.daemon.registry.base=/tmp/gradle-daemons", "the options of the caller stay");
+        assert_eq!(
+            vars["MAVEN_ARGS"],
+            format!(" -Dmaven.repo.local={cache}/workers/m2 -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")
+        );
+        let beside = root.join("cache/elsewhere/tmp");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::os::unix::fs::symlink(room.folder(), folders.rooms().join("to-room")).unwrap();
+        for wrong in [beside.clone(), root.join("cache/rooms/tmp"), room.folder().to_path_buf(), folders.rooms().join("to-room/tmp")] {
+            assert!(Room::remove(&folders, &wrong).is_err(), "{}", wrong.display());
+        }
+        assert!(room.tmp.is_dir(), "a link removed the room it leads to");
+        assert!(beside.is_dir());
+        // The Gradle home of the room becomes the first snapshot when the room goes, and the next
+        // room starts from it.
+        let gradle = &OWN_CACHES[0];
+        let jar = |tmp: &Path| gradle.home(tmp).join("caches/modules-2/files-2.1/g/m/1/m.jar");
+        assert!(std::fs::symlink_metadata(gradle.home(&room.tmp).join("wrapper")).unwrap().is_symlink());
+        assert!(gradle.home(&room.tmp).join("init.d/scratchcrew-no-cache-cleanup.gradle").is_file(), "Gradle cleans no cache of a worker");
+        std::fs::create_dir_all(jar(&room.tmp).parent().unwrap()).unwrap();
+        std::fs::write(jar(&room.tmp), "jar").unwrap();
+        Room::remove(&folders, &room.tmp).unwrap();
+        assert!(!room.folder().exists());
+        let next = Room::make(&folders, &home, Path::new("/w/coder-y")).unwrap();
+        assert_eq!(std::fs::read_to_string(jar(&next.tmp)).unwrap(), "jar");
+        Room::remove(&folders, &next.tmp).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Folders that a command left without write permission for the user, as an unpacked file
+    /// system, a Go module cache or `chmod -R a-w` leave them, each with a file inside.
+    pub(crate) fn leave_read_only_folders(root: &Path) {
+        for (folder, mode) in [("rootfs/usr/sbin", 0o555), ("closed", 0o000), ("a/b", 0o500), ("a", 0o500)] {
+            let folder = root.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("file"), "x").unwrap();
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_room_whose_commands_left_read_only_folders_is_removed_and_a_link_out_of_it_is_not_followed() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", crate::config::random_hex(6)));
+        let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
+        let room = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
+        leave_read_only_folders(&room.tmp);
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("file"), "keep").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::os::unix::fs::symlink(&outside, room.tmp.join("rootfs/link")).unwrap();
+        Room::remove(&folders, &room.tmp).unwrap();
+        assert!(!room.folder().exists(), "the room stays");
+        assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555, "a link was followed");
+        assert_eq!(std::fs::read_to_string(outside.join("file")).unwrap(), "keep");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_rooms_of_one_work_tree_own_the_same_containers_and_those_of_another_tree_do_not() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", crate::config::random_hex(6)));
+        let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
+        let owner = |work: &str| {
+            let room = Room::make(&folders, &home, Path::new(work)).unwrap();
+            let owner = Room::of(&room.tmp).unwrap().owner();
+            Room::remove(&folders, &room.tmp).unwrap();
+            owner
+        };
+        // The worker, the check of its task and a later fix each get a room of their own in the
+        // same work tree, and each must stop what the others started there.
+        let (worker, check, fix) = (owner("/w/coder-x"), owner("/w/coder-x"), owner("/w/coder-x/"));
+        assert!(worker.starts_with("coder-x."), "{worker}");
+        assert_eq!((&check, &fix), (&worker, &worker));
+        // A tree of the same name in another place, or another tree, is another worker.
+        assert_ne!(owner("/v/coder-x"), worker);
+        assert_ne!(owner("/w/coder-y"), worker);
+        let room = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
+        std::fs::remove_file(room.folder().join("owner")).unwrap();
+        assert_eq!(room.owner(), room.folder().file_name().unwrap().to_string_lossy());
+        Room::remove(&folders, &room.tmp).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

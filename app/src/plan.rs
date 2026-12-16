@@ -1,0 +1,494 @@
+//! The tasks of a plan of the planner, read from its Markdown. The dashboard, `scratchcrew run` and the
+//! plan check all read plans here, so that they agree on what a plan says. `sections` cuts a plan
+//! at its `## ` headings.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+pub mod graph;
+pub mod splice;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlanTask {
+    pub number: u64,
+    pub title: String,
+    /// coder, frontend or senior, or empty.
+    pub role: String,
+    pub depends: Vec<u64>,
+    pub joins: Vec<u64>,
+    pub base: bool,
+    /// The line `Acceptance tests: yes`: the task writes the acceptance tests from the specification.
+    pub acceptance: bool,
+    pub check: Option<String>,
+    /// The timebox of the `Role` line, such as "about 20 minutes".
+    pub minutes: Option<u32>,
+    pub lines: Vec<String>,
+    /// Every task number of the `Depends on` field, also those that are not earlier.
+    pub depends_named: Vec<u64>,
+    /// The text of each field, such as `Change`, with the lines up to the next field.
+    pub fields: BTreeMap<String, String>,
+}
+
+/// The names of the fields of a ticket. A longer name is tried before a name that starts it.
+pub const FIELDS: [&str; 19] = [
+    "Acceptance criteria",
+    "Acceptance tests",
+    "Goal and problem",
+    "Known features",
+    "Depends on",
+    "Read first",
+    "Constraints",
+    "Problem",
+    "Example",
+    "Blocked",
+    "Do not",
+    "Change",
+    "Steps",
+    "Joins",
+    "Check",
+    "Role",
+    "Goal",
+    "Base",
+    "Use",
+];
+
+pub const ROLES: [&str; 3] = ["coder", "frontend", "senior"];
+
+/// The usual timebox of a coder or frontend ticket, and of a senior ticket, in minutes.
+pub const CODER_MINUTES: u32 = 30;
+pub const SENIOR_MINUTES: u32 = 45;
+/// The limits of a ticket: the files that a coder ticket changes, its steps, and the files of a
+/// senior ticket.
+pub const MOST_CODER_FILES: usize = 3;
+pub const MOST_STEPS: usize = 5;
+pub const MOST_SENIOR_FILES: usize = 8;
+/// The longest spike: a short senior task that checks facts that the design needs.
+pub const SPIKE_MINUTES: u32 = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlanRole {
+    Coder,
+    Frontend,
+    Senior,
+}
+
+impl PlanRole {
+    pub fn of(name: &str) -> Option<PlanRole> {
+        match name {
+            "coder" => Some(PlanRole::Coder),
+            "frontend" => Some(PlanRole::Frontend),
+            "senior" => Some(PlanRole::Senior),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PlanRole::Coder => "coder",
+            PlanRole::Frontend => "frontend",
+            PlanRole::Senior => "senior",
+        }
+    }
+
+    pub fn minutes(self) -> u32 {
+        if self == PlanRole::Senior { SENIOR_MINUTES } else { CODER_MINUTES }
+    }
+}
+
+impl PlanTask {
+    pub fn plan_role(&self) -> Option<PlanRole> {
+        PlanRole::of(&self.role)
+    }
+
+    pub fn timebox(&self) -> u32 {
+        self.minutes.unwrap_or_else(|| self.plan_role().unwrap_or(PlanRole::Coder).minutes())
+    }
+
+    /// The files that the task changes: its `Change` field, or for a senior ticket without one,
+    /// its `Constraints`.
+    pub fn changed_files(&self) -> BTreeSet<&str> {
+        let field = |name: &str| self.fields.get(name).map(String::as_str).unwrap_or_default();
+        let change = if field("Change").is_empty() { field("Constraints") } else { field("Change") };
+        changed_paths(change)
+    }
+}
+
+pub fn graph(tasks: &[PlanTask]) -> graph::Graph {
+    graph::Graph::new(
+        tasks
+            .iter()
+            .map(|t| graph::Node { number: t.number, minutes: t.timebox(), depends: t.depends.clone(), files: t.changed_files().into_iter().map(String::from).collect() })
+            .collect(),
+    )
+}
+
+/// The file of one line of a `Change` field: the first text in code marks of a list line or
+/// of a line that starts with it, if that text looks like a path.
+fn changed_path(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let rest = if line.starts_with('`') {
+        line
+    } else {
+        let digits = line.chars().take_while(char::is_ascii_digit).count();
+        let after = if digits > 0 { line[digits..].strip_prefix(['.', ')']) } else { line.strip_prefix(['-', '*']) }?;
+        if !after.starts_with(char::is_whitespace) {
+            return None;
+        }
+        &after[after.find('`')?..]
+    };
+    let inner = &rest[1..];
+    let code = &inner[..inner.find('`')?];
+    let chars: Vec<char> = code.chars().collect();
+    let path = !code.starts_with('-') && !chars.iter().any(|c| c.is_whitespace()) && chars.len() >= 3 && chars[1..chars.len() - 1].iter().any(|c| *c == '/' || *c == '.');
+    path.then_some(code)
+}
+
+pub fn changed_paths(change: &str) -> BTreeSet<&str> {
+    let mut fenced = false;
+    let mut files = BTreeSet::new();
+    for line in change.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if let Some(path) = changed_path(line).filter(|_| !fenced) {
+            files.insert(path);
+        }
+    }
+    files
+}
+
+pub(crate) fn numbers(line: &str) -> Vec<u64> {
+    line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
+}
+
+/// The name and the value of a field line, such as `Depends on: Task 3`, `**Role:** coder`,
+/// `- Change: ...`, `Steps - ...` or `Change (all under src/):`. The name is matched without
+/// regard to case. A note in brackets between the name and the colon belongs to the value.
+pub fn field_line(line: &str) -> Option<(&'static str, &str)> {
+    crate::label::labeled(line, &FIELDS)
+}
+
+pub fn role_of(value: &str) -> String {
+    let lower = value.to_lowercase();
+    lower.split(|c: char| !c.is_ascii_alphanumeric()).find(|w| ROLES.contains(w)).unwrap_or_default().to_string()
+}
+
+fn timebox(value: &str) -> Option<u32> {
+    let lower = value.to_lowercase();
+    let (_, rest) = lower.split_once("about ")?;
+    let rest = rest.trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    rest[digits.len()..].trim_start().starts_with("min").then(|| digits.parse().ok()).flatten()
+}
+
+pub fn code_span(value: &str) -> Option<String> {
+    let (_, rest) = value.split_once('`')?;
+    let (code, _) = rest.split_once('`')?;
+    Some(code.trim().to_string()).filter(|c| !c.is_empty())
+}
+
+/// The checklist names in a line: a `C` and digits, as a word of its own.
+pub fn checklist_names(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut found = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if *c != 'C' || (i > 0 && chars[i - 1].is_alphanumeric()) {
+            continue;
+        }
+        let digits: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+        let after = chars.get(i + 1 + digits.len());
+        if !digits.is_empty() && after.is_none_or(|c| !c.is_alphanumeric()) {
+            found.push(format!("C{digits}"));
+        }
+    }
+    found
+}
+
+fn number_len(text: &str) -> usize {
+    text.chars().take_while(char::is_ascii_digit).count()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Heading<'a> {
+    /// The lines before the first heading, such as the Status line.
+    Start,
+    Task(u64, &'a str),
+    Other(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Section<'a> {
+    pub heading: Heading<'a>,
+    pub text: &'a str,
+}
+
+fn heading_of(line: &str) -> Option<Heading<'_>> {
+    if let Some(rest) = line.strip_prefix("## Task ") {
+        let digits = number_len(rest);
+        if let Ok(number) = rest[..digits].parse() {
+            return Some(Heading::Task(number, rest[digits..].trim_start_matches([':', ' ', '-'])));
+        }
+    }
+    line.strip_prefix("## ").map(|rest| Heading::Other(rest.trim()))
+}
+
+/// The sections of a plan, in order. A `## ` line inside a code block starts no section. The
+/// texts of the sections, joined, give the plan byte for byte.
+pub(crate) fn sections(text: &str) -> Vec<Section<'_>> {
+    let mut out = Vec::new();
+    let (mut fenced, mut heading, mut start, mut at) = (false, Heading::Start, 0, 0);
+    for line in text.split_inclusive('\n') {
+        let bare = line.strip_suffix('\n').map_or(line, |l| l.strip_suffix('\r').unwrap_or(l));
+        if bare.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if let Some(next) = heading_of(bare).filter(|_| !fenced) {
+            if at > start {
+                out.push(Section { heading, text: &text[start..at] });
+            }
+            (heading, start) = (next, at);
+        }
+        at += line.len();
+    }
+    if at > start {
+        out.push(Section { heading, text: &text[start..at] });
+    }
+    out
+}
+
+pub fn heading_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut line = 1;
+    let mut out = Vec::new();
+    for section in sections(text) {
+        if section.heading != Heading::Start {
+            out.push((line, section.text.lines().next().unwrap_or_default().trim_end()));
+        }
+        line += section.text.matches('\n').count();
+    }
+    out
+}
+
+pub fn specification(text: &str) -> Option<&str> {
+    sections(text).into_iter().find(|s| matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SPECIFICATION))).map(|s| s.text)
+}
+
+/// True if a line of the text starts a task, `## Task N`, also inside a code block. A report
+/// without such a line holds no plan.
+pub fn names_tasks(text: &str) -> bool {
+    text.lines().any(|line| line.strip_prefix("## Task ").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())))
+}
+
+/// The tasks of a plan: each `## Task N: title` with its fields. A field runs until the next
+/// field. A code block holds no field and no task heading, but it belongs to its field.
+pub fn parse_plan(text: &str) -> Vec<PlanTask> {
+    let mut tasks: Vec<PlanTask> = Vec::new();
+    for section in sections(text) {
+        let Heading::Task(number, title) = section.heading else { continue };
+        let mut task = PlanTask { number, title: title.to_string(), ..PlanTask::default() };
+        let (mut fenced, mut current): (bool, Option<&'static str>) = (false, None);
+        for line in section.text.lines().skip(1) {
+            let fence = line.trim_start().starts_with("```");
+            if fence {
+                fenced = !fenced;
+            }
+            if fence || fenced {
+                if let Some(name) = current {
+                    push_line(task.fields.entry(name.to_string()).or_default(), line);
+                }
+                continue;
+            }
+            for name in checklist_names(line) {
+                if !task.lines.contains(&name) {
+                    task.lines.push(name);
+                }
+            }
+            for part in field_parts(line) {
+                match field_line(part) {
+                    Some((name, value)) => {
+                        current = Some(name);
+                        push_line(task.fields.entry(name.to_string()).or_default(), value);
+                    }
+                    None => {
+                        if let Some(name) = current {
+                            push_line(task.fields.entry(name.to_string()).or_default(), part);
+                        }
+                    }
+                }
+            }
+        }
+        tasks.push(task);
+    }
+    for task in &mut tasks {
+        for value in task.fields.values_mut() {
+            *value = value.trim().to_string();
+        }
+        let get = |name: &str| task.fields.get(name).map(String::as_str).unwrap_or_default();
+        let (role, minutes) = (role_of(get("Role")), timebox(get("Role")));
+        let (depends_named, joins) = (numbers(get("Depends on")), numbers(get("Joins")));
+        let yes = |name: &str| get(name).to_lowercase().starts_with("yes");
+        let (base, acceptance, check) = (yes("Base"), yes("Acceptance tests"), code_span(get("Check")));
+        let number = task.number;
+        task.depends = depends_named.iter().copied().filter(|n| *n < number).collect();
+        (task.role, task.minutes, task.depends_named, task.joins, task.base, task.check) = (role, minutes, depends_named, joins, base, check);
+        task.acceptance = acceptance;
+    }
+    tasks
+}
+
+/// The fields whose value is a few words, so that a model may write several on one line, as in
+/// "Depends on: 1. Acceptance tests: yes." A longer field such as `Change` holds sentences that may
+/// name a field, so a line is never cut at it.
+const SHORT_FIELDS: [&str; 5] = ["Acceptance tests", "Depends on", "Joins", "Role", "Base"];
+
+/// The parts of a line: a line that starts a field is cut before each short field that follows on
+/// it. Any other line is one part.
+fn field_parts(line: &str) -> Vec<&str> {
+    if field_line(line).is_none() {
+        return vec![line];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for at in crate::label::inner_labels(line, &SHORT_FIELDS) {
+        parts.push(line[start..at].trim_end());
+        start = at;
+    }
+    parts.push(&line[start..]);
+    parts
+}
+
+fn push_line(value: &mut String, line: &str) {
+    if !value.is_empty() {
+        value.push('\n');
+    }
+    value.push_str(line);
+}
+
+/// The tasks whose dependents wait for their review: the base and the joins. The base is
+/// each task with `Base: yes`, or the first task if no task has that line.
+pub fn blocking(tasks: &[PlanTask]) -> BTreeSet<u64> {
+    let mut found: BTreeSet<u64> = tasks.iter().filter(|t| t.base).map(|t| t.number).collect();
+    if found.is_empty()
+        && let Some(first) = tasks.iter().map(|t| t.number).min()
+    {
+        found.insert(first);
+    }
+    found.extend(tasks.iter().filter(|t| !t.joins.is_empty()).map(|t| t.number));
+    found
+}
+
+pub const SPECIFICATION: &str = "Specification";
+/// The headings of the sections that every task of a plan gets with its own section.
+pub const SHARED: [&str; 3] = [SPECIFICATION, "Conventions", "Data model"];
+
+/// The text that a worker of task `number` gets: its section and the sections of `SHARED`.
+pub fn section(text: &str, number: u64) -> String {
+    let mut out = String::new();
+    let mut on = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            let task = rest.strip_prefix("Task ").filter(|r| r.starts_with(&number.to_string()));
+            on = task.is_some_and(|r| r[number.to_string().len()..].chars().next().is_none_or(|c| !c.is_ascii_digit())) || SHARED.iter().any(|name| rest.starts_with(name));
+        }
+        if on {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn task_section(text: &str, number: u64) -> Option<String> {
+    parse_plan(text).iter().any(|t| t.number == number).then(|| section(text, number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_outline_names_the_line_of_each_section_and_skips_headings_in_code() {
+        let plan = "Status: done\n\n## Specification\n\n`SPEC.md`\n\n## Task 1: Base\n\n```\n## not a section\n```\n\n## Task 2: Next\nRole: coder\n";
+        assert_eq!(heading_lines(plan), [(3, "## Specification"), (7, "## Task 1: Base"), (13, "## Task 2: Next")]);
+        assert_eq!(specification(plan), Some("## Specification\n\n`SPEC.md`\n\n"));
+        assert_eq!(specification("## Task 1: x\n"), None);
+    }
+
+    #[test]
+    fn a_task_section_holds_the_shared_sections_and_only_its_own_task() {
+        let plan = "## Specification\n\n`SPEC.md`\n\n## Conventions\n\nNames.\n\n## Task 1: Base\n\nRole: senior\n\n## Task 12: Late\n\nRole: coder\n\n## Data model\n\nRows.\n";
+        let part = task_section(plan, 1).unwrap();
+        assert!(part.contains("## Specification\n\n`SPEC.md`") && part.contains("## Conventions") && part.contains("## Task 1: Base") && part.contains("## Data model"), "{part}");
+        assert!(!part.contains("Task 12"), "task 12 is not task 1");
+        assert_eq!(task_section(plan, 2), None, "the shared sections alone are no task");
+    }
+
+    #[test]
+    fn a_plan_gives_its_tasks_with_their_fields() {
+        let plan = "# Plan\n\n## Conventions\n\nDepends on: nothing here\n\n## Task 1: Base\n\nRole: senior, about 40 minutes. Shared files (C1).\nBase: yes\nDepends on: none.\nCheck: `make test`\n\n\
+                    ## Task 2: Part\n\n**Role:** coder. Not a senior task.\n```yaml\nDepends on: Task 9\n```\n**Depends on:** Task 1\nChecks: none\n\n\
+                    ## Task 3: Join\n\nRole: coder\nJoins: Tasks 1 and 2\nDepends on: Tasks 1, 2\nCheck: tests pass, C12 and C3x\n\n## Open questions\n\nDepends on: Task 1\n";
+        let tasks = parse_plan(plan);
+        assert_eq!(tasks.len(), 3);
+        let base = &tasks[0];
+        assert_eq!((base.title.as_str(), base.role.as_str(), base.depends.clone()), ("Base", "senior", vec![]));
+        assert_eq!((base.base, base.check.as_deref(), base.minutes, base.lines.clone()), (true, Some("make test"), Some(40), vec!["C1".to_string()]));
+        assert_eq!((tasks[1].role.as_str(), tasks[1].depends.clone(), tasks[1].check.clone()), ("coder", vec![1], None));
+        assert_eq!((tasks[2].depends.clone(), tasks[2].joins.clone()), (vec![1, 2], vec![1, 2]));
+        assert_eq!((tasks[2].check.clone(), tasks[2].lines.clone()), (None, vec!["C12".to_string()]));
+    }
+
+    #[test]
+    fn short_fields_after_another_field_on_its_line_are_fields() {
+        let plan = "## Task 1: Base\n\nRole: senior, about 40 minutes. Base: yes.\nDepends on: none.\n\n\
+                    ## Task 2: Acceptance\n\nRole: coder, about 25 minutes.\nDepends on: 1. Acceptance tests: yes.\n\n\
+                    ## Task 3: More acceptance\n\nRole: coder\nAcceptance tests: yes. Depends on: 1.\n\n\
+                    ## Task 4: Join\n\nRole: coder\nDepends on: 2, 3. **Joins:** 2, 3.\nCheck: `make`. Then `Base: yes` stays in the check.\n\
+                    Change: the files. It is the last task. Base: no line of its own.\n";
+        let tasks = parse_plan(plan);
+        assert_eq!((tasks[0].base, tasks[0].role.as_str(), tasks[0].minutes, tasks[0].depends.clone()), (true, "senior", Some(40), vec![]));
+        assert_eq!((tasks[1].acceptance, tasks[1].depends.clone(), tasks[1].minutes), (true, vec![1], Some(25)));
+        assert_eq!((tasks[2].acceptance, tasks[2].depends.clone()), (true, vec![1]), "a field before Depends on keeps the dependency");
+        assert_eq!((tasks[3].depends.clone(), tasks[3].joins.clone()), (vec![2, 3], vec![2, 3]), "Joins in bold after Depends on");
+        assert_eq!((tasks[3].base, tasks[3].check.as_deref()), (false, Some("make")), "a label in code marks or in a long field is text");
+    }
+
+    #[test]
+    fn the_sections_of_a_plan_join_to_the_plan_and_skip_headings_in_code_blocks() {
+        let plan = "Status: done\r\n\r\n## Conventions\r\n\r\n```md\r\n## Task 9: in a block\r\n```\r\n## Task 2 - Part\n\nRole: coder\n## Task x\n## Risks";
+        let found = sections(plan);
+        let headings: Vec<Heading> = found.iter().map(|s| s.heading).collect();
+        assert_eq!(headings, [Heading::Start, Heading::Other("Conventions"), Heading::Task(2, "Part"), Heading::Other("Task x"), Heading::Other("Risks")]);
+        assert_eq!(found.iter().map(|s| s.text).collect::<String>(), plan);
+        assert_eq!(found[2].text, "## Task 2 - Part\n\nRole: coder\n");
+        assert_eq!(sections("## Task 1: a\n").len(), 1, "no empty start before a first heading");
+        assert!(sections("").is_empty());
+    }
+
+    #[test]
+    fn a_note_in_brackets_after_the_field_name_is_allowed() {
+        for line in ["Change (create):", "**Change** (package `x.y` and `.z`):", "Check (exact commands): `make`", "- Steps (in order):"] {
+            assert!(field_line(line).is_some(), "{line}");
+        }
+        assert_eq!(field_line("Check (exact commands): `make`"), Some(("Check", "`make`")));
+        for line in ["Change (see above) and more", "Changes (two):", "Change(x) - y"] {
+            assert_eq!(field_line(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_base_and_the_joins_block() {
+        let task = |number, depends: Vec<u64>, joins: Vec<u64>, base| PlanTask { number, depends, joins, base, ..PlanTask::default() };
+        let plain = vec![task(1, vec![], vec![], false), task(2, vec![1], vec![], false), task(3, vec![1], vec![], false), task(4, vec![2, 3], vec![2, 3], false)];
+        assert_eq!(blocking(&plain), BTreeSet::from([1, 4]));
+        assert_eq!(graph(&plain).levels(), BTreeMap::from([(1, 1), (2, 2), (3, 2), (4, 3)]));
+        let marked = vec![task(1, vec![], vec![], false), task(2, vec![], vec![], true), task(3, vec![2], vec![], false)];
+        assert_eq!(blocking(&marked), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn a_section_holds_the_task_and_the_shared_parts() {
+        let plan = "# Plan\n\n## Conventions\n\nOne file.\n\n## Task 1: a\n\nOne.\n\n## Task 12: b\n\nTwelve.\n\n## Data model\n\nNone.\n";
+        let one = section(plan, 1);
+        assert!(one.contains("One file.") && one.contains("One.") && one.contains("None.") && !one.contains("Twelve"), "{one}");
+        assert!(section(plan, 12).contains("Twelve."));
+    }
+}

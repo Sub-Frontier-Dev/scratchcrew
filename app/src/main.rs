@@ -1,0 +1,86 @@
+use anyhow::Result;
+use clap::Parser;
+
+use scratchcrew::config::{self, Config};
+use scratchcrew::ctl;
+use scratchcrew::index;
+
+mod cli;
+mod commands;
+mod offline;
+
+use cli::{Cli, GraphAction, PlanAction, Task};
+use commands::build_index;
+use offline::without_settings;
+use scratchcrew::delegate;
+
+/// Print the text of a command.
+fn out(text: String) -> Result<()> {
+    print!("{text}");
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "scratchcrew=info,warn".into()))
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    // The doctor reads the settings file itself, so that it can say what is wrong with it.
+    if matches!(cli.command, Task::Doctor) {
+        std::process::exit(scratchcrew::doctor::run_checks().await);
+    }
+    if let Some(done) = without_settings(&cli.command) {
+        std::process::exit(done?);
+    }
+    with_settings(cli.command).await
+}
+
+/// The commands that read scratchcrew.toml.
+async fn with_settings(task: Task) -> Result<()> {
+    let dir = config::config_dir()?;
+    let config = Config::load(&dir)?;
+    match task {
+        Task::Artifacts { words } => out(commands::by_hand(&config)?.artifacts(&index::work_tree(".".as_ref())?, &words)?),
+        Task::Clean { unused, library, source, force, dry_run } => {
+            let wanted = index::clean::Wanted { unused, libraries: library, sources: source, force };
+            out(commands::by_hand(&config)?.clean(&wanted, dry_run).await?)
+        }
+        Task::Workers { all } => out(scratchcrew::inspect::list(all)?),
+        Task::Worker { id, messages, end_command, note } => out(match (end_command, note) {
+            (true, _) => scratchcrew::inspect::end_command(&id)?,
+            (false, Some(note)) => scratchcrew::inspect::note(&config.worker_dir, &id, &note)?,
+            (false, None) => scratchcrew::inspect::show(&id, messages)?,
+        }),
+        Task::Gitignore { list, no_global, names } => {
+            let dir = scratchcrew::gitignore::folder(&config.worker_dir);
+            out(if list { scratchcrew::gitignore::names(&dir)?.join("\n") + "\n" } else { scratchcrew::gitignore::compose(&dir, &names, !no_global)? })
+        }
+        Task::Find { names } => out(commands::by_hand(&config)?.find(&index::work_tree(".".as_ref())?, &names).await?),
+        Task::Lookup { name, for_worker } => out(commands::lookup(&config, &name, for_worker).await?),
+        Task::Delegate(call) => std::process::exit(delegate::run(&config, &call).await?),
+        Task::Check(check) => std::process::exit(delegate::shell::run(&config, &check)?),
+        Task::Take { worktree } => commands::take(&config, &worktree).await,
+        Task::Run(args) => commands::run(&config, args).await,
+        Task::Model(ask) => out(delegate::models::pick(&config, &ask.role, ask.jobs, ask.can_wait).await?.model + "\n"),
+        Task::Scheduler { config: file } => commands::scheduler(&dir, file).await,
+        Task::Dash(args) => commands::dash(args).await,
+        Task::Index(args) => build_index(&config, args).await,
+        Task::Graph { action: GraphAction::Install { version, dir } } => out(commands::install_graph(version, dir).await?),
+        Task::Up => ctl::up(&config),
+        Task::Down => ctl::down(&config),
+        Task::Status => ctl::status(&config).await,
+        Task::Token { repo } => out(commands::token(&dir, repo.as_deref())? + "\n"),
+        Task::Url => {
+            println!("{}", config.mcp_url());
+            Ok(())
+        }
+        Task::Serve => commands::serve(&config, &dir).await,
+        Task::Plan { action: action @ (PlanAction::Make { .. } | PlanAction::Revise { .. }) } => commands::plan(&config, action),
+        // `main` and without_settings run these before the settings load.
+        Task::Doctor | Task::Wait { .. } | Task::Plan { .. } | Task::Sandbox { .. } | Task::Hook { .. } | Task::Ask(_) | Task::Change { .. } | Task::FetchHint { .. } => {
+            unreachable!("without_settings runs the commands that need no settings")
+        }
+    }
+}

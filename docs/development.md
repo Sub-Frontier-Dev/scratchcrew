@@ -1,0 +1,139 @@
+# Development
+
+This page is for people who change scratchcrew. It shows the parts, how a worker starts, where each kind of logic lives, and how to test a change. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first for the short version.
+
+## The parts
+
+| Part | Content |
+|---|---|
+| `app/` | `scratchcrew`, a Rust program. It holds the logic: the start of a worker, plans, reports, settings, the sandbox view, merges, the task runner, the code index and the web tools. |
+| `worker/` | The prompts and skills of the workers, the sandbox wrapper, the checks, and the tests |
+| `providers/` | One small program for each language, for the [code index](code-index.md) |
+| `skills/orchestrate/` | The skill that turns a strong agent into the orchestrator |
+| `deploy/` | The containers for the search page and the browsers |
+| `examples/` | Settings that you can copy |
+
+The worker harness `crewhand` is a separate project: [crewhand](https://github.com/Sub-Frontier-Dev/crewhand). It runs one agent for one task. scratchcrew writes its configuration, and crewhand knows nothing of scratchcrew.
+
+## How a worker starts
+
+```text
+scratchcrew run  ->  scratchcrew delegate  ->  crewhand
+```
+
+1. `scratchcrew run` starts one process of `scratchcrew delegate` for each task, as `TASK_NO=N scratchcrew delegate ROLE plan.md`. A person or an orchestrator can start one too.
+2. `scratchcrew delegate` chooses the model and writes the configuration of crewhand into a run folder: the models, the prompts, the helpers, the hooks, the command tools and the limits.
+3. It makes a work tree for the worker, builds the code index, cuts the section of the task out of the plan, and sets up the sandbox.
+4. It runs crewhand with the task on standard input. A model that breaks off without a report starts again or goes on in its session.
+5. When crewhand ends, it checks that the report has a status line, runs the review loop if it was asked to, writes the result file and an event, and keeps the change of the worker under a ref of your repository.
+
+The code is in `app/src/delegate`, with one file for each of these steps. `scratchcrew delegate --help` lists the variables that set up a worker.
+
+## Where each kind of logic lives
+
+Each kind of logic has one home. Put it there.
+
+| Logic | Home |
+|---|---|
+| Parsing or deciding: plans, reports, settings, the sandbox view, merges, task states | `app/src` |
+| The start of one worker, its turns and its result | `app/src/delegate` |
+| A rule that acts inside the loop of a worker | A hook or a command tool of crewhand. It is a `scratchcrew` command that the configuration of crewhand names. |
+| The configuration of crewhand | `app/src/crewhand.rs` and `app/src/harness.rs` |
+| Text that a model reads | A file in `worker/prompts`. The code fills placeholders in the file. |
+| Knowledge of a language, a framework or a build tool | Data that names it: the providers, and the lists of toolchains and caches of the sandbox |
+
+Prompts, checks, the plan format and all control flow stay neutral. The same change must work for a Lua project and for a Kotlin project.
+
+Each rule, parser, format and default exists in one place. The module that owns a rule says so in its first doc comment. Data that passes between processes is JSON of one typed struct. A check that guards files, the sandbox or a limit fails closed: a missing or unknown value gives the safe answer.
+
+## Roles and prompts
+
+`worker/prompts/roles.toml` lists, for each role, the prompt files, the skills that it can load, its code tools, and whether its file tools can write. The start of a worker does this with them:
+
+1. It joins the prompt files into the persona of the configuration of crewhand. An entry `skill:NAME` puts the body of that skill into the prompt, so a role never depends on loading its main skill. HTML comments are notes for maintainers, and `scratchcrew` removes them.
+2. It links the skills of the role into a temporary folder and adds that folder to the skill list of the harness. Nothing is written into your repository.
+3. For a role with helpers, it adds one tool for each helper role, such as `start_scout`, and a text that tells when to use each. Each helper role gets its own prompt and skills.
+4. It switches the code tools on or off, as the entry `code` of the role says.
+
+The files of `worker/prompts` reach these roles:
+
+| File | Roles |
+|---|---|
+| `<role>.md` | That role |
+| `shared.md` | Every role |
+| `standards.md` | The planner, the writers and the reviewers. One list of rules for the code. |
+| `change.md` | The coder, the frontend worker and the senior |
+| `code-index.md` | Every role with code tools. The scout gets `code-index-small.md`. |
+| `helpers.md` | Every role with helpers |
+
+Put a rule into the one file that reaches exactly the roles that need it. Search `worker/prompts`, `worker/skills` and `skills/orchestrate` for the rule first. Two texts of one rule drift apart.
+
+Workers read the folders `.agents/skills` and `.scratchcrew/skills`. They do not read `.claude/skills`. Text that code sends to a model, such as a review task or a note, is also a file in `worker/prompts`.
+
+### Add a role
+
+1. Write the prompt file `worker/prompts/NAME.md`.
+2. Add a table `[NAME]` to `roles.toml` with its files and skills. The file tools of a role can only read, unless its table says `files = "write"`.
+3. Add the name to the list of built-in roles in `app/src/roles.rs`. Say there which role it takes its settings from when `scratchcrew.toml` has no table for it.
+4. Add the name to the role table in the [concepts](concepts.md#roles) page, and the skill [orchestrate](../skills/orchestrate/SKILL.md).
+5. Run `cargo test`. It checks that each built-in role has a prompt that holds the report rules.
+
+## Notes, hooks and checks
+
+Some rules need no model. They know no language or framework.
+
+| Mechanism | What it does |
+|---|---|
+| Notes of crewhand | Ask the model to go on when an answer reached the length limit, and tell it when its planned time passed and how full its context window is |
+| `before_tool` hook `scratchcrew sandbox call` | Gives the file tools the view of the sandbox, and refuses graph projects of other repositories |
+| `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
+| `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
+| Command tool `scratchcrew ask` | Gives a worker the tool `ask_planner` |
+| `worker/checks/comments.py` | Flags a change with many comments, or comments that tell history |
+| `worker/checks/copies.py` | Flags copied code, with [jscpd](https://github.com/kucherenko/jscpd) if it is installed |
+| `scratchcrew plan check` | Checks the form of a plan: the fields of each ticket, the dependencies, the checklist lines and the width |
+| The report gate of `scratchcrew delegate` | Asks a worker once more for a report without a status line |
+
+The checks only advise. A worker sees their findings below its report. A hook that guards a safety rule fails closed: if it fails, crewhand denies the call. A hook that only adds a note fails open.
+
+## Tests
+
+In `app`:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The tests of `app` use fake search, web and browser servers.
+
+The scripts in `worker/tests` run real workers of crewhand against a fake model server, `fake_model.py`, so they need no real model. They need `crewhand` (name it with `CREWHAND_BIN`), git, python3, bubblewrap and a built `scratchcrew` (name it with `SCRATCHCREW_BIN`).
+
+| Changed part | Scripts |
+|---|---|
+| `scratchcrew plan check` | `plan-check.sh` |
+| `scratchcrew plan make`, the skeleton | `planner.sh` |
+| `worker/checks` | `checks.sh` |
+| The sandbox, the fence, the room, the network, the keys | `sandbox.sh`, `sandbox-room.sh`, `sandbox-net.sh`, `sandbox-keys.sh`, `sandbox-workers.sh` |
+| `scratchcrew delegate` | `worker-rules.sh`, `review-loop.sh` |
+| `scratchcrew run` | `run.sh` and the other `run-*.sh` scripts |
+| `scratchcrew ask` | `ask-planner.sh` |
+| The web cache | `web-cache.sh` |
+
+Run `shellcheck` on each changed shell script. A test never makes the kernel stop a process, and never fills the memory or the disk.
+
+## The files that parts exchange
+
+| File | Written by | Read by |
+|---|---|---|
+| The run folder of a worker, with the configuration of crewhand | `scratchcrew delegate` | crewhand, the hooks |
+| The result file of a worker, as JSON, named by `RESULT` | `scratchcrew delegate` | `scratchcrew run` |
+| `plan.run/state.json`, `summary.md` and `log.txt` | `scratchcrew run` | `scratchcrew wait`, `scratchcrew dash`, the orchestrator |
+| `plan.answers.md` and `plan.starts` | `scratchcrew delegate`, `scratchcrew ask` | Later workers of the same plan |
+| The event log, one JSON line for each event | `scratchcrew delegate`, `scratchcrew run` | `scratchcrew dash` |
+| The sessions of the workers, as compressed JSON lines | crewhand | `scratchcrew dash`, `scratchcrew workers` |
+| The lines of a provider, one JSON object for each library | A provider | `scratchcrew index` |
+| The settings of the sandbox, as JSON | `scratchcrew delegate`, `scratchcrew run` | `scratchcrew sandbox` |
+
+The format of each file is a typed struct in the module that owns it.

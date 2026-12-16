@@ -1,0 +1,568 @@
+//! The commands and flags of `scratchcrew`.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+const DELEGATE_VARIABLES: &str = "\
+Variables that a person may set:
+  WORKTREE=DIR                   Work in this work tree of the repository, in place of a new one.
+  PLAN=FILE                      The plan of the whole work. It goes in front of the task as background. A
+                                 reviewer gets its outline: the line of each section and answer.
+  TASK_NO=N                      Take the section \"## Task N\" of the task file as the task. The sections
+                                 \"## Specification\", \"## Conventions\" and \"## Data model\" go with every task.
+  CHECKLIST=FILE                 For a planner: check that the plan names each line of the checklist and that
+                                 each ticket has the fields of its role. A plan with errors goes back once.
+  REVIEW=1                       For a senior, coder or frontend worker: a task-reviewer reviews the change, and
+                                 the same worker fixes the findings. At most two reviews. The result is under
+                                 \"Review of the harness\".
+  SESSION_ID=ID                  Continue a stored session of the same work folder (experimental).
+  RETRY=1                        Mark a second try at a task: the worker gets the next higher effort level.
+  JOBS=N                         Tell a scheduler how many workers of this role start now.
+  CAN_WAIT=1                     Tell a scheduler that the work can start later.
+  SCRATCHCREW_INDEX=0            Skip the code index.
+  SCRATCHCREW_BUILD=0            Keep the providers from running a build tool in this repository.
+  SCRATCHCREW_ASK=0              Take the tool ask_planner away. A coder, frontend or senior worker whose task
+                                 comes from a plan has it. Its answers go into PLAN.answers.md, which goes with
+                                 every later task of the plan.
+  SCRATCHCREW_ASK_SECONDS=N      The time limit of one answer of the planner to ask_planner (900).
+  SCRATCHCREW_EVENTS=FILE        The event log for \"scratchcrew dash\". \"none\" writes no log.
+  SCRATCHCREW_QUICK_END=N        A worker that ends within N seconds (120) without a report starts again, up to
+                                 three times. One that ends later without a report goes on in its session.
+  SCRATCHCREW_TIMEOUT=TIME       A hard limit for the worker, such as 45m. Else the role decides.
+  SCRATCHCREW_WORKTREES=DIR      The folder of the new work trees (~/.cache/scratchcrew-worktrees).
+  CREWHAND_BIN, SCRATCHCREW_URL  The program crewhand, and the address of the scratchcrew server.
+  SCRATCHCREW_CONFIG_DIR=DIR     The folder of scratchcrew.toml and of the token of the server (~/.config/scratchcrew).
+
+Variables that \"scratchcrew run\" sets for its workers:
+  RESULT=FILE                    Write the result of the worker here, as JSON.
+  TASK_NOTE=FILE                 Its text goes below the task.
+  SCRATCHCREW_WORKER_ID=ID       The id of the worker in the event log.
+  START_COMMIT=SHA               A new work tree starts from this commit.
+  CHANGE_BASE=SHA                The commit that the change starts from, for the checks of the harness.
+  RESUME_LATER=1                 The session goes on after a wait, so a long history is compacted at the end of
+                                 the turn (compact_at_end_tokens of the role).
+  ASK_PLAN, ASK_TASK_NO          A session that goes on with a task of a plan, such as a fix, names the plan
+                                 and the task here, and keeps the tool ask_planner.
+
+Exit status: 0 if the worker ended well, 2 for a wrong call, 124 at the hard limit. At its end, a
+line \"scratchcrew-usage: ...\" on the error output gives the tokens of the worker.";
+
+#[derive(Parser)]
+#[command(
+    name = "scratchcrew",
+    version,
+    about = "Runs coding agents: web tools, the code index, the sandbox, plans, runs of plans and the choice of models",
+    after_help = "Start with `scratchcrew doctor`. Run `scratchcrew COMMAND --help` for the details of a command."
+)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Task,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Task {
+    /// Check that this computer and the settings are ready
+    ///
+    /// Prints one line for each check: ok, warn or FAIL, and for a problem the fix. It changes nothing
+    /// except for a short test of the sandbox. Exit status 1 if a check failed.
+    Doctor,
+    /// Show which parts answer
+    ///
+    /// Also shows what the review settings of scratchcrew.toml turn on.
+    Status,
+    /// Start the web search and the browser containers
+    Up,
+    /// Stop the containers
+    Down,
+    /// Run the MCP server for the workers
+    ///
+    /// It runs until you stop it.
+    Serve,
+    /// Print the address of the MCP server
+    ///
+    /// The address comes from scratchcrew.toml. The workers connect to it.
+    Url,
+    /// Print the token that clients send
+    Token {
+        /// Print the token of a worker instead. It opens only the code index of the
+        /// repository of this folder.
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
+    /// Make, revise and check plans
+    Plan {
+        #[command(subcommand)]
+        action: PlanAction,
+    },
+    /// Run the tasks of a plan with workers
+    ///
+    /// Starts the workers, checks, merges, reviews and fixes, until each task is done or needs a
+    /// decision. Run it inside the repository.
+    Run(RunArgs),
+    /// Wait until the run of a plan ends
+    ///
+    /// Then it prints the summary of the stop. It also returns when a new escalation waits for a
+    /// decision while the run goes on, and prints it, and when the run still runs after MINUTES, so that the caller can look at the workers.
+    Wait {
+        /// The plan that scratchcrew run runs
+        plan: PathBuf,
+        /// The longest wait in minutes
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+    },
+    /// Start one worker in the repository of this folder
+    ///
+    /// It builds the code index, makes a work tree for a worker that writes, starts the worker and
+    /// prints its report. A worker that writes first prints "worktree: PATH".
+    #[command(after_long_help = DELEGATE_VARIABLES)]
+    Delegate(scratchcrew::delegate::Call),
+    /// Run one check command in the work tree WORK of the repository REPO, in the sandbox of a worker
+    /// that writes. `scratchcrew run` calls it
+    #[command(hide = true)]
+    Check(scratchcrew::delegate::shell::Check),
+    /// Bring the changes of a worker into this repository
+    ///
+    /// The changes stay in the work tree, without a commit.
+    Take {
+        /// The work tree that the worker printed
+        worktree: std::path::PathBuf,
+    },
+    /// List the workers that run now
+    ///
+    /// Shows the role, task, time, last answer, requests and each command that runs. Use it before
+    /// you judge a worker that runs long.
+    Workers {
+        /// All workers of the event log, also those that ended
+        #[arg(long)]
+        all: bool,
+    },
+    /// Look into one worker, or step in
+    ///
+    /// Shows its last messages and the commands that it runs. With --end-command or --note, it ends
+    /// a hung command, or stops the turn of the worker and continues its session with a note.
+    Worker {
+        /// The id of the worker, as scratchcrew workers shows it
+        id: String,
+        /// How many of its last messages to show
+        #[arg(long, default_value_t = 12)]
+        messages: usize,
+        /// End the commands that the worker runs now. It sees them fail and goes on
+        #[arg(long, conflicts_with = "note")]
+        end_command: bool,
+        /// Stop the turn of the worker and continue its session with this note, such as for a loop
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Serve a web page about the workers of a run
+    ///
+    /// It shows their roles, models, tokens and speeds.
+    Dash(DashArgs),
+    /// Build the code graphs of a repository and its libraries
+    Index(IndexArgs),
+    /// List the projects of the code index that scratchcrew made, or remove some
+    ///
+    /// Graphs that scratchcrew did not make stay. See docs/code-index.md.
+    Clean {
+        /// Remove the libraries that no indexed repository lists, and the graphs of repositories
+        /// and work trees whose folder is gone
+        #[arg(long)]
+        unused: bool,
+        /// Remove this library: group:artifact[:version], name@version, "name version", or a name
+        /// for all its versions. A library that a repository lists stays without --force.
+        #[arg(long)]
+        library: Vec<String>,
+        /// Remove this source repository: https://host/owner/repo[@REF], without a ref all refs
+        #[arg(long)]
+        source: Vec<String>,
+        /// Also remove a named library that a repository lists
+        #[arg(long)]
+        force: bool,
+        /// Say what would go, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Say where types and annotations are defined
+    ///
+    /// It looks in the repository and in its indexed libraries.
+    Find { names: Vec<String> },
+    /// Search the repository of this folder for a name
+    ///
+    /// Searches all its projects: definitions first, then text. Any case, and a part of a name is
+    /// enough.
+    Lookup {
+        name: String,
+        /// scratchcrew runs this for workers: as for scratchcrew index --for-worker
+        #[arg(long)]
+        for_worker: bool,
+    },
+    /// List the libraries of the build whose names hold all words
+    ///
+    /// It also lists the libraries of the platforms of the build.
+    Artifacts { words: Vec<String> },
+    /// Install the graph program of the code index
+    ///
+    /// The graph program is codebase-memory-mcp.
+    Graph {
+        #[command(subcommand)]
+        action: GraphAction,
+    },
+    /// Print the model for a role
+    ///
+    /// It asks the scheduler first, if one is set.
+    Model(Ask),
+    /// Run the scheduler of the model servers
+    ///
+    /// A proxy in front of the model servers that decides what to load.
+    Scheduler {
+        /// Settings file. Default: scheduler.toml in the scratchcrew settings folder.
+        #[arg(long)]
+        config: Option<std::path::PathBuf>,
+    },
+    /// Print a .gitignore from the templates of github/gitignore
+    ///
+    /// Prints the named templates in their order, then those of common editors and systems. A later
+    /// template can take back a rule of an earlier one, so name the language first and the build tool
+    /// last.
+    Gitignore {
+        /// List the names of all templates
+        #[arg(long)]
+        list: bool,
+        /// Leave out the templates of editors and systems
+        #[arg(long)]
+        no_global: bool,
+        /// Template names, such as Python or Global/Vim, in any case
+        names: Vec<String>,
+    },
+    // The commands below are steps that scripts and hooks call, so --help hides them.
+    /// Print the change of a work tree that the checks of the harness judge, as JSON: the commit
+    /// that it starts from, its files, the lines that it wrote in each, and the new output folders
+    #[command(hide = true)]
+    Change {
+        /// The work tree of the worker, or the copy of a reviewer
+        work: PathBuf,
+        /// The checkout of the repository
+        #[arg(long)]
+        repo: PathBuf,
+        /// The commit that the change starts from. Default: the commit that the work tree was made
+        /// from, or else the last commit that it shares with the repository
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// The tool ask_planner of a worker of crewhand: the call as JSON on standard input, the answer as text
+    #[command(hide = true)]
+    Ask(AskArgs),
+    /// The hooks of a worker of crewhand: a tool call as JSON on standard input, the answer as JSON
+    #[command(hide = true)]
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
+    },
+    /// The view of the sandbox of the commands of a worker, from the variables that `scratchcrew delegate` sets
+    #[command(hide = true)]
+    Sandbox {
+        #[command(subcommand)]
+        action: SandboxAction,
+    },
+    /// Print a note for each download of library code in a command that the code index does better.
+    /// Nothing while scratchcrew refuses index jobs
+    #[command(hide = true)]
+    FetchHint {
+        /// The shell command of a worker
+        command: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PlanAction {
+    /// Check the form of a plan
+    ///
+    /// Exit status 3 if it has errors.
+    Check {
+        plan: PathBuf,
+        /// The checklist: each of its lines C1, C2 and so on must be named in the plan
+        checklist: Option<PathBuf>,
+        /// The report of the plan review: each of its must fix findings needs a row in the section
+        /// `## Review findings` of the plan, with the task that fixes it and the test that proves it
+        #[arg(long)]
+        review: Option<PathBuf>,
+        /// What to print: the findings, or the section below a plan
+        #[arg(long, value_enum, default_value_t = scratchcrew::plan_check::Form::Report)]
+        form: scratchcrew::plan_check::Form,
+    },
+    /// Make the plan for a goal in steps
+    ///
+    /// The planner writes the skeleton of the plan, scratchcrew measures it and sends the numbers back,
+    /// then the planner writes the tickets. Run it in the repository. The output is the report of
+    /// the planner, as `scratchcrew delegate planner` gives it.
+    Make {
+        goal: PathBuf,
+        /// The checklist of the goal
+        #[arg(long)]
+        checklist: PathBuf,
+    },
+    /// Revise a plan after its plan review
+    ///
+    /// The planner of the plan gets the report in its session, or a new planner gets the plan, and
+    /// writes only the sections that change and the section `## Review findings`. Run it in the
+    /// repository. The output is the revised plan with its plan check. Exit status 3 if a must fix
+    /// of the review still has no row with a task and a test.
+    Revise {
+        plan: PathBuf,
+        /// The report of the plan review
+        review: PathBuf,
+        /// The checklist of the goal
+        #[arg(long)]
+        checklist: Option<PathBuf>,
+    },
+}
+
+/// The arguments of `scratchcrew ask`.
+#[derive(Args)]
+pub(crate) struct AskArgs {
+    /// The folder of the harness files of scratchcrew
+    #[arg(long)]
+    pub(crate) worker_dir: PathBuf,
+    /// The repository, where the planner starts
+    #[arg(long)]
+    pub(crate) repo: PathBuf,
+    #[arg(long)]
+    pub(crate) plan: PathBuf,
+    /// The task file of the worker
+    #[arg(long)]
+    pub(crate) task: PathBuf,
+    #[arg(long)]
+    pub(crate) answers: PathBuf,
+    #[arg(long)]
+    pub(crate) role: String,
+    #[arg(long)]
+    pub(crate) task_no: Option<String>,
+    /// The time limit of one answer
+    #[arg(long)]
+    pub(crate) seconds: u64,
+    /// The most questions of the worker
+    #[arg(long, default_value_t = 3)]
+    pub(crate) most: u32,
+    /// The run folder of the worker, which holds the count of its questions
+    #[arg(long)]
+    pub(crate) run: PathBuf,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum GraphAction {
+    /// Download a release for this system, check its SHA-256 against the checksums of the
+    /// release, and install the program
+    Install {
+        /// The version. Default: the one that scratchcrew was tested with
+        #[arg(long)]
+        version: Option<String>,
+        /// The folder of the program. Default: ~/.local/bin
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum HookAction {
+    /// The notes of the code index after a tool call: {"note": ...}, or nothing
+    AfterTool {
+        /// The folder of the harness files of scratchcrew, for the texts of the notes
+        #[arg(long)]
+        worker_dir: PathBuf,
+        /// The run folder of the worker, which holds the state of the notes and their counts
+        #[arg(long)]
+        run: PathBuf,
+        /// The repository of the work tree, which names its git folder
+        #[arg(long)]
+        repo: PathBuf,
+        /// The sandbox wrapper, if a build of the index may run the build tool in it
+        #[arg(long)]
+        runner: Option<PathBuf>,
+    },
+    /// The note after a run of lookups of the main agent: {"note": ...}, or nothing
+    Lookups {
+        /// The folder of the harness files of scratchcrew, for the text of the note
+        #[arg(long)]
+        worker_dir: PathBuf,
+        /// The run folder of the worker, which holds the count and names the helpers
+        #[arg(long)]
+        run: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SandboxAction {
+    /// Print the hidden folders and the folders that come back, one per line
+    View,
+    /// Print each path that the sandbox hides. Exit status 3 if there is one.
+    Check { paths: Vec<PathBuf> },
+    /// The before_tool hook of a worker: read a tool call as JSON on standard input, {"tool": ...,
+    /// "arguments": {...}, "cwd": ...}, check each path that it names, and answer {"decision":
+    /// "allow"} or {"decision": "deny", "reason": ...}
+    Call {
+        /// The worker folder, for the text of a refusal that names a copy of the code index
+        #[arg(long)]
+        worker_dir: Option<PathBuf>,
+    },
+    /// Give the commands a network namespace of their own that lasts until the process PID ends,
+    /// and print the process that holds it. Print nothing if they share the network of the computer
+    Net {
+        #[arg(long, value_name = "PID")]
+        until: u32,
+    },
+    /// Run one command of a worker in bwrap: the arguments of the bwrap profile of the harness,
+    /// then -- and the command. The mounts follow the view, and the command runs in the network
+    /// and with the memory limit of the worker. Exit status 126 if it cannot start
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "PROFILE")]
+        given: Vec<String>,
+    },
+    /// The room of a worker that writes: make it, run a command with its variables, or remove it
+    Room {
+        #[command(subcommand)]
+        action: RoomAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RoomAction {
+    /// Make the room of a worker in the work folder WORK, and print its folder tmp, the SCRATCHCREW_TMP of
+    /// its commands
+    Make {
+        work: PathBuf,
+        /// Only the container socket, for a worker that reads: no caches, and no SCRATCHCREW_TMP
+        #[arg(long)]
+        containers_only: bool,
+    },
+    /// Run a command with the variables of the room whose folder tmp is TMP
+    Env {
+        tmp: PathBuf,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true, value_name = "COMMAND")]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Remove the room whose folder tmp is TMP. A folder that is no room stays
+    Remove { tmp: PathBuf },
+    /// Serve the container socket of the room whose folder tmp is TMP until the room is gone. The
+    /// room starts it by itself
+    Containers { tmp: PathBuf },
+    /// Serve PORT in the network of this process for port CONTAINER of a container or pod of the
+    /// room whose folder tmp is TMP, until the room or the thing is gone. The container socket of
+    /// the room starts it in the network of the room
+    Forward { tmp: PathBuf, kind: String, id: String, port: u16, container: u16 },
+    /// Wait until each PORT of the loopback accepts a connection in the network of this process,
+    /// for at most 5 seconds. Exit status 1 names the ports that did not. The container socket of
+    /// a room runs it in the network of the room after a container starts
+    Reach { ports: Vec<u16> },
+}
+
+#[derive(Args)]
+pub(crate) struct Ask {
+    pub(crate) role: String,
+    /// How many workers of this role are about to start
+    #[arg(long, default_value_t = 1)]
+    pub(crate) jobs: u32,
+    /// The work can start later
+    #[arg(long)]
+    pub(crate) can_wait: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct IndexArgs {
+    /// A folder of the repository. Default: the current folder.
+    pub(crate) path: Option<std::path::PathBuf>,
+    /// Also index this library, and build it again if it is indexed. A library that
+    /// the build does not use, or has only as signatures, comes from its package
+    /// registry: group:artifact[:version], name@version, or "name version".
+    #[arg(long)]
+    pub(crate) library: Vec<String>,
+    /// With --library: ask only this provider for a library from its package registry, such as
+    /// jvm or node. Without it, the providers of the languages of the repository answer
+    #[arg(long, requires = "library")]
+    pub(crate) provider: Option<String>,
+    /// Index a public source repository at a tag, branch or commit, as its own
+    /// project: https://host/owner/repo[@REF]. Without a ref, the default branch.
+    #[arg(long, conflicts_with_all = ["library", "build", "build_in", "path"])]
+    pub(crate) source: Option<String>,
+    /// With --source: index only this folder of the repository, such as core/runtime
+    #[arg(long, requires = "source")]
+    pub(crate) folder: Option<String>,
+    /// With --source: the repository of the current folder moves to this ref for good, so
+    /// its lookup searches it in place of the ref that it used before
+    #[arg(long, requires = "source")]
+    pub(crate) upgrade: bool,
+    /// Let the providers run the build tool here to get libraries. This runs project files.
+    #[arg(long)]
+    pub(crate) build: bool,
+    /// Let them run it in this other work tree of the repository
+    #[arg(long, conflicts_with = "build")]
+    pub(crate) build_in: Option<std::path::PathBuf>,
+    /// Index the related libraries of the last index: other modules of the direct
+    /// libraries and the libraries that they use. scratchcrew starts this in the background.
+    #[arg(long, conflicts_with_all = ["library", "build", "build_in", "source"])]
+    pub(crate) related: bool,
+    /// scratchcrew runs this for workers: the providers run in the sandbox of a worker that writes in the
+    /// work tree. Without it, as by hand, they run as they are
+    #[arg(long)]
+    pub(crate) for_worker: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    /// The plan of the planner
+    pub(crate) plan: PathBuf,
+    /// The checklist of the goal. Each review gets the lines that its task names.
+    #[arg(long)]
+    pub(crate) checklist: Option<PathBuf>,
+    /// The most workers at once. Default: the sum of the `parallel` settings of the roles of a
+    /// plan, and no limit if one of them has none. The setting `parallel` of a role caps that role.
+    #[arg(long)]
+    pub(crate) jobs: Option<u32>,
+    /// The most check commands at once
+    #[arg(long, default_value_t = 2)]
+    pub(crate) checks: u32,
+    /// Stop a check command after this many minutes
+    #[arg(long, default_value_t = 30)]
+    pub(crate) check_minutes: u64,
+    /// Go on with the run of this plan, after a crash or after decisions. While the run runs, it
+    /// hands the decisions to the running run, which applies them on its next step
+    #[arg(long)]
+    pub(crate) resume: bool,
+    /// Give a failed or blocked task one more try: N, or N:ROLE for another role
+    #[arg(long, value_name = "N[:ROLE]", requires = "resume")]
+    pub(crate) retry: Vec<String>,
+    /// Accept task N as it is
+    #[arg(long, value_name = "N", requires = "resume")]
+    pub(crate) done: Vec<u64>,
+    /// Text for the next worker of task N
+    #[arg(long, value_name = "N=FILE", requires = "resume")]
+    pub(crate) note: Vec<String>,
+    /// A new check command for task N, in place of the one of the plan. A task that stopped at
+    /// its check runs the new one on its work
+    #[arg(long, value_name = "N=COMMAND", requires = "resume")]
+    pub(crate) set_check: Vec<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct DashArgs {
+    /// Address to listen on
+    #[arg(long, default_value = "127.0.0.1:8899")]
+    pub(crate) listen: String,
+    /// The event log of the workers. Default: SCRATCHCREW_EVENTS, or ~/.local/state/scratchcrew/events.jsonl.
+    #[arg(long)]
+    pub(crate) events: Option<PathBuf>,
+    /// The sessions folder of the workers. Default: ~/.scratchcrew/sessions.
+    #[arg(long)]
+    pub(crate) sessions: Option<PathBuf>,
+    /// The address of scratchcrew scheduler, for the state of the models
+    #[arg(long)]
+    pub(crate) scheduler: Option<String>,
+    /// The stream log of the orchestrator, for its turns and tokens
+    #[arg(long)]
+    pub(crate) orchestrator: Option<PathBuf>,
+    /// Show only workers that started after this time, in seconds since 1970
+    #[arg(long)]
+    pub(crate) since: Option<f64>,
+    /// The counts of the web cache. Default: web-cache.json in the state folder of scratchcrew.
+    #[arg(long)]
+    pub(crate) web_cache: Option<PathBuf>,
+}

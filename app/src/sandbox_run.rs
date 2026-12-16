@@ -1,0 +1,728 @@
+//! The start of one command of a worker in bwrap. This module owns the rule that turns the bwrap
+//! profile of the harness and the view of `sandbox.rs` into the arguments of bwrap. It then starts
+//! bwrap in the network of the worker (`sandbox_net`) and with its memory limit.
+//!
+//! Every profile fails closed: a profile without the `--tmpfs /tmp` of the harness gets the mounts
+//! of a worker that only reads. No folder that bwrap mounts may lie in a folder that the commands
+//! can write (`bound_where_commands_write`). bwrap follows links, so a command could swap such a
+//! folder for a link to a hidden one, and the next command would get it.
+
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+use crate::room::{Folders, Room};
+use crate::sandbox::{View, var};
+
+/// The exit status when the command cannot start, as a shell gives for a program it cannot run.
+pub const CANNOT_START: i32 = 126;
+
+/// The start of each message of the runner when the command cannot start. The harness looks for it
+/// in the output, so that the model hears that the sandbox failed, not its command.
+pub const FAILURE: &str = "scratchcrew-sandbox: ";
+
+/// The usual places of the sockets of container services, which no command reaches without `containers`.
+const CONTAINER_SOCKETS: [&str; 3] = ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"];
+
+/// The variable that the runner gives each command in the sandbox, and no process outside it, so
+/// that scratchcrew knows it runs there.
+pub const IN_SANDBOX: &str = "SCRATCHCREW_IN_SANDBOX";
+
+const UNSET: [&str; 3] = ["SCRATCHCREW_TOKEN", "SSH_AUTH_SOCK", "SCRATCHCREW_SANDBOX_NET"];
+
+#[derive(Debug, Default, Clone)]
+pub struct Host {
+    pub home: PathBuf,
+    pub room: Option<Room>,
+    /// The room of only the container socket of a worker that reads, from SCRATCHCREW_CONTAINER_ROOM.
+    pub container_room: Option<Room>,
+    pub docker_host: Option<String>,
+    pub container_host: Option<String>,
+    pub runtime: Option<PathBuf>,
+    /// The sockets of `CONTAINER_SOCKETS` that exist, each once, with links followed.
+    pub sockets: Vec<PathBuf>,
+    pub podman_socket: bool,
+    pub own_containers: Option<PathBuf>,
+    pub unset: Vec<String>,
+}
+
+impl Host {
+    /// The host of the command. An SCRATCHCREW_TMP that is no folder `tmp` of a room is an error, as the
+    /// runner would have no place for the folders of the worker that its commands cannot change.
+    pub fn from_env(inputs: &crate::sandbox::Inputs) -> Result<Host> {
+        let docker_host = var("DOCKER_HOST");
+        let socket = docker_host.as_deref().and_then(|h| h.strip_prefix("unix://"));
+        let podman_socket = socket.is_some_and(|s| s.ends_with("podman.sock") && is_socket(Path::new(s)));
+        let mut sockets: Vec<PathBuf> = Vec::new();
+        for path in CONTAINER_SOCKETS.iter().map(Path::new).filter(|p| is_socket(p)) {
+            let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if !sockets.contains(&real) {
+                sockets.push(real);
+            }
+        }
+        let room = match inputs.tmp.as_deref().filter(|t| t.is_dir()) {
+            Some(tmp) => match Room::of(tmp) {
+                Some(room) => Some(room),
+                None => bail!("SCRATCHCREW_TMP {} is no folder tmp of the room of a worker", tmp.display()),
+            },
+            None => None,
+        };
+        let container_room = match var("SCRATCHCREW_CONTAINER_ROOM") {
+            Some(tmp) => Some(Room::of(Path::new(&tmp)).with_context(|| format!("SCRATCHCREW_CONTAINER_ROOM {tmp} is no folder tmp of a room"))?),
+            None => None,
+        };
+        let own_containers = room.as_ref().or(container_room.as_ref()).map(Room::containers_socket).filter(|s| is_socket(s));
+        Ok(Host {
+            home: inputs.home.clone(),
+            own_containers,
+            room,
+            container_room,
+            docker_host,
+            container_host: var("CONTAINER_HOST"),
+            runtime: var("XDG_RUNTIME_DIR").map(PathBuf::from),
+            sockets,
+            podman_socket,
+            unset: var("SCRATCHCREW_SANDBOX_UNSET").map(|l| l.split(':').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
+        })
+    }
+}
+
+fn is_socket(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
+}
+
+/// The arguments of bwrap, the folders to make before it starts, and the variables that it does not
+/// get either: the command can read its environment in /proc/1/environ.
+#[derive(Debug, Default, PartialEq)]
+pub struct Plan {
+    pub args: Vec<String>,
+    pub folders: Vec<PathBuf>,
+    pub unset: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Read,
+    Write,
+}
+
+impl Plan {
+    fn push<S: AsRef<str>>(&mut self, items: &[S]) {
+        self.args.extend(items.iter().map(|s| s.as_ref().to_string()));
+    }
+
+    fn path(&mut self, flag: &str, folder: &Path, place: &Path) {
+        self.push(&[flag, &folder.display().to_string(), &place.display().to_string()]);
+    }
+
+    /// In a worker that writes, the home folder is the one of its room, so that a large download into a
+    /// cache that is not shared does not fill the memory.
+    fn hide(&mut self, view: &View, host: &Host, mode: Mode) {
+        for folder in &view.hidden {
+            match &host.room {
+                Some(room) if *folder == host.home && mode == Mode::Write => {
+                    self.folders.push(room.home.clone());
+                    self.path("--bind", &room.home, &host.home);
+                }
+                _ => self.push(&["--tmpfs", &folder.display().to_string()]),
+            }
+        }
+        // A place that the plan does not cover is in view already, and bwrap mounts on no link, such as a
+        // certificate bundle of the system that links to its file.
+        let var_tmp = mode == Mode::Write && view.var_tmp.is_some() && host.room.is_some();
+        let covered = |f: &&PathBuf| view.hidden.iter().any(|h| f.starts_with(h)) || f.starts_with("/tmp") || (var_tmp && f.starts_with("/var/tmp"));
+        for folder in view.readable.iter().filter(covered) {
+            self.path("--ro-bind-try", folder, folder);
+        }
+        // After the folders that they lie in: an empty folder that no command can write, or an
+        // empty file, in place of each place that the view hides there.
+        for mask in &view.masks {
+            let path = mask.path.display().to_string();
+            match mask.folder {
+                true => self.push(&["--tmpfs", &path, "--remount-ro", &path]),
+                false => self.path("--ro-bind", Path::new("/dev/null"), &mask.path),
+            }
+        }
+        if mode == Mode::Read {
+            return;
+        }
+        for entry in view.writable.iter().filter(|w| !w.folder.as_os_str().is_empty()) {
+            match &entry.place {
+                Some(place) => {
+                    self.folders.push(entry.folder.clone());
+                    self.path("--bind", &entry.folder, place);
+                }
+                None => self.path("--bind-try", &entry.folder, &entry.folder),
+            }
+        }
+    }
+
+    /// The sockets of container services. A container can reach every file of the user, so they
+    /// come in only on request, and a read-only mount does not stop a connection to a socket.
+    fn containers(&mut self, view: &View, host: &Host, mode: Mode) {
+        if view.containers {
+            let socket = host.docker_host.as_deref().and_then(|h| h.strip_prefix("unix://"));
+            match (socket, &host.own_containers) {
+                // A command with the socket of its room reaches the service only through it, so it changes only
+                // its own containers. The other sockets of container services stay covered.
+                (Some(socket), Some(own)) => {
+                    for other in host.sockets.iter().filter(|s| s.as_path() != Path::new(socket)) {
+                        self.path("--ro-bind", Path::new("/dev/null"), other);
+                    }
+                    self.path("--bind", own, Path::new(socket));
+                }
+                // A worker that writes without the socket of its room gets none.
+                (Some(_), None) if mode == Mode::Write && host.room.is_some() => {
+                    for other in &host.sockets {
+                        self.path("--ro-bind", Path::new("/dev/null"), other);
+                    }
+                }
+                (Some(socket), None) => self.push(&["--ro-bind-try", socket, socket]),
+                (None, _) => {}
+            }
+            // Podman keeps a folder of its own, in the room of the socket that it uses.
+            let room = host.room.as_ref().or(host.container_room.as_ref());
+            if let (Some(_), None, true, Some(room), Some(runtime)) = (&host.own_containers, &host.container_host, host.podman_socket, room, &host.runtime) {
+                self.folders.push(room.libpod.clone());
+                self.path("--bind", &room.libpod, &runtime.join("libpod"));
+                self.push(&["--setenv", "CONTAINER_HOST", host.docker_host.as_deref().unwrap_or_default()]);
+                // The home of a worker that only reads is empty and cannot be written, and the
+                // podman program gives up without a folder of settings: it gets one of its room.
+                if mode == Mode::Read {
+                    self.folders.push(room.config.clone());
+                    self.path("--bind", &room.config, &room.config);
+                    self.push(&["--setenv", "XDG_CONFIG_HOME", &room.config.display().to_string()]);
+                }
+            }
+            return;
+        }
+        self.push(&["--unsetenv", "DOCKER_HOST", "--unsetenv", "CONTAINER_HOST"]);
+        for socket in &host.sockets {
+            self.path("--ro-bind", Path::new("/dev/null"), socket);
+        }
+    }
+
+    /// A worker that only reads gets a new, empty /tmp for each command, which goes away when it ends.
+    /// Test runners and compilers need a scratch file even when they only check.
+    fn reads(&mut self, view: &View, host: &Host) {
+        self.push(&["--tmpfs", "/tmp"]);
+        if !view.hidden.is_empty() {
+            self.hide(view, host, Mode::Read);
+        }
+        // The container sockets and the folder of podman lie in the runtime folder, which is
+        // hidden: bwrap makes their places in it only while it can still be written.
+        self.containers(view, host, Mode::Read);
+        for folder in &view.hidden {
+            self.push(&["--remount-ro", &folder.display().to_string()]);
+        }
+    }
+
+    fn writes(&mut self, view: &View, host: &Host) {
+        match &host.room {
+            Some(room) => self.path("--bind", &room.tmp, Path::new("/tmp")),
+            None => self.push(&["--tmpfs", "/tmp"]),
+        }
+        if let (Some(var_tmp), Some(_)) = (&view.var_tmp, &host.room) {
+            self.folders.push(var_tmp.clone());
+            self.path("--bind", var_tmp, Path::new("/var/tmp"));
+        }
+        self.hide(view, host, Mode::Write);
+        // The same folder at its own place, where TMPDIR of the room points, so that a service outside the
+        // sandbox, such as the container service, finds the path of a temporary file too.
+        if let Some(room) = &host.room {
+            self.path("--bind", &room.tmp, &room.tmp);
+        }
+        self.containers(view, host, Mode::Write);
+    }
+}
+
+/// The plan for the arguments that the harness gives its runner: its bwrap profile, then `--` and
+/// the command. A worker that writes gets a bind of its work folder in the profile and one that
+/// only reads gets none. The mounts go at the place of `--tmpfs /tmp`, so that what the harness
+/// binds after it stays in view.
+pub fn plan(view: &View, host: &Host, given: &[String]) -> Plan {
+    let end = given.iter().position(|a| a == "--").unwrap_or(given.len());
+    let mode = if given[..end].iter().any(|a| a == "--bind") { Mode::Write } else { Mode::Read };
+    plan_with(view, host, given, mode)
+}
+
+fn plan_with(view: &View, host: &Host, given: &[String], mode: Mode) -> Plan {
+    let end = given.iter().position(|a| a == "--").unwrap_or(given.len());
+    let (profile, command) = given.split_at(end);
+    let mut plan = Plan::default();
+    let mut done = false;
+    let mut at = 0;
+    while at < profile.len() {
+        if profile[at] == "--tmpfs" && profile.get(at + 1).is_some_and(|p| p == "/tmp") {
+            match mode {
+                Mode::Read => plan.reads(view, host),
+                Mode::Write => plan.writes(view, host),
+            }
+            done = true;
+            at += 2;
+        } else {
+            plan.args.push(profile[at].clone());
+            at += 1;
+        }
+    }
+    if !done {
+        plan.reads(view, host);
+    }
+    plan.unset = UNSET.iter().map(|n| n.to_string()).chain(host.unset.iter().cloned()).collect();
+    for name in plan.unset.clone() {
+        plan.push(&["--unsetenv", &name]);
+    }
+    plan.push(&["--setenv", IN_SANDBOX, "1"]);
+    plan.args.extend(command.iter().cloned());
+    plan
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mount {
+    Nothing,
+    Read,
+    Write,
+}
+
+/// The start of the bwrap arguments of each program that scratchcrew itself runs in the sandbox. Without
+/// `--new-session`, the program keeps the terminal of the user and could type into it.
+pub const PROFILE: [&str; 12] = ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--die-with-parent", "--new-session", "--tmpfs", "/tmp"];
+
+/// True if this computer lets scratchcrew start a program in bwrap.
+pub fn bwrap_works() -> bool {
+    Command::new("bwrap").args(["--ro-bind", "/", "/", "true"]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// The options of bwrap that the runner lets through, with the number of their values and what
+/// they mount. Each other option is refused, so that no mount gets past the checks.
+const OPTIONS: [(&str, usize, Mount); 25] = [
+    ("--unshare-all", 0, Mount::Nothing),
+    ("--unshare-user", 0, Mount::Nothing),
+    ("--unshare-ipc", 0, Mount::Nothing),
+    ("--unshare-pid", 0, Mount::Nothing),
+    ("--unshare-net", 0, Mount::Nothing),
+    ("--unshare-uts", 0, Mount::Nothing),
+    ("--unshare-cgroup", 0, Mount::Nothing),
+    ("--die-with-parent", 0, Mount::Nothing),
+    ("--new-session", 0, Mount::Nothing),
+    ("--as-pid-1", 0, Mount::Nothing),
+    ("--clearenv", 0, Mount::Nothing),
+    ("--tmpfs", 1, Mount::Nothing),
+    ("--proc", 1, Mount::Nothing),
+    ("--dev", 1, Mount::Nothing),
+    ("--dir", 1, Mount::Nothing),
+    ("--remount-ro", 1, Mount::Nothing),
+    ("--unsetenv", 1, Mount::Nothing),
+    ("--chdir", 1, Mount::Nothing),
+    ("--setenv", 2, Mount::Nothing),
+    ("--bind", 2, Mount::Write),
+    ("--bind-try", 2, Mount::Write),
+    ("--dev-bind", 2, Mount::Write),
+    ("--dev-bind-try", 2, Mount::Write),
+    ("--ro-bind", 2, Mount::Read),
+    ("--ro-bind-try", 2, Mount::Read),
+];
+
+type Given<'a> = (&'static str, &'a [String], Mount);
+
+/// The options before `--`, each with its values, or the first argument that is no option of
+/// OPTIONS or lacks its values.
+fn options(args: &[String]) -> Result<Vec<Given<'_>>, String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < end {
+        let Some((flag, count, mount)) = OPTIONS.iter().find(|(flag, ..)| args[at] == *flag) else {
+            return Err(format!("the profile holds {}, which the runner does not know", args[at]));
+        };
+        let values = args.get(at + 1..at + 1 + count).filter(|_| at + count < end).ok_or_else(|| format!("{flag} lacks its values"))?;
+        found.push((*flag, values, *mount));
+        at += 1 + count;
+    }
+    Ok(found)
+}
+
+/// Why the runner must not start bwrap with these arguments: an option that it does not know, a
+/// mounted folder in a folder that the commands can write (`bound_where_commands_write`), or a
+/// place of a mount behind a link that a command made (`placed_through_link`).
+pub fn refusal(args: &[String], real: impl Fn(&Path) -> PathBuf, is_link: impl Fn(&Path) -> bool) -> Option<String> {
+    if let Err(why) = options(args) {
+        return Some(why);
+    }
+    if let Some((folder, writable)) = bound_where_commands_write(args, real) {
+        return Some(format!("{} would be mounted, but it lies in {}, which the commands can write", folder.display(), writable.display()));
+    }
+    let (place, link) = placed_through_link(args, is_link)?;
+    Some(format!("{} would be mounted through the link {}, which a command made. Remove the link", place.display(), link.display()))
+}
+
+/// A place where the arguments mount a folder, and a link on its way, if a link lies there in a
+/// folder that the commands can write. bwrap follows such a link, so a command could move where the
+/// next command finds a folder of its view.
+pub fn placed_through_link(args: &[String], is_link: impl Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
+    let mounts: Vec<(&[String], Mount)> = options(args).unwrap_or_default().into_iter().filter(|(_, _, m)| *m != Mount::Nothing).map(|(_, v, m)| (v, m)).collect();
+    for (values, _) in &mounts {
+        let place = Path::new(&values[1]);
+        for (writable, _) in mounts.iter().filter(|(_, m)| *m == Mount::Write) {
+            let (source, at) = (Path::new(&writable[0]), Path::new(&writable[1]));
+            let Ok(rest) = place.strip_prefix(at) else { continue };
+            let mut way = source.to_path_buf();
+            for part in rest.components() {
+                way.push(part);
+                if is_link(&way) {
+                    return Some((place.to_path_buf(), way));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A folder that the arguments mount, and the writable folder that holds it, if one does. Both are
+/// compared as written and with their links resolved (`real`), so that a link cannot hide the
+/// place. A folder may be a writable folder itself, as no command can swap it while it is mounted.
+pub fn bound_where_commands_write(args: &[String], real: impl Fn(&Path) -> PathBuf) -> Option<(PathBuf, PathBuf)> {
+    // Arguments that `options` refuses mount nothing here: `refusal` refuses them first.
+    let mounts: Vec<(PathBuf, bool)> =
+        options(args).unwrap_or_default().into_iter().filter(|(_, _, m)| *m != Mount::Nothing).map(|(_, v, m)| (PathBuf::from(&v[0]), m == Mount::Write)).collect();
+    let ways = |p: &Path| [crate::sandbox::absolute(p), real(p)];
+    let writable: Vec<&PathBuf> = mounts.iter().filter(|(_, w)| *w).map(|(p, _)| p).collect();
+    for (source, _) in &mounts {
+        for folder in &writable {
+            let inside = ways(source).iter().any(|s| ways(folder).iter().any(|f| s != f && s.starts_with(f)));
+            if inside {
+                return Some((source.clone(), (*folder).clone()));
+            }
+        }
+    }
+    None
+}
+
+pub fn line(view: &View, plan: &Plan, net: Option<u32>) -> Vec<String> {
+    let mut line: Vec<String> = Vec::new();
+    if let Some(mb) = view.memory_mb {
+        line.extend(["systemd-run", "--user", "--scope", "--quiet", "--collect"].map(String::from));
+        line.extend(["-p".into(), format!("MemoryMax={mb}M"), "-p".into(), format!("MemorySwapMax={mb}M"), "--".into()]);
+    }
+    if let Some(net) = net {
+        line.extend(["nsenter", "--target", &net.to_string(), "--user", "--net", "--preserve-credentials", "--"].map(String::from));
+    }
+    line.push("bwrap".into());
+    line.extend(plan.args.iter().cloned());
+    line
+}
+
+/// Starts the command in bwrap in place of this process, so that it keeps the process id that the
+/// network namespace waits for. It returns only with an error.
+pub fn exec(view: &View, plan: &Plan, net: Option<u32>) -> anyhow::Error {
+    match prepared(view, plan, net) {
+        Ok(mut command) => {
+            let error = command.exec();
+            anyhow::anyhow!("cannot start {}: {error}", command.get_program().to_string_lossy())
+        }
+        Err(error) => error,
+    }
+}
+
+/// A program that scratchcrew runs for the workers of a work tree outside their sandbox, such as a provider
+/// of the code index: its command and the view of the sandbox. Its room goes when this is dropped.
+pub struct ForWorkers {
+    pub command: Command,
+    pub view: View,
+    room: Room,
+    folders: Folders,
+}
+
+impl Drop for ForWorkers {
+    fn drop(&mut self) {
+        let _ = Room::remove(&self.folders, &self.room.tmp);
+    }
+}
+
+/// `program` with `args` in the sandbox of a worker that writes in `tree`, in a room of its own. The
+/// folders `writes` are writable besides, and the folders of packages `caches` are read-only where
+/// they lie outside the writable folders. The network is the one of the computer. Without bwrap,
+/// the program does not run.
+pub fn for_workers(cache: &Path, tree: &Path, writes: &[&Path], caches: &[PathBuf], program: &Path, args: &[&std::ffi::OsStr]) -> Result<ForWorkers> {
+    if !bwrap_works() {
+        bail!("scratchcrew runs it for workers in bwrap, which does not work here. Install bubblewrap");
+    }
+    let (home, folders) = (crate::config::home()?, Folders::new(cache));
+    let room = Room::make(&folders, &home, tree)?;
+    let variables = room.variables(&folders, &home, |name| std::env::var(name).ok());
+    let writable = variables.iter().find(|(name, _)| name == "SCRATCHCREW_WRITABLE").map(|(_, v)| v.clone()).unwrap_or_default();
+    let program_folder = program.parent().unwrap_or(Path::new("/"));
+    let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &[program_folder], &room.tmp, &writable)?;
+    let mut view = View::new(&inputs);
+    let shown: Vec<&PathBuf> = caches.iter().filter(|c| c.exists() && !view.writable.iter().any(|w| w.place.is_none() && c.starts_with(&w.folder))).collect();
+    view.writable.retain(|w| w.place.as_ref().is_none_or(|p| !shown.iter().any(|c| c.starts_with(p) || p.starts_with(c))));
+    view.readable.extend(shown.into_iter().cloned());
+    let host = Host::from_env(&inputs)?;
+    let mut given: Vec<String> = PROFILE.map(String::from).to_vec();
+    // The work tree and the program come back after the /tmp of the room, also from below /tmp. One
+    // in a writable folder is in view through it, and a mount in it would be refused.
+    for folder in [tree, program_folder].into_iter().filter(|f| !writes.iter().any(|w| f.starts_with(w))) {
+        given.extend(["--ro-bind-try".to_string(), folder.display().to_string(), folder.display().to_string()]);
+    }
+    for folder in writes {
+        given.extend(["--bind".to_string(), folder.display().to_string(), folder.display().to_string()]);
+    }
+    given.push("--".into());
+    given.push(program.display().to_string());
+    given.extend(args.iter().map(|a| a.to_string_lossy().into_owned()));
+    let plan = plan_with(&view, &host, &given, Mode::Write);
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    if let Some(why) = refusal(&plan.args, crate::sandbox::real, is_link) {
+        bail!("{why}");
+    }
+    let mut command = prepared(&view, &plan, None)?;
+    command.envs(variables);
+    Ok(ForWorkers { command, view, room, folders })
+}
+
+fn prepared(view: &View, plan: &Plan, net: Option<u32>) -> Result<Command> {
+    for folder in &plan.folders {
+        std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
+    }
+    let line = line(view, plan, net);
+    let mut command = Command::new(&line[0]);
+    command.args(&line[1..]);
+    for name in &plan.unset {
+        command.env_remove(name);
+    }
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::room::Room;
+    use crate::sandbox::{Mask, Writable};
+
+    fn args(text: &str) -> Vec<String> {
+        text.split(' ').map(String::from).collect()
+    }
+
+    fn view() -> View {
+        View {
+            hidden: vec!["/h".into(), "/run/user/1".into()],
+            readable: vec!["/h/.cargo/bin".into()],
+            writable: vec![Writable { folder: "/c/cargo/registry".into(), place: Some("/h/.cargo/registry".into()) }, Writable { folder: "/h/w".into(), place: None }],
+            ..View::default()
+        }
+    }
+
+    fn host() -> Host {
+        Host { home: "/h".into(), room: Room::of(Path::new("/r/tmp")), sockets: vec!["/run/docker.sock".into()], ..Host::default() }
+    }
+
+    const UNSETS: &str = "--unsetenv SCRATCHCREW_TOKEN --unsetenv SSH_AUTH_SOCK --unsetenv SCRATCHCREW_SANDBOX_NET --setenv SCRATCHCREW_IN_SANDBOX 1";
+
+    #[test]
+    fn the_masks_cover_the_ignored_files_of_a_folder_that_the_view_shows() {
+        let view = View {
+            readable: vec!["/h/.cargo/bin".into(), "/h/repo".into()],
+            masks: vec![Mask { path: "/h/repo/build".into(), folder: true }, Mask { path: "/h/repo/.env".into(), folder: false }],
+            ..view()
+        };
+        for given in ["--ro-bind / / --tmpfs /tmp --bind /h/w /h/w -- ls", "--ro-bind / / --tmpfs /tmp -- ls"] {
+            let text = plan(&view, &host(), &args(given)).args.join(" ");
+            let shown = text.find("--ro-bind-try /h/repo /h/repo").unwrap_or_else(|| panic!("{text}"));
+            let masked = text.find("--tmpfs /h/repo/build --remount-ro /h/repo/build --ro-bind /dev/null /h/repo/.env").unwrap_or_else(|| panic!("{text}"));
+            assert!(shown < masked, "the masks come after the folder: {text}");
+        }
+    }
+
+    #[test]
+    fn a_worker_that_writes_keeps_its_tmp_and_home_and_gets_its_writable_folders() {
+        let plan = plan(&view(), &host(), &args("--ro-bind / / --tmpfs /tmp --bind /h/w /h/w -- ls -l"));
+        let expected = "--ro-bind / / --bind /r/tmp /tmp --bind /r/home /h --tmpfs /run/user/1 --ro-bind-try /h/.cargo/bin /h/.cargo/bin \
+                        --bind /c/cargo/registry /h/.cargo/registry --bind-try /h/w /h/w --bind /r/tmp /r/tmp --unsetenv DOCKER_HOST --unsetenv CONTAINER_HOST \
+                        --ro-bind /dev/null /run/docker.sock --bind /h/w /h/w";
+        assert_eq!(plan.args.join(" "), format!("{expected} {UNSETS} -- ls -l"));
+        assert_eq!(plan.folders, [PathBuf::from("/r/home"), "/c/cargo/registry".into()]);
+    }
+
+    #[test]
+    fn a_worker_that_only_reads_gets_a_scratch_tmp_read_only_folders_and_no_writable_one() {
+        let plan = plan(&view(), &host(), &args("--ro-bind / / --tmpfs /tmp --ro-bind /h/w /h/w -- ls"));
+        let expected = "--ro-bind / / --tmpfs /tmp --tmpfs /h --tmpfs /run/user/1 --ro-bind-try /h/.cargo/bin /h/.cargo/bin \
+                        --unsetenv DOCKER_HOST --unsetenv CONTAINER_HOST --ro-bind /dev/null /run/docker.sock \
+                        --remount-ro /h --remount-ro /run/user/1 --ro-bind /h/w /h/w";
+        assert_eq!(plan.args.join(" "), format!("{expected} {UNSETS} -- ls"));
+        assert!(plan.folders.is_empty(), "a worker that reads makes no folder");
+    }
+
+    #[test]
+    fn a_profile_without_the_tmp_of_the_harness_gets_the_mounts_of_a_worker_that_only_reads() {
+        for given in ["--bind /h/w /h/w -- ls", "-- ls", "--tmpfs /var -- ls"] {
+            let plan = plan(&view(), &host(), &args(given));
+            let text = plan.args.join(" ");
+            assert!(text.contains("--tmpfs /tmp --tmpfs /h") && text.contains("--remount-ro /h"), "{given}: {text}");
+            assert!(!text.contains("/r/home") && !text.contains("/c/cargo/registry"), "{given}: {text}");
+            assert!(text.ends_with(&format!("{UNSETS} -- ls")), "{given}: {text}");
+        }
+    }
+
+    #[test]
+    fn without_hidden_folders_a_worker_that_reads_gets_only_its_tmp_and_the_socket_rule() {
+        let plan = plan(&View::default(), &Host { sockets: vec![], ..host() }, &args("--tmpfs /tmp -- ls"));
+        assert_eq!(plan.args.join(" "), format!("--tmpfs /tmp --unsetenv DOCKER_HOST --unsetenv CONTAINER_HOST {UNSETS} -- ls"));
+    }
+
+    #[test]
+    fn the_socket_of_a_container_service_comes_in_only_on_request_and_podman_keeps_a_folder_only_for_a_writer() {
+        let socket = "unix:///run/user/1/podman/podman.sock";
+        let host = Host { docker_host: Some(socket.into()), podman_socket: true, runtime: Some("/run/user/1".into()), ..host() };
+        let view = View { containers: true, ..View::default() };
+        // A worker that writes reaches the service only through the socket of its room, at the place
+        // of the socket of the service, and without that socket not at all. The other sockets of
+        // container services stay covered.
+        let own = Host { own_containers: Some("/r/c.sock".into()), ..host.clone() };
+        let writes = plan(&view, &own, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(writes.contains("--ro-bind /dev/null /run/docker.sock --bind /r/c.sock /run/user/1/podman/podman.sock --bind /r/libpod /run/user/1/libpod --setenv CONTAINER_HOST unix:///run/user/1/podman/podman.sock"), "{writes}");
+        let without = plan(&view, &host, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(!without.contains("--bind /r/c.sock") && !without.contains("--ro-bind-try /run/user/1/podman/podman.sock"), "{without}");
+        let reads = plan(&view, &Host { room: None, ..host.clone() }, &args("--tmpfs /tmp -- ls")).args.join(" ");
+        assert!(reads.contains("--ro-bind-try /run/user/1/podman/podman.sock") && !reads.contains("libpod"), "{reads}");
+        // A worker that reads, with the room of its container socket, reaches the service only
+        // through that socket too, and podman keeps its folder there.
+        let reader = Host { room: None, container_room: Room::of(Path::new("/c/tmp")), own_containers: Some("/c/c.sock".into()), ..host.clone() };
+        let reads = plan(&view, &reader, &args("--tmpfs /tmp -- ls")).args.join(" ");
+        assert!(reads.contains("--ro-bind /dev/null /run/docker.sock --bind /c/c.sock /run/user/1/podman/podman.sock --bind /c/libpod /run/user/1/libpod"), "{reads}");
+        assert!(!reads.contains("--ro-bind-try /run/user/1/podman/podman.sock"), "{reads}");
+        // The runtime folder is hidden, and so empty and read-only for a reader: the socket and the
+        // folder of podman get their places in it before it becomes read-only, as bwrap makes no
+        // place in a read-only folder.
+        let hidden = View { containers: true, hidden: vec!["/run/user/1".into()], ..View::default() };
+        let reads = plan(&hidden, &reader, &args("--tmpfs /tmp -- ls")).args;
+        let at = |flag: &str, path: &str| reads.windows(2).position(|w| w[0] == flag && w[1] == path).unwrap_or_else(|| panic!("{flag} {path}: {reads:?}"));
+        let read_only = reads.windows(2).position(|w| w[0] == "--remount-ro" && w[1] == "/run/user/1").expect("the hidden folder becomes read-only");
+        assert!(at("--bind", "/c/c.sock") < read_only && at("--bind", "/c/libpod") < read_only, "{reads:?}");
+        assert!(at("--bind", "/c/config") < read_only && at("--setenv", "XDG_CONFIG_HOME") > 0, "podman gets a folder of settings: {reads:?}");
+        // A CONTAINER_HOST of the user wins, so podman needs no folder.
+        let own = plan(&view, &Host { container_host: Some("ssh://x".into()), ..host.clone() }, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(!own.contains("libpod"), "{own}");
+    }
+
+    #[test]
+    fn each_command_in_the_sandbox_knows_that_it_runs_there() {
+        for given in ["--tmpfs /tmp --bind /w /w -- ls", "--tmpfs /tmp -- ls"] {
+            let plan = plan(&view(), &host(), &args(given));
+            assert!(plan.args.join(" ").contains(&format!("--setenv {IN_SANDBOX} 1 -- ls")), "{given}");
+        }
+    }
+
+    #[test]
+    fn the_variables_of_the_setting_are_removed_too() {
+        let plan = plan(&View::default(), &Host { unset: vec!["API_KEY".into()], ..host() }, &args("--tmpfs /tmp --bind /w /w -- ls"));
+        // bwrap does not get them either, as the command reads its environment in /proc/1/environ.
+        assert_eq!(plan.unset, ["SCRATCHCREW_TOKEN", "SSH_AUTH_SOCK", "SCRATCHCREW_SANDBOX_NET", "API_KEY"]);
+        let unsets = "--unsetenv SCRATCHCREW_TOKEN --unsetenv SSH_AUTH_SOCK --unsetenv SCRATCHCREW_SANDBOX_NET --unsetenv API_KEY";
+        assert!(plan.args.join(" ").ends_with(&format!("{unsets} --setenv SCRATCHCREW_IN_SANDBOX 1 -- ls")), "{:?}", plan.args);
+    }
+
+    #[test]
+    fn bwrap_starts_inside_the_memory_scope_and_the_network_of_the_worker() {
+        let plan = Plan { args: args("--tmpfs /tmp -- ls"), ..Plan::default() };
+        let limited = View { memory_mb: Some(512), ..View::default() };
+        assert_eq!(line(&View::default(), &plan, None).join(" "), "bwrap --tmpfs /tmp -- ls");
+        assert_eq!(line(&View::default(), &plan, Some(42)).join(" "), "nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls");
+        assert_eq!(
+            line(&limited, &plan, Some(42)).join(" "),
+            "systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- \
+             nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls"
+        );
+        assert!(line(&limited, &plan, None).join(" ").starts_with("systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- bwrap "));
+    }
+
+    #[test]
+    fn a_writable_folder_whose_name_holds_an_equals_sign_stays_one_folder() {
+        let view = View { writable: vec![Writable { folder: "/p/a=b".into(), place: None }], ..View::default() };
+        let text = plan(&view, &host(), &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(text.contains("--bind-try /p/a=b /p/a=b"), "{text}");
+    }
+
+    #[test]
+    fn a_worker_that_writes_gets_its_var_tmp_only_with_its_own_tmp() {
+        let view = View { var_tmp: Some("/r/var-tmp".into()), ..View::default() };
+        let with = plan(&view, &host(), &args("--tmpfs /tmp --bind /w /w -- ls"));
+        assert!(with.args.join(" ").starts_with("--bind /r/tmp /tmp --bind /r/var-tmp /var/tmp"));
+        let without = plan(&view, &Host { room: None, ..host() }, &args("--tmpfs /tmp --bind /w /w -- ls"));
+        assert!(without.args.join(" ").starts_with("--tmpfs /tmp --unsetenv DOCKER_HOST"), "{:?}", without.args);
+        // The /tmp of the room is at its own place too, where TMPDIR points, so that a path in it is
+        // one that a service outside the sandbox, such as the container service, finds.
+        let text = with.args.join(" ");
+        assert!(text.contains("--bind /r/tmp /r/tmp"), "{text}");
+        assert!(bound_where_commands_write(&with.args, |p| p.to_path_buf()).is_none(), "{text}");
+    }
+
+    #[test]
+    fn no_mounted_folder_may_lie_in_a_folder_that_the_commands_can_write() {
+        let same = |p: &Path| p.to_path_buf();
+        let ok = |text: &str| bound_where_commands_write(&args(text), same);
+        assert_eq!(ok("--ro-bind / / --bind /r/tmp /tmp --bind /r/home /h --bind-try /c/workers /c/workers --bind /w /w -- ls"), None);
+        for (text, source) in [
+            ("--bind-try /c/workers /c/workers --bind /c/workers/tmp/a /tmp -- ls", "/c/workers/tmp/a"),
+            ("--bind /r/tmp /tmp --bind /r/tmp/.home /h -- ls", "/r/tmp/.home"),
+            ("--bind-try /c/workers /c/workers --bind /c/workers/cargo/registry /h/.cargo/registry -- ls", "/c/workers/cargo/registry"),
+            ("--bind /w /w --ro-bind-try /w/secret /h/.ssh -- ls", "/w/secret"),
+        ] {
+            assert_eq!(ok(text).map(|(s, _)| s), Some(PathBuf::from(source)), "{text}");
+        }
+        // A link outside the writable folder that leads into it, and the arguments after -- count not.
+        let linked = |p: &Path| if p == Path::new("/link/home") { PathBuf::from("/r/tmp/x") } else { p.to_path_buf() };
+        assert!(bound_where_commands_write(&args("--bind /r/tmp /tmp --bind /link/home /h -- ls"), linked).is_some());
+        assert_eq!(ok("--bind /w /w -- --bind /w/x /h"), None);
+    }
+
+    #[test]
+    fn the_runner_refuses_an_option_that_it_does_not_know_and_reads_values_as_values() {
+        let same = |p: &Path| p.to_path_buf();
+        let why = |text: &str| refusal(&args(text), same, |_| false);
+        for text in ["--bind-fd 3 /h/.ssh -- ls", "--overlay /a /b /c -- ls", "--bind /w -- ls", "--seccomp 4 -- ls"] {
+            assert!(why(text).is_some(), "{text}");
+        }
+        // A writable --dev-bind counts as a writable folder.
+        assert!(why("--dev-bind /c/workers /c/workers --ro-bind /c/workers/x /h/.ssh -- ls").is_some_and(|w| w.contains("/c/workers/x")));
+        // A value that reads like a flag is a value, so it mounts nothing.
+        assert_eq!(why("--bind /w /w --setenv X --bind --ro-bind / / -- ls"), None);
+        assert_eq!(why("--tmpfs /tmp -- --bind-fd 3 /x"), None, "the command after -- is no option");
+    }
+
+    #[test]
+    fn a_readable_place_outside_the_hidden_folders_is_not_mounted_again() {
+        // A certificate bundle of the system is often a link, and bwrap mounts on no link.
+        let readable = vec!["/h/.cargo/bin".into(), "/etc/ssl/cert.pem".into(), "/tmp/run/task.md".into(), "/var/tmp/x".into()];
+        let view = View { readable, var_tmp: Some("/r/var-tmp".into()), ..view() };
+        let plan = plan(&view, &host(), &args("--ro-bind / / --tmpfs /tmp --bind /h/w /h/w -- ls"));
+        let text = plan.args.join(" ");
+        assert!(!text.contains("cert.pem"), "{text}");
+        for place in ["/h/.cargo/bin", "/tmp/run/task.md", "/var/tmp/x"] {
+            assert!(text.contains(&format!("--ro-bind-try {place} {place}")), "{place}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_place_of_a_mount_behind_a_link_in_a_writable_folder_is_refused() {
+        let text = "--ro-bind / / --bind /r/home /h --ro-bind /tc /h/.cargo/bin --bind /r/tmp /tmp --ro-bind /o /tmp/crewhand-out -- ls";
+        let with_link = |link: &'static str| refusal(&args(text), |p| p.to_path_buf(), move |p| p == Path::new(link));
+        for link in ["/r/home/.cargo", "/r/home/.cargo/bin", "/r/tmp/crewhand-out"] {
+            assert!(with_link(link).is_some_and(|why| why.contains(link)), "{link}");
+        }
+        // A link outside the writable folders, or in them but on no way of a mount, moves nothing.
+        for link in ["/tc", "/h/.cargo", "/r/home/.config", "/r/home"] {
+            assert_eq!(with_link(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn the_plan_of_a_worker_with_a_room_mounts_nothing_in_a_writable_folder() {
+        let view = View { var_tmp: Some("/r/var-tmp".into()), ..view() };
+        let plan = plan(&view, &host(), &args("--ro-bind / / --tmpfs /tmp --bind /w /w -- ls"));
+        assert_eq!(refusal(&plan.args, |p| p.to_path_buf(), |_| false), None, "{:?}", plan.args);
+    }
+}

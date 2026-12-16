@@ -1,0 +1,359 @@
+//! The skeleton of a plan: one table row for each task, with its role, minutes, files, checklist
+//! lines and dependencies, before the planner writes any ticket. This module reads a skeleton and
+//! measures it against fixed targets. The targets come from the checklist and from the size of a
+//! ticket, never from a number of workers. The shape itself comes from `plan::graph`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::plan::graph::{Graph, Node};
+use crate::plan::{self, PlanRole, PlanTask, checklist_names};
+
+/// The columns of the table, in the order that the prompt asks for. The table is read by the
+/// names of its header row, so another order works too.
+pub const COLUMNS: [&str; 7] = ["Task", "Title", "Role", "Minutes", "Files it creates or changes", "Checklist lines", "Depends on"];
+/// The longest path by the minutes of the tasks: the base, a level or two of parts, and a join.
+pub const MOST_PATH_MINUTES: u32 = 150;
+pub const MOST_LINES: usize = 5;
+/// Workers busy on average that a large plan reaches: the work of all tasks by the longest path.
+pub const BUSY: f64 = 3.5;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) role: Option<PlanRole>,
+    pub(crate) minutes: Option<u32>,
+    pub(crate) files: BTreeSet<String>,
+    pub(crate) lines: BTreeSet<String>,
+    pub(crate) depends: Vec<u64>,
+}
+
+impl Row {
+    fn senior(&self) -> bool {
+        self.role == Some(PlanRole::Senior)
+    }
+}
+
+fn cells(line: &str) -> Vec<String> {
+    line.trim().trim_matches('|').split('|').map(|c| c.trim().trim_matches('*').trim().to_string()).collect()
+}
+
+fn code_spans(text: &str) -> Vec<String> {
+    text.split('`').skip(1).step_by(2).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+fn numbers(text: &str) -> Vec<u64> {
+    text.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok()).collect()
+}
+
+/// The rows of the skeleton table in a text. The header row names the columns; a table without a
+/// `Task` column is no skeleton.
+pub fn parse(text: &str) -> Vec<Row> {
+    let lines: Vec<&str> = text.lines().filter(|l| l.trim_start().starts_with('|')).collect();
+    let Some(head_at) = lines.iter().position(|l| cells(l).iter().any(|c| c.eq_ignore_ascii_case(COLUMNS[0]))) else { return Vec::new() };
+    let head = cells(lines[head_at]);
+    let column = |name: &str| head.iter().position(|c| c.to_lowercase().starts_with(&name.to_lowercase()));
+    // A column is found by the first word of its name, so "Files" also finds "Files it changes".
+    let at: Vec<Option<usize>> = COLUMNS.iter().map(|n| column(n.split(' ').next().unwrap_or(n))).collect();
+    fn cell<'a>(row: &'a [String], at: &[Option<usize>], which: usize) -> &'a str {
+        at[which].and_then(|i| row.get(i)).map(String::as_str).unwrap_or_default()
+    }
+    let mut rows = Vec::new();
+    for line in &lines[head_at + 1..] {
+        let row = cells(line);
+        let Ok(number) = cell(&row, &at, 0).trim_start_matches('T').parse::<u64>() else { continue };
+        let files_cell = cell(&row, &at, 4);
+        let mut files: BTreeSet<String> = code_spans(files_cell).into_iter().collect();
+        if files.is_empty() {
+            files = files_cell.split(',').map(str::trim).filter(|f| !f.is_empty() && *f != "-").map(String::from).collect();
+        }
+        rows.push(Row {
+            number,
+            title: cell(&row, &at, 1).to_string(),
+            role: PlanRole::of(&plan::role_of(cell(&row, &at, 2))),
+            minutes: numbers(cell(&row, &at, 3)).first().and_then(|m| u32::try_from(*m).ok()),
+            files,
+            lines: checklist_names(cell(&row, &at, 5)).into_iter().collect(),
+            depends: numbers(cell(&row, &at, 6)).into_iter().filter(|d| *d < number).collect(),
+        });
+    }
+    rows
+}
+
+pub fn rows_of_plan(tasks: &[PlanTask]) -> Vec<Row> {
+    tasks
+        .iter()
+        .map(|t| Row {
+            number: t.number,
+            title: t.title.clone(),
+            role: t.plan_role(),
+            minutes: Some(t.timebox()),
+            files: t.changed_files().into_iter().map(String::from).collect(),
+            lines: t.lines.iter().cloned().collect(),
+            depends: t.depends.clone(),
+        })
+        .collect()
+}
+
+fn graph_of(rows: &[Row]) -> Graph {
+    Graph::new(
+        rows.iter()
+            .map(|r| Node {
+                number: r.number,
+                minutes: r.minutes.unwrap_or_else(|| r.role.unwrap_or(PlanRole::Coder).minutes()),
+                depends: r.depends.clone(),
+                files: r.files.clone(),
+            })
+            .collect(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drift {
+    pub task: Option<u64>,
+    pub text: String,
+}
+
+impl Drift {
+    fn of(task: u64, text: String) -> Drift {
+        Drift { task: Some(task), text }
+    }
+}
+
+/// How the written plan left its skeleton: targets that the skeleton met and the plan misses, and
+/// dependencies that the skeleton did not have. Empty if the plan keeps the shape.
+pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str) -> Vec<Drift> {
+    let before = measure(skeleton, checklist);
+    let after = measure(plan, checklist);
+    let mut out: Vec<Drift> =
+        before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target) }).collect();
+    let planned: BTreeMap<u64, &Row> = skeleton.iter().map(|r| (r.number, r)).collect();
+    // The task of the skeleton that each checklist line belongs to, so that a moved line names its home.
+    let home: BTreeMap<&str, u64> = skeleton.iter().flat_map(|r| r.lines.iter().map(move |l| (l.as_str(), r.number))).collect();
+    let words = |items: Vec<String>| items.join(", ");
+    for row in plan {
+        let Some(was) = planned.get(&row.number) else {
+            out.push(Drift::of(row.number, format!("task {} is not in the skeleton", row.number)));
+            continue;
+        };
+        let added: Vec<String> = row.depends.iter().filter(|d| !was.depends.contains(d)).map(u64::to_string).collect();
+        if !added.is_empty() {
+            out.push(Drift::of(row.number, format!("task {} now depends on {}, which the skeleton did not have", row.number, added.join(", "))));
+        }
+        let lost: Vec<String> = was.lines.difference(&row.lines).cloned().collect();
+        if !lost.is_empty() {
+            out.push(Drift::of(row.number, format!("task {} lost {}, which the skeleton gave it", row.number, words(lost))));
+        }
+        let took: Vec<String> = row
+            .lines
+            .difference(&was.lines)
+            .map(|l| match home.get(l.as_str()) {
+                Some(n) => format!("{l} (of task {n})"),
+                None => l.clone(),
+            })
+            .collect();
+        if !took.is_empty() {
+            out.push(Drift::of(row.number, format!("task {} took {}, which the skeleton gave no line to it", row.number, words(took))));
+        }
+        let files: Vec<String> = row.files.difference(&was.files).map(|f| format!("`{f}`")).collect();
+        if !files.is_empty() {
+            out.push(Drift::of(row.number, format!("task {} now changes {}, which the skeleton did not give it", row.number, words(files))));
+        }
+    }
+    let kept: BTreeSet<u64> = plan.iter().map(|r| r.number).collect();
+    for missing in skeleton.iter().filter(|r| !kept.contains(&r.number)) {
+        out.push(Drift::of(missing.number, format!("task {} of the skeleton is missing", missing.number)));
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+    pub met: bool,
+    pub what: String,
+    pub target: String,
+}
+
+fn list(numbers: &[u64]) -> String {
+    if numbers.is_empty() { "none".to_string() } else { numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") }
+}
+
+pub fn measure(rows: &[Row], checklist: &str) -> Vec<Measure> {
+    let mut out = Vec::new();
+    let mut add = |met: bool, what: String, target: String| out.push(Measure { met, what, target });
+    if rows.is_empty() {
+        add(false, "no table of tasks".into(), "one row for each task".into());
+        return out;
+    }
+    let graph = graph_of(rows);
+    let (path, path_minutes) = graph.longest_path();
+    let levels: Vec<String> = graph.widths().values().map(usize::to_string).collect();
+    let clashes: Vec<String> = graph.clashes().into_iter().take(5).map(|(a, b, f)| format!("tasks {a} and {b}: {f}")).collect();
+    let coders: Vec<&Row> = rows.iter().filter(|r| !r.senior()).collect();
+    let seniors = rows.len() - coders.len();
+    let all_lines: BTreeSet<String> = checklist_names(checklist).into_iter().collect();
+    let covered: BTreeSet<String> = rows.iter().flat_map(|r| r.lines.iter().cloned()).collect();
+    let uncovered: Vec<&str> = all_lines.difference(&covered).take(12).map(String::as_str).collect();
+    let want_coders = all_lines.len().div_ceil(MOST_LINES).max(1);
+    let want_width = want_coders.min(rows.len().saturating_sub(2).max(1));
+    let most_seniors = (rows.len() / 5).max(3);
+    let busy = f64::from(graph.work()) / f64::from(path_minutes.max(1));
+    let want_busy = BUSY.min(want_coders as f64 / 2.0).max(1.0);
+    let numbers_of = |keep: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| keep(r)).map(|r| r.number).collect::<Vec<u64>>();
+    // One base; other tasks without a dependency must be spikes, short senior tasks.
+    let roots = numbers_of(&|r| r.depends.is_empty());
+    let not_spikes: Vec<u64> = rows
+        .iter()
+        .filter(|r| r.depends.is_empty() && Some(r.number) != roots.first().copied())
+        .filter(|r| !(r.senior() && r.minutes.is_some_and(|m| m <= plan::SPIKE_MINUTES)))
+        .map(|r| r.number)
+        .collect();
+    let no_minutes = numbers_of(&|r| r.minutes.is_none());
+    let no_role = numbers_of(&|r| r.role.is_none());
+    let big = numbers_of(&|r| !r.senior() && r.files.len() > plan::MOST_CODER_FILES);
+    let heavy = numbers_of(&|r| !r.senior() && r.lines.len() > MOST_LINES);
+    let long = numbers_of(&|r| r.senior() && r.minutes.is_some_and(|m| m > plan::SENIOR_MINUTES));
+    let none_or = |items: &[String]| if items.is_empty() { "none".to_string() } else { items.join("; ") };
+    add(no_minutes.is_empty() && no_role.is_empty(), format!("rows without a number of minutes: {}; rows without a role: {}", list(&no_minutes), list(&no_role)), "none".into());
+    add(
+        !roots.is_empty() && not_spikes.is_empty(),
+        format!("tasks without a dependency: {}", list(&roots)),
+        format!("one base, and besides it only spikes of a senior of at most {} min", plan::SPIKE_MINUTES),
+    );
+    add(path_minutes <= MOST_PATH_MINUTES, format!("longest path by your minutes: {path_minutes} min, tasks {}", list(&path)), format!("at most {MOST_PATH_MINUTES} min"));
+    add(
+        graph.width() >= want_width,
+        format!("widest level: {} tasks (levels {})", graph.width(), levels.join(", ")),
+        format!("at least {want_width}, one coder task for every {MOST_LINES} checklist lines"),
+    );
+    add(
+        coders.len() >= want_coders && seniors <= most_seniors,
+        format!("coder tasks: {}, senior tasks: {seniors}", coders.len()),
+        format!("at least {want_coders} coder tasks, at most {most_seniors} senior tasks"),
+    );
+    add(big.is_empty(), format!("coder tasks with more than {} files: {}", plan::MOST_CODER_FILES, list(&big)), "none".into());
+    add(heavy.is_empty(), format!("coder tasks with more than {MOST_LINES} checklist lines: {}", list(&heavy)), "none".into());
+    add(clashes.is_empty(), format!("tasks that can run at the same time and change the same file: {}", none_or(&clashes)), "none".into());
+    add(uncovered.is_empty(), format!("checklist lines in no task: {}", if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") }), "none".into());
+    add(long.is_empty(), format!("senior tasks longer than {} min: {}", plan::SENIOR_MINUTES, list(&long)), "none".into());
+    add(busy >= want_busy, format!("sum of all minutes: {} min, so {busy:.1} workers are busy on average", graph.work()), format!("at least {want_busy:.1}"));
+    out
+}
+
+pub fn report(measures: &[Measure]) -> String {
+    measures.iter().map(|m| format!("- {}: {} (target: {})\n", if m.met { "met" } else { "not met" }, m.what, m.target)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: &str = "- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n";
+
+    fn table(rows: &[&str]) -> String {
+        let mut text = format!("Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n", COLUMNS.join(" | "));
+        for row in rows {
+            text += &format!("| {row} |\n");
+        }
+        text
+    }
+
+    #[test]
+    fn a_table_is_read_in_the_forms_that_planners_write() {
+        let text =
+            table(&["**1** | Base | **senior** | about 45 | `build.gradle.kts`, `src/A.kt` | C1 | none", "T2 | Part | coder | 20 min | src/B.kt, src/BTest.kt | C2, C3 | 1"]);
+        let rows = parse(&text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].number, rows[0].role, rows[0].minutes, rows[0].files.len()), (1, Some(PlanRole::Senior), Some(45), 2));
+        assert_eq!((rows[1].number, rows[1].role, rows[1].minutes, rows[1].depends.clone()), (2, Some(PlanRole::Coder), Some(20), vec![1]));
+        assert!(rows[1].files.contains("src/BTest.kt") && rows[1].lines.contains("C3"));
+        assert!(parse("| Title | Role |\n|---|---|\n| a | coder |\n").is_empty(), "a table without a Task column is no skeleton");
+        let swapped = "| Task | Role | Title | Depends on | Minutes | Checklist lines | Files it creates or changes |\n|---|---|---|---|---|---|---|\n| 2 | coder | Part | 1 | 20 | C2 | `b` |\n";
+        let rows = parse(swapped);
+        assert_eq!((rows[0].role, rows[0].minutes, rows[0].depends.clone()), (Some(PlanRole::Coder), Some(20), vec![1]));
+        assert!(rows[0].files.contains("b"));
+    }
+
+    #[test]
+    fn a_cell_without_a_number_or_a_role_is_a_target_that_is_not_met() {
+        let rows = parse(&table(&["1 | Base | senior | soon | `a` | C1 | none", "2 | P | tester | 20 | `b` | C2 | 1"]));
+        assert_eq!(rows[0].minutes, None);
+        let first = &measure(&rows, LIST)[0];
+        assert!(!first.met && first.what.contains("minutes: 1") && first.what.contains("role: 2"), "{first:?}");
+    }
+
+    #[test]
+    fn a_narrow_skeleton_fails_its_targets_and_a_wide_one_meets_them() {
+        let narrow = table(&[
+            "1 | Base | senior | 45 | `a` | C1 | none",
+            "2 | All | coder | 30 | `b`, `c`, `d`, `e` | C2, C3, C4, C5, C6, C7 | 1",
+            "3 | Docs | coder | 20 | `b` | C2 | 1",
+            "4 | Join | senior | 60 | `f` | C1 | 2, 3",
+        ]);
+        let failed: Vec<String> = measure(&parse(&narrow), LIST).into_iter().filter(|m| !m.met).map(|m| m.what).collect();
+        assert!(failed.iter().any(|f| f.contains("more than 3 files: 2")), "{failed:?}");
+        assert!(failed.iter().any(|f| f.contains("more than 5 checklist lines: 2")), "{failed:?}");
+        assert!(failed.iter().any(|f| f.contains("tasks 2 and 3: b")), "{failed:?}");
+        assert!(failed.iter().any(|f| f.contains("longer than 45 min: 4")), "{failed:?}");
+        let wide = table(&[
+            "1 | Base | senior | 40 | `a` | C1 | none",
+            "2 | P1 | coder | 20 | `b` | C2, C3 | 1",
+            "3 | P2 | coder | 20 | `c` | C4 | 1",
+            "4 | P3 | coder | 20 | `d` | C5, C6 | 1",
+            "5 | Join | senior | 40 | `e` | C1 | 2, 3, 4",
+        ]);
+        let measures = measure(&parse(&wide), LIST);
+        assert!(measures.iter().all(|m| m.met), "{}", report(&measures));
+        assert!(report(&measures).contains("- met: longest path by your minutes: 100 min, tasks 1, "), "{}", report(&measures));
+    }
+
+    #[test]
+    fn a_plan_that_leaves_its_skeleton_is_named() {
+        let skeleton = parse(&table(&[
+            "1 | Base | senior | 40 | `a` | C1 | none",
+            "2 | P1 | coder | 20 | `b` | C2, C3 | 1",
+            "3 | P2 | coder | 20 | `c` | C4 | 1",
+            "4 | P3 | coder | 20 | `d` | C5, C6 | 1",
+            "5 | Join | senior | 40 | `e` | C1 | 2, 3, 4",
+        ]));
+        assert!(drift(&skeleton, &skeleton, LIST).is_empty(), "the same shape");
+        let mut chained = skeleton.clone();
+        chained[2].depends = vec![1, 2];
+        chained[3].depends = vec![1, 3];
+        let found = drift(&skeleton, &chained, LIST);
+        assert!(found.contains(&Drift::of(3, "task 3 now depends on 2, which the skeleton did not have".into())), "{found:?}");
+        assert!(found.iter().any(|d| d.task.is_none() && d.text.starts_with("widest level: 1 tasks")), "{found:?}");
+        let mut moved = skeleton.clone();
+        moved[1].lines.remove("C3");
+        moved[2].lines.insert("C3".into());
+        moved[2].files.insert("x".into());
+        moved.pop();
+        let found = drift(&skeleton, &moved, LIST);
+        for (task, said) in [
+            (2, "task 2 lost C3, which the skeleton gave it"),
+            (3, "task 3 took C3 (of task 2), which the skeleton gave no line to it"),
+            (3, "task 3 now changes `x`, which the skeleton did not give it"),
+            (5, "task 5 of the skeleton is missing"),
+        ] {
+            assert!(found.contains(&Drift::of(task, said.into())), "{said}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_spike_beside_the_base_is_allowed_and_a_second_base_is_not() {
+        let with = |second: &str| {
+            let rows = parse(&table(&["1 | Base | senior | 40 | `a` | C1 | none", second, "3 | P | coder | 20 | `b` | C2 | 1, 2"]));
+            measure(&rows, LIST).into_iter().find(|m| m.what.starts_with("tasks without a dependency")).unwrap().met
+        };
+        assert!(with("2 | Spike | senior | 25 | `notes.md` | C3 | none"));
+        assert!(!with("2 | Second base | senior | 45 | `c` | C3 | none"));
+        assert!(!with("2 | Part | coder | 20 | `c` | C3 | none"));
+    }
+
+    #[test]
+    fn a_text_without_a_table_fails() {
+        let measures = measure(&parse("Status: done\n\nI need more research first."), LIST);
+        assert_eq!(measures.len(), 1);
+        assert!(!measures[0].met);
+    }
+}

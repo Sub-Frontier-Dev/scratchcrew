@@ -1,0 +1,5 @@
+- C1. `wcount FILE` prints at most ten lines, in the form `COUNT WORD`. Check: run it on a file with twelve different words and count the lines.
+- C2. `The` and `the` count as one word. Check: run it on a file that holds `The the THE` and see `3 the`.
+- C3. Words with the same count come in alphabetical order. Check: run it on a file that holds `b a` and see `a` before `b`.
+- C4. `wcount --top 2 FILE` prints two lines. Check: run it on a file with five different words and count the lines.
+- C5. A missing file gives exit status 2 and a message on standard error. Check: run `wcount missing.txt` and read the exit status and the error output.

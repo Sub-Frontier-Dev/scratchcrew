@@ -1,0 +1,239 @@
+//! The steps of the commands that need the settings of scratchcrew.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use tokio_util::sync::CancellationToken;
+
+use scratchcrew::config::Config;
+use scratchcrew::index::{self, Indexer};
+use scratchcrew::sched::config::SchedConfig;
+use scratchcrew::sched::serve::Scheduler;
+use scratchcrew::{config, ctl, server, take as staging};
+
+use crate::cli::PlanAction;
+
+pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) -> Result<()> {
+    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, for_worker } = args;
+    let source = source.map(|s| (s, folder, upgrade));
+    if !index::enabled() {
+        eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
+        return Ok(());
+    }
+    let indexer = self::for_worker(config, for_worker)?;
+    // In the sandbox of a worker only the build tool runs, and no graph is made.
+    if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_none() {
+        indexer.require()?;
+    }
+    if related {
+        let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
+        print!("{}", indexer.index_related(&tree).await?);
+        return Ok(());
+    }
+    if let Some((source, folder, upgrade)) = source {
+        if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
+            println!("No graphs are made in this sandbox. Call the code_index tool of the web server with source: {source}");
+            return Ok(());
+        }
+        let home = index::work_tree(".".as_ref()).and_then(|t| index::git_home(&t)).ok();
+        print!("{}", indexer.index_source_for(home.as_deref(), &source, folder.as_deref(), upgrade).await?);
+        return Ok(());
+    }
+    let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
+    // SCRATCHCREW_BUILD=0 keeps the providers from running a build tool, also when the call asks for one.
+    let build_in = match (index::build_allowed(), build) {
+        (false, _) => None,
+        (true, true) => Some(tree.clone()),
+        (true, false) => build_in.map(|p| index::work_tree(&p)).transpose()?,
+    };
+    // The room of a worker that writes sets this.
+    if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
+        print!("{}", indexer.resolve(&tree, build_in.as_deref()).await);
+        return Ok(());
+    }
+    let catalog = indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?;
+    print!("{}", catalog.text());
+    Ok(())
+}
+
+pub(crate) async fn stop_on_signal(cancel: CancellationToken) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let Ok(mut term) = signal(SignalKind::terminate()) else { return };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+    cancel.cancel();
+}
+
+pub(crate) fn indexer(config: &Config) -> Result<Arc<Indexer>> {
+    Ok(Arc::new(Indexer::of(config)?))
+}
+
+/// The code index of a command line that a person runs: its providers run as they are. A command
+/// that scratchcrew runs for workers says so with --for-worker.
+pub(crate) fn by_hand(config: &Config) -> Result<Arc<Indexer>> {
+    for_worker(config, false)
+}
+
+fn for_worker(config: &Config, for_worker: bool) -> Result<Arc<Indexer>> {
+    Ok(Arc::new(Indexer { providers_for_workers: for_worker, ..Indexer::of(config)? }))
+}
+
+pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
+    let here = std::env::current_dir()?;
+    print!("{}", staging::take(&here, worktree)?);
+    // The next workers start from these changes, so the index follows a new library.
+    let files = staging::changed_files(&here, worktree).unwrap_or_default();
+    let indexer = indexer(config)?;
+    let tree = index::work_tree(&here)?;
+    let patterns = indexer.build_file_patterns(&tree).await;
+    match indexer.after_change(&tree, &patterns, &files).await {
+        Some(Ok(catalog)) => {
+            println!("A build file changed, so the code index was built again.");
+            print!("{}", catalog.change_text());
+        }
+        Some(Err(e)) => println!("A build file changed, and the code index failed: {e:#}\nRun: scratchcrew index --build"),
+        None if files.iter().any(|f| scratchcrew::index::provider::is_build_file(&patterns, f)) => println!("A build file changed. Run now: scratchcrew index --build"),
+        None => {}
+    }
+    Ok(())
+}
+
+pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()> {
+    let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, resume, retry, done, note, set_check } = cli;
+    let options = scratchcrew::run::Options {
+        plan,
+        checklist,
+        jobs,
+        checks,
+        check_minutes,
+        resume,
+        decisions: scratchcrew::run::decide::Decisions::from_args(&retry, done, &note, &set_check)?,
+        poll: std::time::Duration::from_millis(1000),
+    };
+    let status = scratchcrew::run::run(config, options).await?;
+    std::process::exit(status)
+}
+
+pub(crate) async fn scheduler(dir: &Path, file: Option<PathBuf>) -> Result<()> {
+    let settings = SchedConfig::load(&file.unwrap_or_else(|| dir.join("scheduler.toml")))?;
+    let listen = settings.listen.clone();
+    let scheduler = Scheduler::new(settings)?;
+    let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
+    tracing::info!("scheduler at http://{listen}/v1");
+    let cancel = CancellationToken::new();
+    tokio::spawn(stop_on_signal(cancel.clone()));
+    scratchcrew::sched::serve::serve(scheduler, listener, cancel).await
+}
+
+pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
+    let crate::cli::DashArgs { listen, events, sessions, scheduler, orchestrator, since, web_cache } = cli;
+    let events = events.or_else(scratchcrew::events::path);
+    let sessions = sessions.or_else(scratchcrew::workers::sessions_folder).context("no sessions folder: set HOME or SCRATCHCREW_WORKER_HOME")?;
+    let dash = scratchcrew::dash::Dash::new(scratchcrew::dash::Sources {
+        events,
+        sessions,
+        scheduler,
+        orchestrator,
+        since,
+        web_cache: web_cache.or_else(|| Some(config::state_dir().ok()?.join(scratchcrew::webcache::stats::FILE))),
+    });
+    let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
+    tracing::info!("dashboard at http://{listen}/");
+    let cancel = CancellationToken::new();
+    tokio::spawn(stop_on_signal(cancel.clone()));
+    scratchcrew::dash::serve(dash, listener, cancel).await
+}
+
+pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
+    let token = config::load_or_create_token(dir)?;
+    let app = server::App::new(config, token)?;
+    let listener = tokio::net::TcpListener::bind(&config.listen).await.with_context(|| format!("cannot listen on {}", config.listen))?;
+    tracing::info!("MCP server at http://{}/mcp", config.listen);
+    // The daemon of the graph program starts now in the scope with the memory limit, before
+    // a worker starts it somewhere else.
+    let graph = Indexer::of(config)?;
+    if index::enabled() {
+        // The graph tools of every worker need the program, so the server does not start without it.
+        graph.require()?;
+        match index::memory::ensure_daemon(&graph.tool, &graph.layout().state()) {
+            index::memory::Daemon::Limited(_) => tracing::info!("the graph program runs with a memory limit"),
+            daemon => {
+                if let Some(warning) = index::memory::warning(&daemon) {
+                    tracing::warn!("{warning}");
+                }
+            }
+        }
+    }
+    // The probe at each worker start sees only the health page, so one JSON search runs here.
+    if !ctl::json_search_works(config).await {
+        tracing::warn!(
+            "the search server at {} does not answer a search in JSON, so web_search of the workers fails. Check its settings (search.formats) and its limiter",
+            config.searxng_url
+        );
+    }
+    let cancel = CancellationToken::new();
+    tokio::spawn(stop_on_signal(cancel.clone()));
+    let proxy = if config.web_cache.enabled {
+        let listen = &config.web_cache.listen;
+        let proxy_listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
+        let options = scratchcrew::webcache::Options::from_config(config)?;
+        tracing::info!("web cache proxy at http://{listen}");
+        // A failed proxy stops only itself. Workers that start later get no proxy then.
+        let stop = cancel.child_token();
+        Some(tokio::spawn(async move {
+            if let Err(e) = scratchcrew::webcache::serve(options, proxy_listener, stop).await {
+                tracing::error!("{e:#}");
+            }
+        }))
+    } else {
+        None
+    };
+    let served = server::serve(app, listener, cancel).await;
+    if let Some(proxy) = proxy {
+        let _ = proxy.await;
+    }
+    served
+}
+
+pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {
+    let indexer = self::for_worker(config, for_worker)?;
+    let tree = index::work_tree(".".as_ref())?;
+    let home = index::git_home(&tree)?;
+    let catalogs = indexer.lookup_catalogs(Some(&tree), &home);
+    indexer.lookup(&catalogs, Some(&home), name).await
+}
+
+pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {
+    let token = config::load_or_create_token(dir)?;
+    Ok(match repo {
+        Some(repo) => scratchcrew::scope::token(&token, &index::git_home(repo)?),
+        None => token,
+    })
+}
+
+pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Result<String> {
+    let home = config::home()?;
+    let dir = dir.unwrap_or_else(|| home.join(".local/bin"));
+    let work = index::cache::Layout::new(&config::cache_dir()?).state().join(format!("graph-install-{}", config::random_hex(6)));
+    index::program::install(version.as_deref().unwrap_or(index::program::TESTED), &dir, &work, &home).await
+}
+
+/// The plan commands that read scratchcrew.toml: make a plan, or revise it. A revision that is not done
+/// ends with the status NO.
+pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
+    match action {
+        PlanAction::Make { goal, checklist } => print!("{}", scratchcrew::plan_make::make(config, &goal, &checklist)?),
+        PlanAction::Revise { plan, review, checklist } => {
+            let revised = scratchcrew::plan_revise::revise(config, &plan, &review, checklist.as_deref())?;
+            print!("{}", revised.text);
+            if !revised.done {
+                std::process::exit(scratchcrew::exit::NO);
+            }
+        }
+        _ => unreachable!("without_settings runs the other plan commands"),
+    }
+    Ok(())
+}

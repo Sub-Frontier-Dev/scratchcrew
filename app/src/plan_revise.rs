@@ -1,0 +1,347 @@
+//! `scratchcrew plan revise PLAN REVIEW`: the revision of a plan after its plan review. The planner of the
+//! plan gets the report of the review in its own session, or a new planner gets the plan if that
+//! session is gone. It writes only the sections that change, and the section `## Review findings`
+//! with a row for each must fix. `plan::splice` puts them in place, and the rest of the plan stays
+//! as it was. The plan check, `plan_check::check_review` and `plan_check::check_cases_kept` then
+//! run with the rounds of `plan_fix`. The revision is done only when each must fix has its row. A
+//! mark below the plan counts its rounds of review and revision, and a plan that had the rounds
+//! that the setting `review_rounds` of `[plan]` allows gets no more.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use crate::config::Config;
+use crate::plan::{Heading, sections, splice};
+use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
+use crate::plan_make::{planner, prompt, step_file};
+use crate::plan_session::PlanSession;
+use crate::{plan_fix, prompts};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revised {
+    pub text: String,
+    pub done: bool,
+}
+
+const ROUNDS_MARK: &str = "<!-- scratchcrew-revisions ";
+
+fn rounds_of(plan: &str) -> u32 {
+    plan.lines().find_map(|l| l.trim().strip_prefix(ROUNDS_MARK)?.strip_suffix("-->")?.trim().parse().ok()).unwrap_or(0)
+}
+
+fn rounds_mark(rounds: u32) -> String {
+    format!("{ROUNDS_MARK}{rounds} -->\n")
+}
+
+/// The plan without the section of its check, its session line and its mark of rounds: the part
+/// that the planner wrote.
+fn written(plan: &str) -> String {
+    let kept: String = sections(plan).iter().filter(|s| !matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SECTION))).map(|s| s.text).collect();
+    PlanSession::strip(&kept).split_inclusive('\n').filter(|l| !l.trim_start().starts_with(ROUNDS_MARK)).collect()
+}
+
+pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
+    revise_with(config, plan, review, checklist, &mut |task, session| {
+        let mut env: Vec<(&str, &OsStr)> = Vec::new();
+        match session {
+            Some(session) => {
+                env.extend([("SESSION_ID", OsStr::new(&session.id)), ("WORKTREE", OsStr::new(&session.folder))]);
+                env.extend(checklist.map(|c| ("CHECKLIST", c.as_os_str())));
+            }
+            // A new planner gets the plan. Without CHECKLIST, `scratchcrew delegate` does not check the
+            // sections that it writes as if they were a whole plan.
+            None => env.push(("PLAN", plan.as_os_str())),
+        }
+        planner(task, &env)
+    })
+}
+
+fn request_file(config: &Config, plan_file: &Path, review: &str) -> Result<PathBuf> {
+    let columns = format!("| {} |\n|{}", REVIEW_COLUMNS.join(" | "), "---|".repeat(REVIEW_COLUMNS.len()));
+    let text = prompts::fill(
+        &prompt(config, "plan-revise.md")?,
+        &[
+            ("PLAN_FILE", &plan_file.display().to_string()),
+            ("SECTION", REVIEW_FINDINGS),
+            ("COLUMNS", &columns),
+            ("SECTIONS", &prompts::note(&config.worker_dir, "plan-sections", "")?),
+            ("REVIEW", review.trim()),
+        ],
+    );
+    step_file(plan_file, "revise", &text)
+}
+
+fn revise_with(
+    config: &Config,
+    plan_file: &Path,
+    review_file: &Path,
+    checklist_file: Option<&Path>,
+    ask: &mut dyn FnMut(&Path, Option<&PlanSession>) -> Result<String>,
+) -> Result<Revised> {
+    let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
+    let (plan, review) = (read(plan_file)?, read(review_file)?);
+    let rounds = rounds_of(&plan);
+    if rounds >= config.plan.review_rounds {
+        bail!(
+            "{} had {rounds} rounds of review and revision, the most that the setting review_rounds of [plan] in scratchcrew.toml allows. \
+             Run this plan as it is. Write each finding of the review that is still open into the decisions file with your \
+             decision, and give these findings to the review of the first iteration as points to check.",
+            plan_file.display()
+        );
+    }
+    let checklist = checklist_file.map(read).transpose()?;
+    if let Some(checklist) = &checklist {
+        plan_check::checklist::refuse_escapes(&config.worker_dir, checklist)?;
+    }
+    // The planner cannot number the findings of the review, so a review that the gate cannot
+    // read stops the revision before a planner runs.
+    crate::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
+    let task = request_file(config, plan_file, &review)?;
+    let mut session = PlanSession::find(&plan);
+    let answer = match session.as_ref().map(|s| ask(&task, Some(s))) {
+        Some(Ok(answer)) => answer,
+        gone => {
+            if let Some(Err(error)) = gone {
+                eprintln!("scratchcrew plan revise: the session of the planner cannot go on, so a new planner revises the plan: {error:#}");
+            }
+            let answer = ask(&task, None)?;
+            session = PlanSession::find(&answer);
+            answer
+        }
+    };
+    let base = written(&plan);
+    let (revised, refused) = match splice::splice(&base, &PlanSession::strip(&answer)) {
+        Ok(Some(revised)) => (revised, None),
+        Ok(None) => (base.clone(), None),
+        Err(refusal) => (base.clone(), Some(refusal)),
+    };
+    let check = |plan: &str| {
+        let mut found = plan_check::check_for(plan, checklist.as_deref(), plan_check::Purpose::Goal);
+        found.errors.extend(plan_check::check_review(plan, &review));
+        let kept = plan_check::check_cases_kept(&base, plan);
+        found.errors.extend(kept.errors);
+        found.warnings.extend(kept.warnings);
+        (found, Vec::new())
+    };
+    let mut correct = |round: usize, text: &str| ask(&step_file(plan_file, &format!("revise-corrections-{round}"), text)?, session.as_ref());
+    let (revised, found, _) = plan_fix::rounds(&config.worker_dir, revised, refused, &check, &mut correct)?;
+    let done = plan_check::check_review(&revised, &review).is_empty();
+    let line = session.map(|s| format!("{}\n", s.line())).unwrap_or_default();
+    // The session line stays the last line, where the readers of a plan expect it.
+    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1)), done })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::splice::tests::PLAN;
+    use crate::plan_check::Findings;
+
+    const SESSION: &str = "<!-- scratchcrew-session session-old /w/repo /w/goal.md -->";
+    const REVIEW: &str = "Status: done\n\n**1. must fix \u{2014} plan.md:72 \u{2014} the session dedup rule fails both directions.**\n\
+        **2. must fix \u{2014} Task 5 has no case for an empty id.**\n3. `should fix` \u{2014} a name.\n";
+    const ROW_1: &str = "| 1 | Task 7, step 3 | `SessionTrackerTest.oneRecordAfterCompletion` |\n";
+    const ROW_2: &str = "| 2 | Task 5, step 5 | `MovieIdExtractorTest.emptyId` |\n";
+
+    fn task_7() -> String {
+        let section = &PLAN[PLAN.find("## Task 7").unwrap()..PLAN.find("## Open questions").unwrap()];
+        section.replace("completed records are never reopened", "a completed record stays closed, and a later poll of it adds no row")
+    }
+
+    fn findings(rows: &[&str]) -> String {
+        format!("## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n{}", rows.concat())
+    }
+
+    type Steps = Vec<(String, Option<String>)>;
+
+    /// Revise a plan whose mark says `done` rounds, or that has no mark, under a limit of `most`
+    /// rounds, with a planner that answers each step with the same text.
+    fn revise_after(done: Option<u32>, most: u32) -> Result<Revised> {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-rounds-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let mark = done.map(rounds_mark).unwrap_or_default();
+        std::fs::write(&plan, format!("{}\n{SESSION}\n{mark}", PLAN.trim_end())).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        config.plan.review_rounds = most;
+        let answer = format!("Status: done\n\n{}\n{}", task_7(), findings(&[ROW_1, ROW_2]));
+        let revised = revise_with(&config, &plan, &review, None, &mut |_, _| Ok(answer.clone()));
+        std::fs::remove_dir_all(dir).unwrap();
+        revised
+    }
+
+    #[test]
+    fn a_plan_gets_at_most_the_rounds_of_review_that_the_setting_allows() {
+        let first = revise_after(None, 5).unwrap();
+        assert!(first.text.ends_with(&format!("<!-- scratchcrew-revisions 1 -->\n{SESSION}\n")) && first.text.matches(ROUNDS_MARK).count() == 1, "{}", first.text);
+        assert_eq!(rounds_of(&first.text), 1);
+        assert!(!written(&first.text).contains(ROUNDS_MARK), "the planner does not see the mark");
+        assert!(revise_after(Some(4), 5).unwrap().text.contains("<!-- scratchcrew-revisions 5 -->\n"));
+        for (done, most) in [(Some(5), 5), (Some(7), 5), (None, 0), (Some(1), 1)] {
+            let error = revise_after(done, most).unwrap_err().to_string();
+            assert!(error.contains("the most that the setting review_rounds of [plan]") && error.contains("Run this plan as it is"), "{done:?} {most}: {error}");
+        }
+    }
+
+    /// Runs revise with a planner that answers each step from `answer`, given the step and whether
+    /// it continues a session. Gives the result, the steps with their sessions, and the task texts.
+    fn run(answer: &dyn Fn(&str, Option<&str>) -> Result<String>) -> (Revised, Steps, Vec<String>) {
+        run_review(REVIEW, answer)
+    }
+
+    fn run_review(review_text: &str, answer: &dyn Fn(&str, Option<&str>) -> Result<String>) -> (Revised, Steps, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let old_check = Findings { warnings: vec!["OLD-CHECK".into()], ..Findings::default() }.section();
+        std::fs::write(&plan, format!("{}\n{old_check}\n{SESSION}\n", PLAN.trim_end())).unwrap();
+        std::fs::write(&review, review_text).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let (mut steps, mut texts) = (Vec::new(), Vec::new());
+        let revised = revise_with(&config, &plan, &review, None, &mut |task, session| {
+            let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("plan.").trim_end_matches(".md").to_string();
+            steps.push((step.clone(), session.map(|s| s.id.clone())));
+            texts.push(std::fs::read_to_string(task).unwrap());
+            answer(&step, session.map(|s| s.id.as_str()))
+        })
+        .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        (revised, steps, texts)
+    }
+
+    #[test]
+    fn a_revision_that_drops_a_rule_of_a_case_goes_back_to_the_planner_and_keeps_the_rule() {
+        let model = |final_state: &str| format!("## Data model\n\nIdentity: one row is one playback.\nCases:\n- Repeat: one row per session.\n- Final state: {final_state}\n\n");
+        let latch = "`completed` never goes back once it is true.";
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-cases-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let first_task = PLAN.find("## Task ").unwrap();
+        std::fs::write(&plan, format!("{}{}{}\n{SESSION}\n", &PLAN[..first_task], model(latch), &PLAN[first_task..])).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let mut texts = Vec::new();
+        let revised = revise_with(&config, &plan, &review, None, &mut |task, _| {
+            let text = std::fs::read_to_string(task).unwrap();
+            texts.push(text.clone());
+            let final_state = if text.contains("Keep the line as it was") { latch } else { "the values of the last poll win." };
+            Ok(format!("Status: done\n\n{}{}{}", model(final_state), task_7(), findings(&[ROW_1, ROW_2])))
+        })
+        .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(texts.len(), 2, "one round of corrections");
+        assert!(texts[1].contains("`Final state`") && texts[1].contains("never goes back") && texts[1].contains("the last poll win"), "{}", texts[1]);
+        assert!(revised.done && revised.text.contains(latch) && !revised.text.contains("the last poll win"), "{}", revised.text);
+    }
+
+    #[test]
+    fn a_checklist_whose_proof_can_drop_out_stops_the_revision_before_a_planner_starts() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-escape-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review, checklist) = (dir.join("plan.md"), dir.join("review.md"), dir.join("checklist.md"));
+        std::fs::write(&plan, format!("{PLAN}\n{SESSION}\n")).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        std::fs::write(&checklist, "- C1 the scan. Check: run it against a real server where possible.\n").unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let error = revise_with(&config, &plan, &review, Some(&checklist), &mut |_, _| panic!("no planner starts")).unwrap_err().to_string();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(error.contains("- C1: \"where possible\""), "{error}");
+    }
+
+    fn section_of(text: &str, heading: &str) -> String {
+        let start = text.find(heading).unwrap();
+        let end = text[start + 1..].find("\n## ").map_or(text.len(), |e| start + 1 + e + 1);
+        text[start..end].to_string()
+    }
+
+    #[test]
+    fn the_planner_of_the_plan_writes_only_the_changed_tickets_and_a_row_for_each_must_fix() {
+        let (revised, steps, texts) = run(&|step, _| {
+            Ok(match step {
+                "revise" => format!("Status: done\n\n{}{}", task_7(), findings(&[ROW_1])),
+                _ => format!("Status: done\n\n{}", findings(&[ROW_1, ROW_2])),
+            })
+        });
+        let session = Some("session-old".to_string());
+        assert_eq!(steps, [("revise".to_string(), session.clone()), ("revise-corrections-1".to_string(), session)]);
+        assert!(texts[0].contains("plan.md") && texts[0].contains("| Finding | Fixed in | Test |\n|---|---|---|") && texts[0].contains("fails both directions"), "{}", texts[0]);
+        assert!(texts[1].contains("Must fix 2 of the plan review has no row"), "{}", texts[1]);
+        assert!(revised.done, "{}", revised.text);
+        let text = &revised.text;
+        assert!(text.contains("a completed record stays closed"), "{text}");
+        for kept in ["## Task 1:", "## Task 4:", "## Task 5:", "## Task 6:", "## Conventions"] {
+            assert_eq!(section_of(text, kept), section_of(PLAN, kept), "{kept} stays byte for byte");
+        }
+        assert_eq!(text.matches("## Plan check").count(), 1, "{text}");
+        assert!(!text.contains("OLD-CHECK") && text.contains(ROW_2.trim_end()), "{text}");
+        assert!(text.ends_with(&format!("{SESSION}\n")) && text.matches("scratchcrew-session").count() == 1, "{text}");
+    }
+
+    #[test]
+    fn reasons_of_the_orchestrator_without_a_must_fix_need_no_row() {
+        let reasons = "1. should fix: task 7 does two jobs. Keep its goal to one record per session.\n";
+        let (revised, steps, texts) = run_review(reasons, &|_, _| Ok(format!("Status: done\n\n{}", task_7())));
+        assert_eq!(steps.len(), 1, "no correction: {steps:?}");
+        assert!(texts[0].contains("task 7 does two jobs"), "{}", texts[0]);
+        assert!(revised.done && revised.text.contains("a completed record stays closed"), "{}", revised.text);
+        assert_eq!(section_of(&revised.text, "## Task 5:"), section_of(PLAN, "## Task 5:"));
+    }
+
+    #[test]
+    fn a_new_planner_revises_the_plan_when_its_session_is_gone() {
+        let (revised, steps, _) = run(&|step, session| match (step, session) {
+            ("revise", Some(_)) => anyhow::bail!("the planner ended with exit status: 1"),
+            _ => Ok(format!("<!-- scratchcrew-session session-new /w/repo /w/plan.revise.md -->\nStatus: done\n\n{}", findings(&[ROW_1, ROW_2]))),
+        });
+        assert_eq!(steps, [("revise".to_string(), Some("session-old".to_string())), ("revise".to_string(), None)]);
+        assert!(revised.done, "{}", revised.text);
+        assert!(revised.text.ends_with("<!-- scratchcrew-session session-new /w/repo /w/plan.revise.md -->\n"), "{}", revised.text);
+        assert_eq!(revised.text.matches("scratchcrew-session").count(), 1, "{}", revised.text);
+    }
+
+    #[test]
+    fn a_review_with_a_must_fix_without_a_number_stops_the_revision_before_a_planner_runs() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        std::fs::write(&plan, PLAN).unwrap();
+        std::fs::write(&review, "Status: done\n\n- must fix: the header is wrong.\n\n**Verdict:** fix first\n").unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let mut asked = 0;
+        let result = revise_with(&config, &plan, &review, None, &mut |_, _| {
+            asked += 1;
+            Ok(String::new())
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+        let error = format!("{:#}", result.expect_err("an unnumbered must fix is no pass"));
+        assert!(error.contains("without a number") && asked == 0, "{error}");
+    }
+
+    #[test]
+    fn a_revision_that_leaves_a_must_fix_without_a_row_is_not_done() {
+        let (revised, steps, _) = run(&|_, _| Ok(format!("Status: done\n\n{}", findings(&[ROW_1]))));
+        assert_eq!(steps.len(), 3, "the revision and two rounds of corrections: {steps:?}");
+        assert!(!revised.done);
+        assert!(revised.text.contains("- error: Must fix 2 of the plan review has no row"), "{}", revised.text);
+    }
+
+    #[test]
+    fn a_revision_that_puts_a_new_ticket_at_the_number_of_another_goes_back_for_the_whole_plan() {
+        let other = task_7().replace("## Task 7: Session tracker (dedup, progress, completion)", "## Task 7: Session store");
+        let whole = format!(
+            "Status: done\n\n{}{}",
+            PLAN.trim_start_matches("Status: done\n\n").replace("## Task 7: Session tracker", "## Task 7: Session store"),
+            findings(&[ROW_1, ROW_2])
+        );
+        let (revised, steps, texts) = run(&|step, _| Ok(if step == "revise" { format!("Status: done\n\n{other}{}", findings(&[ROW_1, ROW_2])) } else { whole.clone() }));
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(texts[0].contains("`## Task N: removed`"), "{}", texts[0]);
+        assert!(texts[1].contains("`Session tracker (dedup, progress, completion)` in the plan, `Session store` in the answer"), "{}", texts[1]);
+        assert!(texts[1].contains("write the whole corrected plan"), "{}", texts[1]);
+        assert!(revised.done && revised.text.contains("## Task 7: Session store (dedup"), "{}", revised.text);
+        assert_eq!(revised.text.matches("## Task 7").count(), 1, "{}", revised.text);
+    }
+}

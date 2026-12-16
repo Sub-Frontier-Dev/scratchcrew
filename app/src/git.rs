@@ -1,0 +1,767 @@
+//! The git steps of scratchcrew: a commit of a work tree, a merge that changes no file before it is known
+//! to be clean, the cleanup of a work tree, the change of a work tree, and the questions to git of
+//! the sandbox.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+
+use crate::config::random_hex;
+
+const IDENTITY: [&str; 4] = ["-c", "user.name=scratchcrew", "-c", "user.email=scratchcrew@localhost"];
+
+/// The start of the name of the branch of each work tree of a worker. `remove_worktree` deletes only
+/// such branches, never one of the user.
+pub const WORKER_BRANCH: &str = "scratchcrew/";
+
+/// How often a step that git can refuse for a lock of another git command is tried, a second apart.
+const TRIES: usize = 5;
+
+/// The work tree of a worker, with the git folder that the repository keeps for it. A command of the
+/// worker can change the file .git of its work tree, and with it the config and the hooks that git
+/// runs. So every git step of scratchcrew on a work tree names this git folder and runs no hook.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    pub work: PathBuf,
+    git_dir: PathBuf,
+}
+
+impl Tree {
+    /// The work tree `work` of the repository `repo`. Its git folder comes from the repository: the
+    /// entry of `worktrees` whose file `gitdir` names `work`, or the one that `git worktree list` gives
+    /// for a checkout. A folder that none names is no work tree of the repository.
+    pub fn of(repo: &Path, work: &Path) -> Result<Tree> {
+        let real = |p: &Path| p.canonicalize().with_context(|| format!("cannot find {}", p.display()));
+        let work = real(work)?;
+        if real(&top(repo)?)? == work {
+            let own = git(At::Repo(repo), &["rev-parse", "--absolute-git-dir"])?;
+            return Ok(Tree { work, git_dir: PathBuf::from(own) });
+        }
+        let common = git_dir(repo)?;
+        if main_checkout(repo).ok().as_ref() == Some(&work) {
+            return Ok(Tree { work, git_dir: common });
+        }
+        for entry in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten() {
+            let named = std::fs::read_to_string(entry.path().join("gitdir")).unwrap_or_default();
+            if Path::new(named.trim()).parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&work) {
+                return Ok(Tree { work, git_dir: entry.path() });
+            }
+        }
+        bail!("{} is no work tree of the repository {}", work.display(), repo.display())
+    }
+}
+
+/// The main checkout of the repository of `repo`: the first that `git worktree list` names, with its
+/// links resolved. The work trees of workers are the others.
+pub fn main_checkout(repo: &Path) -> Result<PathBuf> {
+    let list = git(At::Repo(repo), &["worktree", "list", "--porcelain"])?;
+    let main = list.lines().next().and_then(|line| line.strip_prefix("worktree ")).context("git names no checkout")?;
+    Path::new(main).canonicalize().with_context(|| format!("cannot find {main}"))
+}
+
+#[derive(Clone, Copy)]
+pub enum At<'a> {
+    Repo(&'a Path),
+    Tree(&'a Tree),
+}
+
+impl At<'_> {
+    fn command(&self) -> Command {
+        let mut command = Command::new("git");
+        match self {
+            At::Repo(repo) => {
+                command.arg("-C").arg(repo);
+            }
+            At::Tree(tree) => {
+                command.arg("--git-dir").arg(&tree.git_dir).arg("--work-tree").arg(&tree.work).current_dir(&tree.work);
+                command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+                // A repository that a command makes in the work tree has a config of its own. Git
+                // starts a child git in it for a gitlink, so it is never entered.
+                command.args(["-c", "diff.ignoreSubmodules=all", "-c", "submodule.recurse=false"]);
+            }
+        }
+        command.args(IDENTITY);
+        command
+    }
+
+    fn folder(&self) -> &Path {
+        match self {
+            At::Repo(repo) => repo,
+            At::Tree(tree) => &tree.work,
+        }
+    }
+}
+
+fn run(at: At, arguments: &[&str], index: Option<&Path>) -> Result<(i32, String, String)> {
+    let mut command = at.command();
+    command.args(arguments).stdin(Stdio::null());
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command.output().context("cannot run git")?;
+    Ok((output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).trim_end().to_string(), String::from_utf8_lossy(&output.stderr).trim().to_string()))
+}
+
+fn git(at: At, arguments: &[&str]) -> Result<String> {
+    let (status, out, err) = run(at, arguments, None)?;
+    if status != 0 {
+        bail!("git {} failed in {}: {err}", arguments.join(" "), at.folder().display());
+    }
+    Ok(out)
+}
+
+pub fn output(at: At, arguments: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    let mut child = at
+        .command()
+        .args(arguments)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot run git")?;
+    if let (Some(mut stdin), Some(bytes)) = (child.stdin.take(), input) {
+        use std::io::Write;
+        stdin.write_all(bytes)?;
+    }
+    let done = child.wait_with_output()?;
+    if !done.status.success() {
+        bail!("git {} failed:\n{}", arguments.join(" "), String::from_utf8_lossy(&done.stderr).trim());
+    }
+    Ok(done.stdout)
+}
+
+/// The git folder that all work trees of the repository share, where the lock of the work trees
+/// lies. In a linked work tree, `--absolute-git-dir` names the folder of that work tree alone.
+pub fn git_dir(repo: &Path) -> Result<PathBuf> {
+    Ok(PathBuf::from(git(At::Repo(repo), &["rev-parse", "--path-format=absolute", "--git-common-dir"])?))
+}
+
+/// The lock that `scratchcrew delegate` takes while it makes a work tree from the staged changes.
+/// A merge holds it, so that no work tree starts from a half-merged state.
+pub fn lock(repo: &Path) -> Result<crate::flock::Held> {
+    let path = git_dir(repo)?.join("scratchcrew-worktree.lock");
+    crate::flock::Held::wait(crate::flock::open(&path)?).with_context(|| format!("cannot lock {}", path.display()))
+}
+
+/// The files that tools make as a side effect, which a change never holds unless the project
+/// tracks them: data in worker/byproducts.gitignore.
+const BYPRODUCTS: &str = include_str!("../../worker/byproducts.gitignore");
+
+/// The whole state of a work tree, also the files that are not added, without the byproducts of
+/// tools, as one commit on `parent`. The work tree and its index stay as they are.
+pub fn snapshot(tree: &Tree, parent: &str) -> Result<String> {
+    let index = std::env::temp_dir().join(format!("scratchcrew-run-index-{}", random_hex(6)));
+    // The byproducts of tools stay out, also in a project whose .gitignore does not name them yet.
+    let excluded = index.with_extension("exclude");
+    std::fs::write(&excluded, BYPRODUCTS).context("cannot write the list of byproducts")?;
+    let exclude = format!("core.excludesFile={}", excluded.display());
+    let made = (|| {
+        let step = |arguments: &[&str]| -> Result<String> {
+            let (status, out, err) = run(At::Tree(tree), arguments, Some(&index))?;
+            if status != 0 {
+                bail!("git {} failed in {}: {err}", arguments.join(" "), tree.work.display());
+            }
+            Ok(out)
+        };
+        step(&["read-tree", "HEAD"])?;
+        step(&["-c", &exclude, "add", "-A"])?;
+        let made = step(&["write-tree"])?;
+        git(At::Tree(tree), &["commit-tree", &made, "-p", parent, "-m", "scratchcrew: change of a worker"])
+    })();
+    let _ = std::fs::remove_file(&index);
+    let _ = std::fs::remove_file(&excluded);
+    made
+}
+
+pub fn commit_of(tree: &Tree, revision: &str) -> Result<String> {
+    git(At::Tree(tree), &["rev-parse", "--verify", &format!("{revision}^{{commit}}")])
+}
+
+/// The paths that differ between two commits, by their names in `to`. A renamed file counts as new.
+pub fn changed_paths(tree: &Tree, from: &str, to: &str) -> Result<Vec<String>> {
+    let out = git(At::Tree(tree), &["diff", "--name-only", "-z", "--no-renames", from, to])?;
+    Ok(out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+}
+
+pub fn folders(tree: &Tree, commit: &str) -> Result<Vec<String>> {
+    let out = git(At::Tree(tree), &["ls-tree", "-r", "-d", "--name-only", "-z", commit])?;
+    Ok(out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+}
+
+pub fn file_diff(tree: &Tree, from: &str, to: &str, path: &str) -> Result<String> {
+    git(At::Tree(tree), &["--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", from, to, "--", path])
+}
+
+/// The staged changes of the repository, as a tree and as a commit on HEAD.
+fn staged(repo: &Path) -> Result<(String, String)> {
+    let tree = git(At::Repo(repo), &["write-tree"])?;
+    let commit = git(At::Repo(repo), &["commit-tree", &tree, "-p", "HEAD", "-m", "scratchcrew: staged changes"])?;
+    Ok((tree, commit))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Merge {
+    Clean(Vec<String>),
+    Conflict(Vec<String>),
+    /// The repository refused the change, for example over a file with changes that are not staged.
+    Refused(String),
+}
+
+/// Merge the change from `base` to `change` into the staged changes and the files of the
+/// repository. Nothing changes if the merge has a conflict.
+pub fn merge(repo: &Path, base: &str, change: &str) -> Result<Merge> {
+    let _lock = lock(repo)?;
+    let (tree, ours) = staged(repo)?;
+    let (status, out, err) = run(At::Repo(repo), &["merge-tree", "--write-tree", "--name-only", &format!("--merge-base={base}"), &ours, change], None)?;
+    match status {
+        0 => {}
+        1 => {
+            let files = out.lines().skip(1).take_while(|l| !l.is_empty()).map(str::to_string).collect();
+            return Ok(Merge::Conflict(files));
+        }
+        _ => bail!("git merge-tree failed: {err}"),
+    }
+    let merged = out.lines().next().unwrap_or_default().to_string();
+    if merged == tree {
+        return Ok(Merge::Clean(Vec::new()));
+    }
+    let files: Vec<String> = git(At::Repo(repo), &["diff-tree", "-r", "--name-only", &tree, &merged])?.lines().map(str::to_string).collect();
+    // This refuses to overwrite a file with changes that are not staged, and changes nothing then.
+    let (status, _, err) = run(At::Repo(repo), &["read-tree", "-m", "-u", &tree, &merged], None)?;
+    if status != 0 {
+        return Ok(Merge::Refused(err));
+    }
+    Ok(Merge::Clean(files))
+}
+
+pub fn current(repo: &Path) -> Result<String> {
+    let _lock = lock(repo)?;
+    Ok(staged(repo)?.1)
+}
+
+pub fn same_files(repo: &Path, a: &str, b: &str) -> Result<bool> {
+    let tree = |commit: &str| git(At::Repo(repo), &["rev-parse", &format!("{commit}^{{tree}}")]);
+    Ok(tree(a)? == tree(b)?)
+}
+
+/// Merge `theirs` into a work tree, so that its worker can resolve a conflict with the work of
+/// other tasks. `base` is the commit that the work tree started from. The merge compares the work
+/// tree and `theirs`, both as commits on `base`, so it sees only what changed since then and not
+/// each file that the staged state of the repository holds as new. The result goes into the files
+/// of the work tree, with conflict markers. No `git commit` runs, so no hook runs outside the
+/// sandbox, and no merge state stays. A conflict without text markers, such as in a binary file or
+/// in a file that one side deleted, is an error: a worker cannot resolve it by editing. Gives the
+/// commit of `theirs` on `base`, the next start of the work tree, and the conflict files.
+pub fn merge_into_worktree(tree: &Tree, theirs: &str, base: &str) -> Result<(String, Vec<String>)> {
+    let merged_tree = git(At::Tree(tree), &["rev-parse", &format!("{theirs}^{{tree}}")])?;
+    let theirs = git(At::Tree(tree), &["commit-tree", &merged_tree, "-p", base, "-m", "scratchcrew: the work of other tasks"])?;
+    let ours = snapshot(tree, base)?;
+    let (status, out, err) = run(At::Tree(tree), &["merge-tree", "--write-tree", "--name-only", &format!("--merge-base={base}"), &ours, &theirs], None)?;
+    if status > 1 {
+        bail!("git merge-tree failed in {}: {err}", tree.work.display());
+    }
+    let merged = out.lines().next().unwrap_or_default().to_string();
+    let conflicts: Vec<String> = if status == 1 { out.lines().skip(1).take_while(|l| !l.is_empty()).map(str::to_string).collect() } else { Vec::new() };
+    let unmarked: Vec<&String> = conflicts
+        .iter()
+        .filter(|file| {
+            let (code, text, _) = run(At::Tree(tree), &["cat-file", "-p", &format!("{merged}:{file}")], None).unwrap_or((1, String::new(), String::new()));
+            code != 0 || !text.lines().any(|l| l.starts_with("<<<<<<< "))
+        })
+        .collect();
+    if !unmarked.is_empty() {
+        let names: Vec<&str> = unmarked.iter().map(|f| f.as_str()).collect();
+        bail!("a conflict in {} has no text markers (a binary file, or a file that one side deleted), so a worker cannot resolve it", names.join(", "));
+    }
+    git(At::Tree(tree), &["read-tree", "--reset", "-u", &merged])?;
+    Ok((theirs, conflicts))
+}
+
+/// A conflict marker is a line that starts with seven < or > and a space.
+pub fn markers(worktree: &Path, files: &[String]) -> Vec<String> {
+    let marked = |text: &str| text.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "));
+    files.iter().filter(|f| std::fs::read_to_string(worktree.join(f)).is_ok_and(|t| marked(&t))).cloned().collect()
+}
+
+/// The folder of the work trees of the workers: SCRATCHCREW_WORKTREES, or `.cache/scratchcrew-worktrees` in the home folder.
+pub fn worktrees_folder() -> Result<PathBuf> {
+    match std::env::var_os("SCRATCHCREW_WORKTREES").filter(|v| !v.is_empty()) {
+        Some(folder) => Ok(PathBuf::from(folder)),
+        None => Ok(crate::config::home()?.join(".cache/scratchcrew-worktrees")),
+    }
+}
+
+/// How a worker gets its work tree: on a branch, whose change `scratchcrew take` brings back, or as a
+/// copy that nobody takes back, for a reviewer who runs the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum TreeKind {
+    Branch,
+    Detach,
+}
+
+/// Makes the work tree of a worker of `role` in `base` and gives its folder, ROLE-XXXXXX. It starts
+/// from `start`, else from HEAD with the staged changes of the repository, as `scratchcrew take` stages
+/// the result of a worker without a commit. The branch of a tree that does not start from HEAD
+/// keeps its start in the key `crewbase`, so that `scratchcrew take` brings back only what the worker
+/// changed. Only one worker at a time makes its tree (`lock`), and a step that a lock of git
+/// refuses is tried again, never skipped.
+pub fn add_worktree(repo: &Path, base: &Path, role: &str, tree: TreeKind, start: Option<&str>) -> Result<PathBuf> {
+    std::fs::create_dir_all(base).with_context(|| format!("cannot make {}", base.display()))?;
+    let work = loop {
+        let work = base.join(format!("{role}-{}", random_hex(3)));
+        // Only the user reads a work tree, as with mktemp: it can hold untracked files, such as .env.
+        match std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&work) {
+            Ok(()) => break work,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot make {}", work.display())),
+        }
+    };
+    let _lock = lock(repo)?;
+    let start = match start {
+        Some(start) => start.to_string(),
+        None if run(At::Repo(repo), &["diff", "--cached", "--quiet"], None)?.0 == 1 => {
+            retried(|| staged(repo)).context("cannot read the staged changes, so the worker would start without them")?.1
+        }
+        None => "HEAD".to_string(),
+    };
+    let name = work.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let branch = format!("{WORKER_BRANCH}{name}");
+    let path = work.to_string_lossy();
+    let arguments: Vec<&str> = match tree {
+        TreeKind::Detach => vec!["worktree", "add", "--quiet", "--detach", &path, &start],
+        TreeKind::Branch => vec!["worktree", "add", "--quiet", "-b", &branch, &path, &start],
+    };
+    retried(|| git(At::Repo(repo), &arguments)).with_context(|| format!("cannot make a work tree in {}", work.display()))?;
+    if tree == TreeKind::Branch && start != "HEAD" {
+        git(At::Repo(repo), &["config", &format!("branch.{branch}.crewbase"), &start])?;
+    }
+    Ok(work)
+}
+
+fn retried<T>(step: impl Fn() -> Result<T>) -> Result<T> {
+    let mut outcome = step();
+    for _ in 1..TRIES {
+        if outcome.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        outcome = step();
+    }
+    outcome
+}
+
+pub fn remove_worktree(repo: &Path, worktree: &Path) {
+    // The branch comes from the git folder that the repository keeps for the work tree, not from
+    // its file .git, which the worker could change.
+    let tree = Tree::of(repo, worktree);
+    let branch = tree.as_ref().map_or(String::new(), |tree| git(At::Tree(tree), &["branch", "--show-current"]).unwrap_or_default());
+    // git removes a work tree only if its file .git still names its git folder, so a worker that
+    // changed it would leave the tree and its branch behind.
+    if let Ok(tree) = &tree {
+        restore_git_file(tree);
+    }
+    let removed = git(At::Repo(repo), &["worktree", "remove", "--force", &worktree.to_string_lossy()]);
+    // git gives up on a folder that a tool left read only, and forgets the work tree all the same.
+    // Then scratchcrew removes the rest, but only of a linked work tree on a branch of a worker, never of
+    // a main checkout.
+    if removed.is_err()
+        && branch.starts_with(WORKER_BRANCH)
+        && let Ok(tree) = &tree
+        && tree.git_dir.parent().and_then(Path::file_name) == Some("worktrees".as_ref())
+    {
+        if let Err(e) = crate::shared_files::remove_tree(&tree.work) {
+            eprintln!("scratchcrew: cannot remove the work tree {}: {e}", tree.work.display());
+        }
+        let _ = git(At::Repo(repo), &["worktree", "prune"]);
+    }
+    if branch.starts_with(WORKER_BRANCH) {
+        let _ = git(At::Repo(repo), &["config", "--unset", &format!("branch.{branch}.crewbase")]);
+        let _ = git(At::Repo(repo), &["branch", "-D", &branch]);
+    }
+}
+
+/// Writes the file .git of a work tree again, as git made it. A folder of that name goes first, and
+/// a link there is replaced, not followed.
+fn restore_git_file(tree: &Tree) {
+    let file = tree.work.join(".git");
+    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_dir()) {
+        let _ = std::fs::remove_dir_all(&file);
+    }
+    let _ = crate::shared_files::write_whole(&file, format!("gitdir: {}\n", tree.git_dir.display()).as_bytes());
+}
+
+/// Keeps a commit of the worker `id` for good under refs/scratchcrew/work, and gives the name of the ref.
+pub fn keep_work(repo: &Path, id: &str, commit: &str) -> Result<String> {
+    let name = format!("refs/scratchcrew/work/{id}");
+    git(At::Repo(repo), &["update-ref", &name, commit])?;
+    Ok(name)
+}
+
+/// The files that a commit changes on its parent, each after a letter for the kind of its change.
+pub fn changed_in(repo: &Path, commit: &str) -> Result<String> {
+    git(At::Repo(repo), &["diff", "--name-status", &format!("{commit}~1"), commit])
+}
+
+/// True if git ignores this path of the checkout, as it ignores a file with secrets such as .env.
+pub fn ignored(repo: &Path, relative: &Path) -> bool {
+    run(At::Repo(repo), &["check-ignore", "-q", "--", &relative.to_string_lossy()], None).is_ok_and(|(code, _, _)| code == 0)
+}
+
+pub fn top(folder: &Path) -> Result<PathBuf> {
+    Ok(PathBuf::from(git(At::Repo(folder), &["rev-parse", "--show-toplevel"])?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(folder: &Path, arguments: &[&str]) -> String {
+        git(At::Repo(folder), arguments).unwrap()
+    }
+
+    #[test]
+    fn a_worker_gets_a_work_tree_from_head_its_staged_changes_or_a_given_commit() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-worktree-{}", random_hex(6)));
+        let (repo, base) = (root.join("repo"), root.join("trees"));
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "a.txt"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let head = sh(&repo, &["rev-parse", "HEAD"]);
+        let branch_of = |work: &Path| sh(work, &["branch", "--show-current"]);
+        let plain = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
+        let name = plain.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("coder-") && name.len() == "coder-".len() + 6, "{name}");
+        assert_eq!(crate::workers::role_in_folder(&plain.to_string_lossy()), Some("coder".into()));
+        assert_eq!(branch_of(&plain), format!("{WORKER_BRANCH}{name}"));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&plain).unwrap().permissions().mode() & 0o777, 0o700, "only the user reads a work tree");
+        assert_eq!(git_dir(&plain).unwrap(), git_dir(&repo).unwrap(), "the work trees of a repository share one lock");
+        assert!(run(At::Repo(&repo), &["config", &format!("branch.{WORKER_BRANCH}{name}.crewbase")], None).unwrap().0 != 0);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        sh(&repo, &["add", "a.txt"]);
+        let staged = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
+        assert_eq!(std::fs::read_to_string(staged.join("a.txt")).unwrap(), "two\n");
+        let start = sh(&repo, &["config", &format!("branch.{}.crewbase", branch_of(&staged))]);
+        assert_eq!(sh(&repo, &["rev-parse", &format!("{start}^")]), head, "the start is a commit on HEAD");
+        let copy = add_worktree(&repo, &base, "task-reviewer", TreeKind::Detach, Some(&head)).unwrap();
+        assert_eq!(branch_of(&copy), "", "a copy is on no branch");
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one\n");
+        remove_worktree(&repo, &staged);
+        assert!(!staged.exists() && sh(&repo, &["branch", "--list", &format!("{WORKER_BRANCH}*")]).lines().count() == 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_change_of_a_worker_leaves_out_the_byproducts_of_tools() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-byproducts-{}", random_hex(6)));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join("kept")).unwrap();
+        sh(&repo, &["init", "-q"]);
+        // A file of a kind that is mostly a byproduct, but that the project tracks.
+        std::fs::write(repo.join("kept/old.pyc"), "tracked").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let head = sh(&repo, &["rev-parse", "HEAD"]);
+        let work = add_worktree(&repo, &root.join("trees"), "coder", TreeKind::Branch, None).unwrap();
+        for (file, text) in [
+            ("src/Main.kt", "fun main() {}"),
+            ("scripts/fake.py", "print(1)"),
+            ("scripts/__pycache__/fake.cpython-315.pyc", "x"),
+            (".kotlin/errors/errors-1.log", "x"),
+            ("tool.pyc", "x"),
+            ("web/node_modules/a/index.js", "x"),
+            ("kept/old.pyc", "changed"),
+        ] {
+            std::fs::create_dir_all(work.join(file).parent().unwrap()).unwrap();
+            std::fs::write(work.join(file), text).unwrap();
+        }
+        let commit = snapshot(&Tree::of(&repo, &work).unwrap(), &head).unwrap();
+        let files = sh(&repo, &["ls-tree", "-r", "--name-only", &commit]);
+        let files: Vec<&str> = files.lines().collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(files, ["kept/old.pyc", "scripts/fake.py", "src/Main.kt"]);
+    }
+
+    #[test]
+    fn a_work_tree_from_the_staged_state_gets_only_the_real_conflict() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{}", random_hex(6)));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let head = sh(&repo, &["rev-parse", "HEAD"]);
+        std::fs::write(repo.join("base.txt"), "base\n").unwrap();
+        std::fs::write(repo.join("shared.txt"), "first\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        let start = current(&repo).unwrap();
+        let tree = |name: &str| {
+            let path = root.join(name);
+            sh(&repo, &["worktree", "add", "-q", "-b", &format!("scratchcrew/{name}"), &path.to_string_lossy(), &start]);
+            path
+        };
+        let (left, right, probe) = (tree("left"), tree("right"), tree("probe"));
+        std::fs::write(left.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
+        std::fs::write(left.join("shared.txt"), "first\nleft\n").unwrap();
+        std::fs::write(right.join("a.txt"), "uno\ntwo\nthree\n").unwrap();
+        std::fs::write(probe.join("a.txt"), "uno\ntwo\nthree\n").unwrap();
+        let one = snapshot(&Tree::of(&repo, &left).unwrap(), &start).unwrap();
+        assert!(matches!(merge(&repo, &start, &one).unwrap(), Merge::Clean(_)));
+        let two = snapshot(&Tree::of(&repo, &right).unwrap(), &start).unwrap();
+        assert_eq!(merge(&repo, &start, &two).unwrap(), Merge::Conflict(vec!["a.txt".into()]));
+
+        // With the commit of the repository as the base, the files of the base task count as
+        // added on both sides, and their changes since then become conflicts too.
+        let (_, wrong) = merge_into_worktree(&Tree::of(&repo, &probe).unwrap(), &current(&repo).unwrap(), &head).unwrap();
+        assert!(wrong.contains(&"shared.txt".to_string()), "{wrong:?}");
+        let (theirs, conflicts) = merge_into_worktree(&Tree::of(&repo, &right).unwrap(), &current(&repo).unwrap(), &start).unwrap();
+        assert_eq!(conflicts, vec!["a.txt".to_string()], "the files of the base and of the first task are no conflict");
+        assert_eq!(std::fs::read_to_string(right.join("shared.txt")).unwrap(), "first\nleft\n");
+        std::fs::write(right.join("a.txt"), "UNO\ntwo\nthree\n").unwrap();
+        let resolved = snapshot(&Tree::of(&repo, &right).unwrap(), &theirs).unwrap();
+        assert!(matches!(merge(&repo, &theirs, &resolved).unwrap(), Merge::Clean(files) if files == ["a.txt"]));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "UNO\ntwo\nthree\n");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn repo_with_tree(name: &str) -> (PathBuf, PathBuf, PathBuf, String) {
+        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{name}-{}", random_hex(6)));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let start = sh(&repo, &["rev-parse", "HEAD"]);
+        let tree = root.join("tree");
+        sh(&repo, &["worktree", "add", "-q", "-b", "scratchcrew/tree", &tree.to_string_lossy(), &start]);
+        (root, repo, tree, start)
+    }
+
+    fn other_task(repo: &Path, file: &str, text: &str) -> String {
+        std::fs::write(repo.join(file), text).unwrap();
+        sh(repo, &["add", "-A"]);
+        current(repo).unwrap()
+    }
+
+    #[test]
+    fn a_second_round_gets_only_its_new_conflict() {
+        let (root, repo, tree, start) = repo_with_tree("rounds");
+        std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
+        other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
+        let first = other_task(&repo, "b.txt", "b1\n");
+        let (theirs, conflicts) = merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &first, &start).unwrap();
+        assert_eq!(conflicts, vec!["a.txt".to_string()]);
+        std::fs::write(tree.join("a.txt"), "UNO\ntwo\nthree\n").unwrap();
+        let second = other_task(&repo, "b.txt", "b2\n");
+        let (_, conflicts) = merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &second, &theirs).unwrap();
+        assert!(conflicts.is_empty(), "a file that only other tasks changed is no conflict: {conflicts:?}");
+        assert_eq!(std::fs::read_to_string(tree.join("b.txt")).unwrap(), "b2\n");
+        assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "UNO\ntwo\nthree\n");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_merge_round_runs_no_hook_of_the_repository() {
+        let (root, repo, tree, start) = repo_with_tree("hooks");
+        sh(&repo, &["config", "core.hooksPath", ".hooks"]);
+        std::fs::create_dir_all(tree.join(".hooks")).unwrap();
+        let probe = root.join("hook-ran");
+        for hook in ["post-commit", "prepare-commit-msg", "pre-commit", "post-merge", "post-checkout"] {
+            let file = tree.join(".hooks").join(hook);
+            crate::testing::script(&file, &format!("#!/bin/sh\necho {hook} >> {}\n", probe.display())).unwrap();
+        }
+        std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
+        let theirs = other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
+        merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &theirs, &start).unwrap();
+        assert!(!probe.exists(), "a hook ran: {}", std::fs::read_to_string(&probe).unwrap_or_default());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn each_checkout_gets_its_own_git_folder_and_a_stranger_none() {
+        let (root, repo, tree, _) = repo_with_tree("own");
+        let head = |of: &Tree| git(At::Tree(of), &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        let main = sh(&repo, &["branch", "--show-current"]);
+        assert_eq!(head(&Tree::of(&repo, &repo).unwrap()), main);
+        assert_eq!(head(&Tree::of(&repo, &tree).unwrap()), "scratchcrew/tree");
+        assert_eq!(head(&Tree::of(&tree, &tree).unwrap()), "scratchcrew/tree", "a linked checkout as the repository");
+        assert_eq!(head(&Tree::of(&tree, &repo).unwrap()), main);
+        let stranger = root.join("stranger");
+        std::fs::create_dir(&stranger).unwrap();
+        assert!(Tree::of(&repo, &stranger).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_work_tree_whose_git_file_points_elsewhere_runs_nothing_of_that_git_folder() {
+        let (root, repo, tree, start) = repo_with_tree("pointer");
+        // A command of the worker makes a git folder with a clean filter and a hook, and points .git at it.
+        let evil = tree.join(".evil");
+        sh(&root, &["init", "-q", "--bare", &evil.to_string_lossy()]);
+        let marker = root.join("ran");
+        let run = format!("sh -c 'touch {}; cat'", marker.display());
+        let evil_dir = evil.to_string_lossy().into_owned();
+        sh(&root, &["--git-dir", &evil_dir, "config", "core.bare", "false"]);
+        sh(&root, &["--git-dir", &evil_dir, "config", "filter.evil.clean", &run]);
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
+        std::fs::write(tree.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        // scratchcrew finds the git folder from the repository, and its steps run nothing of the other one.
+        let found = Tree::of(&repo, &tree).unwrap();
+        snapshot(&found, &start).unwrap();
+        let _ = crate::change::of(&repo, &tree, None);
+        let _ = crate::take::changed_files(&repo, &tree);
+        assert!(!marker.exists(), "a filter of the git folder of the worker ran outside the sandbox");
+        std::fs::write(tree.join("a.txt"), "changed again\n").unwrap();
+        let _ = Command::new("git").arg("-C").arg(&tree).args(["add", "-A"]).output();
+        assert!(marker.exists(), "the test does not reach the filter");
+        std::fs::remove_file(&marker).unwrap();
+        remove_worktree(&repo, &tree);
+        assert!(!marker.exists(), "the removal ran the filter");
+        assert!(!tree.exists(), "the work tree stays behind");
+        assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "its branch stays behind");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn git_never_enters_a_repository_that_a_command_made_in_the_work_tree() {
+        let (root, repo, tree, _) = repo_with_tree("nested");
+        // A repository in the work tree with a program of its own, which a child git would run.
+        let nested = tree.join("sub");
+        sh(&tree, &["init", "-q", "sub"]);
+        std::fs::write(nested.join("f"), "x\n").unwrap();
+        sh(&nested, &["add", "f"]);
+        sh(&nested, &["commit", "-qm", "s"]);
+        let marker = root.join("ran");
+        sh(&nested, &["config", "filter.evil.clean", &format!("sh -c 'touch {}; cat'", marker.display())]);
+        std::fs::write(nested.join(".gitattributes"), "* filter=evil\n").unwrap();
+        let found = Tree::of(&repo, &tree).unwrap();
+        // A merge of a snapshot puts the nested repository into the index of the work tree as a gitlink.
+        git(At::Tree(&found), &["add", "sub"]).unwrap();
+        std::fs::write(nested.join("f"), "y\n").unwrap();
+        let _ = run(At::Tree(&found), &["status", "--porcelain"], None);
+        let _ = run(At::Tree(&found), &["diff", "--stat"], None);
+        assert!(!marker.exists(), "git ran a program of a repository in the work tree");
+        // Without the settings of At, git enters it.
+        let _ = Command::new("git").arg("-C").arg(&tree).args(["status", "--porcelain"]).output();
+        assert!(marker.exists(), "the test does not reach the nested repository");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_work_tree_with_folders_that_a_tool_left_read_only_is_removed_with_its_branch() {
+        let (root, repo, tree, _) = repo_with_tree("read-only");
+        crate::room::tests::leave_read_only_folders(&tree.join("build"));
+        remove_worktree(&repo, &tree);
+        assert!(!tree.exists(), "the work tree stays behind");
+        assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "its branch stays behind");
+        crate::room::tests::leave_read_only_folders(&repo.join("build"));
+        remove_worktree(&repo, &repo);
+        assert!(repo.join("a.txt").is_file() && repo.join("build/rootfs/usr/sbin/file").is_file(), "the main checkout went");
+        crate::shared_files::remove_tree(&root).unwrap();
+    }
+
+    #[test]
+    fn a_work_tree_whose_git_file_is_a_link_or_a_folder_is_removed_without_harm() {
+        for kind in ["link", "folder"] {
+            let (root, repo, tree, _) = repo_with_tree(kind);
+            let victim = root.join("victim");
+            std::fs::write(&victim, "keep\n").unwrap();
+            std::fs::remove_file(tree.join(".git")).unwrap();
+            match kind {
+                "link" => std::os::unix::fs::symlink(&victim, tree.join(".git")).unwrap(),
+                _ => std::fs::create_dir_all(tree.join(".git/objects")).unwrap(),
+            }
+            remove_worktree(&repo, &tree);
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "{kind}: a write went through the link");
+            assert!(!tree.exists(), "{kind}: the work tree stays behind");
+            assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "{kind}: its branch stays behind");
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_conflict_without_markers_is_an_error() {
+        let (root, repo, tree, start) = repo_with_tree("binary");
+        std::fs::write(tree.join("b.txt"), b"\x00\x01ours").unwrap();
+        let theirs = other_task(&repo, "b.txt", "\u{0}\u{2}theirs");
+        let error = merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &theirs, &start).unwrap_err().to_string();
+        assert!(error.contains("b.txt") && error.contains("no text markers"), "{error}");
+        assert_eq!(std::fs::read(tree.join("b.txt")).unwrap(), b"\x00\x01ours", "the work tree stays as it was");
+        let (root2, repo2, tree2, start2) = repo_with_tree("deleted");
+        std::fs::remove_file(tree2.join("b.txt")).unwrap();
+        let theirs2 = other_task(&repo2, "b.txt", "b changed\n");
+        assert!(merge_into_worktree(&Tree::of(&repo2, &tree2).unwrap(), &theirs2, &start2).unwrap_err().to_string().contains("no text markers"));
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(root2).unwrap();
+    }
+
+    #[test]
+    fn changes_merge_in_order_and_a_conflict_changes_nothing() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{}", random_hex(6)));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let head = sh(&repo, &["rev-parse", "HEAD"]);
+        let tree = |name: &str| {
+            let path = root.join(name);
+            sh(&repo, &["worktree", "add", "-q", "-b", &format!("scratchcrew/{name}"), &path.to_string_lossy()]);
+            path
+        };
+        let (first, second, third) = (tree("first"), tree("second"), tree("third"));
+        std::fs::write(first.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
+        std::fs::write(first.join("new.txt"), "new\n").unwrap();
+        std::fs::write(second.join("a.txt"), "one\ntwo\nTHREE\n").unwrap();
+        std::fs::write(third.join("a.txt"), "uno\ntwo\nthree\n").unwrap();
+
+        let one = snapshot(&Tree::of(&repo, &first).unwrap(), &head).unwrap();
+        assert_eq!(merge(&repo, &head, &one).unwrap(), Merge::Clean(vec!["a.txt".into(), "new.txt".into()]));
+        let two = snapshot(&Tree::of(&repo, &second).unwrap(), &head).unwrap();
+        assert_eq!(merge(&repo, &head, &two).unwrap(), Merge::Clean(vec!["a.txt".into()]));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "ONE\ntwo\nTHREE\n");
+        assert_eq!(sh(&repo, &["rev-parse", "HEAD"]), head, "nothing is committed");
+        assert!(sh(&repo, &["diff", "--cached", "--name-only"]).contains("new.txt"));
+
+        let three = snapshot(&Tree::of(&repo, &third).unwrap(), &head).unwrap();
+        assert_eq!(merge(&repo, &head, &three).unwrap(), Merge::Conflict(vec!["a.txt".into()]));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "ONE\ntwo\nTHREE\n");
+
+        std::fs::write(first.join("new.txt"), "newer\n").unwrap();
+        let fixed = snapshot(&Tree::of(&repo, &first).unwrap(), &head).unwrap();
+        assert_eq!(merge(&repo, &one, &fixed).unwrap(), Merge::Clean(vec!["new.txt".into()]));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "ONE\ntwo\nTHREE\n");
+
+        // A file of the repository that is not staged is never overwritten.
+        std::fs::write(repo.join("other.txt"), "mine\n").unwrap();
+        std::fs::write(second.join("other.txt"), "theirs\n").unwrap();
+        let again = snapshot(&Tree::of(&repo, &second).unwrap(), &head).unwrap();
+        assert!(matches!(merge(&repo, &two, &again).unwrap(), Merge::Refused(_)));
+        assert_eq!(std::fs::read_to_string(repo.join("other.txt")).unwrap(), "mine\n");
+        assert_eq!(std::fs::read_to_string(repo.join("new.txt")).unwrap(), "newer\n");
+
+        let now = current(&repo).unwrap();
+        let (now, conflicts) = merge_into_worktree(&Tree::of(&repo, &third).unwrap(), &now, &head).unwrap();
+        assert_eq!(conflicts, vec!["a.txt".to_string()]);
+        assert_eq!(markers(&third, &["a.txt".into()]), vec!["a.txt".to_string()]);
+        assert!(std::fs::read_to_string(third.join("new.txt")).is_ok(), "the clean parts of the merge are in the work tree");
+        std::fs::write(third.join("a.txt"), "UNO\ntwo\nTHREE\n").unwrap();
+        assert!(markers(&third, &["a.txt".into()]).is_empty());
+        let resolved = snapshot(&Tree::of(&repo, &third).unwrap(), &now).unwrap();
+        assert!(matches!(merge(&repo, &now, &resolved).unwrap(), Merge::Clean(files) if files == ["a.txt"]));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "UNO\ntwo\nTHREE\n");
+
+        remove_worktree(&repo, &first);
+        assert!(!first.exists());
+        assert!(sh(&repo, &["branch", "--list", "scratchcrew/first"]).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

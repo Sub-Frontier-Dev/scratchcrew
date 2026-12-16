@@ -1,0 +1,396 @@
+//! The container socket of a worker: a socket in its room that passes the calls of its commands to
+//! the container service, as `policy.rs` decides. All workers share one service of the user, which
+//! shows and removes every container of the user, so without it a worker could stop the test
+//! database of another.
+//!
+//! The server reads only the head of each call, and the body of a call that makes a thing. It asks
+//! the service to close the connection after each answer, so the rest of a call and its answer,
+//! also a stream of logs or of an exec, pass as bytes.
+
+pub mod clean;
+pub mod forward;
+pub mod policy;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+
+use policy::{Fixed, Kind, Made, Route};
+
+use crate::room::Room;
+
+/// The most bytes of the head of a call, and of the body of a call that makes a thing.
+const MOST_HEAD: usize = 64 * 1024;
+const MOST_BODY: usize = 16 * 1024 * 1024;
+
+struct Head {
+    method: String,
+    target: String,
+    version: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Head {
+    fn parse(bytes: &[u8]) -> Result<Head> {
+        let text = std::str::from_utf8(bytes).context("the head of the call is no text")?;
+        let mut lines = text.split("\r\n");
+        let mut first = lines.next().unwrap_or_default().split(' ');
+        let (method, target, version) = (first.next(), first.next(), first.next());
+        let (Some(method), Some(target), Some(version)) = (method, target, version) else { bail!("the call has no request line") };
+        let headers = lines.filter(|l| !l.is_empty()).filter_map(|l| l.split_once(':')).map(|(n, v)| (n.trim().to_string(), v.trim().to_string())).collect();
+        Ok(Head { method: method.into(), target: target.into(), version: version.into(), headers })
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+
+    fn set(&mut self, name: &str, value: Option<String>) {
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        if let Some(value) = value {
+            self.headers.push((name.into(), value));
+        }
+    }
+
+    fn render(&self) -> Vec<u8> {
+        let mut out = format!("{} {} {}\r\n", self.method, self.target, self.version);
+        for (name, value) in &self.headers {
+            out.push_str(&format!("{name}: {value}\r\n"));
+        }
+        out.push_str("\r\n");
+        out.into_bytes()
+    }
+}
+
+async fn read_head(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buffer.split_off(end + 4);
+            buffer.truncate(end);
+            return Ok(Some((buffer, rest)));
+        }
+        if buffer.len() > MOST_HEAD {
+            bail!("the head of the call is longer than {MOST_HEAD} bytes");
+        }
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            return if buffer.is_empty() { Ok(None) } else { bail!("the call ended inside its head") };
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+}
+
+async fn read_body(stream: &mut (impl AsyncRead + Unpin), head: &Head, mut rest: Vec<u8>) -> Result<Vec<u8>> {
+    let chunked = head.header("Transfer-Encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+    let length: usize = if chunked { 0 } else { head.header("Content-Length").map_or(Ok(0), str::parse).context("a wrong Content-Length")? };
+    let mut chunk = [0u8; 8192];
+    loop {
+        let done = if chunked { dechunk(&rest)? } else { (rest.len() >= length).then(|| rest[..length].to_vec()) };
+        if let Some(body) = done {
+            return Ok(body);
+        }
+        if rest.len() > MOST_BODY {
+            bail!("the body of the call is longer than {MOST_BODY} bytes");
+        }
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            bail!("the call ended inside its body");
+        }
+        rest.extend_from_slice(&chunk[..n]);
+    }
+}
+
+fn dechunk(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let (mut body, mut at) = (Vec::new(), 0);
+    loop {
+        let Some(line_end) = bytes[at..].windows(2).position(|w| w == b"\r\n") else { return Ok(None) };
+        let size_text = std::str::from_utf8(&bytes[at..at + line_end])?;
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or_default().trim(), 16).context("a wrong chunk size")?;
+        at += line_end + 2;
+        if size == 0 {
+            return Ok(Some(body));
+        }
+        if bytes.len() < at + size + 2 {
+            return Ok(None);
+        }
+        body.extend_from_slice(&bytes[at..at + size]);
+        at += size + 2;
+    }
+}
+
+pub(crate) async fn request(upstream: &Path, method: &str, path: &str) -> Result<(u16, Vec<u8>)> {
+    let mut stream = UnixStream::connect(upstream).await.with_context(|| format!("cannot reach {}", upstream.display()))?;
+    stream.write_all(format!("{method} {path} HTTP/1.1\r\nHost: d\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    let Some((head, rest)) = read_head(&mut stream).await? else { bail!("the service gave no answer") };
+    let status = std::str::from_utf8(&head)?.split(' ').nth(1).unwrap_or_default().parse().context("the answer of the service has no status")?;
+    let answer_head = Head::parse(&head)?;
+    let body = match answer_head.header("Transfer-Encoding") {
+        Some(_) => read_body(&mut stream, &answer_head, rest).await?,
+        None => {
+            let mut all = rest;
+            stream.read_to_end(&mut all).await?;
+            all
+        }
+    };
+    Ok((status, body))
+}
+
+/// Whether the thing with `id` is the own of `owner`. A thing that the service does not know is,
+/// as the service answers the call with its own error.
+async fn owns(upstream: &Path, kind: Kind, id: &str, owner: &str) -> Result<bool> {
+    let (path, place) = kind.inspect(id);
+    let (status, body) = request(upstream, "GET", &path).await?;
+    if status == 404 {
+        return Ok(true);
+    }
+    if status != 200 {
+        bail!("the service answered {status} for the {} {id}", kind.name());
+    }
+    let answer: Value = serde_json::from_slice(&body).context("the answer of the service is no JSON")?;
+    Ok(policy::owner_in(&answer, place).as_deref() == Some(owner))
+}
+
+async fn refuse(client: &mut UnixStream, why: &str) -> Result<()> {
+    answer(client, "403 Forbidden", why).await
+}
+
+async fn answer(client: &mut UnixStream, status: &str, why: &str) -> Result<()> {
+    let body = serde_json::json!({"message": format!("scratchcrew: {why}")}).to_string();
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    client.write_all(head.as_bytes()).await?;
+    client.write_all(body.as_bytes()).await?;
+    Ok(client.shutdown().await?)
+}
+
+#[derive(Debug, Clone)]
+pub struct Socket {
+    pub upstream: PathBuf,
+    pub owner: String,
+    pub room: String,
+    pub folder: PathBuf,
+    pub tmp: PathBuf,
+    pub own: PathBuf,
+    pub net: Option<u32>,
+}
+
+impl Socket {
+    fn made(&self) -> Made<'_> {
+        Made { owner: &self.owner, room: &self.room, service: &self.upstream, own: &self.own, own_network: self.net.is_some() }
+    }
+}
+
+fn succeeded(answer: &[u8]) -> bool {
+    // The second word of the head of an answer is its status.
+    answer.split(|b| *b == b' ').nth(1).is_some_and(|status| status.starts_with(b"2"))
+}
+
+fn made_id(answer: &[u8]) -> Option<String> {
+    let end = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = Head::parse(&answer[..end]).ok()?;
+    if !succeeded(answer) {
+        return None;
+    }
+    let rest = &answer[end + 4..];
+    let body = if head.header("Transfer-Encoding").is_some() { dechunk(rest).ok()?? } else { rest.to_vec() };
+    let value: Value = serde_json::from_slice(&body).ok()?;
+    value.get("Id").or_else(|| value.get("id")).and_then(Value::as_str).map(String::from)
+}
+
+/// Passes a call that makes a container or a pod with fixed ports, and starts their forwarders.
+/// If one cannot listen, the new thing goes again, and the caller learns why, as a port of Docker
+/// that is taken fails the call.
+async fn create_with_ports(mut client: UnixStream, head: Head, body: Vec<u8>, kind: Kind, fixed: Vec<Fixed>, ctx: &Socket) -> Result<()> {
+    let reply = whole_answer(&head, &body, ctx).await?;
+    if let Some(id) = made_id(&reply)
+        && let Err(e) = forward::start(ctx, kind, &id, &fixed).await
+    {
+        let path = if kind == Kind::Pod { format!("/libpod/pods/{id}?force=true") } else { format!("/containers/{id}?force=1&v=1") };
+        let _ = request(&ctx.upstream, "DELETE", &path).await;
+        return answer(&mut client, "409 Conflict", &format!("{e:#}")).await;
+    }
+    client.write_all(&reply).await?;
+    Ok(client.shutdown().await?)
+}
+
+/// Passes a call that starts a container or pod, and holds its answer until the network of the
+/// room reaches its published ports (forward::seen).
+async fn start_and_wait(mut client: UnixStream, head: Head, body: Vec<u8>, kind: Kind, id: &str, ctx: &Socket) -> Result<()> {
+    let reply = whole_answer(&head, &body, ctx).await?;
+    if succeeded(&reply) {
+        forward::seen(ctx, kind, id).await;
+    }
+    client.write_all(&reply).await?;
+    Ok(client.shutdown().await?)
+}
+
+/// Passes one call to the service and reads its whole answer. The call asks the service to close
+/// the connection after it.
+async fn whole_answer(head: &Head, body: &[u8], ctx: &Socket) -> Result<Vec<u8>> {
+    let mut service = UnixStream::connect(&ctx.upstream).await.with_context(|| format!("cannot reach {}", ctx.upstream.display()))?;
+    service.write_all(&head.render()).await?;
+    service.write_all(body).await?;
+    let mut reply = Vec::new();
+    service.read_to_end(&mut reply).await?;
+    Ok(reply)
+}
+
+async fn connection(mut client: UnixStream, ctx: Socket) -> Result<()> {
+    let Some((head_bytes, rest)) = read_head(&mut client).await? else { return Ok(()) };
+    let mut head = Head::parse(&head_bytes)?;
+    let mut body = rest;
+    let mut fixed = Vec::new();
+    let mut made_kind = None;
+    let mut started = None;
+    let route = policy::route(&head.method, &head.target);
+    let starts = matches!(route, Route::Start { .. });
+    match route {
+        Route::Pass => {}
+        Route::Refuse(why) => return refuse(&mut client, why).await,
+        Route::Owned { kind, id } | Route::Start { kind, id } => {
+            if !owns(&ctx.upstream, kind, &id, &ctx.owner).await? {
+                let why = format!("the {} {id} belongs to another worker. A worker sees all, but stops, changes and removes only what it made", kind.name());
+                return refuse(&mut client, &why).await;
+            }
+            if starts {
+                started = Some((kind, id));
+            }
+        }
+        Route::Prune(_) => match policy::owned_prune(&head.target, &ctx.owner) {
+            Ok(target) => head.target = target,
+            Err(why) => return refuse(&mut client, &why).await,
+        },
+        Route::Create { kind, libpod } => {
+            let given = read_body(&mut client, &head, body).await?;
+            (body, fixed) = match policy::prepared(kind, libpod, &given, &ctx.made()) {
+                Ok(prepared) => prepared,
+                Err(why) => return refuse(&mut client, &format!("cannot add the owner to the {}: {why}", kind.name())).await,
+            };
+            made_kind = Some(kind);
+            head.set("Transfer-Encoding", None);
+            head.set("Content-Length", Some(body.len().to_string()));
+        }
+    }
+    // A call that upgrades its connection, such as an attach, keeps it open in both directions.
+    if head.header("Upgrade").is_none() {
+        head.set("Connection", Some("close".into()));
+        head.set("Keep-Alive", None);
+    }
+    if let (Some(kind), false) = (made_kind, fixed.is_empty()) {
+        return create_with_ports(client, head, body, kind, fixed, &ctx).await;
+    }
+    if let Some((kind, id)) = started {
+        return start_and_wait(client, head, body, kind, &id, &ctx).await;
+    }
+    let mut service = UnixStream::connect(&ctx.upstream).await.with_context(|| format!("cannot reach {}", ctx.upstream.display()))?;
+    service.write_all(&head.render()).await?;
+    service.write_all(&body).await?;
+    tokio::io::copy_bidirectional(&mut client, &mut service).await?;
+    Ok(())
+}
+
+pub async fn serve(listener: UnixListener, ctx: Socket) {
+    let mut look = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => if let Ok((client, _)) = accepted {
+                let ctx = ctx.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = connection(client, ctx).await {
+                        eprintln!("scratchcrew: the container socket: {e:#}");
+                    }
+                });
+            },
+            _ = look.tick() => if !ctx.folder.is_dir() {
+                break;
+            },
+        }
+    }
+    if let Err(e) = clean::room(&ctx.upstream, &ctx.room).await {
+        eprintln!("scratchcrew: cannot remove the containers of the room {}: {e:#}", ctx.room);
+    }
+}
+
+pub fn upstream() -> Option<PathBuf> {
+    use std::os::unix::fs::FileTypeExt;
+    let socket = PathBuf::from(std::env::var("DOCKER_HOST").ok()?.strip_prefix("unix://")?);
+    std::fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()).then_some(socket)
+}
+
+/// Starts the container socket of `room` in a process of its own, which ends with the room. Gives
+/// false without a container service. Its errors go to `c.log` in the room.
+pub fn start(room: &Room) -> Result<bool> {
+    use std::os::unix::process::CommandExt;
+    if upstream().is_none() {
+        return Ok(false);
+    }
+    let log = std::fs::File::create(room.folder().join("c.log")).context("cannot make the log of the container socket")?;
+    std::process::Command::new(crate::procs::own_program()?)
+        .args(["sandbox", "room", "containers"])
+        .arg(&room.tmp)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log)
+        .process_group(0)
+        .spawn()
+        .context("cannot start the container socket")?;
+    for _ in 0..100 {
+        if room.containers_socket().exists() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("the container socket of {} did not start, see c.log there", room.folder().display())
+}
+
+/// Binds the socket of the room, removes what gone rooms left beside it, and serves the socket until
+/// the room is gone. The room waits for its socket, and the removal can take long, so the socket
+/// comes first.
+async fn serve_room(ctx: Socket) -> Result<()> {
+    let listener = UnixListener::bind(&ctx.own).with_context(|| format!("cannot serve {}", ctx.own.display()))?;
+    if let Some(rooms) = ctx.folder.parent().map(Path::to_path_buf) {
+        let upstream = ctx.upstream.clone();
+        tokio::spawn(async move {
+            if let Err(e) = clean::gone_rooms(&upstream, &rooms).await {
+                eprintln!("scratchcrew: cannot remove the containers of rooms that are gone: {e:#}");
+            }
+        });
+    }
+    serve(listener, ctx).await;
+    Ok(())
+}
+
+/// Runs `served` to its end. The command line of scratchcrew runs in a runtime already, so this joins it, and else it makes one.
+pub(crate) fn block_on<T>(served: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(served)),
+        Err(_) => tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(served),
+    }
+}
+
+/// Serves the container socket of the room whose folder tmp is `tmp`, until the room is gone. Beside
+/// it, it removes what rooms left that are gone, as a socket that was killed could not.
+pub fn run(tmp: &Path) -> Result<()> {
+    let room = Room::of(tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))?;
+    let upstream = upstream().context("DOCKER_HOST names no socket of a container service")?;
+    let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
+    let ctx = Socket {
+        upstream,
+        owner: room.owner(),
+        room: room.folder().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        folder: room.folder().to_path_buf(),
+        tmp: room.tmp.clone(),
+        own: room.containers_socket(),
+        net,
+    };
+    let served = serve_room(ctx);
+    block_on(served)
+}
+
+#[cfg(test)]
+mod tests;

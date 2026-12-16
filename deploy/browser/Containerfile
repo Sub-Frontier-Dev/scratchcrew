@@ -1,0 +1,28 @@
+# A headed Chromium on Weston without a screen, using the real GPU through a render node.
+# The browser runs as a normal user, so that the Chromium sandbox works.
+FROM docker.io/library/node:22-trixie-slim
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# compose.yml sets TZ to the time zone of this computer.
+ENV TZ=UTC
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    weston novnc websockify libpam-runtime libgl1-mesa-dri libegl-mesa0 \
+    python3 python3-venv tzdata ca-certificates fonts-liberation fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'auth sufficient pam_permit.so\naccount sufficient pam_permit.so\n' \
+       > /etc/pam.d/weston-remote-access
+
+RUN npm install -g @playwright/mcp@0.0.86 \
+    && node /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core/cli.js install --with-deps chromium
+
+# Library whose scripts hide the signs of an automated browser.
+RUN python3 -m venv /opt/stealth-venv && /opt/stealth-venv/bin/pip install --no-cache-dir playwright-stealth==2.0.3
+
+WORKDIR /opt/scratchcrew-browser
+COPY make_stealth.py start.sh fingerprint.js webgl.js mcp.json ./
+RUN ./make_stealth.py && chmod 755 start.sh && mkdir /profile && chown node:node /profile
+USER node
+
+EXPOSE 8931 6080
+CMD ["/opt/scratchcrew-browser/start.sh"]

@@ -1,0 +1,178 @@
+//! The correction of a plan with errors of form: the message that sends the plan back to its
+//! planner. It asks only for the tickets that the plan check or the drift from the skeleton names,
+//! and for any other section that an error of the whole plan needs. `plan::splice` then puts the
+//! answer in place. The whole plan comes back only when a corrected ticket has no one place: two
+//! tasks share a number, or no task has a section of its own, or the splice refused the last
+//! answer because it would lose or double a ticket. The texts are prompt files in worker/prompts.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
+use crate::plan::splice::Refusal;
+use crate::plan::{names_tasks, parse_plan, splice};
+use crate::plan_check::{self, Findings};
+use crate::prompts;
+use crate::skeleton::Drift;
+
+/// The tickets that a correction asks for: each ticket with an error or with a drift from the
+/// skeleton. None asks for the whole plan: when two tasks share a number, or when no task has a
+/// section of its own, as in a plan inside a code block.
+fn tickets_to_fix(plan: &str, found: &Findings, drift: &[Drift]) -> Option<BTreeSet<u64>> {
+    let tickets: BTreeSet<u64> = found.tickets.iter().copied().chain(drift.iter().filter_map(|d| d.task)).collect();
+    (splice::numbers_are_unique(plan) && !parse_plan(plan).is_empty()).then_some(tickets)
+}
+
+pub fn message(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift]) -> Result<String> {
+    message_for(worker_dir, plan, found, drift, false)
+}
+
+fn message_for(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift], whole: bool) -> Result<String> {
+    let findings = found.report().0;
+    let head = match tickets_to_fix(plan, found, drift).filter(|_| !whole) {
+        Some(tickets) => {
+            let file = worker_dir.join("prompts/plan-tickets-fix.md");
+            let template = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let numbers: Vec<String> = tickets.iter().map(u64::to_string).collect();
+            let numbers = if numbers.is_empty() { "none".to_string() } else { numbers.join(", ") };
+            prompts::fill(&template, &[("TASKS", &numbers), ("SECTIONS", &prompts::note(worker_dir, "plan-sections", "")?), ("FINDINGS", &findings)])
+        }
+        None => prompts::note(worker_dir, "plan-whole", &findings)?,
+    };
+    if drift.is_empty() {
+        return Ok(format!("{}\n", head.trim_end()));
+    }
+    let list: String = drift.iter().map(|d| format!("- {}\n", d.text)).collect();
+    Ok(format!("{}\n\n{}\n", head.trim_end(), prompts::note(worker_dir, "plan-drift", &list)?))
+}
+
+/// Rounds of corrections. A second round runs only while the plan check finds errors.
+const CORRECTIONS: usize = 2;
+
+/// The rounds of corrections of a plan in the session of its planner. `refused` is the refusal of
+/// the answer that gave the plan, if the splice refused it. A drift alone gets one round. A refused
+/// answer leaves the plan as it was, counts as an error, and the next round asks for the whole plan.
+pub(crate) fn rounds(
+    worker_dir: &Path,
+    mut plan: String,
+    mut refused: Option<Refusal>,
+    check: &dyn Fn(&str) -> (Findings, Vec<Drift>),
+    ask: &mut dyn FnMut(usize, &str) -> Result<String>,
+) -> Result<(String, Findings, Vec<Drift>)> {
+    let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
+    for round in 1..=CORRECTIONS {
+        if found.errors.is_empty() && (drift.is_empty() || round > 1) {
+            break;
+        }
+        let whole = refused.is_some() || tickets_to_fix(&plan, &found, &drift).is_none();
+        let answer = ask(round, &message_for(worker_dir, &plan, &found, &drift, whole)?)?;
+        // An answer to the request for the whole plan is the plan: a section that it leaves out is gone.
+        let spliced = if whole { Ok(splice::whole(&answer)) } else { splice::splice(&plan, &answer) };
+        refused = match spliced {
+            Ok(Some(next)) => {
+                plan = next;
+                None
+            }
+            Ok(None) => break,
+            Err(refusal) => Some(refusal),
+        };
+        (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
+    }
+    Ok((plan, found, drift))
+}
+
+fn checked(worker_dir: &Path, plan: &str, refused: Option<&Refusal>, check: &dyn Fn(&str) -> (Findings, Vec<Drift>)) -> Result<(Findings, Vec<Drift>)> {
+    let (mut found, drift) = check(plan);
+    if let Some(refusal) = refused {
+        found.errors.insert(0, prompts::note(worker_dir, "plan-refused", &refusal.lines())?);
+    }
+    Ok((found, drift))
+}
+
+pub fn for_report(worker_dir: &Path, text: &str, checklist: &str) -> Result<Option<String>> {
+    let found = plan_check::check(text, Some(checklist));
+    if !names_tasks(text) || found.errors.is_empty() {
+        return Ok(None);
+    }
+    message(worker_dir, text, &found, &[]).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::plan::splice::tests::{CHECKLIST, PLAN, broken};
+
+    fn worker_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+    }
+
+    #[test]
+    fn only_a_report_with_a_plan_with_errors_goes_back() {
+        let message = |text: &str| for_report(&worker_dir(), text, CHECKLIST).unwrap();
+        assert!(message(&broken()).is_some_and(|m| m.contains("- error: Task 5: no `Use:` field")));
+        assert_eq!(message(PLAN), None, "a plan without errors");
+        assert_eq!(message("Status: blocked\n\nThe goal names no checklist line C9.\n"), None, "no plan");
+        assert_eq!(message("Status: done\n\n## Task list\n\nnone\n"), None, "a heading that is no task");
+        let fenced = format!("Status: done\n\n```markdown\n{PLAN}```\n");
+        assert!(message(&fenced).is_some_and(|m| m.contains("inside a code block") && m.contains("write the whole corrected plan")), "a plan in a code block");
+    }
+
+    #[test]
+    fn the_correction_of_a_real_plan_names_only_its_two_tickets_with_errors() {
+        let text = for_report(&worker_dir(), &broken(), CHECKLIST).unwrap().unwrap();
+        assert!(text.contains("The errors name the tickets of these tasks: 5, 6."), "{text}");
+        assert!(text.contains("- error: Task 5: no `Use:` field") && text.contains("- error: Task 6: no `Steps:` field"), "{text}");
+        assert!(!text.contains('{') && !text.contains("whole corrected plan"), "{text}");
+    }
+
+    #[test]
+    fn a_correction_asks_for_the_whole_plan_only_when_a_ticket_has_no_one_place() {
+        let drift = |task: Option<u64>| Drift { task, text: "x".into() };
+        let found = |tickets: &[u64]| Findings { errors: vec!["e".into()], tickets: tickets.iter().copied().collect(), ..Findings::default() };
+        let twice = format!("{PLAN}\n## Task 5: again\n\nRole: coder\n");
+        for (plan, found, drift, expected) in [
+            (PLAN, found(&[2]), vec![], Some(BTreeSet::from([2]))),
+            (PLAN, found(&[]), vec![drift(Some(1)), drift(None)], Some(BTreeSet::from([1]))),
+            (PLAN, found(&[2]), vec![drift(Some(3))], Some(BTreeSet::from([2, 3]))),
+            (PLAN, found(&[]), vec![drift(None)], Some(BTreeSet::new())),
+            (twice.as_str(), found(&[2]), vec![], None),
+            ("```\n## Task 1: a\n```\n", found(&[]), vec![], None),
+        ] {
+            assert_eq!(tickets_to_fix(plan, &found, &drift), expected, "{:?} {drift:?}", found.tickets);
+        }
+        let plan_wide = Findings { errors: vec!["The plan has no section `## Chosen values`.".into()], ..Findings::default() };
+        let text = message(&worker_dir(), PLAN, &plan_wide, &[]).unwrap();
+        assert!(text.contains("tickets of these tasks: none.") && text.contains("such as `## Chosen values`"), "{text}");
+    }
+
+    #[test]
+    fn a_refused_answer_keeps_the_plan_and_the_next_round_asks_for_the_whole_plan() {
+        let plan = "Status: done\n\n## Task 1: a\n\nRole: coder\n\n## Task 2: b\n\nRole: coder\n\n## Task 3: c\n\nRole: coder\nDepends on: Task 2\n";
+        let check = |plan: &str| {
+            let errors = if plan.contains("Role: coder") { vec!["Task 2: wrong role".to_string()] } else { vec![] };
+            (Findings { errors, tickets: BTreeSet::from([2]), ..Findings::default() }, Vec::new())
+        };
+        let split = "Status: done\n\n## Task 2: b\n\nRole: senior\n\n## Task 3: b two\n\nRole: senior\n";
+        let whole = "Status: done\n\n## Task 1: a\n\nRole: senior\n\n## Task 2: b\n\nRole: senior\n";
+        let one = "Status: done\n\n## Task 2: b\n\nRole: senior\n";
+        let after_one = plan.replacen("## Task 2: b\n\nRole: coder", "## Task 2: b\n\nRole: senior", 1);
+        for (answers, expected, refused_last) in [(vec![split, whole], whole.to_string(), false), (vec![one, split], after_one, true)] {
+            let mut messages = Vec::new();
+            let mut ask = |round: usize, text: &str| {
+                messages.push(text.to_string());
+                Ok(answers[round - 1].to_string())
+            };
+            let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, &check, &mut ask).unwrap();
+            assert_eq!(out, expected, "a refused answer leaves the plan, and an answer for the whole plan is the plan");
+            assert!(messages[0].contains("tickets of these tasks: 2.") && messages[0].contains("`## Task N: removed`"), "{}", messages[0]);
+            assert_eq!(found.errors.iter().any(|e| e.contains("- Task 3: `c` in the plan, `b two` in the answer")), refused_last, "{:?}", found.errors);
+            if !refused_last {
+                assert!(messages[1].contains("would lose or double a ticket") && messages[1].contains("- Task 3: `c` in the plan, `b two` in the answer"), "{}", messages[1]);
+                assert!(messages[1].contains("write the whole corrected plan"), "{}", messages[1]);
+            }
+        }
+    }
+}

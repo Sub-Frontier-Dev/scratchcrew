@@ -1,0 +1,168 @@
+//! The sandbox of the commands of one worker, or of one check command: the folders that it shows
+//! (SCRATCHCREW_SANDBOX_OWN), the network that its commands share, and its room. `scratchcrew sandbox` reads
+//! these variables at each command. See docs/isolation.md.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+
+use super::Worker;
+use super::stop::Leftovers;
+use crate::harness::Mode;
+use crate::room::{Folders, Room};
+use crate::sandbox::{self, Inputs, View};
+use crate::vars::Vars;
+
+/// The variable with the folders that the sandbox shows at their own place.
+const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";
+
+/// Shows the commands the work tree, the git folder of the repository, the worker files and the
+/// folder of scratchcrew. The git folder comes from `repo`, because a command can point the file .git of
+/// the work tree anywhere.
+pub(super) fn show(vars: &mut Vars, work: &Path, repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
+    let scratchcrew = sandbox::real(scratchcrew);
+    let providers = sandbox::real(&worker_dir.join("../providers"));
+    let folder = scratchcrew.parent().context("the program scratchcrew has no folder")?;
+    let own = [&sandbox::real(work), &crate::git::git_dir(repo)?, worker_dir, &providers, folder].map(|p| p.display().to_string());
+    vars.set(OWN, own.join(":"));
+    vars.set("SCRATCHCREW_SANDBOX_BIN", scratchcrew.display().to_string());
+    Ok(())
+}
+
+/// Keeps variables from the commands. The harness itself still has them.
+pub(super) fn hide_variables(vars: &mut Vars, secrets: &[String]) {
+    vars.set("SCRATCHCREW_SANDBOX_UNSET", secrets.join(":"));
+}
+
+fn show_too(vars: &mut Vars, paths: &[PathBuf]) {
+    let more: String = paths.iter().map(|p| format!(":{}", p.display())).collect();
+    vars.set(OWN, vars.get(OWN).unwrap_or_default() + &more);
+}
+
+/// Runs `scratchcrew sandbox ARGS` and gives the line that it prints. The network and the container socket
+/// of a room are processes that outlive this command. As no child of the worker, they do not stop
+/// with its processes: the socket still removes the containers of a worker that was stopped.
+fn own(scratchcrew: &Path, vars: &Vars, args: &[&str], path: Option<&Path>) -> Result<String> {
+    let mut command = Command::new(scratchcrew);
+    vars.give(&mut command);
+    let out =
+        command.arg("sandbox").args(args).args(path).stdin(Stdio::null()).stderr(Stdio::inherit()).output().with_context(|| format!("cannot run {}", scratchcrew.display()))?;
+    if !out.status.success() {
+        bail!("scratchcrew sandbox {} failed", args.join(" "));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+/// Gives all commands one network namespace until this process ends, or that of the computer for a
+/// role that has it.
+pub(super) fn network(vars: &mut Vars, scratchcrew: &Path) -> Result<()> {
+    let holder = own(scratchcrew, vars, &["net", "--until", &std::process::id().to_string()], None)?;
+    vars.set("SCRATCHCREW_SANDBOX_NET", holder);
+    Ok(())
+}
+
+/// Makes the room of commands that write in `work`.
+pub(super) fn writing_room(vars: &Vars, scratchcrew: &Path, work: &Path, left: &Leftovers) -> Result<Room> {
+    room(vars, scratchcrew, &["room", "make"], work, left)
+}
+
+fn room(vars: &Vars, scratchcrew: &Path, args: &[&str], work: &Path, left: &Leftovers) -> Result<Room> {
+    let tmp = PathBuf::from(own(scratchcrew, vars, args, Some(work))?);
+    left.room(&tmp);
+    Room::of(&tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))
+}
+
+/// The variables of a command that writes in this room.
+pub(super) fn in_room(vars: &Vars, room: &Room) -> Result<Vars> {
+    let (folders, home) = (Folders::new(&crate::config::cache_dir()?), crate::config::home()?);
+    let mut all = vars.clone();
+    for (name, value) in room.variables(&folders, &home, |name| vars.get(name)) {
+        all.set(&name, value);
+    }
+    Ok(all)
+}
+
+pub(super) struct Entered {
+    pub sandboxed: bool,
+    /// The room of a worker that writes: its /tmp lasts for the whole worker, and all workers share
+    /// the download caches.
+    room: Option<Room>,
+}
+
+impl Entered {
+    pub fn vars(&self, vars: &Vars) -> Result<Vars> {
+        self.room.as_ref().map_or_else(|| Ok(vars.clone()), |room| in_room(vars, room))
+    }
+
+    pub fn lasting_tmp(&self) -> Option<PathBuf> {
+        self.room.as_ref().map(|room| room.tmp.clone())
+    }
+}
+
+/// Sets up the sandbox of a worker. Without a working bwrap the worker runs no command at all.
+pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> {
+    show(&mut worker.vars, &worker.work, &worker.repo, &worker.worker_dir, &worker.scratchcrew)?;
+    // The worker reads the files that its task names, so the folders of the task, the plan and the
+    // checklist come back, read only.
+    let home = crate::config::home()?;
+    let settings = worker.settings;
+    let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
+    show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
+    worker.vars.set("SCRATCHCREW_SANDBOX_SETTINGS", worker.run.sandbox_settings().display().to_string());
+    hide_variables(&mut worker.vars, secrets);
+    if !crate::sandbox_run::bwrap_works() {
+        return Ok(Entered { sandboxed: false, room: None });
+    }
+    network(&mut worker.vars, &worker.scratchcrew)?;
+    if worker.place.mode == Mode::WorkspaceWrite {
+        let room = writing_room(&worker.vars, &worker.scratchcrew, &worker.work, worker.left)?;
+        return Ok(Entered { sandboxed: true, room: Some(room) });
+    }
+    if View::new(&Inputs::of(&worker.vars)?).containers {
+        // A worker that only reads gets a room for its container socket alone: it changes only the
+        // containers that it made, and they go with the room.
+        let made = room(&worker.vars, &worker.scratchcrew, &["room", "make", "--containers-only"], &worker.work, worker.left)?;
+        worker.vars.set("SCRATCHCREW_CONTAINER_ROOM", made.tmp.display().to_string());
+    }
+    Ok(Entered { sandboxed: true, room: None })
+}
+
+/// The note for the worker on files that its task names and that it does not see in its work tree.
+/// Files of the checkout that are not committed become readable at their place there. The caller
+/// gets a warning on each path that the sandbox hides, so that it can add the path to its settings.
+pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String> {
+    let found = || -> Result<(Vec<PathBuf>, Vec<String>)> {
+        let home = crate::config::home()?;
+        let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
+        let missing = sandbox::missing_in_work(&text, &home, &worker.repo, &worker.work);
+        let hidden = match sandboxed {
+            true => sandbox::hidden_named(&View::new(&Inputs::of(&worker.vars)?), &text, &home, Some(&worker.repo)),
+            false => Vec::new(),
+        };
+        let list = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        let mut notes = Vec::new();
+        if !missing.is_empty() {
+            notes.push(crate::prompts::note(&worker.worker_dir, "missing-files", &list(&missing))?);
+        }
+        if !hidden.is_empty() {
+            eprintln!(
+                "warning: the sandbox hides these paths that the task names. Add them to read in [sandbox] of scratchcrew.toml or to SCRATCHCREW_SANDBOX_READ:\n{}",
+                list(&hidden)
+            );
+            notes.push(crate::prompts::note(&worker.worker_dir, "hidden-paths", &list(&hidden))?);
+        }
+        Ok((missing, notes))
+    };
+    match found() {
+        Ok((missing, notes)) => {
+            show_too(&mut worker.vars, &missing);
+            (!notes.is_empty()).then(|| notes.join("\n\n"))
+        }
+        // The note only saves the worker a search, so it starts without one.
+        Err(error) => {
+            eprintln!("warning: no note on the files that the task names: {error:#}");
+            None
+        }
+    }
+}

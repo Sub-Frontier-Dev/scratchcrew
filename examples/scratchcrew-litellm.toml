@@ -1,0 +1,23 @@
+# Copy this file to ~/.config/scratchcrew/scratchcrew.toml.
+# All models are behind one LiteLLM router. The router offers one model name
+# for each role: planner, senior, coder, frontend, researcher, scout and
+# reviewer. So no [roles] table is necessary.
+# Every setting is explained in docs/configuration.md.
+
+[llm]
+base_url = "http://127.0.0.1:4000/v1"
+# The name of the variable that holds the key of the router.
+api_key_env = "LLM_API_KEY"
+# If some of your models are not always loaded, a scheduler can decide which
+# one to use. See docs/scheduler.md.
+# scheduler = "http://127.0.0.1:8900"
+
+# The context size of the planner, in tokens. Use the limit of your model.
+[roles.planner]
+context_window = 262144
+
+# An optional caching proxy for curl, pip and similar commands of the workers.
+# It is off, because the workers then trust a certificate authority of this
+# computer. Read docs/web-tools.md before you turn it on.
+[web_cache]
+enabled = false

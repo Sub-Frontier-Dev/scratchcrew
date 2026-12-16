@@ -1,0 +1,57 @@
+# Monitoring
+
+You can watch a run in a web page, or in the terminal. Both read files that the harness writes anyway, so watching costs the models no tokens. Watching never changes a run, except the two commands that step in, which are named below.
+
+## The dashboard
+
+```bash
+scratchcrew dash
+```
+
+Open `http://127.0.0.1:8899/`. The page listens on `127.0.0.1` only, because its data holds code and prompts. To see it from another computer, forward the port with `ssh -L 8899:127.0.0.1:8899`.
+
+The page shows:
+
+- A header with the time of the run, the workers that run now, the tokens, and the tokens per second right now.
+- A timeline with one bar for each worker, colored by role. It shows at once how much runs in parallel and where a chain waits.
+- A graph of which worker started which, and of the tasks of the plan with the state of each one.
+- A table of workers with role, model, task, status, time, requests, tokens and the share of the context window that the last request used.
+- The detail of one worker: each request with its time, tokens and speed, and its messages.
+- Totals by role and by model.
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--listen ADDRESS` | The address to listen on. Default `127.0.0.1:8899`. |
+| `--scheduler URL` | The address of [scratchcrew scheduler](scheduler.md), to show the state of each model |
+| `--since SECONDS` | Show only workers that started after this time, in seconds since 1970 |
+| `--events FILE`, `--sessions DIR` | Where the event log and the sessions are, if you moved them |
+
+An agent can read the same numbers as JSON from `/api/run`, and from `/api/workers/ID` for one worker. With `?messages=1`, the second one also gives the messages of its session.
+
+If the optional web cache is on, the header also shows its hits and misses. See [web tools](web-tools.md#the-web-cache).
+
+## In the terminal
+
+The orchestrator needs the same data as text.
+
+| Command | Result |
+|---|---|
+| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. `--all` lists the workers that ended too. |
+| `scratchcrew worker ID` | The same line, and the last messages of the worker: its thinking, its tool calls and the results. `--messages N` sets how many. |
+
+The id of a worker comes from `scratchcrew workers`.
+
+## Step in
+
+A worker has no time limit of its own, unless you set `hard_limit_minutes` for its role. So a slow worker is never cut off in the middle of good work. Judge a worker that runs long by what it does and not by its time. A worker whose last answer is recent and whose requests grow works, even after hours.
+
+Step in only when a worker is stuck. Never start a stuck worker again from the start, because its session holds its work.
+
+| Problem | Command |
+|---|---|
+| A command hangs: it runs far longer than such a command takes, and gives no output | `scratchcrew worker ID --end-command` ends the commands that the worker runs now. The worker sees them fail and goes on. |
+| A loop: the same thought or the same call again and again | `scratchcrew worker ID --note "what you see, and what to do instead"` stops the turn of the worker and continues its session with your note |
+
+A worker that stopped at a hard limit names its session. Continue it with `SESSION_ID=SESSION scratchcrew delegate ROLE TASK`.

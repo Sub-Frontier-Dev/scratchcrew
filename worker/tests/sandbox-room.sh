@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Tests the room of a worker that writes and its work tree with the wrapper bwrap-keep-tmp, with a
+# fake home folder: the check of scratchcrew run, a .git that points elsewhere, a link on the way of a
+# mount, and the variables of the room. Run it from any folder: worker/tests/sandbox-room.sh
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=sandbox-lib.sh
+. "$(dirname "$(realpath "$0")")/sandbox-lib.sh"
+
+# The check of "scratchcrew run" runs in the same sandbox: no secret, but the work tree is writable. Like
+# a task, it works in a work tree, whose git folder lies outside it. A check stops at its first
+# failed command, so the reads of the secrets, which must fail, end in `|| true`.
+git -C "$fake/work" init -q && git -C "$fake/work" -c user.name=t -c user.email=t@t commit -q --allow-empty -m start
+git -C "$fake/work" worktree add -q "$fake/check"
+out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
+  "$scratchcrew" check "$fake/work" "$fake/check" "$secrets || true; echo checked >checked.txt; cat checked.txt" 2>&1) || true
+! grep -q SECRET <<<"$out" || fail "the check of scratchcrew run reads a secret: $out"
+grep -q '^checked$' <<<"$out" || fail "the check of scratchcrew run cannot write its work tree: $out"
+# A check has no terminal, so it cannot type into the shell that started scratchcrew.
+out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
+  script -qec "'$scratchcrew' check '$fake/work' '$fake/check' '(: </dev/tty) 2>/dev/null && echo has-terminal || echo no-terminal'" /dev/null 2>&1) || true
+grep -q no-terminal <<<"$out" || fail "a check reaches the terminal of its caller: $out"
+# Without a working bwrap, a check does not run at all.
+mkdir "$dir/broken" && printf '#!/bin/sh\nexit 1\n' >"$dir/broken/bwrap" && chmod +x "$dir/broken/bwrap"
+status=0
+out=$(PATH="$dir/broken:$PATH" HOME="$fake" "$scratchcrew" check "$fake/work" "$fake/check" "touch unprotected" 2>&1) || status=$?
+[ "$status" = 126 ] && [ ! -e "$fake/check/unprotected" ] || fail "a check runs without a sandbox (status $status): $out"
+# A worker points the file .git of its work tree at the git folder of another repository. The
+# sandbox shows the git folder of the repository all the same, and the other one stays hidden.
+git init -q "$fake/other" && echo "OTHER-SECRET" >"$fake/other/.git/description"
+git init -q --bare "$fake/check/.evil" && echo "$fake/other/.git" >"$fake/check/.evil/commondir"
+printf 'gitdir: %s\n' "$fake/check/.evil" >"$fake/check/.git"
+out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
+  "$scratchcrew" check "$fake/work" "$fake/check" "cat $fake/other/.git/description" 2>&1) || true
+! grep -q OTHER-SECRET <<<"$out" || fail "a work tree that points .git elsewhere shows that git folder: $out"
+# A command left a link in the home folder of its room, on the way to the place where the next
+# command gets a toolchain. bwrap would follow it, so the next command does not run.
+room_home=$(dirname "$tmp")/home
+mkdir -p "$fake/.cargo/bin"
+box writes true >/dev/null
+rm -rf "${room_home:?}/.cargo" && mkdir -p "$room_home/elsewhere" && ln -s elsewhere "$room_home/.cargo"
+out=$(box writes "echo ran-through-link")
+grep -q 'through the link' <<<"$out" && ! grep -q ran-through-link <<<"$out" || fail "a mount went through a link that a command made: $out"
+rm "$room_home/.cargo"
+# Each worker has its own Gradle home and registry of Gradle daemons in its own /tmp, so that its
+# --stop does not stop the builds of other workers, and no build waits for a lock that a worker
+# behind another network holds. A command can make the registry, also with the home folder shown
+# read only.
+room_scratchcrew() { HOME="$fake" SCRATCHCREW_CACHE_DIR="$fake/.cache/scratchcrew" "$scratchcrew" sandbox room "$@"; }
+made=$(room_scratchcrew make "$fake/work")
+room_env=$(room_scratchcrew env "$made" -- env)
+room_scratchcrew remove "$made"
+[ ! -e "$made" ] || fail "a room stays after its removal: $made"
+registry=$(sed -n 's/^GRADLE_OPTS=.*-Dorg.gradle.daemon.registry.base=//p' <<<"$room_env")
+[[ $registry == /tmp/* ]] || fail "the registry of Gradle daemons is not in the /tmp of the worker: $room_env"
+out=$(box writes "mkdir -p '$registry' && echo registry-made" SCRATCHCREW_SANDBOX_HOME=0)
+grep -q registry-made <<<"$out" || fail "a command cannot make the registry of Gradle daemons: $out"
+grep -qx "GRADLE_USER_HOME=/tmp/gradle-home" <<<"$room_env" || fail "the Gradle home is not the own one of the worker: $room_env"
+grep -q "^MAVEN_ARGS=.*-Daether.syncContext.named.factory=file-lock" <<<"$room_env" || fail "Maven does not lock its shared repository by files: $room_env"
+# TMPDIR of the room names its tmp at its own place, which the sandbox shows too: a temporary folder
+# has a path that a service outside the sandbox finds, and /tmp holds the same folder.
+grep -qx "TMPDIR=$tmp" <<<"$(room_scratchcrew env "$tmp" -- env)" || fail "TMPDIR is not the tmp of the room"
+# shellcheck disable=SC2016  # the command expands in the sandbox
+out=$(box writes 'd=$(mktemp -d); echo "made $d"; [ -d "/tmp/${d##*/}" ] && echo same-folder' TMPDIR="$tmp")
+grep -q "made $tmp/tmp\." <<<"$out" && grep -q same-folder <<<"$out" || fail "a temporary folder is not at the place of the room: $out"
+echo "ok: the room keeps its commands to their work tree and their own places, and gives them their variables"

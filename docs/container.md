@@ -1,0 +1,106 @@
+# Run everything in a container
+
+This is the setup that we recommend. scratchcrew, the workers, Claude Code and the search service all run inside one Fedora container. You need only Podman and git on your computer.
+
+Why a container:
+
+- It works the same on every Linux distribution, also where SELinux stops the normal setup.
+- A worker that breaks out of its own sandbox still sees only what is in the container, not your home folder.
+- To remove it all, you delete one container and one volume.
+
+The container is rootless. It runs as your user and has no more rights than you have.
+
+If you would rather install scratchcrew on your system, go to [Install without a container](getting-started.md#install-without-a-container).
+
+## 1. Install Podman
+
+| System | Command |
+|---|---|
+| Fedora | `sudo dnf install podman git` |
+| Debian, Ubuntu | `sudo apt install podman git` |
+| Arch | `sudo pacman -S podman git` |
+
+We tested this with Podman 6. Version 5 should work. Ubuntu 24.04 ships version 4.9, which nobody tested. Check yours with `podman --version`.
+
+## 2. Get the code
+
+Put both repositories next to each other:
+
+```bash
+git clone https://github.com/Sub-Frontier-Dev/scratchcrew
+git clone https://github.com/Sub-Frontier-Dev/crewhand
+```
+
+## 3. Build the image
+
+```bash
+cd scratchcrew
+podman build -t scratchcrew-box --build-context crewhand=../crewhand -f deploy/box/Containerfile .
+```
+
+The first build downloads Fedora packages and compiles two Rust programs. Expect several minutes.
+
+## 4. Start the container
+
+Replace `~/projects/my-app` with the repository that the workers should work on:
+
+```bash
+podman run -it --name scratchcrew \
+  --userns=keep-id:uid=1000,gid=1000 \
+  --security-opt label=disable \
+  --security-opt unmask=ALL \
+  --security-opt seccomp=unconfined \
+  --device /dev/net/tun --device /dev/fuse \
+  -p 127.0.0.1:8899:8899 \
+  -v scratchcrew-home:/home/dev \
+  -v ~/projects/my-app:/work/my-app \
+  scratchcrew-box
+```
+
+You are now in a shell inside the container. The next step is [Settings](getting-started.md#settings).
+
+What the options do:
+
+| Option | Why |
+|---|---|
+| `--userns=keep-id:...` | Files that the workers write belong to you |
+| `--security-opt label=disable` | SELinux does not block the project folder. It has no effect on other systems. |
+| `--security-opt unmask=ALL`, `seccomp=unconfined` | The workers get their own sandbox inside the container, and the container must be allowed to make one |
+| `--device /dev/net/tun` | Each worker gets its own network |
+| `--device /dev/fuse` | Podman works inside the container, for the search service and for tests that need containers |
+| `-p 127.0.0.1:8899:8899` | Opens the web page about a run to your browser. Use it with `scratchcrew dash --listen 0.0.0.0:8899`. |
+| `-v scratchcrew-home:/home/dev` | Settings, logins and caches stay when you delete the container |
+
+The two `--security-opt` settings make the wall between the container and your computer thinner than that of a default container. It is still an ordinary rootless container: without a hole in the kernel, a program in it can do no more than your user, and it sees only the folders that you mounted. For a stronger wall, use a virtual machine and do the same steps there.
+
+## Every day
+
+| You want to | Command |
+|---|---|
+| Open a second shell | `podman exec -it scratchcrew bash --login` |
+| Stop | leave the first shell with `exit` |
+| Start again | `podman start -ai scratchcrew` |
+| Delete the container, keep settings | `podman rm scratchcrew` |
+| Delete the settings and caches too | `podman volume rm scratchcrew-home` |
+
+After a restart, run `scratchcrew up` and `scratchcrew serve` again.
+
+To work on another repository, delete the container and start it again with another `-v` line. Your settings stay in the volume.
+
+To update, pull both repositories, build the image again, delete the container and start it again.
+
+## A model server on your computer
+
+Inside the container, `127.0.0.1` means the container. To reach a server such as Ollama that listens on `127.0.0.1` of your computer, add this option to `podman run`:
+
+```text
+--network pasta:--map-host-loopback,169.254.1.3
+```
+
+Then use `http://169.254.1.3:11434/v1` as `base_url`. The workers can reach that address too, and with it every service on the `localhost` of your computer. If you do not want that, let the model server listen on your network address instead, and use `http://host.containers.internal:11434/v1`.
+
+## More tools for your project
+
+The image has compilers and tools for Rust, C, Python and Node.js. For another language, install its toolchain into the home folder, for example with [SDKMAN](https://sdkman.io) for Java or [mise](https://mise.jdx.dev) for many languages. It then stays in the volume, and the workers see it. For a system package, add it to `deploy/box/Containerfile` and build again.
+
+Real browsers for the web tools are not set up in this container, because they need your graphics card. Keep `browsers = []` in the settings. Web search and page reading work without them.

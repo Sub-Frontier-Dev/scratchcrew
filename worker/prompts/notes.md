@@ -1,0 +1,102 @@
+<!-- Short notes that the harness sends into the session of a worker. Each part starts with a
+comment line that names it. {TEXT} is the one value that most parts take, and a part that takes
+others names them. Users: scratchcrew delegate, scratchcrew worker --note, scratchcrew plan make, scratchcrew plan revise and the
+code tools of scratchcrew serve. -->
+<!-- part automatic-checks -->
+## Automatic checks
+
+A script of the harness found these in the change. Treat each one as a finding to confirm.
+<!-- part plan-background -->
+## The plan of the whole work
+
+This is background. Your task comes after it.
+<!-- part planner-questions -->
+## Questions to the planner
+
+This worker asked {COUNT} questions. The answers are in {FILE}.
+<!-- part plan-answers -->
+## Answers of the planner
+
+The planner answered these questions of workers about this plan. The answers are part of the plan, and a later answer wins over an earlier one.
+
+{TEXT}
+<!-- part answers-other -->
+The planner also answered questions of other tasks. Each line below names one by its question. Read an answer in {TEXT} only if its question concerns your task.
+<!-- part index-refused -->
+The code index cannot index more code on this computer now. Go on with the projects that are indexed, and read the files of the repository and the web for the rest. Do not try to change the graph program or its daemon.
+<!-- part plan-outline -->
+## The plan of the whole work
+
+The plan of the whole work is the file {TEXT}. It is background, and your task comes after it. Read the part that your task needs, with offset and limit, or search the file. Its sections start at these lines:
+<!-- part answers-outline -->
+The planner answered questions of workers in the file {TEXT}. The answers are part of the plan. Each one starts at its line below, with the task that asked and the start of the question:
+<!-- part graph-projects -->
+The projects of this task are: {TEXT}.
+<!-- part graph-projects-some -->
+The projects of this task nearest to it are: {TEXT} more. mcp__web__list_projects names all of them.
+<!-- part graph-no-project -->
+Name the project in the argument project. To search all projects of this task at once, use mcp__web__code_lookup.
+<!-- part graph-other-project -->
+The project `{TEXT}` does not belong to this task. To read a library of any version, also one that the build does not use, call mcp__web__code_index first with this repository as repo and the name of the library as library, such as group:artifact:version or name@version. Then use the project that it names.
+<!-- part code-repo -->
+The argument repo is the full path of the folder of a git repository, such as the folder that you work in. To search the code of a library, name its project in mcp__web__search_graph, mcp__web__search_code or mcp__web__get_code_snippet. mcp__web__list_projects names the projects of this task.
+<!-- part code-repo-project -->
+`{TEXT}` is a project of the code graph, not a repository. Search it with mcp__web__search_graph, mcp__web__search_code or mcp__web__get_code_snippet, with `{TEXT}` as project.
+<!-- part graph-nothing -->
+Code index: nothing in this project. All projects of this repository:
+{TEXT}
+<!-- part resume -->
+The harness stopped after your last message, probably because a tool call was not valid JSON. Go on with your task from where you are. Check the state of your work first.
+<!-- part tool-as-text -->
+Your last message wrote a tool call as plain text, so it did not run. There is no tool named `{TEXT}`. Call the tool again with the tool-call mechanism. Use exactly one of the tool names that you were given. The web tools are mcp__web__web_search and mcp__web__web_fetch. The browser tools start with mcp__web__browser_, for example mcp__web__browser_navigate, with no web_ in front of browser. Never write a call as text.
+<!-- part report-gate -->
+Your last message is not your report. Write your full report again, in the form of your role, and start it with the Status line.
+<!-- part review-fix -->
+A task-reviewer checked your change and found the problems below. Fix each `must fix` and `should fix` finding. If you think that a finding is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+
+{TEXT}
+<!-- part stop-note -->
+A note of the orchestrator, who watches the workers, stopped your last turn:
+
+{TEXT}
+
+Go on with your task from where you are, with this note in mind.
+<!-- part plan-whole -->
+A script checked your plan and found these errors. Fix each one. Then write the whole corrected plan again as your report, from the first line to the last, not only the changes.
+
+{TEXT}
+<!-- part plan-sections -->
+A script puts each section that you write in place of the section with the same heading, and it keeps all other sections as they are. A ticket that you change keeps its number and its title. A new ticket takes a number that the plan does not use. To delete a ticket, for example after you merge it into another one, write the heading `## Task N: removed` and one line that says why. Then fix each `Depends on` that names it. To move a ticket to another number, write it in full at the new number, and write its old number with a new ticket or as removed. The script refuses an answer that puts a ticket at the number of another ticket, or that writes a ticket of the plan at a second number.
+<!-- part plan-refused -->
+Your last answer would lose or double a ticket of the plan, so the script did not apply it. These tickets of the answer do that:
+{TEXT}
+<!-- part long-session -->
+Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it goes in circles, waits on a command that hangs, or misses a fact, step in: `scratchcrew worker {WORKER} --end-command` ends a hung command, and `scratchcrew worker {WORKER} --note 'TEXT'` continues its session with your note, such as the fact or a smaller next step. If it makes progress, let it go on.
+<!-- part checklist-escapes -->
+The checklist lets the proof of these lines drop out on this computer, so that a review can end with them not checked:
+{TEXT}
+The proof of a checklist line must be able to fail here. Name a check that this computer runs and that fails when the line is not met, such as a property of the built artifact that a command reads. A part that only another computer can run, such as a build for another CPU architecture, goes into the CI workflow, and the check here proves that the workflow runs it. Change these lines in the checklist, then run the command again.
+<!-- part plan-drift -->
+The tickets also differ from your skeleton, which met its targets. Give each task back what the skeleton gave it:
+{TEXT}
+<!-- part missing-files -->
+Note of the harness: these files that the task names are not committed, so they are not in your work tree. Read them at these full paths (read-only):
+{TEXT}
+<!-- part hidden-paths -->
+Note of the harness: the sandbox hides these paths that the task names, so you cannot read them:
+{TEXT}
+Do not look for them in other places or on the web. If the task needs them, report the task as blocked and name the paths.
+<!-- part review-failed -->
+Review {TEXT} of the task-reviewer gave no report. Start a task-reviewer for this change yourself.
+<!-- part review-remains -->
+After {TEXT} reviews, these findings remain. Send the task back with them.
+<!-- part review-ship -->
+Review {TEXT} of the task-reviewer: ship.
+<!-- part waited -->
+Your change waited for tasks {TEXT} of the plan. They are merged now, and the harness merged their code into your work tree. Their code is the intended state and takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
+<!-- part merged-work -->
+Other tasks of the plan merged their work while you worked, and the harness merged it into your work tree before your check, so that the check runs on what the merge of your change will give. Their work is merged already and takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
+<!-- part base-moved -->
+Task {TEXT} of the plan, which your task builds on, changed after its review, and the harness merged that change into your work tree. Its change is the intended state of the code and takes priority over yours. Where the two conflict, keep the names, signatures, files and behavior of task {TEXT}, and adapt your work to them. Then make sure that your own change still holds.
+<!-- part bad-arguments -->
+The arguments of this call do not fit the tool: {ERROR}. The call gave the parameters {GIVEN}. Call the tool again with the parameters that its schema names, each by the name that it has there.

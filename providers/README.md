@@ -1,0 +1,127 @@
+# Language providers
+
+A provider is a small program that knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](../docs/code-index.md).
+
+| Provider | Languages | Standard library version | Libraries |
+|---|---|---|---|
+| `rust` | Rust | `rust-toolchain.toml`, else the default toolchain | `Cargo.lock` |
+| `jvm` | Java, Kotlin | Gradle toolchain, `.sdkmanrc`, `.java-version` or `pom.xml`, else the Java of the build | Gradle or Maven, their plugins and their own API |
+| `node` | JavaScript, TypeScript | The `typescript` and `@types/node` packages of the project | `node_modules` |
+| `python` | Python | The Python of `.venv` | `.venv` |
+| `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
+| `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK | `project.assets.json`, decompiled with `ilspycmd` |
+
+If a project asks for a version that this computer does not have, the provider says so. It does not use another version.
+
+## What the providers need
+
+- Python 3.11 or newer.
+- `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set, it installs a missing JDK (Temurin) or build tool. It does not change your default version.
+- `go`: Go.
+- `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
+
+## Add a language
+
+Put an executable program into the folder `providers` of your `scratchcrew` settings folder, usually `~/.config/scratchcrew/providers`. A file there replaces a provider of this repository with the same name.
+
+A provider runs on your computer with your rights. Read each provider before you add it, also one that an agent wrote. `scratchcrew` never takes a provider from the repository that it indexes.
+
+### Calls
+
+`scratchcrew` starts a provider in the folder `/`.
+
+| Call | Task |
+|---|---|
+| `PROVIDER list FOLDER` | Print one JSON object for each library of the repository in `FOLDER`. Print nothing for a repository without this language. |
+| `PROVIDER fetch KEY TARGET` | Write the sources of one library into `TARGET`. Only a library with the field `fetch` needs this call. |
+| `PROVIDER resolve FOLDER NAME [VERSION]` | Get one library from its package registry, whether the repository uses it or not. Print its JSON object, as `list` does. |
+| `PROVIDER related FOLDER` | Print the libraries next to the direct ones, as `list` does: other modules of the same library, and the libraries that a direct one uses, one level. Give each the field `near`. Print nothing if your language has none. |
+| `PROVIDER caches` | Print the folders of packages that you read sources from, one full path on each line, such as `~/.cargo/registry`. `scratchcrew` copies a library only from a place that workers see or from such a folder. |
+| `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. `scratchcrew` builds the index again when a change holds such a file. |
+
+A provider that does not know a call prints nothing and exits with status zero. `scratchcrew` then skips it. If a provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run.
+
+| Variable | Meaning |
+|---|---|
+| `SCRATCHCREW_STATE` | Folder for results of this repository. All work trees of a repository share it. |
+| `SCRATCHCREW_CACHE` | Folder for results that all repositories share |
+| `SCRATCHCREW_BUILD_IN` | If set, you can run the build tool in this folder |
+
+Without `SCRATCHCREW_BUILD_IN`, only read files. The call `resolve` also downloads from its registry. Do not run the build tool, a script of the repository or a program that the repository names. Agents can start these calls.
+
+For workers, a provider runs in the sandbox of a worker that writes: the home folder is hidden except for the toolchains and the folders that your call `caches` names, which are read-only. `SCRATCHCREW_STATE`, `SCRATCHCREW_CACHE`, `SCRATCHCREW_BUILD_IN`, the target of `fetch` and the shared caches of the build tools are writable. The network works. A path that you print below `/tmp` or `/var/tmp` means the room of that run, which `scratchcrew` keeps before the room goes. By hand, a provider runs without the sandbox.
+
+### Libraries from a package registry
+
+`scratchcrew index --library NAME` and the tool `code_index` first look for `NAME` in the lists of the providers. If no library of the list has this name, or the library has only signatures, or its sources are missing, `scratchcrew` calls `resolve`. It asks the providers that found libraries in the repository. If none did, it asks all providers.
+
+`NAME` has the form of the registry. It can hold the version. `VERSION` is set only if the caller wrote the version after a space.
+
+| Provider | Forms of `NAME` | Registry |
+|---|---|---|
+| `jvm` | `group:artifact[:version]`, a short name that the build or its platforms know, a Gradle plugin id | Maven Central, the repositories in the build files, Google, the Gradle plugin portal |
+| `node` | `name[@version]`, `@scope/name[@version]` | npmjs |
+| `python` | `name[==version]`, or a well-known import name such as `yaml` | PyPI |
+| `rust` | `name[@version]` | crates.io |
+| `go` | `module[@version]`, or a package path in the module | The module proxy of `GOPROXY` |
+| `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
+
+Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, the last build, a platform or a version catalog. Else it takes the newest stable version. A library that is already on this computer needs no download.
+
+Rules for `resolve`. The last three hold for `related` too:
+
+- Print nothing and exit with status zero if `NAME` does not have the form of your registry. Then `scratchcrew` asks the other providers.
+- If the registry does not have the library, exit with a status other than zero and say what you tried, with the address.
+- Do not run the build tool. Read the files of the repository, and download only from the registry.
+- Never run code of the downloaded package. Unpack only plain files, and no path that leaves the target folder.
+- Keep downloads in `SCRATCHCREW_CACHE`. Check the checksum when the registry gives one.
+
+These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` replaces the list, with spaces between the addresses. A `file://` address works too.
+
+| Variable | Default |
+|---|---|
+| `SCRATCHCREW_MAVEN_REPOSITORIES` | Maven Central, the repositories of the build files, Google, the Gradle plugin portal |
+| `SCRATCHCREW_NPM_REGISTRY` | `https://registry.npmjs.org` |
+| `SCRATCHCREW_PYPI_URL` | `https://pypi.org` |
+| `SCRATCHCREW_CRATES_INDEX` | `https://index.crates.io` |
+| `GOPROXY` | `https://proxy.golang.org` |
+| `SCRATCHCREW_NUGET_URL` | `https://api.nuget.org/v3-flatcontainer` |
+
+### Fields of a library
+
+| Field | Needed | Meaning |
+|---|---|---|
+| `ecosystem` | Yes | Short name, such as `rust` or `nuget` |
+| `name` | Yes | Library name. Use `std` for the standard library. |
+| `version` | No | Exact version that the project uses |
+| `direct` | No | `true`: the project names the library itself. `scratchcrew` indexes these at once. |
+| `standard` | No | `true` for a library that comes with the language |
+| `source` | No | Full path of a folder or a zip archive with the sources |
+| `parts` | No | Only these folders and files below `source` |
+| `include` | No | Only files with these name endings. Without it, `scratchcrew` takes each text file. |
+| `exclude` | No | Folder names to leave out |
+| `fetch` | No | A key. To get the sources, `scratchcrew` calls `fetch` with it. |
+| `missing` | No | Why there are no sources, with the command that helps |
+| `signatures` | No | `true`: the sources are signature files from compiled code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. |
+| `names` | No | Other names of the library, such as the import names of a Python package |
+| `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |
+| `import_skip` | No | How many folders at the start of a file path are not part of the import path, such as 1 for `src` of a Rust crate |
+| `near` | No | Only for `related`: the name of the direct library that this one belongs to |
+
+The marks of `import` come from the path of the file that defines the name, below the sources of the library:
+
+| Mark | Meaning | Example for `io/demo/Core.java` |
+|---|---|---|
+| `{name}` | The name | `Core` |
+| `{folder}`, `{folder::}`, `{folder/}` | The folders of the file, joined with `.`, `::` or `/` | `io.demo` |
+| `{module}`, `{module::}`, `{module/}` | The folders and the file name without its extension, but without a file name such as `mod`, `lib`, `__init__` or `index` | `io.demo.Core` |
+
+Examples: `import {folder}.{name};` for Java and Kotlin, `use serde::{module::}::{name};` for Rust, `from {module} import {name}` for Python, `import "example.org/lib/{folder/}"` for Go.
+
+A library with the same `ecosystem`, `name` and `version` is indexed once for all repositories. If a library publishes no sources, write signature files. A signature file holds the public classes and functions without their bodies. The `jvm` and `dotnet` providers do this.
+
+An example line:
+
+```json
+{"ecosystem":"go","name":"example.org/lib","version":"v1.2.0","direct":true,"source":"/path/to/lib@v1.2.0","include":[".go"]}
+```

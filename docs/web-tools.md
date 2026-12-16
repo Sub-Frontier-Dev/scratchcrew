@@ -1,0 +1,125 @@
+# Web tools
+
+`scratchcrew serve` gives agents web search, page reading and real browsers. Agents connect to it through MCP, the common standard that gives an agent extra tools, at `http://127.0.0.1:8890/mcp`.
+
+| Tool | Behavior |
+|---|---|
+| `web_search` | Asks your own [SearXNG](https://github.com/searxng/searxng), a self-hosted search page, with a shared cache and a request queue |
+| `web_fetch` | Reads a page as Markdown. If the site blocks plain requests or needs scripts, a real browser reads it. With `find`, it shows only the places with a word. |
+| `browser_*` | Navigate, snapshot, click, type, press a key, wait, tabs and close, through [Playwright MCP](https://github.com/microsoft/playwright-mcp) |
+
+Workers use these tools for research. The same server also gives the [code index](code-index.md) tools.
+
+## Start
+
+1. Install Podman with `podman compose`.
+2. Run `scratchcrew up`. It picks the graphics card, writes `deploy/.env` and starts the containers: SearXNG and two browsers.
+3. Run `scratchcrew serve`, and keep it running.
+4. Run `scratchcrew doctor`. It checks the setup and says how to fix a problem. `scratchcrew status` shows which parts answer.
+
+`scratchcrew down` stops the containers. The settings are in [configuration](configuration.md#top-level).
+
+To connect Claude Code, run this command:
+
+```bash
+claude mcp add --scope user --transport http scratchcrew http://127.0.0.1:8890/mcp \
+  --header "Authorization: Bearer $(scratchcrew token)" --header "X-Scratchcrew-Agent: claude-code"
+```
+
+If Claude Code runs as the orchestrator, allow it only the code tools of `scratchcrew`, and not the web tools. The orchestrator hands research to workers, and a web search on its model costs much more. For a headless run:
+
+```bash
+claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__scratchcrew__code_index,mcp__scratchcrew__code_libraries,mcp__scratchcrew__code_find,mcp__scratchcrew__code_show,mcp__scratchcrew__code_callers,mcp__scratchcrew__code_search,mcp__scratchcrew__code_lookup" \
+  --disallowedTools "WebSearch,WebFetch,mcp__scratchcrew__web_search,mcp__scratchcrew__web_fetch" ...
+```
+
+## Browsers
+
+Each browser is one container with its own profile. It shows a real window on a screen that exists only in memory, and it uses your graphics card. Scripts hide the usual signs of an automated browser. No setup passes every bot check.
+
+- The browsers need an AMD or Intel graphics card. NVIDIA cards are not supported. With `gpu = "auto"`, scratchcrew takes an AMD card first, then an Intel card.
+- With `browsers = []` in `scratchcrew.toml`, `scratchcrew up` starts only the search container. The web tools then read pages without a browser, and no graphics card is needed.
+- The `X-Scratchcrew-Agent` header names the agent. An agent gets one browser at a time, so two agents never share a page. An idle browser goes to the next agent after a few minutes.
+- If `spoof_webgl` is on, a script of a page can still see the real card, and a site can find this difference.
+
+### Watch a browser
+
+Open `http://127.0.0.1:6081` for the first browser and `http://127.0.0.1:6082` for the second. Use the user name `node` and any password. The ports are open to this computer only, so each local user and program can connect.
+
+### A page that asks you to prove that you are human
+
+When a browser shows a challenge, scratchcrew holds that browser for a person. You get a desktop notice with the viewer address, and a line in the log of `scratchcrew serve`. The agent gets a message that a person must solve the challenge. The browser stays reserved for it.
+
+1. Open the viewer address from the notice.
+2. Solve the task on the page.
+3. The agent calls `browser_snapshot` or `web_fetch` again.
+
+The browser profile keeps the cookies, so the same site works afterwards. Set `notify = false` if you do not want the desktop notice.
+
+### Test your own app in the browser
+
+1. Start your app on the address `0.0.0.0`.
+2. Add `allow_hosts = ["host.containers.internal"]` to `scratchcrew.toml`.
+3. Let the agent open `http://host.containers.internal:PORT`.
+
+A server on `0.0.0.0` is also open to your local network. By default, scratchcrew refuses private addresses that an agent asks for.
+
+### Add a browser
+
+1. Copy the `browser-2` block in `deploy/compose.yml` with new ports, a new network and a new profile volume.
+2. Add the browser to `scratchcrew.toml`. The list replaces the default list, so name all browsers:
+
+```toml
+browsers = [
+  { mcp = "http://127.0.0.1:8941/mcp", viewer = "http://127.0.0.1:6081" },
+  { mcp = "http://127.0.0.1:8942/mcp", viewer = "http://127.0.0.1:6082" },
+  { mcp = "http://127.0.0.1:8943/mcp", viewer = "http://127.0.0.1:6083" },
+]
+```
+
+## Risks
+
+- Web pages can contain instructions that try to steer an agent. scratchcrew marks all web text as untrusted.
+- The browser containers do not have your folders. They can reach your network and the apps on this computer.
+- The settings `browser_sandbox = false` and `site_isolation = false` remove safety walls of Chromium. A hostile page that breaks the browser can then control its container, saved logins and network access.
+- scratchcrew does not control the requests that a page makes itself.
+
+## The web cache
+
+Workers also run `curl`, `pip`, `npm`, `git` and similar programs in their shell, which skip the tools above. Workers that run at the same time often fetch the same files again and again.
+
+The web cache is an HTTP proxy in `scratchcrew serve`. A proxy is a program that sends requests on for a client. This one keeps a copy of public answers on disk, so the second worker gets the file from the disk. It is off by default.
+
+Turn it on in `scratchcrew.toml`, then restart `scratchcrew serve`:
+
+```toml
+[web_cache]
+enabled = true
+```
+
+The other settings are in [configuration](configuration.md#web_cache). Workers that start after the restart use the proxy.
+
+### What it does
+
+- On first use, it makes a certificate authority (CA) for this computer. A CA is a key that signs certificates. The key goes to the state folder, readable by the owner only, and never into a repository.
+- It writes a CA bundle with the certificates that this computer trusts, and the new CA. `scratchcrew delegate` gives each worker the proxy and the bundle through the usual variables, such as `HTTPS_PROXY` and `SSL_CERT_FILE`.
+- For an HTTPS request, the proxy opens the connection with a certificate that its CA signs. It reads the request, answers from the disk or asks the site, and sends the answer back.
+- It stores an answer only if the request is a plain `GET` without `Authorization`, `Cookie`, `Range` or conditions, and the site does not forbid it with `no-store`, `private` or `no-cache`. A body larger than `max_entry_mb` is not stored.
+- It keeps an answer for `max_age_hours`. It does not follow `max-age` of the site, so a file that changes within a day can come from the cache in its old form.
+- It leaves alone requests to `localhost` and private addresses, and everything that is not a `GET`.
+- Java, Gradle and Maven go to the web directly. The JDK reads its proxy and its certificates from other places.
+- It refuses a download of library code by `curl`, `wget` or a script, with a note that names the `code_index` call. A worker that reads files one by one sees few of them, and the index holds all of them. `refuse_source_downloads = false` turns this off.
+
+`scratchcrew dash` shows the hits and misses of the cache. See [monitoring](monitoring.md).
+
+### The security trade-off
+
+With the web cache on, the workers trust a CA whose key is on this computer. Think about these points:
+
+- A person or program that reads the key can make a certificate for any site that the workers trust. Protect your user account as you protect the token of scratchcrew.
+- The workers trust this CA only through their variables. Your browser and your other programs do not trust it.
+- The proxy sees the full text of each HTTPS request that it opens. It stores only answers to requests without a login or a cookie.
+- Unlike `web_fetch`, the proxy does not mark web text as untrusted. A file that a worker downloads with `curl` can contain instructions for the model, with or without the cache.
+- Keep the proxy on `127.0.0.1`. On another address, other computers could use it as an open proxy.
+- A client that reads `HTTPS_PROXY` but not the bundle fails with a certificate error. It needs its own setting for the bundle, or `NO_PROXY=*` for the one command.
+- The proxy connects to each site directly. In a network that allows the web only through another proxy, leave the cache off.

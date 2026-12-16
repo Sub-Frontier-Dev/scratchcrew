@@ -1,0 +1,136 @@
+# Code index
+
+The code index gives agents a code graph of your repository and of the libraries that it uses. A code graph is a database of classes, functions and calls. With it, an agent reads the signature of a library call in the exact version of the project. It does not write the call from memory.
+
+The graphs come from [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp). A small program for each language, a [provider](../providers/README.md), finds the libraries and their sources.
+
+## What it is good for
+
+- Reading the signature of a library call at the version that the project uses.
+- Finding where a type is defined, with its import line.
+- Seeing who calls a function.
+- Reading the standard library, the build tool and its plugins.
+
+A graph saves tokens, but it does not replace reading code, text search or tests. The role prompts say this to the agents.
+
+## Install and build
+
+The index needs the graph program, version 0.12.2 or newer. Install the tested release:
+
+```bash
+scratchcrew graph install
+```
+
+It checks the SHA-256 of the download and puts the program into `~/.local/bin`. `scratchcrew` also finds the program on `PATH` or in `SCRATCHCREW_GRAPH_BIN`. `scratchcrew status` shows the version that it found.
+
+Build the index in a repository:
+
+```bash
+scratchcrew index --build
+```
+
+The command prints the project names of the libraries. With `--build`, a provider can run the build tool of your repository, for example Gradle. This runs the build files of the project. Without `--build`, scratchcrew only reads files.
+
+Build the index again after a change of a build file. scratchcrew does this before each worker starts. A worker does it after a command that changed a build file. `scratchcrew run` and `scratchcrew take` do it when a change that they merge holds a build file.
+
+## Look something up
+
+| Command | Result |
+|---|---|
+| `scratchcrew find NAME` | The projects and files that define a type or an annotation, with the import line |
+| `scratchcrew lookup NAME` | A search in all projects of the repository at once, in any case, and for a part of a name. Definitions come first, then text. |
+| `scratchcrew artifacts WORD` | The exact names of the libraries that the platform of a Gradle or Maven build manages |
+
+Agents get the same lookups as tools of the `scratchcrew` server: `code_lookup`, `code_find`, `code_show`, `code_callers` and `code_search`. `code_index` and `code_libraries` build and list projects. They never run a build tool.
+
+Direct libraries and standard libraries are indexed at once. In the background, scratchcrew also indexes the libraries next to them, such as the `-spi` and `-common` modules of a framework extension, and the libraries that a direct library uses. A worker does not wait for this.
+
+## Add a library or a source repository
+
+An agent can ask for any library by the name of its package registry, with or without a version:
+
+```bash
+scratchcrew index --library io.quarkus:quarkus-smallrye-openapi-deployment
+```
+
+If the build does not use the library, or has only its signatures, the provider gets it from its registry. Without a version, it takes the version of the repository, such as a lock file or a platform. Else it takes the newest stable version. A provider downloads source packages. It never runs code of a package.
+
+Some code is not a package, such as the server whose HTTP API your client calls. Index its source repository at a tag, a branch or a commit:
+
+```bash
+scratchcrew index --source https://github.com/OWNER/REPOSITORY@v1.2.3
+```
+
+The tool `code_index` does the same with the argument `source`. For a large repository, `--folder PATH` indexes one folder of it. A short commit hash does not work as a ref. Give the full hash.
+
+A lookup searches at most one ref of each source, so that its answer never comes from a version that your repository does not use. The first ref that your repository indexes is the one that counts. Move to a new ref for good with `--upgrade`.
+
+Source repositories are safe to read:
+
+- Only `https` addresses work, and the host must have public addresses only.
+- Git runs without your settings and passwords, so a private repository fails.
+- scratchcrew never runs code of the repository. The copy leaves out `.git`, `node_modules`, `vendor`, binary files, large files and links.
+- Each git command and each copy has a time and size limit.
+
+## Clean up
+
+Each version of a library and each ref of a source is a project of its own, with a copy of its files in `~/.cache/scratchcrew`. The index grows over time.
+
+```bash
+scratchcrew clean                          # list the projects, their size and their users
+scratchcrew clean --unused --dry-run       # say what --unused would remove
+scratchcrew clean --unused                 # remove what no repository uses
+scratchcrew clean --library io.quarkus:quarkus-core:3.38.0
+scratchcrew clean --source https://github.com/OWNER/REPOSITORY@v1.2.3
+```
+
+Without a version or a ref, `--library` and `--source` mean all of them. A library that a repository still lists stays, unless you add `--force`. `scratchcrew clean` removes only projects that scratchcrew made. A graph that you made yourself stays.
+
+After you upgrade a framework, run `scratchcrew index` in the repository first. Then `scratchcrew clean --unused` removes the old versions.
+
+## During a task
+
+Small models often do not ask the index by themselves. So a hook, `scratchcrew hook after-tool`, adds notes after tool calls of a worker. It needs no request from the model:
+
+- After a command that changed a build file, it builds the index again and names the new library projects.
+- If a command reports an unknown type, it runs `scratchcrew find` and adds the answer.
+- If a command reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, it names the project to use instead.
+- If a command downloads library code, it names the `code_index` call that replaces the download.
+
+The same note appears when a worker downloads library code through `web_fetch`. With the optional [web cache](web-tools.md#the-web-cache), a script that downloads library code gets a refusal that names the same call.
+
+## What the index covers
+
+| Language | In the list of the build | On request, from the registry |
+|---|---|---|
+| Java, Kotlin | Compile and run time libraries, build plugins, the JDK, the API of Gradle or Maven | Maven Central, Google, the Gradle plugin portal, and the repositories of the build files |
+| JavaScript, TypeScript | Installed packages, the types of TypeScript | The npm registry |
+| Python | Packages of `.venv` in the repository | PyPI |
+| Rust | Crates of `Cargo.lock`, the standard library | crates.io |
+| Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
+| C#, F# | Packages of `project.assets.json`, decompiled | nuget.org, decompiled |
+
+Where a library has no sources, a provider writes signature files. They show the public classes and functions without bodies or comments. A new language needs one small provider. See the [provider contract](../providers/README.md).
+
+## Who gets which tools
+
+The planner, the senior, the coder, the frontend worker, the reviewers and the code researcher get all code tools. The scout gets four short tools and `code_lookup`. The researcher gets none, because it works on the web. The file [roles.toml](../worker/prompts/roles.toml) sets this with the entry `code`.
+
+A worker sees the code index of its own repository only.
+
+## Limits
+
+- Do not give library questions to a very small model. The `code-researcher` is the role for them.
+- The graph can miss code. The tool reports each file that it read only in part.
+- In TypeScript type files, the methods of an interface are not separate entries. Find the interface, then search its text.
+- Decompiled and signature files show no comments.
+- Private package registries do not work, unless a variable names one.
+- A repository that moved to a new address fails, because git follows no redirect.
+- Copies of source repositories stay until you run `scratchcrew clean`.
+- For a worker, the build tool runs in the sandbox of that worker. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
+- The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
+- The `go` and `dotnet` providers ran only on small sample projects.
+
+## Turn it off
+
+Set `SCRATCHCREW_INDEX=0`. Then scratchcrew builds no index, and no worker gets one. Set `SCRATCHCREW_BUILD=0` to let the providers read files only and never run a build tool.

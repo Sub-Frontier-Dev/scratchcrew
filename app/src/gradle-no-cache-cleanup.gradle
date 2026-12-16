@@ -1,0 +1,9 @@
+// The Gradle home of a worker lives for one task, and its cache becomes the snapshot of the next
+// workers (own_cache in scratchcrew), so Gradle removes nothing from it. The setting exists from Gradle 8 on.
+if (GradleVersion.current() >= GradleVersion.version("8.0")) {
+    beforeSettings { settings ->
+        settings.caches {
+            cleanup = Cleanup.DISABLED
+        }
+    }
+}

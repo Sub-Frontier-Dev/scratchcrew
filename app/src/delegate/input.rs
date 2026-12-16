@@ -1,0 +1,129 @@
+//! The first message of a worker: its mark, the code index, the findings of the automatic checks,
+//! the plan as background, and the task. The texts come from `worker/prompts/notes.md`.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result};
+
+use super::{Tree, Worker};
+use crate::prompts::note;
+
+pub(super) struct Parts<'a> {
+    pub mark: Option<&'a str>,
+    pub index: &'a str,
+    pub hidden: Option<&'a str>,
+}
+
+fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+}
+
+/// Builds the code graphs of the work folder and its libraries, and gives their list. A worker can
+/// work without them.
+pub(super) fn index(worker: &Worker) -> Result<String> {
+    if crate::harness::code_tools(&worker.run)? == "none" {
+        return Ok(String::new());
+    }
+    worker.left.hold();
+    let mut command = Command::new(&worker.scratchcrew);
+    worker.vars.give(&mut command);
+    let work = worker.work.display().to_string();
+    command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work]));
+    let done = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot run scratchcrew index")?;
+    if !done.status.success() {
+        eprintln!("warning: no code index for this worker");
+    }
+    Ok(String::from_utf8_lossy(&done.stdout).trim_end_matches('\n').to_string())
+}
+
+/// The findings of the checks that a script can do, so that no model has to. They judge only the
+/// change of the worker. A check that cannot run finds nothing.
+pub(super) fn checks(worker: &Worker) -> String {
+    let file = worker.run.change();
+    let written =
+        crate::change::of(&worker.repo, &worker.work, worker.settings.change_base.as_deref()).and_then(|change| Ok(std::fs::write(&file, serde_json::to_string(&change)?)?));
+    if let Err(error) = written {
+        eprintln!("warning: the automatic checks do not run: {error:#}");
+        return String::new();
+    }
+    let run = |check: &str| {
+        let script = worker.worker_dir.join("checks").join(check);
+        Command::new("python3")
+            .arg(script)
+            .arg(&worker.work)
+            .arg(&file)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|done| String::from_utf8_lossy(&done.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    ["comments.py", "copies.py"].map(run).concat()
+}
+
+pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
+    let mut text = String::new();
+    if let Some(mark) = parts.mark {
+        text += &format!("{mark}\n");
+    }
+    if !parts.index.is_empty() {
+        text += &format!("{}\n\n", parts.index);
+    }
+    // A reviewer in a copy gets the findings in front of its task.
+    if worker.place.tree == Tree::Copy {
+        let found = checks(worker);
+        if !found.trim().is_empty() {
+            text += &format!("{}\n\n{}\n\n", note(&worker.worker_dir, "automatic-checks", "")?, found.trim_end_matches('\n'));
+        }
+    }
+    text += &background(worker)?;
+    text += &format!("## Task\n\n{}", read(&worker.task)?);
+    if let Some(note) = &worker.settings.note {
+        text += &format!("\n\n{}", read(note)?);
+    }
+    if let Some(hidden) = parts.hidden {
+        text += &format!("\n\n{hidden}\n");
+    }
+    Ok(text)
+}
+
+/// The plan of the whole work and the answers of its planner. A reviewer gets an outline, as a long
+/// review sends its whole context again with each request.
+fn background(worker: &Worker) -> Result<String> {
+    let (worker_dir, answers) = (&worker.worker_dir, worker.answers());
+    let plan = worker.settings.plan.as_deref();
+    if let Some(plan) = plan.filter(|_| crate::report::is_reviewer(worker.role())) {
+        return Ok(outline(worker_dir, plan, answers.as_deref())? + "\n");
+    }
+    let mut text = String::new();
+    if let Some(plan) = plan {
+        text += &format!("{}\n\n{}\n\n", note(worker_dir, "plan-background", "")?, read(plan)?);
+    }
+    if let (Some(answers), Some(plan)) = (answers.filter(|file| file.is_file()), &worker.plan) {
+        let mine = crate::ask::read_for_task(worker_dir, &answers, Some(&read(plan)?), worker.settings.plan_task())?;
+        if let Some(mine) = mine.filter(|t| !t.is_empty()) {
+            text += &format!("{}\n\n", note(worker_dir, "plan-answers", &mine)?);
+        }
+    }
+    Ok(text)
+}
+
+/// The line of each section of the plan, its specification, and the line and question of each answer.
+fn outline(worker_dir: &Path, plan: &Path, answers: Option<&Path>) -> Result<String> {
+    let text = read(plan)?;
+    let mut out = note(worker_dir, "plan-outline", &plan.display().to_string())? + "\n\n";
+    for (line, heading) in crate::plan::heading_lines(&text) {
+        out += &format!("- line {line}: {heading}\n");
+    }
+    if let Some(specification) = crate::plan::specification(&text) {
+        out += &format!("\n{}\n", specification.trim_end());
+    }
+    if let Some(answers) = answers.filter(|file| file.is_file()) {
+        let lines = crate::ask::outline(&read(answers)?);
+        if !lines.is_empty() {
+            out += &format!("\n{}\n\n{}\n", note(worker_dir, "answers-outline", &answers.display().to_string())?, lines.join("\n"));
+        }
+    }
+    Ok(out)
+}

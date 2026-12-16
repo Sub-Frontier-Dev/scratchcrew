@@ -1,0 +1,63 @@
+# Containers that scratchcrew uses. "scratchcrew up" writes the .env file and starts them.
+# Every port is open to this computer only.
+
+x-browser: &browser
+  build: {context: ./browser, dockerfile: Containerfile}
+  image: localhost/scratchcrew-browser:dev
+  init: true
+  # Your user on this computer is the browser user in the container (Podman).
+  userns_mode: "keep-id:uid=1000,gid=1000"
+  shm_size: 1g
+  stop_grace_period: 15s
+  devices:
+    # One render node of the Intel or AMD graphics card that scratchcrew picked.
+    - ${SCRATCHCREW_RENDER_NODE:?run scratchcrew up}:${SCRATCHCREW_RENDER_NODE}
+
+services:
+  searxng:
+    image: docker.io/searxng/searxng:2026.12.4-e734a72f5
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?run scratchcrew up}
+      FORCE_OWNERSHIP: "false"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng-cache:/var/cache/searxng
+    networks: [search]
+    ports:
+      - "127.0.0.1:8888:8080"
+
+  # Each browser has its own network and profile. ALLOWED_HOSTS names the port on
+  # this computer, so a web page inside the container cannot call the browser server.
+  browser-1:
+    <<: *browser
+    environment:
+      TZ: ${TZ:-UTC}
+      SPOOF_WEBGL: ${SPOOF_WEBGL:-0}
+      CHROMIUM_SANDBOX: ${CHROMIUM_SANDBOX:-1}
+      SITE_ISOLATION: ${SITE_ISOLATION:-1}
+      ALLOWED_HOSTS: 127.0.0.1:8941
+    volumes: ["profile-1:/profile"]
+    networks: [browser-1]
+    ports: ["127.0.0.1:8941:8931", "127.0.0.1:6081:6080"]
+
+  browser-2:
+    <<: *browser
+    environment:
+      TZ: ${TZ:-UTC}
+      SPOOF_WEBGL: ${SPOOF_WEBGL:-0}
+      CHROMIUM_SANDBOX: ${CHROMIUM_SANDBOX:-1}
+      SITE_ISOLATION: ${SITE_ISOLATION:-1}
+      ALLOWED_HOSTS: 127.0.0.1:8942
+    volumes: ["profile-2:/profile"]
+    networks: [browser-2]
+    ports: ["127.0.0.1:8942:8931", "127.0.0.1:6082:6080"]
+
+networks:
+  search:
+  browser-1:
+  browser-2:
+
+volumes:
+  searxng-cache:
+  profile-1:
+  profile-2:

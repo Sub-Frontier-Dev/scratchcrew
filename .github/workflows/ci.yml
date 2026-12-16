@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Format, clippy and tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what the tests need
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 blocks them through AppArmor, and the sandbox needs them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --no-fail-fast
+
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run shellcheck
+        run: shellcheck -x -S warning --source-path=SCRIPTDIR $(git ls-files '*.sh' worker/sandbox/bwrap-keep-tmp)
+
+  end-to-end:
+    name: End-to-end scripts with a fake model
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # This needs no token once crewhand is public.
+      - name: Get the worker harness
+        uses: actions/checkout@v4
+        with:
+          repository: Sub-Frontier-Dev/crewhand
+          path: crewhand
+      - name: Install what the scripts need
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app
+            crewhand
+      - name: Build crewhand
+        run: cargo build --release
+        working-directory: crewhand
+      - name: Build scratchcrew
+        run: cargo build --release
+        working-directory: app
+      - name: Run the scripts
+        # The scripts use a fake model server, so they need no real model.
+        env:
+          CREWHAND_BIN: ${{ github.workspace }}/crewhand/target/release/crewhand
+          SCRATCHCREW_BIN: ${{ github.workspace }}/app/target/release/scratchcrew
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+          for script in worker/tests/*.sh; do
+            case "$script" in
+              */lib.sh | */model.sh | *-lib.sh) continue ;;
+            esac
+            echo "::group::$script"
+            bash "$script"
+            echo "::endgroup::"
+          done

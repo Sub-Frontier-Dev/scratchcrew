@@ -1,0 +1,78 @@
+// scratchcrew: print each library of a project with its sources archive and compiled archive,
+// and the JDK of the project. The jvm provider uses this file.
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.jvm.JvmLibrary
+import org.gradle.language.base.artifact.SourcesArtifact
+
+allprojects { project ->
+    project.tasks.register("orchSources") {
+        doLast {
+            println(["SCRATCHCREW-GRADLE", project.gradle.gradleVersion, project.gradle.gradleHomeDir.absolutePath].join("\t"))
+            def java = project.extensions.findByName("java")
+            def service = project.extensions.findByType(org.gradle.jvm.toolchain.JavaToolchainService)
+            if (java != null && service != null) {
+                try {
+                    println("SCRATCHCREW-JDK\t" + service.launcherFor(java.toolchain).get().metadata.installationPath.asFile.absolutePath)
+                } catch (Exception e) {
+                    System.err.println("scratchcrew: cannot find the JDK of ${project.path}: ${e.message}")
+                }
+            }
+            def all = new LinkedHashSet()
+            def direct = new HashSet()
+            def binaries = [:]
+            // The run time too, because it has libraries such as database drivers.
+            def wanted = project.configurations.findAll { it.canBeResolved && ["compileclasspath", "runtimeclasspath"].any { end -> it.name.toLowerCase().endsWith(end) } } as List
+            // The plugins of the build file. Their names are part of the build file.
+            wanted += project.buildscript.configurations.findAll { it.canBeResolved && it.name == "classpath" }
+            wanted.each { conf ->
+                try {
+                    def result = conf.incoming.resolutionResult
+                    result.allComponents.each { if (it.id instanceof ModuleComponentIdentifier) all.add(it.id) }
+                    result.root.dependencies.each {
+                        if (it instanceof ResolvedDependencyResult && it.selected.id instanceof ModuleComponentIdentifier) direct.add(it.selected.id)
+                    }
+                    conf.incoming.artifactView { it.lenient(true) }.artifacts.each {
+                        def id = it.id.componentIdentifier
+                        if (id instanceof ModuleComponentIdentifier && it.file.name.endsWith(".jar")) binaries[id.displayName] = it.file.absolutePath
+                    }
+                    // A library without a compiled archive only points at others, such as a
+                    // plugin marker or a library under a new name. Those count as direct.
+                    result.root.dependencies.each {
+                        if (it instanceof ResolvedDependencyResult && !it.constraint && !binaries[it.selected.id.displayName]) {
+                            it.selected.dependencies.each { child ->
+                                if (child instanceof ResolvedDependencyResult && !child.constraint && child.selected.id instanceof ModuleComponentIdentifier) direct.add(child.selected.id)
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    System.err.println("scratchcrew: cannot resolve ${conf.name}: ${e.message}")
+                }
+            }
+            if (all.isEmpty()) return
+            def sources = [:]
+            def query = project.dependencies.createArtifactResolutionQuery().forComponents(all).withArtifacts(JvmLibrary, SourcesArtifact).execute()
+            query.resolvedComponents.each { component ->
+                component.getArtifacts(SourcesArtifact).each {
+                    if (it instanceof ResolvedArtifactResult) sources[component.id.displayName] = it.file.absolutePath
+                }
+            }
+            // A platform has no compiled archive. Its file lists the libraries that it manages.
+            def bare = direct.findAll { !binaries[it.displayName] }
+            if (!bare.isEmpty()) {
+                def poms = project.dependencies.createArtifactResolutionQuery().forComponents(bare)
+                    .withArtifacts(org.gradle.maven.MavenModule, org.gradle.maven.MavenPomArtifact).execute()
+                poms.resolvedComponents.each { component ->
+                    component.getArtifacts(org.gradle.maven.MavenPomArtifact).each {
+                        if (it instanceof ResolvedArtifactResult) println(["SCRATCHCREW-POM", it.file.absolutePath].join("\t"))
+                    }
+                }
+            }
+            all.each { id ->
+                println(["SCRATCHCREW-LIB", id.group, id.module, id.version, direct.contains(id) ? "direct" : "transitive",
+                         sources[id.displayName] ?: "", binaries[id.displayName] ?: ""].join("\t"))
+            }
+        }
+    }
+}

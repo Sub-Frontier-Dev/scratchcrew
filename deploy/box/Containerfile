@@ -1,0 +1,38 @@
+# A Fedora container with everything that scratchcrew and its workers need. docs/container.md shows how to
+# build and start it.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc git-core && dnf clean all
+# scratchcrew finds its prompts, scripts and providers beside the folder where it was built, so both stages
+# use the same path.
+COPY app /opt/scratchcrew/app
+COPY worker /opt/scratchcrew/worker
+COPY providers /opt/scratchcrew/providers
+COPY --from=crewhand Cargo.toml Cargo.lock /opt/crewhand/
+COPY --from=crewhand src /opt/crewhand/src
+COPY --from=crewhand prompts /opt/crewhand/prompts
+RUN cargo build --release --locked --manifest-path /opt/scratchcrew/app/Cargo.toml && \
+    cargo install --locked --path /opt/crewhand --root /opt/crewhand/out
+
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install bubblewrap passt podman podman-compose fuse-overlayfs git-core zstd python3 ripgrep jq ShellCheck \
+      gcc gcc-c++ make rust cargo clippy rustfmt rust-src nodejs npm unzip zip which procps-ng iproute less nano && dnf clean all
+# The podman in this container needs its own range of user ids, cut out of the range of this container.
+RUN useradd --create-home --uid 1000 dev && \
+    printf 'dev:1:999\ndev:1001:64535\n' | tee /etc/subuid >/etc/subgid && \
+    install -d -o dev -g dev -m 700 /run/user/1000
+COPY --from=build --chown=dev:dev /opt/scratchcrew/app/target/release/scratchcrew /opt/scratchcrew/app/target/release/scratchcrew
+COPY --from=build /opt/crewhand/out/bin/crewhand /usr/local/bin/crewhand
+COPY --chown=dev:dev worker /opt/scratchcrew/worker
+COPY --chown=dev:dev providers /opt/scratchcrew/providers
+COPY --chown=dev:dev skills /opt/scratchcrew/skills
+COPY --chown=dev:dev examples /opt/scratchcrew/examples
+# "scratchcrew up" writes a file into this folder.
+COPY --chown=dev:dev deploy /opt/scratchcrew/deploy
+# An image layer can lose the file capabilities that rootless podman needs.
+RUN ln -s /opt/scratchcrew/app/target/release/scratchcrew /usr/local/bin/scratchcrew && \
+    setcap cap_setuid=ep /usr/bin/newuidmap && setcap cap_setgid=ep /usr/bin/newgidmap
+USER dev
+ENV XDG_RUNTIME_DIR=/run/user/1000
+ENV PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin
+WORKDIR /home/dev
+CMD ["bash", "--login"]

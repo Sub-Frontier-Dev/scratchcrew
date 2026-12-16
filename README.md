@@ -1,0 +1,94 @@
+# scratchcrew
+
+Let one strong AI model lead, and let smaller models do the work.
+
+`scratchcrew` takes a plan for a piece of software and runs it with a team of AI workers. Each worker gets one task, its own copy of your repository and its own sandbox. scratchcrew runs the tests of each task, has another model review the change, sends problems back, and merges what passes. You, or Claude Code for you, only make the decisions.
+
+The models can run anywhere: on your own graphics card, on a server, or at a service such as OpenRouter.
+
+## Is this for you?
+
+It fits if you
+
+- have a project that is too large for one agent session,
+- want to use your own or cheaper models for most of the work, and an expensive one only where it matters,
+- want to see and limit what AI agents do on your computer.
+
+It does not fit if you want quick small edits. Use a normal coding assistant for those.
+
+## How it works
+
+```text
+  You
+   │  say what you want
+   ▼
+  Claude Code ─────── leads: approves the plan, decides hard cases
+   │
+   ▼
+  scratchcrew run ────────── starts workers, runs checks, merges, asks for reviews
+   │
+   ├── planner        turns the goal into small, exact tasks
+   ├── coders         many at once, each in its own sandbox
+   ├── researchers    look things up in code, libraries and the web
+   └── reviewers      another model reads each change
+   │
+   ▼
+  staged changes in your repository. You commit.
+```
+
+Each role can use another model. A large one plans and reviews, small ones write code and look things up. [Concepts](docs/concepts.md) explains the roles and the way from a goal to merged code.
+
+## What you get
+
+- **Work that was checked.** A task counts as done when its own test command passes and a second model has read the change. Problems go back to the worker that made them.
+- **Little use of the expensive model.** It reads short reports and makes decisions. Cheap or local models read and write the code.
+- **Workers in a sandbox.** They do not see your home folder, your keys or your other projects, and each has its own network. [Isolation](docs/isolation.md) says exactly what is closed and what stays open.
+- **Workers that look things up.** They get an index of your code and of the libraries in the versions that you use, so they guess less.
+- **Runs that survive.** You can stop a run, change a decision and go on. Work of a failed task is kept.
+- **Any language.** The core knows no language. The code index covers Rust, Java, Kotlin, JavaScript, TypeScript, Python, Go and C#, and you can add another.
+
+## What to expect
+
+The project is young, and we want to be open about where it stands.
+
+- In our tests, a team of workers gave better reviewed code than one agent alone with the same plan.
+- It was not faster. Planning, checks and reviews take time, and a full run of a small service takes hours. Workers run side by side, and we want that to pay off in time too, but it does not yet.
+- The result depends on the models. The planner and the reviewers need a strong one. Very small models fail at tool calls.
+- Claude Code is the only lead that we tested. The instructions are a normal agent skill, so another strong agent may work.
+- Settings and file formats can still change.
+
+## Requirements
+
+- Linux. Windows is not supported. macOS does not work.
+- Podman. We recommend to run everything in [the Fedora container](docs/container.md) that comes with the project. You can also [install it directly](docs/getting-started.md#install-without-a-container).
+- Models that can call tools, with an OpenAI-compatible address and room for long conversations.
+- Claude Code, if you want it to lead.
+
+The workers run in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), our small agent program. The setup guide installs it.
+
+## Start
+
+Follow [Getting started](docs/getting-started.md). It leads you step by step to a first worker and a first plan.
+
+## Documents
+
+| Page | What it answers |
+|---|---|
+| [Getting started](docs/getting-started.md) | How do I install it and run a first task? |
+| [Run in a container](docs/container.md) | How do I keep it all in one place? |
+| [Concepts](docs/concepts.md) | What are the roles, plans and reviews? |
+| [Running a plan](docs/running-a-plan.md) | How do I run a plan and decide what comes back? |
+| [Configuration](docs/configuration.md) | Which settings are there? |
+| [Isolation](docs/isolation.md) | What can a worker reach on my computer? |
+| [Monitoring](docs/monitoring.md) | What are my workers doing? |
+| [Code index](docs/code-index.md) | How do workers look up code and libraries? |
+| [Web tools](docs/web-tools.md) | How do workers search and read the web? |
+| [Scheduler](docs/scheduler.md) | What if my models do not all fit into memory? |
+| [Troubleshooting](docs/troubleshooting.md) | Why does it not work? |
+| [Development](docs/development.md) | How is it built, and how do I change it? |
+
+Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole in the sandbox? Read [SECURITY.md](SECURITY.md).
+
+## License
+
+GNU Affero General Public License, version 3. See [LICENSE](LICENSE).

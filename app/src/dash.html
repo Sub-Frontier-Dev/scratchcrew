@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scratchcrew dash</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a64; --line: #e2e0d8;
+    --accent: #2f5d8a; --bad: #b3412f; --good: #3d7a4a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a998f; --line: #34332f; --accent: #7fb0e0; --bad: #e07a66; --good: #82c48f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; letter-spacing: .02em; }
+  .stat { display: flex; flex-direction: column; }
+  .stat b { font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  main { padding: 16px 24px 48px; display: grid; gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1000px) { .row { grid-template-columns: 1fr; } }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: default; }
+  th:first-child, td:first-child, td.left, th.left { text-align: left; }
+  tr.click { cursor: pointer; }
+  tr.click:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .state-running { color: var(--accent); font-weight: 600; }
+  .state-failed, .state-lost { color: var(--bad); font-weight: 600; }
+  .muted { color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .bar { cursor: pointer; }
+  .bar:hover { opacity: .8; }
+  #detail { display: none; }
+  #detail.open { display: block; }
+  .msg { border-top: 1px solid var(--line); padding: 6px 0; }
+  .msg pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font: 12px/1.45 ui-monospace, monospace; max-height: 280px; overflow: auto; }
+  .who { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  button { font: inherit; background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .bars { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 80px; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>scratchcrew dash</h1>
+  <div class="stat"><b id="s-time">-</b><span>run time</span></div>
+  <div class="stat"><b id="s-running">-</b><span>running now</span></div>
+  <div class="stat"><b id="s-peak">-</b><span>most at once</span></div>
+  <div class="stat"><b id="s-workers">-</b><span>workers</span></div>
+  <div class="stat"><b id="s-speed">-</b><span>output tokens/s, last 30 s</span></div>
+  <div class="stat"><b id="s-in">-</b><span>input tokens</span></div>
+  <div class="stat"><b id="s-out">-</b><span>output tokens</span></div>
+  <div class="stat"><b id="s-cached">-</b><span>cached tokens</span></div>
+  <div class="stat"><b id="s-compact">-</b><span>compactions</span></div>
+  <div class="stat" id="scratchcrew-stat" hidden><b id="s-scratchcrew">-</b><span>orchestrator turns / output</span></div>
+  <div class="stat" id="web-stat" hidden><b id="s-web">-</b><span>web cache hits / misses, bytes from cache</span></div>
+  <span class="muted" id="s-updated">loading: the first read of the sessions takes a few seconds</span>
+</header>
+<main>
+  <section>
+    <h2>Timeline</h2>
+    <div class="legend" id="legend"></div>
+    <svg id="timeline" width="100%"></svg>
+  </section>
+  <section id="plan-section" hidden>
+    <h2 id="plan-title">Plan</h2>
+    <div class="legend">Columns are the levels of <code>Depends on</code>: the tasks of one column can run at the same time. Fill: waiting, at work (running, checking, reviewing, fix), merged, failed.</div>
+    <svg id="plan" width="100%"></svg>
+  </section>
+  <section id="detail">
+    <h2 id="d-title">Worker</h2>
+    <div id="d-body"></div>
+  </section>
+  <section>
+    <h2>Workers</h2>
+    <table id="workers"></table>
+  </section>
+  <div class="row">
+    <section><h2>By role</h2><table id="roles"></table></section>
+    <section><h2>By model</h2><table id="models"></table></section>
+  </div>
+  <section id="sched-section" hidden><h2>Model servers</h2><table id="sched"></table></section>
+</main>
+<script>
+"use strict";
+const ROLE_COLORS = {
+  orchestrator: "#555", planner: "#7b4fa0", senior: "#2f5d8a", coder: "#3d8a5a", frontend: "#5aa36e",
+  "task-reviewer": "#c27b2a", reviewer: "#b3412f", "final-reviewer": "#8a2f2f",
+  researcher: "#2a8a8a", "code-researcher": "#3a9fb0", scout: "#8a8a2a", worker: "#888"
+};
+const color = r => ROLE_COLORS[r] || "#888";
+const $ = id => document.getElementById(id);
+const fmt = n => n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(2) + "G" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n));
+const dur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`; };
+const clock = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "-";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let selected = null, lastRun = null, showMessages = false;
+
+function header(run) {
+  const t = run.total || {};
+  $("s-time").textContent = run.start ? dur((run.end || run.now) - run.start) : "-";
+  $("s-running").textContent = run.running;
+  $("s-peak").textContent = run.peak;
+  $("s-workers").textContent = t.workers;
+  $("s-speed").textContent = Math.round(run.output_per_second);
+  $("s-in").textContent = fmt(t.input);
+  $("s-out").textContent = fmt(t.output);
+  $("s-cached").textContent = fmt(t.cached);
+  $("s-compact").textContent = t.compactions || 0;
+  if (run.orchestrator) { $("scratchcrew-stat").hidden = false; $("s-scratchcrew").textContent = `${run.orchestrator.turns} / ${fmt(run.orchestrator.output)}`; }
+  const web = run.web_cache && run.web_cache.run;
+  if (web) { $("web-stat").hidden = false; $("s-web").textContent = `${web.hits} / ${web.misses}, ${fmt(web.hit_bytes)}`; }
+  $("s-updated").textContent = "updated " + clock(run.now);
+}
+
+function timeline(run) {
+  const ws = run.workers, svg = $("timeline");
+  const roles = [...new Set(ws.map(w => w.role))];
+  $("legend").innerHTML = roles.map(r => `<span><i class="dot" style="background:${color(r)}"></i>${esc(r)}</span>`).join("")
+    + `<span>lines: a worker that another worker started</span>`;
+  if (!ws.length) { svg.innerHTML = ""; svg.setAttribute("height", 20); return; }
+  const width = svg.clientWidth || 1000, left = 150, right = 16, rowH = 14, gap = 3, chartH = 60;
+  const t0 = run.start, t1 = Math.max(run.end || run.now, t0 + 1);
+  const x = t => left + (t - t0) / (t1 - t0) * (width - left - right);
+  const row = new Map(ws.map((w, i) => [w.id, i])), byId = new Map(ws.map(w => [w.id, w]));
+  // A reviewer or a planner that a worker started belongs to the task of that worker.
+  const taskOf = w => w.task_no || (w.parent && byId.has(w.parent) ? taskOf(byId.get(w.parent)) : null);
+  const top = 22, height = top + ws.length * (rowH + gap) + chartH + 30;
+  svg.setAttribute("height", height);
+  let out = "";
+  // Hour and minute marks.
+  const span = t1 - t0, step = [60, 300, 600, 900, 1800, 3600, 7200].find(s => span / s <= 12) || 7200;
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
+    out += `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 4}" y2="${height - 24}" stroke="currentColor" opacity=".08"/>`;
+    out += `<text x="${x(t)}" y="12" text-anchor="middle">${clock(t).slice(0, 5)}</text>`;
+  }
+  ws.forEach((w, i) => {
+    const y = top + i * (rowH + gap), end = w.start + w.seconds;
+    const task = taskOf(w), label = (task ? `T${task} ` : "") + (w.parent ? "↳ " : "") + w.role;
+    out += `<text x="${left - 6}" y="${y + rowH - 3}" text-anchor="end">${esc(label)}</text>`;
+    const stroke = w.state === "failed" || w.state === "lost" ? `stroke="var(--bad)" stroke-width="2"` : w.id === selected ? `stroke="var(--ink)" stroke-width="2"` : "";
+    out += `<rect class="bar" data-id="${esc(w.id)}" x="${x(w.start)}" y="${y}" width="${Math.max(2, x(end) - x(w.start))}" height="${rowH}" rx="3" fill="${color(w.role)}" ${w.state === "running" ? 'opacity=".75"' : ""} ${stroke}><title>${esc(w.role)} ${esc(w.model)} ${esc(w.task)}${w.task_no ? " task " + w.task_no : ""}\n${dur(w.seconds)}, ${w.requests} requests, ${fmt(w.output)} out\n${w.state}${w.report ? ", " + esc(w.report) : ""}</title></rect>`;
+    if (w.parent && row.has(w.parent)) {
+      const py = top + row.get(w.parent) * (rowH + gap) + rowH / 2, cy = y + rowH / 2, cx = x(w.start);
+      out += `<path d="M${cx},${py} L${cx},${cy}" stroke="${color(w.role)}" stroke-width="1.5" fill="none" stroke-dasharray="${w.role === "planner" ? "3 2" : ""}"/>`;
+      out += `<circle cx="${cx}" cy="${py}" r="2.5" fill="${color(w.role)}"/>`;
+    }
+  });
+  // Workers that run at each moment.
+  const base = height - 24, peak = Math.max(1, run.peak);
+  let d = "", prev = 0;
+  for (const [t, n] of run.series) { d += `${d ? "L" : "M"}${x(t)},${base - prev / peak * chartH} L${x(t)},${base - n / peak * chartH} `; prev = n; }
+  d += `L${x(t1)},${base - prev / peak * chartH}`;
+  out += `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>`;
+  out += `<line x1="${left}" x2="${width - right}" y1="${base}" y2="${base}" stroke="currentColor" opacity=".2"/>`;
+  out += `<text x="${left - 6}" y="${base - chartH + 10}" text-anchor="end">${peak} at once</text><text x="${left - 6}" y="${base}" text-anchor="end">0</text>`;
+  svg.innerHTML = out;
+  svg.querySelectorAll(".bar").forEach(b => b.addEventListener("click", () => select(b.dataset.id)));
+}
+
+function planGraph(run) {
+  const plan = run.plan, svg = $("plan");
+  if (!plan || !plan.tasks || !plan.tasks.length) { $("plan-section").hidden = true; return; }
+  $("plan-section").hidden = false;
+  const tasks = plan.tasks, byNo = new Map(tasks.map(t => [t.number, t]));
+  const level = new Map();
+  for (const t of tasks) level.set(t.number, 1 + Math.max(0, ...t.depends.filter(d => level.has(d)).map(d => level.get(d))));
+  const levels = Math.max(...level.values());
+  const columns = Array.from({length: levels}, () => []);
+  for (const t of tasks) columns[level.get(t.number) - 1].push(t);
+  const longest = Math.max(...columns.map(c => c.length));
+  const boxW = 170, boxH = 34, gapX = 46, gapY = 8, pad = 8;
+  const width = Math.max(svg.clientWidth || 0, pad * 2 + levels * (boxW + gapX));
+  const height = pad * 2 + longest * (boxH + gapY) + 18;
+  svg.setAttribute("height", height); svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const pos = new Map();
+  columns.forEach((col, i) => col.forEach((t, j) => pos.set(t.number, {x: pad + i * (boxW + gapX), y: pad + 18 + j * (boxH + gapY)})));
+  const busy = "color-mix(in srgb, var(--accent) 25%, transparent)", done = "color-mix(in srgb, var(--good) 25%, transparent)";
+  const fill = {waiting: "transparent", running: busy, checking: busy, reviewing: busy, fix: busy, done, merged: done, blocked: "color-mix(in srgb, var(--bad) 20%, transparent)", failed: "color-mix(in srgb, var(--bad) 35%, transparent)"};
+  let out = columns.map((c, i) => `<text x="${pad + i * (boxW + gapX)}" y="12">level ${i + 1}: ${c.length} task${c.length > 1 ? "s" : ""}</text>`).join("");
+  for (const t of tasks) for (const d of t.depends) {
+    if (!pos.has(d)) continue;
+    const a = pos.get(d), b = pos.get(t.number), x1 = a.x + boxW, y1 = a.y + boxH / 2, x2 = b.x, y2 = b.y + boxH / 2;
+    out += `<path d="M${x1},${y1} C${x1 + gapX / 2},${y1} ${x2 - gapX / 2},${y2} ${x2},${y2}" fill="none" stroke="currentColor" opacity="${t.joins.includes(d) ? .6 : .25}" stroke-width="${t.joins.includes(d) ? 1.6 : 1}"/>`;
+  }
+  for (const t of tasks) {
+    const p = pos.get(t.number), title = t.title.length > 22 ? t.title.slice(0, 21) + "…" : t.title;
+    out += `<g class="bar" data-id="${esc(t.workers[t.workers.length - 1] || "")}"><rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="5" fill="${fill[t.state] || "transparent"}" stroke="${color(t.role)}" stroke-width="2"/>
+      <text x="${p.x + 7}" y="${p.y + 14}" style="fill:var(--ink);font-weight:600">T${t.number} ${esc(title)}</text>
+      <text x="${p.x + 7}" y="${p.y + 28}">${esc(t.role)} · ${t.state}${t.seconds ? " · " + dur(t.seconds) : ""}${t.workers.length > 1 ? " · " + t.workers.length + " tries" : ""}</text>
+      <title>Task ${t.number}: ${esc(t.title)}\nDepends on: ${t.depends.join(", ") || "none"}${t.joins.length ? "\nJoins: " + t.joins.join(", ") : ""}</title></g>`;
+  }
+  svg.innerHTML = out;
+  $("plan-title").textContent = `Plan ${plan.file}: ${tasks.length} tasks, ${levels} levels, at most ${longest} at once`;
+  svg.querySelectorAll("g.bar").forEach(g => g.dataset.id && g.addEventListener("click", () => select(g.dataset.id)));
+}
+
+function workersTable(run) {
+  const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
+  const rows = [...run.workers].reverse().map(w => `<tr class="click ${w.id === selected ? "sel" : ""}" data-id="${esc(w.id)}">
+    <td><i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)}${w.retry ? " <span class=muted>retry</span>" : ""}</td>
+    <td class="left">${esc(w.model)}</td><td class="left">${w.task_no ? "T" + w.task_no + " " : ""}<span class="muted">${esc(w.task)}</span></td>
+    <td class="left state-${w.state}">${w.state}${w.report ? ` <span class="muted">${esc(w.report)}</span>` : ""}</td>
+    <td>${clock(w.start)}</td><td>${dur(w.seconds)}</td><td>${w.requests}</td><td>${fmt(w.input)}</td><td>${fmt(w.output)}</td><td>${fmt(w.cached)}</td>
+    <td>${w.output_per_second ? w.output_per_second.toFixed(1) : "-"}</td>
+    <td>${w.context_used ? Math.round(w.context_used * 100) + "%" : "-"}</td>
+    <td>${w.compactions || "-"}</td>
+    <td>${w.web ? w.web.hits + " / " + w.web.misses : "-"}</td>
+    <td>${w.index ? w.index.index_lookups + " / " + w.index.hand_reads : "-"}</td>
+    <td>${w.index && w.index.index_notes ? w.index.notes_followed + " of " + w.index.index_notes : "-"}</td>
+    <td class="left">${(w.reviews || []).map(r => esc(r.verdict)).join(", ")}</td></tr>`).join("");
+  $("workers").innerHTML = head + rows;
+  $("workers").querySelectorAll("tr.click").forEach(r => r.addEventListener("click", () => select(r.dataset.id)));
+}
+
+function totals(id, map) {
+  const head = `<tr><th class="left">name</th><th>workers</th><th>worker time</th><th>requests</th><th>compactions</th><th>in</th><th>out</th><th>cached</th><th>index / by hand</th><th>notes followed</th><th class="left">share of output</th></tr>`;
+  const all = Object.values(map).reduce((a, v) => a + (v.output || 0), 0) || 1;
+  const rows = Object.entries(map).sort((a, b) => b[1].output - a[1].output).map(([k, v]) => `<tr><td>${id === "roles" ? `<i class="dot" style="background:${color(k)}"></i>` : ""}${esc(k)}</td>
+    <td>${v.workers}</td><td>${dur(v.seconds)}</td><td>${v.requests}</td><td>${v.compactions || 0}</td><td>${fmt(v.input)}</td><td>${fmt(v.output)}</td><td>${fmt(v.cached)}</td>
+    <td>${(v.index_lookups || 0) + " / " + (v.hand_reads || 0)}</td><td>${v.index_notes ? v.notes_followed + " of " + v.index_notes : "-"}</td>
+    <td class="left"><div class="bars"><div style="width:${(v.output / all * 100).toFixed(1)}%;background:${id === "roles" ? color(k) : "var(--accent)"}"></div></div></td></tr>`).join("");
+  $(id).innerHTML = head + rows;
+}
+
+async function sched() {
+  try {
+    const s = await (await fetch("api/models")).json();
+    if (!s) return;
+    $("sched-section").hidden = false;
+    if (s.error) { $("sched").innerHTML = `<tr><td class="err">${esc(s.error)}</td></tr>`; return; }
+    const head = `<tr><th class="left">model</th><th class="left">state</th><th>in flight</th><th>queued</th><th>in state</th></tr>`;
+    $("sched").innerHTML = head + (s.spots || []).map(p => `<tr><td>${esc(p.model)}</td><td class="left">${esc(p.state)}</td><td>${p.in_flight}</td><td>${p.queued}</td><td>${dur(p.seconds_in_state)}</td></tr>`).join("");
+  } catch (e) { /* no scheduler */ }
+}
+
+async function select(id) {
+  selected = id;
+  if (lastRun) { timeline(lastRun); workersTable(lastRun); }
+  await detail();
+}
+
+async function detail() {
+  if (!selected) return;
+  const r = await fetch(`api/workers/${encodeURIComponent(selected)}${showMessages ? "?messages=1" : ""}`);
+  if (!r.ok) return;
+  const w = await r.json();
+  $("detail").classList.add("open");
+  $("d-title").innerHTML = `<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)} ${w.task_no ? "task " + w.task_no : ""} <span class="muted">${esc(w.model)} · ${esc(w.worktree)} · ${esc(w.session || "")}</span> <button id="close">close</button> <button id="msgs">${showMessages ? "hide messages" : "show messages"}</button>`;
+  $("close").onclick = () => { selected = null; $("detail").classList.remove("open"); if (lastRun) { timeline(lastRun); workersTable(lastRun); } };
+  $("msgs").onclick = () => { showMessages = !showMessages; detail(); };
+  const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;
+  const rows = (w.request_list || []).map(q => `<tr><td>${clock(q.sent)}</td><td>${q.seconds.toFixed(1)} s</td><td>${fmt(q.input)}</td><td>${fmt(q.output)}</td><td>${fmt(q.cached)}</td><td>${q.output_per_second.toFixed(1)}</td><td class="left">${esc(q.tools.join(", "))}</td></tr>`).join("");
+  let body = `<p class="muted">${w.state}, ${dur(w.seconds)}, ${w.requests} requests, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p><table>${head}${rows}</table>`;
+  if (showMessages && Array.isArray(w.messages)) {
+    body += w.messages.map(m => `<div class="msg"><span class="who">${esc(m.who)} · ${clock(m.time)}${m.cut ? " · cut" : ""}</span><pre>${esc(m.text)}</pre></div>`).join("");
+  }
+  $("d-body").innerHTML = body;
+}
+
+async function tick() {
+  try {
+    const run = await (await fetch("api/run")).json();
+    lastRun = run;
+    header(run); timeline(run); planGraph(run); workersTable(run); totals("roles", run.by_role); totals("models", run.by_model);
+    if (selected && !showMessages) detail();
+  } catch (e) { $("s-updated").textContent = "no answer: " + e; }
+}
+tick(); sched();
+setInterval(tick, 3000);
+setInterval(sched, 5000);
+window.addEventListener("resize", () => lastRun && timeline(lastRun));
+</script>
+</body>
+</html>

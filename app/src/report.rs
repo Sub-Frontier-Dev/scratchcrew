@@ -1,0 +1,675 @@
+//! The one parser of the reports and reviews that workers write: the Status line, the verdict
+//! of a review, the count of findings and the must fix findings.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// The result file of one worker, which `scratchcrew delegate` writes.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Outcome {
+    pub exit: Option<i32>,
+    pub status: Option<Status>,
+    pub done: Option<bool>,
+    pub verdict: Option<Verdict>,
+    pub findings: Option<u32>,
+    /// Why the worker says that the check of its task is wrong, from its line `Check wrong:`.
+    pub check_wrong: Option<String>,
+    /// The tasks whose merge a blocked worker waits for, from its line `Waits for:`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<u64>,
+    pub session: Option<String>,
+    pub worktree: Option<String>,
+    pub worker: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Status {
+    Done,
+    Partial,
+    Blocked,
+    Failed,
+    Other,
+}
+
+impl From<String> for Status {
+    fn from(word: String) -> Status {
+        let word = word.to_lowercase();
+        if word.contains("blocked") {
+            Status::Blocked
+        } else if word.contains("partial") || word.contains("not done") || word.contains("n't done") {
+            Status::Partial
+        } else if word.contains("fail") {
+            Status::Failed
+        } else if word.contains("done") {
+            Status::Done
+        } else {
+            Status::Other
+        }
+    }
+}
+
+impl From<Status> for String {
+    fn from(status: Status) -> String {
+        match status {
+            Status::Done => "done",
+            Status::Partial => "partial",
+            Status::Blocked => "blocked",
+            Status::Failed => "failed",
+            Status::Other => "other",
+        }
+        .to_string()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Verdict {
+    #[serde(rename = "ship")]
+    Ship,
+    #[serde(rename = "fix first")]
+    FixFirst,
+}
+
+impl Verdict {
+    pub fn name(self) -> &'static str {
+        match self {
+            Verdict::Ship => "ship",
+            Verdict::FixFirst => "fix first",
+        }
+    }
+}
+
+pub struct Worker<'a> {
+    pub role: &'a str,
+    pub exit: i32,
+    pub session: Option<&'a str>,
+    pub worktree: &'a str,
+    pub worker: &'a str,
+}
+
+/// The roles that judge a change or a plan.
+const REVIEWERS: [&str; 4] = ["reviewer", "reviewer-alternative", "task-reviewer", "final-reviewer"];
+
+pub(crate) fn is_reviewer(role: &str) -> bool {
+    REVIEWERS.contains(&role)
+}
+
+impl Outcome {
+    pub fn read(path: &Path) -> Option<Outcome> {
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    }
+
+    pub fn of(report: &str, worker: &Worker) -> Outcome {
+        let word = status_word(report);
+        let reviewed = is_reviewer(worker.role) && !report.trim().is_empty();
+        Outcome {
+            exit: Some(worker.exit),
+            status: Some(word).filter(|w| !w.is_empty()).map(Status::from),
+            done: Some(report_done(report)),
+            verdict: reviewed.then(|| if needs_fix(report) { Verdict::FixFirst } else { Verdict::Ship }),
+            findings: Some(findings(report)),
+            check_wrong: check_wrong(report),
+            waits_for: waits_for(report),
+            session: worker.session.filter(|s| !s.is_empty()).map(str::to_string),
+            worktree: Some(worker.worktree.to_string()),
+            worker: Some(worker.worker.to_string()),
+        }
+    }
+}
+
+/// The reason of a line `Check wrong: <reason>`. The line stands at the start of a line, or inside
+/// one after the end of a sentence, with a reason of a few words.
+pub fn check_wrong(text: &str) -> Option<String> {
+    const LABEL: &str = "Check wrong";
+    text.lines()
+        .find_map(|line| crate::label::value(line, LABEL).or_else(|| crate::label::inside(line, LABEL, REASON_WORDS)))
+        .map(|reason| reason.trim_matches(|c: char| c.is_whitespace() || "*`_".contains(c)).to_string())
+        .filter(|reason| reason.split_whitespace().count() >= REASON_WORDS)
+}
+
+/// The tasks of the plan from the line `Waits for: Task 4`. The numbers end at the first bracket or
+/// sentence end, so that a reason after them adds no number.
+pub fn waits_for(text: &str) -> Vec<u64> {
+    let Some(value) = text.lines().find_map(|line| crate::label::value(line, "Waits for")) else { return Vec::new() };
+    let value = value.split(['(', '.', ';', ':', '\u{2014}']).next().unwrap_or_default();
+    let value = value.split(" because").next().unwrap_or_default();
+    crate::plan::numbers(value)
+}
+
+/// The fewest words of a reason, so that "Check wrong: no." is no reason.
+const REASON_WORDS: usize = 3;
+
+#[derive(Debug, Default, PartialEq)]
+struct MustFixes {
+    numbers: Vec<u64>,
+    unnumbered: Vec<String>,
+    /// The review names a must fix or decides "fix first", but no line of it reads as a finding
+    /// with a severity. A gate must not read that as "no must fix".
+    unread: bool,
+}
+
+impl MustFixes {
+    fn any(&self) -> bool {
+        !self.numbers.is_empty() || !self.unnumbered.is_empty() || self.unread
+    }
+
+    fn numbered(self) -> anyhow::Result<Vec<u64>> {
+        if let Some(line) = self.unnumbered.first() {
+            anyhow::bail!("The review names must fix findings without a number. Number them. The first: {line}");
+        }
+        if self.unread {
+            anyhow::bail!("The review asks for a fix, but no line of it reads as a numbered finding with a severity. Number each finding and mark it `must fix` or `should fix`.");
+        }
+        Ok(self.numbers)
+    }
+}
+
+const MUST_FIX: [&str; 3] = ["must fix", "must-fix", "must_fix"];
+const LESSER: [&str; 4] = ["should fix", "should-fix", "should_fix", "nit"];
+const MARKS: &str = "#*->`[_+";
+
+/// The first severity word of a lowercase text, at the start of a word: its byte range, and
+/// whether it is a must fix. `nit` counts only as a word of its own, or as `nits`.
+fn severity(lower: &str) -> Option<(usize, usize, bool)> {
+    let bytes = lower.as_bytes();
+    (0..lower.len()).filter(|&i| lower.is_char_boundary(i) && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())).find_map(|i| {
+        let rest = &lower[i..];
+        if let Some(word) = MUST_FIX.iter().find(|w| rest.starts_with(*w)) {
+            return Some((i, i + word.len(), true));
+        }
+        let word = LESSER.iter().find(|w| rest.starts_with(*w))?;
+        let after = rest[word.len()..].trim_start_matches(|c| *word == "nit" && c == 's');
+        let whole = *word != "nit" || !after.starts_with(|c: char| c.is_ascii_alphanumeric());
+        whole.then_some((i, i + word.len(), false))
+    })
+}
+
+/// The severity of a finding: its first severity word, unless the text before it refers to
+/// another finding, as in `finding 1 (must fix)`. Gives the end of the word too.
+fn own_severity(lower: &str) -> Option<(usize, bool)> {
+    let (start, end, must) = severity(lower)?;
+    (!lower[..start].contains("finding")).then_some((end, must))
+}
+
+/// The first word of a text after marks, dashes, colons and one note in brackets, in lowercase.
+/// A word keeps its hyphens, so that `fixed-size` is not `fixed`.
+fn first_word(text: &str) -> String {
+    let skip = |t: &str| t.trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || "\u{2014}\u{2013}:;,.)]".contains(c)).to_string();
+    let mut rest = skip(text);
+    if let Some(inner) = rest.strip_prefix('(') {
+        rest = skip(inner.split_once(')').map_or("", |(_, after)| after));
+    }
+    rest.chars().take_while(|c| c.is_alphanumeric() || *c == '-').collect::<String>().to_lowercase()
+}
+
+/// True if the title of a finding ends with its state `fixed` after a colon, a dash or a bracket, as
+/// in `**must fix \u{2014} the header: fixed.**`. The title is the bold part at its start.
+fn titled_fixed(item: &str) -> bool {
+    let item = item.trim_start();
+    let title = item.strip_prefix("**").and_then(|t| t.split_once("**")).map_or(item, |(title, _)| title);
+    let end = |t: &str| t.trim_end_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ".)]".contains(c)).len();
+    let title = &title[..end(title)];
+    let Some(before) = title.len().checked_sub("fixed".len()).filter(|&at| title.is_char_boundary(at)) else { return false };
+    let rest = &title[..before];
+    title[before..].eq_ignore_ascii_case("fixed") && rest[..end(rest)].ends_with([':', '(', '-', '\u{2014}', '\u{2013}'])
+}
+
+fn numbered_item(stripped: &str) -> Option<(u64, &str)> {
+    let rest = ["Finding ", "finding "].iter().find_map(|p| stripped.strip_prefix(p)).unwrap_or(stripped);
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let number = rest[..digits].parse().ok()?;
+    let after = &rest[digits..];
+    let item = after.strip_prefix(['.', ')', ':'])?;
+    (!item.starts_with(|c: char| c.is_ascii_digit())).then_some((number, item))
+}
+
+/// True if a line that starts with a severity word only names a section of findings, such as
+/// `**Must fixes**`, `## Must-fix findings` or `Should fix / nits (cheap ones):`.
+fn section_title(trimmed: &str, after_word: &str) -> bool {
+    label(trimmed)
+        || after_word
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .all(|w| ["es", "s", "finding", "findings", "issues", "items"].contains(&w.to_lowercase().as_str()))
+}
+
+fn label(trimmed: &str) -> bool {
+    trimmed.trim_end_matches(|c: char| c.is_whitespace() || "*_`".contains(c)).ends_with(':')
+}
+
+fn heading(trimmed: &str, bullet: bool) -> bool {
+    let bare = trimmed.trim_end_matches(':');
+    trimmed.starts_with('#') || (bare.len() > 4 && bare.starts_with("**") && bare.ends_with("**")) || (!bullet && label(trimmed))
+}
+
+/// A row of a table of findings, such as `| 1 | must fix (the header) | **fixed** |`, as the
+/// line `1. must fix (the header) — **fixed**`. Other rows give None.
+fn table_row(line: &str) -> Option<String> {
+    let cells: Vec<&str> = line.trim().strip_prefix('|')?.trim_end_matches('|').split('|').map(str::trim).collect();
+    let number: u64 = cells.first()?.trim_matches(|c: char| MARKS.contains(c)).parse().ok()?;
+    Some(format!("{number}. {}", cells[1..].join(" \u{2014} ")))
+}
+
+fn named_finding(text: &str) -> Option<u64> {
+    let words: Vec<String> = text.split_whitespace().take(3).map(str::to_lowercase).collect();
+    let at = words.iter().take(2).position(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "finding")?;
+    let digits: String = words.get(at + 1)?.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The must fix findings of a review. A finding is a numbered line, and its severity is its first
+/// severity word, or else the one of the heading above it, such as `**Must fixes**`. A finding
+/// whose first word after its severity is `fixed` is settled. A list item below a must fix
+/// heading takes the number of the finding that it names first. A review that asks for a fix but
+/// has no finding with a severity cannot be read. One parser for the plan and the task reviews.
+fn must_fixes(text: &str) -> MustFixes {
+    let mut read = Reading::default();
+    for line in text.lines() {
+        read.line(line);
+    }
+    read.end_section();
+    let mut found = read.found;
+    let nothing = found.numbers.is_empty() && found.unnumbered.is_empty() && read.settled == 0;
+    let fix_first = verdict(&text.to_lowercase()) == Some(true);
+    // A review whose findings read as findings with a severity is read by them: a sentence that
+    // names must fixes beside them, such as one that says that those of an earlier round are
+    // fixed, is no finding. Only a review without such a line is unread when it asks for a fix.
+    found.unread = read.empty_section || (nothing && !read.graded && (read.mentioned || fix_first));
+    found
+}
+
+#[derive(Default)]
+struct Reading {
+    found: MustFixes,
+    section: Option<bool>,
+    items: usize,
+    empty_section: bool,
+    settled: usize,
+    graded: bool,
+    /// A line names a must fix that is no finding, and does not say that there is none. It counts
+    /// only in a review without a finding with a severity.
+    mentioned: bool,
+}
+
+impl Reading {
+    fn end_section(&mut self) {
+        self.empty_section |= self.section == Some(true) && self.items == 0;
+        (self.section, self.items) = (None, 0);
+    }
+
+    fn finding(&mut self, must: bool, state: &str, number: Option<u64>, line: &str) {
+        (self.graded, self.items) = (true, self.items + 1);
+        match (must, state, number) {
+            (false, ..) | (true, "none", None) => {}
+            (true, "fixed", _) => self.settled += 1,
+            (true, _, Some(n)) if !self.found.numbers.contains(&n) => self.found.numbers.push(n),
+            (true, _, Some(_)) => {}
+            (true, _, None) => self.found.unnumbered.push(line.to_string()),
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        let row = table_row(line);
+        let trimmed = row.as_deref().unwrap_or(line).trim();
+        let stripped = trimmed.trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c));
+        if let Some((number, item)) = numbered_item(stripped) {
+            let own = own_severity(&item.to_ascii_lowercase());
+            if let Some(must) = own.map(|(_, must)| must).or(self.section) {
+                let fixed = titled_fixed(item) || own.is_some_and(|(end, _)| first_word(&item[end..]) == "fixed");
+                let state = if fixed { "fixed".to_string() } else { first_word(item) };
+                self.finding(must, &state, Some(number), trimmed);
+            }
+            return;
+        }
+        let lower = stripped.to_ascii_lowercase();
+        let starts = severity(&lower).filter(|(start, _, _)| *start == 0);
+        if let Some((_, end, must)) = starts {
+            if section_title(trimmed, &lower[end..]) {
+                self.end_section();
+                (self.section, self.graded) = (Some(must), true);
+            } else {
+                let rest = stripped[end..].trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ":\u{2014}\u{2013}".contains(c));
+                self.finding(must, &first_word(rest), named_finding(rest), trimmed);
+            }
+            return;
+        }
+        let bullet = ["- ", "* ", "+ "].iter().any(|b| trimmed.starts_with(b));
+        if heading(trimmed, bullet) {
+            self.end_section();
+        }
+        let state = first_word(stripped);
+        if self.section == Some(true) && (bullet || state == "none") {
+            self.finding(true, &state, named_finding(stripped), trimmed);
+        } else if own_severity(&lower).is_some_and(|(_, must)| must) {
+            let denied = ["no must", "0 must", "zero must", "none", "no `must", "no **must"].iter().any(|w| lower.contains(w));
+            self.mentioned |= !denied;
+        }
+    }
+}
+
+pub fn must_fix_numbers(text: &str) -> anyhow::Result<Vec<u64>> {
+    must_fixes(text).numbered()
+}
+
+pub fn findings(text: &str) -> u32 {
+    let count = text.lines().filter(|l| {
+        let l = l.to_lowercase();
+        ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| l.contains(w))
+    });
+    u32::try_from(count.count()).unwrap_or(u32::MAX)
+}
+
+pub fn has_must_fix(text: &str) -> bool {
+    must_fixes(text).any()
+}
+
+/// The value of a Status line. `exact` asks for the capital S, as `has_status` does.
+fn after_status(line: &str, exact: bool) -> Option<&str> {
+    let value = crate::label::value(line, "Status")?;
+    (!exact || crate::label::written(line, 6) == Some("Status")).then_some(value)
+}
+
+pub fn has_status(text: &str) -> bool {
+    text.lines().any(|l| after_status(l, true).is_some())
+}
+
+fn status_line(text: &str) -> Option<&str> {
+    text.lines().find(|l| after_status(l, false).is_some())
+}
+
+/// The report says done, and not "not done", "partial", "blocked" or "failed".
+pub fn report_done(text: &str) -> bool {
+    let Some(line) = status_line(text) else { return false };
+    let line = line.to_lowercase();
+    line.contains("done") && !["not done", "n't done", "partial", "blocked", "fail"].iter().any(|w| line.contains(w))
+}
+
+pub fn report_blocked(text: &str) -> bool {
+    status_line(text).is_some_and(|l| l.to_lowercase().contains("blocked"))
+}
+
+pub fn status_word(text: &str) -> String {
+    let Some(line) = status_line(text) else { return String::new() };
+    let rest = after_status(line, false).unwrap_or_default().trim_start_matches(['*', '`', '_', ' ']);
+    rest.split(['*', '`', '_']).next().unwrap_or_default().chars().take(40).collect()
+}
+
+/// The decision of a line that contains the word verdict: "fix first" or "not ship" needs a
+/// fix, "ship" does not.
+fn decision_in(line: &str) -> Option<bool> {
+    if ["fix first", "not ship", "n't ship"].iter().any(|w| line.contains(w)) {
+        return Some(true);
+    }
+    line.contains("ship").then_some(false)
+}
+
+/// The decision of a line below a verdict heading, such as "ship" under "## Verdict". It must
+/// be the first word, so that a sentence that only mentions shipping does not count.
+fn decision_at_start(line: &str) -> Option<bool> {
+    let word = line.trim_start_matches(|c: char| c.is_whitespace() || "-*`_>#".contains(c));
+    if ["fix first", "not ship", "do not ship", "don't ship"].iter().any(|w| word.starts_with(w)) {
+        return Some(true);
+    }
+    word.starts_with("ship").then_some(false)
+}
+
+/// The last verdict decides. It stands on the line with the word verdict, or, below a heading
+/// such as "## Verdict", at the start of the next line with text. Without a verdict, a must fix
+/// or a should fix finding needs a fix.
+pub fn needs_fix(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    verdict(&lower).unwrap_or_else(|| ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| lower.contains(w)))
+}
+
+fn verdict(lower: &str) -> Option<bool> {
+    let lines: Vec<&str> = lower.lines().collect();
+    let at = lines.iter().rposition(|l| l.contains("verdict"))?;
+    let below = lines[at + 1..].iter().find(|l| !l.trim().is_empty());
+    decision_in(lines[at]).or_else(|| below.and_then(|l| decision_at_start(l)))
+}
+
+/// A report without the line `worktree: PATH` that `scratchcrew delegate` prints first for a worker that writes.
+pub fn without_worktree_line(text: &str) -> &str {
+    match text.split_once('\n') {
+        Some((first, rest)) if first.starts_with("worktree: ") => rest,
+        _ => text,
+    }
+}
+
+#[cfg(test)]
+mod must_fix_tests {
+    use super::{has_must_fix, must_fix_numbers, must_fixes};
+
+    #[test]
+    fn the_must_fix_findings_of_a_review_are_found_by_number() {
+        let review = "## Findings\n\n\
+            **1. must fix \u{2014} plan.md:86, plan.md:571 (Task 8 step 2) \u{2014} the auth header form is wrong; the service would record nothing.**\n\
+            Plan: \"auth header `Authorization: <api key>`\" and Task 8 sets it.\n\
+            - Direction A (breaks C19): the row stays open forever.\n\
+            **2. must fix \u{2014} plan.md:72, plan.md:505\u{2013}507 (Data model, Task 7) \u{2014} the session dedup rule fails both directions.**\n\
+            3. `should fix` \u{2014} a name is unclear, and a must fix of task 2 depends on it.\n\
+            ## Answers to the review questions\n\n\
+            4. **Chosen values** \u{2014} (a) **wrong**, finding 1 (must fix): the header.\n\
+            ### Finding 5: must-fix \u{2014} the port.\n\
+            - 6) [must fix] the tag.\n\
+            7. must fix \u{2014} fixed in rev 2.\n\
+            8. **must fix (naming) \u{2014} fixed.** Every property carries the column name.\n\
+            **9. must fix \u{2014} the fixed-size buffer overflows.**\n\
+            **10. must fix \u{2014} the prefixed id is lost.**\n\
+            11. must fix \u{2014} an unfixed suffixed name.\n\
+            **12. plan.md:186-190 (Task 12, step 4) \u{2014} must fix \u{2014} the header.**\n\
+            13. `nit` \u{2014} Task 13 misses a word; the must fix of finding 12 stays.\n\
+            **Verdict:** `fix first: 1, 2, 3` (must-fix findings). Findings 4\u{2013}8 should be fixed in the same revision if cheap.\n";
+        assert_eq!(must_fix_numbers(review).unwrap(), vec![1, 2, 5, 6, 9, 10, 11, 12]);
+        assert!(must_fix_numbers("No must fix.\n1. nit \u{2014} a typo.").unwrap().is_empty());
+        assert!(must_fix_numbers("1. should fix: task 7 does two jobs.\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_findings_of_a_plan_review_with_the_severity_in_code_marks_are_found() {
+        let review = "**Findings**\n\n\
+            1. `must fix` \u{2014} Task 18 depends only on Task 1 but imports `RiderProfile` from Task 17. Fix: `Depends on: 1, 17`.\n\
+            4. `must fix` \u{2014} Task 21 example: \"21 steps, **480 s** total\". The SPEC gives **1080 s**.\n\
+            5. `must fix` \u{2014} Task 26: \"`val command: RunnerCommand?` (import `RunnerCommand` from Task 22)\".\n\
+            6. `should fix` \u{2014} Task 23 imports an enum that Task 22 does not define.\n\
+            12. `nit` \u{2014} Task 13 \"Do not: change `BigData.kt`; touch Tasks 11\u{2013}12 files.\"\n\n\
+            **Verdict:** `fix first: 1, 2, 3, 4, 5, 6` (and ideally 7\u{2013}11 before dispatch).\n";
+        assert_eq!(must_fix_numbers(review).unwrap(), vec![1, 4, 5]);
+    }
+
+    #[test]
+    fn a_section_of_must_fixes_gives_its_severity_to_its_items() {
+        let fixed = "Status: done\n\n**Must fixes**\n\n1. **fixed** \u{2014} Task 18, line 774: `Depends on: 1, 17.`\n\
+            2. **fixed** \u{2014} resolved by the second option the finding offered.\n\n**Should fixes**\n\n6. **fixed** \u{2014} Task 23 line 950.\n\n\
+            **Checklist pin (finding 11)**\n\n11. **fixed** \u{2014} Task 1 AC 10.\n\nNothing left on these 11 items.\n";
+        assert_eq!(must_fix_numbers(fixed).unwrap(), Vec::<u64>::new());
+        assert!(!has_must_fix(fixed));
+        let open = "## Must fix\n\n1. Task 3 has no test.\n2. **fixed** \u{2014} the port.\n\n## Should fix\n\n3. A name.\n";
+        assert_eq!(must_fix_numbers(open).unwrap(), vec![1]);
+    }
+
+    #[test]
+    fn a_list_of_the_orchestrator_names_the_must_fix_findings_by_their_number() {
+        let reasons = "# Fix tasks for iteration 1 (review round 1)\n\nTurn the findings below into fix tasks.\n\n\
+            Must fix:\n- Review finding 1 (dev mode never creates a library; C59). The fix task must also PROVE dev mode at runtime.\n\
+            - Review finding 2 (openapi.yaml marks optional query params required; C39), with a test assertion.\n\
+            Orchestrator additions:\n- C43 runtime proof: show that a config file is loaded.\n\
+            Should fix / nits (cheap, put them in the same small tasks where files match):\n\
+            - finding 4 (remove a name from a code comment), finding 5 (set the project version).\n\n\
+            Keep tasks small and parallel.\n";
+        assert_eq!(must_fix_numbers(reasons).unwrap(), vec![1, 2]);
+        assert_eq!(must_fix_numbers("- must fix: finding 3 (the header).\n").unwrap(), vec![3]);
+    }
+
+    #[test]
+    fn a_must_fix_without_a_number_is_an_error_not_an_empty_list() {
+        for review in [
+            "- must fix: the header is wrong.\n\nVerdict: fix first\n",
+            "1. must fix \u{2014} the port.\n- **must fix** \u{2014} the header.\n",
+            "## Must fix\n\n- the header is wrong.\n- the port.\n",
+            "**must fix \u{2014} the header is wrong**\n",
+            "The header is wrong, a must fix.\n\nVerdict: fix first\n",
+            "Verdict: fix first\n\nThe header is wrong.\n",
+        ] {
+            let error = must_fix_numbers(review).expect_err(review).to_string();
+            assert!(error.contains("Number"), "{review}: {error}");
+            assert!(has_must_fix(review), "a task review that cannot be read keeps its must fix: {review}");
+        }
+        for settled in ["Verdict: ship\n\nNo must fix.\n", "## Must fix\n\nnone\n\n## Should fix\n\n- a name.\n", "Must fix: none.\n"] {
+            assert_eq!(must_fixes(settled).numbered().unwrap(), Vec::<u64>::new(), "{settled}");
+            assert!(!has_must_fix(settled), "{settled}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_names_must_fixes_is_no_finding_in_a_review_whose_findings_can_be_read() {
+        let merged = "# Plan review round 3 \u{2014} findings\n\nSource: plan-review-3-reviewer.md. Round-2 must fixes are all resolved.\n\n\
+            1. should fix: plan-v3.md:333 (Task 14) still does several jobs.\n2. should fix: Task 13 misses one sentence.\n4. nit: Task 14 greps one word.\n";
+        let second = "All must fixes of the first review are fixed.\n\n1. should fix \u{2014} a name is unclear.\n\nVerdict: fix first\n";
+        let section = "The must fix 2 of round 1 holds no longer.\n\n## Should fix\n\n- a name.\n\nVerdict: fix first\n";
+        for review in [merged, second, section] {
+            assert_eq!(must_fix_numbers(review).unwrap(), Vec::<u64>::new(), "{review}");
+            assert!(!has_must_fix(review), "{review}");
+        }
+        let open = "Round-2 must fixes are all resolved.\n\n3. must fix: a new one.\n4. should fix: a name.\n";
+        assert_eq!(must_fix_numbers(open).unwrap(), vec![3], "a numbered must fix still counts");
+    }
+
+    #[test]
+    fn a_task_review_keeps_its_must_fix_when_it_says_fixed_early() {
+        assert!(has_must_fix("1. must fix \u{2014} the fixed-size buffer overflows."));
+        assert!(has_must_fix("must fix: x"));
+        assert!(has_must_fix("1. **must fix** - the build breaks."));
+        assert!(!has_must_fix("1. **must fix (naming) \u{2014} fixed.**\n2. should fix \u{2014} a name."));
+        assert!(!has_must_fix("1. **`must fix` \u{2014} duplicated assertion blocks in the two parse tests: fixed.** The test now holds one helper.\n"));
+        assert!(has_must_fix("1. **`must fix` \u{2014} the buffer is not fixed.**\n"));
+        assert!(has_must_fix("1. **`must fix` \u{2014} the container name is fixed** and reuse breaks.\n"));
+        assert!(!has_must_fix("## Earlier review findings \u{2014} all fixed\n\n1. **OpenAPI response schemas (must fix) \u{2014} fixed.** Both endpoints return pages.\n"));
+        let table = "## Round-1 findings \u{2014} state\n\n| # | Finding | State | Evidence |\n|---|---|---|---|\n\
+            | 1 | must fix (dropped Task 14 files + header dedup) | **fixed** | `DevServiceTest.kt` restored |\n\
+            | 2 | must fix (release `test` job had no ffmpeg) | **fixed** | `release.yml:33-38` |\n";
+        assert_eq!(must_fixes(table).numbered().unwrap(), Vec::<u64>::new());
+        assert_eq!(must_fix_numbers(&table.replace("| **fixed** | `release", "| open | `release")).unwrap(), vec![2]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blocked_worker_names_the_tasks_that_it_waits_for() {
+        let report = "Status: blocked (deliverables written and verified; compilation waits on Task 4's `ResolvedPlayback`)\n\nWaits for: Task 4 (it defines `ResolvedPlayback` in commit 2026a)\n";
+        assert_eq!(waits_for(report), vec![4]);
+        for (line, tasks) in [
+            ("- **Waits for:** Tasks 4 and 6", vec![4, 6]),
+            ("Waits for: 3, 5. Task 9 is not needed.", vec![3, 5]),
+            ("`Waits for`: task 12 because it writes PlaybackResolver2.kt", vec![12]),
+            ("Waits for: none", vec![]),
+        ] {
+            assert_eq!(waits_for(line), tasks, "{line}");
+        }
+        assert!(waits_for("Status: blocked\nThe code waits for task 4.").is_empty(), "only the line of its own");
+    }
+
+    #[test]
+    fn the_parsers_read_what_report_sh_reads() {
+        assert!(has_status("**Status:** done"));
+        assert!(!has_status("All is fine."));
+        assert!(!has_status("status: done"));
+        assert!(report_done("Status: done"));
+        assert!(report_done("## Status: `done`"));
+        assert!(report_done("intro\n- status: Done"));
+        assert!(!report_done("Status: not done"));
+        assert!(!report_done("Status: partial (done: 1-3)"));
+        assert!(!report_done("Status: blocked"));
+        assert!(!report_done("No status here, but done."));
+        assert!(report_blocked("Status: blocked, the schema is missing"));
+        assert!(!needs_fix("Verdict: `ship`"));
+        assert!(!needs_fix("Verdict: ship (nits only)"));
+        assert!(needs_fix("Verdict: `fix first: 1`"));
+        assert!(needs_fix("Verdict: do not ship, fix first: 1"));
+        assert!(needs_fix("No verdict. Finding 1 (must-fix): the count is wrong."));
+        assert!(!needs_fix("Findings: none."));
+        assert!(needs_fix("Verdict: fix first\n\nlater text\nVerdict: not ship"));
+        assert_eq!(status_word("**Status:** `done`\n"), "done");
+    }
+
+    #[test]
+    fn the_result_file_keeps_the_status_and_the_verdict_as_words() {
+        let outcome = Outcome { status: Some(Status::Blocked), verdict: Some(Verdict::FixFirst), ..Outcome::default() };
+        let text = serde_json::to_string(&outcome).unwrap();
+        assert!(text.contains(r#""status":"blocked""#) && text.contains(r#""verdict":"fix first""#), "{text}");
+        let old: Outcome = serde_json::from_str(r#"{"status": "Blocked by the schema", "verdict": "ship"}"#).unwrap();
+        assert_eq!((old.status, old.verdict), (Some(Status::Blocked), Some(Verdict::Ship)));
+        for (word, status) in [("done", Status::Done), ("not done", Status::Partial), ("failed", Status::Failed), ("ok", Status::Other)] {
+            assert_eq!(Status::from(word.to_string()), status, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_worker_can_say_that_its_check_is_wrong() {
+        let reason = "the check forbids every default, but the poll interval has one by the spec";
+        for text in [format!("Status: done\n\nCheck wrong: {reason}"), format!("- **Check wrong:** {reason}"), format!("## check wrong: {reason}")] {
+            assert_eq!(check_wrong(&text).as_deref(), Some(reason), "{text}");
+        }
+        assert_eq!(check_wrong("Status: done\nThe check passed."), None);
+        let inside = format!("3. The check passes \u{2014} pass with the corrected command. Check wrong: {reason}");
+        assert_eq!(check_wrong(&inside).as_deref(), Some(reason));
+        assert_eq!(check_wrong("The check wrong: no, it was right."), None, "only after the end of a sentence inside a line");
+        // Other forms of the line, and lines that deny it.
+        assert_eq!(check_wrong(&format!("**Check wrong**: {reason}")).as_deref(), Some(reason));
+        assert_eq!(check_wrong(&format!("Check Wrong - {reason}")).as_deref(), Some(reason));
+        for denial in [
+            "No Check wrong: the check is right and my code now passes it.",
+            "I followed the rule: write a line `Check wrong: <the reason>` only when sure.",
+            "The check passed, so I wrote no `Check wrong:` line.",
+            "Check wrong: no.",
+        ] {
+            assert_eq!(check_wrong(denial), None, "{denial}");
+        }
+        assert_eq!(check_wrong("Check wrong:"), None, "a reason is needed");
+    }
+
+    #[test]
+    fn a_verdict_below_a_heading_decides() {
+        // A review that lists the findings of the earlier round as fixed, with the verdict below
+        // its heading.
+        let fixed_round = "Status: done\n\n## Findings of the earlier review\n\n1. **must fix (naming) \u{2014} fixed.** Every property \
+                           carries the column name.\n2. **must fix (ID strategy) \u{2014} fixed.**\n\n## Verdict\n\nship\n";
+        assert!(!needs_fix(fixed_round));
+        let with_reason = "1. **`nit`** \u{2014} quoting.\n\n## Verdict\n\nship\n\nThe one must-fix from the prior round is verifiably fixed.";
+        assert!(!needs_fix(with_reason));
+        for (text, fix) in [
+            ("**Verdict**\n\n`fix first: 2`", true),
+            ("### Verdict\n- Ship \u{2014} all findings fixed", false),
+            ("Verdict:\n\n**do not ship**, fix 1", true),
+            ("## Verdict\n\nThe change looks fine, must fix 1 first.", true),
+        ] {
+            assert_eq!(needs_fix(text), fix, "{text}");
+        }
+        assert_eq!(status_word("Status: blocked by the schema"), "blocked by the schema");
+    }
+
+    #[test]
+    fn a_result_file_is_read() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("result.json");
+        std::fs::write(&file, r#"{"exit":0,"status":"done","done":true,"verdict":null,"findings":0,"session":"session-1","worktree":"/w","worker":"w-1"}"#).unwrap();
+        let outcome = Outcome::read(&file).unwrap();
+        assert_eq!((outcome.exit, outcome.done, outcome.session.as_deref(), outcome.verdict), (Some(0), Some(true), Some("session-1"), None));
+        assert!(Outcome::read(&dir.join("missing.json")).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_result_of_a_worker_holds_a_verdict_only_for_a_reviewer_with_a_report() {
+        let of = |role, report: &str| Outcome::of(report, &Worker { role, exit: 0, session: Some(""), worktree: "/w", worker: "w-1" });
+        let review = of("task-reviewer", "Status: done\n\nVerdict: `ship`\n");
+        assert_eq!((review.verdict, review.done, review.session), (Some(Verdict::Ship), Some(true), None));
+        assert_eq!(of("final-reviewer", "Verdict: fix first: 1").verdict, Some(Verdict::FixFirst));
+        assert_eq!((of("task-reviewer", " \n").verdict, of("coder", "Verdict: ship").verdict), (None, None));
+    }
+}

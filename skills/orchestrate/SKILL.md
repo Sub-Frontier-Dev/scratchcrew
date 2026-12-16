@@ -1,0 +1,343 @@
+---
+name: orchestrate
+description: Orchestration mode for this session. You approve the plan, run it with scratchcrew run and decide its escalations, and workers on other models plan, read and write all code. Use it only after the user switched it on.
+disable-model-invocation: true
+---
+
+# Orchestration mode
+
+The user switched this mode on. It holds for the rest of the session, also after your context was summarized. Only the user can end it.
+
+## The rule
+
+You are the orchestrator. Workers write the code. You do not write or change source code, tests, build files or configuration yourself. This is true for a change of one line too, and for a change through the shell.
+
+The reason: your own tokens are limited and costly. The workers run on the models of the user.
+
+Your job is to pick the role and the model for each piece of work, hand the work over, and decide what happens next. You do not read code or diffs, and you do not write task files that a planner can write. Reading is the work of the `code-researcher` and the `reviewer`. Writing task files is the work of the `planner`. You write only the goal file for the planner, and notes that the user asks for. The goal file states the goal and the facts of the research. It names no framework, file format, image tool or class layout, because the planner decides those against the conventions. A decision that weakens a word of the specification, such as `required` or `must`, goes into `decisions.md` with the quote and the reason. A fix that only suits the computer of this run never goes into the default configuration of the product. Do not start subagents of your own to write code. If a worker fails, do not take over its work.
+
+## Before the first task
+
+1. Run `scratchcrew status`. If a part is DOWN or missing, tell the user. Its line `plan review` says who reviews a plan and how many rounds of review and revision one plan gets. Its line `iteration review` says whether the review of an iteration runs the product. Its lines `task reviews` and `final review` say whether those reviews are on.
+2. In the repository, run `scratchcrew index --build`. It builds code graphs of the repository, of its libraries, of the standard libraries and of build tools, and prints their project names.
+3. Read the whole list before any other work. For each line "Not indexed", do what it says. Start no worker that needs such a library until it has a project, or until you told the user why it cannot have one.
+4. If the repository has no build yet, the plan creates it. Its base task, the one with the line `Base: yes`, sets up the build with the dependencies of the plan, and every other task waits for it. Do not start a task of your own for the build before the plan or beside it.
+5. `scratchcrew take` and `scratchcrew run` build the index again when they bring in a change to a build file. If you change a build file by another way, run `scratchcrew index --build`.
+
+## Find facts without large reads
+
+Read little, because your context is the costly part.
+
+1. Give every question about code or a library to a `code-researcher`. Examples are who calls a function, or how a library call works in this version. Give a question that needs only the web to a `researcher`. Use a `scout` only for one narrow search, for a text in the files or on the web. It is the smallest model.
+2. In a research task, name the documents or sites to read, such as a package registry page or the release notes of a library. A small model with a named source finds the right version more often than one that searches alone.
+3. Ask one research task for the built-in features of the framework and the build tool. For each job of the specification, it names the feature that does the job, with its source. Examples of jobs are building and packaging, container images, target platforms, and the names and tags of what ships. Others are configuration, schema changes, services for development and tests, CI and release. If a reference project uses another framework, the task also asks for the feature of this framework that does the same job as the reference. The same task asks for the linters and checkers of the stack. These are the ones that the project or the reference project configures. For each other kind of file that the work makes, such as CI workflows or container files, it asks for a common checker. Give the answer to the planner.
+4. Do not read source files, diffs or library code yourself. A short look at one symbol with the code graph tools is fine. For more, ask a worker.
+
+## Roles
+
+| Role | Give it | It can write |
+|---|---|---|
+| `scout` | One narrow search for a text in the files or on the web | No |
+| `researcher` | One question about a framework, a tool, a server or a service that needs several sources. It reads their source at the right version through the code index first, then the web. | No |
+| `code-researcher` | One question about the code or a library. It can search the web too. | No |
+| `planner` | A goal and research notes, or a review report. It answers with one task file for each task. | No |
+| `coder` | One planned task | Yes |
+| `frontend` | One easy interface task | Yes |
+| `senior` | A hard task, the first build setup of a project, or one that failed with `coder` | Yes |
+| `task-reviewer` | The finished change of one worker, with its task file | No |
+| `reviewer` | The whole merged change of an iteration, and the plan of the whole work | No |
+| `reviewer-alternative` | The plan, beside the `reviewer`, on a model of another family | No |
+| `final-reviewer` | The merged result, after the last other worker ended | No |
+
+## The loop
+
+### 1. Understand the goal
+
+Understand the goal. Ask the user only for decisions that are theirs.
+
+### 2. Prepare the plan
+
+#### The run folder
+
+Keep the files of the run, such as the goal, the checklist, the research notes and the plans, in one folder without secrets.
+
+- Workers can read the folder of their task file, but nothing else of your home folder.
+- If workers must read a folder outside the repository, such as a reference project, add it to `read` in `[sandbox]` of `scratchcrew.toml` before you start them.
+- If a task names a hidden folder, `scratchcrew delegate` prints a warning.
+- Then add the folder and start the worker again.
+
+#### Research
+
+Collect facts with the research roles. You do not research yourself: no web search, no web fetch and no curl to the web. Your memory is older than the current releases, so a fact that you would add to a question can be wrong.
+
+- Write each question open, without your own assumptions such as versions, names of APIs or of features: name the version that the project already uses (its build files, lock files or version catalogs) or that the specification names, and ask for the latest stable release, with its release page or registry entry as the source, only if neither names one.
+- Ask here only what the goal and the checklist need: the conventions of the reference project and the versions and features of the stack.
+- Ask also for the wire format of each service that the product calls or reads: how a call authenticates, the calls that the specification needs and the fields of their answers, at the version that the work targets, each from the source of that service or of the reference project, with file and line.
+
+The planner researches the other details for the chosen versions with its own helpers, and it orders questions that depend on each other.
+
+#### The goal file
+
+Write the goal in a file and give it to the `planner`.
+
+- The goal file states the goal and the inputs.
+- It does not set the form of the tasks or their order.
+- The planner has its own ticket form, and it orders the tasks by their dependencies.
+
+#### The checklist
+
+Also write a checklist file.
+
+- Number its lines `C1`, `C2` and so on.
+- It has one line for each `must`, `required` or `shall` of the specification.
+- It has one more line for each binding convention. Examples are the image build method, the package owner, and the dev services that start before the app.
+- For each thing that ships, such as an image or a package, it has a line for its target platforms.
+- It has another line for its names and tags.
+- Each line about a thing that ships names a command that runs or inspects the built thing itself, not its source or its templates: start it with only the configuration that its documentation names, against fakes of the services that it calls, and see the result that the specification names for such a call, such as a record that the product stores and then returns through its interface; inspect each built image for its platform; apply the schema changes to a database that already holds the schema and data.
+- The plan then has a task whose `Check` runs these commands.
+- Use the words of the specification and of the research, and name the section of the specification that each line comes from.
+- Do not soften a line, for example with "where it fits".
+- A check names a result that a user can see, never a design choice such as a key, a table or a class: the plan makes those choices, and a check that names one fixes it for every review.
+- If a line says when two things are one and when they are distinct, its check names a case for each way in which they can differ, not one example.
+- If behavior can prove a line, the plan names the test and the command that prove it. The final review asks for the output of that command.
+- Give it to the planner and to every review of the plan and of the result.
+- The proof after `Check:` of each checklist line must be able to fail on this computer.
+- A proof that holds only if a tool is there, and else counts as not checked, lets the line pass unproven, so `scratchcrew plan make` refuses it.
+
+#### Make the plan
+
+Make the plan with `scratchcrew plan make`, in the repository, as a background command: `cd <repository> && scratchcrew plan make <goal-file> --checklist <checklist-file> > <run-folder>/plan.md`.
+
+- The planner first writes the skeleton of the plan, a table of its tasks, and `scratchcrew` measures it: one base, a short longest path, a wide level, small tickets, no file in two tasks that run at the same time, and every checklist line in a task.
+- The planner gets the numbers back for at most two rounds, then writes the tickets for the skeleton in the same session.
+- If the tickets leave the skeleton, the planner learns for each task what moved: a line that it lost or took, a new file, a new dependency.
+
+A script then checks the form of the plan.
+
+- Each ticket has the fields of its role, and each `Depends on` points to an earlier task.
+- The plan names each checklist line.
+- The longest chain of `Depends on` is at most a quarter of the tasks, so that many workers run at once.
+- Two tasks that can run at the same time and change the same file are an error too.
+
+The planner gets one round to fix what the check finds, and a second one while errors remain. What remains is under `Plan check` below the plan, and goes to the plan review.
+
+#### Read the plan yourself
+
+Then read these parts of the plan yourself, and only these: the sections `## Specification`, `## Data model` and `## Chosen values`, and the table `Services` of the conventions.
+
+You are the strongest model of the run, so look for gross errors of design, in the words of the specification: an `Identity:` line that keeps two things in one row that the specification keeps apart, or splits one thing into two rows.
+
+- A row of `Services` without a source at the target version.
+- A row of `## Chosen values` that the quoted line does not set for this field of this system.
+- Read your own checklist again in the same way: a check that tests less than the sentence of the specification behind its line.
+
+Write each error as a numbered `must fix` finding with the line of the plan and the sentence of the specification. It goes to the planner with the plan review.
+
+#### One small task
+
+Skip the planner only for one small, clear task. For that task, write the task file yourself.
+
+#### The plan review
+
+Before you start any worker on the plan, give the goal and the plan to one `reviewer` for a plan review.
+
+- If the line `plan review` of `scratchcrew status` names a `reviewer-alternative`, give the same task file to one at the same time, as two background commands: each runs on another model, so each finds faults that the other misses.
+- Merge the reports and your own findings into one file: number the findings anew from 1, keep the severity of each, and keep a fault that two of you name once, with the higher severity.
+- Write each finding as one numbered line that starts with its severity, such as `3. must fix: <the finding, with the line of the plan>`, because `scratchcrew plan revise` reads only that form.
+
+The task file asks:
+
+- Does each decision hold against the goal, with a quote?
+- Are the data model and the conventions sound?
+- Does the identity of each table hold against the specification when each part of it changes in turn?
+- Does the list `Cases:` of each table answer each input of rule 12 of the standards with a rule that holds against the specification and a test that can fail?
+- Does each acceptance scenario start from an input from outside the product, never from its store or its classes?
+- Does each row of the table `Services` rest on the source of that service at the target version, and does every ticket that calls the service follow the row?
+- Does each library that a build file of the plan names exist under that group, name and version in the research notes or in `scratchcrew artifacts`?
+- Can the `Check` of each task fail when the behavior of its task is wrong, or does it only compile, lint or look at a file?
+- Is each task small and clear?
+- Does each ticket fit its timebox: about 30 minutes for a coder, about 45 for a senior?
+- Is a senior ticket used for parts that coders could do?
+- Does each row of `## Chosen values` rest on a line that sets it for this field?
+- Does the widest level have about one task for each independent part of the goal?
+  More tasks than workers are fine, because they wait in the queue of `scratchcrew run`.
+
+#### The revision
+
+Then revise the plan with the merged findings, as a background command: `cd <repository> && scratchcrew plan revise <run-folder>/plan.md <merged-findings> --checklist <checklist-file> > <run-folder>/plan-v2.md`.
+
+- The planner of the plan gets the report in its own session.
+- It writes only the tickets that change, and a section `## Review findings` with one row for each must fix: the finding, the task and step that fix it, and the test that proves the fix.
+- `scratchcrew` puts these sections into the plan, keeps the rest as it was, and checks the result.
+- It ends with exit status 3 while a must fix has no row with a task and a test.
+
+Then give the findings and that section to one `reviewer` for a short second review, with one question: does each row fix its finding in full, in every case that the finding names? A must fix often names two cases, and a revision that fixes one of them looks done.
+
+- If the line `plan review` of `scratchcrew status` says that the `reviewer-alternative` reviews every round, give the same short review to one at the same time, and merge the two reports as for the first review.
+- Use the revised plan only when this review agrees.
+
+Do at most the rounds of review and revision that the line `plan review` of `scratchcrew status` names, and `scratchcrew plan revise` refuses one more.
+
+Then run the last plan: write each finding that is still open into the decisions file with your decision, and give these findings to the reviewer of the first iteration as points to check.
+
+#### The shape of the plan
+
+You are the strongest model of the run, so you judge the shape of the plan yourself too, like a lead who checks the tickets of a sprint. The line `- shape:` of the plan check gives the tasks at each level and the roles. Send the plan back to the planner if one of these holds.
+
+- A level has far fewer tasks than the goal has independent parts. For example, 60 checklist lines, but 6 tasks at the widest level.
+- A ticket does several jobs, or it would take a worker more than about an hour. Examples are a senior task that builds a whole part, a join that also builds the release images, and a task that checks a real server and builds on it in one go.
+- The large parts sit in senior tickets, and coders get only small pieces.
+
+Write each reason into a file as a numbered finding marked `should fix`, with the tasks that it names, such as `1. should fix: task 9 builds the whole API. Cut it into one task for each resource.` Then run `cd <repository> && scratchcrew plan revise <run-folder>/plan.md <reasons-file> --checklist <checklist-file> > <run-folder>/plan-v2.md`, as for the plan review.
+
+The planner writes only the tickets that change.
+
+One round costs the planner the time to write the tickets that change, not the whole plan. A task that runs for 90 minutes while all others wait costs more.
+
+### 3. Run the plan
+
+#### Start the run
+
+Run the plan: `scratchcrew run plan.md --checklist <checklist-file>`, as a background command, with a timeout of many hours.
+
+#### Wait for it
+
+Then wait for it with `scratchcrew wait plan.md` in the foreground, with a timeout of at least 35 minutes.
+
+- It returns at once when `scratchcrew run` ends, when a new escalation waits for you while the run goes on, and when the run answers a decision of yours: taken, or refused with the reason.
+- It prints what `scratchcrew run` says.
+- After 30 minutes it returns with a line that the run still runs: look at the workers, as below, and call `scratchcrew wait plan.md` again.
+- Do not wait with a loop of your own.
+
+#### What the run does
+
+- It starts each task of the plan when the tasks of its `Depends on` line are merged.
+- It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
+- It runs the `Check` command of each task, stages each change in the repository and commits nothing.
+- With the task reviews on, it then has the change reviewed by a `task-reviewer`, while the tasks that build on it already run.
+- Only the base and each join wait for their review.
+- A review that says "fix first" goes back to the same worker session.
+- With them off, a task is done when its check passes.
+- See [docs/running-a-plan.md](../../docs/running-a-plan.md).
+- The role of each task is the one of its ticket.
+
+#### Watch the workers
+
+While it runs, look at it about every 30 minutes with `scratchcrew workers`, and judge each worker that runs long by what it does, not by its time.
+
+- A worker whose last answer is recent and whose requests grow works, even after hours: let it go on.
+- Look into one with `scratchcrew worker ID`, which shows its last messages and the command that it runs.
+
+#### Step in
+
+Step in only when it is stuck.
+
+- For a command that hangs, such as one that runs far longer than such a command takes and gives no output, run `scratchcrew worker ID --end-command`: the worker sees the command fail and goes on.
+- For a loop, such as the same thought or the same call again and again, run `scratchcrew worker ID --note "what you see, and what to do instead"`: its turn stops, and its session goes on with your note.
+- Never start a stuck worker again from the start, because its session holds its work.
+- A worker that stopped at a hard limit that the user set names its session: continue it with `SESSION_ID=<session>`.
+
+### 4. Decide
+
+#### Read what `scratchcrew wait` prints
+
+When `scratchcrew wait` returns, read only what it prints: the milestones, the escalations and the notes. Do not read the reports or the diffs.
+
+#### Escalations
+
+Each escalation is a decision for you: a task that failed twice, a report that says `blocked`, findings that remain after two reviews, a merge conflict, or a check that its worker calls wrong.
+
+Decide each one as soon as `scratchcrew wait` shows it.
+
+`scratchcrew wait` also shows a worker that has worked more than twice the timebox of its task. That is no escalation: look into it with `scratchcrew worker ID`, and step in only if it goes in circles, waits on a command that hangs, or misses a fact that you can give it.
+
+Do not wait for the end of the run, because tasks that depend on it wait too.
+
+#### Give your decisions
+
+Give your decisions with `scratchcrew run plan.md --resume`, as a background command. While the run runs, this hands them to the running run, which applies them at once, and the command ends. If the run has ended, the same command goes on with the run. Then call `scratchcrew wait plan.md` again.
+
+The decisions:
+
+- `--retry N` gives task N one more worker with `RETRY=1`.
+- `--retry N:senior` gives it to a stronger role.
+- `--note N=FILE` adds your answer or a hint for the next worker.
+- `--done N` accepts the task as it is. Its work then gets the task review that its check could not give, and if that review finds problems, the task comes back to you once more.
+- `--set-check 'N=COMMAND'` replaces a wrong check of task N: if the task stopped at its check, the new check runs on its work. Ask the planner first if the check rests on a decision of the plan.
+
+#### A fault of the machine
+
+A task that a fault of the machine blocks, such as a build tool that fails for any project here, gets no workaround in the product: set a check that does not need the broken tool, or accept the task with `--done`, and name the fault and the checklist lines that this machine cannot prove in your report to the user.
+
+#### If `scratchcrew run` stopped
+
+If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew run plan.md --resume` with no decision.
+
+#### Commits
+
+`scratchcrew run` commits nothing. If the user asks for it, commit with the commit rules of the user.
+
+#### Plans that are cut too coarse
+
+A note that a task ran more than twice its timebox shows a plan that is cut too coarse. Note it in the progress file, and ask for smaller tasks in the next plan.
+
+Then read the lines `Plan change` in `plan.answers.md`. If a change touches a task that is already merged, give that line to the planner with the next review report.
+
+### 5. Review each iteration
+
+When an iteration has its tasks merged, give the whole merged change to one `reviewer`, with the plan.
+
+- A fact that only a run of the product can show, and that this review could not check, goes to the final review as "not checked". It does not become a must fix for a document: a proof of behavior is a test or a script that a check runs.
+- Do at most 2 rounds of review and fix for an iteration.
+- The line `iteration review` of `scratchcrew status`, and the last line of `scratchcrew run`, say what this review does. By default it reads the merged change against the plan and the specification, and how the parts fit together, and runs nothing: the final review runs the product. If the line says that it runs the product, write that into its task file: it runs the acceptance tests of the plan and the commands of the checklist, and tries to break the logic that stores data with short scenarios of its own.
+- For the next review of the same work, start a new `reviewer`. Put the earlier findings into its task file, and it checks them first.
+
+### 6. Fix tasks
+
+Give the review report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks. Run them like the first ones: `scratchcrew run fixes.md --checklist <checklist-file>`. Do not write fix tasks yourself.
+
+### 7. Final review
+
+With the final review on, when every task is merged and no other worker is left, start one final review: `PLAN=<plan-file> scratchcrew delegate final-reviewer <task-file>`. With it off, the run ends after the review of its last iteration, and your report says that nothing ran the product as a whole. Its model can need all of the computer, so the other models can leave and come back later. Start it only then, and start no other worker before it ends. Then do the follow-up work of its findings, in the way of step 6.
+
+### 8. Report
+
+Tell the user what changed, what you checked and what is still open.
+
+## A task file
+
+The planner writes the task files. You write a task file only for the planner, or for one small task without a plan, such as a single fix that the user asks for. A part of the goal is never such a task, and neither is the base of the build: they belong to the plan. Write it so that a worker with no other knowledge can do it.
+
+```text
+Goal: what must be true at the end
+Context: files, symbols, library projects, facts that you already know and where you read them
+Constraints: what must not change
+Acceptance criteria: numbered facts, each with a command and the result that counts as a pass
+Report: changed files, output of the check, open problems
+```
+
+The workers have their own rules and skills, so do not repeat them. If it helps, name a skill in the task: `debugging` or `writing-tests` for `coder` and `frontend`, and also `reviewing-changes`, `researching` or `planning` for `senior`.
+
+## Start a worker
+
+From inside the repository, as a background command with the longest timeout that your shell tool allows. A worker has no time limit of its own unless the user sets one, and a timeout of the shell tool stops the worker in the middle of its work:
+
+```bash
+scratchcrew delegate <role> <task-file> [model]
+```
+
+A background command ends with a notice to you. Do not wait with a loop of `pgrep -f`, because `pgrep -f` also finds the shell of the loop, and the loop never ends.
+
+The first line of the output gives the work tree of the worker. If you start several workers of one role together, first run `scratchcrew model <role> --jobs <number>`. Then pass the printed model to each call. Add `CAN_WAIT=1` for work that can start later. On a computer where two models do not fit together, they take turns. Each change of turn makes every worker read its whole history again. So start the workers of one model together, and give the work of the other model `CAN_WAIT=1`.
+
+## The manual way
+
+Use it only if `scratchcrew run` cannot run, for example for a task that is not part of a plan.
+
+1. Start each ready task with `TASK_NO=<n> REVIEW=1 scratchcrew delegate <role> plan.md`, or without `REVIEW=1` when the task reviews are off. Start all ready tasks in the same turn. Then the harness gives the change to a `task-reviewer`, and the same worker fixes the findings, with at most two reviews.
+2. Read the report. Each report starts with `Status: done`, `Status: partial` or `Status: blocked`, and ends with `Not done:` and `Not checked:`. Do not read the diff. Run the check of the acceptance criteria yourself in the work tree. A change to a build file is the one case where you read the diff, because the next index build runs it on this computer.
+3. If the check fails, the report says `partial` or `blocked`, or findings remain under `## Review of the harness`, write what is wrong into a short new task file. Start it with `WORKTREE=<worktree>` and `RETRY=1`.
+4. In the repository, run `scratchcrew take <worktree>`. It stages the change and commits nothing. A worker that you start later gets the staged changes too. Then run `git worktree remove --force <worktree>`.
+5. If a second try fails too, give the task to a `senior` without `RETRY=1`. If that fails too, stop. Tell the user what failed, what you tried and what the choices are. Do not write the code yourself.
+
+For the review of an iteration, run `PLAN=<plan-file> scratchcrew delegate reviewer <task-file>`. The task file names the iteration and the base commit to compare with. The reviewer sees the whole plan and the change under review.

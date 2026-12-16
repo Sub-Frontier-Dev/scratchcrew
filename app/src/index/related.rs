@@ -1,0 +1,201 @@
+//! Related libraries: the other modules of each direct library, such as the `-deployment`
+//! or `-spi` part of a framework extension, and the libraries that the direct ones use.
+//! Workers often need their API, and read them by hand when they are not indexed. The
+//! providers say what is related in their language. A job in the background indexes these
+//! libraries one at a time, so that a worker does not wait for them.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::provider::{self, Library};
+use super::{Catalog, Entry, Indexer, git_home, hash, read_json, short, write_json};
+use crate::flock::Held;
+
+/// How many related libraries a repository gets at most. `SCRATCHCREW_INDEX_RELATED` sets
+/// another number, and 0 switches the job off.
+pub fn most() -> usize {
+    std::env::var("SCRATCHCREW_INDEX_RELATED").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(40)
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Related {
+    pub complete: bool,
+    pub entries: Vec<Entry>,
+}
+
+fn running(file: &Path) -> bool {
+    match std::fs::File::open(file.with_extension("lock")) {
+        // A lock that cannot be looked at counts as held: the job reads as pending, not as done.
+        Ok(lock) => !matches!(crate::flock::held_elsewhere(&lock), Ok(false)),
+        Err(_) => false,
+    }
+}
+
+/// Take one library of each direct library in turn, so that a limit does not leave out
+/// the last direct libraries.
+fn in_turn(found: Vec<Library>) -> Vec<Library> {
+    let mut groups: Vec<(Option<String>, Vec<Library>)> = Vec::new();
+    for library in found {
+        match groups.iter_mut().find(|(near, _)| *near == library.near) {
+            Some((_, list)) => list.push(library),
+            None => groups.push((library.near.clone(), vec![library])),
+        }
+    }
+    let mut lists: Vec<std::vec::IntoIter<Library>> = groups.into_iter().map(|(_, l)| l.into_iter()).collect();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    loop {
+        let mut any = false;
+        for list in &mut lists {
+            if let Some(library) = list.next() {
+                any = true;
+                if seen.insert(library.project()) {
+                    out.push(library);
+                }
+            }
+        }
+        if !any {
+            return out;
+        }
+    }
+}
+
+impl Indexer {
+    /// The file of the related libraries of a catalog. The same direct libraries in the same
+    /// repository share it, so a new work tree of a worker finds it ready.
+    pub fn related_file(&self, catalog: &Catalog) -> PathBuf {
+        let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
+        let mut direct: Vec<&str> = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.as_deref()).collect();
+        direct.sort_unstable();
+        let key = format!("{}\n{}", home.display(), direct.join("\n"));
+        self.cache.join("related").join(format!("{:016x}.json", hash(key.as_bytes())))
+    }
+
+    pub fn with_related(&self, mut catalog: Catalog) -> Catalog {
+        let file = self.related_file(&catalog);
+        if let Some(related) = read_json::<Related>(&file) {
+            catalog.related = related.entries;
+        }
+        catalog.related_pending = running(&file);
+        catalog
+    }
+
+    pub fn start_related(&self, catalog: &Catalog) {
+        let Some(program) = &self.background else { return };
+        let file = self.related_file(catalog);
+        if read_json::<Related>(&file).is_some_and(|r| r.complete) || running(&file) {
+            return;
+        }
+        let log = self.layout().state().join("related.log");
+        let errors = std::fs::create_dir_all(self.layout().state())
+            .map_err(anyhow::Error::from)
+            .and_then(|()| crate::shared_files::open(std::fs::OpenOptions::new().create(true).append(true), &log))
+            .map_or_else(|_| Stdio::null(), Stdio::from);
+        let mut command = std::process::Command::new(program);
+        command
+            .args(["index", "--related"])
+            .args(self.providers_for_workers.then_some("--for-worker"))
+            .arg(&catalog.root)
+            .env_remove("SCRATCHCREW_NO_GRAPH")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(errors);
+        // The job outlives the worker that started it.
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        if let Err(e) = command.spawn() {
+            tracing::debug!("cannot start the job for related libraries: {e}");
+        }
+    }
+
+    /// The job: ask the providers for the related libraries and index them one at a time.
+    /// Only one job runs on this computer at a time, and a large library also waits for the
+    /// slot of large index jobs.
+    pub async fn index_related(self: &Arc<Self>, tree: &Path) -> Result<String> {
+        let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
+        let file = self.related_file(&catalog);
+        std::fs::create_dir_all(self.cache.join("related"))?;
+        let Some(_lock) = Held::try_take(crate::flock::open(&file.with_extension("lock"))?)? else {
+            return Ok("Another job indexes these related libraries now.\n".into());
+        };
+        std::fs::create_dir_all(self.layout().state())?;
+        let all = crate::flock::open(&self.layout().state().join("related.lock"))?;
+        let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
+        let (mut found, mut problems) = (Vec::new(), Vec::new());
+        for program in provider::find(&self.providers) {
+            match provider::related(&program, tree, &self.call(&program, tree, None).await).await {
+                Ok(list) => found.extend(list),
+                Err(e) => problems.push(format!("provider {}: {}", program.file_name().unwrap_or_default().to_string_lossy(), short(&format!("{e:#}")))),
+            }
+        }
+        let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone()).collect();
+        found.retain(|l| l.manages.is_empty() && !taken.contains(&l.project()));
+        let mut found = in_turn(found);
+        found.truncate(most());
+        let known = Arc::new(self.projects().await?);
+        let mut related = Related { complete: false, entries: found.iter().map(super::entry_of).collect() };
+        for entry in &mut related.entries {
+            entry.direct = false;
+        }
+        write_json(&file, &related)?;
+        let reach = self.reach_for(tree).await?;
+        for (at, library) in found.iter().enumerate() {
+            if related.entries[at].note.is_some() {
+                continue;
+            }
+            match self.index_library(tree, library, &known, false, &reach).await {
+                Ok(project) => related.entries[at].project = Some(project),
+                Err(e) => related.entries[at].note = Some(short(&format!("{e:#}"))),
+            }
+            write_json(&file, &related)?;
+        }
+        related.complete = true;
+        write_json(&file, &related)?;
+        let ready: Vec<&str> = related.entries.iter().filter_map(|e| e.project.as_deref()).collect();
+        let mut out = format!("Related library projects: {}\n", if ready.is_empty() { "none".to_string() } else { ready.join(", ") });
+        let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in related.entries.iter().filter(|e| e.project.is_none()) {
+            *skipped.entry(entry.note.as_deref().unwrap_or("unknown reason")).or_default() += 1;
+        }
+        for (why, count) in skipped {
+            out += &format!("Not indexed: {count} related libraries ({why})\n");
+        }
+        for problem in problems {
+            out += &format!("Problem: {problem}\n");
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_direct_library_gets_its_turn() {
+        let library = |name: &str, near: &str| Library { ecosystem: "x".into(), name: name.into(), version: "1".into(), near: Some(near.into()), ..Default::default() };
+        let found = vec![library("a1", "a"), library("a2", "a"), library("a3", "a"), library("b1", "b"), library("a1", "b")];
+        let names: Vec<String> = in_turn(found).into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["a1", "b1", "a2", "a3"]);
+    }
+
+    #[test]
+    fn a_job_runs_while_it_holds_its_lock_and_not_after() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", crate::config::random_hex(6)));
+        let file = dir.join("repo.json");
+        assert!(!running(&file), "no lock file: no job");
+        let job = Held::try_take(crate::flock::open(&file.with_extension("lock")).unwrap()).unwrap().unwrap();
+        assert!(running(&file));
+        assert!(running(&file), "a look leaves the lock with the job");
+        let forked = job.forked_copy();
+        drop(job);
+        assert!(!running(&file), "the job ended, also while a copy of its handle lives");
+        assert!(Held::try_take(crate::flock::open(&file.with_extension("lock")).unwrap()).unwrap().is_some(), "after a look, the next job takes the lock at once");
+        drop(forked);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

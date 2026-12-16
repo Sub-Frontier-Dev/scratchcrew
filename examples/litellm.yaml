@@ -1,0 +1,18 @@
+# A starting point for a LiteLLM router that offers one name for each role.
+# Replace every model, address and key with your own. This file is not tested.
+model_list:
+  - model_name: coder
+    litellm_params:
+      model: openai/your-coder-model
+      api_base: http://gpu-box:8000/v1
+      api_key: none
+  - model_name: scout
+    litellm_params:
+      model: openai/your-small-model
+      api_base: http://mini-pc:8080/v1
+      api_key: none
+  - model_name: reviewer
+    litellm_params:
+      model: openrouter/vendor/model-name
+      api_key: os.environ/OPENROUTER_API_KEY
+# Add planner, senior, frontend and researcher in the same way.

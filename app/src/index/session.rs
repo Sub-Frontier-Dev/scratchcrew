@@ -1,0 +1,201 @@
+//! Running processes of the graph program for read-only queries. A start of the graph program is
+//! slow and a query through a running process is fast, so this module keeps a few processes that
+//! speak MCP over standard input and output. A job that builds a graph does not come here: it runs
+//! in the daemon with the memory limit (`memory`).
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::sync::Mutex;
+
+/// The tools that only read a graph. Only these go to a running process.
+pub const READ_TOOLS: [&str; 9] =
+    ["search_graph", "search_code", "list_projects", "get_code_snippet", "query_graph", "trace_path", "get_architecture", "get_graph_schema", "index_status"];
+
+const SESSIONS: usize = 4;
+
+/// The longest wait for the answer of one query. A query that takes longer ends its process.
+const QUERY_LIMIT: Duration = Duration::from_secs(120);
+
+struct Live {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    next: u64,
+}
+
+impl Live {
+    async fn start(tool: &Path) -> Result<Live> {
+        let mut child = tokio::process::Command::new(tool)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("cannot run {}", tool.display()))?;
+        let stdin = child.stdin.take().context("no input of the graph program")?;
+        let lines = BufReader::new(child.stdout.take().context("no output of the graph program")?).lines();
+        let mut live = Live { child, stdin, lines, next: 0 };
+        let hello = json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "scratchcrew", "version": env!("CARGO_PKG_VERSION")}});
+        live.request("initialize", hello).await.context("the graph program does not speak MCP")?;
+        live.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+        Ok(live)
+    }
+
+    async fn send(&mut self, message: &Value) -> Result<()> {
+        self.stdin.write_all(format!("{message}\n").as_bytes()).await?;
+        self.stdin.flush().await?;
+        Ok(())
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.next += 1;
+        let id = self.next;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await?;
+        let wait = async {
+            while let Some(line) = self.lines.next_line().await? {
+                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+                if message["id"] != json!(id) {
+                    continue;
+                }
+                if let Some(error) = message.get("error") {
+                    bail!("the graph program refused {method}: {error}");
+                }
+                return Ok(message["result"].clone());
+            }
+            bail!("the graph program ended")
+        };
+        tokio::time::timeout(QUERY_LIMIT, wait).await.context("the graph program did not answer in time")?
+    }
+}
+
+/// The running processes of one graph program. A process that fails is dropped, and the next query
+/// starts a new one. If the program cannot run as a server at all, the pool stops trying, and the
+/// caller starts one process for each query.
+pub struct Pool {
+    slots: [Mutex<Option<Live>>; SESSIONS],
+    /// One permit for each slot, so that a query waits for any free slot, not for one that a
+    /// long query holds.
+    free: tokio::sync::Semaphore,
+    broken: std::sync::atomic::AtomicBool,
+    listed: tokio::sync::OnceCell<Vec<Value>>,
+}
+
+impl Default for Pool {
+    fn default() -> Pool {
+        Pool { slots: Default::default(), free: tokio::sync::Semaphore::new(SESSIONS), broken: Default::default(), listed: Default::default() }
+    }
+}
+
+impl std::fmt::Debug for Pool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pool")
+    }
+}
+
+impl Pool {
+    /// The answer of a read-only tool, in the form of `codebase-memory-mcp cli --json`: the
+    /// result of `tools/call`. None if no process can serve it, so that the caller starts one.
+    pub async fn call(&self, tool: &Path, name: &str, input: &Value) -> Option<Value> {
+        if !READ_TOOLS.contains(&name) {
+            return None;
+        }
+        self.request(tool, "tools/call", json!({"name": name, "arguments": input})).await
+    }
+
+    pub async fn tools(&self, tool: &Path) -> Vec<Value> {
+        let listed = self.listed.get_or_try_init(|| async {
+            let answer = self.request(tool, "tools/list", json!({})).await.ok_or(())?;
+            answer["tools"].as_array().cloned().ok_or(())
+        });
+        listed.await.cloned().unwrap_or_default()
+    }
+
+    async fn request(&self, tool: &Path, method: &str, params: Value) -> Option<Value> {
+        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let _permit = self.free.acquire().await.ok()?;
+        // The permit leaves at least one slot free.
+        let mut slot = self.slots.iter().find_map(|s| s.try_lock().ok())?;
+        if slot.is_none() {
+            match Live::start(tool).await {
+                Ok(live) => *slot = Some(live),
+                Err(error) => {
+                    tracing::warn!("the graph program runs no server for queries, so each query starts it: {error:#}");
+                    self.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return None;
+                }
+            }
+        }
+        let live = slot.as_mut()?;
+        match live.request(method, params).await {
+            Ok(answer) => Some(answer),
+            Err(error) => {
+                tracing::warn!("a running graph program failed on {method}, so a new one starts: {error:#}");
+                if let Some(mut dead) = slot.take() {
+                    // A process that is gone already needs no stop.
+                    let _ = dead.child.start_kill();
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A graph program that speaks MCP and answers each query with its own process id and a count.
+    const SERVER: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+count = 0
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    if message["method"] == "initialize":
+        result = {"protocolVersion": "2025-03-26"}
+    elif message["method"] == "tools/list":
+        result = {"tools": [{"name": "search_graph", "inputSchema": {"type": "object"}}]}
+    else:
+        count += 1
+        result = {"content": [{"type": "text", "text": f"{os.getpid()} {count}"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"#;
+
+    fn program(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+        let file = dir.join(name);
+        crate::testing::script(&file, text).unwrap();
+        file
+    }
+
+    fn text(answer: &Value) -> String {
+        answer["content"][0]["text"].as_str().unwrap_or_default().to_string()
+    }
+
+    #[tokio::test]
+    async fn queries_go_to_one_running_process_and_a_program_without_a_server_falls_back() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-session-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = program(&dir, "server", SERVER);
+        let pool = Pool::default();
+        let first = text(&pool.call(&server, "search_graph", &json!({"project": "p"})).await.unwrap());
+        let second = text(&pool.call(&server, "search_code", &json!({"project": "p"})).await.unwrap());
+        let (pid, _) = first.split_once(' ').unwrap();
+        assert_eq!(second, format!("{pid} 2"), "the second query reaches the same process");
+        assert!(pool.call(&server, "index_repository", &json!({})).await.is_none(), "a job that builds a graph never goes here");
+        assert_eq!(pool.tools(&server).await[0]["name"], "search_graph");
+        let plain = program(&dir, "plain", "#!/bin/sh\nexit 1\n");
+        let without = Pool::default();
+        assert!(without.call(&plain, "search_graph", &json!({})).await.is_none());
+        assert!(without.broken.load(std::sync::atomic::Ordering::Relaxed), "it does not try again for each query");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

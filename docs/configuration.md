@@ -178,7 +178,7 @@ Paths with `~/` start in your home folder.
 |---|---|---|
 | `listen` | `127.0.0.1:8890` | Address of the MCP server of `scratchcrew serve`. Keep it on `127.0.0.1`. |
 | `searxng_url` | `http://127.0.0.1:8888` | Address of SearXNG |
-| `gpu` | `"auto"` | `"auto"`, `"amd"`, `"intel"` or a render node such as `"/dev/dri/renderD128"`. Auto takes an AMD card first, then an Intel card. NVIDIA cards are not supported. |
+| `gpu` | `"auto"` | `"auto"`, `"amd"`, `"intel"` or a render node such as `"/dev/dri/renderD128"`. Auto takes an AMD card first, then an Intel card. NVIDIA cards are not supported. In a container, only the nodes that you passed to it count. |
 | `spoof_webgl` | `false` | Report a fixed Intel graphics card to web pages |
 | `browser_sandbox` | `true` | Keep the sandbox of Chromium. `false` removes a safety wall. |
 | `site_isolation` | `true` | Keep each site in its own browser process. `false` removes a safety wall. |

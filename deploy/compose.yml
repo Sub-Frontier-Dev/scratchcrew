@@ -8,6 +8,8 @@ x-browser: &browser
   # Your user on this computer is the browser user in the container (Podman).
   userns_mode: "keep-id:uid=1000,gid=1000"
   shm_size: 1g
+  # A render node often belongs to a group, and the browser user is not in it. This keeps the groups of your user.
+  group_add: [keep-groups]
   stop_grace_period: 15s
   devices:
     # One render node of the Intel or AMD graphics card that scratchcrew picked.

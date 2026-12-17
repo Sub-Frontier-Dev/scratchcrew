@@ -16,7 +16,7 @@ You need:
 | You install | Podman and git | a handful of packages and Rust |
 | Works with SELinux (Fedora, RHEL) | yes | only with a weaker network setup |
 | Workers could reach, if they broke out of their sandbox | the container | your user account |
-| Real browsers for web pages | no | yes, with an AMD or Intel graphics card |
+| Real browsers for web pages | yes, with an AMD or Intel graphics card and [one more option](container.md#real-browsers) | yes, with an AMD or Intel graphics card |
 
 If you take the container, do the steps of [that page](container.md) now. Then go on with [Settings](#settings), and type all commands in the shell of the container.
 

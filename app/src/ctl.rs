@@ -24,7 +24,9 @@ fn vendor_name(id: &str) -> &'static str {
     }
 }
 
-pub fn render_nodes(sys: &Path) -> Vec<Gpu> {
+/// The cards that have a render node in `dev`. In a container, sysfs shows every card of the computer,
+/// also those whose node is not in the container.
+pub fn render_nodes(sys: &Path, dev: &Path) -> Vec<Gpu> {
     let mut found: Vec<Gpu> = std::fs::read_dir(sys.join("class/drm"))
         .into_iter()
         .flatten()
@@ -34,8 +36,12 @@ pub fn render_nodes(sys: &Path) -> Vec<Gpu> {
             if !name.starts_with("renderD") {
                 return None;
             }
+            let node = dev.join("dri").join(&name);
+            if !node.exists() {
+                return None;
+            }
             let id = std::fs::read_to_string(entry.path().join("device/vendor")).ok()?;
-            Some(Gpu { node: Path::new("/dev/dri").join(name), vendor: vendor_name(&id) })
+            Some(Gpu { node, vendor: vendor_name(&id) })
         })
         .collect();
     found.sort_by(|a, b| a.node.cmp(&b.node));
@@ -60,8 +66,21 @@ pub fn pick_gpu(choice: &str, mut nodes: Vec<Gpu>) -> Result<Gpu> {
     };
     match found {
         Some(i) if matches!(nodes[i].vendor, "amd" | "intel") => Ok(nodes.swap_remove(i)),
-        _ => bail!("no usable AMD or Intel card for gpu = \"{choice}\". Found: {}", if list.is_empty() { "none" } else { &list }),
+        _ => bail!(
+            "no usable AMD or Intel card for gpu = \"{choice}\". Found: {}. If scratchcrew runs in a container, that one needs the option --device with the render node of the card (docs/container.md)",
+            if list.is_empty() { "none" } else { &list }
+        ),
     }
+}
+
+/// A browser that cannot open the node draws without the card and has no WebGL, and nothing says so.
+fn check_access(node: &Path) -> Result<()> {
+    std::fs::OpenOptions::new().read(true).write(true).open(node).map(drop).with_context(|| {
+        format!(
+            "cannot open {}. Your user needs the group that owns it. If scratchcrew runs in a container, that one needs the option --group-add keep-groups too (docs/container.md)",
+            node.display()
+        )
+    })
 }
 
 fn timezone() -> String {
@@ -91,7 +110,11 @@ fn compose(config: &Config, args: &[&str]) -> Result<()> {
     // `podman compose` talks to the Podman service of this user.
     // Silent: a computer or container without a user systemd prints a bus error, and podman may not need the socket.
     let _ = Command::new("systemctl").args(["--user", "start", "podman.socket"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-    let status = Command::new("podman").arg("compose").args(args).current_dir(&config.deploy_dir).status().context("cannot run podman")?;
+    // A build mounts an overlay on its context in TMPDIR. The kernel refuses that on another overlay, as
+    // /var/tmp is in a container.
+    let tmp = crate::config::cache_dir()?.join("build-tmp");
+    std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    let status = Command::new("podman").arg("compose").args(args).env("TMPDIR", &tmp).current_dir(&config.deploy_dir).status().context("cannot run podman")?;
     if !status.success() {
         bail!("podman compose {} failed", args.join(" "));
     }
@@ -106,7 +129,8 @@ pub fn up(config: &Config) -> Result<()> {
         println!("no browsers in the settings, so only the search container starts");
         return compose(config, &["up", "--detach", "searxng"]);
     }
-    let gpu = pick_gpu(&config.gpu, render_nodes(Path::new("/sys")))?;
+    let gpu = pick_gpu(&config.gpu, render_nodes(Path::new("/sys"), Path::new("/dev")))?;
+    check_access(&gpu.node)?;
     println!("browsers use the {} card at {}", gpu.vendor, gpu.node.display());
     write_env(config, Some(&gpu))?;
     compose(config, &["up", "--detach", "--build"])
@@ -119,8 +143,18 @@ pub fn down(config: &Config) -> Result<()> {
 /// True if a GET of `url` answers with a success status. An error status is no sign of life: a
 /// proxy in front of a stopped server answers 502.
 pub(crate) async fn answers(url: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(5)).build() else { return false };
-    client.get(url).send().await.is_ok_and(|r| r.status().is_success())
+    state_of(url).await.is_some_and(|s| s.is_success())
+}
+
+/// True if the server of a browser runs. It refuses a GET without a session as a bad request, and only
+/// the server itself says so.
+async fn browser_answers(url: &str) -> bool {
+    state_of(url).await.is_some_and(|s| s.is_success() || s == reqwest::StatusCode::BAD_REQUEST)
+}
+
+async fn state_of(url: &str) -> Option<reqwest::StatusCode> {
+    let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(5)).build().ok()?;
+    client.get(url).send().await.ok().map(|r| r.status())
 }
 
 pub async fn status(config: &Config) -> Result<()> {
@@ -128,7 +162,7 @@ pub async fn status(config: &Config) -> Result<()> {
     println!("scratchcrew server  {}  {}", word(answers(&format!("http://{}/health", config.listen)).await), config.listen);
     println!("SearXNG      {}  {}", word(answers(&config.searxng_url).await), config.searxng_url);
     for (i, slot) in config.browsers.iter().enumerate() {
-        println!("browser {}    {}  screen: {}", i + 1, word(answers(&slot.mcp).await), slot.viewer);
+        println!("browser {}    {}  screen: {}", i + 1, word(browser_answers(&slot.mcp).await), slot.viewer);
     }
     let graph = crate::index::Indexer::of(config)?;
     let found = crate::index::program::check(&graph.tool);
@@ -262,6 +296,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_browser_server_that_refuses_a_plain_request_is_up() {
+        use axum::{http::StatusCode, routing::get};
+        let url =
+            server(axum::Router::new().route("/mcp", get(|| async { (StatusCode::BAD_REQUEST, "Invalid request") })).route("/proxy", get(|| async { StatusCode::BAD_GATEWAY })))
+                .await;
+        assert!(browser_answers(&format!("{url}/mcp")).await);
+        assert!(!browser_answers(&format!("{url}/proxy")).await, "a proxy in front of a stopped server");
+        assert!(!browser_answers("http://127.0.0.1:1/mcp").await);
+    }
+
+    #[tokio::test]
     async fn a_running_search_server_counts_also_when_its_search_is_slow() {
         use axum::routing::get;
         let healthy = server(axum::Router::new().route("/healthz", get(|| async { "OK" }))).await;
@@ -300,16 +345,51 @@ mod tests {
         assert!(pick_gpu("fast", cards(&nvidia)).is_err());
     }
 
-    #[test]
-    fn render_nodes_come_from_sysfs() {
-        let sys = std::env::temp_dir().join(format!("scratchcrew-sys-{}", random_hex(6)));
-        for (name, id) in [("renderD129", "0x1002"), ("renderD128", "0x8086"), ("card1", "0x8086")] {
+    fn fake_computer(cards: &[(&str, &str)], nodes_in_dev: &[&str]) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("scratchcrew-sys-{}", random_hex(6)));
+        let (sys, dev) = (root.join("sys"), root.join("dev"));
+        for (name, id) in cards {
             let dir = sys.join("class/drm").join(name).join("device");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("vendor"), format!("{id}\n")).unwrap();
         }
-        let found = render_nodes(&sys);
-        assert_eq!(found, cards(&[("/dev/dri/renderD128", "intel"), ("/dev/dri/renderD129", "amd")]));
-        std::fs::remove_dir_all(sys).unwrap();
+        std::fs::create_dir_all(dev.join("dri")).unwrap();
+        for name in nodes_in_dev {
+            std::fs::write(dev.join("dri").join(name), "").unwrap();
+        }
+        (sys, dev)
+    }
+
+    #[test]
+    fn render_nodes_come_from_sysfs() {
+        let cards = [("renderD129", "0x1002"), ("renderD128", "0x8086"), ("card1", "0x8086")];
+        let (sys, dev) = fake_computer(&cards, &["renderD128", "renderD129", "card1"]);
+        let dri = dev.join("dri");
+        let want = [(dri.join("renderD128"), "intel"), (dri.join("renderD129"), "amd")];
+        assert_eq!(render_nodes(&sys, &dev), want.iter().map(|(n, v)| Gpu { node: n.clone(), vendor: v }).collect::<Vec<_>>());
+        std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_card_without_a_node_in_dev_is_not_offered() {
+        // Sysfs lists all cards of the computer, also in a container that got one node.
+        let cards = [("renderD129", "0x1002"), ("renderD128", "0x8086")];
+        for (passed, expect) in [(&["renderD129"][..], 1), (&["renderD128", "renderD129"][..], 2), (&[][..], 0)] {
+            let (sys, dev) = fake_computer(&cards, passed);
+            let found = render_nodes(&sys, &dev);
+            assert_eq!(found.len(), expect);
+            assert!(found.iter().all(|g| g.node.exists()));
+            assert_eq!(pick_gpu("auto", found).is_ok(), expect > 0);
+            std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_node_that_cannot_be_opened_stops_up() {
+        let (sys, dev) = fake_computer(&[], &["renderD128"]);
+        assert!(check_access(&dev.join("dri/renderD128")).is_ok());
+        let error = format!("{:#}", check_access(&dev.join("dri/renderD999")).unwrap_err());
+        assert!(error.contains("keep-groups"), "{error}");
+        std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
     }
 }

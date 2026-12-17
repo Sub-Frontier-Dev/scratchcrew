@@ -35,7 +35,9 @@ sudo sysctl --system
 
 **The task names a file that the worker cannot find.** Workers do not see your home folder. Add the folder to `read` in the table `[sandbox]` of `scratchcrew.toml`, and start the worker again.
 
-**`scratchcrew up` says that there is no usable graphics card.** The browsers need an AMD or Intel card. Set `browsers = []` in `scratchcrew.toml`. Web search and page reading work without them.
+**`scratchcrew up` says that there is no usable graphics card.** The browsers need an AMD or Intel card. If scratchcrew runs [in a container](container.md#real-browsers), start that container with the option `--device` for the card. Without a card, set `browsers = []` in `scratchcrew.toml`. Web search and page reading work without them.
+
+**`scratchcrew up` says that it cannot open the render node.** Your user has no right to use the card. On your computer, join the group that owns the node (`ls -l /dev/dri`). If scratchcrew runs in a container, start that container with `--group-add keep-groups` too.
 
 **Web search gives nothing.** Look at `scratchcrew status`. If SearXNG is `DOWN`, run `scratchcrew up` and wait some seconds. Search engines also block an address for a while when it asks too often.
 

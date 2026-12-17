@@ -68,6 +68,8 @@ What the options do:
 | `--security-opt unmask=ALL`, `seccomp=unconfined` | The workers get their own sandbox inside the container, and the container must be allowed to make one |
 | `--device /dev/net/tun` | Each worker gets its own network |
 | `--device /dev/fuse` | Podman works inside the container, for the search service and for tests that need containers |
+| `--device /dev/dri/renderD129` (optional) | One render node of your graphics card, for the [real browsers](#real-browsers) |
+| `--group-add keep-groups` (optional) | Lets the container use a node that belongs to a group of your user, such as `render` |
 | `-p 127.0.0.1:8899:8899` | Opens the web page about a run to your browser. Use it with `scratchcrew dash --listen 0.0.0.0:8899`. |
 | `-v scratchcrew-home:/home/dev` | Settings, logins and caches stay when you delete the container |
 
@@ -103,4 +105,32 @@ Then use `http://169.254.1.3:11434/v1` as `base_url`. The workers can reach that
 
 The image has compilers and tools for Rust, C, Python and Node.js. For another language, install its toolchain into the home folder, for example with [SDKMAN](https://sdkman.io) for Java or [mise](https://mise.jdx.dev) for many languages. It then stays in the volume, and the workers see it. For a system package, add it to `deploy/box/Containerfile` and build again.
 
-Real browsers for the web tools are not set up in this container, because they need your graphics card. Keep `browsers = []` in the settings. Web search and page reading work without them.
+## Real browsers
+
+The web tools can use real browsers that draw with your graphics card. Each browser runs in a container of its own inside this one. They work with an AMD or Intel card. NVIDIA cards are not supported. Without browsers, web search and page reading still work.
+
+Without a card, keep `browsers = []` in the settings. Skip the rest of this section.
+
+To use the browsers, give the container one render node of your card:
+
+1. On your computer, find the node of your AMD or Intel card:
+
+   ```bash
+   grep -H . /sys/class/drm/renderD*/device/vendor
+   ```
+
+   The vendor `0x1002` is AMD and `0x8086` is Intel. In `/sys/class/drm/renderD129/device/vendor`, the node is `/dev/dri/renderD129`. The number can change after a restart on a computer with two cards, so look again if the browsers stop working.
+
+2. Delete the container and start it again with one more line in `podman run`:
+
+   ```text
+     --device /dev/dri/renderD129 \
+   ```
+
+   Look at `ls -l /dev/dri/renderD129`. If others have no `rw` right (`crw-rw----`), add `--group-add keep-groups \` as well. Your user must be in the group that owns the node.
+
+3. In the container, remove `browsers = []` from the settings, and run `scratchcrew up`. The first run builds the browser image, which takes several minutes and about 2 GB in the volume.
+
+4. Run `scratchcrew status`. Both browsers must show `up`.
+
+Know what this changes for your safety: the programs in the container can then talk to the graphics driver of your kernel, and a bug in that driver could let one break out. The container sees only this one node of the card. The browsers load pages from the internet, so each has its own container without your settings, logins and keys.

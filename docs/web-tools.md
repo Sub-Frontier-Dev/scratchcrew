@@ -38,6 +38,7 @@ claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__
 Each browser is one container with its own profile. It shows a real window on a screen that exists only in memory, and it uses your graphics card. Scripts hide the usual signs of an automated browser. No setup passes every bot check.
 
 - The browsers need an AMD or Intel graphics card. NVIDIA cards are not supported. With `gpu = "auto"`, scratchcrew takes an AMD card first, then an Intel card.
+- If scratchcrew runs [in a container](container.md#real-browsers), the container must get the card with an option of `podman run`.
 - With `browsers = []` in `scratchcrew.toml`, `scratchcrew up` starts only the search container. The web tools then read pages without a browser, and no graphics card is needed.
 - The `X-Scratchcrew-Agent` header names the agent. An agent gets one browser at a time, so two agents never share a page. An idle browser goes to the next agent after a few minutes.
 - If `spoof_webgl` is on, a script of a page can still see the real card, and a site can find this difference.

@@ -37,6 +37,11 @@ impl Doc {
         self.slug.split('~').next().unwrap_or(&self.slug)
     }
 
+    /// The repository with the code of what it describes, if scratchcrew can read it.
+    pub fn repository(&self) -> Option<&str> {
+        self.links.as_ref()?.code.as_deref().map(|url| url.trim_end_matches('/')).filter(|url| url.starts_with("https://github.com/"))
+    }
+
     /// The version that its pages describe.
     pub fn describes(&self) -> &str {
         [&self.release, &self.version].into_iter().flatten().map(String::as_str).find(|v| !v.is_empty()).unwrap_or_default()

@@ -26,7 +26,9 @@ impl Setup {
         setup.use_version(version);
         let entry =
             |version: &str, release: &str| format!(r#"{{"slug":"shop~{version}","version":"{version}","release":"{release}","links":{{"code":"https://github.com/shop/shop"}}}}"#);
-        setup.devdocs.file("docs.json", &format!("[{},{}]", entry("2", "2.4.1"), entry("1", "1.9.0")));
+        let bakery = r#"{"slug":"bakery_tools","release":"3.0"}"#;
+        setup.devdocs.file("docs.json", &format!("[{},{},{bakery}]", entry("2", "2.4.1"), entry("1", "1.9.0")));
+        setup.page("bakery_tools", "Ovens", "An oven needs ten minutes until it is hot.");
         setup.page("shop~1", "Refunds", "A refund goes back to the card in three days.");
         setup.page("shop~2", "Refunds", "A refund becomes a voucher unless the customer says no.");
         setup
@@ -44,15 +46,19 @@ impl Setup {
         self.settings.program("providers/fake", &format!("#!/bin/sh\ncase \"$1\" in list) echo '{library}' ;; origins) echo '{origin}' ;; esac\n"));
     }
 
+    /// Run a command without documentation in the background, as that job would run at the same time as
+    /// the one of the test.
     fn run(&self, arguments: &[&str]) -> String {
+        let most = if arguments.contains(&"--docs") { "9" } else { "0" };
+        self.run_with(most, arguments)
+    }
+
+    fn run_with(&self, most_docs: &str, arguments: &[&str]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.args(arguments).current_dir(&self.repo.0);
         command.env("SCRATCHCREW_CONFIG_DIR", &self.settings.0).env("SCRATCHCREW_CACHE_DIR", &self.cache.0).env("SCRATCHCREW_GRAPH_BIN", self.graph.0.join("graph"));
         command.env("SCRATCHCREW_DEVDOCS_URL", format!("file://{}", self.devdocs.0.display())).env("SCRATCHCREW_INDEX_MEMORY_MB", "0").env("SCRATCHCREW_INDEX_RELATED", "0");
-        // The job in the background would run at the same time as the one of the test.
-        if !arguments.contains(&"--docs") {
-            command.env("SCRATCHCREW_INDEX_DOCS", "0");
-        }
+        command.env("SCRATCHCREW_INDEX_DOCS", most_docs);
         let output = command.output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(output.status.success(), "{arguments:?}: {text}{}", String::from_utf8_lossy(&output.stderr));
@@ -71,6 +77,24 @@ fn a_library_gets_the_documentation_of_its_version_and_a_search_finds_it() {
     assert!(answer.contains("## Refunds\nFrom shop 1.9.0, https://devdocs.io/shop~1/refunds") && answer.contains("three days"), "{answer}");
     assert!(!answer.contains("voucher") && !answer.contains("Note:"), "{answer}");
     assert!(setup.run(&["docs", "refund", "--library", "bakery"]).contains("no documentation of bakery"));
+    assert!(setup.run(&["docs", "refund", "--library", "shop 2"]).contains("no documentation of shop 2"));
+}
+
+#[test]
+fn a_question_about_another_library_fetches_its_documentation_first() {
+    let setup = Setup::new("1.9.3");
+    let ask = |library: &str| setup.run_with("9", &["docs", "how long until it is hot", "--library", library]);
+    // The repository has no index yet, as when a plan comes first.
+    let answer = ask("Bakery Tools");
+    assert!(answer.contains("From bakery_tools 3.0") && answer.contains("ten minutes"), "{answer}");
+    // Later questions need no name, and the clean-up keeps what was asked for.
+    setup.run(&["index"]);
+    assert!(setup.run(&["docs", "oven minutes"]).contains("ten minutes"));
+    setup.run(&["clean", "--unused"]);
+    assert!(setup.run(&["docs", "oven minutes", "--library", "bakery tools"]).contains("ten minutes"));
+    let unknown = ask("no-such-library");
+    assert!(unknown.contains("There is no documentation of no-such-library here. Reason: no package registry has a library no-such-library. Use the name"), "{unknown}");
+    // Without a job in the background, nothing is fetched.
     assert!(setup.run(&["docs", "refund", "--library", "shop 2"]).contains("no documentation of shop 2"));
 }
 

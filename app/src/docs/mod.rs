@@ -3,6 +3,7 @@
 //! downloads the documentation of each direct library once for each version, from the first source of
 //! `choice` that has it. A search then works without the network.
 
+mod asked;
 mod choice;
 mod devdocs;
 mod includes;
@@ -19,6 +20,7 @@ use anyhow::{Context, Result, bail};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 
+use self::asked::{Asked, Waited};
 use self::choice::{Listed, Pick};
 use self::devdocs::{Doc, Fit};
 use self::layout::Layout;
@@ -121,7 +123,7 @@ impl Indexer {
         if index::read_json::<Record>(&file).is_some_and(|r| r.complete) || index::related::running(&file) {
             return;
         }
-        self.start_job(program, "--docs", &catalog.root, "docs.log");
+        self.start_job(program, &["--docs"], &catalog.root, "docs.log");
     }
 
     /// The job: download and index the documentation of the languages and direct libraries.
@@ -133,16 +135,9 @@ impl Indexer {
         let Some(_lock) = Held::try_take(crate::flock::open(&file.with_extension("lock"))?)? else {
             return Ok("Another job indexes this documentation now.\n".into());
         };
-        let own = crate::config::config_dir()?.join("docs.toml");
-        let own = own.is_file().then(|| std::fs::read_to_string(&own).with_context(|| format!("cannot read {}", own.display()))).transpose()?;
-        let lists = choice::lists(own.as_deref())?;
         let mut problems = Vec::new();
+        let (lists, docs) = self.doc_lists(&mut problems).await?;
         let libraries = self.documented(tree, &catalog, &lists, &mut problems).await;
-        // Without the list of DevDocs, the repositories still have most pages.
-        let docs = tokio::task::spawn_blocking(devdocs::list).await?.unwrap_or_else(|e| {
-            problems.push(format!("{e:#}"));
-            Vec::new()
-        });
         let (groups, missing) = groups(libraries, &lists, &docs);
         let mut record = Record { complete: false, docs: Vec::new(), missing };
         index::write_json(&file, &record)?;
@@ -256,7 +251,8 @@ impl Indexer {
     pub(crate) fn docs_on_disk(&self, catalogs: &[Catalog]) -> Vec<OnDisk> {
         let layout = self.docs();
         let records = catalogs.iter().filter(|c| c.root.exists()).filter_map(|c| index::read_json::<Record>(&layout.record(c)));
-        let used: BTreeSet<String> = records.flat_map(|r| r.docs).map(|d| d.id).collect();
+        let asked = layout.all_asked().into_iter().filter_map(|f| index::read_json::<Asked>(&f)).filter(|a| a.home.exists()).flat_map(|a| a.requests).flat_map(|r| r.docs);
+        let used: BTreeSet<String> = records.flat_map(|r| r.docs).chain(asked).map(|d| d.id).collect();
         let all: Vec<(String, About)> = layout.ids().into_iter().filter_map(|id| Some((id.clone(), self.about(&id)?))).collect();
         let of = |(id, about): &(String, About)| {
             // What goes with a version are the sections that no other version has.
@@ -295,32 +291,56 @@ impl Indexer {
         self.docs().ids().iter().filter_map(|id| self.about(id)).filter(|a| a.family == family).collect()
     }
 
-    /// Answer a question from the documentation of the repositories of `catalogs`. `library` limits it
-    /// to one library or language.
-    pub async fn search_docs(&self, catalogs: &[Catalog], question: &str, library: Option<&str>) -> Result<String> {
+    /// The documentations of the records of a repository that are on this computer.
+    fn known<'a>(&self, docs: impl Iterator<Item = &'a Used>) -> Vec<(Used, About)> {
+        let mut known: Vec<(Used, About)> = Vec::new();
+        for doc in docs {
+            if !known.iter().any(|(u, _)| u.id == doc.id)
+                && let Some(about) = self.about(&doc.id)
+            {
+                known.push((doc.clone(), about));
+            }
+        }
+        known
+    }
+
+    /// Answer a question from the documentation of the repository with the shared git folder `home`.
+    /// `library` limits it to one library or language. If that one is not here yet, the answer waits for it.
+    /// `shown` is how many sections come with their text.
+    pub async fn search_docs(&self, catalogs: &[Catalog], home: &Path, question: &str, library: Option<&str>, shown: usize) -> Result<String> {
+        let library = library.map(str::trim).filter(|l| !l.is_empty());
         let files: BTreeSet<_> = catalogs.iter().map(|c| self.docs().record(c)).collect();
         let records: Vec<Record> = files.iter().filter_map(|f| index::read_json(f)).collect();
         let pending = files.iter().any(|f| index::related::running(f));
-        let mut used: Vec<(Used, About)> = Vec::new();
-        for doc in records.iter().flat_map(|r| &r.docs) {
-            if !used.iter().any(|(u, _)| u.id == doc.id)
-                && let Some(about) = self.about(&doc.id)
-            {
-                used.push((doc.clone(), about));
+        let mut asked = self.asked(home);
+        let all = |asked: &Asked| self.known(records.iter().flat_map(|r| &r.docs).chain(asked.requests.iter().flat_map(|r| &r.docs)));
+        let mut used = all(&asked);
+        if let Some(library) = library {
+            let is_settled = asked.requests.iter().any(|r| r.library == asked::plain(library) && r.is_settled());
+            if !is_settled && !used.iter().any(|(used, about)| is_about(library, used, about)) {
+                if self.wait_for_asked(&asked::tree_of(catalogs, home), home, library).await == Waited::StillRunning {
+                    return Ok(format!("The documentation of {library} is being downloaded now, and this takes longer than usual. Ask again in a minute.\n"));
+                }
+                asked = self.asked(home);
+                used = all(&asked);
             }
         }
         let titles = used.iter().map(|(_, a)| a.title.clone()).collect::<Vec<_>>().join(", ");
         let wait = if pending { " More documentation is being downloaded now. Ask again in a few minutes." } else { "" };
+        if let Some(library) = library {
+            let request = asked.requests.iter().find(|r| r.library == asked::plain(library));
+            used.retain(|(used, about)| is_about(library, used, about) || request.is_some_and(|r| r.docs.iter().any(|d| d.id == used.id)));
+            if used.is_empty() {
+                let missing = records.iter().flat_map(|r| &r.missing).find(|m| m.to_lowercase().contains(&library.to_lowercase()));
+                let problem = request.and_then(|r| r.problem.as_ref());
+                let why = problem.or(missing).map_or(String::new(), |m| format!(" Reason: {}.", m.trim_end_matches('.')));
+                let why = if problem.is_some() { format!("{why} {OTHER_NAMES}") } else { why };
+                let others = if titles.is_empty() { String::new() } else { format!(" There is documentation of: {titles}.") };
+                return Ok(format!("There is no documentation of {library} here.{why}{others}{wait}\n"));
+            }
+        }
         if used.is_empty() {
             return Ok(format!("No documentation is indexed for this repository.{wait}\n"));
-        }
-        if let Some(library) = library.map(str::trim).filter(|l| !l.is_empty()) {
-            used.retain(|(used, about)| is_about(library, used, about));
-            if used.is_empty() {
-                let missing: Vec<&String> = records.iter().flat_map(|r| &r.missing).filter(|m| m.to_lowercase().contains(&library.to_lowercase())).collect();
-                let why = missing.first().map_or(String::new(), |m| format!(" Reason: {m}."));
-                return Ok(format!("There is no documentation of {library} here.{why} There is documentation of: {titles}.{wait}\n"));
-            }
         }
         // Versions of one documentation share an index, so a section that both have is found once.
         let mut sections: BTreeMap<String, HashSet<SectionId>> = BTreeMap::new();
@@ -330,13 +350,14 @@ impl Indexer {
         let (layout, words) = (self.docs(), question.to_string());
         let hits = tokio::task::spawn_blocking(move || -> Result<Vec<Hit>> {
             let stores = sections.into_iter().map(|(family, sections)| Store::open(&layout.folder(&family), sections)).collect::<Result<Vec<_>>>()?;
-            store::search(&stores, &words, SHOWN + LISTED)
+            store::search(&stores, &words, FOUND)
         })
         .await??;
         if hits.is_empty() {
-            return Ok(format!("No section has a word of this question. Searched: {titles}.{wait}\n"));
+            let searched = used.iter().map(|(_, a)| a.title.as_str()).collect::<Vec<_>>().join(", ");
+            return Ok(format!("No section has a word of this question. Searched: {searched}.{wait}\n"));
         }
-        Ok(answer(&hits, &used, question) + wait.trim_start() + if wait.is_empty() { "" } else { "\n" })
+        Ok(answer(&hits, &used, question, shown) + wait.trim_start() + if wait.is_empty() { "" } else { "\n" })
     }
 
     /// One whole section, by the id that an answer of [`Self::search_docs`] names.
@@ -402,17 +423,28 @@ async fn read(pick: &Pick, version: &str, names: &[&str], is_last: bool, state: 
     })
 }
 
-/// Sections with their text, and sections after them with only their title.
-const SHOWN: usize = 5;
-const LISTED: usize = 7;
+/// What can help if a request found nothing.
+const OTHER_NAMES: &str = "Use the name in its package registry, or the address of its repository, such as https://github.com/owner/repository@v1.2.3.";
+
+/// The sections of an answer. The first ones come with their text, the others with only their title.
+const FOUND: usize = 12;
+/// The sections with their text, for a person or a role that plans, researches or reviews.
+pub const SHOWN: usize = 5;
+/// The same for a role with an exact task, which keeps more of its context for the code.
+pub const SHOWN_FOR_A_TASK: usize = 3;
 /// The text of one section in an answer, in bytes.
 const MOST_TEXT: usize = 1600;
+
+/// True for the names of C# and its platform.
+fn is_dotnet(name: &str) -> bool {
+    ["c#", "csharp", ".net", "dotnet"].contains(&name.to_lowercase().as_str())
+}
 
 /// True if a documentation is about a library, which an agent names as `name`, `name 1.2` or `name@1.2`.
 /// With a version, only the documentation for that version counts.
 fn is_about(library: &str, used: &Used, about: &About) -> bool {
     let wanted = library.trim().to_lowercase();
-    if ["c#", "csharp", ".net"].contains(&wanted.as_str()) {
+    if wanted != "dotnet" && is_dotnet(&wanted) {
         return is_about("dotnet", used, about);
     }
     let is_version = |text: &str| text.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit());
@@ -434,15 +466,17 @@ fn is_about(library: &str, used: &Used, about: &About) -> bool {
 /// A note if the pages describe another version than the one that the project uses.
 fn version_note(used: &Used, about: &About) -> Option<String> {
     let library = used.libraries.first()?;
-    let version = library.rsplit(' ').next()?;
+    let version = library.rsplit(' ').next().filter(|v| v.contains(|c: char| c.is_ascii_digit()))?;
     match devdocs::fit(&about.version, version) {
-        _ if about.version.is_empty() => Some(format!("the project uses {library}, and these pages are the newest ones")),
+        _ if about.version.is_empty() => Some(format!("there are no pages for {library}, and these are the newest ones")),
         Fit::Minor => None,
-        Fit::Major | Fit::Other => Some(format!("the project uses {library}, and these pages describe {}", about.version)),
+        // An agent can ask for "react 18".
+        Fit::Major if about.version.starts_with(&format!("{version}.")) => None,
+        Fit::Major | Fit::Other => Some(format!("there are no pages for {library}, and these describe {}", about.version)),
     }
 }
 
-fn answer(hits: &[Hit], used: &[(Used, About)], question: &str) -> String {
+fn answer(hits: &[Hit], used: &[(Used, About)], question: &str, shown: usize) -> String {
     let mut out = String::new();
     for (at, hit) in hits.iter().enumerate() {
         // The first version that has the section gives its address. The others are named with it.
@@ -450,8 +484,8 @@ fn answer(hits: &[Hit], used: &[(Used, About)], question: &str) -> String {
         let Some((doc, about)) = versions.next() else { continue };
         let others: String = versions.map(|(_, about)| format!(" and {}", about.title)).collect();
         let section = format!("{}#{:x}", doc.id, hit.id);
-        if at >= SHOWN {
-            if at == SHOWN {
+        if at >= shown {
+            if at == shown {
                 out += "More sections. To read one, call this tool with section set to its id:\n";
             }
             out += &format!("- {} ({section})\n", hit.trail);
@@ -579,7 +613,9 @@ mod tests {
         let used = Used { id: String::new(), libraries: vec!["shop 2.1.4".into()] };
         let of = |version: &str| version_note(&used, &About { version: version.into(), ..about("") });
         assert_eq!(of("2.1.0"), None);
-        assert_eq!(of("2.9.0").unwrap(), "the project uses shop 2.1.4, and these pages describe 2.9.0");
+        assert_eq!(of("2.9.0").unwrap(), "there are no pages for shop 2.1.4, and these describe 2.9.0");
         assert!(of("").unwrap().contains("newest"));
+        let part = Used { id: String::new(), libraries: vec!["shop 2".into()] };
+        assert_eq!(version_note(&part, &About { version: "2.9.0".into(), ..about("") }), None);
     }
 }

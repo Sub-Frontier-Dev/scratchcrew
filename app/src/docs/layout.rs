@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::choice::Pick;
-use crate::index::{Catalog, project_name, related};
+use crate::index::{Catalog, hash, project_name, related};
 
 pub struct Layout {
     root: PathBuf,
@@ -42,6 +42,23 @@ impl Layout {
     /// The record of the documentations of a repository with these direct libraries.
     pub fn record(&self, catalog: &Catalog) -> PathBuf {
         self.root.join("repos").join(format!("{}.json", related::key(catalog)))
+    }
+
+    /// What the agents of a repository asked for. `home` is its shared git folder.
+    pub fn asked(&self, home: &Path) -> PathBuf {
+        self.root.join("repos").join(format!("asked-{:016x}.json", hash(home.as_os_str().as_encoded_bytes())))
+    }
+
+    /// The file whose lock a job for one request holds.
+    pub fn asked_job(&self, home: &Path, library: &str) -> PathBuf {
+        let name = format!("{}\n{library}", home.display());
+        self.root.join("repos").join(format!("asked-{:016x}.job", hash(name.as_bytes())))
+    }
+
+    /// The requests of all repositories.
+    pub fn all_asked(&self) -> Vec<PathBuf> {
+        let files = std::fs::read_dir(self.root.join("repos")).into_iter().flatten().flatten().map(|e| e.path());
+        files.filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with("asked-")) && f.extension().is_some_and(|e| e == "json")).collect()
     }
 
     /// The ids of the documentations that are here, sorted.

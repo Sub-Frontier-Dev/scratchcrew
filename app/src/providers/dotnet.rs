@@ -409,12 +409,14 @@ impl Provider for Dotnet {
         Ok(found)
     }
 
-    fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
         let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
         let package = package_folder()?.join(library.name.to_lowercase()).join(library.version.to_lowercase());
-        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain([package.as_path()]);
+        // One from nuget.org lies in the cache of this provider.
+        let own = at.cache.join("nuget").join(format!("{}.{}", library.name.to_lowercase(), library.version.to_lowercase()));
+        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain([package.as_path(), own.as_path()]);
         let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
         let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
         let Some(package) = xml::parse(&text) else { return Ok(Origin::default()) };

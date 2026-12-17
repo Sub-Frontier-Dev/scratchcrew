@@ -226,7 +226,7 @@ impl App {
         self.index.lookup(&catalogs, Some(&home), &input.name).await.map_err(|e| self.failed(caller, e))
     }
 
-    async fn docs_search(&self, caller: &Caller, arguments: JsonObject) -> Result<String, String> {
+    async fn docs_search(&self, caller: &Caller, code: Option<&str>, arguments: JsonObject) -> Result<String, String> {
         #[derive(Deserialize)]
         struct Input {
             #[serde(alias = "query", alias = "text")]
@@ -243,7 +243,8 @@ impl App {
         let question = input.question.filter(|q| !q.trim().is_empty()).ok_or("give question: what you want to know, in plain words")?;
         let (tree, home) = repository(caller, input.repo)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
-        self.index.search_docs(&catalogs, &question, input.library.as_deref()).await.map_err(|e| format!("{e:#}"))
+        let shown = if wanted_code(code).contains(&"manage") { crate::docs::SHOWN } else { crate::docs::SHOWN_FOR_A_TASK };
+        self.index.search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
     }
 
     /// The text of a failed tool call. A worker gets a note in place of a refused index job,
@@ -252,7 +253,7 @@ impl App {
         failed_text(&self.worker_dir, caller, error)
     }
 
-    async fn call(&self, owner: &str, caller: &Caller, name: &str, arguments: JsonObject) -> CallToolResult {
+    async fn call(&self, owner: &str, caller: &Caller, code: Option<&str>, name: &str, arguments: JsonObject) -> CallToolResult {
         let result = match name {
             "web_search" => match parse::<Query>(&self.worker_dir, arguments) {
                 Ok(query) => self.search.search(&query).await.map(|t| success(browser::marked(&t))),
@@ -263,7 +264,7 @@ impl App {
             "code_libraries" => self.code(caller, false, arguments).await.map(success),
             "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, name, arguments).await.map(success),
             "code_lookup" => self.code_lookup(caller, arguments).await.map(success),
-            "docs_search" => self.docs_search(caller, arguments).await.map(success),
+            "docs_search" => self.docs_search(caller, code, arguments).await.map(success),
             _ if GRAPH_TOOLS.contains(&name) => self.graph(caller, name, arguments).await.map(success),
             _ => self.pool.agent_call(owner, name, arguments).await,
         };
@@ -479,7 +480,7 @@ fn docs_tool() -> Tool {
         "Search the official documentation of the languages and libraries of your repository, in their versions. Good for how something is done: guides, settings and examples. For the exact signature of a name, use code_lookup.",
         json!({"type": "object", "properties": {
             "question": {"type": "string", "description": "what you want to know, with the words that the documentation would use, such as: retry a failed payment request"},
-            "library": {"type": "string", "description": "only the documentation of this library or language, such as python or react. Add the version if the project uses several: react 18"},
+            "library": {"type": "string", "description": "only the documentation of this library, language or tool, such as python or react. Add the version if the project uses several: react 18. One that the project does not use works too, such as postgresql, npm:zod or https://github.com/owner/repository@v1.2.3. Its first question can take two minutes"},
             "section": {"type": "string", "description": "the id of a section from an earlier answer, to read all of it. Then no question is needed."},
             "repo": {"type": "string", "description": "full path of a folder in the repository. A worker does not need it."}
         }}),
@@ -579,6 +580,11 @@ fn wants_graph_tool(code: Option<&str>, tool: &str) -> bool {
     wanted.contains(&"manage") || (wanted.contains(&"basic") && is_basic(tool))
 }
 
+/// The code tools that a client asks for, as [`tools_for`] reads them.
+fn code_set(context: &RequestContext<RoleServer>) -> Option<&str> {
+    context.extensions.get::<Parts>()?.headers.get("x-scratchcrew-code")?.to_str().ok()
+}
+
 fn owner(context: &RequestContext<RoleServer>) -> String {
     let headers = context.extensions.get::<Parts>().map(|p| &p.headers);
     ["x-scratchcrew-agent", "mcp-session-id"].iter().find_map(|name| headers?.get(*name)?.to_str().ok()).unwrap_or("shared").to_string()
@@ -597,8 +603,7 @@ impl ServerHandler for Handler {
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let headers = context.extensions.get::<Parts>().map(|p| &p.headers);
-        let code = headers.and_then(|h| h.get("x-scratchcrew-code")?.to_str().ok());
+        let code = code_set(&context);
         let mut tools = tools_for(code);
         if GRAPH_TOOLS.iter().any(|tool| wants_graph_tool(code, tool)) {
             let graph = self.0.index.graph_tools().await;
@@ -623,7 +628,7 @@ impl ServerHandler for Handler {
         let mut arguments = request.arguments.unwrap_or_default();
         let work = context.extensions.get::<Parts>().and_then(|p| p.headers.get("x-scratchcrew-work")?.to_str().ok());
         with_work_folder(&request.name, &mut arguments, &caller, work);
-        Ok(self.0.call(&owner, &caller, &request.name, arguments).await.into())
+        Ok(self.0.call(&owner, &caller, code_set(&context), &request.name, arguments).await.into())
     }
 }
 

@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+/// A server that sends nothing for this long counts as away. A large archive can still take its time.
+const LONGEST_SILENCE: Duration = Duration::from_secs(30);
 /// The largest download, and the largest file of an archive that holds compiled libraries.
 pub const LARGEST: u64 = 512 * 1024 * 1024;
 /// The largest source file that is worth an index.
@@ -46,8 +48,7 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
             Err(e) => return Err(e).with_context(|| url.to_string()),
         };
     } else {
-        let client =
-            reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(Duration::from_secs(300)).build().context("cannot make a client for downloads")?;
+        let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;
         let answer = client.get(url).send().with_context(|| format!("cannot get {url}"))?;
         if matches!(answer.status().as_u16(), 404 | 410) {
             return Ok(None);

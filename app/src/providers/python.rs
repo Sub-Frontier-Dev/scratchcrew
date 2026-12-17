@@ -227,6 +227,26 @@ struct About {
 #[derive(Deserialize)]
 struct Info {
     version: String,
+    #[serde(default)]
+    project_urls: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    home_page: Option<String>,
+}
+
+/// What PyPI says about a package, in one version or in the newest one. The address comes with it.
+fn about(package: &str, version: Option<&str>) -> Result<(String, Option<About>)> {
+    let index = set("SCRATCHCREW_PYPI_URL").unwrap_or("https://pypi.org".into());
+    let url = format!("{}/pypi/{package}/{}json", index.trim_end_matches('/'), version.map(|v| format!("{v}/")).unwrap_or_default());
+    let about = registry::json(&url)?;
+    Ok((url, about))
+}
+
+impl Info {
+    /// The same list as [`project_urls`].
+    fn addresses(self) -> Vec<(String, String)> {
+        let home = self.home_page.filter(|h| !h.is_empty()).map(|h| ("home-page".to_string(), h));
+        self.project_urls.into_iter().flatten().map(|(label, url)| (label.to_lowercase(), url)).chain(home).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -315,11 +335,14 @@ impl Provider for Python {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let Some(site) = Environment::of(&at.tree).and_then(|e| e.lib).map(|l| l.join("site-packages")) else { return Ok(Origin::default()) };
-        let package = installed(&site).into_iter().find(|p| p.name == library.name);
-        // A package without metadata does not say where it comes from.
-        let metadata = package.and_then(|p| files::text(&p.info.join("METADATA")).ok()).unwrap_or_default();
-        let urls = project_urls(&metadata);
+        let site = Environment::of(&at.tree).and_then(|e| e.lib).map(|l| l.join("site-packages"));
+        let package = site.and_then(|s| installed(&s).into_iter().find(|p| p.name == library.name && p.version == library.version));
+        let urls = match package {
+            // A package without metadata does not say where it comes from.
+            Some(package) => project_urls(&files::text(&package.info.join("METADATA")).unwrap_or_default()),
+            None if library.standard || library.source.is_none() => Vec::new(),
+            None => about(&library.name, Some(&library.version))?.1.map(|a| a.info.addresses()).unwrap_or_default(),
+        };
         let named = |names: &[&str]| names.iter().find_map(|name| urls.iter().find(|(label, _)| label == name)).map(|(_, url)| url.as_str());
         let code = named(&["repository", "source", "source code", "sources", "code", "github"])
             .or_else(|| urls.iter().map(|(_, url)| url.as_str()).find(|u| u.contains("github.com/") || u.contains("gitlab.com/")));
@@ -346,9 +369,8 @@ impl Provider for Python {
             Some(version) => Some(version.to_string()),
             None => locked(&at.tree, &plain(package))?,
         };
-        let index = set("SCRATCHCREW_PYPI_URL").unwrap_or("https://pypi.org".into());
-        let url = format!("{}/pypi/{package}/{}json", index.trim_end_matches('/'), version.map(|v| format!("{v}/")).unwrap_or_default());
-        let Some(about) = registry::json::<About>(&url)? else {
+        let (url, about) = about(package, version.as_deref())?;
+        let Some(about) = about else {
             let known = if package == name { String::new() } else { format!(" The import name {name} belongs to the package {package}.") };
             bail!("PyPI has no package {package}: {url}.{known} If the import name differs from the package name, give the package name.");
         };

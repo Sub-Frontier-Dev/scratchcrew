@@ -62,7 +62,8 @@ fn sources(library: Library) -> Library {
 }
 
 fn entry(at: &Coordinate) -> Library {
-    sources(Library { ecosystem: "maven".into(), name: format!("{}.{}", at.group, at.artifact), version: at.version.clone(), ..Default::default() })
+    let names = vec![format!("{}:{}", at.group, at.artifact)];
+    sources(Library { ecosystem: "maven".into(), name: format!("{}.{}", at.group, at.artifact), names, version: at.version.clone(), ..Default::default() })
 }
 
 /// A library whose signatures come from its compiled archive, as it publishes no sources.
@@ -256,12 +257,12 @@ impl Provider for Jvm {
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
         let version = library.version.trim_end_matches("-signatures");
-        let Some(artifact) = Build::saved(at)?.and_then(|b| b.libraries.into_iter().find(|l| entry(&l.at).name == library.name && l.at.version == version)) else {
-            return Ok(Origin::default());
-        };
+        // Where the group ends is not part of the name of a library.
+        let Some((group, artifact)) = library.names.iter().find_map(|n| n.split_once(':')) else { return Ok(Origin::default()) };
+        let wanted = Coordinate { group: group.into(), artifact: artifact.into(), version: version.into() };
         let mut places = Repositories::of(at)?;
-        let found = maven::origin(&mut places, &artifact.at)?;
-        let archive = if library.signatures { places.file(&artifact.at, "-javadoc.jar") } else { None };
+        let found = maven::origin(&mut places, &wanted)?;
+        let archive = if library.signatures { places.file(&wanted, "-javadoc.jar") } else { None };
         Ok(Origin { archive, ..found })
     }
 

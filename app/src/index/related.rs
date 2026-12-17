@@ -95,11 +95,12 @@ impl Indexer {
         if read_json::<Related>(&file).is_some_and(|r| r.complete) || running(&file) {
             return;
         }
-        self.start_job(program, "--related", &catalog.root, "related.log");
+        self.start_job(program, &["--related"], &catalog.root, "related.log");
     }
 
-    /// Start `scratchcrew index` with the name of a job, in the background. Its errors go to a log.
-    pub(crate) fn start_job(&self, program: &Path, job: &str, root: &Path, log: &str) {
+    /// Start `scratchcrew index` with the arguments of a job, in the background. Its errors go to a log.
+    /// Only a caller that waits for the job needs the answer.
+    pub(crate) fn start_job(&self, program: &Path, job: &[&str], root: &Path, log: &str) -> Option<std::process::Child> {
         let log = self.layout().state().join(log);
         let errors = std::fs::create_dir_all(self.layout().state())
             .map_err(anyhow::Error::from)
@@ -107,7 +108,8 @@ impl Indexer {
             .map_or_else(|_| Stdio::null(), Stdio::from);
         let mut command = std::process::Command::new(program);
         command
-            .args(["index", job])
+            .arg("index")
+            .args(job)
             .args(self.providers_for_workers.then_some("--for-worker"))
             .arg(root)
             .env_remove("SCRATCHCREW_NO_GRAPH")
@@ -116,9 +118,7 @@ impl Indexer {
             .stderr(errors);
         // The job outlives the worker that started it.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        if let Err(e) = command.spawn() {
-            tracing::debug!("cannot start scratchcrew index {job}: {e}");
-        }
+        command.spawn().inspect_err(|e| tracing::debug!("cannot start scratchcrew index {}: {e}", job.join(" "))).ok()
     }
 
     /// The job: ask the providers for the related libraries and index them one at a time.

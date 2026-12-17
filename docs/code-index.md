@@ -58,6 +58,17 @@ An answer shows the best sections with their address and their version. If the p
 
 A job in the background does the download, once for each version of a documentation. A project with two versions of a library can search both, or one of them with a version in `--library`. All versions of a documentation share one index. It holds a section that did not change between two versions only once, so a patch release takes almost no space. To run the job yourself, use `scratchcrew index --docs`. After that, a search needs no network, and no question leaves your computer.
 
+An agent can also ask for something that your project does not use yet, such as a library that a plan could choose. It names it in `--library`, and scratchcrew fetches the documentation before it answers:
+
+| Name | Meaning |
+|---|---|
+| `zod`, `io.javalin:javalin`, `react 18` | A library, as its package registry writes it, with or without a version. scratchcrew asks the registries of the languages of your project. |
+| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven` or `nuget`. |
+| `postgresql`, `docker`, `bash` | A tool or a language that DevDocs has. |
+| `https://github.com/OWNER/REPOSITORY@v1.2.3` | Any public repository, for a server or a tool that is no package. |
+
+An answer waits at most 110 seconds for this. After that, the download goes on, and a later question finds it. The documentation then belongs to your repository like the others.
+
 The pages come from the first source that has them:
 
 1. [DevDocs](https://devdocs.io), an open collection of documentations, if it has the minor version that the project uses.

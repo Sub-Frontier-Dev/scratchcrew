@@ -56,14 +56,26 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
     // The call only reads, also when the caller may build.
     let libraries = provider.list(&Place { build_in: None, ..at.clone() })?;
     let named = |library: &Library| {
-        let found = provider.origin(at, library)?;
+        let found = named_origin(provider, at, library)?;
         // Without its sources, a library counts only if its package is here and names a repository.
         if library.missing.is_some() && !library.standard && found.repository.is_none() {
             return Ok(None);
         }
-        Ok(Some(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version: library.version.trim_end_matches("-signatures").into(), ..found }))
+        Ok(Some(found))
     };
     libraries.iter().filter(|l| l.direct && l.manages.is_empty()).filter_map(|l| named(l).transpose()).collect()
+}
+
+/// Where one library comes from, whether the repository uses it or not.
+fn one_origin(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Vec<Origin>> {
+    let at = Place { build_in: None, ..at.clone() };
+    let found = provider.resolve(&at, name, version)?;
+    Ok(found.map(|library| named_origin(provider, &at, &library)).transpose()?.into_iter().collect())
+}
+
+fn named_origin(provider: &dyn Provider, at: &Place, library: &Library) -> Result<Origin> {
+    let version = library.version.trim_end_matches("-signatures").into();
+    Ok(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version, ..provider.origin(at, library)? })
 }
 
 const ALL: [&dyn Provider; 6] = [&rust::Rust, &jvm::Jvm, &node::Node, &python::Python, &go::Go, &dotnet::Dotnet];
@@ -112,6 +124,8 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
         ["resolve", tree, name] => provider.resolve(&Place::from_env(tree)?, name, None)?.into_iter().collect(),
         ["resolve", tree, name, version] => provider.resolve(&Place::from_env(tree)?, name, Some(version))?.into_iter().collect(),
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
+        ["origin", tree, name] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, None)?)?.into_iter()),
+        ["origin", tree, name, version] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, Some(version))?)?.into_iter()),
         ["fetch", key, target] => return provider.fetch(key, Path::new(target)),
         ["build-files"] => return print(provider.build_files().iter().map(|p| p.to_string())),
         ["caches"] => return print(provider.caches()?.iter().map(|p| p.display().to_string())),

@@ -630,6 +630,12 @@ impl Indexer {
         let catalog = self.with_related(catalog);
         self.start_related(&catalog);
         self.start_docs(&catalog);
+        // The job above has the direct libraries only.
+        for (name, at) in wanted.iter().zip(&hits) {
+            if !at.iter().any(|at| catalog.libraries.get(*at).is_some_and(|e| e.direct)) {
+                self.start_asked(tree, name);
+            }
+        }
         Ok(catalog)
     }
 
@@ -751,6 +757,13 @@ impl Indexer {
         Some(self.build(tree, &[], build_in).await)
     }
 
+    /// The providers of the languages of a repository, or all for one without libraries.
+    pub(crate) fn providers_for(&self, libraries: &[Library]) -> Vec<Program> {
+        let all = self.providers.find();
+        let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
+        if used.is_empty() { all } else { used }
+    }
+
     /// Ask the providers to get one library from its package registry. `wanted` is a
     /// name, or a name and a version with a space between them. The provider `only` answers if
     /// the caller names one, else the providers of the languages of this repository, and if it
@@ -761,12 +774,9 @@ impl Indexer {
         if name.is_empty() || words.next().is_some() {
             bail!("give one library name, and its version after a space if you want one");
         }
-        let all = self.providers.find();
-        let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
         let asked = match only {
-            Some(only) => all.into_iter().filter(|p| p.name() == only).collect(),
-            None if used.is_empty() => all,
-            None => used,
+            Some(only) => self.providers.find().into_iter().filter(|p| p.name() == only).collect(),
+            None => self.providers_for(libraries),
         };
         if asked.is_empty() {
             bail!("no provider is named {}", only.unwrap_or_default());

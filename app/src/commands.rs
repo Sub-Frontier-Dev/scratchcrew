@@ -28,7 +28,12 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     }
     if docs {
         let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
-        print!("{}", indexer.index_docs(&tree).await?);
+        if library.is_empty() {
+            print!("{}", indexer.index_docs(&tree).await?);
+        }
+        for library in &library {
+            print!("{}", indexer.index_asked(&tree, library).await?);
+        }
         return Ok(());
     }
     if related {
@@ -211,8 +216,9 @@ pub(crate) async fn docs(config: &Config, question: &str, library: Option<&str>,
         return indexer.docs_section(section).await;
     }
     let tree = index::work_tree(Path::new("."))?;
-    let catalogs = indexer.lookup_catalogs(Some(&tree), &index::git_home(&tree)?);
-    indexer.search_docs(&catalogs, question, library).await
+    let home = index::git_home(&tree)?;
+    let catalogs = indexer.lookup_catalogs(Some(&tree), &home);
+    indexer.search_docs(&catalogs, &home, question, library, scratchcrew::docs::SHOWN).await
 }
 
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {

@@ -289,8 +289,19 @@ pub async fn related(provider: &Program, tree: &Path, call: &Call<'_>) -> Result
 /// Ask one provider where the direct libraries come from. A provider that does not know this call
 /// prints nothing.
 pub async fn origins(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<Vec<Origin>> {
-    let text = run(provider, &["origins".as_ref(), tree.as_os_str()], call, &[]).await?.text;
+    read_origins(&run(provider, &["origins".as_ref(), tree.as_os_str()], call, &[]).await?.text)
+}
+
+fn read_origins(text: &str) -> Result<Vec<Origin>> {
     text.lines().filter(|l| !l.trim().is_empty()).map(|line| serde_json::from_str(line).with_context(|| format!("bad line: {line}"))).collect()
+}
+
+/// Ask one provider where one library comes from, whether the repository uses it or not. A provider
+/// that does not know this call or this kind of name prints nothing.
+pub async fn origin(provider: &Program, tree: &Path, name: &str, version: Option<&str>, call: &Call<'_>) -> Result<Vec<Origin>> {
+    let mut arguments: Vec<&std::ffi::OsStr> = vec!["origin".as_ref(), tree.as_os_str(), name.as_ref()];
+    arguments.extend(version.map(std::ffi::OsStr::new));
+    read_origins(&run(provider, &arguments, call, &[]).await?.text)
 }
 
 /// The file name patterns of the build files of the language of one provider, such as

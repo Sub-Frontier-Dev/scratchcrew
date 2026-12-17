@@ -38,6 +38,7 @@ A provider runs on your computer with your rights. Read each provider before you
 | `PROVIDER resolve FOLDER NAME [VERSION]` | Get one library from its package registry, whether the repository uses it or not. Print its JSON object, as `list` does. |
 | `PROVIDER related FOLDER` | Print the libraries next to the direct ones, as `list` does: other modules of the same library, and the libraries that a direct one uses, one level. Give each the field `near`. Print nothing if your language has none. |
 | `PROVIDER origins FOLDER` | Print where each direct library comes from, for its [documentation](code-index.md#documentation): one JSON object with `ecosystem`, `name`, `version`, and if known `repository` (the https address of its code), `pages` (the address of its documentation) and `archive` (an archive with the HTML pages of its API). |
+| `PROVIDER origin FOLDER NAME [VERSION]` | Print the same object for one library, whether the repository uses it or not. The name is that of `resolve`. |
 | `PROVIDER caches` | Print the folders of packages that you read sources from, one full path on each line, such as `~/.cargo/registry`. `scratchcrew` copies a library only from a place that workers see or from such a folder. |
 | `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. `scratchcrew` builds the index again when a change holds such a file. |
 

@@ -520,9 +520,9 @@ pub(crate) struct IndexArgs {
     /// libraries and the libraries that they use. scratchcrew starts this in the background.
     #[arg(long, conflicts_with_all = ["library", "build", "build_in", "source"])]
     pub(crate) related: bool,
-    /// Download and index the documentation of the languages and direct libraries of the last index.
-    /// scratchcrew starts this in the background.
-    #[arg(long, conflicts_with_all = ["library", "source", "related"])]
+    /// Download and index the documentation of the languages and direct libraries of the last index,
+    /// or only that of each --library. scratchcrew starts this in the background.
+    #[arg(long, conflicts_with_all = ["source", "related"])]
     pub(crate) docs: bool,
     /// scratchcrew runs this for workers: the providers run in the sandbox of a worker that writes in the
     /// work tree. Without it, as by hand, they run as they are

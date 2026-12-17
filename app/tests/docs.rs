@@ -1,7 +1,10 @@
 //! The documentation of a repository through the commands of `scratchcrew`: from the answer of a
-//! provider to a search, and to the clean-up. DevDocs is a folder here, so no test needs the network.
+//! provider to a search, and to the clean-up. DevDocs is a folder here and context7 a server of the test, so no test needs the network.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use scratchcrew::testing::Folder;
 
@@ -54,11 +57,15 @@ impl Setup {
     }
 
     fn run_with(&self, most_docs: &str, arguments: &[&str]) -> String {
+        self.run_on(most_docs, arguments, &[])
+    }
+
+    fn run_on(&self, most_docs: &str, arguments: &[&str], variables: &[(&str, &str)]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.args(arguments).current_dir(&self.repo.0);
         command.env("SCRATCHCREW_CONFIG_DIR", &self.settings.0).env("SCRATCHCREW_CACHE_DIR", &self.cache.0).env("SCRATCHCREW_GRAPH_BIN", self.graph.0.join("graph"));
         command.env("SCRATCHCREW_DEVDOCS_URL", format!("file://{}", self.devdocs.0.display())).env("SCRATCHCREW_INDEX_MEMORY_MB", "0").env("SCRATCHCREW_INDEX_RELATED", "0");
-        command.env("SCRATCHCREW_INDEX_DOCS", most_docs);
+        command.env("SCRATCHCREW_INDEX_DOCS", most_docs).envs(variables.iter().copied());
         let output = command.output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(output.status.success(), "{arguments:?}: {text}{}", String::from_utf8_lossy(&output.stderr));
@@ -115,4 +122,153 @@ fn an_upgrade_adds_the_new_version_and_the_clean_up_keeps_what_both_share() {
     assert!(!setup.run(&["clean"]).contains("devdocs-shop-1.9.0"));
     // The page that both versions had is still there for the one that stays.
     assert!(setup.run(&["docs", "goods of a customer"]).contains("From shop 2.4.1, https://devdocs.io/shop~2/orders"));
+}
+
+/// A server on this computer that stands for a website and for context7, with the requests that it got.
+struct Service {
+    address: String,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Service {
+    fn start(answer: impl Fn(&str, &str) -> (u16, String) + Send + 'static) -> Service {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (log, home) = (asked.clone(), format!("http://{address}"));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let head: Vec<String> = BufReader::new(&stream).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+                let path = head.first().and_then(|l| l.split(' ').nth(1)).unwrap_or_default().to_string();
+                let key = head.iter().find_map(|l| l.to_lowercase().strip_prefix("authorization: bearer ").map(String::from)).unwrap_or_default();
+                log.lock().unwrap().push(format!("{path} {key}").trim().to_string());
+                let (status, body) = answer(&path, &home);
+                let kind = if path.ends_with(".html") { "text/html" } else { "text/plain" };
+                // A client can leave before the end.
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        Service { address, asked }
+    }
+
+    fn asked(&self, part: &str) -> usize {
+        self.asked.lock().unwrap().iter().filter(|a| a.contains(part)).count()
+    }
+}
+
+/// What context7 says about the library `kiosk`, whose documentation lies on the same server.
+fn kiosk(path: &str, home: &str) -> (u16, String) {
+    let page = |title: &str, text: &str| (200, format!("<html><body><h1>{title}</h1><p>{text} The library com.kiosk.kiosk does this.</p></body></html>"));
+    match path.split('?').next().unwrap_or_default() {
+        "/api/v2/libs/search" => (200, r#"{"results":[{"id":"/websites/kiosk","title":"Kiosk","versions":[]},{"id":"/websites/other","title":"Other"}]}"#.into()),
+        "/api/v2/context" => (200, format!("### Open\n\nSource: {home}/docs/open.html\n\nThe shutter goes up with kiosk.open().\n")),
+        "/docs/" => (200, "[Open](open.html) [Close](close.html) [Clean](clean.html)".into()),
+        "/docs/open.html" => page("Open", "The shutter goes up at eight."),
+        "/docs/close.html" => page("Close", "The shutter goes down at noon."),
+        "/docs/clean.html" => page("Clean", "The counter is wiped each evening."),
+        _ => (404, String::new()),
+    }
+}
+
+impl Setup {
+    /// A repository that uses the library `com.kiosk.kiosk`, which names no repository.
+    fn of_kiosk(service: &Service, context7: &str, is_public: bool) -> Setup {
+        let setup = Setup::new("1.9.3");
+        setup.settings.file("scratchcrew.toml", &format!("allow_hosts = [\"{}\"]\n[docs]\ncontext7 = \"{context7}\"\ncontext7_key_env = \"KIOSK_KEY\"\n", service.address));
+        setup.use_kiosk("3.1.0", is_public);
+        setup.run(&["index"]);
+        setup
+    }
+
+    fn use_kiosk(&self, version: &str, is_public: bool) {
+        let library = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}","direct":true,"missing":"a test"}}"#);
+        let origin = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}"}}"#);
+        let script = format!("#!/bin/sh\ncase \"$1\" in list) echo '{library}' ;; origins | origin) echo '{origin}' ;; public) echo {is_public} ;; esac\n");
+        self.settings.program("providers/fake", &script);
+    }
+
+    fn online(&self, service: &Service, arguments: &[&str]) -> String {
+        self.run_on("9", arguments, &[("SCRATCHCREW_CONTEXT7_URL", &format!("http://{}", service.address)), ("KIOSK_KEY", "open-sesame")])
+    }
+}
+
+#[test]
+fn context7_learns_nothing_unless_the_settings_and_the_registry_allow_it() {
+    for (setting, is_public) in [("off", true), ("full", false)] {
+        let service = Service::start(kiosk);
+        let setup = Setup::of_kiosk(&service, setting, is_public);
+        let told = setup.online(&service, &["index", "--docs"]);
+        assert!(told.contains("No documentation: com.kiosk.kiosk 3.1.0 (its package names no repository and no website)"), "{told}");
+        let answer = setup.online(&service, &["docs", "shutter", "--library", "com.kiosk.kiosk"]);
+        assert!(answer.contains("There is no documentation of com.kiosk.kiosk"), "{answer}");
+        assert_eq!(service.asked(""), 0, "{setting} {is_public}");
+    }
+}
+
+#[test]
+fn context7_names_a_website_that_scratchcrew_then_reads_itself() {
+    let service = Service::start(kiosk);
+    let setup = Setup::of_kiosk(&service, "sites", true);
+    let told = setup.online(&service, &["index", "--docs"]);
+    assert!(told.contains("/docs (website) (4 sections)"), "{told}");
+    let answer = setup.online(&service, &["docs", "when does the shutter go down", "--library", "com.kiosk.kiosk"]);
+    assert!(answer.contains("## Close\n") && answer.contains("/docs/close.html. Note: this website does not say which version"), "{answer}");
+    // A new version of the library does not read the same website again.
+    let reads = service.asked("/docs/close.html");
+    setup.use_kiosk("3.2.0", true);
+    setup.run(&["index"]);
+    assert!(setup.online(&service, &["index", "--docs"]).contains("(4 sections)"));
+    assert_eq!((reads, service.asked("/docs/close.html")), (1, 1));
+    // The question stays on this computer, and the key goes with each request.
+    assert_eq!(
+        (service.asked("shutter"), service.asked("/api/v2/context"), service.asked("/api/v2/context?libraryId=%2Fwebsites%2Fkiosk&query=getting+started&type=txt open-sesame")),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn context7_answers_itself_only_if_the_index_has_nothing_and_each_question_once() {
+    // The website is away, so only the service has the text.
+    let service = Service::start(|path, home| if path.starts_with("/docs") { (404, String::new()) } else { kiosk(path, home) });
+    let setup = Setup::of_kiosk(&service, "full", true);
+    for _ in 0..2 {
+        let answer = setup.online(&service, &["docs", "open the shutter", "--library", "com.kiosk.kiosk"]);
+        assert!(
+            answer.contains("There is no documentation") && answer.contains("come from context7 (https://context7.com/websites/kiosk)") && answer.contains("kiosk.open()"),
+            "{answer}"
+        );
+    }
+    assert_eq!((service.asked("libs/search"), service.asked("query=open+the+shutter")), (1, 1));
+}
+
+#[test]
+fn a_refusal_of_context7_stops_further_requests() {
+    let service = Service::start(|_, _| (429, String::new()));
+    let setup = Setup::of_kiosk(&service, "full", true);
+    for _ in 0..2 {
+        let answer = setup.online(&service, &["docs", "open the shutter", "--library", "com.kiosk.kiosk"]);
+        assert!(answer.contains("context7 allows no more requests for 1 hour."), "{answer}");
+    }
+    assert_eq!(service.asked(""), 1);
+}
+
+#[test]
+fn a_website_is_read_again_after_a_while_and_its_old_text_goes() {
+    let readings = std::sync::atomic::AtomicUsize::new(0);
+    let service = Service::start(move |path, home| {
+        let (status, body) = kiosk(path, home);
+        let is_new = path == "/docs/close.html" && readings.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
+        (status, if is_new { body.replace("at noon", "at midnight") } else { body })
+    });
+    let setup = Setup::of_kiosk(&service, "sites", true);
+    setup.online(&service, &["index", "--docs"]);
+    assert!(setup.run(&["docs", "noon"]).contains("goes down at noon"));
+    let about = std::fs::read_dir(setup.cache.0.join("docs")).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().ends_with("docs-newest.json")).unwrap();
+    let mut read: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&about).unwrap()).unwrap();
+    read["at"] = 1.into();
+    std::fs::write(&about, read.to_string()).unwrap();
+    setup.online(&service, &["index", "--docs"]);
+    assert!(setup.run(&["docs", "midnight"]).contains("goes down at midnight"));
+    assert!(setup.run(&["docs", "noon"]).contains("No section has a word"));
 }

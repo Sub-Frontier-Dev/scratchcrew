@@ -148,18 +148,29 @@ fn by_mark(text: &str, format: Format, page: &mut Page) {
         }
         let level = line.chars().take_while(|c| *c == mark).count();
         match line[level..].strip_prefix(' ').map(str::trim).filter(|t| (1..=6).contains(&level) && !t.is_empty()) {
-            Some(title) => page.heading(level, plain_title(title)),
+            Some(title) => page.heading(level, &plain_title(title)),
             None => page.line(line),
         }
     }
 }
 
-/// A title without the anchor that some pages add, such as `{#name}` or `{id="name"}`.
-fn plain_title(title: &str) -> &str {
-    match title.rfind('{') {
+/// A title without the anchor that some pages add, such as `{#name}` or `{id="name"}`, and without links.
+fn plain_title(title: &str) -> String {
+    let title = match title.rfind('{') {
         Some(at) if title.ends_with('}') && (title[at..].starts_with("{#") || title[at..].starts_with("{id=")) => title[..at].trim_end(),
         _ => title.trim_end_matches('#').trim_end(),
+    };
+    let mut plain = String::new();
+    let mut rest = title;
+    while let Some((before, text, after)) = rest.split_once('[').and_then(|(before, link)| {
+        let (text, target) = link.split_once("](")?;
+        Some((before, text, target.split_once(')')?.1))
+    }) {
+        plain = plain + before + text;
+        rest = after;
     }
+    // Some websites put a sign with a link to the heading beside it.
+    (plain + rest).trim().trim_end_matches(['¶', '§', '#', '\u{200b}']).trim_end().to_string()
 }
 
 /// The directives of reStructuredText that describe one name of an API.
@@ -211,6 +222,20 @@ mod tests {
 
     fn trails(text: &str, format: Format) -> Vec<String> {
         split(text, format, "page").iter().map(|s| s.trail.join(" > ")).collect()
+    }
+
+    #[test]
+    fn a_title_has_no_links_and_no_anchor() {
+        for (title, plain) in [
+            ("Cards {#cards}", "Cards"),
+            ("[Cards](#cards)", "Cards"),
+            ("Pay [with cards](/cards) or cash", "Pay with cards or cash"),
+            ("Cards[¶](#cards \"Link to this heading\")", "Cards"),
+            ("list[int] and [x]", "list[int] and [x]"),
+            ("Cards ##", "Cards"),
+        ] {
+            assert_eq!(plain_title(title), plain);
+        }
     }
 
     #[test]

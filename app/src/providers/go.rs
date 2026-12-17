@@ -153,11 +153,13 @@ fn standard() -> Library {
     Library { import: Some("import \"{folder/}\"".into()), standard: true, direct: true, ..library("std", "") }
 }
 
+const PUBLIC_PROXY: &str = "https://proxy.golang.org";
+
 /// The first module proxy of `GOPROXY` that is an address.
 fn proxy() -> String {
     let list = set("GOPROXY").unwrap_or_default();
     let first = list.split([',', '|']).find(|p| ["https://", "http://", "file://"].iter().any(|s| p.starts_with(s)));
-    first.unwrap_or("https://proxy.golang.org").trim_end_matches('/').to_string()
+    first.unwrap_or(PUBLIC_PROXY).trim_end_matches('/').to_string()
 }
 
 /// True if `module` is `path`, or `path` with a major version at its end, such as `/v2`.
@@ -316,6 +318,15 @@ impl Provider for Go {
         let info = files::text(&file).ok().and_then(|t| serde_json::from_str::<Info>(&t).ok());
         let told = origin::of(info.and_then(|i| i.origin).map(|o| o.url).as_deref(), [None, None]);
         Ok(if told.repository.is_some() { told } else { origin::of(hosted(&library.name).as_deref(), [None, None]) })
+    }
+
+    /// Only the proxy of the Go project is public, and Go must use it for each module.
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        let is_plain = setting("GOPROXY").is_some_and(|proxies| proxies.starts_with(PUBLIC_PROXY)) && setting("GONOPROXY").is_none() && setting("GOPRIVATE").is_none();
+        if ecosystem != "go" || !is_plain || !name.split('/').all(safe) || !safe(version) {
+            return Ok(false);
+        }
+        Ok(registry::get(&format!("{PUBLIC_PROXY}/{}/@v/{}.info", escape(name), escape(version)))?.is_some())
     }
 
     /// From the module cache, else from the module proxy. The name is a module or package path, with

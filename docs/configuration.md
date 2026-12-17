@@ -262,6 +262,15 @@ The plan decides most of a run, so it gets reviews before any worker starts.
 | `final_review` | `true` | One `final-reviewer` builds and runs the product after the last iteration. With it off, the run ends after its last iteration, and scratchcrew refuses to start a `final-reviewer`. |
 | `iteration_runs_product` | `false` | The review of each iteration also builds and runs the product. Off, it reads the merged change against the plan and the specification, and only the final review runs the product. Turn it on if the faults of your product show mostly when it starts, such as one that runs in containers. |
 
+### `[docs]`
+
+Where the [documentation](code-index.md#documentation) of a library may come from.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `context7` | `"off"` | What scratchcrew may ask the service [context7](code-index.md#context7) about a library that no other source describes: `"off"`, `"sites"` for the address of its documentation, or `"full"` also for answers |
+| `context7_key_env` | `"CONTEXT7_API_KEY"` | Name of the variable with a key for context7. The key is optional. |
+
 ### `[worker]`
 
 | Setting | Default | Meaning |

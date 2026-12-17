@@ -56,7 +56,7 @@ scratchcrew docs --library "react 18" "keep a value between two renders"
 
 An answer shows the best sections with their address and their version. If the pages describe another version than the one that your project uses, the answer says so. `--section ID` prints one whole section.
 
-A job in the background does the download, once for each version of a documentation. A project with two versions of a library can search both, or one of them with a version in `--library`. All versions of a documentation share one index. It holds a section that did not change between two versions only once, so a patch release takes almost no space. To run the job yourself, use `scratchcrew index --docs`. After that, a search needs no network, and no question leaves your computer.
+A job in the background does the download, once for each version of a documentation. A project with two versions of a library can search both, or one of them with a version in `--library`. All versions of a documentation share one index. It holds a section that did not change between two versions only once, so a patch release takes almost no space. To run the job yourself, use `scratchcrew index --docs`. After that, a search needs no network, and no question leaves your computer, unless you switch on [context7](#context7).
 
 An agent can also ask for something that your project does not use yet, such as a library that a plan could choose. It names it in `--library`, and scratchcrew fetches the documentation before it answers:
 
@@ -75,10 +75,41 @@ The pages come from the first source that has them:
 2. The repository of the library, at the tag of the version. Without such a tag, it is the newest state, and an answer says so. scratchcrew reads Markdown, AsciiDoc and reStructuredText, and the example code that a page takes from other files.
 3. DevDocs in another version.
 4. The Javadoc archive, for a Java library without sources.
+5. The official website that the package names. Many websites describe only their newest version, and an answer says so.
+6. The text at the top of the repository, or a short text in its documentation folder.
+
+scratchcrew finds the pages of a website in its sitemap, in its files for language models (`llms.txt` and `llms-full.txt`), or through its links. If the website has pages for several versions, it takes those that fit your project. A website without versions is read again after 30 days, when a job next needs it. It reads at most 1500 pages, four at a time, and keeps to the `robots.txt` of the website. It cannot read a website that shows its text only with scripts.
 
 The comments in the code stand next to the definitions in the code index, so there is no second index of them.
 
-Most packages name their repository. For the others, scratchcrew has a [list](../app/src/docs/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first.
+Most packages name their repository or their website. For the others, scratchcrew has a [list](../app/src/docs/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first. An entry looks like this:
+
+```toml
+[[docs]]
+for = ["npm:acme-shop"]
+website = "https://docs.shop.example/guide/"
+```
+
+### context7
+
+[context7](https://context7.com) is a service with the documentation of many libraries. scratchcrew can ask it about a library for which no other source has more than a short text. This is off by default, because a service of others then learns something about your project. You choose how much:
+
+| `context7` | What scratchcrew does | What context7 learns |
+|---|---|---|
+| `"off"` | Nothing. | Nothing. |
+| `"sites"` | It asks where the documentation is, and then reads that repository or website itself. | The names of these libraries. |
+| `"full"` | It also asks for an answer if the index has nothing about a library that an agent names. The answer says that it comes from context7. | Also the questions about these libraries. |
+
+```toml
+[docs]
+context7 = "sites"
+```
+
+Before scratchcrew sends a name, it checks that the public registry has this library. So the name of an internal package never goes to context7. The check itself sends the name to the registry, such as npm or Maven Central. For Go, scratchcrew sends nothing if `GOPRIVATE`, `GONOPROXY` or another module proxy is set.
+
+context7 works without a key, but then it allows only a small number of requests. With a key in the variable `CONTEXT7_API_KEY`, it allows more. scratchcrew keeps each answer for 30 days, so it asks a question only once. Workers never get the key.
+
+### What a search finds
 
 The search looks for words, not for their meaning. A question with the words of the documentation finds more than one with other words.
 

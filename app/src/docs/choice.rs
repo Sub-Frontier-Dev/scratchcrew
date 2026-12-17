@@ -17,6 +17,7 @@ pub struct Listed {
     devdocs: Option<String>,
     repository: Option<String>,
     folders: Vec<String>,
+    website: Option<String>,
     skip: Vec<String>,
     none: bool,
 }
@@ -70,12 +71,15 @@ pub enum Pick {
     },
     /// An archive with HTML pages, such as a Javadoc archive.
     Archive(PathBuf),
+    /// The address of one page of an official website. It mostly describes only the newest version.
+    Website(String),
 }
 
 /// The documentations that a library can have, best first. The first one that can be read counts.
 ///
 /// DevDocs has the finished pages, so it wins if its version fits. Else the repository has the pages
-/// at the exact version, and an older or newer DevDocs is better than nothing.
+/// at the exact version, and an older or newer DevDocs is better than nothing. A website comes last,
+/// as it rarely says which version it describes.
 pub fn picks(library: &Origin, entry: Option<&Listed>, docs: &[Doc]) -> Vec<Pick> {
     if entry.is_some_and(|e| e.has_none()) {
         return Vec::new();
@@ -93,7 +97,11 @@ pub fn picks(library: &Origin, entry: Option<&Listed>, docs: &[Doc]) -> Vec<Pick
     let of_devdocs = |least: fn(Fit) -> bool| found.filter(|(_, fit)| least(*fit)).map(|(doc, _)| Pick::DevDocs { doc: doc.clone(), skip: skip.clone() });
     let repository = url.map(|url| Pick::Repository { url, folders: entry.map(|e| e.folders.clone()).unwrap_or_default() });
     let archive = library.archive.clone().map(Pick::Archive);
-    [of_devdocs(|fit| fit == Fit::Minor), repository, of_devdocs(|fit| fit < Fit::Minor), archive].into_iter().flatten().collect()
+    let (listed_website, website) = match entry.and_then(|e| e.website.clone()) {
+        Some(url) => (Some(Pick::Website(url)), None),
+        None => (None, library.pages.clone().map(Pick::Website)),
+    };
+    [listed_website, of_devdocs(|fit| fit == Fit::Minor), repository, of_devdocs(|fit| fit < Fit::Minor), archive, website].into_iter().flatten().collect()
 }
 
 #[cfg(test)]
@@ -109,11 +117,14 @@ mod tests {
             r#"[{"slug":"shop","release":"2.4.1","links":{"code":"https://github.com/shop/shop"}},{"slug":"python~3.14","version":"3.14","release":"3.14.8"},{"slug":"rust","release":"1.100"}]"#,
         )
         .unwrap();
-        let lists = lists(Some("[[docs]]\nfor = [\"npm:own\"]\nrepository = \"https://github.com/own/docs\"\n")).unwrap();
+        let lists =
+            lists(Some("[[docs]]\nfor = [\"npm:own\"]\nrepository = \"https://github.com/own/docs\"\n[[docs]]\nfor = [\"npm:site\"]\nwebsite = \"https://site.example/docs\"\n"))
+                .unwrap();
         let name = |pick: &Pick| match pick {
             Pick::DevDocs { doc, skip } => format!("{} {}", doc.slug, skip.len()),
             Pick::Repository { url, folders } => format!("{url} {}", folders.len()),
             Pick::Archive(path) => path.display().to_string(),
+            Pick::Website(url) => format!("site {url}"),
         };
         picks(library, listed(&lists, library), &docs).iter().map(name).collect()
     }
@@ -134,6 +145,14 @@ mod tests {
         assert_eq!(shown(&library("maven", "org.springframework.spring-webmvc", "7.1.0", None)), ["https://github.com/spring-projects/spring-framework 1"]);
         assert_eq!(shown(&library("maven", "io.ktor.ktor-server-core", "3.6.1", Some("https://github.com/ktorio/ktor"))), ["https://github.com/ktorio/ktor-documentation 1"]);
         assert_eq!(shown(&library("npm", "own", "1.0", Some("https://github.com/own/own"))), ["https://github.com/own/docs 0"]);
+    }
+
+    #[test]
+    fn a_website_comes_after_all_sources_with_a_version() {
+        let with_pages = |name: &str, repository| Origin { pages: Some("https://pages.example".into()), ..library("npm", name, "1.0.0", repository) };
+        assert_eq!(shown(&with_pages("shop", Some("https://github.com/shop/shop"))), ["https://github.com/shop/shop 0", "shop 0", "site https://pages.example"]);
+        assert_eq!(shown(&with_pages("other", None)), ["site https://pages.example"]);
+        assert_eq!(shown(&with_pages("site", Some("https://github.com/o/site"))), ["site https://site.example/docs", "https://github.com/o/site 0"]);
     }
 
     #[test]

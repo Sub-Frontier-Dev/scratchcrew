@@ -33,93 +33,120 @@ pub struct Fetcher {
     pub cache: moka::future::Cache<String, Arc<Page>>,
 }
 
+/// A client that reaches only the addresses that `guard` allows, and leaves redirects to [`follow`].
+pub(crate) fn client(guard: &Arc<Guard>, agent: &str) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(PublicResolver(guard.clone()))
+        .timeout(Duration::from_secs(30))
+        .user_agent(agent)
+        .build()
+}
+
 impl Fetcher {
     pub fn new(guard: Arc<Guard>) -> reqwest::Result<Fetcher> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(PublicResolver(guard.clone()))
-            .timeout(Duration::from_secs(30))
-            .user_agent(USER_AGENT)
-            .build()?;
+        let client = client(&guard, USER_AGENT)?;
         let cache = moka::future::Cache::builder().max_capacity(100).time_to_live(Duration::from_secs(600)).build();
         Ok(Fetcher { client, guard, cache })
     }
 
-    /// Read a page over HTTP. Every redirect passes the address rules again.
+    /// Read a page over HTTP.
     pub async fn read(&self, address: &str) -> Result<Outcome, String> {
-        let mut url = self.guard.check(address).await?;
-        for _ in 0..=MAX_REDIRECTS {
-            let request = self
-                .client
-                .get(url.clone())
+        let ready = |request: reqwest::RequestBuilder| {
+            request
                 .header(header::ACCEPT, "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.8")
-                .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9");
-            let response = match request.send().await {
-                Ok(response) => response,
-                Err(e) if e.is_timeout() => return Ok(Outcome::NeedsBrowser("the request timed out".into())),
-                Err(e) => {
-                    let chain = error_chain(&e);
-                    if chain.contains("refused:") || chain.contains("dns error") {
-                        return Err(chain);
-                    }
-                    return Ok(Outcome::NeedsBrowser(format!("the request failed: {chain}")));
-                }
-            };
-            let status = response.status();
-            if status.is_redirection() {
-                let target = response
-                    .headers()
-                    .get(header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| url.join(v).ok())
-                    .ok_or_else(|| format!("{url} sent a redirect without a usable target"))?;
-                url = self.guard.check(target.as_str()).await?;
-                continue;
-            }
-            if matches!(status.as_u16(), 403 | 429 | 503) {
-                return Ok(Outcome::NeedsBrowser(format!("the site answered {status}")));
-            }
-            if !status.is_success() {
-                return Err(format!("{url} answered {status}"));
-            }
-            let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/html").to_ascii_lowercase();
-            let textual = ["text/", "json", "xml", "javascript"].iter().any(|t| kind.contains(t));
-            if !textual {
-                return Err(format!("{url} is not a text page (content type {kind})"));
-            }
-            let mut body = Vec::new();
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                body.extend_from_slice(&chunk.map_err(|e| format!("the download failed: {}", error_chain(&e)))?);
-                if body.len() >= MAX_BYTES {
-                    body.truncate(MAX_BYTES);
-                    break;
-                }
-            }
-            let body = String::from_utf8_lossy(&body).into_owned();
-            if !kind.contains("html") {
-                return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http" }));
-            }
-            let url = url.to_string();
-            let extracted = tokio::task::spawn_blocking(move || {
-                let (title, text) = extract(&body, &url);
-                let scripted = body.contains("<script");
-                (Page { url, title, text, via: "http" }, scripted)
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-            let (page, scripted) = extracted;
-            if let Some(marker) = challenge_marker(&page.title, &page.text) {
-                return Ok(Outcome::NeedsBrowser(format!("the page is a challenge ({marker})")));
-            }
-            if scripted && page.text.trim().chars().count() < 200 {
-                return Ok(Outcome::NeedsBrowser("the page needs scripts to show its text".into()));
-            }
-            return Ok(Outcome::Page(page));
+                .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+        };
+        let (url, response) = match follow(&self.client, &self.guard, address, ready).await {
+            Ok(found) => found,
+            Err(Failure::Refused(why)) => return Err(why),
+            Err(Failure::NoAnswer(why)) => return Ok(Outcome::NeedsBrowser(why)),
+        };
+        let status = response.status();
+        if matches!(status.as_u16(), 403 | 429 | 503) {
+            return Ok(Outcome::NeedsBrowser(format!("the site answered {status}")));
         }
-        Err(format!("too many redirects from {address}"))
+        if !status.is_success() {
+            return Err(format!("{url} answered {status}"));
+        }
+        let (kind, body) = text_of(&url, response, MAX_BYTES).await?;
+        if !kind.contains("html") {
+            return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http" }));
+        }
+        let url = url.to_string();
+        let extracted = tokio::task::spawn_blocking(move || {
+            let (title, text) = extract(&body, &url);
+            let scripted = body.contains("<script");
+            (Page { url, title, text, via: "http" }, scripted)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let (page, scripted) = extracted;
+        if let Some(marker) = challenge_marker(&page.title, &page.text) {
+            return Ok(Outcome::NeedsBrowser(format!("the page is a challenge ({marker})")));
+        }
+        if scripted && page.text.trim().chars().count() < 200 {
+            return Ok(Outcome::NeedsBrowser("the page needs scripts to show its text".into()));
+        }
+        Ok(Outcome::Page(page))
     }
+}
+
+/// Why an address gave no answer.
+pub(crate) enum Failure {
+    /// An address rule refuses it, or it does not exist.
+    Refused(String),
+    /// The server did not answer as it should.
+    NoAnswer(String),
+}
+
+/// Ask an address, and follow its redirects. Each one passes the address rules again. `ready` adds the
+/// headers of a request. The client must not follow redirects itself.
+pub(crate) async fn follow(
+    client: &reqwest::Client,
+    guard: &Guard,
+    address: &str,
+    ready: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(url::Url, reqwest::Response), Failure> {
+    let mut url = guard.check(address).await.map_err(Failure::Refused)?;
+    for _ in 0..=MAX_REDIRECTS {
+        let response = ready(client.get(url.clone())).send().await.map_err(|e| {
+            let chain = error_chain(&e);
+            if e.is_timeout() {
+                Failure::NoAnswer("the request timed out".into())
+            } else if chain.contains("refused:") || chain.contains("dns error") {
+                Failure::Refused(chain)
+            } else {
+                Failure::NoAnswer(format!("the request failed: {chain}"))
+            }
+        })?;
+        if !response.status().is_redirection() {
+            return Ok((url, response));
+        }
+        let target = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|v| url.join(v).ok());
+        let target = target.ok_or_else(|| Failure::Refused(format!("{url} sent a redirect without a usable target")))?;
+        url = guard.check(target.as_str()).await.map_err(Failure::Refused)?;
+    }
+    Err(Failure::Refused(format!("too many redirects from {address}")))
+}
+
+/// The content type and the text of an answer, up to `most` bytes. An error if it is no text.
+pub(crate) async fn text_of(url: &url::Url, response: reqwest::Response, most: usize) -> Result<(String, String), String> {
+    let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/html").to_ascii_lowercase();
+    if !["text/", "json", "xml", "javascript"].iter().any(|t| kind.contains(t)) {
+        return Err(format!("{url} is not a text page (content type {kind})"));
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        body.extend_from_slice(&chunk.map_err(|e| format!("the download failed: {}", error_chain(&e)))?);
+        if body.len() >= most {
+            body.truncate(most);
+            break;
+        }
+    }
+    Ok((kind, String::from_utf8_lossy(&body).into_owned()))
 }
 
 fn error_chain(error: &dyn std::error::Error) -> String {

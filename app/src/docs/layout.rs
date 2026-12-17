@@ -11,11 +11,15 @@ pub struct Layout {
     root: PathBuf,
 }
 
+/// In place of the version, for pages that are for all versions.
+pub const NEWEST: &str = "newest";
+
 /// The name of a documentation without its version. All versions share one index.
 pub fn family(pick: &Pick) -> String {
     match pick {
         Pick::DevDocs { doc, .. } => project_name(&format!("devdocs-{}", doc.name())),
         Pick::Repository { url, .. } => project_name(url.trim_start_matches("https://").trim_end_matches(".git")),
+        Pick::Website(url) => project_name(&format!("site-{}", url.trim_start_matches("https://").trim_end_matches('/'))),
         Pick::Archive(path) => project_name(&format!("archive-{}", path.file_stem().unwrap_or_default().to_string_lossy())),
     }
 }
@@ -24,7 +28,7 @@ pub fn family(pick: &Pick) -> String {
 pub fn id(pick: &Pick, version: &str) -> String {
     let version = match pick {
         Pick::DevDocs { doc, .. } => doc.describes(),
-        Pick::Repository { .. } | Pick::Archive(_) => version,
+        Pick::Repository { .. } | Pick::Archive(_) | Pick::Website(_) => version,
     };
     project_name(&format!("{}-{version}", family(pick)))
 }
@@ -77,6 +81,11 @@ impl Layout {
     /// What is known about it. The file is written last, so without it there is no documentation.
     pub fn about(&self, id: &str) -> PathBuf {
         self.root.join(format!("{id}.json"))
+    }
+
+    /// The answers of context7.
+    pub fn context7(&self) -> PathBuf {
+        self.root.join("context7")
     }
 
     /// The lock of a documentation in all its versions.

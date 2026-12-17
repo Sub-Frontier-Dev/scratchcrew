@@ -425,6 +425,11 @@ impl Provider for Dotnet {
         Ok(origin::of(repository.as_deref(), [Some(&home), None]))
     }
 
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        let lower = name.to_lowercase();
+        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&format!("{}/{lower}/{}/{lower}.nuspec", nuget(), version.to_lowercase()))?.is_some())
+    }
+
     /// From the package folder of NuGet, else from nuget.org. The name is `Name`, `Name@version` or
     /// `Name/version`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {

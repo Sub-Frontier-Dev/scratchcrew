@@ -6,6 +6,7 @@
 # devdocs     the name in DevDocs, without a version
 # repository  the https address of a git repository, and folders in it. Without folders,
 #             scratchcrew looks for folders with a usual name, such as docs.
+# website     the https address of a page of the documentation, if no repository has its pages
 # skip        pages of DevDocs to leave out, by the start of their path
 # none        true: do not look for pages, as the code graph already holds all of them
 

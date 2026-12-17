@@ -7,9 +7,17 @@ pub fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {
     let pages: Vec<&str> = pages.into_iter().flatten().map(str::trim).filter(|p| p.starts_with("https://") || p.starts_with("http://")).collect();
     // Some packages name only a home page, and it is the repository.
     let repository = code.and_then(repository).or_else(|| pages.iter().find_map(|p| repository(p)));
-    let pages = pages.iter().find(|p| repository_place(p).is_none()).map(|p| p.replacen("http://", "https://", 1));
+    let is_website = |page: &str| {
+        repository_place(page).is_none() && !url::Url::parse(page).is_ok_and(|u| u.host_str().is_some_and(|host| REGISTRIES.contains(&host.trim_start_matches("www."))))
+    };
+    let pages = pages.iter().find(|p| is_website(p)).map(|p| p.replacen("http://", "https://", 1));
     Origin { repository, pages, ..Default::default() }
 }
+
+/// Websites that show the packages of everybody. Their pages hold the comments in the code, which the
+/// code index has already.
+const REGISTRIES: [&str; 11] =
+    ["docs.rs", "crates.io", "pypi.org", "npmjs.com", "pkg.go.dev", "nuget.org", "javadoc.io", "central.sonatype.com", "search.maven.org", "mvnrepository.com", "jsdocs.io"];
 
 /// The https address of a repository, from forms such as `scm:git:git://github.com/o/r.git`,
 /// `git@github.com:o/r`, `github:o/r` or the address of a folder in it.
@@ -78,5 +86,7 @@ mod tests {
         assert_eq!(of(None, [Some("https://github.com/shop/pay"), None]), Origin { repository: Some("https://github.com/shop/pay".into()), ..Default::default() });
         let both = of(Some("https://github.com/shop/pay"), [Some("http://pay.example.org"), None]);
         assert_eq!(both.pages.as_deref(), Some("https://pay.example.org"));
+        let of_registry = of(None, [Some("https://docs.rs/pay"), Some("https://pay.example.org/guide")]);
+        assert_eq!(of_registry.pages.as_deref(), Some("https://pay.example.org/guide"));
     }
 }

@@ -257,6 +257,10 @@ impl Provider for Node {
         Ok(origin::of(repository.map(full_address).as_deref(), [own.homepage.as_deref(), None]))
     }
 
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        Ok(ecosystem == "npm" && name.split('/').all(|part| safe(part.trim_start_matches('@'))) && safe(version) && registry::get(&address(name, version))?.is_some())
+    }
+
     /// The installed copy, else the archive of the npm registry, which holds the code and the type files.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
@@ -278,8 +282,7 @@ impl Provider for Node {
             }
         }
         let version = version.map(String::from).or_else(|| locked(&at.tree, name)).unwrap_or("latest".into());
-        let registry = set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into());
-        let url = format!("{}/{}/{version}", registry.trim_end_matches('/'), name.replace('/', "%2f"));
+        let url = address(name, &version);
         let Some(about) = registry::json::<About>(&url)? else { bail!("the npm registry has no {name}: {url}") };
         if !safe(&about.version) {
             bail!("the npm registry gives {name} a strange version: {}", about.version);
@@ -291,6 +294,12 @@ impl Provider for Node {
         }
         Ok(Some(library(name, &about.version, &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
     }
+}
+
+/// Where the npm registry describes a version of a package.
+fn address(name: &str, version: &str) -> String {
+    let registry = set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into());
+    format!("{}/{}/{version}", registry.trim_end_matches('/'), name.replace('/', "%2f"))
 }
 
 #[cfg(test)]

@@ -226,12 +226,17 @@ fn chosen(releases: Vec<Release>, version: Option<&str>) -> Option<Release> {
     }
 }
 
-fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Library> {
-    let index = set("SCRATCHCREW_CRATES_INDEX").unwrap_or("https://index.crates.io".into());
-    let index = index.trim_end_matches('/');
+/// The index of crates.io, the folders of a crate in it, and the address of its releases.
+fn places(name: &str) -> (String, String, String) {
+    let index = set("SCRATCHCREW_CRATES_INDEX").unwrap_or("https://index.crates.io".into()).trim_end_matches('/').to_string();
     let lower = name.to_lowercase();
     let prefix = prefix(&lower);
     let address = format!("{index}/{prefix}/{lower}");
+    (index, prefix, address)
+}
+
+fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Library> {
+    let (index, prefix, address) = places(name);
     let Some(lines) = registry::get(&address)? else { bail!("crates.io has no crate {name}: {address}") };
     let releases = String::from_utf8_lossy(&lines)
         .lines()
@@ -308,6 +313,10 @@ impl Provider for Rust {
         let table = library.source.as_ref().map(|s| files::toml(&s.join("Cargo.toml"))).unwrap_or_default();
         let field = |name: &str| table.get("package").and_then(|p| p.get(name)).and_then(Value::as_str);
         Ok(origin::of(field("repository"), [field("documentation"), field("homepage")]))
+    }
+
+    fn is_public(&self, ecosystem: &str, name: &str, _version: &str) -> Result<bool> {
+        Ok(ecosystem == "rust" && safe(name) && registry::get(&places(name).2)?.is_some())
     }
 
     /// From the folders of Cargo, else from crates.io. The name is `name` or `name@version`.

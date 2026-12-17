@@ -45,6 +45,10 @@ trait Provider: Sync {
     /// One library from its registry. None if the name does not have the form of this registry.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>>;
 
+    /// True if the public registry of an ecosystem of this provider has a library. A name from a private
+    /// registry must not reach a service that only public names may reach, so a doubt is false.
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool>;
+
     /// Write the sources of a library with the field `fetch` into `target`.
     fn fetch(&self, _key: &str, _target: &Path) -> Result<()> {
         bail!("the provider {} names each source by its place and has nothing to write", self.name())
@@ -126,6 +130,7 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
         ["origin", tree, name] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, None)?)?.into_iter()),
         ["origin", tree, name, version] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, Some(version))?)?.into_iter()),
+        ["public", ecosystem, name, version] => return print([provider.is_public(ecosystem, name, version)?.to_string()].into_iter()),
         ["fetch", key, target] => return provider.fetch(key, Path::new(target)),
         ["build-files"] => return print(provider.build_files().iter().map(|p| p.to_string())),
         ["caches"] => return print(provider.caches()?.iter().map(|p| p.display().to_string())),

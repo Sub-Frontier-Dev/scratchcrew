@@ -266,6 +266,13 @@ impl Provider for Jvm {
         Ok(Origin { archive, ..found })
     }
 
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        if ecosystem != "maven" || !safe(name) || !safe(version) {
+            return Ok(false);
+        }
+        maven::is_public(name, version)
+    }
+
     /// The sources archive of one library from a Maven repository. The name is
     /// `group:artifact[:version]`, or a short name that the last build or its platforms know, or the
     /// id of a Gradle plugin.

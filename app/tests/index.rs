@@ -89,6 +89,7 @@ async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let wanted = ["one", "two", "far", "near", "other"];
     let builds = wanted.map(|name| {
@@ -128,6 +129,7 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let projects = |catalog: &scratchcrew::index::Catalog| catalog.libraries.iter().filter_map(|e| e.project.clone()).collect::<Vec<_>>();
     let one = indexer.build_from(&repo.0, &["qc".to_string()], Some("x"), None).await.unwrap();
@@ -191,6 +193,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
 
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
@@ -269,6 +272,7 @@ async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_in
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
@@ -303,6 +307,7 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
@@ -349,6 +354,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(catalog.fresh.is_empty(), "the first index has no new libraries: {:?}", catalog.fresh);
@@ -422,6 +428,7 @@ async fn a_lookup_indexes_the_folder_of_a_partly_indexed_source_that_holds_the_n
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
     let core = scratchcrew::index::source::with_path(whole, Some("core")).unwrap();
@@ -479,6 +486,7 @@ async fn a_lookup_of_the_server_answers_in_time_and_the_command_line_waits_for_t
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
     server.index_source(&scratchcrew::index::source::with_path(whole, Some("core")).unwrap()).await.unwrap();
@@ -541,6 +549,7 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     };
     let source = |reference: Option<&str>| Source {
         url: format!("file://{}", bare.display()),
@@ -632,6 +641,7 @@ async fn a_small_public_repository_is_indexed_at_a_tag() {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     };
     let said = indexer.source("github.com/jonschlinkert/is-number@7.0.0", None).await.unwrap();
     assert!(said.contains("project `src-github.com-jonschlinkert-is-number-7.0.0`") && said.contains("98e8ff1da1a89f93d1397a24d7413ed15421c139"), "{said}");
@@ -656,6 +666,7 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     let lib = |name: &str| {
         cache.file(&format!("lib/{name}/A.java"), "class A {}");
@@ -699,12 +710,18 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
     cache.file("repos/2.json", &serde_json::json!({"root": gone, "project": "tree-gone", "libraries": [entry("lib-maven-a.b-0.9")]}).to_string());
     std::fs::remove_dir_all(lib0.join("lib-maven-e.f-1.made")).unwrap();
 
+    // A job that stopped left the copy of a library without its graph.
+    cache.file("lib/lib-maven-g.h-1.0/B.java", "class B {}");
     let dry = scratchcrew::index::clean::Wanted { unused: true, ..Default::default() };
     let said = indexer.clean(&dry, true).await.unwrap();
+    let announced: Vec<String> = said.lines().filter_map(|l| l.strip_prefix("would remove ")).map(String::from).collect();
+    assert!(announced.iter().any(|l| l.starts_with("lib-maven-g.h-1.0 (a job that stopped left it")) && lib0.join("lib-maven-g.h-1.0").exists(), "{said}");
     assert!(said.contains("would remove lib-maven-a.b-0.9") && said.contains("would remove tree-gone"), "{said}");
     assert!(cache.0.join("lib/lib-maven-a.b-0.9").exists(), "a dry run removes nothing");
 
     let said = indexer.clean(&dry, false).await.unwrap();
+    assert_eq!(said.lines().filter_map(|l| l.strip_prefix("removed ")).collect::<Vec<_>>(), announced, "the preview names all that goes");
+    assert!(!lib0.join("lib-maven-g.h-1.0").exists());
     assert!(said.contains("removed lib-maven-a.b-0.9 (no repository lists it") && said.contains("removed tree-gone (its folder is gone"), "{said}");
     assert!(!cache.0.join("lib/lib-maven-a.b-0.9").exists() && !cache.0.join("lib/lib-maven-a.b-0.9.done").exists());
     assert!(!cache.0.join("repos/2.json").exists(), "the catalog of the gone tree goes too");
@@ -758,6 +775,7 @@ async fn a_provider_for_workers_runs_in_their_sandbox_and_writes_through_no_link
             worktrees: None,
             caches: Default::default(),
             secrets: Vec::new(),
+            online: Default::default(),
         });
         indexer.build(&repo.0, &[], None).await.unwrap();
         assert_eq!(indexed(&graph), ["lib-x-lib-1"], "for workers: {for_workers}");
@@ -803,6 +821,7 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
         caches: Default::default(),
         // Any variable that this test process has.
         secrets: vec!["CARGO_MANIFEST_DIR".into()],
+        online: Default::default(),
     });
     let written = |name: &str| {
         let state = std::fs::read_dir(cache.0.join("state/x")).unwrap().next().unwrap().unwrap().path();
@@ -847,6 +866,7 @@ async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() 
             worktrees: None,
             caches: Default::default(),
             secrets: Vec::new(),
+            online: Default::default(),
         });
         let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
         assert!(catalog.text().contains("link or a file"), "for workers: {for_workers}: {}", catalog.text());
@@ -908,6 +928,7 @@ async fn the_build_code_of_a_worker_sees_no_home_folder_in_the_sandbox_of_the_pr
         worktrees: Some(root.0.join("worktrees")),
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     });
     indexer.build(&tree, &[], Some(&tree)).await.unwrap();
     let seen = std::fs::read_to_string(tree.join("seen")).expect("the build ran");

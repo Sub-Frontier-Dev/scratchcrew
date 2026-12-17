@@ -258,6 +258,18 @@ fn endpoints(config: &Config) -> (Vec<Endpoint>, Vec<Check>) {
     (found, problems)
 }
 
+/// What the documentation index may ask context7, as this sends names of libraries to others.
+fn context7_check(docs: &crate::config::DocsSettings, has_key: bool) -> Check {
+    use crate::docs::Context7;
+    let key = if has_key { "with a key" } else { "without a key, so it allows only few requests" };
+    let note = match docs.context7 {
+        Context7::Off => "off. A library that no other source describes stays without documentation. See context7 in docs/code-index.md".into(),
+        Context7::Sites => format!("finds the documentation of libraries, {key}"),
+        Context7::Full => format!("finds the documentation of libraries and answers questions, {key}"),
+    };
+    Check::ok("context7", note)
+}
+
 /// Whether the variable that holds the key of a server is set. Never its value.
 fn key_check(endpoint: &Endpoint, is_set: bool) -> Check {
     let name = format!("key of {}", endpoint.name);
@@ -427,6 +439,7 @@ async fn with_settings(report: &mut Report, config: &Config) {
             Err(error) => report.add(Check::fail(&format!("endpoint {}", server.name), format!("cannot make an HTTP client: {error}"))),
         }
     }
+    report.add(context7_check(&config.docs, std::env::var(&config.docs.context7_key_env).is_ok_and(|value| !value.is_empty())));
     let health = format!("http://{}/health", config.listen);
     report.add(service("scratchcrew serve", crate::ctl::answers(&health).await, &config.listen, "Start it with `scratchcrew serve`."));
     report.add(service(
@@ -602,6 +615,15 @@ mod tests {
         assert_eq!(cloud.roles, [("coder".to_string(), "big".to_string())]);
         let llm = servers.iter().find(|s| s.name == "llm").unwrap();
         assert!(llm.roles.iter().all(|(role, model)| role != "coder" && model == "main"));
+    }
+
+    #[test]
+    fn the_check_of_context7_says_what_it_learns() {
+        let told = |text: &str, has_key| line(&context7_check(&config(text).docs, has_key));
+        assert!(told("", true).contains("off. A library"));
+        assert!(told("[docs]\ncontext7 = \"sites\"", false).contains("without a key"));
+        let full = told("[docs]\ncontext7 = \"full\"", true);
+        assert!(full.contains("answers questions, with a key"), "{full}");
     }
 
     #[test]

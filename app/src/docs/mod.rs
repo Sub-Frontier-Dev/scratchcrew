@@ -5,12 +5,14 @@
 
 mod asked;
 mod choice;
+mod context7;
 mod devdocs;
 mod includes;
 mod layout;
 mod repository;
 mod sections;
 mod store;
+mod website;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -22,14 +24,33 @@ use serde::{Deserialize, Serialize};
 
 use self::asked::{Asked, Waited};
 use self::choice::{Listed, Pick};
+pub use self::context7::Context7;
 use self::devdocs::{Doc, Fit};
 use self::layout::Layout;
 use self::repository::State;
 use self::store::{Hit, Page, SectionId, Store};
+use self::website::Web;
+use crate::clock::now_secs;
 use crate::flock::Held;
 use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};
 use crate::index::{self, Catalog, Indexer};
+
+/// What the documentation index may reach, from the settings.
+#[derive(Debug, Clone, Default)]
+pub struct Online {
+    /// Private hosts that agents may open.
+    allow_hosts: Vec<String>,
+    context7: Context7,
+    context7_key: Option<String>,
+}
+
+impl Online {
+    pub fn of(config: &crate::config::Config) -> Online {
+        let key = std::env::var(&config.docs.context7_key_env).ok().filter(|key| !key.trim().is_empty());
+        Online { allow_hosts: config.allow_hosts.clone(), context7: config.docs.context7, context7_key: key }
+    }
+}
 
 /// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
 /// and 0 switches them off.
@@ -37,8 +58,33 @@ pub fn most() -> usize {
     std::env::var("SCRATCHCREW_INDEX_DOCS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100)
 }
 
+/// Fewer pages are an example, a template or the way to a documentation.
+const LEAST_PAGES: usize = 3;
+/// Fewer sections on these few pages only say what a library is for.
+const LEAST_SECTIONS: usize = 10;
+
+/// True for a text that is too short for a documentation. One page can also hold a whole book.
+fn is_thin(pages: &[Page]) -> bool {
+    pages.len() < LEAST_PAGES && pages.iter().map(|p| p.sections.len()).sum::<usize>() < LEAST_SECTIONS
+}
+
 /// Downloads at the same time. Most of the time is spent waiting for servers.
 const AT_ONCE: usize = 4;
+
+/// How long the pages of a website without versions count, in seconds.
+const SITE_KEPT: u64 = 30 * 24 * 3600;
+
+/// What the pages of a documentation are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    #[default]
+    Pages,
+    /// Only the text at the top of a repository.
+    Readme,
+    /// The pages of a website, which rarely names the version that it describes.
+    Website,
+}
 
 /// What is known about one indexed documentation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +100,11 @@ struct About {
     base: String,
     /// The checksums of its sections in the index.
     sections: BTreeSet<SectionId>,
+    #[serde(default)]
+    kind: Kind,
+    /// When it was read, in seconds since 1970. Only a website without versions is read again.
+    #[serde(default)]
+    at: u64,
 }
 
 /// The documentation of some libraries of a repository.
@@ -68,9 +119,26 @@ struct Used {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Record {
     complete: bool,
+    /// [`SOURCES`] when the job ran.
+    #[serde(default)]
+    sources: u32,
+    /// What the job could ask context7.
+    #[serde(default)]
+    context7: Context7,
     docs: Vec<Used>,
     /// Libraries without documentation, with the reason.
     missing: Vec<String>,
+}
+
+/// The number of kinds of sources that the job knows. With a new kind, a repository without some
+/// documentation is looked at again.
+const SOURCES: u32 = 4;
+
+impl Record {
+    /// True if a new job would find the same.
+    fn is_settled(&self, online: &Online) -> bool {
+        self.complete && self.sources == SOURCES && self.context7 >= online.context7.min(Context7::Sites)
+    }
 }
 
 /// A documentation on this computer.
@@ -89,26 +157,26 @@ struct Group {
 /// The libraries by the documentation that they would take first. Languages and listed libraries come
 /// first, then what DevDocs has, as these are the well-known ones, then the groups with the most
 /// libraries. So a limit leaves out the least important.
-fn groups(libraries: Vec<Origin>, lists: &[Listed], docs: &[Doc]) -> (Vec<Group>, Vec<String>) {
-    let (mut found, mut missing): (Vec<(bool, Group)>, Vec<String>) = (Vec::new(), Vec::new());
+///
+/// A library without any source is a group of its own.
+fn groups(libraries: Vec<Origin>, lists: &[Listed], docs: &[Doc]) -> Vec<Group> {
+    let mut found: Vec<(bool, Group)> = Vec::new();
+    let id = |picks: &[Pick], library: &Origin| picks.first().map_or_else(|| format!("{}:{}", library.ecosystem, library.name), |first| layout::id(first, &library.version));
     for library in libraries {
         let entry = choice::listed(lists, &library);
-        let picks = choice::picks(&library, entry, docs);
-        let Some(first) = picks.first() else {
-            if !entry.is_some_and(Listed::has_none) {
-                missing.push(format!("{} {} (its package names no repository)", library.name, library.version));
-            }
+        if entry.is_some_and(Listed::has_none) {
             continue;
-        };
-        let id = layout::id(first, &library.version);
-        match found.iter_mut().find(|(_, group)| layout::id(&group.picks[0], &group.libraries[0].version) == id) {
+        }
+        let picks = choice::picks(&library, entry, docs);
+        let own = id(&picks, &library);
+        match found.iter_mut().find(|(_, group)| group.libraries.first().is_some_and(|first| id(&group.picks, first) == own)) {
             Some((_, group)) => group.libraries.push(library),
             None => found.push((entry.is_some(), Group { picks, libraries: vec![library] })),
         }
     }
     let is_known = |group: &Group| group.picks.iter().any(|p| matches!(p, Pick::DevDocs { .. }));
     found.sort_by_key(|(listed, group)| (!listed, !is_known(group), std::cmp::Reverse(group.libraries.len())));
-    (found.into_iter().map(|(_, group)| group).collect(), missing)
+    found.into_iter().map(|(_, group)| group).collect()
 }
 
 impl Indexer {
@@ -120,7 +188,7 @@ impl Indexer {
     pub fn start_docs(&self, catalog: &Catalog) {
         let Some(program) = self.background.as_ref().filter(|_| most() > 0) else { return };
         let file = self.docs().record(catalog);
-        if index::read_json::<Record>(&file).is_some_and(|r| r.complete) || index::related::running(&file) {
+        if index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&self.online)) || index::related::running(&file) {
             return;
         }
         self.start_job(program, &["--docs"], &catalog.root, "docs.log");
@@ -138,15 +206,15 @@ impl Indexer {
         let mut problems = Vec::new();
         let (lists, docs) = self.doc_lists(&mut problems).await?;
         let libraries = self.documented(tree, &catalog, &lists, &mut problems).await;
-        let (groups, missing) = groups(libraries, &lists, &docs);
-        let mut record = Record { complete: false, docs: Vec::new(), missing };
+        let groups = groups(libraries, &lists, &docs);
+        let mut record = Record { sources: SOURCES, context7: self.online.context7, ..Record::default() };
         index::write_json(&file, &record)?;
         let (mut groups, mut running) = (groups.into_iter(), FuturesUnordered::new());
         loop {
             // Two groups can end in the same documentation, so the limit counts what came out.
             while running.len() < AT_ONCE && record.docs.len() + running.len() < most() {
                 let Some(group) = groups.next() else { break };
-                running.push(async move { (group.names(), self.first_of(&group).await) });
+                running.push(async move { (group.names(), self.first_of(tree, &group).await) });
             }
             let Some((names, found)) = running.next().await else { break };
             match found {
@@ -192,49 +260,94 @@ impl Indexer {
         found
     }
 
-    /// Index the first documentation of a group that can be read, and give its id.
-    async fn first_of(&self, group: &Group) -> Result<String> {
-        let version = group.libraries.first().map(|l| l.version.as_str()).unwrap_or_default();
-        // In a repository with several libraries, the tag can carry the last part of the name of one.
-        let names: Vec<&str> = group.libraries.iter().flat_map(|l| [l.name.as_str(), l.name.rsplit(['.', '/']).next().unwrap_or_default()]).collect();
-        let mut problem = None;
-        for (at, pick) in group.picks.iter().enumerate() {
-            match self.documentation(pick, version, &names, at + 1 == group.picks.len()).await {
-                Ok(id) => return Ok(id),
+    /// Index the first documentation of a group that can be read, and give its id. A text at the top of a
+    /// repository counts only if nothing else is found.
+    async fn first_of(&self, tree: &Path, group: &Group) -> Result<String> {
+        let (mut readme, mut problem) = (None, None);
+        for pick in &group.picks {
+            match self.documentation(pick, group, &[]).await {
+                Ok((id, Kind::Readme)) => readme = readme.or(Some(id)),
+                Ok((id, Kind::Pages | Kind::Website)) => return Ok(id),
                 Err(e) => problem = problem.or(Some(e)),
             }
         }
-        Err(problem.unwrap_or_else(|| anyhow::anyhow!("there is no source")))
+        match self.places_of_context7(tree, group).await {
+            Ok(places) => {
+                let proof = group.libraries.first().map(context7::proof).unwrap_or_default();
+                // Without a text that proves it, the pages can be about another library of this name.
+                for pick in places.into_iter().filter(|_| !proof.is_empty()) {
+                    match self.documentation(&pick, group, &proof).await {
+                        Ok((id, Kind::Pages | Kind::Website)) => return Ok(id),
+                        Ok((_, Kind::Readme)) => {}
+                        Err(e) => problem = problem.or(Some(e)),
+                    }
+                }
+            }
+            Err(e) => problem = problem.or(Some(e)),
+        }
+        readme.ok_or_else(|| problem.unwrap_or_else(|| anyhow::anyhow!("its package names no repository and no website")))
     }
 
-    /// Index one documentation, once for all repositories. Gives its id.
-    async fn documentation(&self, pick: &Pick, version: &str, names: &[&str], is_last: bool) -> Result<String> {
+    /// Index one documentation, once for all repositories. Gives its id. With `proof`, its pages must
+    /// hold one of these texts.
+    async fn documentation(&self, pick: &Pick, group: &Group, proof: &[String]) -> Result<(String, Kind)> {
+        let version = group.libraries.first().map(|l| l.version.as_str()).unwrap_or_default();
+        // In a repository with several libraries, the tag can carry the last part of the name of one.
+        let names: Vec<&str> = group.libraries.iter().flat_map(|l| [l.name.as_str(), l.name.rsplit(['.', '/']).next().unwrap_or_default()]).collect();
+        let names = names.as_slice();
         let (layout, mut id, family) = (self.docs(), layout::id(pick, version), layout::family(pick));
         let lock = crate::flock::open(&layout.lock(&family))?;
         let _lock = tokio::task::spawn_blocking(move || Held::wait(lock)).await??;
-        if self.about(&id).is_some() {
-            return Ok(id);
+        // A website without versions is the same for each version of each library.
+        let shared = layout::id(pick, layout::NEWEST);
+        let old = self.about(&shared).filter(|_| matches!(pick, Pick::Website(_)));
+        if old.as_ref().is_some_and(|old| now_secs().saturating_sub(old.at) < SITE_KEPT) {
+            return Ok((shared, Kind::Website));
+        }
+        if let Some(about) = self.about(&id) {
+            return Ok((id, about.kind));
         }
         let part = layout.part(&id);
         let _clean = layout::Cleared(part.clone());
         std::fs::create_dir_all(&part).with_context(|| format!("cannot make the folder {}", part.display()))?;
         let state = match pick {
             Pick::Repository { url, .. } => Some(state_of(url, version, names, &part).await?),
-            Pick::DevDocs { .. } | Pick::Archive(_) => None,
+            Pick::DevDocs { .. } | Pick::Archive(_) | Pick::Website(_) => None,
         };
         // Without a tag, all versions have the same pages: those of the newest commit.
         if let Some((_, state)) = state.as_ref().filter(|(_, s)| s.tag.is_none()) {
             id = layout::id(pick, &state.newest);
-            if self.about(&id).is_some() {
-                return Ok(id);
+            if let Some(about) = self.about(&id) {
+                return Ok((id, about.kind));
             }
         }
-        let Pages { pages, title, version, base } = read(pick, version, names, is_last, state, &part).await?;
+        let Pages { pages, title, version, base, kind, links, has_versions } = match self.read(pick, version, names, state, &part).await {
+            Ok(pages) => pages,
+            // A website can be away, and what it said before is better than nothing.
+            Err(_) if old.is_some() => return Ok((shared, Kind::Website)),
+            Err(e) => return Err(e),
+        };
+        if kind == Kind::Website && !has_versions {
+            id = shared;
+        }
+        let has_proof = |text: &str| proof.iter().any(|p| text.to_lowercase().contains(p));
+        if !proof.is_empty() && !links.iter().any(|l| has_proof(l)) && !pages.iter().flat_map(|p| &p.sections).any(|s| has_proof(&s.text)) {
+            bail!("{title} does not name the library");
+        }
         if pages.iter().all(|p| p.sections.is_empty()) {
             bail!("{title} has no text");
         }
-        let (folder, others) = (layout.folder(&family), self.abouts(&family));
-        let sections = tokio::task::spawn_blocking(move || -> Result<BTreeSet<SectionId>> {
+        let about = About { title, version, family, base, sections: BTreeSet::new(), kind, at: now_secs() };
+        self.keep(&id, about, pages).await?;
+        Ok((id, kind))
+    }
+
+    /// Put the pages of a documentation into the index of its family, whose lock the caller holds.
+    async fn keep(&self, id: &str, mut about: About, pages: Vec<Page>) -> Result<()> {
+        let layout = self.docs();
+        let (folder, others) = (layout.folder(&about.family), self.abouts(&about.family));
+        let mut gone = self.about(id).map(|old| old.sections).unwrap_or_default();
+        about.sections = tokio::task::spawn_blocking(move || -> Result<BTreeSet<SectionId>> {
             if folder.exists() && (others.is_empty() || !store::is_usable(&folder)) {
                 // Of a job that stopped, or of an older scratchcrew with another form of the index.
                 std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
@@ -243,8 +356,14 @@ impl Indexer {
             store::add(&folder, &pages)
         })
         .await??;
-        index::write_json(&layout.about(&id), &About { title, version, family, base, sections })?;
-        Ok(id)
+        let folder = layout.folder(&about.family);
+        index::write_json(&layout.about(id), &about)?;
+        // After a new reading, the sections that changed belong to nothing.
+        gone.retain(|section| !self.abouts(&about.family).iter().any(|other| other.sections.contains(section)));
+        if !gone.is_empty() {
+            tokio::task::spawn_blocking(move || store::remove(&folder, &gone)).await??;
+        }
+        Ok(())
     }
 
     /// The documentations on this computer, with their size and whether one of `catalogs` uses them.
@@ -306,9 +425,26 @@ impl Indexer {
 
     /// Answer a question from the documentation of the repository with the shared git folder `home`.
     /// `library` limits it to one library or language. If that one is not here yet, the answer waits for it.
-    /// `shown` is how many sections come with their text.
+    /// `shown` is how many sections come with their text. If the index has nothing about the library, and
+    /// the settings let scratchcrew ask context7, its answer follows.
     pub async fn search_docs(&self, catalogs: &[Catalog], home: &Path, question: &str, library: Option<&str>, shown: usize) -> Result<String> {
+        let begun = tokio::time::Instant::now();
         let library = library.map(str::trim).filter(|l| !l.is_empty());
+        let found = self.search_own(catalogs, home, question, library, shown).await?;
+        let Some(library) = library.filter(|_| !found.is_enough && self.online.context7 == Context7::Full) else { return Ok(found.text) };
+        let tree = asked::tree_of(catalogs, home);
+        let asking = self.answer_of_context7(&tree, library, question, shown);
+        let other = match tokio::time::timeout(asked::LONGEST_WAIT.saturating_sub(begun.elapsed()), asking).await {
+            Ok(Ok(Some(text))) => text,
+            Ok(Ok(None)) => return Ok(found.text),
+            Ok(Err(e)) => format!("Nothing from context7 either: {}.\n", index::short(&format!("{e:#}"))),
+            Err(_) => "context7 did not answer in time.\n".into(),
+        };
+        Ok(format!("{}\n{other}", found.text))
+    }
+
+    /// The answer of the own index.
+    async fn search_own(&self, catalogs: &[Catalog], home: &Path, question: &str, library: Option<&str>, shown: usize) -> Result<Found> {
         let files: BTreeSet<_> = catalogs.iter().map(|c| self.docs().record(c)).collect();
         let records: Vec<Record> = files.iter().filter_map(|f| index::read_json(f)).collect();
         let pending = files.iter().any(|f| index::related::running(f));
@@ -319,7 +455,7 @@ impl Indexer {
             let is_settled = asked.requests.iter().any(|r| r.library == asked::plain(library) && r.is_settled());
             if !is_settled && !used.iter().any(|(used, about)| is_about(library, used, about)) {
                 if self.wait_for_asked(&asked::tree_of(catalogs, home), home, library).await == Waited::StillRunning {
-                    return Ok(format!("The documentation of {library} is being downloaded now, and this takes longer than usual. Ask again in a minute.\n"));
+                    return Ok(Found::enough(format!("The documentation of {library} is being downloaded now, and this takes longer than usual. Ask again in a minute.\n")));
                 }
                 asked = self.asked(home);
                 used = all(&asked);
@@ -336,11 +472,11 @@ impl Indexer {
                 let why = problem.or(missing).map_or(String::new(), |m| format!(" Reason: {}.", m.trim_end_matches('.')));
                 let why = if problem.is_some() { format!("{why} {OTHER_NAMES}") } else { why };
                 let others = if titles.is_empty() { String::new() } else { format!(" There is documentation of: {titles}.") };
-                return Ok(format!("There is no documentation of {library} here.{why}{others}{wait}\n"));
+                return Ok(Found::nothing(format!("There is no documentation of {library} here.{why}{others}{wait}\n")));
             }
         }
         if used.is_empty() {
-            return Ok(format!("No documentation is indexed for this repository.{wait}\n"));
+            return Ok(Found::nothing(format!("No documentation is indexed for this repository.{wait}\n")));
         }
         // Versions of one documentation share an index, so a section that both have is found once.
         let mut sections: BTreeMap<String, HashSet<SectionId>> = BTreeMap::new();
@@ -355,9 +491,11 @@ impl Indexer {
         .await??;
         if hits.is_empty() {
             let searched = used.iter().map(|(_, a)| a.title.as_str()).collect::<Vec<_>>().join(", ");
-            return Ok(format!("No section has a word of this question. Searched: {searched}.{wait}\n"));
+            return Ok(Found::nothing(format!("No section has a word of this question. Searched: {searched}.{wait}\n")));
         }
-        Ok(answer(&hits, &used, question, shown) + wait.trim_start() + if wait.is_empty() { "" } else { "\n" })
+        let text = answer(&hits, &used, question, shown) + wait.trim_start() + if wait.is_empty() { "" } else { "\n" };
+        // The text at the top of a repository mostly only says what a library is for.
+        Ok(Found { text, is_enough: used.iter().any(|(_, about)| about.kind != Kind::Readme) })
     }
 
     /// One whole section, by the id that an answer of [`Self::search_docs`] names.
@@ -369,6 +507,22 @@ impl Indexer {
         let folder = self.docs().folder(&about.family);
         let hit = tokio::task::spawn_blocking(move || Store::open(&folder, about.sections.iter().copied().collect())?.section(section)).await??;
         Ok(format!("{}\n{}{}\n\n{}\n", hit.trail, about.base, hit.path, hit.text))
+    }
+}
+
+/// An answer of the own index, and whether it has what there is to know.
+struct Found {
+    text: String,
+    is_enough: bool,
+}
+
+impl Found {
+    fn enough(text: String) -> Found {
+        Found { text, is_enough: true }
+    }
+
+    fn nothing(text: String) -> Found {
+        Found { text, is_enough: false }
     }
 }
 
@@ -392,35 +546,62 @@ struct Pages {
     title: String,
     version: String,
     base: String,
+    kind: Kind,
+    /// The links of its start page.
+    links: Vec<String>,
+    /// False if the same pages are for all versions.
+    has_versions: bool,
 }
 
-/// Download the pages of one source. `part` is a folder for the work.
-async fn read(pick: &Pick, version: &str, names: &[&str], is_last: bool, state: Option<(Source, State)>, part: &Path) -> Result<Pages> {
-    Ok(match pick {
-        Pick::DevDocs { doc, skip } => {
-            let (wanted, skip) = (doc.clone(), skip.clone());
-            let pages = tokio::task::spawn_blocking(move || devdocs::read(&wanted, &skip)).await??;
-            Pages { pages, title: format!("{} {}", doc.name(), doc.describes()), version: doc.describes().into(), base: format!("https://devdocs.io/{}/", doc.slug) }
-        }
-        Pick::Repository { url, folders } => {
-            let (source, state) = state.with_context(|| format!("the state of {url} is not known"))?;
-            let work = part.join("work");
-            std::fs::create_dir_all(&work).with_context(|| format!("cannot make the folder {}", work.display()))?;
-            let found = repository::fetch(&source, &state, folders, &work).await?;
-            if found.only_readme && !is_last {
-                bail!("{} has only a short text at its top", source.place);
+impl Indexer {
+    /// Download the pages of one source. `part` is a folder for the work.
+    async fn read(&self, pick: &Pick, version: &str, names: &[&str], state: Option<(Source, State)>, part: &Path) -> Result<Pages> {
+        Ok(match pick {
+            Pick::DevDocs { doc, skip } => {
+                let (wanted, skip) = (doc.clone(), skip.clone());
+                let pages = tokio::task::spawn_blocking(move || devdocs::read(&wanted, &skip)).await??;
+                Pages {
+                    pages,
+                    title: format!("{} {}", doc.name(), doc.describes()),
+                    version: doc.describes().into(),
+                    base: format!("https://devdocs.io/{}/", doc.slug),
+                    kind: Kind::Pages,
+                    links: Vec::new(),
+                    has_versions: true,
+                }
             }
-            let name = repository::title(&source.place);
-            let shown = state.tag.clone().unwrap_or_else(|| format!("newest state, commit {}", state.newest));
-            let version = if state.tag.is_some() { version.to_string() } else { String::new() };
-            Pages { pages: found.pages, title: format!("{name} {shown}"), version, base: found.base }
-        }
-        Pick::Archive(path) => {
-            let path = path.clone();
-            let pages = tokio::task::spawn_blocking(move || devdocs::read_archive(&path)).await??;
-            Pages { pages, title: format!("{} {version}", names.first().copied().unwrap_or_default()), version: version.into(), base: "the Javadoc archive, ".into() }
-        }
-    })
+            Pick::Repository { url, folders } => {
+                let (source, state) = state.with_context(|| format!("the state of {url} is not known"))?;
+                let work = part.join("work");
+                std::fs::create_dir_all(&work).with_context(|| format!("cannot make the folder {}", work.display()))?;
+                let found = repository::fetch(&source, &state, folders, &work).await?;
+                let name = repository::title(&source.place);
+                let shown = state.tag.clone().unwrap_or_else(|| format!("newest state, commit {}", state.newest));
+                let version = if state.tag.is_some() { version.to_string() } else { String::new() };
+                let kind = if found.only_readme { Kind::Readme } else { Kind::Pages };
+                Pages { pages: found.pages, title: format!("{name} {shown}"), version, base: found.base, kind, links: Vec::new(), has_versions: true }
+            }
+            Pick::Archive(path) => {
+                let path = path.clone();
+                let pages = tokio::task::spawn_blocking(move || devdocs::read_archive(&path)).await??;
+                Pages {
+                    pages,
+                    title: format!("{} {version}", names.first().copied().unwrap_or_default()),
+                    version: version.into(),
+                    base: "the Javadoc archive, ".into(),
+                    kind: Kind::Pages,
+                    links: Vec::new(),
+                    has_versions: true,
+                }
+            }
+            Pick::Website(url) => {
+                let site = Web::new(&self.online.allow_hosts)?.read(url, version).await?;
+                let version = site.version.unwrap_or_default();
+                let title = if version.is_empty() { format!("{} (website)", site.place) } else { format!("{} {version}", site.place) };
+                Pages { pages: site.pages, title, version, base: site.base, kind: Kind::Website, links: site.links, has_versions: site.has_versions }
+            }
+        })
+    }
 }
 
 /// What can help if a request found nothing.
@@ -468,6 +649,7 @@ fn version_note(used: &Used, about: &About) -> Option<String> {
     let library = used.libraries.first()?;
     let version = library.rsplit(' ').next().filter(|v| v.contains(|c: char| c.is_ascii_digit()))?;
     match devdocs::fit(&about.version, version) {
+        _ if about.version.is_empty() && about.kind == Kind::Website => Some(format!("this website does not say which version it describes, and the project uses {library}")),
         _ if about.version.is_empty() => Some(format!("there are no pages for {library}, and these are the newest ones")),
         Fit::Minor => None,
         // An agent can ask for "react 18".
@@ -477,7 +659,7 @@ fn version_note(used: &Used, about: &About) -> Option<String> {
 }
 
 fn answer(hits: &[Hit], used: &[(Used, About)], question: &str, shown: usize) -> String {
-    let mut out = String::new();
+    let (mut out, mut noted) = (String::new(), BTreeSet::new());
     for (at, hit) in hits.iter().enumerate() {
         // The first version that has the section gives its address. The others are named with it.
         let mut versions = used.iter().filter(|(_, about)| about.sections.contains(&hit.id));
@@ -492,7 +674,8 @@ fn answer(hits: &[Hit], used: &[(Used, About)], question: &str, shown: usize) ->
             continue;
         }
         out += &format!("## {}\nFrom {}{others}, {}{}", hit.trail, about.title, about.base, hit.path);
-        if let Some(note) = version_note(doc, about) {
+        // One note is enough for all sections of a documentation.
+        if let Some(note) = version_note(doc, about).filter(|_| noted.insert(&doc.id)) {
             out += &format!(". Note: {note}");
         }
         let (text, is_whole) = excerpt(&hit.text, question, MOST_TEXT);
@@ -535,7 +718,7 @@ mod tests {
     use super::*;
 
     fn about(title: &str) -> About {
-        About { title: title.into(), version: String::new(), family: String::new(), base: String::new(), sections: BTreeSet::new() }
+        About { title: title.into(), version: String::new(), family: String::new(), base: String::new(), sections: BTreeSet::new(), kind: Kind::Pages, at: 0 }
     }
 
     fn library(name: &str, version: &str, repository: Option<&str>) -> Origin {
@@ -553,16 +736,16 @@ mod tests {
             library("std", "5.4", None),
         ];
         let docs: Vec<Doc> = serde_json::from_str(r#"[{"slug":"typescript","release":"5.4"}]"#).unwrap();
-        let (groups, missing) = groups(libraries, &choice::lists(None).unwrap(), &docs);
+        let groups = groups(libraries, &choice::lists(None).unwrap(), &docs);
         let names: Vec<Vec<&str>> = groups.iter().map(|g| g.libraries.iter().map(|l| l.name.as_str()).collect()).collect();
-        assert_eq!(names, [vec!["std"], vec!["shop-core", "shop-pay"], vec!["one"]]);
-        assert_eq!(missing, ["bare 1.0 (its package names no repository)"]);
+        assert_eq!(names, [vec!["std"], vec!["shop-core", "shop-pay"], vec!["one"], vec!["bare"]]);
+        assert!(groups[3].picks.is_empty());
     }
 
     #[test]
     fn two_versions_of_a_library_have_two_documentations() {
         let spring = |version: &str| Origin { ecosystem: "maven".into(), name: "org.springframework.spring-core".into(), version: version.into(), ..Default::default() };
-        let (groups, _) = groups(vec![spring("4.0.1.RELEASE"), spring("7.0.0")], &choice::lists(None).unwrap(), &[]);
+        let groups = groups(vec![spring("4.0.1.RELEASE"), spring("7.0.0")], &choice::lists(None).unwrap(), &[]);
         let ids: Vec<String> = groups.iter().map(|g| layout::id(&g.picks[0], &g.libraries[0].version)).collect();
         assert_eq!(ids, ["github.com-spring-projects-spring-framework-4.0.1.RELEASE", "github.com-spring-projects-spring-framework-7.0.0"]);
     }

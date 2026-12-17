@@ -185,6 +185,25 @@ pub fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<Vec<Str
     Ok(found.unwrap_or_default())
 }
 
+/// True if a public repository has a library, whose name joins its group and its artifact with a dot. An
+/// artifact can have dots too.
+pub fn is_public(name: &str, version: &str) -> Result<bool> {
+    let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
+        Some(list) => list.split_whitespace().map(String::from).collect(),
+        None => [CENTRAL, GOOGLE, PLUGINS].map(String::from).to_vec(),
+    };
+    for (at, _) in name.rmatch_indices('.').take(3) {
+        let wanted = Coordinate { group: name[..at].into(), artifact: name[at + 1..].into(), version: version.into() };
+        let file = path(Path::new(""), &wanted, ".pom");
+        for url in &urls {
+            if registry::get(&format!("{url}/{}", file.display()))?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// More parents than any library has.
 const MOST_PARENTS: usize = 6;
 

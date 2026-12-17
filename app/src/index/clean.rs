@@ -9,7 +9,7 @@ use super::cache::{Copy, Layout};
 use super::source::{self, Indexed};
 use super::{Catalog, Indexer, project_name, read_json};
 use crate::flock::{self, Held};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -232,18 +232,14 @@ impl Indexer {
             }
         }
         if wanted.unused {
-            for doc in self.docs_on_disk(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()).iter().filter(|d| !d.is_used) {
-                if !dry && !self.remove_docs(&doc.id)? {
-                    writeln!(out, "kept {}: a job uses it now. Run scratchcrew clean again later", doc.id)?;
-                    continue;
-                }
-                freed += doc.bytes;
-                removed += 1;
-                writeln!(out, "{} the documentation {} (no repository uses it, {})", if dry { "would remove" } else { "removed" }, doc.id, megabytes(doc.bytes))?;
+            let known: Vec<Catalog> = catalogs.iter().map(|(_, c)| c.clone()).collect();
+            for (line, bytes) in self.clean_beside_graphs(&projects, &known, dry)? {
+                writeln!(out, "{line}")?;
+                freed += bytes.unwrap_or_default();
+                removed += usize::from(bytes.is_some());
             }
         }
         if wanted.unused && !dry {
-            removed += self.remove_leftovers(&projects);
             for (file, record) in &links {
                 if !record.home.exists() {
                     let _ = std::fs::remove_file(file);
@@ -300,29 +296,52 @@ impl Indexer {
         Ok(true)
     }
 
-    /// Copies of libraries without a graph project, which an index job that stopped leaves. The
-    /// download of a library belongs to it, so the lock of the library guards both.
-    fn remove_leftovers(&self, projects: &[Project]) -> usize {
+    /// Remove the documentation that no repository uses, and what stopped jobs left. Gives a line for each,
+    /// with its size unless it stays. With `dry`, nothing is removed.
+    fn clean_beside_graphs(&self, projects: &[Project], catalogs: &[Catalog], dry: bool) -> Result<Vec<(String, Option<u64>)>> {
+        let done = if dry { "would remove" } else { "removed" };
+        let mut lines = Vec::new();
+        for doc in self.docs_on_disk(catalogs).iter().filter(|d| !d.is_used) {
+            lines.push(if dry || self.remove_docs(&doc.id)? {
+                (format!("{done} the documentation {} (no repository uses it, {})", doc.id, megabytes(doc.bytes)), Some(doc.bytes))
+            } else {
+                (format!("kept {}: a job uses it now. Run scratchcrew clean again later", doc.id), None)
+            });
+        }
+        for (name, bytes) in self.leftovers(projects, dry)? {
+            lines.push((format!("{done} {name} (a job that stopped left it without a graph, {})", megabytes(bytes)), Some(bytes)));
+        }
+        Ok(lines)
+    }
+
+    /// Copies of libraries without a graph project, which an index job that stopped leaves, with their
+    /// sizes. Without `dry`, they are removed. The download of a library belongs to it, so the lock of the
+    /// library guards both.
+    fn leftovers(&self, projects: &[Project], dry: bool) -> Result<Vec<(String, u64)>> {
         let known: BTreeSet<&str> = projects.iter().map(|p| p.name.as_str()).collect();
         let layout = self.layout();
-        let mut count = 0;
+        let mut found = Vec::new();
         for entry in std::fs::read_dir(layout.lib()).into_iter().flatten().flatten() {
             let folder = entry.file_name().to_string_lossy().into_owned();
             let name = Layout::project_of_folder(&folder);
             if !entry.file_type().is_ok_and(|k| k.is_dir()) || (known.contains(name) && name == folder) {
                 continue;
             }
+            // A lock that cannot be opened or taken counts as held: the copy stays.
             let Ok(file) = flock::open(&layout.lock(Copy::Library, name)) else { continue };
-            // A lock that cannot be taken counts as held: the copy stays.
-            if let Ok(Some(_lock)) = Held::try_take(file) {
-                let _ = std::fs::remove_dir_all(entry.path());
+            let Ok(Some(_lock)) = Held::try_take(file) else { continue };
+            let bytes = super::copy::folder_bytes(&entry.path());
+            if !dry {
+                std::fs::remove_dir_all(entry.path()).with_context(|| format!("cannot remove {}", entry.path().display()))?;
                 if name == folder {
+                    // Without the copy, its mark means nothing, and the next index writes it again.
                     let _ = std::fs::remove_file(layout.done(Copy::Library, name));
                 }
-                count += 1;
             }
+            found.push((folder, bytes));
         }
-        count
+        found.sort();
+        Ok(found)
     }
 }
 

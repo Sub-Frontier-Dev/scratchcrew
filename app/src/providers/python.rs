@@ -349,6 +349,10 @@ impl Provider for Python {
         Ok(origin::of(code, [named(&["documentation", "docs"]), named(&["homepage", "home-page", "home"])]))
     }
 
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        Ok(ecosystem == "python" && safe(name) && safe(version) && about(name, Some(version))?.1.is_some())
+    }
+
     /// The installed copy, else the archive on PyPI. The name is that on PyPI or the import name.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = name.split_once("==").map_or((name, None), |(name, version)| (name, Some(version.trim()).filter(|v| !v.is_empty())));

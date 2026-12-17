@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use super::LEAST_PAGES;
 use super::includes::{self, Files, Include};
 use super::sections::{self, Format};
 use super::store::Page;
@@ -13,8 +14,6 @@ use crate::index::source::{self, Source};
 
 /// More pages are a whole site in many languages, or no documentation.
 const MOST_PAGES: usize = 12_000;
-/// A folder with fewer pages is an example or a template.
-const LEAST_PAGES: usize = 3;
 /// Older projects keep a whole book in one file.
 const LARGEST_PAGE: u64 = 8_000_000;
 
@@ -31,7 +30,7 @@ pub struct Found {
     pub pages: Vec<Page>,
     /// The address for people before the path of a page.
     pub base: String,
-    /// The repository has no folder with documentation, so these are the texts at its top.
+    /// The repository has no folder with documentation, or only a short text in it.
     pub only_readme: bool,
 }
 
@@ -93,7 +92,7 @@ pub fn title(place: &str) -> &str {
 }
 
 /// Folders below the documentation whose pages are old, for contributors or no pages at all.
-fn is_left_out(name: &str) -> bool {
+pub(super) fn is_left_out(name: &str) -> bool {
     let name = name.to_lowercase();
     let words = [
         "test",
@@ -121,15 +120,16 @@ fn is_left_out(name: &str) -> bool {
 }
 
 /// A folder for one language of people, such as `zh` or `pt-BR`.
-fn is_language(name: &str) -> bool {
+pub(super) fn is_language(name: &str) -> bool {
     let (first, rest) = name.split_once(['-', '_']).unwrap_or((name, ""));
     first.len() == 2 && first.chars().all(|c| c.is_ascii_lowercase()) && (rest.is_empty() || (2..=4).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 /// The pages among the files of a repository. With `folders`, all pages below them. A version that keeps
 /// its pages elsewhere has none there, as projects move them. Then, and without `folders`, it is the
-/// pages below folders that have the name of a documentation, else the pages at the top. A folder for a language of
-/// people counts only for English, if English has one beside it.
+/// pages below folders that have the name of a documentation. If these are only notes for
+/// contributors, it is the pages at the top. A folder for a language of people counts only for English, if
+/// English has one beside it.
 pub fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
     let all: Vec<&str> = paths.iter().map(String::as_str).filter(|p| Format::of(p).is_some()).collect();
     let listed: Vec<&str> = all.iter().copied().filter(|p| folders.iter().any(|f| p.strip_prefix(f.trim_matches('/')).is_some_and(|rest| rest.starts_with('/')))).collect();
@@ -157,13 +157,18 @@ pub fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
     let is_large = |pages: &Vec<&str>| pages.len() >= LEAST_PAGES;
     let has_large = by_root.values().any(is_large);
     let found: Vec<&str> = by_root.into_values().filter(|pages| !has_large || is_large(pages)).flatten().collect();
-    if !found.is_empty() {
+    if found.iter().any(|p| !is_note(p)) {
         return found;
     }
-    all.into_iter()
-        .filter(|p| !p.contains('/'))
-        .filter(|p| !["changelog", "contributing", "code_of_conduct", "security", "license"].iter().any(|n| p.to_lowercase().starts_with(n)))
-        .collect()
+    all.into_iter().filter(|p| !p.contains('/') && !is_note(p)).collect()
+}
+
+/// A page for the people who work on a project or who move to a new version, by its file name.
+fn is_note(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    ["changelog", "contributing", "code_of_conduct", "code-of-conduct", "security", "license", "maintain", "migrat", "governance", "releas", "roadmap", "pull_request", "issue"]
+        .iter()
+        .any(|n| name.starts_with(n))
 }
 
 /// The address for people before the path of a page, as far as the host is known.
@@ -246,8 +251,9 @@ pub async fn fetch(source: &Source, state: &State, folders: &[String], work: &Pa
         check_out(&git, commit, &all).await?;
     }
     let shown = tag.unwrap_or(commit);
-    let read_pages = texts.iter().map(|(path, format, text)| page(path, text, *format, |include| read(files.find(path, include)?))).collect();
-    Ok(Found { pages: read_pages, base: base(source, shown), only_readme: pages.iter().all(|p| !p.contains('/')) })
+    let read_pages: Vec<Page> = texts.iter().map(|(path, format, text)| page(path, text, *format, |include| read(files.find(path, include)?))).collect();
+    let only_readme = pages.iter().all(|p| !p.contains('/')) || super::is_thin(&read_pages);
+    Ok(Found { pages: read_pages, base: base(source, shown), only_readme })
 }
 
 /// The text of a file of the checkout. A repository can hold a link to a file of this computer, so only
@@ -331,6 +337,8 @@ mod tests {
         assert_eq!(pages(&paths, &[]), ["core-docs/pages/a.adoc", "core-docs/pages/b.adoc", "core-docs/pages/c.adoc", "docs/en/a.md", "docs/en/b.md", "docs/en/ui/c.md"]);
         assert_eq!(pages(&paths, &strings(&["docs/zh/"])), ["docs/zh/a.md"]);
         assert_eq!(pages(&strings(&["README.md", "CHANGELOG.md", "src/x.md"]), &[]), ["README.md"]);
+        // Notes for the people who work on the project hide nothing.
+        assert_eq!(pages(&strings(&["README.md", "docs/CONTRIBUTING.md", "docs/MIGRATION.md", "docs/code_of_conduct.md"]), &[]), ["README.md"]);
     }
 
     #[test]

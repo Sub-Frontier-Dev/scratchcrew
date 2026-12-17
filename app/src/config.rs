@@ -44,7 +44,25 @@ pub struct Config {
     pub worker: WorkerSettings,
     pub plan: PlanSettings,
     pub review: ReviewSettings,
+    pub docs: DocsSettings,
     pub hooks: crate::user_hooks::Hooks,
+}
+
+/// Where the documentation of a library may come from. Users: the documentation index and `scratchcrew doctor`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DocsSettings {
+    /// What context7 is asked for a library that no other source describes. It is a service of others,
+    /// which then learns the names of these libraries, so it is off by default.
+    pub context7: crate::docs::Context7,
+    /// Name of the variable that holds a key for context7. Optional: without a key, it allows few requests.
+    pub context7_key_env: String,
+}
+
+impl Default for DocsSettings {
+    fn default() -> Self {
+        DocsSettings { context7: crate::docs::Context7::Off, context7_key_env: "CONTEXT7_API_KEY".into() }
+    }
 }
 
 /// Which reviews a run gets after its plan. A review costs mostly input tokens, because the change,
@@ -333,6 +351,7 @@ impl Default for Config {
             worker: WorkerSettings::default(),
             plan: PlanSettings::default(),
             review: ReviewSettings::default(),
+            docs: DocsSettings::default(),
             hooks: crate::user_hooks::Hooks::default(),
         }
     }
@@ -385,8 +404,9 @@ impl Config {
     /// gets: they run code that a model wrote.
     pub fn secret_variables(&self) -> Vec<String> {
         let keys = self.key_variables();
-        let orchestrator = ORCHESTRATOR_KEYS.iter().map(|name| name.to_string()).filter(|name| !keys.contains(name)).collect();
-        [keys, orchestrator].concat()
+        let others = ORCHESTRATOR_KEYS.iter().copied().chain([self.docs.context7_key_env.as_str()]);
+        let others = others.filter(|name| !name.is_empty() && !keys.iter().any(|key| key == name)).map(String::from).collect();
+        [keys, others].concat()
     }
 
     /// The address of the MCP server that `scratchcrew serve` opens. The workers connect to it.
@@ -527,6 +547,6 @@ mod tests {
         let text = "[llm]\napi_key_env = \"MAIN\"\nscheduler_token_env = \"SCHED\"\n[endpoints.a]\napi_key_env = \"OPENAI_API_KEY\"\n[endpoints.b]\napi_key_env = \"MAIN\"\n[endpoints.c]\nbase_url = \"http://c\"\n";
         let config: Config = toml::from_str(text).unwrap();
         assert_eq!(config.key_variables(), ["MAIN", "OPENAI_API_KEY", "SCHED"]);
-        assert_eq!(config.secret_variables(), ["MAIN", "OPENAI_API_KEY", "SCHED", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+        assert_eq!(config.secret_variables(), ["MAIN", "OPENAI_API_KEY", "SCHED", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CONTEXT7_API_KEY"]);
     }
 }

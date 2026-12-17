@@ -304,6 +304,13 @@ pub async fn origin(provider: &Program, tree: &Path, name: &str, version: Option
     read_origins(&run(provider, &arguments, call, &[]).await?.text)
 }
 
+/// Ask one provider whether a public registry has a library. A provider that does not know this call
+/// prints nothing, and then nothing says so.
+pub async fn is_public(provider: &Program, library: &Origin, call: &Call<'_>) -> Result<bool> {
+    let arguments = ["public", &library.ecosystem, &library.name, &library.version].map(std::ffi::OsStr::new);
+    Ok(run(provider, &arguments, call, &[]).await?.text.trim() == "true")
+}
+
 /// The file name patterns of the build files of the language of one provider, such as
 /// `*.gradle.kts` or `Cargo.toml`. A provider that does not know this call prints nothing.
 pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<String>> {

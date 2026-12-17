@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -12,13 +12,14 @@ use serde::{Deserialize, Serialize};
 use super::choice::{self, Listed, Pick};
 use super::devdocs::{self, Doc, Fit, Wanted};
 use super::{Group, Used, groups};
+use crate::clock::now_secs;
 use crate::flock::Held;
 use crate::index::provider::{self, Library, Origin, Program};
 use crate::index::{self, Catalog, Indexer, related, source};
 
 /// How long a question waits for a documentation that is not here yet. The worker harness ends a tool
 /// call after 120 seconds.
-const LONGEST_WAIT: Duration = Duration::from_secs(110);
+pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(110);
 /// After this time, a library without documentation is looked up again: a server can have been away.
 const TRY_AGAIN: Duration = Duration::from_secs(600);
 
@@ -44,7 +45,7 @@ pub struct Request {
 impl Request {
     /// True if the answer still counts, so that nothing needs to be looked up.
     pub fn is_settled(&self) -> bool {
-        !self.docs.is_empty() || now().saturating_sub(self.at) < TRY_AGAIN.as_secs()
+        !self.docs.is_empty() || now_secs().saturating_sub(self.at) < TRY_AGAIN.as_secs()
     }
 }
 
@@ -55,10 +56,6 @@ pub enum Waited {
     StillRunning,
     /// No job can start, as documentation is off.
     Off,
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
 }
 
 /// The form of a name that a request is kept under.
@@ -160,7 +157,7 @@ impl Indexer {
         let mut asked = self.asked(&home);
         asked.home = home;
         asked.requests.retain(|r| r.library != name);
-        asked.requests.push(Request { library: name, docs, problem, at: now() });
+        asked.requests.push(Request { library: name, docs, problem, at: now_secs() });
         index::write_json(&file, &asked)?;
         Ok(told)
     }
@@ -168,10 +165,10 @@ impl Indexer {
     async fn fetch_asked(&self, tree: &Path, library: &str) -> Result<Vec<Used>> {
         let mut problems = Vec::new();
         let (lists, docs) = self.doc_lists(&mut problems).await?;
-        let (groups, missing) = self.groups_of(tree, library, &lists, &docs).await?;
+        let groups = self.groups_of(tree, library, &lists, &docs).await?;
         let (mut found, mut problem): (Vec<Used>, Option<anyhow::Error>) = (Vec::new(), None);
         for group in groups {
-            match self.first_of(&group).await {
+            match self.first_of(tree, &group).await {
                 Ok(id) => found.push(Used { id, libraries: group.names() }),
                 Err(e) => problem = problem.or(Some(e)),
             }
@@ -179,14 +176,14 @@ impl Indexer {
         match (found.is_empty(), problem) {
             (false, _) => Ok(found),
             (true, Some(problem)) => Err(problem),
-            (true, None) => bail!("{}", missing.into_iter().chain(problems).next().unwrap_or_else(|| "the code index has all that is known about it".into())),
+            (true, None) => bail!("{}", problems.into_iter().next().unwrap_or_else(|| "the code index has all that is known about it".into())),
         }
     }
 
     /// The documentations that a request can mean: an address, a library of the repository, a name of
     /// DevDocs, or a library of a package registry, in this order. DevDocs comes before the registries, as
     /// people chose what it has, and a registry can have any package under a well-known name.
-    async fn groups_of(&self, tree: &Path, library: &str, lists: &[Listed], docs: &[Doc]) -> Result<(Vec<Group>, Vec<String>)> {
+    pub(super) async fn groups_of(&self, tree: &Path, library: &str, lists: &[Listed], docs: &[Doc]) -> Result<Vec<Group>> {
         if library.trim().to_lowercase().starts_with("https://") {
             let source = source::parse(library)?;
             let version = source.reference.unwrap_or_else(|| "newest".into());
@@ -206,7 +203,7 @@ impl Indexer {
             let origin = Origin { ecosystem: "devdocs".into(), name: name.to_lowercase(), version: version.unwrap_or(doc.describes()).into(), ..Default::default() };
             let repository = doc.repository().map(|url| Pick::Repository { url: url.into(), folders: Vec::new() });
             let picks = [Pick::DevDocs { doc, skip: Vec::new() }].into_iter().chain(repository).collect();
-            return Ok((vec![Group { picks, libraries: vec![origin] }], Vec::new()));
+            return Ok(vec![Group { picks, libraries: vec![origin] }]);
         }
         let version = version.or(used.first().map(|l| l.version.as_str()).filter(|v| v.contains(|c: char| c.is_ascii_digit())));
         // Only the registries of the languages of the repository, else a name fits by chance.
@@ -313,8 +310,8 @@ mod tests {
     #[test]
     fn a_failed_request_is_tried_again_later() {
         let request = |at: u64, docs: Vec<Used>| Request { library: "pay".into(), docs, problem: None, at };
-        assert!(request(now(), Vec::new()).is_settled());
-        assert!(!request(now() - 601, Vec::new()).is_settled());
+        assert!(request(now_secs(), Vec::new()).is_settled());
+        assert!(!request(now_secs() - 601, Vec::new()).is_settled());
         assert!(request(0, vec![Used { id: "x".into(), libraries: Vec::new() }]).is_settled());
     }
 }

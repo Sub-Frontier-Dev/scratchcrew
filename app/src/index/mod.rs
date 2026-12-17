@@ -173,6 +173,8 @@ pub struct Indexer {
     /// of the workers and the build folder, so no link that a command left there leads a write
     /// elsewhere. False in the sandbox of a worker and for `scratchcrew index` by hand.
     pub providers_for_workers: bool,
+    /// What the documentation index may reach.
+    pub online: crate::docs::Online,
 }
 
 impl Indexer {
@@ -198,12 +200,18 @@ impl Indexer {
             worktrees,
             caches: Default::default(),
             secrets: Vec::new(),
+            online: Default::default(),
         })
     }
 
     pub fn of(config: &crate::config::Config) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
-        Ok(Indexer { sandbox: Some(config.sandbox.settings("")), secrets: config.secret_variables(), ..Indexer::from_env(config.providers()?)? })
+        Ok(Indexer {
+            sandbox: Some(config.sandbox.settings("")),
+            secrets: config.secret_variables(),
+            online: crate::docs::Online::of(config),
+            ..Indexer::from_env(config.providers()?)?
+        })
     }
 
     /// An error that names the fix if the graph program cannot serve the code index. Work that

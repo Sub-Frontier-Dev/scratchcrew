@@ -207,6 +207,7 @@ fn index_copies(cache: &Path, own: &str) -> Vec<PathBuf> {
         worktrees: None,
         caches: Default::default(),
         secrets: Vec::new(),
+        online: Default::default(),
     };
     index.copies_for(&own)
 }

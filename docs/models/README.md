@@ -20,10 +20,10 @@ Read each rating with these limits in mind:
 |---|---|---|---|---|---|---|---|
 | [GLM-5.3-Flash](large.md#glm-53-flash) | large | good, with a review | one test, usable | not tested | good | not tested | not tested |
 | [DeepSeek V4.1 Flash](large.md#deepseek-v41-flash) | large | not tested | good | not tested | good | not tested | not tested |
-| [Qwen3.8-Flash](large.md#qwen38-flash) | large | not tested | usable | not tested | good for single tasks | best that we tested | good |
+| [Qwen3.8-Flash](large.md#qwen38-flash) | large | not tested | usable | best that we tested, few tries | good for single tasks | best that we tested | good |
 | [Qwen4-35B-A3B](small.md#qwen4-35b-a3b) | small | not tested | one test, usable | good, with a review | good for single tasks, misses some faults | good | good |
 | [Inkling 2 Mini](small.md#inkling-2-mini) | small | only for tiny plans | not tested | not tested | only for tiny changes | good | not tested |
-| [MiniCPM5-15B-A2.5B](small.md#minicpm5-15b-a25b) | small | not tested | not tested | only a tiny task tested | not tested | weak | not tested |
+| [MiniCPM5-15B-A2.5B](small.md#minicpm5-15b-a25b) | small | not tested | not tested | small, exact tickets in Q6, with a review | not tested | weak | not tested |
 | [Ling 3.0 Tiny](tiny.md#ling-30-tiny) | tiny | not tested | not tested | not tested | not tested | only simple web facts | good, with a time limit |
 | [LFM3-1.7B](tiny.md#lfm3-17b) | tiny | no | no | not tested | not tested | not tested | with care |
 
@@ -40,7 +40,8 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 - **Put the rare cases into the ticket.** Small coders test the cases that a ticket names, and forget the ones beside them, such as the value on the other side of a limit or a text with a part too many. To remind the coder in general terms did not help in our test. To give the reviewer a list of such cases seemed to help.
 - **Research for a plan needs more than a tiny model.** A tiny model can look up a simple fact. But wrong details from research go into the plan, and nobody questions them later. It is the wrong place to save.
 - **No model knows the newest versions.** Every model wrote names and settings of old library versions from memory, also the large ones. The [code index](../code-index.md) helps more than a larger model.
-- **More thinking is not always better.** In the run where we used the highest level of effort, planning took much longer and the reviews did not find more faults. Start with the second highest level for planners and reviewers, and with a low one for coders.
+- **More thinking is not always better.** In the run where we used the highest level of effort, planning took much longer and the reviews did not find more faults. Start with the second highest level for planners and reviewers, and with a low one for coders. If a small coder often misses rare cases, try a higher level.
+- **Too few bits hurt a small model.** MiniCPM5-15B-A2.5B solved two of the four tickets in Q6 that it had failed in Q3. Take the largest size that your hardware runs at a useful speed, even if it is slower.
 - **One good model alone is faster.** It did the same plan in a fraction of the time. The team gave the better result, but not by a large margin.
 
 ## Where to start
@@ -49,7 +50,7 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 |---|---|
 | A hosted service | A large model for planner, senior and reviewers, with two families for the reviews. A small one such as Qwen4-35B-A3B for coders and researchers. |
 | One or two graphics cards and some budget | A hosted large model for planner and reviewers, because they send few requests. Coders and researchers run on your cards. |
-| One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, and hosted models for the other roles. We have no tested setup that runs everything on such a card. |
+| One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, or MiniCPM5-15B-A2.5B in Q6 as a slow coder for small tickets, with a part of it in about 10 GB of system memory. Hosted models take the other roles. We have no tested setup that runs everything on such a card. |
 
 Give a coder a context window of at least about 120,000 tokens. It starts with up to 20,000 tokens of rules, tools and plan, and some tasks pass 100,000.
 

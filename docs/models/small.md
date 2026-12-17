@@ -12,7 +12,7 @@ It does well:
 - A bit more than half of its tasks passed the first review. Most of the others passed after one round of fixes.
 - It asks good questions when the plan does not fit the code, if it has a way to ask.
 - It finds facts with the code index and the web. In our research test it was right in more than three of four facts.
-- A low level of effort was enough for exact tickets.
+- A low level of effort was enough for most exact tickets. With the high level it solved a few more of our hardest ones and wrote only a little more. These were too few tries to be sure, but the high level is worth a test.
 - On our fixed tickets for single workers it solved about three of four alone, without a review. It also solved the tickets that need a library newer than its knowledge, because it looked the library up.
 - As a reviewer of single tasks it found faults that the same model made as a coder. It sent back about two of three wrong results, and about three of four after we named more rare cases in its rules. Most of its findings on right results were real gaps in the tests.
 - Once it built a whole small service alone from a finished plan. The result was about as good as that of a larger model alone, and a little weaker than that of a team.
@@ -28,15 +28,25 @@ Watch out for:
 
 ## MiniCPM5-15B-A2.5B
 
-**Not enough tested as a coder. Weak as a researcher.** We ran it on our own hardware, in 4 bits and in full precision.
+**A coder for small, exact tickets, if a stronger model plans and reviews. Weak as a researcher.** We ran it on our own hardware. As a coder it had a context window of about 120,000 tokens and ran in two sizes: Q3 and Q6. Each ticket had one try, so read the numbers as a direction.
 
-What we saw:
+It does well:
 
-- As a coder it finished one tiny task with a test, several times. We never gave it a real project, so we cannot say how far it goes. It is the next model that we want to test.
-- As a researcher it got about half of the facts right, in 4 bits a little less. It wandered: some answers needed several times as many steps and minutes as those of a 35B model.
+- It finishes a ticket that gives exact names, signatures, rules and an example. It reads the project, writes code and tests, runs them and reports.
+- In Q6 it solved a ticket with rules for dates and times, and one with parallel access from several threads, with all hidden tests.
+- It runs on an old laptop with a graphics card of 6 GB, with a part of the model in system memory. A ticket then took between a quarter of an hour and one and a half hours.
+
+Watch out for:
+
+- **Q3 did badly.** It solved only two of six tickets. We gave the four failed ones to Q6: it solved two of them, and with fewer tokens. The model is small already, so take the largest size that your computer can run at a useful speed. We did not test the sizes between Q3 and Q6 on these tickets.
+- Many special cases in one ticket, or one change through many files, were too much for it in both sizes. Examples are a small parser with quotes, comments and exact errors, and a new kind of event that each part of the program must handle. Split such a ticket, or give it to a stronger model.
+- Its wrong results are often nearly right, and it reports them as done. Always turn the reviews on.
 - It sometimes invents the name of a tool, or writes a call as plain text. `scratchcrew` finds this and asks again with the right names, which helped in our test.
+- As a researcher, in 4 bits and in full precision, it got about half of the facts right. It wandered: some answers needed several times as many steps and minutes as those of a 35B model. Do not let it do research for a plan.
 
-Our advice: turn the reviews on, and do not let it do research for a plan.
+We did not test it with loosely described work, where it must find the design itself. The results above speak against it.
+
+Thinking was on for all of these tickets. The model has no levels of effort, only on and off.
 
 ## Inkling 2 Mini
 

@@ -44,12 +44,13 @@ Watch out for:
 
 ## Qwen3.8-Flash
 
-**The best researcher that we tested. Usable as senior, good as reviewer of single tasks.**
+**The best researcher that we tested, and the best coder on our fixed tickets. Usable as senior, good as reviewer of single tasks.**
 
 It does well:
 
 - It gave the most correct facts in our test of research questions, close to all of them, and it stayed fast with many requests at once.
 - Alone, with a finished plan, it built a whole small service in about a third of the time of a team. The result was a little weaker than that of the team.
+- As a coder it solved all nine of our fixed tickets alone, without a review, also the ones that smaller models often fail. Each ticket had one try. It took about twice as long as Qwen4-35B-A3B and wrote about twice as much.
 - As reviewer of single tasks it found real faults.
 
 Watch out for:
@@ -58,3 +59,7 @@ Watch out for:
 - As a reviewer it spent rounds on comments and small points.
 
 A strongly reduced version on one graphics card and system memory did one small review for us. It worked, but loading took long. This is too little to judge it.
+
+## Ling 3.2 Air
+
+**No usable result.** We tried it as a coder at the only hosted service that offered it. In each ticket it thought in endless loops and wrote no working code, also with the sampling values of its makers. We cannot say whether the model or the service is the cause.

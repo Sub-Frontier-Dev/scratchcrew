@@ -41,7 +41,6 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 - **Research for a plan needs more than a tiny model.** A tiny model can look up a simple fact. But wrong details from research go into the plan, and nobody questions them later. It is the wrong place to save.
 - **No model knows the newest versions.** Every model wrote names and settings of old library versions from memory, also the large ones. The [code index](../code-index.md) helps more than a larger model.
 - **More thinking is not always better.** In the run where we used the highest level of effort, planning took much longer and the reviews did not find more faults. Start with the second highest level for planners and reviewers, and with a low one for coders. If a small coder often misses rare cases, try a higher level.
-- **Too few bits hurt a small model.** MiniCPM5-15B-A2.5B solved two of the four tickets in Q6 that it had failed in Q3. Take the largest size that your hardware runs at a useful speed, even if it is slower.
 - **One good model alone is faster.** It did the same plan in a fraction of the time. The team gave the better result, but not by a large margin.
 
 ## Where to start

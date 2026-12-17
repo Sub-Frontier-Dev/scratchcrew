@@ -649,7 +649,7 @@ fn version_note(used: &Used, about: &About) -> Option<String> {
     let library = used.libraries.first()?;
     let version = library.rsplit(' ').next().filter(|v| v.contains(|c: char| c.is_ascii_digit()))?;
     match devdocs::fit(&about.version, version) {
-        _ if about.version.is_empty() && about.kind == Kind::Website => Some(format!("this website does not say which version it describes, and the project uses {library}")),
+        _ if about.version.is_empty() && about.kind == Kind::Website => Some(format!("this website does not say whether it describes {library}")),
         _ if about.version.is_empty() => Some(format!("there are no pages for {library}, and these are the newest ones")),
         Fit::Minor => None,
         // An agent can ask for "react 18".

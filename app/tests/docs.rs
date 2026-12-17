@@ -213,7 +213,7 @@ fn context7_names_a_website_that_scratchcrew_then_reads_itself() {
     let told = setup.online(&service, &["index", "--docs"]);
     assert!(told.contains("/docs (website) (4 sections)"), "{told}");
     let answer = setup.online(&service, &["docs", "when does the shutter go down", "--library", "com.kiosk.kiosk"]);
-    assert!(answer.contains("## Close\n") && answer.contains("/docs/close.html. Note: this website does not say which version"), "{answer}");
+    assert!(answer.contains("## Close\n") && answer.contains("/docs/close.html. Note: this website does not say whether it describes com.kiosk.kiosk 3.1.0"), "{answer}");
     // A new version of the library does not read the same website again.
     let reads = service.asked("/docs/close.html");
     setup.use_kiosk("3.2.0", true);

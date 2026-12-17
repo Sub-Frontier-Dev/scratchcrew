@@ -312,7 +312,7 @@ impl Indexer {
             return Ok(None);
         }
         let Some(Answer { address, has_version, text }) = self.context7().answer(origin, question).await? else { return Ok(None) };
-        let version = if has_version { String::new() } else { format!(" It does not say which version it describes, and the project uses {} {}.", origin.name, origin.version) };
+        let version = if has_version { String::new() } else { format!(" It does not say whether it describes {} {}.", origin.name, origin.version) };
         Ok(Some(format!("The next parts come from context7 ({address}), a collection of others that a program writes.{version}\n\n{}", parts(&text, shown))))
     }
 

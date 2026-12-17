@@ -29,7 +29,7 @@ claude mcp add --scope user --transport http scratchcrew http://127.0.0.1:8890/m
 If Claude Code runs as the orchestrator, allow it only the code tools of `scratchcrew`, and not the web tools. The orchestrator hands research to workers, and a web search on its model costs much more. For a headless run:
 
 ```bash
-claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__scratchcrew__code_index,mcp__scratchcrew__code_libraries,mcp__scratchcrew__code_find,mcp__scratchcrew__code_show,mcp__scratchcrew__code_callers,mcp__scratchcrew__code_search,mcp__scratchcrew__code_lookup" \
+claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__scratchcrew__code_index,mcp__scratchcrew__code_libraries,mcp__scratchcrew__code_find,mcp__scratchcrew__code_show,mcp__scratchcrew__code_callers,mcp__scratchcrew__code_search,mcp__scratchcrew__code_lookup,mcp__scratchcrew__docs_search" \
   --disallowedTools "WebSearch,WebFetch,mcp__scratchcrew__web_search,mcp__scratchcrew__web_fetch" ...
 ```
 

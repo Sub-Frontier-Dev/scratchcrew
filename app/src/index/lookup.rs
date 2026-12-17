@@ -100,7 +100,7 @@ pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
 }
 
 /// The import line of a name, from the form that the provider of its library gave. The
-/// marks are listed in providers/README.md.
+/// marks are listed in docs/providers.md.
 pub fn import_line(entry: &Entry, file: &str, name: &str) -> Option<String> {
     let form = entry.import.as_deref()?;
     let mut parts: Vec<&str> = file.split('/').filter(|p| !p.is_empty()).collect();

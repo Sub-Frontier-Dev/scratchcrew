@@ -1,0 +1,339 @@
+//! Java and Kotlin: the JDK that the project asks for, the API of Gradle or Maven itself, and the
+//! libraries of the build. JDKs and build tools come from SDKMAN first. Only with a build folder it
+//! runs the build tool, which downloads the sources archives, and installs a missing JDK or build
+//! tool with SDKMAN. A library without sources gets signature files from its compiled archive.
+
+mod build;
+mod catalog;
+mod maven;
+mod signatures;
+mod toolchain;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use self::build::{Artifact, Build, Coordinate};
+use self::maven::Repositories;
+use super::{Place, Provider, files, is_word, set, strings, xml};
+use crate::index::provider::{Library, Origin};
+
+pub struct Jvm;
+
+const SKIP: [&str; 4] = ["target", "node_modules", "build", "out"];
+
+fn safe(text: &str) -> bool {
+    is_word(text, "._+-", "._+-")
+}
+
+/// The build files of a project. They decide what a build gives.
+fn build_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let wanted = |n: &str| [".gradle", ".gradle.kts", ".versions.toml"].iter().any(|end| n.ends_with(end)) || n == "pom.xml" || n == "gradle.properties";
+    files::find(root, &SKIP, files::DEPTH, &wanted)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Gradle,
+    Maven,
+}
+
+impl Tool {
+    fn of(root: &Path) -> Option<Tool> {
+        if ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"].iter().any(|n| root.join(n).is_file()) {
+            return Some(Tool::Gradle);
+        }
+        root.join("pom.xml").is_file().then_some(Tool::Maven)
+    }
+
+    /// Its name, also that of its candidate in SDKMAN.
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Gradle => "gradle",
+            Tool::Maven => "maven",
+        }
+    }
+}
+
+/// Java and Kotlin both take this form of an import. The folders of a file are its package.
+fn sources(library: Library) -> Library {
+    Library { include: strings(&[".java", ".kt"]), import: Some("import {folder}.{name};".into()), ..library }
+}
+
+fn entry(at: &Coordinate) -> Library {
+    sources(Library { ecosystem: "maven".into(), name: format!("{}.{}", at.group, at.artifact), version: at.version.clone(), ..Default::default() })
+}
+
+/// A library whose signatures come from its compiled archive, as it publishes no sources.
+fn signed(library: Library, archive: &Path) -> Library {
+    Library { version: format!("{}-signatures", library.version), fetch: Some(archive.display().to_string()), signatures: true, ..library }
+}
+
+/// One library of the last build.
+fn built(artifact: &Artifact, direct: bool, near: Option<&str>) -> Library {
+    let library = Library { direct, near: near.map(String::from), ..entry(&artifact.at) };
+    let file = |p: &Option<PathBuf>| p.clone().filter(|p| p.is_file());
+    if let Some(source) = file(&artifact.sources) {
+        return Library { source: Some(source), ..library };
+    }
+    if let Some(binary) = file(&artifact.binary)
+        && signatures::possible()
+    {
+        return signed(library, &binary);
+    }
+    let missing = match artifact.binary {
+        None => "it has no archive, such as a platform or a library under a new name",
+        Some(_) => "no sources archive, run: scratchcrew index --build",
+    };
+    Library { missing: Some(missing.into()), ..library }
+}
+
+/// The usual names of the other modules of a library, such as the parts of a framework extension. The
+/// modules of its parent file come first.
+const SIBLINGS: [&str; 10] = ["deployment", "spi", "api", "common", "core", "runtime", "deployment-spi", "runtime-spi", "processor", "annotations"];
+const MOST_SIBLINGS: usize = 6;
+
+/// The name that the modules of a library share, without an end such as `-runtime`.
+fn base(artifact: &str) -> &str {
+    SIBLINGS.iter().find_map(|end| artifact.strip_suffix(end)?.strip_suffix('-')).unwrap_or(artifact)
+}
+
+/// A module of the same group and version from the registry: its sources, else the signatures of its
+/// compiled archive.
+fn sibling(places: &mut Repositories, at: &Coordinate, near: &str) -> Option<Library> {
+    places.file(at, ".pom")?;
+    let library = Library { near: Some(near.into()), ..entry(at) };
+    if let Some(source) = places.file(at, "-sources.jar") {
+        return Some(Library { source: Some(source), ..library });
+    }
+    places.file(at, ".jar").filter(|_| signatures::possible()).map(|jar| signed(library, &jar))
+}
+
+/// The libraries of the last build, of its platforms and of its version catalogs that a name means:
+/// `artifact`, `group.artifact` or `group:artifact`.
+fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>> {
+    let mut found: Vec<Artifact> = build.map(|b| b.libraries.clone()).unwrap_or_default();
+    let of_catalog = if Tool::of(&at.tree).is_some() { catalog::libraries(&at.tree)? } else { BTreeSet::new() };
+    let managed = build.map(|b| b.managed.clone()).unwrap_or_default();
+    found.extend(managed.into_iter().chain(of_catalog).map(|at| Artifact { at, ..Default::default() }));
+    found.retain(|a| name == a.at.artifact || name == format!("{}.{}", a.at.group, a.at.artifact) || name == format!("{}:{}", a.at.group, a.at.artifact));
+    Ok(found)
+}
+
+impl Provider for Jvm {
+    fn name(&self) -> &'static str {
+        "jvm"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "pom.xml"]
+    }
+
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        let own = crate::config::home()?.join(".gradle");
+        Ok(vec![maven::store()?, set("GRADLE_USER_HOME").map(PathBuf::from).unwrap_or(own.clone()).join("caches"), own.join("jdks")])
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let tool = Tool::of(&at.tree);
+        if tool.is_none() && files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut build = Build::saved(at)?;
+        let mut failure = None;
+        if let Some(folder) = &at.build_in
+            && let Some(tool) = Tool::of(folder)
+            && !matches!(&build, Some(b) if b.is_current(folder)?)
+        {
+            // A build that fails must not hide the JDK and the build tool.
+            match Build::run(tool, folder, at) {
+                Ok(made) => build = Some(made),
+                Err(problem) => {
+                    // Without the folder: a worker that reads this must not go there, because it works in
+                    // another work tree.
+                    let place = folder.display().to_string();
+                    let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
+                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+                    eprintln!("the build failed: {text}");
+                    failure = Some(text);
+                }
+            }
+        }
+        let install = at.build_in.is_some();
+        let mut found = vec![toolchain::standard_library(&at.tree, build.as_ref(), install)?];
+        if let Some(tool) = tool {
+            found.push(toolchain::distribution(tool, &at.tree, build.as_ref(), install)?);
+        }
+        let mut platforms = catalog::libraries(&at.tree)?;
+        platforms.extend(build.iter().flat_map(|b| b.managed.iter().cloned()));
+        if !platforms.is_empty() {
+            let mut manages: Vec<String> = platforms.iter().map(Coordinate::to_string).collect();
+            manages.sort();
+            found.push(Library { ecosystem: "maven".into(), name: "platforms".into(), version: "managed".into(), manages, ..Default::default() });
+        }
+        let Some(build) = build else {
+            if tool.is_some() {
+                let why = failure.map_or("run in the repository: scratchcrew index --build".into(), |f| format!("the build failed: {f}"));
+                found.push(Library {
+                    ecosystem: "maven".into(),
+                    name: "dependencies".into(),
+                    version: "unresolved".into(),
+                    direct: true,
+                    missing: Some(why),
+                    ..Default::default()
+                });
+            }
+            return Ok(found);
+        };
+        if !build.fits(&at.tree)? {
+            eprintln!("the build files differ from the last build, run: scratchcrew index --build");
+        }
+        // A multiplatform library keeps its Java code in a second artifact with "-jvm".
+        let named: BTreeSet<Coordinate> = build.libraries.iter().filter(|l| l.direct).map(|l| Coordinate { artifact: format!("{}-jvm", l.at.artifact), ..l.at.clone() }).collect();
+        found.extend(build.libraries.iter().map(|l| built(l, l.direct || named.contains(&l.at), None)));
+        Ok(found)
+    }
+
+    /// The libraries next to the direct ones of the last build: the other modules of each one in its
+    /// group, and the libraries that its pom file names. This downloads pom files and archives, and
+    /// runs no build tool.
+    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+        let Some(build) = Build::saved(at)? else { return Ok(Vec::new()) };
+        let mut places = Repositories::of(at)?;
+        let mut absent = maven::Absent::read(at);
+        let find = |group: &str, artifact: &str| build.libraries.iter().find(|l| l.at.group == group && l.at.artifact == artifact);
+        let mut told: BTreeSet<(String, String)> = build.libraries.iter().filter(|l| l.direct).map(|l| l.at.key()).collect();
+        let mut found = Vec::new();
+        for library in build.libraries.iter().filter(|l| l.direct && l.binary.is_some()) {
+            let (group, near) = (&library.at.group, format!("{}.{}", library.at.group, library.at.artifact));
+            let text = places.file(&library.at, ".pom").map(|p| files::text(&p)).transpose()?.unwrap_or_default();
+            let pom = xml::parse(&text);
+            let root = pom.as_ref().map(|d| d.root_element());
+            let parent = root.and_then(|r| xml::all(r, "parent").first().copied()).and_then(Coordinate::of).filter(|p| p.group == *group);
+            let mut ends = parent.map(|p| maven::modules(&mut places, &p)).transpose()?.unwrap_or_default();
+            ends.extend(SIBLINGS.iter().map(|s| s.to_string()).filter(|s| !ends.contains(s)).collect::<Vec<_>>());
+            let base = base(&library.at.artifact);
+            let mut count = 0;
+            for name in std::iter::once(base.to_string()).chain(ends.iter().map(|end| format!("{base}-{end}"))) {
+                let at = Coordinate { artifact: name, ..library.at.clone() };
+                if count >= MOST_SIBLINGS {
+                    break;
+                }
+                if told.contains(&at.key()) || !safe(&at.artifact) {
+                    continue;
+                }
+                let next = match find(group, &at.artifact) {
+                    Some(known) => Some(built(known, false, Some(&near))),
+                    None if absent.has(&at) => None,
+                    None => sibling(&mut places, &at, &near),
+                };
+                match next {
+                    Some(next) => {
+                        told.insert(at.key());
+                        found.push(next);
+                        count += 1;
+                    }
+                    None => absent.add(&at),
+                }
+            }
+            for dependency in root.into_iter().flat_map(|r| xml::all(r, "dependencies/dependency")) {
+                let scope = xml::text(dependency, "scope");
+                if !["", "compile", "runtime"].contains(&scope.as_str()) || xml::text(dependency, "optional") == "true" {
+                    continue;
+                }
+                let used = (xml::text(dependency, "groupId").replace("${project.groupId}", group), xml::text(dependency, "artifactId"));
+                if let Some(library) = find(&used.0, &used.1)
+                    && told.insert(used)
+                {
+                    found.push(built(library, false, Some(&near)));
+                }
+            }
+        }
+        absent.write()?;
+        Ok(found)
+    }
+
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
+        let version = library.version.trim_end_matches("-signatures");
+        let Some(artifact) = Build::saved(at)?.and_then(|b| b.libraries.into_iter().find(|l| entry(&l.at).name == library.name && l.at.version == version)) else {
+            return Ok(Origin::default());
+        };
+        let mut places = Repositories::of(at)?;
+        let found = maven::origin(&mut places, &artifact.at)?;
+        let archive = if library.signatures { places.file(&artifact.at, "-javadoc.jar") } else { None };
+        Ok(Origin { archive, ..found })
+    }
+
+    /// The sources archive of one library from a Maven repository. The name is
+    /// `group:artifact[:version]`, or a short name that the last build or its platforms know, or the
+    /// id of a Gradle plugin.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+        let fields: Vec<&str> = name.split('@').next().unwrap_or_default().split(':').collect();
+        let version = version.or(fields.get(2).copied());
+        if !fields.iter().take(3).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
+            return Ok(None);
+        }
+        let build = Build::saved(at)?;
+        let hits = known(at, build.as_ref(), &fields[..fields.len().min(2)].join(":"))?;
+        let mut places = Repositories::of(at)?;
+        let mut version = version.map(String::from);
+        let (group, artifact) = match (&fields[..], hits.first()) {
+            ([group, artifact, ..], _) => (group.to_string(), artifact.to_string()),
+            (_, Some(hit)) => hit.at.key(),
+            _ => {
+                let of_build = || known(at, build.as_ref(), &format!("{name}:{name}.gradle.plugin")).map(|k| k.first().map(|a| a.at.version.clone()));
+                let target = if name.contains('.') { maven::plugin(&mut places, name, version.clone().map_or_else(of_build, |v| Ok(Some(v)))?)? } else { None };
+                let Some(target) = target else {
+                    let more = if name.contains('.') { format!(" The plugin portal has no plugin {name}.") } else { String::new() };
+                    bail!("{name} is not a library of this build or of its platforms.{more} Give the full name group:artifact[:version].");
+                };
+                version = Some(target.version.clone());
+                target.key()
+            }
+        };
+        if version.is_none() {
+            let same = hits.iter().find(|h| h.at.group == group && h.at.artifact == artifact);
+            version = same.map(|h| h.at.version.clone()).or_else(|| places.newest(&group, &artifact));
+        }
+        let version = version.with_context(|| format!("no repository knows {group}:{artifact}.{}", places.tried()))?;
+        let wanted = Coordinate { group, artifact, version };
+        // A Kotlin multiplatform library can keep its Java code in a second artifact.
+        let second = (!wanted.artifact.ends_with("-jvm")).then(|| Coordinate { artifact: format!("{}-jvm", wanted.artifact), ..wanted.clone() });
+        if let Some(source) = places.file(&wanted, "-sources.jar").or_else(|| second.as_ref().and_then(|s| places.file(s, "-sources.jar"))) {
+            return Ok(Some(Library { source: Some(source), ..entry(&wanted) }));
+        }
+        // No sources archive: signatures of the compiled archive, as for `list`.
+        let of_build = hits.iter().filter(|h| h.at == wanted).find_map(|h| h.binary.clone()).filter(|b| b.is_file());
+        let jar = match of_build {
+            Some(jar) => Some(jar),
+            None => match second.as_ref().map(|s| places.compiled(s)).transpose()?.flatten() {
+                Some(jar) => Some(jar),
+                None => places.compiled(&wanted)?,
+            },
+        };
+        let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
+        let library = signed(entry(&wanted), &jar);
+        if !signatures::possible() {
+            let missing = Some("no sources archive, and no javap to write signatures. Install a JDK.".into());
+            return Ok(Some(Library { missing, fetch: None, signatures: false, ..library }));
+        }
+        Ok(Some(library))
+    }
+
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        signatures::write(Path::new(key), target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_modules_of_a_library_share_a_base() {
+        for (artifact, wanted) in [("demo-runtime", "demo"), ("demo-deployment-spi", "demo-deployment"), ("demo", "demo"), ("runtime", "runtime"), ("demo-x", "demo-x")] {
+            assert_eq!(base(artifact), wanted);
+        }
+    }
+}

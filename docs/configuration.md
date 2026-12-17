@@ -356,6 +356,7 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_GRAPH_BIN` | The graph program of the [code index](code-index.md) |
 | `SCRATCHCREW_INDEX=0` | Build no code index |
 | `SCRATCHCREW_BUILD=0` | Never let a provider run a build tool |
+| `SCRATCHCREW_INDEX_DOCS` | The most [documentations](code-index.md#documentation) for a repository. Default 100. `0` switches them off. |
 | `SCRATCHCREW_INDEX_RELATED` | The most related libraries for each set of direct libraries. Default 40. `0` switches the job off. |
 | `SCRATCHCREW_INDEX_BIG_JOBS` | How many large index jobs run at once. Default 1. |
 | `SCRATCHCREW_INDEX_MEMORY_MB` | The memory limit of the graph program. Default 60% of the memory. `0` turns it off. |
@@ -373,4 +374,4 @@ Other variables go with one call of `scratchcrew delegate`:
 | `TASK_NO=N` | Take the section `## Task N` of the plan as the task |
 | `SESSION_ID=ID` | Continue a stored session |
 
-The package registries that the language providers use have variables too. They are in the [provider contract](../providers/README.md#libraries-from-a-package-registry).
+The package registries that the language providers use have variables too. They are in the [provider contract](../docs/providers.md#libraries-from-a-package-registry).

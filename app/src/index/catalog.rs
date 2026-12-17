@@ -19,7 +19,7 @@ pub struct Entry {
     /// It came from a package registry on request, and the build does not use it.
     #[serde(default)]
     pub resolved: bool,
-    /// How a name of this library is imported. See providers/README.md.
+    /// How a name of this library is imported. See docs/providers.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]

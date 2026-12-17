@@ -43,7 +43,7 @@ async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
     let indexer = super::Indexer {
         tool,
         cache: dir.join("cache"),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -306,7 +306,7 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
     let indexer = super::Indexer {
         tool: "none".into(),
         cache: folder.join("cache"),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),

@@ -552,7 +552,7 @@ fn answer(source: &Source, remote: &Remote, project: &str, done: &Done, again: b
 /// Run git without the settings of this computer, with https only (or the scheme of a
 /// test address), no stored passwords, no redirects and the checked host addresses. If
 /// `watch` is given, stop when that folder grows past the download limit.
-async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: &[&str]) -> Result<String> {
+pub(crate) async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: &[&str]) -> Result<String> {
     let scheme = source.url.split_once("://").map_or("https", |(s, _)| s);
     let mut command = tokio::process::Command::new("git");
     command

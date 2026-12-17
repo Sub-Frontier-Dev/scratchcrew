@@ -207,6 +207,9 @@ impl Indexer {
                 };
                 writeln!(out, "{kind:?}\t{}\t{}\t{users}", project.name, megabytes(project.bytes + folder))?;
             }
+            for doc in self.docs_on_disk(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()) {
+                writeln!(out, "Documentation\t{}\t{}\t{}", doc.id, megabytes(doc.bytes), if doc.is_used { "used" } else { "unused" })?;
+            }
             out += "Remove with --unused, --library NAME[@VERSION] or --source URL[@REF]. Add --dry-run to see what would go.\n";
             return Ok(out);
         }
@@ -226,6 +229,17 @@ impl Indexer {
                     writeln!(out, "{} {} ({why}, {})", if dry { "would remove" } else { "removed" }, project.name, megabytes(project.bytes + folder))?;
                 }
                 None => {}
+            }
+        }
+        if wanted.unused {
+            for doc in self.docs_on_disk(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()).iter().filter(|d| !d.is_used) {
+                if !dry && !self.remove_docs(&doc.id)? {
+                    writeln!(out, "kept {}: a job uses it now. Run scratchcrew clean again later", doc.id)?;
+                    continue;
+                }
+                freed += doc.bytes;
+                removed += 1;
+                writeln!(out, "{} the documentation {} (no repository uses it, {})", if dry { "would remove" } else { "removed" }, doc.id, megabytes(doc.bytes))?;
             }
         }
         if wanted.unused && !dry {

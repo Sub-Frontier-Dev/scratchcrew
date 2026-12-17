@@ -15,7 +15,7 @@ use scratchcrew::{config, ctl, server, take as staging};
 use crate::cli::PlanAction;
 
 pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) -> Result<()> {
-    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, for_worker } = args;
+    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, docs, for_worker } = args;
     let source = source.map(|s| (s, folder, upgrade));
     if !index::enabled() {
         eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
@@ -25,6 +25,11 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     // In the sandbox of a worker only the build tool runs, and no graph is made.
     if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_none() {
         indexer.require()?;
+    }
+    if docs {
+        let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
+        print!("{}", indexer.index_docs(&tree).await?);
+        return Ok(());
     }
     if related {
         let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
@@ -197,6 +202,17 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
         let _ = proxy.await;
     }
     served
+}
+
+/// Answer a question from the documentation of the repository in this folder, or print one section.
+pub(crate) async fn docs(config: &Config, question: &str, library: Option<&str>, section: Option<&str>) -> Result<String> {
+    let indexer = for_worker(config, false)?;
+    if let Some(section) = section {
+        return indexer.docs_section(section).await;
+    }
+    let tree = index::work_tree(Path::new("."))?;
+    let catalogs = indexer.lookup_catalogs(Some(&tree), &index::git_home(&tree)?);
+    indexer.search_docs(&catalogs, question, library).await
 }
 
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {

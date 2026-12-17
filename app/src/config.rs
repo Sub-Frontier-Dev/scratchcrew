@@ -35,9 +35,6 @@ pub struct Config {
     pub notify: bool,
     pub deploy_dir: PathBuf,
     pub worker_dir: PathBuf,
-    /// Folder with the language providers of the code index. Providers in the
-    /// "providers" folder of the settings folder replace those with the same name.
-    pub providers_dir: PathBuf,
     pub llm: Llm,
     pub roles: BTreeMap<String, RoleSettings>,
     pub endpoints: BTreeMap<String, Server>,
@@ -327,7 +324,6 @@ impl Default for Config {
             notify: true,
             deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../deploy"),
             worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"),
-            providers_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers"),
             llm: Llm::default(),
             roles: BTreeMap::new(),
             endpoints: BTreeMap::new(),
@@ -399,8 +395,8 @@ impl Config {
     }
 
     /// Folders with language providers. Never a folder of an indexed repository.
-    pub fn providers(&self) -> Result<Vec<PathBuf>> {
-        Ok(vec![self.providers_dir.clone(), config_dir()?.join("providers")])
+    pub fn providers(&self) -> Result<crate::index::provider::Providers> {
+        Ok(crate::index::provider::Providers { built_in: true, folders: vec![config_dir()?.join("providers")] })
     }
 
     /// Read `scratchcrew.toml`. A missing file means the default settings.

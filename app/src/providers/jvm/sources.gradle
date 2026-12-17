@@ -7,7 +7,7 @@ import org.gradle.jvm.JvmLibrary
 import org.gradle.language.base.artifact.SourcesArtifact
 
 allprojects { project ->
-    project.tasks.register("orchSources") {
+    project.tasks.register("scratchcrewSources") {
         doLast {
             println(["SCRATCHCREW-GRADLE", project.gradle.gradleVersion, project.gradle.gradleHomeDir.absolutePath].join("\t"))
             def java = project.extensions.findByName("java")

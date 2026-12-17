@@ -1,0 +1,535 @@
+//! .NET (C#, F#): the reference libraries of the target framework and the NuGet packages of the
+//! project. NuGet packages hold compiled files, so the decompiler ILSpy (`ilspycmd`) writes the
+//! sources. Only with a build folder it runs `dotnet restore`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result, bail};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
+use crate::index::provider::{Library, Origin};
+
+pub struct Dotnet;
+
+const SKIP: [&str; 3] = ["node_modules", "bin", "obj"];
+/// Solutions keep projects deep, such as `src/Company/Product/Layer/Name/Name.csproj`.
+const DEPTH: usize = 8;
+
+fn safe(text: &str) -> bool {
+    is_word(text, "_", "._+-")
+}
+
+fn is_project(name: &str) -> bool {
+    [".csproj", ".fsproj", ".vbproj"].iter().any(|end| name.ends_with(end))
+}
+
+fn projects(tree: &Path) -> Result<Vec<PathBuf>> {
+    files::find(tree, &SKIP, DEPTH, &is_project)
+}
+
+fn dotnet() -> Result<PathBuf> {
+    Ok(set("SCRATCHCREW_DOTNET").map(PathBuf::from).or_else(|| tool::which("dotnet")).unwrap_or(crate::config::home()?.join(".dotnet/dotnet")))
+}
+
+fn decompiler() -> Result<Option<PathBuf>> {
+    let own = crate::config::home()?.join(".dotnet/tools/ilspycmd");
+    Ok(set("SCRATCHCREW_ILSPY").map(PathBuf::from).or_else(|| tool::which("ilspycmd")).or(own.is_file().then_some(own)))
+}
+
+/// The folder where NuGet keeps its packages.
+fn package_folder() -> Result<PathBuf> {
+    Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(crate::config::home()?.join(".nuget/packages")))
+}
+
+fn nuget() -> String {
+    set("SCRATCHCREW_NUGET_URL").unwrap_or("https://api.nuget.org/v3-flatcontainer".into()).trim_end_matches('/').to_string()
+}
+
+/// The file that `dotnet restore` writes for a project, `obj/project.assets.json`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Assets {
+    package_folders: BTreeMap<PathBuf, serde_json::Value>,
+    project_file_dependency_groups: BTreeMap<String, Vec<String>>,
+    targets: BTreeMap<String, BTreeMap<String, Target>>,
+    libraries: BTreeMap<String, Location>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Target {
+    #[serde(rename = "type")]
+    kind: String,
+    compile: BTreeMap<String, serde_json::Value>,
+    dependencies: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Location {
+    path: Option<String>,
+}
+
+impl Target {
+    fn is_package(&self) -> bool {
+        self.kind == "package"
+    }
+
+    fn libraries(&self) -> impl Iterator<Item = &String> {
+        self.compile.keys().filter(|name| name.ends_with(".dll"))
+    }
+}
+
+/// A package of the last restore. The provider keeps these between two calls.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Package {
+    name: String,
+    version: String,
+    direct: bool,
+    dlls: Vec<PathBuf>,
+    #[serde(default)]
+    uses: BTreeSet<String>,
+}
+
+impl Assets {
+    /// The packages that the project names, and the packages that a named package without code of its
+    /// own brings in, such as the parts of a meta package: a project uses their code.
+    fn direct(&self) -> BTreeSet<String> {
+        let first = |line: &String| line.split_whitespace().next().map(str::to_lowercase);
+        let mut direct: BTreeSet<String> = self.project_file_dependency_groups.values().flatten().filter_map(first).collect();
+        let hollow: BTreeMap<String, Vec<String>> = self
+            .targets
+            .values()
+            .flatten()
+            .filter(|(_, target)| target.is_package() && target.libraries().next().is_none())
+            .map(|(key, target)| (key.split('/').next().unwrap_or(key).to_lowercase(), target.dependencies.keys().map(|d| d.to_lowercase()).collect()))
+            .collect();
+        let mut todo: Vec<String> = direct.iter().cloned().collect();
+        while let Some(name) = todo.pop() {
+            for used in hollow.get(&name).into_iter().flatten() {
+                if direct.insert(used.clone()) {
+                    todo.push(used.clone());
+                }
+            }
+        }
+        direct
+    }
+
+    /// The packages of the newest target framework, as the standard library takes it: a project with
+    /// several frameworks resolves each package once for each of them.
+    fn newest_target(&self) -> Option<&BTreeMap<String, Target>> {
+        let framework = |key: &String| numbers(key.split('/').next().unwrap_or(key));
+        let plain = self.targets.iter().filter(|(key, _)| !key.contains('/')).max_by_key(|(key, _)| framework(key));
+        plain.or_else(|| self.targets.iter().max_by_key(|(key, _)| framework(key))).map(|(_, target)| target)
+    }
+}
+
+/// The file that the last restore of a project wrote: in its own `obj`, or in the folder that a
+/// solution has for the output of all its projects, such as `artifacts/obj/Name`.
+fn assets_file(root: &Path, project: &Path) -> Option<PathBuf> {
+    const NAME: &str = "project.assets.json";
+    let own = project.with_file_name("obj").join(NAME);
+    if own.is_file() {
+        return Some(own);
+    }
+    let stem = project.file_stem()?;
+    let above = project.ancestors().skip(1).take_while(|folder| folder.starts_with(root));
+    above.flat_map(|folder| files::entries(folder, |n| !n.starts_with('.'))).map(|output| output.join("obj").join(stem).join(NAME)).find(|file| file.is_file())
+}
+
+/// The packages that `dotnet restore` wrote down, for all projects below `root`.
+fn restored(root: &Path) -> Result<Vec<Package>> {
+    let mut packages: BTreeMap<(String, String), Package> = BTreeMap::new();
+    for project in projects(root)? {
+        let Some(path) = assets_file(root, &project) else { continue };
+        let assets: Assets = match serde_json::from_str(&files::text(&path)?) {
+            Ok(assets) => assets,
+            Err(e) => {
+                eprintln!("{} is not read: {e}", path.display());
+                continue;
+            }
+        };
+        let direct = assets.direct();
+        for (key, target) in assets.newest_target().into_iter().flatten().filter(|(_, t)| t.is_package()) {
+            let (name, version) = key.split_once('/').unwrap_or((key, ""));
+            let below = assets.libraries.get(key).and_then(|l| l.path.clone()).unwrap_or(key.to_lowercase());
+            let mut dlls: Vec<PathBuf> = assets.package_folders.keys().flat_map(|f| target.libraries().map(|dll| f.join(&below).join(dll))).filter(|p| p.is_file()).collect();
+            dlls.sort();
+            if dlls.is_empty() {
+                continue;
+            }
+            let package =
+                packages.entry((name.into(), version.into())).or_insert_with(|| Package { name: name.into(), version: version.into(), direct: false, dlls, uses: BTreeSet::new() });
+            package.direct |= direct.contains(&name.to_lowercase());
+            package.uses.extend(target.dependencies.keys().map(|d| d.to_lowercase()));
+        }
+    }
+    Ok(packages.into_values().collect())
+}
+
+/// The packages of the repository: from its own restore, else from that of the last build.
+fn packages(at: &Place) -> Result<Vec<Package>> {
+    let found = restored(&at.tree)?;
+    let saved = saved(at);
+    if !found.is_empty() || !saved.is_file() {
+        return Ok(found);
+    }
+    serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))
+}
+
+fn saved(at: &Place) -> PathBuf {
+    at.state.join("packages.json")
+}
+
+/// The newest target framework of the projects, such as `8.0`, and whether one of them is a web project.
+fn frameworks(tree: &Path, projects: &[PathBuf]) -> Result<(Option<String>, bool)> {
+    static TARGETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<TargetFrameworks?>([^<]+)<").expect("the pattern is valid"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^net(?:coreapp)?(\d+\.\d+)(?:-.*)?$").expect("the pattern is valid"));
+    let props = files::find(tree, &SKIP, DEPTH, &|n| n == "Directory.Build.props")?;
+    let texts = projects.iter().chain(&props).map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
+    let names = texts.iter().flat_map(|t| TARGETS.captures_iter(t)).flat_map(|c| c[1].split(';').map(|n| n.trim().to_string()).collect::<Vec<_>>());
+    let newest = names.filter_map(|n| NAME.captures(&n).map(|c| c[1].to_string())).max_by_key(|v| numbers(v));
+    Ok((newest, texts.iter().any(|t| t.contains("Microsoft.NET.Sdk.Web") || t.contains("Microsoft.AspNetCore.App"))))
+}
+
+/// The compiled reference libraries of one framework, with their exact version.
+struct Reference {
+    version: String,
+    dlls: Vec<PathBuf>,
+}
+
+/// From an installed SDK. The first installation that has the framework counts, as it is the one that
+/// builds the project.
+fn installed_pack(pack: &str, framework: &str) -> Result<Option<Reference>> {
+    let program = dotnet()?;
+    let of_program = program.is_file().then(|| program.canonicalize().ok()).flatten().and_then(|p| p.parent().map(Path::to_path_buf));
+    let own = crate::config::home()?.join(".dotnet");
+    let usual = ["/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"].map(PathBuf::from);
+    for root in set("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(of_program).chain([own]).chain(usual) {
+        let mut folders = files::entries(&root.join("packs").join(pack), |n| n.starts_with(&format!("{framework}.")));
+        folders.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
+        if let Some((folder, reference)) = folders.iter().map(|f| (f, f.join("ref").join(format!("net{framework}")))).find(|(_, r)| r.is_dir()) {
+            return Ok(Some(Reference { version: files::name(folder), dlls: files::entries(&reference, |n| n.ends_with(".dll")) }).filter(|r| !r.dlls.is_empty()));
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Deserialize)]
+struct Versions {
+    versions: Vec<String>,
+}
+
+/// From nuget.org, during a build, or from the cache of an earlier one. The packs are NuGet packages
+/// like any other.
+fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Reference>> {
+    let (lower, cache) = (pack.to_lowercase(), at.cache.join("nuget"));
+    let start = format!("{lower}.{framework}.");
+    let mut found: Vec<PathBuf> = files::entries(&cache, |n| n.starts_with(&start)).into_iter().filter(|p| p.is_dir()).collect();
+    found.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
+    if found.is_empty() && at.build_in.is_some() {
+        let Versions { versions } = registry::json(&format!("{}/{lower}/index.json", nuget()))?.with_context(|| format!("nuget.org has no package {pack}"))?;
+        let newest = versions.into_iter().rfind(|v| v.starts_with(&format!("{framework}.")) && safe(v) && !v.contains('-'));
+        if let Some(version) = newest {
+            found.extend(package(&lower, &version, &cache)?);
+        }
+    }
+    let of = |folder: &PathBuf| Reference {
+        version: files::name(folder)[lower.len() + 1..].to_string(),
+        dlls: files::entries(&folder.join("ref").join(format!("net{framework}")), |n| n.ends_with(".dll")),
+    };
+    Ok(found.iter().map(of).find(|r| !r.dlls.is_empty()))
+}
+
+/// The unpacked folder of a package from nuget.org. None if it does not have the version.
+fn package(lower: &str, version: &str, cache: &Path) -> Result<Option<PathBuf>> {
+    let name = format!("{lower}.{version}");
+    let archive = cache.join(format!("{name}.nupkg"));
+    if !registry::download(&format!("{}/{lower}/{version}/{name}.nupkg", nuget()), &archive, None)? {
+        return Ok(None);
+    }
+    registry::unpack(&archive, &cache.join(name), 0, registry::LARGEST).map(Some)
+}
+
+fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
+    Library { ecosystem: ecosystem.into(), name: name.into(), version: version.into(), ..Default::default() }
+}
+
+/// A library whose sources the decompiler writes. It writes C#, whose files import the namespace of
+/// their folder.
+fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
+    if decompiler()?.is_none() {
+        return Ok(Library { missing: Some("install the decompiler: dotnet tool install -g ilspycmd".into()), ..entry });
+    }
+    let fetch = serde_json::to_string(dlls).context("a path of a library is not UTF-8")?;
+    Ok(Library { fetch: Some(fetch), include: strings(&[".cs"]), import: Some("using {folder};".into()), ..entry })
+}
+
+/// The version that a project file or `Directory.Packages.props` names.
+fn pinned(tree: &Path, name: &str) -> Result<Option<String>> {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<Package(?:Reference|Version)\b[^>]*>").expect("the pattern is valid"));
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\w+)\s*=\s*"([^"]*)""#).expect("the pattern is valid"));
+    for path in files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))? {
+        let text = files::text(&path)?;
+        for tag in TAG.find_iter(&text) {
+            let fields: BTreeMap<String, String> = FIELD.captures_iter(tag.as_str()).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+            if let (Some(include), Some(version)) = (fields.get("Include"), fields.get("Version"))
+                && include.eq_ignore_ascii_case(name)
+                && safe(version)
+            {
+                return Ok(Some(version.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// How well the libraries for a target of a package fit a framework. The largest value fits best:
+/// the newest .NET that is not newer than the framework, then .NET Standard.
+fn fit(target: &str, framework: &[u64]) -> (u8, Vec<u64>) {
+    let version = |text: &str| text.split_once('.').filter(|(a, b)| [a, b].iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))).map(|_| numbers(text));
+    if let Some(number) = target.strip_prefix("netstandard").and_then(version) {
+        return (2, number);
+    }
+    match target.strip_prefix("netcoreapp").or_else(|| target.strip_prefix("net")).and_then(version) {
+        Some(number) if number.as_slice() <= framework => (3, number),
+        Some(number) => (1, number),
+        None => (0, Vec::new()),
+    }
+}
+
+/// The compiled libraries of a package for a framework: the reference libraries first, else the
+/// libraries.
+fn best(folder: &Path, framework: Option<&str>) -> Vec<PathBuf> {
+    let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for target in ["ref", "lib"].iter().flat_map(|kind| files::entries(&folder.join(kind), |_| true)) {
+        let dlls = files::entries(&target, |n| n.ends_with(".dll"));
+        if !dlls.is_empty() {
+            groups.entry(files::name(&target).to_lowercase()).or_insert(dlls);
+        }
+    }
+    let wanted = framework.map_or(vec![u64::MAX], numbers);
+    groups.into_iter().max_by_key(|(target, _)| fit(target, &wanted)).map(|(_, dlls)| dlls).unwrap_or_default()
+}
+
+fn has_code(folder: &Path) -> bool {
+    files::find(folder, &[], usize::MAX, &|n| n.ends_with(".cs")).is_ok_and(|found| !found.is_empty())
+}
+
+/// Restore each project of the build folder. Gives the reason of the first failure.
+fn restore(build: &Path) -> Result<Option<String>> {
+    let mut failure = None;
+    for project in projects(build)? {
+        let done = tool::run(Command::new(dotnet()?).arg("restore").arg(files::name(&project)).current_dir(project.parent().unwrap_or(build)))?;
+        if !done.status.success() && failure.is_none() {
+            let lines = tool::lines(&done);
+            let last = lines[lines.len().saturating_sub(4)..].join(" ").replace(&build.display().to_string(), "the repository");
+            let text: String = last.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+            eprintln!("dotnet restore failed: {text}");
+            failure = Some(text);
+        }
+    }
+    Ok(failure)
+}
+
+impl Provider for Dotnet {
+    fn name(&self) -> &'static str {
+        "dotnet"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", "packages.lock.json", "global.json", "NuGet.config"]
+    }
+
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(vec![package_folder()?])
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let projects = projects(&at.tree)?;
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let standard = |name: &str, version: &str| Library { standard: true, direct: true, ..entry("dotnet", name, version) };
+        let mut found = Vec::new();
+        match frameworks(&at.tree, &projects)? {
+            (None, _) => found.push(Library { missing: Some("only targets such as net8.0 are supported for the standard library".into()), ..standard("std", "unknown") }),
+            (Some(framework), web) => {
+                let packs = [("std", "Microsoft.NETCore.App.Ref"), ("aspnet", "Microsoft.AspNetCore.App.Ref")];
+                for (name, pack) in packs.into_iter().take(if web { 2 } else { 1 }) {
+                    let downloaded = || downloaded_pack(pack, &framework, at).inspect_err(|e| eprintln!("cannot get {pack} {framework} from NuGet: {e:#}")).ok().flatten();
+                    found.push(match installed_pack(pack, &framework)?.or_else(downloaded) {
+                        Some(reference) => decompiled(standard(name, &reference.version), &reference.dlls)?,
+                        None => {
+                            let why = format!(
+                                "the project targets net{framework}: install the .NET {framework} SDK, or run once in the repository: scratchcrew index --build, which gets its reference pack from nuget.org"
+                            );
+                            Library { missing: Some(why), ..standard(name, &framework) }
+                        }
+                    });
+                }
+            }
+        }
+        let mut failure = None;
+        if let Some(build) = &at.build_in {
+            failure = restore(build)?;
+            if failure.is_none() {
+                let text = serde_json::to_string(&restored(build)?).context("a path of a package is not UTF-8")?;
+                std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
+            }
+        }
+        let packages = packages(at)?;
+        if packages.is_empty() && projects.iter().any(|p| files::text(p).is_ok_and(|t| t.contains("<PackageReference"))) {
+            let why = failure.map_or("run once in the repository: scratchcrew index --build".into(), |f| format!("dotnet restore failed: {f}"));
+            found.push(Library { direct: true, missing: Some(why), ..entry("nuget", "dependencies", "unresolved") });
+        }
+        for package in &packages {
+            found.push(decompiled(Library { direct: package.direct, ..entry("nuget", &package.name, &package.version) }, &package.dlls)?);
+        }
+        Ok(found)
+    }
+
+    /// The packages that a direct package uses, one level, which a project gets but does not name.
+    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+        let packages = packages(at)?;
+        let known: BTreeMap<String, &Package> = packages.iter().map(|p| (p.name.to_lowercase(), p)).collect();
+        let (mut told, mut found) = (BTreeSet::new(), Vec::new());
+        for package in packages.iter().filter(|p| p.direct) {
+            for used in package.uses.iter().filter_map(|u| known.get(u)).filter(|u| !u.direct) {
+                if told.insert(&used.name) {
+                    found.push(decompiled(Library { near: Some(package.name.clone()), ..entry("nuget", &used.name, &used.version) }, &used.dlls)?);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {
+        let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
+        // The folder of a package has its description at the top: `name/version/name.nuspec`.
+        // Without the decompiler a library has no files to read, and the package is still there.
+        let package = package_folder()?.join(library.name.to_lowercase()).join(library.version.to_lowercase());
+        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain([package.as_path()]);
+        let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
+        let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
+        let Some(package) = xml::parse(&text) else { return Ok(Origin::default()) };
+        let repository = xml::all(package.root_element(), "metadata/repository").first().and_then(|r| r.attribute("url")).map(String::from);
+        let home = xml::text(package.root_element(), "metadata/projectUrl");
+        Ok(origin::of(repository.as_deref(), [Some(&home), None]))
+    }
+
+    /// From the package folder of NuGet, else from nuget.org. The name is `Name`, `Name@version` or
+    /// `Name/version`.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+        let (name, given) = name.split_once(['/', '@']).map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
+        let version = version.or(given);
+        if !safe(name) || version.is_some_and(|v| !safe(v)) {
+            return Ok(None);
+        }
+        let (projects, lower) = (projects(&at.tree)?, name.to_lowercase());
+        let address = format!("{}/{lower}/", nuget());
+        let version = match version {
+            Some(version) => version.to_string(),
+            None => match pinned(&at.tree, name)? {
+                Some(version) => version,
+                None => {
+                    let Some(Versions { versions }) = registry::json(&format!("{address}index.json"))? else { bail!("nuget.org has no package {name}: {address}") };
+                    let usable: Vec<String> = versions.into_iter().filter(|v| safe(v)).collect();
+                    let newest = usable.iter().rfind(|v| !v.contains('-')).or(usable.last());
+                    newest.with_context(|| format!("nuget.org has no usable version of {name}: {address}"))?.clone()
+                }
+            },
+        };
+        let number = version.to_lowercase();
+        let installed = package_folder()?.join(&lower).join(&number);
+        let folder = match installed.is_dir() {
+            true => installed,
+            false => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
+        };
+        let entry = entry("nuget", name, &version);
+        // A source package ships its code as files for the project.
+        let parts: Vec<PathBuf> = ["contentFiles", "src"].into_iter().map(PathBuf::from).filter(|p| folder.join(p).is_dir()).collect();
+        if parts.iter().any(|p| has_code(&folder.join(p))) {
+            return Ok(Some(Library { source: Some(folder), parts, include: strings(&[".cs"]), ..entry }));
+        }
+        let framework = if projects.is_empty() { None } else { frameworks(&at.tree, &projects)?.0 };
+        let dlls = best(&folder, framework.as_deref());
+        if dlls.is_empty() {
+            bail!("the package {name} {version} has no compiled libraries and no source files");
+        }
+        decompiled(entry, &dlls).map(Some)
+    }
+
+    /// All libraries of a package share one folder of nested namespace folders, as the packages of Java
+    /// do: a file `Newtonsoft/Json/JsonConvert.cs` names the type `Newtonsoft.Json.JsonConvert`.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        let program = decompiler()?.context("there is no ilspycmd")?;
+        let dlls: Vec<PathBuf> = serde_json::from_str(key).context("the key is no list of libraries")?;
+        let mut failed = Vec::new();
+        for dll in &dlls {
+            let mut command = Command::new(&program);
+            command.args(["-p", "--nested-directories", "-o"]).arg(target).arg(dll);
+            // The decompiler can be built for an older .NET than the installed one.
+            if set("DOTNET_ROLL_FORWARD").is_none() {
+                command.env("DOTNET_ROLL_FORWARD", "Major");
+            }
+            let done = tool::run(&mut command)?;
+            if !done.status.success() {
+                let words: String = tool::lines(&done).join(" ").chars().take(300).collect();
+                failed.push(format!("{}: {words}", files::name(dll)));
+            }
+        }
+        match failed.first() {
+            Some(first) if failed.len() == dlls.len() => bail!("{first}"),
+            Some(first) => eprintln!("{} of {} libraries failed, first: {first}", failed.len(), dlls.len()),
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_target_that_the_framework_can_use_fits_best() {
+        let best = |targets: &[&'static str], framework: &[u64]| *targets.iter().max_by_key(|t| fit(t, framework)).unwrap();
+        assert_eq!(best(&["net6.0", "net8.0", "net10.0", "netstandard2.0"], &[8, 0]), "net8.0");
+        assert_eq!(best(&["net10.0", "netstandard2.0", "netstandard2.1"], &[8, 0]), "netstandard2.1");
+        assert_eq!(best(&["net48", "net10.0"], &[8, 0]), "net10.0");
+        assert_eq!(best(&["netcoreapp3.1", "netstandard2.0"], &[8, 0]), "netcoreapp3.1");
+    }
+
+    #[test]
+    fn a_solution_can_have_one_folder_for_the_output_of_all_projects() {
+        let root = std::env::temp_dir().join(format!("dotnet-{}", crate::config::random_hex(6)));
+        let project = root.join("src/Pay/Pay.csproj");
+        let shared = root.join("artifacts/obj/Pay/project.assets.json");
+        let own = root.join("src/Pay/obj/project.assets.json");
+        assert_eq!(assets_file(&root, &project), None);
+        for file in [&shared, &own] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}").unwrap();
+            assert_eq!(assets_file(&root, &project).as_ref(), Some(file));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_meta_package_brings_its_parts_as_direct_packages() {
+        let assets: Assets = serde_json::from_str(
+            r#"{"projectFileDependencyGroups":{"net8.0":["Meta >= 1.0.0"]},"targets":{"net8.0":{
+                "Meta/1.0.0":{"type":"package","dependencies":{"Part":"1.0.0"}},
+                "Part/1.0.0":{"type":"package","compile":{"lib/Part.dll":{}},"dependencies":{"Deep":"1.0.0"}},
+                "Deep/1.0.0":{"type":"package","compile":{"lib/Deep.dll":{}}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(assets.direct().into_iter().collect::<Vec<_>>(), ["meta", "part"]);
+    }
+}

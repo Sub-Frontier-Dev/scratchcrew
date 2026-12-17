@@ -28,12 +28,21 @@ pub struct Related {
     pub entries: Vec<Entry>,
 }
 
-fn running(file: &Path) -> bool {
+pub(crate) fn running(file: &Path) -> bool {
     match std::fs::File::open(file.with_extension("lock")) {
         // A lock that cannot be looked at counts as held: the job reads as pending, not as done.
         Ok(lock) => !matches!(crate::flock::held_elsewhere(&lock), Ok(false)),
         Err(_) => false,
     }
+}
+
+/// The name of what a background job finds for a catalog. The same direct libraries in the same
+/// repository share it, so a new work tree of a worker finds it ready.
+pub(crate) fn key(catalog: &Catalog) -> String {
+    let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
+    let mut direct: Vec<&str> = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.as_deref()).collect();
+    direct.sort_unstable();
+    format!("{:016x}", hash(format!("{}\n{}", home.display(), direct.join("\n")).as_bytes()))
 }
 
 /// Take one library of each direct library in turn, so that a limit does not leave out
@@ -66,14 +75,9 @@ fn in_turn(found: Vec<Library>) -> Vec<Library> {
 }
 
 impl Indexer {
-    /// The file of the related libraries of a catalog. The same direct libraries in the same
-    /// repository share it, so a new work tree of a worker finds it ready.
+    /// The file of the related libraries of a catalog.
     pub fn related_file(&self, catalog: &Catalog) -> PathBuf {
-        let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
-        let mut direct: Vec<&str> = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.as_deref()).collect();
-        direct.sort_unstable();
-        let key = format!("{}\n{}", home.display(), direct.join("\n"));
-        self.cache.join("related").join(format!("{:016x}.json", hash(key.as_bytes())))
+        self.cache.join("related").join(format!("{}.json", key(catalog)))
     }
 
     pub fn with_related(&self, mut catalog: Catalog) -> Catalog {
@@ -86,21 +90,26 @@ impl Indexer {
     }
 
     pub fn start_related(&self, catalog: &Catalog) {
-        let Some(program) = &self.background else { return };
+        let Some(program) = self.background.as_ref().filter(|_| most() > 0) else { return };
         let file = self.related_file(catalog);
         if read_json::<Related>(&file).is_some_and(|r| r.complete) || running(&file) {
             return;
         }
-        let log = self.layout().state().join("related.log");
+        self.start_job(program, "--related", &catalog.root, "related.log");
+    }
+
+    /// Start `scratchcrew index` with the name of a job, in the background. Its errors go to a log.
+    pub(crate) fn start_job(&self, program: &Path, job: &str, root: &Path, log: &str) {
+        let log = self.layout().state().join(log);
         let errors = std::fs::create_dir_all(self.layout().state())
             .map_err(anyhow::Error::from)
             .and_then(|()| crate::shared_files::open(std::fs::OpenOptions::new().create(true).append(true), &log))
             .map_or_else(|_| Stdio::null(), Stdio::from);
         let mut command = std::process::Command::new(program);
         command
-            .args(["index", "--related"])
+            .args(["index", job])
             .args(self.providers_for_workers.then_some("--for-worker"))
-            .arg(&catalog.root)
+            .arg(root)
             .env_remove("SCRATCHCREW_NO_GRAPH")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -108,7 +117,7 @@ impl Indexer {
         // The job outlives the worker that started it.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         if let Err(e) = command.spawn() {
-            tracing::debug!("cannot start the job for related libraries: {e}");
+            tracing::debug!("cannot start scratchcrew index {job}: {e}");
         }
     }
 
@@ -126,10 +135,10 @@ impl Indexer {
         let all = crate::flock::open(&self.layout().state().join("related.lock"))?;
         let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
         let (mut found, mut problems) = (Vec::new(), Vec::new());
-        for program in provider::find(&self.providers) {
+        for program in self.providers.find() {
             match provider::related(&program, tree, &self.call(&program, tree, None).await).await {
                 Ok(list) => found.extend(list),
-                Err(e) => problems.push(format!("provider {}: {}", program.file_name().unwrap_or_default().to_string_lossy(), short(&format!("{e:#}")))),
+                Err(e) => problems.push(format!("provider {}: {}", program.name(), short(&format!("{e:#}")))),
             }
         }
         let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone()).collect();

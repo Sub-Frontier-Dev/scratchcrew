@@ -2,11 +2,10 @@
 # build and start it.
 FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc git-core && dnf clean all
-# scratchcrew finds its prompts, scripts and providers beside the folder where it was built, so both stages
+# scratchcrew finds its prompts and scripts beside the folder where it was built, so both stages
 # use the same path.
 COPY app /opt/scratchcrew/app
 COPY worker /opt/scratchcrew/worker
-COPY providers /opt/scratchcrew/providers
 COPY --from=crewhand Cargo.toml Cargo.lock /opt/crewhand/
 COPY --from=crewhand src /opt/crewhand/src
 COPY --from=crewhand prompts /opt/crewhand/prompts
@@ -23,7 +22,6 @@ RUN useradd --create-home --uid 1000 dev && \
 COPY --from=build --chown=dev:dev /opt/scratchcrew/app/target/release/scratchcrew /opt/scratchcrew/app/target/release/scratchcrew
 COPY --from=build /opt/crewhand/out/bin/crewhand /usr/local/bin/crewhand
 COPY --chown=dev:dev worker /opt/scratchcrew/worker
-COPY --chown=dev:dev providers /opt/scratchcrew/providers
 COPY --chown=dev:dev skills /opt/scratchcrew/skills
 COPY --chown=dev:dev examples /opt/scratchcrew/examples
 # "scratchcrew up" writes a file into this folder.

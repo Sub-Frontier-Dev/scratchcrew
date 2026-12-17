@@ -23,7 +23,10 @@ fn out(text: String) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "scratchcrew=info,warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| // The parser warns for each small fault of a page, and a documentation has thousands.
+            "scratchcrew=info,html5ever=error,warn".into()),
+        )
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
@@ -58,6 +61,7 @@ async fn with_settings(task: Task) -> Result<()> {
             out(if list { scratchcrew::gitignore::names(&dir)?.join("\n") + "\n" } else { scratchcrew::gitignore::compose(&dir, &names, !no_global)? })
         }
         Task::Find { names } => out(commands::by_hand(&config)?.find(&index::work_tree(".".as_ref())?, &names).await?),
+        Task::Docs { question, library, section } => out(commands::docs(&config, &question.join(" "), library.as_deref(), section.as_deref()).await?),
         Task::Lookup { name, for_worker } => out(commands::lookup(&config, &name, for_worker).await?),
         Task::Delegate(call) => std::process::exit(delegate::run(&config, &call).await?),
         Task::Check(check) => std::process::exit(delegate::shell::run(&config, &check)?),
@@ -79,7 +83,15 @@ async fn with_settings(task: Task) -> Result<()> {
         Task::Serve => commands::serve(&config, &dir).await,
         Task::Plan { action: action @ (PlanAction::Make { .. } | PlanAction::Revise { .. }) } => commands::plan(&config, action),
         // `main` and without_settings run these before the settings load.
-        Task::Doctor | Task::Wait { .. } | Task::Plan { .. } | Task::Sandbox { .. } | Task::Hook { .. } | Task::Ask(_) | Task::Change { .. } | Task::FetchHint { .. } => {
+        Task::Doctor
+        | Task::Wait { .. }
+        | Task::Plan { .. }
+        | Task::Sandbox { .. }
+        | Task::Hook { .. }
+        | Task::Ask(_)
+        | Task::Change { .. }
+        | Task::Provider { .. }
+        | Task::FetchHint { .. } => {
             unreachable!("without_settings runs the commands that need no settings")
         }
     }

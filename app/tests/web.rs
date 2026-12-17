@@ -131,7 +131,8 @@ async fn setup() -> Setup {
     };
     // The graph program and the cache of the user stay out of the test.
     let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::config::random_hex(8)));
-    let index = scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Vec::new(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
+    let index =
+        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
     let app = server::App::with_index(&config, TOKEN.into(), index).unwrap();
     let address = spawn(server::router(app, CancellationToken::new())).await;
     Setup { address, pages: format!("http://{pages}"), searches, browsers: vec![first_log, second_log] }
@@ -168,7 +169,10 @@ async fn only_safe_tools_are_offered_and_run() {
     // build, delete or read a folder of the computer.
     let graph = ["search_graph", "query_graph", "trace_path", "get_code_snippet", "get_graph_schema", "get_architecture", "search_code", "list_projects", "index_status"];
     let own: Vec<&str> = names.iter().copied().filter(|n| !graph.contains(n)).collect();
-    assert_eq!(own, ["web_search", "web_fetch", "code_libraries", "code_index", "code_lookup", "browser_navigate", "browser_snapshot", "browser_click", "browser_close"]);
+    assert_eq!(
+        own,
+        ["web_search", "web_fetch", "code_libraries", "code_index", "code_lookup", "docs_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_close"]
+    );
     for unsafe_tool in ["index_repository", "delete_project", "detect_changes", "check_index_coverage", "manage_adr", "ingest_traces"] {
         assert!(!names.contains(&unsafe_tool), "{unsafe_tool}");
     }
@@ -202,14 +206,14 @@ async fn the_header_picks_the_code_tools() {
             }
             let agent = ().serve(StreamableHttpClientTransport::from_config(config)).await.unwrap();
             let tools = agent.list_all_tools().await.unwrap();
-            tools.into_iter().map(|t| t.name.to_string()).filter(|n| n.starts_with("code_")).collect::<Vec<_>>()
+            tools.into_iter().map(|t| t.name.to_string()).filter(|n| n.starts_with("code_") || n.starts_with("docs_")).collect::<Vec<_>>()
         }
     };
     let short = ["code_find", "code_show", "code_callers", "code_search", "code_lookup"];
-    assert_eq!(code_names(None).await, ["code_libraries", "code_index", "code_lookup"]);
+    assert_eq!(code_names(None).await, ["code_libraries", "code_index", "code_lookup", "docs_search"]);
     assert_eq!(code_names(Some("none")).await, Vec::<String>::new());
     assert_eq!(code_names(Some("short")).await, short);
-    assert_eq!(code_names(Some("manage,short")).await.len(), 7);
+    assert_eq!(code_names(Some("manage,short")).await.len(), 8);
 }
 
 #[tokio::test]

@@ -66,7 +66,7 @@ impl Options {
             bypass_hosts: model_hosts(config),
             public_hosts: Vec::new(),
             refuse_source_downloads: settings.refuse_source_downloads,
-            graph_tool: crate::index::Indexer::from_env(Vec::new())?.tool,
+            graph_tool: crate::index::Indexer::from_env(Default::default())?.tool,
         })
     }
 }

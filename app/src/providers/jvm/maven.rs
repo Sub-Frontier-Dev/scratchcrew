@@ -1,0 +1,279 @@
+//! Maven repositories: the files of one library, its newest version and its modules, from the first
+//! repository that has them.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result};
+use regex::Regex;
+
+use super::build::Coordinate;
+use super::{Tool, build_files, safe};
+use crate::index::provider::Origin;
+use crate::providers::{Place, files, origin, registry, set, xml};
+
+const CENTRAL: &str = "https://repo1.maven.org/maven2";
+const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";
+const PLUGINS: &str = "https://plugins.gradle.org/m2";
+
+/// The place of a file of a library below the root of a repository.
+pub fn path(root: &Path, at: &Coordinate, end: &str) -> PathBuf {
+    root.join(at.group.replace('.', "/")).join(&at.artifact).join(&at.version).join(format!("{}-{}{end}", at.artifact, at.version))
+}
+
+/// The local repository of Maven: `SCRATCHCREW_M2`, else the last `-Dmaven.repo.local` in `MAVEN_ARGS`,
+/// which Maven reads and scratchcrew adds for the build tools of workers, else `~/.m2/repository`.
+pub fn store() -> Result<PathBuf> {
+    if let Some(folder) = set("SCRATCHCREW_M2") {
+        return Ok(folder.into());
+    }
+    let arguments = words(&set("MAVEN_ARGS").unwrap_or_default());
+    let named = arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local="));
+    Ok(named.map(PathBuf::from).unwrap_or(crate::config::home()?.join(".m2/repository")))
+}
+
+/// The words of a line as a shell splits them, with quotes.
+fn words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+pub struct Repositories {
+    urls: Vec<String>,
+    cache: PathBuf,
+    problems: Vec<String>,
+}
+
+impl Repositories {
+    /// Maven Central, the repositories that the build files name, then those of Google (Android) and of
+    /// the Gradle plugins.
+    pub fn of(at: &Place) -> Result<Repositories> {
+        let cache = at.cache.join("maven");
+        let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
+            Some(list) => list.split_whitespace().map(String::from).collect(),
+            None => {
+                let files = if Tool::of(&at.tree).is_some() { build_files(&at.tree)? } else { Vec::new() };
+                let texts = files.iter().map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
+                let mut urls: Vec<String> = Vec::new();
+                for url in std::iter::once(CENTRAL.to_string()).chain(texts.iter().flat_map(|t| named(t))).chain([GOOGLE.into(), PLUGINS.into()]) {
+                    let url = url.trim_end_matches('/').to_string();
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                }
+                urls
+            }
+        };
+        Ok(Repositories { urls, cache, problems: Vec::new() })
+    }
+
+    /// One file of a library, from the first repository that has it, into the cache.
+    pub fn file(&mut self, at: &Coordinate, end: &str) -> Option<PathBuf> {
+        let local = path(&self.cache, at, end);
+        if local.is_file() {
+            return Some(local);
+        }
+        for url in &self.urls {
+            let address = path(Path::new(""), at, end);
+            match registry::download(&format!("{url}/{}", address.display()), &local, None) {
+                Ok(false) => continue,
+                Err(e) => {
+                    self.problems.push(format!("{e:#}"));
+                    continue;
+                }
+                Ok(true) => {}
+            }
+            // A web page under the same address is no archive.
+            if end == ".pom" || std::fs::File::open(&local).is_ok_and(|f| zip::ZipArchive::new(f).is_ok()) {
+                return Some(local);
+            }
+            if let Err(e) = std::fs::remove_file(&local) {
+                self.problems.push(format!("cannot remove {}: {e}", local.display()));
+            }
+        }
+        None
+    }
+
+    /// The compiled archive of a library. An Android library keeps it in a file `classes.jar`.
+    pub fn compiled(&mut self, at: &Coordinate) -> Result<Option<PathBuf>> {
+        if let Some(jar) = self.file(at, ".jar") {
+            return Ok(Some(jar));
+        }
+        let Some(aar) = self.file(at, ".aar") else { return Ok(None) };
+        let open = || format!("cannot read {}", aar.display());
+        let mut packed = zip::ZipArchive::new(std::fs::File::open(&aar).with_context(open)?).with_context(open)?;
+        let Ok(mut classes) = packed.by_name("classes.jar") else { return Ok(None) };
+        let jar = aar.with_extension("classes.jar");
+        let mut file = std::fs::File::create(&jar).with_context(|| format!("cannot write {}", jar.display()))?;
+        std::io::copy(&mut classes, &mut file).with_context(|| format!("cannot write {}", jar.display()))?;
+        Ok(Some(jar))
+    }
+
+    /// The newest stable version that the first repository with this library knows.
+    pub fn newest(&mut self, group: &str, artifact: &str) -> Option<String> {
+        for url in &self.urls {
+            let body = match registry::get(&format!("{url}/{}/{artifact}/maven-metadata.xml", group.replace('.', "/"))) {
+                Ok(Some(body)) => body,
+                Ok(None) => continue,
+                Err(e) => {
+                    self.problems.push(format!("{e:#}"));
+                    continue;
+                }
+            };
+            let text = String::from_utf8_lossy(&body);
+            let Some(page) = xml::parse(&text) else { continue };
+            let versions = page.descendants().filter(|n| n.tag_name().name() == "version").filter_map(|n| n.text()).map(|t| t.trim().to_string()).filter(|v| safe(v));
+            let (stable, other): (Vec<String>, Vec<String>) = versions.partition(|v| !is_unstable(v));
+            if let Some(newest) = stable.into_iter().max_by_key(|v| order(v)).or_else(|| other.into_iter().max_by_key(|v| order(v))) {
+                return Some(newest);
+            }
+        }
+        None
+    }
+
+    /// Where this call looked, for an error message.
+    pub fn tried(&self) -> String {
+        let problems = if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems[..self.problems.len().min(3)].join("; ")) };
+        format!(" Tried: {}.{problems}", self.urls.join(", "))
+    }
+}
+
+/// The repositories that a build file names.
+fn named(text: &str) -> Vec<String> {
+    static GRADLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"maven\s*(?:\(\s*(?:url\s*=\s*)?(?:uri\()?|\{[^}]*?url\s*=?\s*(?:uri\()?)\s*["'](https://[^"'\s]+)["']"#).expect("the pattern is valid"));
+    static MAVEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<(?:pluginR|r)epository>.*?<url>\s*(https://[^<\s]+?)\s*</url>").expect("the pattern is valid"));
+    GRADLE.captures_iter(text).chain(MAVEN.captures_iter(text)).map(|c| c[1].to_string()).collect()
+}
+
+fn is_unstable(version: &str) -> bool {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)snapshot|alpha|beta|preview|[.-](?:rc|cr|m|ea|eap|dev)[.-]?\d*$").expect("the pattern is valid"));
+    MARKS.is_match(version)
+}
+
+/// A part of a version, to compare two. A word comes after a number, as `1.0.Final` after `1.0`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Number(u64),
+    Word(String),
+}
+
+fn order(version: &str) -> Vec<Part> {
+    static PARTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+|[A-Za-z]+").expect("the pattern is valid"));
+    PARTS.find_iter(version).map(|p| p.as_str().parse().map_or_else(|_| Part::Word(p.as_str().into()), Part::Number)).collect()
+}
+
+/// The names of the modules of a parent file.
+pub fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<Vec<String>> {
+    let Some(file) = places.file(parent, ".pom") else { return Ok(Vec::new()) };
+    let text = files::text(&file)?;
+    let found =
+        xml::parse(&text).map(|pom| xml::all(pom.root_element(), "modules/module").iter().map(|m| m.text().unwrap_or_default().trim().to_string()).filter(|m| safe(m)).collect());
+    Ok(found.unwrap_or_default())
+}
+
+/// More parents than any library has.
+const MOST_PARENTS: usize = 6;
+
+/// The repository and the home page that the pom file of a library names, or the next parent that names
+/// one.
+pub fn origin(places: &mut Repositories, at: &Coordinate) -> Result<Origin> {
+    let (mut next, mut found) = (Some(at.clone()), Origin::default());
+    for _ in 0..MOST_PARENTS {
+        let Some(file) = next.take().and_then(|at| places.file(&at, ".pom")) else { break };
+        let text = files::text(&file)?;
+        let Some(pom) = xml::parse(&text) else { break };
+        let root = pom.root_element();
+        let code = ["scm/url", "scm/connection", "scm/developerConnection"].map(|path| xml::text(root, path));
+        let own = code
+            .iter()
+            .map(|c| origin::of(Some(c), [Some(&xml::text(root, "url")), None]))
+            .find(|o| o.repository.is_some())
+            .unwrap_or_else(|| origin::of(None, [Some(&xml::text(root, "url")), None]));
+        found.repository = found.repository.or(own.repository);
+        found.pages = found.pages.or(own.pages);
+        if found.repository.is_some() {
+            break;
+        }
+        next = xml::all(root, "parent").first().and_then(|p| Coordinate::of(*p));
+    }
+    Ok(found)
+}
+
+/// The library behind a Gradle plugin id. Its marker file names it.
+pub fn plugin(places: &mut Repositories, id: &str, version: Option<String>) -> Result<Option<Coordinate>> {
+    let artifact = format!("{id}.gradle.plugin");
+    let Some(version) = version.or_else(|| places.newest(id, &artifact)) else { return Ok(None) };
+    let Some(file) = places.file(&Coordinate { group: id.into(), artifact, version }, ".pom") else { return Ok(None) };
+    let text = files::text(&file)?;
+    Ok(xml::parse(&text).and_then(|pom| Coordinate::of(*xml::all(pom.root_element(), "dependencies/dependency").first()?)))
+}
+
+/// Names that the registries do not have, so that the next call does not ask again.
+pub struct Absent {
+    file: PathBuf,
+    names: BTreeSet<String>,
+}
+
+impl Absent {
+    /// A list that is missing or broken is empty: the next calls fill it again.
+    pub fn read(at: &Place) -> Absent {
+        let file = at.cache.join("maven-absent.json");
+        let names = files::text(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Absent { file, names }
+    }
+
+    pub fn has(&self, at: &Coordinate) -> bool {
+        self.names.contains(&at.to_string())
+    }
+
+    pub fn add(&mut self, at: &Coordinate) {
+        self.names.insert(at.to_string());
+    }
+
+    pub fn write(&self) -> Result<()> {
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
+        }
+        let text = serde_json::to_string(&self.names).context("cannot write the list of absent libraries")?;
+        std::fs::write(&self.file, text).with_context(|| format!("cannot write {}", self.file.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_candidate_is_no_stable_version() {
+        for (version, unstable) in [("1.0", false), ("2.0-RC1", true), ("3.0.0.CR2", true), ("1.0-M3", true), ("5.0.0.Final", false), ("1.2-SNAPSHOT", true), ("33.0-jre", false)] {
+            assert_eq!(is_unstable(version), unstable, "{version}");
+        }
+        assert!(order("1.10") > order("1.9") && order("1.0.Final") > order("1.0") && order("1.0.1") > order("1.0"));
+    }
+
+    #[test]
+    fn a_build_file_names_its_repositories() {
+        let text = "repositories { maven { url = uri(\"https://a.example/x\") } maven(\"https://b.example\")\n maven { name = 'c'\n url 'https://c.example/' } }";
+        assert_eq!(named(text), ["https://a.example/x", "https://b.example", "https://c.example/"]);
+        assert_eq!(named("<repository><id>d</id>\n<url> https://d.example </url></repository>"), ["https://d.example"]);
+    }
+
+    #[test]
+    fn quotes_keep_a_word_together() {
+        assert_eq!(words("-B '-Dmaven.repo.local=/a b' -q"), ["-B", "-Dmaven.repo.local=/a b", "-q"]);
+    }
+}

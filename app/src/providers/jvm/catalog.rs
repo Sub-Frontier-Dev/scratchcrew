@@ -1,0 +1,141 @@
+//! The libraries that a build can add by name: those that platforms manage, and those of the version
+//! catalogs of Gradle.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use roxmltree::Node;
+use toml::Value;
+
+use super::build::Coordinate;
+use super::{build_files, maven};
+use crate::providers::{files, xml};
+
+/// The properties of a pom file, which fill the marks `${name}` of its versions.
+struct Properties(BTreeMap<String, String>);
+
+impl Properties {
+    fn of(root: Node) -> Properties {
+        let mut values: BTreeMap<String, String> =
+            xml::all(root, "properties/*").iter().map(|p| (p.tag_name().name().to_string(), p.text().unwrap_or_default().trim().to_string())).collect();
+        let own = [xml::text(root, "version"), xml::text(root, "parent/version")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+        values.insert("project.version".into(), own);
+        Properties(values)
+    }
+
+    /// The library of an element, with its marks filled. None if one has no value.
+    fn coordinate(&self, node: Node) -> Option<Coordinate> {
+        let [group, artifact, version] = ["groupId", "artifactId", "version"].map(|field| {
+            let text = xml::text(node, field);
+            text.split("${").enumerate().fold(String::new(), |filled, (at, part)| match part.split_once('}').filter(|_| at > 0) {
+                Some((name, rest)) => filled + self.0.get(name).map_or("${", String::as_str) + rest,
+                None => filled + part,
+            })
+        });
+        Coordinate::new(&group, &artifact, &version)
+    }
+}
+
+/// The libraries that platform files manage. A file that is gone or broken manages nothing.
+pub fn managed(poms: &BTreeSet<PathBuf>) -> BTreeSet<Coordinate> {
+    let mut found = BTreeSet::new();
+    for text in poms.iter().filter_map(|p| files::text(p).ok()) {
+        if let Some(pom) = xml::parse(&text) {
+            let properties = Properties::of(pom.root_element());
+            found.extend(xml::all(pom.root_element(), "dependencyManagement/dependencies/dependency").into_iter().filter_map(|d| properties.coordinate(d)));
+        }
+    }
+    found
+}
+
+/// The platform files that the pom files of a Maven project import or inherit from their parents, such
+/// as the platform of Spring Boot.
+pub fn imported(folder: &Path, store: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut found = BTreeSet::new();
+    let mut todo: Vec<PathBuf> = build_files(folder)?.into_iter().filter(|p| files::name(p) == "pom.xml").collect();
+    while let Some(path) = todo.pop() {
+        let Ok(text) = files::text(&path) else { continue };
+        let Some(pom) = xml::parse(&text) else { continue };
+        let (root, properties) = (pom.root_element(), Properties::of(pom.root_element()));
+        let imports = xml::all(root, "dependencyManagement/dependencies/dependency").into_iter().filter(|d| xml::text(*d, "scope") == "import");
+        for at in imports.chain(xml::all(root, "parent")).filter_map(|d| properties.coordinate(d)) {
+            let pom = maven::path(store, &at, ".pom");
+            if pom.is_file() && found.insert(pom.clone()) {
+                todo.push(pom);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The libraries and plugins of the version catalogs of a Gradle build. A plugin is its marker:
+/// `id:id.gradle.plugin:version`.
+pub fn libraries(tree: &Path) -> Result<BTreeSet<Coordinate>> {
+    let catalogs = build_files(tree)?.into_iter().filter(|p| files::name(p).ends_with(".versions.toml"));
+    Ok(catalogs.flat_map(|path| entries(&files::toml(&path))).collect())
+}
+
+fn entries(catalog: &toml::Table) -> Vec<Coordinate> {
+    let section = |name: &str| catalog.get(name).and_then(Value::as_table).into_iter().flat_map(toml::Table::values);
+    // A version, a reference to [versions], or a table with "strictly" or "require".
+    let version = |entry: &Value| -> Option<String> {
+        let value = entry.get("version")?;
+        let value = match value.get("ref").and_then(Value::as_str) {
+            Some(name) => catalog.get("versions")?.get(name)?,
+            None => value,
+        };
+        let rich = || ["strictly", "require", "prefer"].iter().find_map(|k| value.get(k));
+        value.as_str().or_else(|| rich()?.as_str()).map(String::from)
+    };
+    let text = |entry: &Value, name: &str| entry.get(name).and_then(Value::as_str).map(String::from);
+    let library = |entry: &Value| {
+        let line = match entry.as_str() {
+            Some(line) => line.to_string(),
+            None => format!("{}:{}", text(entry, "module").or_else(|| Some(format!("{}:{}", text(entry, "group")?, text(entry, "name")?)))?, version(entry)?),
+        };
+        match line.split(':').collect::<Vec<_>>()[..] {
+            [group, artifact, version] => Coordinate::new(group, artifact, version),
+            _ => None,
+        }
+    };
+    let plugin = |entry: &Value| {
+        let (id, version) = match entry.as_str() {
+            Some(line) => line.split_once(':').map(|(id, version)| (id.to_string(), version.to_string()))?,
+            None => (text(entry, "id")?, version(entry)?),
+        };
+        Coordinate::new(&id, &format!("{id}.gradle.plugin"), &version)
+    };
+    section("libraries").filter_map(library).chain(section("plugins").filter_map(plugin)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_form_of_a_catalog_entry_names_a_library() {
+        let table = r#"
+            [versions]
+            one = "1.0"
+            rich = { strictly = "2.0" }
+            [libraries]
+            line = "a:line:0.1"
+            module = { module = "a:module", version.ref = "one" }
+            parts = { group = "a", name = "parts", version.ref = "rich" }
+            platform = { module = "a:no-version" }
+            [plugins]
+            demo = { id = "a.demo", version = "3.0" }
+        "#;
+        let found: Vec<String> = entries(&table.parse().unwrap()).iter().map(Coordinate::to_string).collect();
+        assert_eq!(found.iter().collect::<BTreeSet<_>>(), ["a:line:0.1", "a:module:1.0", "a:parts:2.0", "a.demo:a.demo.gradle.plugin:3.0"].map(String::from).iter().collect());
+    }
+
+    #[test]
+    fn a_property_fills_its_mark() {
+        let pom = xml::parse("<project><version>9</version><properties><v>1.2</v></properties><a><groupId>g</groupId><artifactId>x-${v}</artifactId><version>${project.version}</version></a><b><groupId>g</groupId><artifactId>x</artifactId><version>${none}</version></b></project>").unwrap();
+        let (root, properties) = (pom.root_element(), Properties::of(pom.root_element()));
+        assert_eq!(properties.coordinate(xml::all(root, "a")[0]).unwrap().to_string(), "g:x-1.2:9");
+        assert_eq!(properties.coordinate(xml::all(root, "b")[0]), None);
+    }
+}

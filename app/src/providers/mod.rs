@@ -1,0 +1,185 @@
+//! The providers that come with `scratchcrew`. Each one knows one language or package system: which
+//! libraries a repository uses, and where their sources are. `docs/providers.md` describes the
+//! calls and the fields. The index starts each call as a process of its own, `scratchcrew provider
+//! NAME CALL`, so that a build tool, which runs files of the project, stays in the sandbox.
+
+mod dotnet;
+mod files;
+mod go;
+mod jvm;
+mod node;
+mod origin;
+mod python;
+pub(crate) mod registry;
+mod rust;
+mod tool;
+mod xml;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use crate::index::provider::{Library, Origin};
+
+/// One language or package system.
+trait Provider: Sync {
+    fn name(&self) -> &'static str;
+
+    /// The name patterns of the build files. A `*` stands for any text.
+    fn build_files(&self) -> &'static [&'static str];
+
+    /// The folders of packages that this provider reads sources from.
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    /// The libraries of the repository. Nothing for a repository without this language.
+    fn list(&self, at: &Place) -> Result<Vec<Library>>;
+
+    /// The libraries next to the direct ones, each with the field `near`.
+    fn related(&self, at: &Place) -> Result<Vec<Library>>;
+
+    /// Where a library of [`Provider::list`] comes from, as far as its package says so.
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin>;
+
+    /// One library from its registry. None if the name does not have the form of this registry.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>>;
+
+    /// Write the sources of a library with the field `fetch` into `target`.
+    fn fetch(&self, _key: &str, _target: &Path) -> Result<()> {
+        bail!("the provider {} names each source by its place and has nothing to write", self.name())
+    }
+}
+
+/// Where the direct libraries and the standard libraries come from.
+fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
+    // The call only reads, also when the caller may build.
+    let libraries = provider.list(&Place { build_in: None, ..at.clone() })?;
+    let named = |library: &Library| {
+        let found = provider.origin(at, library)?;
+        // Without its sources, a library counts only if its package is here and names a repository.
+        if library.missing.is_some() && !library.standard && found.repository.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version: library.version.trim_end_matches("-signatures").into(), ..found }))
+    };
+    libraries.iter().filter(|l| l.direct && l.manages.is_empty()).filter_map(|l| named(l).transpose()).collect()
+}
+
+const ALL: [&dyn Provider; 6] = [&rust::Rust, &jvm::Jvm, &node::Node, &python::Python, &go::Go, &dotnet::Dotnet];
+
+/// The names of the providers that come with `scratchcrew`.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|p| p.name())
+}
+
+/// Where a call works.
+#[derive(Clone)]
+struct Place {
+    tree: PathBuf,
+    /// Results of this repository, which all its work trees share.
+    state: PathBuf,
+    /// Results that all repositories share.
+    cache: PathBuf,
+    /// The build tool may run in this folder.
+    build_in: Option<PathBuf>,
+}
+
+impl Place {
+    fn from_env(tree: &str) -> Result<Place> {
+        let folder = |name: &str| std::env::var_os(name).map(PathBuf::from).with_context(|| format!("the variable {name} is not set"));
+        Ok(Place {
+            tree: Path::new(tree).canonicalize().with_context(|| format!("cannot open the folder {tree}"))?,
+            state: folder("SCRATCHCREW_STATE")?,
+            cache: folder("SCRATCHCREW_CACHE")?,
+            build_in: set("SCRATCHCREW_BUILD_IN").map(PathBuf::from),
+        })
+    }
+}
+
+/// The value of a variable that is set and not empty.
+fn set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Run `scratchcrew provider NAME ARGUMENTS` and print the answer.
+pub fn call(name: &str, arguments: &[String]) -> Result<()> {
+    let provider = ALL.iter().find(|p| p.name() == name).with_context(|| format!("there is no provider {name}, only {}", names().collect::<Vec<_>>().join(", ")))?;
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let libraries = match words[..] {
+        ["list", tree] => provider.list(&Place::from_env(tree)?)?,
+        ["related", tree] => provider.related(&Place::from_env(tree)?)?,
+        ["resolve", tree, name] => provider.resolve(&Place::from_env(tree)?, name, None)?.into_iter().collect(),
+        ["resolve", tree, name, version] => provider.resolve(&Place::from_env(tree)?, name, Some(version))?.into_iter().collect(),
+        ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
+        ["fetch", key, target] => return provider.fetch(key, Path::new(target)),
+        ["build-files"] => return print(provider.build_files().iter().map(|p| p.to_string())),
+        ["caches"] => return print(provider.caches()?.iter().map(|p| p.display().to_string())),
+        // A newer scratchcrew can have more calls. A provider is silent about a call that it does not know.
+        _ => return Ok(()),
+    };
+    print(json(&libraries)?.into_iter())
+}
+
+fn json(answers: &[impl serde::Serialize]) -> Result<Vec<String>> {
+    answers.iter().map(serde_json::to_string).collect::<Result<_, _>>().context("cannot write the answer as JSON")
+}
+
+fn print(lines: impl Iterator<Item = String>) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for line in lines {
+        writeln!(out, "{line}").context("cannot print the answer")?;
+    }
+    Ok(())
+}
+
+/// True if `text` has only letters and digits of ASCII and the characters of `more`, and starts with a
+/// letter, a digit or a character of `first`. Names and versions come from files of a project and
+/// become parts of paths and addresses, so `..` is never one.
+fn is_word(text: &str, first: &str, more: &str) -> bool {
+    text != ".." && text.starts_with(|c: char| c.is_ascii_alphanumeric() || first.contains(c)) && text.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+}
+
+/// The numbers of a version, to compare two versions.
+fn numbers(version: &str) -> Vec<u64> {
+    version.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap_or(u64::MAX)).collect()
+}
+
+/// `name@version` as its two parts. An `@` at the start belongs to the name.
+fn at_version(name: &str) -> (&str, Option<&str>) {
+    match name.rfind('@') {
+        Some(at) if at > 0 => (&name[..at], Some(&name[at + 1..]).filter(|v| !v.is_empty())),
+        _ => (name, None),
+    }
+}
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_never_leaves_its_folder() {
+        for (text, good) in [("serde", true), ("1.2.3-rc.1+b", true), ("", false), ("..", false), ("../x", false), ("-flag", false), ("a b", false), ("é", false)] {
+            assert_eq!(is_word(text, "", "._+-"), good, "{text}");
+        }
+        assert!(is_word("_x", "_", "_"));
+    }
+
+    #[test]
+    fn a_scope_is_no_version() {
+        assert_eq!(at_version("@scope/name"), ("@scope/name", None));
+        assert_eq!(at_version("@scope/name@1.2"), ("@scope/name", Some("1.2")));
+        assert_eq!(at_version("name@"), ("name", None));
+    }
+
+    #[test]
+    fn a_version_compares_by_its_numbers() {
+        assert!(numbers("1.10.0") > numbers("1.9.3"));
+        assert_eq!(numbers("go1.22.1"), [1, 22, 1]);
+    }
+}

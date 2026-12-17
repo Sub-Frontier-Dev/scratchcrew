@@ -1,0 +1,140 @@
+# Where the documentation of a library lies, if neither its package nor DevDocs says so. A file
+# docs.toml in the settings folder of scratchcrew has the same form and comes first.
+#
+# for         libraries as "ecosystem:name", with * for any text, or "host/owner/repository" of the
+#             code. Libraries that the project does not name itself count too.
+# devdocs     the name in DevDocs, without a version
+# repository  the https address of a git repository, and folders in it. Without folders,
+#             scratchcrew looks for folders with a usual name, such as docs.
+# skip        pages of DevDocs to leave out, by the start of their path
+# none        true: do not look for pages, as the code graph already holds all of them
+
+# Languages. The code graph has their API, so only the guides count.
+[[docs]]
+for = ["rust:std"]
+devdocs = "rust"
+skip = ["std/", "core/", "alloc/", "proc_macro/", "test/"]
+
+[[docs]]
+for = ["python:std"]
+devdocs = "python"
+
+[[docs]]
+for = ["go:std"]
+devdocs = "go"
+
+[[docs]]
+for = ["jdk:std", "maven:maven-api"]
+none = true
+
+[[docs]]
+for = ["dotnet:std"]
+repository = "https://github.com/dotnet/docs"
+folders = ["docs/csharp", "docs/fundamentals", "docs/standard", "docs/core"]
+
+[[docs]]
+for = ["dotnet:aspnet", "github.com/dotnet/aspnetcore", "nuget:Microsoft.AspNetCore.*"]
+repository = "https://github.com/dotnet/AspNetCore.Docs"
+folders = ["aspnetcore"]
+
+[[docs]]
+for = ["npm:std"]
+devdocs = "typescript"
+
+[[docs]]
+for = ["npm:@types/node"]
+devdocs = "node"
+
+[[docs]]
+for = ["npm:@types/*"]
+none = true
+
+[[docs]]
+for = ["github.com/JetBrains/kotlin", "maven:org.jetbrains.kotlin.*"]
+devdocs = "kotlin"
+skip = ["api/"]
+
+# Frameworks whose guides have a repository of their own, or that come in through another library.
+[[docs]]
+for = ["maven:org.springframework.spring-*"]
+repository = "https://github.com/spring-projects/spring-framework"
+folders = ["framework-docs/modules/ROOT/pages"]
+
+[[docs]]
+for = ["github.com/ktorio/ktor", "maven:io.ktor.*"]
+repository = "https://github.com/ktorio/ktor-documentation"
+folders = ["topics"]
+
+[[docs]]
+for = ["github.com/dotnet/efcore", "nuget:Microsoft.EntityFrameworkCore*"]
+repository = "https://github.com/dotnet/EntityFramework.Docs"
+folders = ["entity-framework/core"]
+
+[[docs]]
+for = ["github.com/gradle/gradle", "gradle:gradle-api"]
+repository = "https://github.com/gradle/gradle"
+folders = ["platforms/documentation/docs/src/docs/userguide"]
+
+[[docs]]
+for = ["github.com/microsoft/playwright-python", "github.com/microsoft/playwright-java", "github.com/microsoft/playwright-dotnet"]
+repository = "https://github.com/microsoft/playwright"
+folders = ["docs/src"]
+
+# The guides of dotnet:std describe these packages. Their repositories hold notes for contributors.
+[[docs]]
+for = ["github.com/dotnet/dotnet", "github.com/dotnet/runtime"]
+none = true
+
+[[docs]]
+for = ["npm:eslint-plugin-react-hooks"]
+devdocs = "react"
+
+[[docs]]
+for = ["npm:@nestjs/*"]
+repository = "https://github.com/nestjs/docs.nestjs.com"
+folders = ["content"]
+
+[[docs]]
+for = ["npm:prisma", "npm:@prisma/*"]
+repository = "https://github.com/prisma/docs"
+folders = ["apps/docs/content/docs"]
+
+[[docs]]
+for = ["npm:react-hook-form"]
+repository = "https://github.com/react-hook-form/documentation"
+folders = ["src/content"]
+
+[[docs]]
+for = ["go:gorm.io/gorm"]
+repository = "https://github.com/go-gorm/gorm.io"
+folders = ["pages/docs"]
+
+[[docs]]
+for = ["go:github.com/gin-gonic/gin"]
+repository = "https://github.com/gin-gonic/website"
+folders = ["src/content/docs/en"]
+
+[[docs]]
+for = ["go:github.com/labstack/echo*"]
+repository = "https://github.com/labstack/echox"
+folders = ["site/src/content/docs"]
+
+[[docs]]
+for = ["rust:tokio"]
+repository = "https://github.com/tokio-rs/website"
+folders = ["content/tokio"]
+
+[[docs]]
+for = ["rust:serde", "rust:serde_derive"]
+repository = "https://github.com/serde-rs/serde-rs.github.io"
+folders = ["_src"]
+
+[[docs]]
+for = ["rust:actix-web"]
+repository = "https://github.com/actix/actix-website"
+folders = ["docs"]
+
+[[docs]]
+for = ["rust:rand"]
+repository = "https://github.com/rust-random/book"
+folders = ["src"]

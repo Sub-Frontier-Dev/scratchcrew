@@ -133,7 +133,7 @@ fn error_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-fn markdown(html: &str) -> String {
+pub(crate) fn markdown(html: &str) -> String {
     htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "noscript", "svg", "template", "iframe", "head"])
         .build()

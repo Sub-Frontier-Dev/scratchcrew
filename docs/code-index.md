@@ -2,7 +2,7 @@
 
 The code index gives agents a code graph of your repository and of the libraries that it uses. A code graph is a database of classes, functions and calls. With it, an agent reads the signature of a library call in the exact version of the project. It does not write the call from memory.
 
-The graphs come from [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp). A small program for each language, a [provider](../providers/README.md), finds the libraries and their sources.
+The graphs come from [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp). For each language, a [provider](providers.md) finds the libraries and their sources.
 
 ## What it is good for
 
@@ -45,6 +45,32 @@ Agents get the same lookups as tools of the `scratchcrew` server: `code_lookup`,
 
 Direct libraries and standard libraries are indexed at once. In the background, scratchcrew also indexes the libraries next to them, such as the `-spi` and `-common` modules of a framework extension, and the libraries that a direct library uses. A worker does not wait for this.
 
+## Documentation
+
+Code shows what a library can do. Its documentation shows how it is meant to be used. scratchcrew downloads the official documentation of the languages and direct libraries of a repository, splits it into sections and makes a search index of it. Agents ask it with the tool `docs_search`, and you can too:
+
+```bash
+scratchcrew docs "retry a failed request"
+scratchcrew docs --library "react 18" "keep a value between two renders"
+```
+
+An answer shows the best sections with their address and their version. If the pages describe another version than the one that your project uses, the answer says so. `--section ID` prints one whole section.
+
+A job in the background does the download, once for each version of a documentation. A project with two versions of a library can search both, or one of them with a version in `--library`. All versions of a documentation share one index. It holds a section that did not change between two versions only once, so a patch release takes almost no space. To run the job yourself, use `scratchcrew index --docs`. After that, a search needs no network, and no question leaves your computer.
+
+The pages come from the first source that has them:
+
+1. [DevDocs](https://devdocs.io), an open collection of documentations, if it has the minor version that the project uses.
+2. The repository of the library, at the tag of the version. Without such a tag, it is the newest state, and an answer says so. scratchcrew reads Markdown, AsciiDoc and reStructuredText, and the example code that a page takes from other files.
+3. DevDocs in another version.
+4. The Javadoc archive, for a Java library without sources.
+
+The comments in the code stand next to the definitions in the code index, so there is no second index of them.
+
+Most packages name their repository. For the others, scratchcrew has a [list](../app/src/docs/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first.
+
+The search looks for words, not for their meaning. A question with the words of the documentation finds more than one with other words.
+
 ## Add a library or a source repository
 
 An agent can ask for any library by the name of its package registry, with or without a version:
@@ -86,7 +112,7 @@ scratchcrew clean --source https://github.com/OWNER/REPOSITORY@v1.2.3
 
 Without a version or a ref, `--library` and `--source` mean all of them. A library that a repository still lists stays, unless you add `--force`. `scratchcrew clean` removes only projects that scratchcrew made. A graph that you made yourself stays.
 
-After you upgrade a framework, run `scratchcrew index` in the repository first. Then `scratchcrew clean --unused` removes the old versions.
+After you upgrade a framework, run `scratchcrew index` in the repository first. Then `scratchcrew clean --unused` removes the old versions. This also removes documentation that no repository uses.
 
 ## During a task
 
@@ -110,7 +136,7 @@ The same note appears when a worker downloads library code through `web_fetch`. 
 | Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
 | C#, F# | Packages of `project.assets.json`, decompiled | nuget.org, decompiled |
 
-Where a library has no sources, a provider writes signature files. They show the public classes and functions without bodies or comments. A new language needs one small provider. See the [provider contract](../providers/README.md).
+Where a library has no sources, a provider writes signature files. They show the public classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 
 ## Who gets which tools
 

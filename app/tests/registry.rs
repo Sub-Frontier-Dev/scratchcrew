@@ -1,7 +1,7 @@
 //! The call "resolve" of each provider: one library from its package registry. The
 //! registries are folders with `file://` addresses, so these tests need no network.
 //! The tests at the end download small real packages. They run only with
-//! SCRATCHCREW_TEST_NETWORK=1. Needs python3 and tar.
+//! SCRATCHCREW_TEST_NETWORK=1. Needs tar.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -56,9 +56,8 @@ struct Answer {
 
 /// Run "PROVIDER resolve TREE ARGUMENTS" with a cache and a state folder of its own.
 fn resolve(provider: &str, tree: &Folder, cache: &Folder, arguments: &[&str], environment: &[(&str, &str)]) -> Answer {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers").join(provider);
-    let mut command = Command::new(program);
-    command.arg("resolve").arg(&tree.0).args(arguments);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+    command.args(["provider", provider]).arg("resolve").arg(&tree.0).args(arguments);
     command.env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
     std::fs::create_dir_all(cache.0.join("state")).unwrap();
     for (key, value) in environment {
@@ -184,9 +183,14 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
     let urls = repository.url();
     let environment = [("SCRATCHCREW_MAVEN_REPOSITORIES", urls.as_str())];
     let run = || {
-        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers/jvm");
-        let mut command = Command::new(program);
-        command.arg("related").arg(&tree.0).env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+        command
+            .args(["provider", "jvm"])
+            .arg("related")
+            .arg(&tree.0)
+            .env("SCRATCHCREW_CACHE", cache.0.join("cache"))
+            .env("SCRATCHCREW_STATE", cache.0.join("state"))
+            .env_remove("SCRATCHCREW_BUILD_IN");
         for (key, value) in environment {
             command.env(key, value);
         }
@@ -199,7 +203,7 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
     assert_eq!(names, [("io.q.q-ext-deployment", "io.q.q-ext"), ("io.q.q-ext-spi", "io.q.q-ext"), ("org.used.used", "io.q.q-ext")]);
     let deployment = &lines[0];
     assert!(deployment["source"].as_str().unwrap().ends_with("q-ext-deployment-1.0-sources.jar"), "{deployment}");
-    assert_eq!((&deployment["direct"], &deployment["import"]), (&Value::Null, &Value::from("import {folder}.{name};")));
+    assert_eq!((&deployment["direct"], &deployment["import"]), (&Value::from(false), &Value::from("import {folder}.{name};")));
     // The names that the registry does not have are not asked for again.
     let absent = std::fs::read_to_string(cache.0.join("cache/maven-absent.json")).unwrap();
     assert!(absent.contains("io.q:q-ext-runtime:1.0"), "{absent}");
@@ -393,8 +397,14 @@ fn dotnet_gets_the_reference_pack_of_an_older_framework_during_a_build() {
     feed.file("microsoft.netcore.app.ref/index.json", r#"{"versions": ["1.7.10", "1.7.11", "9.0.0"]}"#);
     feed.zip("microsoft.netcore.app.ref/1.7.11/microsoft.netcore.app.ref.1.7.11.nupkg", &[("ref/net1.7/System.Runtime.dll", "dll"), ("ref/net1.7/System.Net.Http.dll", "dll")]);
     let std = |build: bool| {
-        let mut command = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers/dotnet"));
-        command.arg("list").arg(&tree.0).env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+        command
+            .args(["provider", "dotnet"])
+            .arg("list")
+            .arg(&tree.0)
+            .env("SCRATCHCREW_CACHE", cache.0.join("cache"))
+            .env("SCRATCHCREW_STATE", cache.0.join("state"))
+            .env_remove("SCRATCHCREW_BUILD_IN");
         command.env("DOTNET_ROOT", &kit.0).env("SCRATCHCREW_ILSPY", &ilspy).env("SCRATCHCREW_DOTNET", &dotnet).env("SCRATCHCREW_NUGET_URL", feed.url());
         if build {
             command.env("SCRATCHCREW_BUILD_IN", &tree.0);
@@ -454,11 +464,15 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
         "graph",
         "#!/usr/bin/env python3\nimport json, sys\nasked = json.load(sys.stdin)\nanswer = {\"project\": asked.get(\"name\", \"repo\")} if sys.argv[3] == \"index_repository\" else {\"projects\": []}\nprint(json.dumps({\"content\": [{\"type\": \"text\", \"text\": json.dumps(answer)}], \"structuredContent\": answer}))\n",
     );
-    let providers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers");
+    // The program of a test links only the library, so a script starts each provider.
+    let providers = Folder::new("scratchcrew-registry");
+    for name in scratchcrew::providers::names() {
+        providers.program(name, &format!("#!/bin/sh\nexec '{}' provider {name} \"$@\"\n", env!("CARGO_BIN_EXE_scratchcrew")));
+    }
     let indexer = std::sync::Arc::new(scratchcrew::index::Indexer {
         tool,
         cache: cache.0.clone(),
-        providers: vec![providers],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),

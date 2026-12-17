@@ -16,6 +16,7 @@ pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
         Task::Hook { action } => hook(action),
         Task::Ask(args) => ask(args),
         Task::FetchHint { command } => fetch_hint(command),
+        Task::Provider { name, arguments } => provider(name, arguments),
         // These read scratchcrew.toml, and `Doctor` runs in main. Each command is named here or above, so
         // that the compiler finds a new one that neither half handles.
         Task::Doctor
@@ -29,6 +30,7 @@ pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
         | Task::Find { .. }
         | Task::Gitignore { .. }
         | Task::Lookup { .. }
+        | Task::Docs { .. }
         | Task::Artifacts { .. }
         | Task::Delegate(_)
         | Task::Check(_)
@@ -263,11 +265,20 @@ fn other_copy(view: &scratchcrew::sandbox::View, tool: &str, arguments: &serde_j
 
 /// `scratchcrew fetch-hint`. Each hint names code_index, which cannot work while scratchcrew refuses index jobs.
 fn fetch_hint(command: &str) -> Result<i32> {
-    let tool = scratchcrew::index::Indexer::from_env(Vec::new())?.tool;
+    let tool = scratchcrew::index::Indexer::from_env(Default::default())?.tool;
     if !scratchcrew::index::memory::refuses_jobs(&tool) {
         for hint in scratchcrew::source_fetch::hints(command) {
             println!("{hint}");
         }
     }
     Ok(0)
+}
+
+/// A provider waits for its downloads, which a thread of the runtime must not do.
+fn provider(name: &str, arguments: &[String]) -> Result<i32> {
+    let done = std::thread::scope(|scope| scope.spawn(|| scratchcrew::providers::call(name, arguments)).join());
+    match done {
+        Ok(done) => done.map(|()| 0),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }

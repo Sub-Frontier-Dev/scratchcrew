@@ -4,6 +4,7 @@
 The top of your task names code graph projects: one for this repository, and one for each library, in the exact version of this repository.
 
 - Never write a name of a library, a framework or a build tool from memory. Your memory is older than these versions. Look it up with `mcp__web__code_lookup`, and read its code with `mcp__web__get_code_snippet`.
+- To learn how something is done, such as a setting or a usual pattern, ask `mcp__web__docs_search`. It searches the official documentation in the versions of this repository. Use the words that the documentation would use.
 - If a compiler reports an unknown name, look for the note "Code index:" below the output. It says where the name is defined. Do not guess a second package or spelling.
 - If a library has no project, or after you changed a dependency, call `mcp__web__code_index` with the repository folder and the name of the library, such as `group:artifact` or `name@version`.
 - To find code of this repository, use `mcp__web__search_graph` for symbols and `mcp__web__search_code` for callers, messages and settings. Search before you say that something does not exist.

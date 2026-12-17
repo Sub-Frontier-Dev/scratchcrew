@@ -43,7 +43,7 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 
 ## Add a language
 
-A new language provider is the easiest first contribution. A provider is a small program that tells scratchcrew which libraries a repository uses and where their sources are. The [provider contract](providers/README.md) lists the calls that it answers. Read an existing provider, copy its shape, and test it on a small project of your language.
+A new language provider is the easiest first contribution. A provider tells scratchcrew which libraries a repository uses and where their sources are. The [provider contract](docs/providers.md) lists the calls that it answers. You can start with a small program of your own in any language. To add it to this repository, write it in Rust next to the others in `app/src/providers`, and test it on a small project of your language.
 
 ## Changes written with the help of AI
 

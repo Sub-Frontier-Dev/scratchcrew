@@ -1,6 +1,8 @@
 # Language providers
 
-A provider is a small program that knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](../docs/code-index.md).
+A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
+
+Six providers come with `scratchcrew`. Their code is in `app/src/providers`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -15,20 +17,19 @@ If a project asks for a version that this computer does not have, the provider s
 
 ## What the providers need
 
-- Python 3.11 or newer.
 - `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set, it installs a missing JDK (Temurin) or build tool. It does not change your default version.
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 
 ## Add a language
 
-Put an executable program into the folder `providers` of your `scratchcrew` settings folder, usually `~/.config/scratchcrew/providers`. A file there replaces a provider of this repository with the same name.
+Put an executable program into the folder `providers` of your `scratchcrew` settings folder, usually `~/.config/scratchcrew/providers`. It can be written in any language. It replaces a provider of `scratchcrew` with the same name.
 
 A provider runs on your computer with your rights. Read each provider before you add it, also one that an agent wrote. `scratchcrew` never takes a provider from the repository that it indexes.
 
 ### Calls
 
-`scratchcrew` starts a provider in the folder `/`.
+`scratchcrew` starts each provider as a process of its own in the folder `/`, also those that come with it. To try one of those by hand, set `SCRATCHCREW_STATE` and `SCRATCHCREW_CACHE` to empty folders and run `scratchcrew provider NAME CALL`.
 
 | Call | Task |
 |---|---|
@@ -36,6 +37,7 @@ A provider runs on your computer with your rights. Read each provider before you
 | `PROVIDER fetch KEY TARGET` | Write the sources of one library into `TARGET`. Only a library with the field `fetch` needs this call. |
 | `PROVIDER resolve FOLDER NAME [VERSION]` | Get one library from its package registry, whether the repository uses it or not. Print its JSON object, as `list` does. |
 | `PROVIDER related FOLDER` | Print the libraries next to the direct ones, as `list` does: other modules of the same library, and the libraries that a direct one uses, one level. Give each the field `near`. Print nothing if your language has none. |
+| `PROVIDER origins FOLDER` | Print where each direct library comes from, for its [documentation](code-index.md#documentation): one JSON object with `ecosystem`, `name`, `version`, and if known `repository` (the https address of its code), `pages` (the address of its documentation) and `archive` (an archive with the HTML pages of its API). |
 | `PROVIDER caches` | Print the folders of packages that you read sources from, one full path on each line, such as `~/.cargo/registry`. `scratchcrew` copies a library only from a place that workers see or from such a folder. |
 | `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. `scratchcrew` builds the index again when a change holds such a file. |
 

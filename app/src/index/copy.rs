@@ -239,7 +239,7 @@ fn from_zip(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnM
     Ok(())
 }
 
-pub(super) fn folder_bytes(folder: &Path) -> u64 {
+pub(crate) fn folder_bytes(folder: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {

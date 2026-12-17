@@ -198,7 +198,7 @@ fn index_copies(cache: &Path, own: &str) -> Vec<PathBuf> {
     let index = crate::index::Indexer {
         tool: PathBuf::new(),
         cache: cache.to_path_buf(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),

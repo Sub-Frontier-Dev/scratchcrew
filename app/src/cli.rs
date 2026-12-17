@@ -62,6 +62,26 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Task {
+    /// Search the documentation of the languages and libraries of this repository
+    Docs {
+        /// A question or some words
+        #[arg(required_unless_present = "section")]
+        question: Vec<String>,
+        /// Only the documentation of this library or language
+        #[arg(long)]
+        library: Option<String>,
+        /// Print one whole section, by the id in an earlier answer
+        #[arg(long)]
+        section: Option<String>,
+    },
+    /// Run one call of a provider of the code index. scratchcrew starts this itself, see
+    /// `docs/providers.md`.
+    #[command(hide = true)]
+    Provider {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
+    },
     /// Check that this computer and the settings are ready
     ///
     /// Prints one line for each check: ok, warn or FAIL, and for a problem the fix. It changes nothing
@@ -500,6 +520,10 @@ pub(crate) struct IndexArgs {
     /// libraries and the libraries that they use. scratchcrew starts this in the background.
     #[arg(long, conflicts_with_all = ["library", "build", "build_in", "source"])]
     pub(crate) related: bool,
+    /// Download and index the documentation of the languages and direct libraries of the last index.
+    /// scratchcrew starts this in the background.
+    #[arg(long, conflicts_with_all = ["library", "source", "related"])]
+    pub(crate) docs: bool,
     /// scratchcrew runs this for workers: the providers run in the sandbox of a worker that writes in the
     /// work tree. Without it, as by hand, they run as they are
     #[arg(long)]

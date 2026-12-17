@@ -8,7 +8,7 @@
 pub mod cache;
 mod catalog;
 pub mod clean;
-mod copy;
+pub(crate) mod copy;
 pub mod links;
 pub mod lookup;
 pub mod memory;
@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use provider::{Call, Library};
+use provider::{Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
@@ -150,7 +150,7 @@ pub struct Indexer {
     pub tool: PathBuf,
     pub cache: PathBuf,
     /// Folders with providers. A later folder wins.
-    pub providers: Vec<PathBuf>,
+    pub providers: Providers,
     /// The scratchcrew program that indexes the related libraries in the background. None: no
     /// job starts.
     pub background: Option<PathBuf>,
@@ -175,12 +175,12 @@ pub struct Indexer {
 }
 
 impl Indexer {
-    pub fn from_env(providers: Vec<PathBuf>) -> Result<Indexer> {
+    pub fn from_env(providers: Providers) -> Result<Indexer> {
         let home = crate::config::home()?;
         let cache = crate::config::cache_dir()?;
         let tool = program::locate(&home);
         // Only the real program, never a test program that links this library.
-        let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && related::most() > 0);
+        let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || crate::docs::most() > 0));
         // In the sandbox the providers are in it already. The runner says so, not a variable of the
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(crate::sandbox_run::IN_SANDBOX).is_none();
@@ -401,15 +401,15 @@ impl Indexer {
         worker_tree
     }
 
-    async fn call<'a>(&self, provider: &Path, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
+    pub(crate) async fn call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
         let caches = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
         Call { caches, ..self.plain_call(provider, tree, build_in) }
     }
 
-    fn plain_call<'a>(&self, provider: &Path, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
-        let name = provider.file_name().unwrap_or_default();
+    fn plain_call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
+        let name = provider.name();
         let repository = format!("{:016x}", hash(shared_git_folder(tree).as_os_str().as_encoded_bytes()));
-        let (state, cache) = (self.layout().state().join(name).join(repository), self.layout().shared().join(name));
+        let (state, cache) = (self.layout().state().join(&name).join(repository), self.layout().shared().join(&name));
         let for_workers = self.providers_for_workers.then_some(tree);
         Call { state, cache, build_in, for_workers, root: self.cache.clone(), caches: Vec::new(), secrets: self.secrets.clone() }
     }
@@ -419,11 +419,11 @@ impl Indexer {
     async fn caches(&self, tree: &Path) -> Vec<PathBuf> {
         let ask = || async {
             let mut caches = Vec::new();
-            for program in provider::find(&self.providers) {
+            for program in self.providers.find() {
                 let call = self.plain_call(&program, tree, None);
                 match provider::caches(&program, &call).await {
                     Ok(found) => caches.extend(found),
-                    Err(e) => tracing::debug!("provider {} names no folders of packages: {e:#}", program.display()),
+                    Err(e) => tracing::debug!("provider {} names no folders of packages: {e:#}", program.name()),
                 }
             }
             caches
@@ -436,10 +436,10 @@ impl Indexer {
     pub async fn libraries(&self, tree: &Path, build_in: Option<&Path>) -> (Vec<Library>, Vec<String>) {
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let (mut all, mut problems) = (Vec::new(), Vec::new());
-        for program in provider::find(&self.providers) {
+        for program in self.providers.find() {
             match provider::list(&program, tree, &self.call(&program, tree, build_in).await).await {
                 Ok(found) => all.extend(found),
-                Err(e) => problems.push(format!("provider {}: {e:#}", program.file_name().unwrap_or_default().to_string_lossy())),
+                Err(e) => problems.push(format!("provider {}: {e:#}", program.name())),
             }
         }
         // Two parts of a repository can name the same library.
@@ -467,7 +467,8 @@ impl Indexer {
         if let Some(key) = &library.fetch {
             let _ = std::fs::remove_dir_all(&made);
             std::fs::create_dir_all(&made)?;
-            provider::fetch(library, key, &made, &self.call(&library.provider, tree, None).await).await?;
+            let provider = library.provider.as_ref().with_context(|| format!("no provider reported {}", library.name))?;
+            provider::fetch(provider, key, &made, &self.call(provider, tree, None).await).await?;
             from.source = Some(made.clone());
         }
         let target = folder.clone();
@@ -623,6 +624,7 @@ impl Indexer {
         write_json(&self.list_file(tree), &catalog)?;
         let catalog = self.with_related(catalog);
         self.start_related(&catalog);
+        self.start_docs(&catalog);
         Ok(catalog)
     }
 
@@ -711,10 +713,10 @@ impl Indexer {
 
     pub async fn build_file_patterns(&self, tree: &Path) -> Vec<String> {
         let mut patterns = Vec::new();
-        for program in provider::find(&self.providers) {
+        for program in self.providers.find() {
             match provider::build_files(&program, &self.call(&program, tree, None).await).await {
                 Ok(found) => patterns.extend(found),
-                Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.display()),
+                Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.name()),
             }
         }
         patterns.sort();
@@ -754,10 +756,10 @@ impl Indexer {
         if name.is_empty() || words.next().is_some() {
             bail!("give one library name, and its version after a space if you want one");
         }
-        let all = provider::find(&self.providers);
-        let used: Vec<PathBuf> = all.iter().filter(|p| libraries.iter().any(|l| &l.provider == *p)).cloned().collect();
+        let all = self.providers.find();
+        let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
         let asked = match only {
-            Some(only) => all.into_iter().filter(|p| p.file_name().is_some_and(|n| n == only)).collect(),
+            Some(only) => all.into_iter().filter(|p| p.name() == only).collect(),
             None if used.is_empty() => all,
             None => used,
         };
@@ -766,7 +768,7 @@ impl Indexer {
         }
         let (mut found, mut failed) = (Vec::new(), Vec::new());
         for program in &asked {
-            let who = program.file_name().unwrap_or_default().to_string_lossy();
+            let who = program.name();
             match provider::resolve(program, tree, name, version, &self.call(program, tree, None).await).await {
                 Ok(got) => found.extend(got.into_iter().map(|mut l| {
                     l.from_registry = true;
@@ -779,7 +781,7 @@ impl Indexer {
             return Ok(found);
         }
         if failed.is_empty() {
-            let names: Vec<String> = asked.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+            let names: Vec<String> = asked.iter().map(Program::name).collect();
             bail!("the providers {} know no library of this name. Give the name in the form of its package registry, such as group:artifact for Java.", names.join(", "));
         }
         bail!("{}", failed.join(". "))
@@ -867,7 +869,7 @@ fn matching(catalog: &Catalog, words: &[String]) -> String {
     out
 }
 
-pub(super) fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(200) {
         Some((cut, _)) => format!("{}...", &line[..cut]),
@@ -881,11 +883,11 @@ fn stamp(library: &Library) -> String {
     format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }

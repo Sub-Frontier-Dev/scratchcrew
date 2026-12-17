@@ -1,5 +1,5 @@
 //! The call "list" of each provider, and the other calls that read a project: what each one
-//! names from the files of a project, without a package registry. Needs python3.
+//! names from the files of a project, without a package registry.
 
 use std::path::Path;
 use std::process::Command;
@@ -12,9 +12,14 @@ fn provider(name: &str, project: &Folder, environment: &[(&str, &Path)]) -> Vec<
 }
 
 fn provider_call(name: &str, call: &str, project: &Folder, environment: &[(&str, &Path)]) -> Vec<Value> {
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers").join(name);
-    let mut command = Command::new(program);
-    command.arg(call).arg(&project.0).env("SCRATCHCREW_STATE", project.0.join(".state")).env("SCRATCHCREW_CACHE", project.0.join(".cache")).env_remove("SCRATCHCREW_BUILD_IN");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+    command
+        .args(["provider", name])
+        .arg(call)
+        .arg(&project.0)
+        .env("SCRATCHCREW_STATE", project.0.join(".state"))
+        .env("SCRATCHCREW_CACHE", project.0.join(".cache"))
+        .env_remove("SCRATCHCREW_BUILD_IN");
     std::fs::create_dir_all(project.0.join(".state")).unwrap();
     for (key, value) in environment {
         command.env(key, value);
@@ -112,6 +117,12 @@ fn python_uses_the_virtual_environment() {
     project.file(&format!("{site}/other.py"), "");
     let lines = provider("python", &project, &[]);
     assert_eq!(one(&lines, "std")["version"], "3.12.7");
+    assert!(one(&lines, "std")["source"].as_str().unwrap().ends_with("lib/python3.12"));
+    // Fedora keeps the standard library in lib64, and some installations have none.
+    std::fs::rename(base.0.join("lib"), base.0.join("lib64")).unwrap();
+    assert!(one(&provider("python", &project, &[]), "std")["source"].as_str().unwrap().ends_with("lib64/python3.12"));
+    std::fs::remove_dir_all(base.0.join("lib64")).unwrap();
+    assert!(one(&provider("python", &project, &[]), "std")["missing"].is_string());
     assert_eq!(one(&lines, "some-lib")["parts"], serde_json::json!(["some_lib"]));
     assert_eq!(one(&lines, "some-lib")["direct"], true);
     assert_eq!(one(&lines, "other")["direct"], false);
@@ -198,8 +209,7 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     let key = package["fetch"].as_str().unwrap();
     assert!(key.contains(dll.to_str().unwrap()), "{key}");
     let out = Folder::new("scratchcrew-providers");
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers/dotnet");
-    assert!(Command::new(program).args(["fetch", key]).arg(&out.0).env("SCRATCHCREW_ILSPY", &ilspy).status().unwrap().success());
+    assert!(Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "dotnet", "fetch", key]).arg(&out.0).env("SCRATCHCREW_ILSPY", &ilspy).status().unwrap().success());
     // The namespace folders lie at the top of the copy, as the packages of Java do.
     assert!(out.0.join("Json/Lib/FromDll.cs").is_file());
     assert!(std::fs::read_to_string(tools.0.join("args")).unwrap().contains("--nested-directories"));

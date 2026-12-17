@@ -1,0 +1,211 @@
+//! The JDK that a project asks for and the API of its build tool, from this computer or from SDKMAN.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+
+use anyhow::Result;
+use regex::Regex;
+
+use super::build::Build;
+use super::{Tool, build_files, safe, sources};
+use crate::index::provider::Library;
+use crate::providers::{files, numbers, registry, set, strings, tool};
+
+fn sdkman() -> Option<PathBuf> {
+    let own = || crate::config::home().ok().map(|h| h.join(".sdkman"));
+    set("SDKMAN_DIR").map(PathBuf::from).or_else(own).filter(|home| home.join("bin/sdkman-init.sh").is_file())
+}
+
+/// Run one SDKMAN command and give its output. "n": do not make a new installation the default.
+fn sdk(home: &Path, arguments: &[&str]) -> Result<String> {
+    let script = r#"source "$1/bin/sdkman-init.sh" >/dev/null && shift && printf 'n\n' | sdk "$@""#;
+    let done = tool::run(Command::new("bash").args(["-c", script, "sdk"]).arg(home).args(arguments).env("PAGER", "cat"))?;
+    Ok(tool::lines(&done).join("\n"))
+}
+
+/// The folder of one version that SDKMAN installed, or of the current one.
+fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
+    sdkman()?.join("candidates").join(candidate).join(name).canonicalize().ok().filter(|p| p.is_dir())
+}
+
+/// A build tool without wrapper: from PATH, else the current one of SDKMAN.
+pub fn program_of(name: &str, of: Tool) -> PathBuf {
+    if tool::which(name).is_some() {
+        return name.into();
+    }
+    installed(of.name(), "current").map_or(name.into(), |home| home.join("bin").join(name))
+}
+
+/// The version of a JDK.
+fn release(home: &Path) -> Option<String> {
+    let text = files::text(&home.join("release")).ok()?;
+    let version = text.lines().find_map(|l| l.strip_prefix("JAVA_VERSION=\"")?.split_once('"')).map(|(version, _)| version.to_string());
+    version.filter(|v| safe(v))
+}
+
+/// The Java version of a release: 8 for `1.8.0_392`, 21 for `21.0.2`.
+fn major(version: &str) -> Option<u64> {
+    match numbers(version)[..] {
+        [1, second, ..] => Some(second),
+        [first, ..] => Some(first),
+        [] => None,
+    }
+}
+
+/// The Java version that the files of the project name.
+fn pinned_java(tree: &Path) -> Result<Option<u64>> {
+    static BUILD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:JavaLanguageVersion\.of\(|jvmToolchain\()\s*(\d+)|<(?:maven\.compiler\.release|maven\.compiler\.source|java\.version|release)>\s*([\d.]+)\s*<")
+            .expect("the pattern is valid")
+    });
+    let text = |name: &str| Some(tree.join(name)).filter(|p| p.is_file()).map(|p| files::text(&p)).transpose();
+    if let Some(version) = text(".sdkmanrc")?.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("java="))) {
+        return Ok(major(version));
+    }
+    if let Some(version) = text(".java-version")?.filter(|t| t.contains(|c: char| c.is_ascii_digit())) {
+        return Ok(major(&version));
+    }
+    for path in build_files(tree)? {
+        if let Some(found) = BUILD.captures(&files::text(&path)?) {
+            return Ok(found.get(1).or(found.get(2)).and_then(|v| major(v.as_str())));
+        }
+    }
+    Ok(None)
+}
+
+/// The JDKs of this computer. Those of SDKMAN come first.
+fn java_homes() -> Result<Vec<PathBuf>> {
+    let all = |folder: PathBuf| files::entries(&folder, |_| true).into_iter().rev();
+    let mut homes: Vec<PathBuf> = sdkman().into_iter().flat_map(|s| all(s.join("candidates/java"))).collect();
+    homes.extend(set("JAVA_HOME").map(PathBuf::from));
+    homes.extend(tool::which("javac").and_then(|p| p.canonicalize().ok()).and_then(|p| Some(p.parent()?.parent()?.to_path_buf())));
+    homes.extend(all(crate::config::home()?.join(".gradle/jdks")).chain(all("/usr/lib/jvm".into())));
+    homes.retain(|h| release(h).is_some());
+    Ok(homes)
+}
+
+fn sources_of(home: &Path) -> Option<PathBuf> {
+    [home.join("lib/src.zip"), home.join("src.zip")].into_iter().find(|p| p.is_file())
+}
+
+/// The newest Temurin JDK of one Java version in the list of SDKMAN.
+fn newest_temurin(list: &str, wanted: u64) -> Option<&str> {
+    let names = list.split(|c: char| !c.is_ascii_alphanumeric() && !"._+-".contains(c));
+    names
+        .filter(|n| {
+            n.strip_suffix("-tem")
+                .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || ".+".contains(c)) && major(v) == Some(wanted))
+        })
+        .max_by_key(|n| numbers(n))
+}
+
+pub fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
+    let pinned = pinned_java(tree)?;
+    let of_build = build.and_then(|b| b.jdk.clone()).and_then(|home| Some((major(&release(&home)?)?, home))).filter(|(have, _)| pinned.is_none_or(|p| p == *have));
+    let wanted = pinned.or(of_build.as_ref().map(|(have, _)| *have));
+    let fitting = || -> Result<Vec<PathBuf>> {
+        let homes = of_build.iter().map(|(_, home)| home.clone()).chain(java_homes()?);
+        Ok(homes.filter(|h| wanted.is_none() || release(h).and_then(|r| major(&r)) == wanted).collect())
+    };
+    let mut fits = fitting()?;
+    if let (true, Some(wanted), Some(home)) = (install, wanted, sdkman())
+        && !fits.iter().any(|h| sources_of(h).is_some())
+        && let Some(newest) = newest_temurin(&sdk(&home, &["list", "java"])?, wanted)
+    {
+        eprintln!("installing Java {newest} with SDKMAN");
+        sdk(&home, &["install", "java", newest])?;
+        fits = fitting()?;
+    }
+    let standard = |version: String| Library { ecosystem: "jdk".into(), name: "std".into(), version, standard: true, direct: true, ..Default::default() };
+    if let Some((home, source)) = fits.iter().find_map(|h| Some((h, sources_of(h)?))) {
+        // From Java 9 on, src.zip has a folder for each module, such as java.base.
+        let modular = registry::zip_names(&source).is_ok_and(|names| names.iter().any(|n| n.starts_with("java.base/")));
+        return Ok(sources(Library { source: Some(source), import_skip: usize::from(modular), ..standard(release(home).unwrap_or_default()) }));
+    }
+    let advice = format!("Run: sdk install java <{}.x-tem>, see: sdk list java", wanted.map_or("version".into(), |w| w.to_string()));
+    let (version, why) = match (fits.first(), wanted) {
+        (Some(home), _) => (release(home).unwrap_or_default(), format!("the JDK in {} has no src.zip", home.display())),
+        (None, Some(wanted)) => (wanted.to_string(), format!("the project asks for Java {wanted}, which is not installed")),
+        (None, None) => ("unknown".into(), "no JDK found".into()),
+    };
+    Ok(Library { missing: Some(format!("{why}. {advice}")), ..standard(version) })
+}
+
+/// The version of the build tool that the wrapper of the project names.
+fn wrapper_version(tree: &Path, of: Tool) -> Result<Option<String>> {
+    static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"gradle-([\w.-]+?)-(?:bin|all)\.zip").expect("the pattern is valid"));
+    static MAVEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"apache-maven-([\w.-]+?)-bin\.").expect("the pattern is valid"));
+    let (file, pattern) = match of {
+        Tool::Gradle => ("gradle/wrapper/gradle-wrapper.properties", &GRADLE),
+        Tool::Maven => (".mvn/wrapper/maven-wrapper.properties", &MAVEN),
+    };
+    let path = tree.join(file);
+    let text = if path.is_file() { files::text(&path)? } else { return Ok(None) };
+    Ok(pattern.captures(&text).map(|c| c[1].to_string()).filter(|v| safe(v)))
+}
+
+/// The folders where the wrapper of a build tool can keep one version.
+fn unpacked(of: Tool, version: &str) -> Result<Vec<PathBuf>> {
+    let home = crate::config::home()?;
+    let below = |folders: Vec<PathBuf>, wanted: &dyn Fn(&str) -> bool| folders.iter().flat_map(|f| files::entries(f, wanted)).collect::<Vec<_>>();
+    Ok(match of {
+        Tool::Gradle => {
+            let stores = set("GRADLE_USER_HOME").map(PathBuf::from).into_iter().chain([home.join(".gradle")]).map(|s| s.join("wrapper/dists")).collect();
+            let dists = below(stores, &|n| n.starts_with(&format!("gradle-{version}-")));
+            below(below(dists, &|_| true), &|n| n == format!("gradle-{version}"))
+        }
+        Tool::Maven => below(below(vec![home.join(".m2/wrapper/dists")], &|n| n.starts_with(&format!("apache-maven-{version}"))), &|_| true),
+    })
+}
+
+/// The API of Gradle or Maven itself, from the installed distribution. Build files use it, and it needs
+/// no working build.
+pub fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
+    let used = build.and_then(|b| b.gradle.as_ref()).filter(|_| of == Tool::Gradle);
+    let current = || installed(of.name(), "current").map(|p| files::name(&p));
+    let mut version = wrapper_version(tree, of)?.or_else(|| used.map(|u| u.version.clone())).or_else(current);
+    let find = |version: &Option<String>| -> Result<Option<PathBuf>> {
+        let Some(version) = version else { return Ok(None) };
+        let homes = used.filter(|u| u.version == *version).map(|u| u.home.clone()).into_iter().chain(unpacked(of, version)?).chain(installed(of.name(), version));
+        let has_api = |h: &PathBuf| !files::entries(&h.join("lib"), |n| n.starts_with(&format!("{}-", of.name())) && n.ends_with(".jar")).is_empty();
+        Ok(homes.into_iter().find(has_api))
+    };
+    let mut home = find(&version)?;
+    if let (None, true, Some(sdkman)) = (&home, install, sdkman()) {
+        eprintln!("installing {} {} with SDKMAN", of.name(), version.as_deref().unwrap_or_default());
+        let mut arguments = vec!["install", of.name()];
+        arguments.extend(version.as_deref());
+        sdk(&sdkman, &arguments)?;
+        version = version.or_else(current);
+        home = find(&version)?;
+    }
+    let entry = |version: String| Library { ecosystem: of.name().into(), name: format!("{}-api", of.name()), version, direct: true, ..Default::default() };
+    Ok(match (home, version) {
+        (Some(home), Some(version)) => {
+            let library = sources(entry(format!("{version}-signatures")));
+            Library { include: strings(&[".java"]), fetch: Some(home.join("lib").display().to_string()), ..library }
+        }
+        (_, version) => {
+            let missing = format!("not installed. Run: sdk install {} {}", of.name(), version.as_deref().unwrap_or_default());
+            Library { missing: Some(missing.trim().to_string()), ..entry(version.unwrap_or("unknown".into())) }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_8_has_two_names() {
+        assert_eq!((major("1.8.0_392"), major("21.0.2"), major("17"), major("none")), (Some(8), Some(21), Some(17), None));
+    }
+
+    #[test]
+    fn the_newest_temurin_of_a_version_wins() {
+        let list = " Temurin | | 21.0.9 | tem | | 21.0.9-tem \n | 21.0.10 | tem | installed | 21.0.10-tem\n | 17.0.2-tem | 21.0.99-graal | 21.0.11-x-tem";
+        assert_eq!(newest_temurin(list, 21), Some("21.0.10-tem"));
+        assert_eq!(newest_temurin(list, 11), None);
+    }
+}

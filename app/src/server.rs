@@ -221,22 +221,29 @@ impl App {
             repo: Option<std::path::PathBuf>,
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
-        let tree = match input.repo.filter(|r| r.is_absolute()) {
-            Some(repo) => Some(index::work_tree(&repo).map_err(|e| format!("{e:#}"))?),
-            None => None,
-        };
-        let home = match (caller, &tree) {
-            (Caller::Repo(home), _) => home.clone(),
-            (Caller::Owner, Some(tree)) => index::git_home(tree).map_err(|e| format!("{e:#}"))?,
-            (Caller::Owner, None) => return Err("give repo: the full path of a folder in the repository".into()),
-        };
-        if let Some(tree) = &tree
-            && index::git_home(tree).ok().as_ref() != Some(&home)
-        {
-            return Err(format!("{} is not a work tree of the repository of this worker", tree.display()));
-        }
+        let (tree, home) = repository(caller, input.repo)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
         self.index.lookup(&catalogs, Some(&home), &input.name).await.map_err(|e| self.failed(caller, e))
+    }
+
+    async fn docs_search(&self, caller: &Caller, arguments: JsonObject) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Input {
+            #[serde(alias = "query", alias = "text")]
+            question: Option<String>,
+            library: Option<String>,
+            section: Option<String>,
+            repo: Option<std::path::PathBuf>,
+        }
+        let input: Input = parse(&self.worker_dir, arguments)?;
+        // The pages are public, so one section needs no check of the repository.
+        if let Some(section) = input.section.filter(|s| !s.trim().is_empty()) {
+            return self.index.docs_section(&section).await.map_err(|e| format!("{e:#}"));
+        }
+        let question = input.question.filter(|q| !q.trim().is_empty()).ok_or("give question: what you want to know, in plain words")?;
+        let (tree, home) = repository(caller, input.repo)?;
+        let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
+        self.index.search_docs(&catalogs, &question, input.library.as_deref()).await.map_err(|e| format!("{e:#}"))
     }
 
     /// The text of a failed tool call. A worker gets a note in place of a refused index job,
@@ -256,6 +263,7 @@ impl App {
             "code_libraries" => self.code(caller, false, arguments).await.map(success),
             "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, name, arguments).await.map(success),
             "code_lookup" => self.code_lookup(caller, arguments).await.map(success),
+            "docs_search" => self.docs_search(caller, arguments).await.map(success),
             _ if GRAPH_TOOLS.contains(&name) => self.graph(caller, name, arguments).await.map(success),
             _ => self.pool.agent_call(owner, name, arguments).await,
         };
@@ -401,6 +409,26 @@ fn asked_name(arguments: &JsonObject) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The work tree that a call names, if it names one, and the repository of the caller. A worker reaches
+/// only its own repository.
+fn repository(caller: &Caller, repo: Option<std::path::PathBuf>) -> Result<(Option<std::path::PathBuf>, std::path::PathBuf), String> {
+    let tree = match repo.filter(|r| r.is_absolute()) {
+        Some(repo) => Some(index::work_tree(&repo).map_err(|e| format!("{e:#}"))?),
+        None => None,
+    };
+    let home = match (caller, &tree) {
+        (Caller::Repo(home), _) => home.clone(),
+        (Caller::Owner, Some(tree)) => index::git_home(tree).map_err(|e| format!("{e:#}"))?,
+        (Caller::Owner, None) => return Err("give repo: the full path of a folder in the repository".into()),
+    };
+    if let Some(tree) = &tree
+        && index::git_home(tree).ok().as_ref() != Some(&home)
+    {
+        return Err(format!("{} is not a work tree of the repository of this worker", tree.display()));
+    }
+    Ok((tree, home))
+}
+
 fn success(text: String) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(text)])
 }
@@ -441,6 +469,19 @@ fn lookup_all_tool() -> Tool {
         json!({"type": "object", "required": ["name"], "properties": {
             "name": {"type": "string", "description": "a name such as QuarkusTest, without package"},
             "repo": {"type": "string", "description": "full path of a folder in the repository, to search its own project too"}
+        }}),
+    )
+}
+
+fn docs_tool() -> Tool {
+    tool(
+        "docs_search",
+        "Search the official documentation of the languages and libraries of your repository, in their versions. Good for how something is done: guides, settings and examples. For the exact signature of a name, use code_lookup.",
+        json!({"type": "object", "properties": {
+            "question": {"type": "string", "description": "what you want to know, with the words that the documentation would use, such as: retry a failed payment request"},
+            "library": {"type": "string", "description": "only the documentation of this library or language, such as python or react. Add the version if the project uses several: react 18"},
+            "section": {"type": "string", "description": "the id of a section from an earlier answer, to read all of it. Then no question is needed."},
+            "repo": {"type": "string", "description": "full path of a folder in the repository. A worker does not need it."}
         }}),
     )
 }
@@ -512,6 +553,9 @@ fn tools_for(code: Option<&str>) -> Vec<Tool> {
     }
     if builds || wanted.contains(&"short") {
         tools.push(lookup_all_tool());
+    }
+    if builds {
+        tools.push(docs_tool());
     }
     tools
 }
@@ -589,7 +633,7 @@ impl ServerHandler for Handler {
 fn with_work_folder(tool: &str, arguments: &mut JsonObject, caller: &Caller, work: Option<&str>) {
     let named = arguments.get("repo").and_then(Value::as_str).is_some_and(|r| !r.trim().is_empty());
     if let (Caller::Repo(_), Some(work), false) = (caller, work, named)
-        && ["code_index", "code_libraries", "code_lookup"].contains(&tool)
+        && ["code_index", "code_libraries", "code_lookup", "docs_search"].contains(&tool)
     {
         arguments.insert("repo".into(), Value::String(work.into()));
     }

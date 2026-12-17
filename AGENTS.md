@@ -33,7 +33,7 @@ Each kind of logic has one home. Put it there. A smaller change in another place
 - The config of crewhand comes from typed structs in `app/src/crewhand.rs` and `app/src/harness.rs`, never from `format!` or `printf`.
 - A prompt is the whole text that a role gets, not one file. After a change, read the whole prompt of each role that the change reaches, in the order of `worker/prompts/roles.toml`. Each line must apply to the role, be possible with its tools, and agree with every other line.
 - Text that a model reads lives in `worker/prompts`. This is also true for text that `scratchcrew` or a script builds. The code fills placeholders in the file, as `app/src/review_task.rs` does. No sentence for a model goes into a Rust string or a shell `printf`.
-- Knowledge of a language, a framework or a build tool lives only in data that names it: the providers in `providers/` and the lists of toolchains and caches of the sandbox. Prompts, checks, the plan format and all control flow stay neutral. The harness must work for a Lua project as well as for a Kotlin project.
+- Knowledge of a language, a framework or a build tool lives only where its name says so: the providers in `app/src/providers` and the lists of toolchains and caches of the sandbox. Prompts, checks, the plan format and all control flow stay neutral. The harness must work for a Lua project as well as for a Kotlin project.
 - Knowledge of a test project stays out of every text that a model reads: no fact, example or rule whose only source is a run or a review of a test project, and no known fault in the prompt of a test run. `.claude/skills/worker-prompts/SKILL.md`, section 2, gives the rules.
 
 ## Size limits

@@ -22,9 +22,8 @@ const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";
 /// the work tree anywhere.
 pub(super) fn show(vars: &mut Vars, work: &Path, repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
     let scratchcrew = sandbox::real(scratchcrew);
-    let providers = sandbox::real(&worker_dir.join("../providers"));
     let folder = scratchcrew.parent().context("the program scratchcrew has no folder")?;
-    let own = [&sandbox::real(work), &crate::git::git_dir(repo)?, worker_dir, &providers, folder].map(|p| p.display().to_string());
+    let own = [&sandbox::real(work), &crate::git::git_dir(repo)?, worker_dir, folder].map(|p| p.display().to_string());
     vars.set(OWN, own.join(":"));
     vars.set("SCRATCHCREW_SANDBOX_BIN", scratchcrew.display().to_string());
     Ok(())

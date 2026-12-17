@@ -80,7 +80,7 @@ async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -119,7 +119,7 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -182,7 +182,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -260,7 +260,7 @@ async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_in
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -294,7 +294,7 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -340,7 +340,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -413,7 +413,7 @@ async fn a_lookup_indexes_the_folder_of_a_partly_indexed_source_that_holds_the_n
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -470,7 +470,7 @@ async fn a_lookup_of_the_server_answers_in_time_and_the_command_line_waits_for_t
     let server = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: Some(std::time::Duration::ZERO),
         graph: Default::default(),
@@ -532,7 +532,7 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     let indexer = Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -623,7 +623,7 @@ async fn a_small_public_repository_is_indexed_at_a_tag() {
     let indexer = Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -647,7 +647,7 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: Vec::new(),
+        providers: Default::default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -749,7 +749,7 @@ async fn a_provider_for_workers_runs_in_their_sandbox_and_writes_through_no_link
         let indexer = Arc::new(Indexer {
             tool: graph.program("graph", GRAPH),
             cache: cache.0.clone(),
-            providers: vec![providers.0.clone()],
+            providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
             background: None,
             answer_within: None,
             graph: Default::default(),
@@ -793,7 +793,7 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -838,7 +838,7 @@ async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() 
         let indexer = Arc::new(Indexer {
             tool: graph.program("graph", GRAPH),
             cache: cache.0.clone(),
-            providers: vec![providers.0.clone()],
+            providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
             background: None,
             answer_within: None,
             graph: Default::default(),
@@ -899,7 +899,7 @@ async fn the_build_code_of_a_worker_sees_no_home_folder_in_the_sandbox_of_the_pr
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: vec![providers.0.clone()],
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),

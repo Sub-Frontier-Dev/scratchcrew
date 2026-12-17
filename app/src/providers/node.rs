@@ -1,0 +1,313 @@
+//! JavaScript and TypeScript: the installed packages that the project names, and the standard types
+//! of its TypeScript version.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use serde::Deserialize;
+
+use super::registry::{self, Checksum};
+use super::{Place, Provider, at_version, files, is_word, origin, set, strings};
+use crate::index::provider::{Library, Origin};
+
+pub struct Node;
+
+const SKIP: [&str; 6] = ["target", "node_modules", "dist", "build", "out", "vendor"];
+const TYPES: [&str; 5] = [".d.ts", ".d.mts", ".d.cts", ".md", "package.json"];
+const CODE: [&str; 8] = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".md", "package.json"];
+/// The types of a runtime, which belong to the language.
+const RUNTIMES: [&str; 2] = ["@types/node", "@types/bun"];
+
+fn safe(text: &str) -> bool {
+    is_word(text, "", "._+-")
+}
+
+/// The name of a package, with or without a scope.
+fn is_name(name: &str) -> bool {
+    let part = |p: &str| is_word(p, "", "._-");
+    match name.strip_prefix('@') {
+        Some(scoped) => scoped.split_once('/').is_some_and(|(scope, name)| part(scope) && part(name)),
+        None => part(name),
+    }
+}
+
+/// A `package.json`. A file that is missing or broken counts as empty.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Manifest {
+    name: Option<String>,
+    version: Option<String>,
+    dependencies: Option<BTreeMap<String, serde_json::Value>>,
+    dev_dependencies: Option<BTreeMap<String, serde_json::Value>>,
+    peer_dependencies: Option<BTreeMap<String, serde_json::Value>>,
+    /// An address, or a table with one.
+    repository: Option<serde_json::Value>,
+    homepage: Option<String>,
+}
+
+impl Manifest {
+    fn read(folder: &Path) -> Manifest {
+        files::text(&folder.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn named(&self) -> impl Iterator<Item = &String> {
+        [&self.dependencies, &self.dev_dependencies, &self.peer_dependencies].into_iter().flatten().flat_map(BTreeMap::keys)
+    }
+
+    fn used(&self) -> impl Iterator<Item = &String> {
+        [&self.dependencies, &self.peer_dependencies].into_iter().flatten().flat_map(BTreeMap::keys)
+    }
+}
+
+/// The folders of the repository with a `package.json`.
+fn packages(tree: &Path) -> Result<Vec<PathBuf>> {
+    let manifests = files::find(tree, &SKIP, files::DEPTH, &|n| n == "package.json")?;
+    Ok(manifests.iter().filter_map(|m| m.parent()).map(Path::to_path_buf).collect())
+}
+
+/// The folder of a package that code in `folder` uses, as Node finds it: in its own `node_modules`
+/// first, then in each folder above, up to the repository.
+fn place(folder: &Path, name: &str, tree: &Path) -> Option<PathBuf> {
+    folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(|p| p.is_dir())
+}
+
+/// As [`place`], but only a folder that holds the package of this name, with its links followed.
+fn installed(folder: &Path, name: &str, tree: &Path) -> Option<PathBuf> {
+    let fits = |p: &PathBuf| Manifest::read(p).name.as_deref() == Some(name);
+    folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(fits)?.canonicalize().ok()
+}
+
+/// What a package holds: whether it has type files, and whether it has the same code twice.
+fn shape(folder: &Path) -> (bool, bool) {
+    let (mut typed, mut twice, mut todo) = (false, false, vec![folder.to_path_buf()]);
+    while let Some(folder) = todo.pop() {
+        let mut folders = BTreeSet::new();
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                if name != "node_modules" {
+                    todo.push(entry.path());
+                    folders.insert(name);
+                }
+            } else {
+                typed |= name.ends_with(".d.ts");
+            }
+        }
+        twice |= folders.contains("cjs") && folders.contains("esm");
+    }
+    (typed, twice)
+}
+
+fn library(name: &str, version: &str, folder: &Path) -> Library {
+    let (typed, twice) = shape(folder);
+    Library {
+        source: Some(folder.to_path_buf()),
+        include: if typed { strings(&TYPES) } else { strings(&CODE) },
+        exclude: if twice { strings(&["cjs"]) } else { Vec::new() },
+        ..bare(name, version)
+    }
+}
+
+fn bare(name: &str, version: &str) -> Library {
+    Library { ecosystem: "npm".into(), name: name.into(), version: version.into(), import: Some(format!("import {{ {{name}} }} from '{name}';")), ..Default::default() }
+}
+
+fn standard(version: &str) -> Library {
+    Library { import: None, standard: true, direct: true, ..bare("std", version) }
+}
+
+/// The answer of the npm registry about one version.
+#[derive(Deserialize)]
+struct About {
+    version: String,
+    dist: Dist,
+}
+
+#[derive(Deserialize)]
+struct Dist {
+    tarball: String,
+    #[serde(default)]
+    integrity: String,
+    #[serde(default)]
+    shasum: String,
+}
+
+impl Dist {
+    fn checksum(&self) -> Result<Option<Checksum>> {
+        if let Some(text) = self.integrity.strip_prefix("sha512-") {
+            let first = text.split_whitespace().next().unwrap_or_default();
+            return Ok(Some(Checksum::Sha512(base64::engine::general_purpose::STANDARD.decode(first).context("the registry gives a broken checksum")?)));
+        }
+        Ok((!self.shasum.is_empty()).then(|| Checksum::Sha1(self.shasum.clone())))
+    }
+}
+
+/// The version that `package-lock.json` pins.
+fn locked(tree: &Path, name: &str) -> Option<String> {
+    let lock: serde_json::Value = serde_json::from_str(&files::text(&tree.join("package-lock.json")).ok()?).ok()?;
+    lock.get("packages")?.get(format!("node_modules/{name}"))?.get("version")?.as_str().map(String::from)
+}
+
+/// npm lets a package write `owner/name` for a repository at GitHub.
+fn full_address(repository: &str) -> String {
+    let is_short = repository.split('/').count() == 2 && !repository.contains(':');
+    if is_short { format!("github:{repository}") } else { repository.to_string() }
+}
+
+impl Provider for Node {
+    fn name(&self) -> &'static str {
+        "node"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let packages = packages(&at.tree)?;
+        if packages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (mut found, mut absent, mut types) = (BTreeMap::new(), BTreeSet::new(), Vec::new());
+        let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
+        for folder in &packages {
+            let manifest = Manifest::read(folder);
+            let names: BTreeSet<&String> = manifest.named().chain(&runtimes).filter(|n| is_name(n)).collect();
+            for name in names {
+                let Some(place) = place(folder, name, &at.tree) else {
+                    absent.insert(name.clone());
+                    continue;
+                };
+                let own = Manifest::read(&place);
+                // A link must lead to the package that the project asked for.
+                if own.name.as_deref() != Some(name) {
+                    continue;
+                }
+                let real = place.canonicalize().with_context(|| format!("cannot open {}", place.display()))?;
+                // A link to another folder of the repository is the repository's own code.
+                if real.starts_with(&at.tree) && !real.components().any(|c| c.as_os_str() == "node_modules") {
+                    continue;
+                }
+                let version = own.version.unwrap_or("0".into());
+                if name == "typescript" {
+                    let parts =
+                        files::entries(&real.join("lib"), |n| n.starts_with("lib.") && n.ends_with(".d.ts")).iter().map(|p| Path::new("lib").join(files::name(p))).collect();
+                    types.push(Library { source: Some(real), parts, ..standard(&version) });
+                } else {
+                    found.insert((name.clone(), version), real);
+                }
+            }
+        }
+        let has_types = !types.is_empty();
+        let mut libraries = types;
+        libraries.extend(found.iter().map(|((name, version), folder)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library(name, version, folder) }));
+        libraries.extend(absent.iter().map(|name| Library {
+            direct: true,
+            missing: Some("not installed, install the dependencies of the project".into()),
+            ..bare(name, "missing")
+        }));
+        if !has_types && !files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {
+            libraries.push(Library { missing: Some("the typescript package is not installed".into()), ..standard("missing") });
+        }
+        Ok(libraries)
+    }
+
+    /// The packages that the direct packages use, one level, and the other installed packages of the
+    /// same scope, such as `@scope/core` next to `@scope/client`.
+    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+        let mut direct = BTreeMap::new();
+        for folder in packages(&at.tree)? {
+            for name in Manifest::read(&folder).named().filter(|n| is_name(n)) {
+                if let Some(place) = installed(&folder, name, &at.tree) {
+                    direct.insert(name.clone(), place);
+                }
+            }
+        }
+        let mut told: BTreeSet<String> = direct.keys().cloned().collect();
+        let mut libraries = Vec::new();
+        for (name, folder) in &direct {
+            let mut used: Vec<String> = Manifest::read(folder).used().cloned().collect();
+            if let Some((scope, _)) = name.split_once('/') {
+                used.extend(files::entries(&at.tree.join("node_modules").join(scope), |_| true).iter().filter(|p| p.is_dir()).map(|p| format!("{scope}/{}", files::name(p))));
+            }
+            for other in used {
+                if told.contains(&other) || !is_name(&other) || other.starts_with("@types/") {
+                    continue;
+                }
+                if let Some(place) = installed(folder, &other, &at.tree)
+                    && let Some(version) = Manifest::read(&place).version.filter(|v| safe(v))
+                {
+                    libraries.push(Library { near: Some(name.clone()), ..library(&other, &version, &place) });
+                    told.insert(other);
+                }
+            }
+        }
+        Ok(libraries)
+    }
+
+    fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {
+        let own = library.source.as_ref().map(|s| Manifest::read(s)).unwrap_or_default();
+        let repository = match &own.repository {
+            Some(serde_json::Value::String(text)) => Some(text.as_str()),
+            Some(table) => table.get("url").and_then(serde_json::Value::as_str),
+            None => None,
+        };
+        Ok(origin::of(repository.map(full_address).as_deref(), [own.homepage.as_deref(), None]))
+    }
+
+    /// The installed copy, else the archive of the npm registry, which holds the code and the type files.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+        let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
+        let version = version.or(pinned);
+        if !is_name(name) {
+            return Ok(None);
+        }
+        if let Some(version) = version.filter(|v| !safe(v)) {
+            bail!("give an exact version or a tag of {name}, such as 1.2.3 or latest, not {version}");
+        }
+        let flat = name.replace('/', "+");
+        // A package that another package uses can be installed already, also by pnpm.
+        let pnpm = files::entries(&at.tree.join("node_modules/.pnpm"), |n| n.starts_with(&format!("{flat}@")));
+        for folder in std::iter::once(at.tree.clone()).chain(pnpm.into_iter().rev()).map(|f| f.join("node_modules").join(name)) {
+            let own = Manifest::read(&folder);
+            if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v) && version.is_none_or(|w| w == v)) {
+                let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
+                return Ok(Some(library(name, &have, &real)));
+            }
+        }
+        let version = version.map(String::from).or_else(|| locked(&at.tree, name)).unwrap_or("latest".into());
+        let registry = set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into());
+        let url = format!("{}/{}/{version}", registry.trim_end_matches('/'), name.replace('/', "%2f"));
+        let Some(about) = registry::json::<About>(&url)? else { bail!("the npm registry has no {name}: {url}") };
+        if !safe(&about.version) {
+            bail!("the npm registry gives {name} a strange version: {}", about.version);
+        }
+        let folder = at.cache.join("npm").join(format!("{flat}@{}", about.version));
+        let archive = folder.with_file_name(format!("{}.tgz", files::name(&folder)));
+        if !registry::download(&about.dist.tarball, &archive, about.dist.checksum()?.as_ref())? {
+            bail!("the npm registry has no archive of {name}: {}", about.dist.tarball);
+        }
+        Ok(Some(library(name, &about.version, &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_short_form_of_a_repository_means_github() {
+        for (written, full) in [("shop/pay", "github:shop/pay"), ("gitlab:shop/pay", "gitlab:shop/pay"), ("https://github.com/shop/pay", "https://github.com/shop/pay")] {
+            assert_eq!(full_address(written), full);
+        }
+    }
+
+    #[test]
+    fn a_package_name_has_at_most_one_scope() {
+        for (name, good) in [("react", true), ("@types/node", true), ("@scope", false), ("a/b", false), ("../x", false), ("@a/../b", false), (".hidden", false)] {
+            assert_eq!(is_name(name), good, "{name}");
+        }
+    }
+}

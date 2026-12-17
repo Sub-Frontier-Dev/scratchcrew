@@ -8,7 +8,7 @@ This page is for people who change scratchcrew. It shows the parts, how a worker
 |---|---|
 | `app/` | `scratchcrew`, a Rust program. It holds the logic: the start of a worker, plans, reports, settings, the sandbox view, merges, the task runner, the code index and the web tools. |
 | `worker/` | The prompts and skills of the workers, the sandbox wrapper, the checks, and the tests |
-| `providers/` | One small program for each language, for the [code index](code-index.md) |
+| `app/src/providers/` | One [provider](providers.md) for each language, for the [code index](code-index.md) |
 | `skills/orchestrate/` | The skill that turns a strong agent into the orchestrator |
 | `deploy/` | The containers for the search page and the browsers |
 | `examples/` | Settings that you can copy |

@@ -1,5 +1,6 @@
-//! Providers: small programs that know one language. `scratchcrew` itself knows none.
-//! The format is described in `providers/README.md`.
+//! The calls of the providers, which know one language each. Those of `crate::providers` come with
+//! `scratchcrew`, and a person can add programs. The index knows no language itself, and it starts
+//! both kinds in the same way. The format is described in `docs/providers.md`.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -8,14 +9,14 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
-    /// File name of the provider that reported it.
+    /// The provider that reported it.
     #[serde(skip)]
-    pub provider: PathBuf,
+    pub provider: Option<Program>,
     /// It came from `provider resolve`, not from the list of the build.
     #[serde(skip)]
     pub from_registry: bool,
@@ -25,26 +26,38 @@ pub struct Library {
     pub version: String,
     /// The project names it itself.
     pub direct: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub standard: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PathBuf>,
     /// Only files whose names end like this. Empty means every text file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub include: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
     /// The provider can make the sources: `provider fetch KEY FOLDER`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fetch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signatures: bool,
     /// Other names that mean this library, such as the import names of a package.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
     /// Libraries that a build can add by name, such as those of a platform. An entry
     /// with this list is not a library itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manages: Vec<String>,
-    /// The line that imports a name of this library, with the marks of providers/README.md.
+    /// The line that imports a name of this library, with the marks of docs/providers.md.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub import: Option<String>,
     /// Folders at the start of a file path that are not part of the import path.
     pub import_skip: usize,
     /// In the answer of `related`: the direct library that this one sits next to.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
 }
 
@@ -69,6 +82,24 @@ impl Library {
             // Long names such as "group.artifact" or "host/owner/module": the end is enough.
             || ['.', '/'].iter().any(|s| self.name.ends_with(&format!("{s}{wanted}")))
     }
+}
+
+/// Where a library comes from, to find its documentation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Origin {
+    pub ecosystem: String,
+    pub name: String,
+    pub version: String,
+    /// The https address of the repository with its code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The https address of its documentation, or of its home page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    /// An archive with the pages of its API, for a library without sources.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -98,43 +129,79 @@ struct Answer {
     _room: Option<crate::sandbox_run::ForWorkers>,
 }
 
-/// The providers, by file name. A later folder replaces a provider of an earlier one.
-pub fn find(folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut found = BTreeMap::new();
-    for folder in folders {
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            let runnable = entry.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-            let path = entry.path();
-            if let (true, Some(name)) = (runnable, path.file_name()) {
-                found.insert(name.to_os_string(), path);
-            }
+/// A provider that the index can start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Program {
+    /// One of `crate::providers`, by its name.
+    BuiltIn(&'static str),
+    /// A program that a person added.
+    File(PathBuf),
+}
+
+impl Program {
+    pub fn name(&self) -> String {
+        match self {
+            Program::BuiltIn(name) => name.to_string(),
+            Program::File(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
-    found.into_values().collect()
+
+    /// The file to start, and the arguments before those of the call.
+    fn command(&self) -> Result<(PathBuf, Vec<&std::ffi::OsStr>)> {
+        Ok(match self {
+            Program::BuiltIn(name) => (crate::procs::own_program()?, vec!["provider".as_ref(), name.as_ref()]),
+            Program::File(path) => (path.clone(), Vec::new()),
+        })
+    }
 }
 
-fn name(provider: &Path) -> String {
-    provider.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+/// Where the index finds its providers.
+#[derive(Debug, Clone, Default)]
+pub struct Providers {
+    /// Those that come with `scratchcrew` count too.
+    pub built_in: bool,
+    /// A program in a later folder replaces a provider of the same name.
+    pub folders: Vec<PathBuf>,
 }
 
-async fn run(provider: &Path, arguments: &[&std::ffi::OsStr], call: &Call<'_>, writes: &[&Path]) -> Result<Answer> {
+impl Providers {
+    /// The providers, sorted by name. It looks anew each time, so a program that a person adds works
+    /// without a restart.
+    pub fn find(&self) -> Vec<Program> {
+        let mut found: BTreeMap<String, Program> = BTreeMap::new();
+        if self.built_in {
+            found.extend(crate::providers::names().map(|name| (name.to_string(), Program::BuiltIn(name))));
+        }
+        for entry in self.folders.iter().flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten()) {
+            if entry.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+                let program = Program::File(entry.path());
+                found.insert(program.name(), program);
+            }
+        }
+        found.into_values().collect()
+    }
+}
+
+async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>, writes: &[&Path]) -> Result<Answer> {
     let layout = crate::index::cache::Layout::new(&call.root);
     // The folders of the workers can hold a link that a command left on the way.
     crate::shared_files::make_folders(&layout.state(), &call.state)?;
     crate::shared_files::make_folders(&layout.shared(), &call.cache)?;
+    let (program, mut line) = provider.command()?;
+    line.extend(arguments);
     // The sandbox, and with it the room of the run, lasts until the provider ends.
     let mut sandbox = match call.for_workers {
         Some(tree) => {
             let writable: Vec<&Path> = call.build_in.into_iter().chain(writes.iter().copied()).collect();
-            Some(crate::sandbox_run::for_workers(&call.root, tree, &writable, &call.caches, provider, arguments).context("it cannot start in the sandbox of a worker")?)
+            Some(crate::sandbox_run::for_workers(&call.root, tree, &writable, &call.caches, &program, &line).context("it cannot start in the sandbox of a worker")?)
         }
         None => None,
     };
     let mut command = match sandbox.as_mut() {
         Some(sandbox) => tokio::process::Command::from(std::mem::replace(&mut sandbox.command, std::process::Command::new("true"))),
         None => {
-            let mut command = tokio::process::Command::new(provider);
-            command.args(arguments);
+            let mut command = tokio::process::Command::new(&program);
+            command.args(&line);
             command
         }
     };
@@ -162,19 +229,19 @@ async fn run(provider: &Path, arguments: &[&std::ffi::OsStr], call: &Call<'_>, w
         bail!("{}", last.join("\n"));
     }
     for line in errors.lines() {
-        eprintln!("{}: {line}", name(provider));
+        eprintln!("{}: {line}", provider.name());
     }
     Ok(Answer { text: String::from_utf8_lossy(&output.stdout).into_owned(), view: sandbox.as_ref().map(|s| s.view.clone()), _room: sandbox })
 }
 
-pub async fn list(provider: &Path, tree: &Path, call: &Call<'_>) -> Result<Vec<Library>> {
+pub async fn list(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<Vec<Library>> {
     parse(provider, &run(provider, &["list".as_ref(), tree.as_os_str()], call, &[]).await?, &call.cache)
 }
 
 /// Ask one provider to get one library from its package registry, whether the
 /// repository in `tree` uses it or not. An empty answer means that the provider does
 /// not know this kind of name.
-pub async fn resolve(provider: &Path, tree: &Path, name: &str, version: Option<&str>, call: &Call<'_>) -> Result<Vec<Library>> {
+pub async fn resolve(provider: &Program, tree: &Path, name: &str, version: Option<&str>, call: &Call<'_>) -> Result<Vec<Library>> {
     let mut arguments: Vec<&std::ffi::OsStr> = vec!["resolve".as_ref(), tree.as_os_str(), name.as_ref()];
     arguments.extend(version.map(std::ffi::OsStr::new));
     parse(provider, &run(provider, &arguments, call, &[]).await?, &call.cache)
@@ -182,7 +249,7 @@ pub async fn resolve(provider: &Path, tree: &Path, name: &str, version: Option<&
 
 /// The libraries of the answer of a provider. A source that it names in its sandbox is named by
 /// its place on the computer, where scratchcrew copies it.
-fn parse(provider: &Path, answer: &Answer, cache: &Path) -> Result<Vec<Library>> {
+fn parse(provider: &Program, answer: &Answer, cache: &Path) -> Result<Vec<Library>> {
     // The room of the run holds /tmp and /var/tmp, and the provider's own caches in them.
     let room = answer.view.as_ref().and_then(|v| v.own_tmp.first()).and_then(|tmp| tmp.parent());
     answer
@@ -197,7 +264,7 @@ fn parse(provider: &Path, answer: &Answer, cache: &Path) -> Result<Vec<Library>>
             if library.source.as_ref().is_some_and(|s| !s.is_absolute()) {
                 bail!("a source is not a full path: {line}");
             }
-            library.provider = provider.to_path_buf();
+            library.provider = Some(provider.clone());
             if let (Some(view), Some(source)) = (&answer.view, &library.source) {
                 library.source = Some(view.on_host(source));
             }
@@ -205,7 +272,7 @@ fn parse(provider: &Path, answer: &Answer, cache: &Path) -> Result<Vec<Library>>
                 && source.starts_with(room)
             {
                 library.source = super::copy::keep(source, room, &cache.join("kept"))
-                    .inspect_err(|e| eprintln!("{}: the sources of {} in the room of its run are not kept: {e:#}", name(provider), library.name))
+                    .inspect_err(|e| eprintln!("{}: the sources of {} in the room of its run are not kept: {e:#}", provider.name(), library.name))
                     .ok();
             }
             Ok(library)
@@ -215,20 +282,27 @@ fn parse(provider: &Path, answer: &Answer, cache: &Path) -> Result<Vec<Library>>
 
 /// Ask one provider for the libraries next to the direct ones: other modules of the same library, and
 /// the libraries that the direct ones use. A provider that does not know this call prints nothing.
-pub async fn related(provider: &Path, tree: &Path, call: &Call<'_>) -> Result<Vec<Library>> {
+pub async fn related(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<Vec<Library>> {
     parse(provider, &run(provider, &["related".as_ref(), tree.as_os_str()], call, &[]).await?, &call.cache)
+}
+
+/// Ask one provider where the direct libraries come from. A provider that does not know this call
+/// prints nothing.
+pub async fn origins(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<Vec<Origin>> {
+    let text = run(provider, &["origins".as_ref(), tree.as_os_str()], call, &[]).await?.text;
+    text.lines().filter(|l| !l.trim().is_empty()).map(|line| serde_json::from_str(line).with_context(|| format!("bad line: {line}"))).collect()
 }
 
 /// The file name patterns of the build files of the language of one provider, such as
 /// `*.gradle.kts` or `Cargo.toml`. A provider that does not know this call prints nothing.
-pub async fn build_files(provider: &Path, call: &Call<'_>) -> Result<Vec<String>> {
+pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<String>> {
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(String::from).collect())
 }
 
 /// The folders of packages that one provider reads, such as a registry of Cargo or the store of
 /// Maven: full paths. A provider that does not know this call prints nothing.
-pub async fn caches(provider: &Path, call: &Call<'_>) -> Result<Vec<PathBuf>> {
+pub async fn caches(provider: &Program, call: &Call<'_>) -> Result<Vec<PathBuf>> {
     let text = run(provider, &["caches".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute()).collect())
 }
@@ -248,13 +322,13 @@ fn glob(pattern: &[u8], name: &[u8]) -> bool {
     }
 }
 
-pub async fn fetch(library: &Library, key: &str, target: &Path, call: &Call<'_>) -> Result<()> {
-    run(&library.provider, &["fetch".as_ref(), key.as_ref(), target.as_os_str()], call, &[target]).await.map(drop)
+pub async fn fetch(provider: &Program, key: &str, target: &Path, call: &Call<'_>) -> Result<()> {
+    run(provider, &["fetch".as_ref(), key.as_ref(), target.as_os_str()], call, &[target]).await.map(drop)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     #[test]
     fn a_source_in_the_room_of_a_provider_is_kept_before_the_room_goes() {
@@ -283,7 +357,7 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(Path::new("/p/jvm"), &answer, &cache).unwrap();
+        let found = super::parse(&super::Program::BuiltIn("jvm"), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();

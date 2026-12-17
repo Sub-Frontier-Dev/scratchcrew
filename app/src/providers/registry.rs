@@ -1,0 +1,216 @@
+//! Downloads from a package registry: one file, its checksum and its archive. Archives come from
+//! outside, so only plain files are unpacked, and no path leaves the target folder.
+
+use std::io::{Read, Seek};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+/// The largest download, and the largest file of an archive that holds compiled libraries.
+pub const LARGEST: u64 = 512 * 1024 * 1024;
+/// The largest source file that is worth an index.
+pub const LARGEST_SOURCE: u64 = 4 * 1024 * 1024;
+
+/// A checksum that a registry gives for a file.
+pub enum Checksum {
+    /// Hexadecimal digits.
+    Sha1(String),
+    Sha256(String),
+    Sha512(Vec<u8>),
+}
+
+impl Checksum {
+    fn fits(&self, body: &[u8]) -> bool {
+        use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, SHA512, digest};
+        match self {
+            Checksum::Sha1(digits) => hex(digest(&SHA1_FOR_LEGACY_USE_ONLY, body).as_ref()).eq_ignore_ascii_case(digits),
+            Checksum::Sha256(digits) => hex(digest(&SHA256, body).as_ref()).eq_ignore_ascii_case(digits),
+            Checksum::Sha512(bytes) => digest(&SHA512, body).as_ref() == bytes,
+        }
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The body behind an address, also a `file://` address. None if the registry has no such file.
+pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    if url.starts_with("file://") {
+        let path = url::Url::parse(url).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
+        match std::fs::File::open(path) {
+            Ok(file) => file.take(LARGEST + 1).read_to_end(&mut body).with_context(|| url.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| url.to_string()),
+        };
+    } else {
+        let client =
+            reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(Duration::from_secs(300)).build().context("cannot make a client for downloads")?;
+        let answer = client.get(url).send().with_context(|| format!("cannot get {url}"))?;
+        if matches!(answer.status().as_u16(), 404 | 410) {
+            return Ok(None);
+        }
+        if !answer.status().is_success() {
+            bail!("{url}: HTTP {}", answer.status().as_u16());
+        }
+        answer.take(LARGEST + 1).read_to_end(&mut body).with_context(|| format!("cannot read {url}"))?;
+    }
+    if body.len() as u64 > LARGEST {
+        bail!("{url}: larger than {LARGEST} bytes");
+    }
+    Ok(Some(body))
+}
+
+/// The answer behind an address as JSON. None if the registry has no such file.
+pub fn json<T: serde::de::DeserializeOwned>(url: &str) -> Result<Option<T>> {
+    get(url)?.map(|body| serde_json::from_slice(&body).with_context(|| format!("{url} is not the JSON of a registry"))).transpose()
+}
+
+/// Save an address as `path`, once. False if the registry has no such file.
+pub fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
+    if path.is_file() {
+        return Ok(true);
+    }
+    let Some(body) = get(url)? else { return Ok(false) };
+    if checksum.is_some_and(|c| !c.fits(&body)) {
+        bail!("{url}: the checksum does not match");
+    }
+    let folder = path.parent().with_context(|| format!("{} has no folder", path.display()))?;
+    std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
+    let part = beside(path);
+    let saved = std::fs::write(&part, &body).and_then(|()| std::fs::rename(&part, path));
+    if saved.is_err() {
+        // The part is of no use, and the error below says what went wrong.
+        let _ = std::fs::remove_file(&part);
+    }
+    saved.with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(true)
+}
+
+/// A name next to `path` that no other call uses.
+fn beside(path: &Path) -> PathBuf {
+    path.with_file_name(format!(".{}.{}", super::files::name(path), crate::config::random_hex(6)))
+}
+
+/// The names in a zip archive. A name that is not readable is left out.
+pub fn zip_names(archive: &Path) -> Result<Vec<String>> {
+    let open = || format!("cannot read {}", archive.display());
+    let zip = zip::ZipArchive::new(std::fs::File::open(archive).with_context(open)?).with_context(open)?;
+    Ok(zip.file_names().flatten().map(|n| n.into_owned()).collect())
+}
+
+/// Unpack the plain files of a zip or tar archive into `target`, once, without the first `strip`
+/// parts of each path. Files over `largest` bytes stay out.
+pub fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<PathBuf> {
+    if target.is_dir() {
+        return Ok(target.to_path_buf());
+    }
+    let part = beside(target);
+    std::fs::create_dir_all(&part).with_context(|| format!("cannot make the folder {}", part.display()))?;
+    let done = fill(archive, &part, strip, largest).with_context(|| format!("cannot unpack {}", archive.display())).and_then(|()| match std::fs::rename(&part, target) {
+        // Another call was faster.
+        Err(_) if target.is_dir() => Ok(()),
+        moved => moved.with_context(|| format!("cannot make the folder {}", target.display())),
+    });
+    if part.exists() {
+        // Only a left-over of this call, which has a random name.
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    done.map(|()| target.to_path_buf())
+}
+
+fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()> {
+    let mut file = std::fs::File::open(archive)?;
+    let mut start = [0; 2];
+    let known = file.read(&mut start)?;
+    file.rewind()?;
+    if start[..known] == *b"PK" {
+        let mut zip = zip::ZipArchive::new(file)?;
+        for at in 0..zip.len() {
+            let mut entry = zip.by_index(at)?;
+            if entry.is_file() {
+                let (name, size) = (entry.name()?.into_owned(), entry.size());
+                place(folder, &name, strip, size, largest, &mut entry)?;
+            }
+        }
+        return Ok(());
+    }
+    let reader: Box<dyn Read> = if start == [0x1f, 0x8b] { Box::new(flate2::read::MultiGzDecoder::new(file)) } else { Box::new(file) };
+    for entry in tar::Archive::new(reader).entries()? {
+        let mut entry = entry?;
+        if entry.header().entry_type().is_file() {
+            let (name, size) = (String::from_utf8_lossy(&entry.path_bytes()).into_owned(), entry.size());
+            place(folder, &name, strip, size, largest, &mut entry)?;
+        }
+    }
+    Ok(())
+}
+
+fn place(folder: &Path, name: &str, strip: usize, size: u64, largest: u64, content: &mut dyn Read) -> Result<()> {
+    let name = name.replace('\\', "/");
+    let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty() && *p != ".").skip(strip).collect();
+    if parts.is_empty() || parts.contains(&"..") || size > largest {
+        return Ok(());
+    }
+    let path = parts.iter().fold(folder.to_path_buf(), |path, part| path.join(part));
+    let above = path.parent().unwrap_or(folder);
+    // An archive can hold a file and a folder with one name. The first one counts.
+    if path.exists() || std::fs::create_dir_all(above).is_err() {
+        return Ok(());
+    }
+    let mut sink = std::fs::File::create(&path)?;
+    std::io::copy(&mut content.take(largest), &mut sink)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    #[test]
+    fn an_archive_writes_only_below_its_folder() {
+        let at = Folder::new("scratchcrew-unpack");
+        let mut tar = tar::Builder::new(Vec::new());
+        for name in ["top/a.txt", "top/sub/b.txt"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(2);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &b"ok"[..]).unwrap();
+        }
+        // `append_data` refuses such a name, so it goes into the header by hand.
+        let mut header = tar::Header::new_gnu();
+        header.as_old_mut().name[..16].copy_from_slice(b"top/../../../bad");
+        header.set_size(3);
+        header.set_cksum();
+        tar.append(&header, &b"bad"[..]).unwrap();
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        tar.append_link(&mut link, "top/link", "/etc/passwd").unwrap();
+        let archive = at.0.join("a.tar");
+        std::fs::write(&archive, tar.into_inner().unwrap()).unwrap();
+        let target = unpack(&archive, &at.0.join("out"), 1, 100).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("sub/b.txt")).unwrap(), "ok");
+        let mut names: Vec<String> = std::fs::read_dir(&target).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["a.txt", "sub"]);
+        assert!(!at.0.join("bad").exists() && !at.0.parent().unwrap().join("bad").exists());
+        let left: Vec<_> = std::fs::read_dir(&at.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_wrong_checksum_leaves_no_file() {
+        let at = Folder::new("scratchcrew-download");
+        at.file("a", "hello");
+        let url = format!("file://{}/a", at.0.display());
+        let good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        assert!(download(&url, &at.0.join("b"), Some(&Checksum::Sha256("00".into()))).is_err());
+        assert!(!at.0.join("b").exists());
+        assert!(download(&url, &at.0.join("b"), Some(&Checksum::Sha256(good.to_uppercase()))).unwrap());
+        assert!(!download(&format!("{url}-none"), &at.0.join("c"), None).unwrap());
+    }
+}

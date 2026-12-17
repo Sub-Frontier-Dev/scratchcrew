@@ -48,7 +48,7 @@ grep -q 'warning: Task 1: no `Check:` line' "$dir/out" || fail "no warning for a
 { values; ticket 1 coder none; ticket 2 coder 'Task 1'; } | sed -e 's/^Change: create `src\/a[0-9]*.x`.$/Change — create these:\n- create `src\/a.x` next to `src\/b.x`, built with `-Dmode=x.y`.\n\n`ci\/c.yml`:\n```yaml\nsteps:\n  - run: make `d\/e.x`\n```/' >"$dir/forms.md"
 sed -i '0,/Goal: g (C1)./s//Goal: g (C1, C2)./' "$dir/forms.md"
 "$scratchcrew" plan check "$dir/forms.md" "$dir/checklist.md" >"$dir/out" || fail "the forms of a good plan give errors: $(cat "$dir/out")"
-! grep -v '^- shape:' "$dir/out" | grep -q . || fail "the forms of a good plan give findings: $(cat "$dir/out")"
+! grep -q . <<<"$(grep -v '^- shape:' "$dir/out")" || fail "the forms of a good plan give findings: $(cat "$dir/out")"
 # A plan whose tasks run one after another gets an error, and a wide plan does not.
 { ticket 1 coder none; for i in 2 3 4 5 6; do ticket "$i" coder "Task $((i - 1))"; done; } >"$dir/chain.md"
 sed -i '0,/Goal: g (C1)./s//Goal: g (C1, C2)./' "$dir/chain.md"

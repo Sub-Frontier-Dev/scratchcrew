@@ -76,7 +76,7 @@ run --resume >"$dir/out3" 2>&1 || fail "a resume of a finished run failed: $(cat
 
 grep -q '4 of 4 tasks are merged and reviewed' "$dir/out2" || fail "no summary: $(cat "$dir/out2")"
 # The review of the base runs next to the coders, so its milestone can come after the restart.
-cat "$dir/out1" "$dir/out2" | grep -q '^milestone: task 1, the base, is merged and reviewed' || fail "no milestone of the base: $(cat "$dir/out1" "$dir/out2")"
+grep -q '^milestone: task 1, the base, is merged and reviewed' "$dir/out1" "$dir/out2" || fail "no milestone of the base: $(cat "$dir/out1" "$dir/out2")"
 grep -q '^milestone: task 4, the join, is merged and reviewed' "$dir/out2" || fail "no milestone of the join: $(cat "$dir/out2")"
 
 # The change is staged and nothing is committed. No work tree, branch or crewbase key is left.

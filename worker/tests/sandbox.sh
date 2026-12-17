@@ -7,14 +7,14 @@ set -euo pipefail
 
 # An older pasta cannot forward the ports of containers, so a command with the container socket gets
 # no own network. The rules of the socket are the same on the network of the computer.
-if box reads true DOCKER_HOST="unix://$socket" SCRATCHCREW_SANDBOX_CONTAINERS=1 | grep -q 'Update the package passt'; then
+if grep -q 'Update the package passt' <<<"$(box reads true DOCKER_HOST="unix://$socket" SCRATCHCREW_SANDBOX_CONTAINERS=1)"; then
   echo "note: this pasta is old, so the sandbox is tested on the network of the computer"
   export SCRATCHCREW_SANDBOX_HOST_NETWORK=1
 fi
 
 out=$(box writes "$secrets")
 # bwrap is the first process of the namespace of the command, so its environment is open to it too.
-! box writes 'tr "\0" "\n" </proc/1/environ' SCRATCHCREW_TOKEN=SECRET-SCRATCHCREW | grep -q SECRET-SCRATCHCREW || fail "a command reads SCRATCHCREW_TOKEN in /proc/1/environ"
+! grep -q SECRET-SCRATCHCREW <<<"$(box writes 'tr "\0" "\n" </proc/1/environ' SCRATCHCREW_TOKEN=SECRET-SCRATCHCREW)" || fail "a command reads SCRATCHCREW_TOKEN in /proc/1/environ"
 ! grep -q SECRET <<<"$out" || fail "a worker that writes reads a secret: $out"
 out=$(box writes '"$HOME"/.sdkman/candidates/java/bin/java; cat ~/.config/scratchcrew/scratchcrew.toml; echo cached >~/.cache/scratchcrew/workers/gradle/probe; echo lost >~/.bashrc; echo x >/var/tmp/probe && echo var-tmp-writable')
 grep -q java-runs <<<"$out" || fail "a worker cannot run a toolchain: $out"
@@ -35,7 +35,7 @@ out=$(box writes "$secrets; cat /var/tmp/.ssh/id_ed25519; echo p >~/.ssh/proof; 
 # A /tmp that lies in a writable folder, or is no folder tmp of a room, runs no command.
 mkdir -p "$fake/.cache/scratchcrew/workers/old/tmp"
 for bad in "$fake/.cache/scratchcrew/workers/old/tmp" "$fake/.cache/scratchcrew/workers"; do
-  ! box writes 'echo ran' SCRATCHCREW_TMP="$bad" | grep -q '^ran$' || fail "a command runs with the /tmp $bad"
+  ! grep -q '^ran$' <<<"$(box writes 'echo ran' SCRATCHCREW_TMP="$bad")" || fail "a command runs with the /tmp $bad"
 done
 
 mkdir -p "$tmp/crewhand-out" && echo kept-output >"$tmp/crewhand-out/out-0001.txt"
@@ -60,7 +60,7 @@ for kind in reads reads_old; do
   out=$(box $kind "$secrets; cat a.txt; cat $probe && echo saw-tmp; touch a.txt && echo wrote-work; touch ~/x && echo wrote-home; touch ~/.cache/scratchcrew/workers/gradle/x && echo wrote-cache; echo s >/tmp/scratch && cat /tmp/scratch >/dev/null && echo wrote-scratch")
   rm -f "$probe"
   grep -q wrote-scratch <<<"$out" || fail "$kind: a worker that reads cannot write a scratch file in its /tmp: $out"
-  ! box $kind "cat /tmp/scratch && echo kept-scratch" 2>/dev/null | grep -q kept-scratch || fail "$kind: a scratch file of a worker that reads outlived its command"
+  ! grep -q kept-scratch <<<"$(box $kind "cat /tmp/scratch && echo kept-scratch" 2>/dev/null)" || fail "$kind: a scratch file of a worker that reads outlived its command"
   ! grep -q SECRET <<<"$out" || fail "$kind: a worker that reads reads a secret: $out"
   grep -q work-file <<<"$out" || fail "$kind: a worker that reads cannot read its work: $out"
   ! grep -q 'saw-tmp\|wrote-work\|wrote-home\|wrote-cache' <<<"$out" || fail "$kind: a worker that reads sees /tmp or writes: $out"

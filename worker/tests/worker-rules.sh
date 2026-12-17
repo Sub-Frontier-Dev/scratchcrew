@@ -59,8 +59,8 @@ run coder "$dir/hung.md" >"$dir/hung.out" 2>"$dir/hung.err" &
 hung=$!
 wait_for_command "$dir/workers.txt"
 id=$(grep -B1 'sleep 120' "$dir/workers.txt" | grep -o '^w-[^ ]*' | head -1)
-env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --messages 3 | grep -q 'The last .* messages' || fail "scratchcrew worker shows no messages of $id"
-env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --end-command | grep -q 'Ended the command of .*sleep 120' || fail "the hung command did not end"
+grep -q 'The last .* messages' <<<"$(env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --messages 3)" || fail "scratchcrew worker shows no messages of $id"
+grep -q 'Ended the command of .*sleep 120' <<<"$(env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --end-command)" || fail "the hung command did not end"
 wait "$hung" || fail "the worker with the ended command failed: $(tail -3 "$dir/hung.err")"
 grep -q '^Status: done' "$dir/hung.out" || fail "the worker did not go on after its command ended: $(cat "$dir/hung.out")"
 # A note of the orchestrator stops the turn, and the same session goes on with the note.
@@ -69,7 +69,7 @@ run coder "$dir/note.md" >"$dir/note.out" 2>"$dir/note.err" &
 noted=$!
 wait_for_command "$dir/workers.txt"
 id=$(grep -B1 'sleep 120' "$dir/workers.txt" | grep -o '^w-[^ ]*' | head -1)
-env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --note "SCRATCHCREW-NOTE-TEST: stop waiting" | grep -q 'goes on with the note' || fail "the note was not given"
+grep -q 'goes on with the note' <<<"$(env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" worker "$id" --note "SCRATCHCREW-NOTE-TEST: stop waiting")" || fail "the note was not given"
 wait "$noted" || fail "the worker with a note failed: $(tail -3 "$dir/note.err")"
 grep -q '^Got the note: .*SCRATCHCREW-NOTE-TEST' "$dir/note.out" || fail "the session did not go on with the note: $(cat "$dir/note.out")"
 grep -q 'its session goes on (resume 1 of 3)' "$dir/note.err" || fail "the note did not continue the session: $(tail -3 "$dir/note.err")"
@@ -108,7 +108,7 @@ kill "$pid"
 stopped=0; wait $! || stopped=$?
 [ "$stopped" = 143 ] || fail "a stopped worker ended with status $stopped"
 [ -z "$(find "$dir/tmp" "$dir/cache/rooms" -mindepth 1 -maxdepth 1 -name 'scratchcrew-run*' -o -name 'coder-*')" ] || fail "a stopped worker left files: $(ls "$dir/tmp" "$dir/cache/rooms")"
-! env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" workers | grep -q 'a command runs' || fail "a command of the stopped worker still runs"
+! grep -q 'a command runs' <<<"$(env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" workers)" || fail "a command of the stopped worker still runs"
 [ -d "$(sed -n 's/^worktree: //p' "$dir/stop.out")" ] || fail "the work tree of the stopped worker is gone"
 
 printf '## Task\n\nCONTEXT-NOTE: read a file.\n' >"$dir/context.md"

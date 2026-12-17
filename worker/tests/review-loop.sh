@@ -16,17 +16,17 @@ grep -q 'review 2 of 2' "$dir/err" || fail "no second review: $(grep -i review "
 grep -q '^Fixed REVIEW-FINDING-1' <<<"$out" || fail "the fixed report is not the report: $out"
 grep -q '^Review 2 of the task-reviewer: ship' <<<"$out" || fail "no ship after the fix: $out"
 grep -q '^scratchcrew-usage-review: role=task-reviewer ' "$dir/err" || fail "no token count of the review: $(cat "$dir/err")"
-tail -n 1 "$dir/err" | grep -q '^scratchcrew-usage: role=coder requests=3 ' || fail "the last token line is not that of the coder: $(tail -n 2 "$dir/err")"
+grep -q '^scratchcrew-usage: role=coder requests=3 ' <<<"$(tail -n 1 "$dir/err")" || fail "the last token line is not that of the coder: $(tail -n 2 "$dir/err")"
 grep -q "src/UserCount.kt: 50% of the lines are comments" "$dir/log.jsonl" || fail "the review copy does not hold the change of the coder: $(grep -o "Tool said: .*" <<<"$out" | head -1)"
 grep -q "src/UserCount.kt:41: a comment that" "$dir/log.jsonl" || fail "the review got no finding for a comment with the checklist line of the task"
 # The change of the coder is kept under refs/scratchcrew/work, also after its work tree is gone.
-kept=$(git -C "$dir/repo" for-each-ref --sort=-committerdate --format='%(refname)' refs/scratchcrew/work | head -n 1)
+kept=$(git -C "$dir/repo" for-each-ref --count=1 --sort=-committerdate --format='%(refname)' refs/scratchcrew/work)
 [ -n "$kept" ] || fail "no change was kept under refs/scratchcrew/work"
 git -C "$dir/repo" cat-file -e "$kept:src/UserCount.kt" || fail "the kept change has no src/UserCount.kt: $kept"
 [ "$(git -C "$dir/repo" diff --name-only "$kept~1" "$kept")" = src/UserCount.kt ] || fail "the kept change holds more than the change of the coder"
 ! grep -q 'src/Other.kt: ' "$dir/log.jsonl" || fail "the review judged the staged work of others"
 git -C "$dir/repo" rm -q --cached src/Other.kt && rm "$dir/repo/src/Other.kt"
-work=$(sed -n 's/^worktree: //p' <<<"$out" | head -n 1)
+work=$(sed -n '/^worktree: /{s///p;q}' <<<"$out")
 git -C "$dir/repo" worktree remove --force "$work"
 git -C "$dir/repo" cat-file -e "$kept:src/UserCount.kt" || fail "the kept change is gone with its work tree"
 
@@ -59,7 +59,7 @@ printf '## Task 1: count\n\nREVIEW-LOOP: add a count.\n\n## Task 2: join\n\nREVI
 out=$(run coder "$dir/plan.md" TASK_NO=1 REVIEW=1 2>"$dir/err") || fail "task 1 of the plan failed: $(tail -3 "$dir/err")"
 first=$(awk '$1 == 1 {print $2; exit}' "$dir/plan.starts")
 [ -n "$first" ] || fail "no start commit of task 1 in plan.starts"
-work=$(sed -n 's/^worktree: //p' <<<"$out" | head -n 1)
+work=$(sed -n '/^worktree: /{s///p;q}' <<<"$out")
 cp "$work/src/UserCount.kt" "$dir/repo/src/"
 git -C "$dir/repo" add src/UserCount.kt
 git -C "$dir/repo" -c user.name=test -c user.email=test@localhost commit -qm "task 1"

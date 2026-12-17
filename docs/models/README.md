@@ -49,7 +49,7 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 |---|---|
 | A hosted service | A large model for planner, senior and reviewers, with two families for the reviews. A small one such as Qwen4-35B-A3B for coders and researchers. |
 | One or two graphics cards and some budget | A hosted large model for planner and reviewers, because they send few requests. Coders and researchers run on your cards. |
-| One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, or MiniCPM5-15B-A2.5B in Q6 as a slow coder for small tickets, with a part of it in about 10 GB of system memory. Hosted models take the other roles. We have no tested setup that runs everything on such a card. |
+| One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, or MiniCPM5-15B-A2.5B in Q6 as a coder for small tickets, with a part of it in system memory. Hosted models take the other roles. We have no tested setup that runs everything on such a card. |
 
 Give a coder a context window of at least about 120,000 tokens. It starts with up to 20,000 tokens of rules, tools and plan, and some tasks pass 100,000.
 

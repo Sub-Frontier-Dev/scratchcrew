@@ -19,7 +19,6 @@ Watch out for:
 - It writes checks that cannot fail, such as a search for a text in place of a test.
 - As a final reviewer it can call a requirement "not checkable" although a tool for the check is there.
 - When it revises a plan, it can drop a good rule to answer a finding.
-- On our own server it was the slowest of the larger models when many workers used it at once.
 
 Once it also built a whole small service alone from a finished plan. The result was usable and a little weaker than that of a team.
 

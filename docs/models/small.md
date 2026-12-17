@@ -28,22 +28,21 @@ Watch out for:
 
 ## MiniCPM5-15B-A2.5B
 
-**A coder for small, exact tickets, if a stronger model plans and reviews. Weak as a researcher.** We ran it on our own hardware. As a coder it had a context window of about 120,000 tokens and ran in two sizes: Q3 and Q6. Each ticket had one try, so read the numbers as a direction.
+**A coder for small, exact tickets, if a stronger model plans and reviews. Weak as a researcher.** As a coder it had a context window of about 120,000 tokens and ran in two sizes: Q3 and Q6. Each ticket had one try, so read the numbers as a direction.
 
 It does well:
 
 - It finishes a ticket that gives exact names, signatures, rules and an example. It reads the project, writes code and tests, runs them and reports.
 - In Q6 it solved five of our nine fixed tickets with all hidden tests, alone and without a review. Two of the other four were nearly right. Among the solved ones are tickets with rules for dates and times, and one with parallel access from several threads.
 - It can look things up in a library. Three tickets need a library newer than its knowledge: it solved two, and missed one rare case in the third.
-- It runs on an old laptop with a graphics card of 6 GB, with a part of the model in system memory. A ticket then took between a quarter of an hour and one and a half hours.
 
 Watch out for:
 
-- **Q3 solved only two of six tickets.** Q6 solved three of the same six, and wrote about a quarter less text for them. It solved two that Q3 had failed, and failed one that Q3 had solved. So Q6 looks better, but one try each cannot prove it. We still advise the largest size that your computer can run at a useful speed. We did not test the sizes between Q3 and Q6 on these tickets.
+- **Q3 solved only two of six tickets.** Q6 solved three of the same six, and wrote about a quarter less text for them. It solved two that Q3 had failed, and failed one that Q3 had solved. So Q6 looks better, but one try each cannot prove it. We still advise the largest size that your hardware can run well. We did not test the sizes between Q3 and Q6 on these tickets.
 - Many special cases in one ticket, or one change through many files, were too much for it in both sizes. Examples are a small parser with quotes, comments and exact errors, and a new kind of event that each part of the program must handle. Split such a ticket, or give it to a stronger model.
 - Its wrong results are often nearly right, and it reports them as done. Always turn the reviews on.
 - It sometimes invents the name of a tool, or writes a call as plain text. `scratchcrew` finds this and asks again with the right names, which helped in our test.
-- As a researcher, in 4 bits and in full precision, it got about half of the facts right. It wandered: some answers needed several times as many steps and minutes as those of a 35B model. Do not let it do research for a plan.
+- As a researcher, in 4 bits and in full precision, it got about half of the facts right. It wandered: some answers needed several times as many steps as those of a 35B model. Do not let it do research for a plan.
 
 We did not test it with loosely described work, where it must find the design itself. It failed some exact tickets, so we would not give it such work.
 
@@ -53,4 +52,4 @@ Thinking was on for all of these tickets. The model has no levels of effort, onl
 
 **A fast and good researcher.** It got as many facts right as Qwen4-35B-A3B, in less time. With a low effort it was clearly worse.
 
-On one graphics card with 16 GB it also planned and reviewed a tiny task in most of our tries. That says nothing about a real plan. Its token cache was small on our server, so it became slow with many workers at once.
+It also planned and reviewed a tiny task in most of our tries. That says nothing about a real plan.

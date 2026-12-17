@@ -10,7 +10,7 @@ Such a model can be useful for a narrow question with one clear answer, such as 
 
 - It makes correct tool calls in simple cases.
 - It answered narrow searches in a small project, but it failed in some of the runs. It thought so long that it reached the limit of its answer before it wrote one.
-- It was slow for such a small model, two to four minutes for one search, because it thinks so much.
+- It thinks very much for such a small model, also before a simple search.
 - As a helper of a planner it used up the time of the planner.
 
 Give it one question at a time. Its makers do not recommend it for writing code with tools.
@@ -23,7 +23,6 @@ It does well:
 
 - In a test of 60 single tool calls it chose the right tool with valid arguments in all but one.
 - We asked it eight simple questions, seven of them three times: facts from the web, such as the newest version of a tool or a release date, and searches in a small project. 21 of 22 answers were right. The web answers nearly always named an official page.
-- It is quick. Most answers took less than 25 seconds.
 - It found one hidden fact in a prompt of 100,000 tokens.
 
 Watch out for:

@@ -2,6 +2,9 @@
 # Shared setup of the tests of the sandbox: a fake home folder with secrets, the wrapper, and box
 # for one command in the sandbox. A script sources it, after it sets set -euo pipefail. It needs
 # bwrap and python3, and ends the script with a note where bwrap does not work.
+
+# These would lead past the fake home folder. Some systems set them, such as the machines of GitHub.
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_DATA_HOME
 here=$(dirname "$(realpath "${BASH_SOURCE[1]}")")
 wrapper=$here/../sandbox/bwrap-keep-tmp
 # The wrapper starts each command through "scratchcrew sandbox run", which reads the view of the sandbox.

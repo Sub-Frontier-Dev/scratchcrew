@@ -45,12 +45,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # This needs no token once crewhand is public.
+      # The key is only needed while crewhand is private. A run without the secret, such as one of a fork,
+      # downloads it without a key.
       - name: Get the worker harness
         uses: actions/checkout@v4
         with:
           repository: Sub-Frontier-Dev/crewhand
           path: crewhand
+          ssh-key: ${{ secrets.CREW_HAND_KEY }}
       - name: Install what the scripts need
         run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
       - name: Allow unprivileged user namespaces

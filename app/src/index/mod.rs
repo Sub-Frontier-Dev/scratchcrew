@@ -8,6 +8,7 @@
 pub mod cache;
 mod catalog;
 pub mod clean;
+mod comments;
 pub(crate) mod copy;
 pub mod links;
 pub mod lookup;
@@ -232,7 +233,11 @@ impl Indexer {
     }
 
     pub async fn graph_text(&self, name: &str, input: Value) -> Result<String> {
-        Ok(text_of(&self.run(name, input).await?).to_string())
+        let text = text_of(&self.run(name, input).await?).to_string();
+        if name != "get_code_snippet" {
+            return Ok(text);
+        }
+        Ok(tokio::task::spawn_blocking(move || comments::added(text)).await?)
     }
 
     async fn run(&self, name: &str, input: Value) -> Result<Value> {

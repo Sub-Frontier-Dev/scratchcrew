@@ -14,6 +14,8 @@ pub(super) struct Memory {
     ended: std::collections::VecDeque<u64>,
     idle_free: Option<u64>,
     low: bool,
+    /// The summary named a wait for memory already.
+    said: bool,
 }
 
 impl Runner<'_> {
@@ -50,23 +52,28 @@ impl Runner<'_> {
         Some(more)
     }
 
-    fn say_memory_low(&self, room: &Room) {
-        let time = crate::clock::utc_time(crate::clock::now_secs());
-        match room {
+    /// Each wait goes to the log. The summary holds the milestones of a run, so it names only the
+    /// first wait.
+    fn say_memory_low(&mut self, room: &Room) {
+        let why = match room {
             Room::Read { now, estimate, .. } => match now.pressure.filter(|p| p.high(self.config.run.max_memory_pressure)) {
-                Some(p) => self.say(&format!(
-                    "{time}: waiting for memory: processes wait for memory {:.0}% of the time (all of them {:.0}%), so no new job starts until the pressure falls.",
-                    p.some, p.full
-                )),
-                None => self.say(&format!(
-                    "{time}: waiting for memory: {} MB free and {} MB of swap, of which half counts. scratchcrew run keeps {} MB (setting [run] min_free_mb) and counts {} MB for each new job ({}). New jobs start when more is free.",
+                Some(p) => format!("processes wait for memory {:.0}% of the time (all of them {:.0}%), so no new job starts until the pressure falls.", p.some, p.full),
+                None => format!(
+                    "{} MB free and {} MB of swap, of which half counts. scratchcrew run keeps {} MB (setting [run] min_free_mb) and counts {} MB for each new job ({}). New jobs start when more is free.",
                     now.free, now.swap, now.keep, estimate.mb, estimate.basis
-                )),
+                ),
             },
-            Room::Unread { .. } => self.say(&format!(
-                "{time}: waiting for memory: scratchcrew run cannot read the free memory from /proc/meminfo, so it starts no job while another runs. The setting [run] min_free_mb = 0 turns this limit off."
-            )),
-            Room::Off => {}
+            Room::Unread { .. } => {
+                "scratchcrew run cannot read the free memory from /proc/meminfo, so it starts no job while another runs. The setting [run] min_free_mb = 0 turns this limit off."
+                    .to_string()
+            }
+            Room::Off => return,
+        };
+        self.log(&format!("waiting for memory: {why}"));
+        if !self.memory.said {
+            let time = crate::clock::utc_time(crate::clock::now_secs());
+            self.say(&format!("{time}: waiting for memory: {why} The log names each later wait."));
+            self.memory.said = true;
         }
     }
 

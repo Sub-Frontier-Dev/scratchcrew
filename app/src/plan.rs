@@ -18,6 +18,9 @@ pub struct PlanTask {
     pub base: bool,
     /// The line `Acceptance tests: yes`: the task writes the acceptance tests from the specification.
     pub acceptance: bool,
+    /// The line `User documentation: yes`: the task writes the document that tells a user how to
+    /// configure and start the product.
+    pub documents: bool,
     pub check: Option<String>,
     /// The timebox of the `Role` line, such as "about 20 minutes".
     pub minutes: Option<u32>,
@@ -29,9 +32,10 @@ pub struct PlanTask {
 }
 
 /// The names of the fields of a ticket. A longer name is tried before a name that starts it.
-pub const FIELDS: [&str; 19] = [
+pub const FIELDS: [&str; 20] = [
     "Acceptance criteria",
     "Acceptance tests",
+    "User documentation",
     "Goal and problem",
     "Known features",
     "Depends on",
@@ -330,6 +334,7 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
         task.depends = depends_named.iter().copied().filter(|n| *n < number).collect();
         (task.role, task.minutes, task.depends_named, task.joins, task.base, task.check) = (role, minutes, depends_named, joins, base, check);
         task.acceptance = acceptance;
+        task.documents = yes("User documentation");
     }
     tasks
 }
@@ -337,7 +342,7 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
 /// The fields whose value is a few words, so that a model may write several on one line, as in
 /// "Depends on: 1. Acceptance tests: yes." A longer field such as `Change` holds sentences that may
 /// name a field, so a line is never cut at it.
-const SHORT_FIELDS: [&str; 5] = ["Acceptance tests", "Depends on", "Joins", "Role", "Base"];
+const SHORT_FIELDS: [&str; 6] = ["Acceptance tests", "User documentation", "Depends on", "Joins", "Role", "Base"];
 
 /// The parts of a line: a line that starts a field is cut before each short field that follows on
 /// it. Any other line is one part.

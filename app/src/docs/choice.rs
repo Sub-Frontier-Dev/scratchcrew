@@ -50,6 +50,21 @@ pub fn listed<'a>(lists: &'a [Listed], library: &Origin) -> Option<&'a Listed> {
     lists.iter().find(|entry| entry.libraries.iter().any(|wanted| is_like(wanted, &name) || place.is_some_and(|p| is_like(wanted, p))))
 }
 
+/// The address of the repository that a short name means: the one entry of the lists whose
+/// repository has this name, such as `gradle` for `github.com/gradle/gradle`. People chose these
+/// entries, and a package registry can have any package under a well-known name. None if no
+/// entry or more than one has the name.
+pub fn address_of(lists: &[Listed], name: &str) -> Option<String> {
+    let named = |place: &&str| place.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(name));
+    let mut places: Vec<&str> = lists.iter().flat_map(|entry| &entry.libraries).map(String::as_str).filter(|l| l.contains('/') && !l.contains([':', '*'])).filter(named).collect();
+    places.sort_unstable();
+    places.dedup();
+    match places.as_slice() {
+        [one] => Some(format!("https://{one}")),
+        _ => None,
+    }
+}
+
 /// True if `text` is `pattern`, where a `*` at its end stands for any text.
 fn is_like(pattern: &str, text: &str) -> bool {
     match pattern.strip_suffix('*') {
@@ -153,6 +168,18 @@ mod tests {
         assert_eq!(shown(&with_pages("shop", Some("https://github.com/shop/shop"))), ["https://github.com/shop/shop 0", "shop 0", "site https://pages.example"]);
         assert_eq!(shown(&with_pages("other", None)), ["site https://pages.example"]);
         assert_eq!(shown(&with_pages("site", Some("https://github.com/o/site"))), ["site https://site.example/docs", "https://github.com/o/site 0"]);
+    }
+
+    #[test]
+    fn a_short_name_means_the_one_repository_of_the_list_with_that_name() {
+        let shipped = lists(None).unwrap();
+        assert_eq!(address_of(&shipped, "gradle").as_deref(), Some("https://github.com/gradle/gradle"));
+        assert_eq!(address_of(&shipped, "Gradle").as_deref(), Some("https://github.com/gradle/gradle"));
+        assert_eq!(address_of(&shipped, "no-such-repository"), None);
+        assert_eq!(address_of(&shipped, "gradle-api"), None, "a name of a registry is no repository");
+        let own = "[[docs]]\nfor = [\"github.com/one/guide\", \"npm:guide*\"]\nnone = true\n[[docs]]\nfor = [\"gitlab.com/two/guide\"]\nnone = true\n";
+        let two = lists(Some(own)).unwrap();
+        assert_eq!(address_of(&two, "guide"), None, "two repositories with the name");
     }
 
     #[test]

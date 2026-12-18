@@ -11,6 +11,7 @@ mod long;
 mod memory;
 pub mod notify;
 mod process;
+mod service;
 pub mod state;
 pub mod wait;
 use process::{job_runs, kill_group, runs, start_ticks};
@@ -41,6 +42,8 @@ use folder::RunFolder;
 use state::{Effect, Ended, Job, Kind, RunState, State, Task};
 
 pub const ESCALATED: i32 = crate::exit::NO;
+/// The lines from the end of the output of a check that a worker or a review gets.
+const CHECK_LINES: usize = 40;
 /// The variable of `scratchcrew delegate` that a worker must not get from the caller of `scratchcrew run`.
 /// A worker of scratchcrew run is no child of the worker that runs scratchcrew run, so it gets no parent either.
 const OWN_TOO: &str = "SCRATCHCREW_WORKER";
@@ -63,6 +66,19 @@ fn tail(path: &Path, lines: usize) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+/// Why a worker failed, from its error output: the last line that its harness wrote. Without the
+/// mark of `scratchcrew delegate`, the end of the output.
+fn failure(err: &Path) -> String {
+    let text = std::fs::read_to_string(err).unwrap_or_default();
+    cause_in(&text).map(str::to_string).unwrap_or_else(|| tail(err, 3).replace('\n', " "))
+}
+
+fn cause_in(text: &str) -> Option<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mark = lines.iter().rposition(|line| line.starts_with(crate::delegate::FAILED))?;
+    lines[..mark].iter().rev().map(|line| line.trim()).find(|line| !line.is_empty())
 }
 
 fn report_text(path: &Path) -> String {
@@ -140,6 +156,7 @@ struct Runner<'a> {
     index: Option<(Arc<Indexer>, Vec<String>)>,
     index_due: bool,
     memory: memory::Memory,
+    service: service::Service,
     /// Since when each queued job of a task waits, so that the queue keeps the order of arrival,
     /// such as the order of the merges for the reviews. Not saved: a resume starts the order anew.
     queued_since: HashMap<(u64, u8), f64>,
@@ -199,6 +216,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         index,
         index_due: false,
         memory: memory::Memory::default(),
+        service: service::Service::default(),
         queued_since: HashMap::new(),
         notify,
         options,
@@ -236,7 +254,7 @@ impl Runner<'_> {
     }
 
     fn log(&self, line: &str) {
-        self.log_to(&self.folder.log(), line);
+        folder::log_line(&self.folder.log(), line);
     }
 
     fn log_to(&self, file: &Path, line: &str) {
@@ -316,7 +334,7 @@ impl Runner<'_> {
             self.look_at_long_sessions();
             self.state.save(&self.state_file())?;
             let busy = self.state.tasks.values().any(|t| t.job.is_some());
-            if !busy && started == 0 {
+            if !busy && started == 0 && !self.service.waits(now()) {
                 // A call that hands over decisions takes the gate too, so it either comes before
                 // this last look, or it finds the run ended and resumes it itself.
                 let gate = self.folder.take_gate()?;
@@ -392,7 +410,7 @@ impl Runner<'_> {
         let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
         let blocked = outcome.status.map(|s| s == report::Status::Blocked).unwrap_or_else(|| report::report_blocked(&report));
         let why = if exit != 0 {
-            format!("the worker ended with status {exit}: {}", tail(&job.err, 3).replace('\n', " "))
+            format!("the worker ended with status {exit}: {}", failure(&job.err))
         } else if !done {
             match report::status_word(&report) {
                 w if w.is_empty() => "its report has no Status line".to_string(),
@@ -413,10 +431,15 @@ impl Runner<'_> {
         if let Some(tree) = outcome.worktree.filter(|w| !w.is_empty()).map(PathBuf::from) {
             task.worktree = Some(tree);
         }
+        let no_service = exit == crate::delegate::NO_SERVICE;
         let before = task.state;
-        let effect = task.worker_ended(&Ended { ok: exit == 0, done, blocked, why: why.clone(), check_wrong, at_limit: exit == state::AT_LIMIT, waits_for }, has_check);
+        let effect = task.worker_ended(
+            &Ended { ok: exit == 0, done, blocked, why: why.clone(), check_wrong, at_limit: exit == state::AT_LIMIT, no_service, new_worker: job.new_worker, waits_for },
+            has_check,
+        );
         let waiting = (task.state == State::Waiting).then(|| task.waits_for.iter().map(u64::to_string).collect::<Vec<_>>().join(", "));
         self.log(&format!("task {n}: the worker ended with status {exit}, done {done}{}", if why.is_empty() { String::new() } else { format!(", {why}") }));
+        self.heard_of_service(exit);
         if let Some(tasks) = waiting {
             self.log(&format!("task {n}: waits for the merge of tasks {tasks}, then its check runs on their code"));
         }
@@ -448,17 +471,41 @@ impl Runner<'_> {
     fn check_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
         let command = self.check_line(n);
         let passed = code == Some(0);
-        let output = tail(&job.out, 40);
+        let output = tail(&job.out, CHECK_LINES);
         let stopped = job.stopped.then_some(self.options.check_minutes);
         let task = self.task(n);
+        task.passed_check = passed.then(|| job.out.clone());
         let before = task.state;
         let effect = task.check_ended(passed, stopped, &command, &output);
         self.log(&format!("task {n}: the check {}", if passed { "passed" } else { "failed" }));
         self.after(n, before, effect);
     }
 
+    /// Each end of a worker says whether the model server serves. One without a server starts a
+    /// pause, and one that ended well ends it.
+    fn heard_of_service(&mut self, exit: i32) {
+        if exit == 0 {
+            self.service.answered();
+        } else if exit == crate::delegate::NO_SERVICE
+            && let Some(pause) = self.service.gone(now())
+        {
+            self.say(&format!(
+                "{}: a worker got no answer of the model server in all its tries, so no new worker starts for {:.0} minutes. Its task goes on then, and this does not count as a try.",
+                crate::clock::utc_time(crate::clock::now_secs()),
+                pause / 60.0
+            ));
+        }
+    }
+
     fn review_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
         let outcome = job.result.as_deref().and_then(Outcome::read).unwrap_or_default();
+        let exit = code.or(outcome.exit).unwrap_or(-1);
+        self.heard_of_service(exit);
+        if exit == crate::delegate::NO_SERVICE && self.task(n).no_service() {
+            self.task(n).job = None;
+            self.log(&format!("task {n}: the review found no model server, so it starts again"));
+            return;
+        }
         let review = report_text(&job.out);
         let gave = code.or(outcome.exit) == Some(0) && !review.trim().is_empty();
         let verdict = gave.then(|| match outcome.verdict {
@@ -645,7 +692,11 @@ impl Runner<'_> {
         };
         let running = self.running();
         let Some(memory) = self.memory_room() else { return Ok(0) };
-        let queue = self.queue();
+        let mut queue = self.queue();
+        if self.service.waits(now()) {
+            // A check needs no model server.
+            queue.retain(|q| q.kind == Kind::Check);
+        }
         let mut roles = HashMap::new();
         for job in queue.iter().filter(|q| q.kind != Kind::Check) {
             if !roles.contains_key(&job.role) {
@@ -815,6 +866,16 @@ impl Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cause_of_a_failed_worker_is_the_last_line_above_the_end_lines_of_delegate() {
+        let outage = "crewhand: cannot reach the model server (after 11 tries). The session s-1 stays.\n\nscratchcrew-failed: status=1\nthe change is kept as refs/x\nchanged files in /w:\nM\ta.kt\n";
+        assert_eq!(cause_in(outage), Some("crewhand: cannot reach the model server (after 11 tries). The session s-1 stays."));
+        let resumed = "first error\nscratchcrew-failed: status=1\nM\ta.kt\nsecond error\nscratchcrew-failed: status=2\n";
+        assert_eq!(cause_in(resumed), Some("second error"), "the last failure counts");
+        assert_eq!(cause_in("an old error output\nM\ta.kt\n"), None, "without the mark, the caller takes the end");
+        assert_eq!(cause_in("scratchcrew-failed: status=127\n"), None, "nothing stands above the mark");
+    }
 
     #[test]
     fn the_default_number_of_workers_is_the_sum_of_the_roles() {

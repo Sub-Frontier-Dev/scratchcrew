@@ -18,6 +18,28 @@ pub struct Parts {
     pub answers: Option<String>,
     pub task: String,
     pub report: String,
+    pub check: Option<Check>,
+}
+
+/// The check of a task that the harness ran on the change, and that passed.
+#[derive(Debug, Default)]
+pub struct Check {
+    pub command: String,
+    /// The end of what the command printed.
+    pub output: String,
+}
+
+impl Check {
+    /// The most bytes of the output that a review reads. The end holds the result of a test run.
+    const MOST_OUTPUT: usize = 4000;
+
+    pub fn new(command: String, output: &str) -> Check {
+        let mut start = output.len().saturating_sub(Self::MOST_OUTPUT);
+        while !output.is_char_boundary(start) {
+            start += 1;
+        }
+        Check { command, output: output[start..].to_string() }
+    }
 }
 
 pub fn text(template: &str, parts: &Parts) -> String {
@@ -41,6 +63,10 @@ pub fn text(template: &str, parts: &Parts) -> String {
                 None => continue,
             },
             "task" => prompts::fill(body, &[("TASK", parts.task.trim_end()), ("REPORT", parts.report.trim_end())]),
+            "check" => match &parts.check {
+                Some(check) => prompts::fill(body, &[("COMMAND", &check.command), ("OUTPUT", check.output.trim_end())]),
+                None => continue,
+            },
             _ => continue,
         };
         // The text that follows the intro belongs to its paragraph, such as the sentence on a merge.
@@ -87,7 +113,8 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
         _ => (None, Vec::new()),
     };
     let own = |text: &str| crate::report::without_worktree_line(text).to_string();
-    let parts = Parts { merged: false, chain: false, join, checklist: lines, earlier: of.earlier.map(own), answers, task: of.task.to_string(), report: own(of.report) };
+    let parts =
+        Parts { check: None, merged: false, chain: false, join, checklist: lines, earlier: of.earlier.map(own), answers, task: of.task.to_string(), report: own(of.report) };
     Ok(text(&template(worker_dir)?, &parts))
 }
 
@@ -163,11 +190,20 @@ mod tests {
     }
 
     #[test]
+    fn the_check_of_a_review_keeps_the_end_of_a_long_output() {
+        assert_eq!(Check::new("c".into(), "3 tests\n").output, "3 tests\n");
+        assert_eq!(Check::new("c".into(), "").output, "");
+        let long = "é".repeat(3000) + "BUILD SUCCESSFUL";
+        let kept = Check::new("c".into(), &long).output;
+        assert!(kept.len() <= Check::MOST_OUTPUT && kept.ends_with("BUILD SUCCESSFUL") && kept.starts_with('é'), "{}", kept.len());
+    }
+
+    #[test]
     fn a_review_task_holds_only_the_parts_that_apply() {
         let plain = text(TEMPLATE, &Parts { task: "## Task 3\n\nDo it.".into(), report: "Status: done".into(), ..Parts::default() });
         assert!(plain.starts_with("# Review of one task\n\nA worker did the task below."), "{plain}");
         assert!(plain.contains("## The task of the worker\n\n## Task 3\n\nDo it.\n\n## The report of the worker\n\nStatus: done\n"), "{plain}");
-        for absent in ["merged already", "joins", "checklist", "earlier review", "Answers", "<!--"] {
+        for absent in ["merged already", "joins", "checklist", "earlier review", "Answers", "The check of the harness", "<!--"] {
             assert!(!plain.contains(absent), "{absent}: {plain}");
         }
         let full = text(
@@ -181,8 +217,10 @@ mod tests {
                 answers: Some("## Answer 1".into()),
                 task: "Use `{REPORT}` as a name.".into(),
                 report: "Status: done".into(),
+                check: Some(Check::new("make test".into(), "12 tests, 0 failed\n")),
             },
         );
+        assert!(full.ends_with("ran this command on the change, and it passed: `make test`. The end of its output:\n\n```\n12 tests, 0 failed\n```\n\nThis output is the proof that the command ran and passed. Do not ask the worker to show it again.\n"), "{full}");
         assert!(full.contains("A claim in the report is not proof. The change is merged already"), "{full}");
         for text in [&full, &plain] {
             assert!(

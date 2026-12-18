@@ -125,6 +125,19 @@ fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u
     out
 }
 
+/// How long the list shows a lost worker after its last sign of life. Later it is history, and
+/// `--all` shows it.
+const LOST_SHOWN: f64 = 3600.0;
+
+/// A worker of the short list: one that runs, or one that was lost a short time ago.
+fn listed(view: &WorkerView, at: f64) -> bool {
+    match view.state {
+        WorkerState::Running => true,
+        WorkerState::Lost => at - view.last_request.unwrap_or(view.start) < LOST_SHOWN,
+        WorkerState::Done | WorkerState::Failed => false,
+    }
+}
+
 pub fn list(all: bool) -> Result<String> {
     let reader = reader()?;
     let (workers, sessions) = reader.workers();
@@ -133,7 +146,7 @@ pub fn list(all: bool) -> Result<String> {
     let mut out = String::new();
     for worker in &workers {
         let view = Workers::view(worker, sessions.get(&worker.id), at);
-        if all || matches!(view.state, WorkerState::Running | WorkerState::Lost) {
+        if all || listed(&view, at) {
             out += &describe(&view, at, &children);
         }
     }
@@ -190,6 +203,18 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_short_list_drops_a_lost_worker_an_hour_after_its_last_sign() {
+        let view = |state, start: f64, last_request| WorkerView { state, start, last_request, ..WorkerView::default() };
+        let at = 10_000.0;
+        assert!(listed(&view(WorkerState::Running, 0.0, None), at), "a worker that runs is listed, however long");
+        assert!(listed(&view(WorkerState::Lost, 0.0, Some(at - 3599.0)), at), "lost a short time ago");
+        assert!(!listed(&view(WorkerState::Lost, 0.0, Some(at - 3600.0)), at), "lost long ago");
+        assert!(listed(&view(WorkerState::Lost, at - 60.0, None), at), "lost before its first answer: the start counts");
+        assert!(!listed(&view(WorkerState::Lost, at - 7200.0, None), at));
+        assert!(!listed(&view(WorkerState::Done, at, Some(at)), at) && !listed(&view(WorkerState::Failed, at, Some(at)), at));
+    }
 
     #[test]
     fn a_command_of_a_tool_is_known_by_its_sandbox_or_its_shell() {

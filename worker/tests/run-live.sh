@@ -58,11 +58,11 @@ in_repo wait "$dir/plan8.md" --minutes 3 >"$dir/wait3" 2>&1 || fail "the third s
 wait "$runner" || fail "the run did not merge each task: $(tail -5 "$dir/out12")"
 runner=""
 grep -q '3 of 3 tasks are merged and reviewed' "$dir/wait3" || fail "scratchcrew wait did not show the end: $(cat "$dir/wait3")"
-decided=$(grep -n "^task 2: the orchestrator sets the check \`test -f two.txt\`" "$log" | cut -d: -f1)
-slow_end=$(grep -n '^task 3: the worker ended' "$log" | cut -d: -f1)
+decided=$(grep -n "^[0-9:]* UTC: task 2: the orchestrator sets the check \`test -f two.txt\`" "$log" | cut -d: -f1)
+slow_end=$(grep -n '^[0-9:]* UTC: task 3: the worker ended' "$log" | cut -d: -f1)
 [ -n "$decided" ] && [ -n "$slow_end" ] && [ "$decided" -lt "$slow_end" ] || fail "the decision did not come while task 3 worked: $(cat "$log")"
-[ "$(grep -c '^start:' "$log")" = 1 ] || fail "a second scratchcrew run started: $(cat "$log")"
-[ "$(grep -c '^task 2: coder worker starts' "$log")" = 1 ] || fail "task 2 got a second worker: $(cat "$log")"
+[ "$(grep -c '^[0-9:]* UTC: start:' "$log")" = 1 ] || fail "a second scratchcrew run started: $(cat "$log")"
+[ "$(grep -c '^[0-9:]* UTC: task 2: coder worker starts' "$log")" = 1 ] || fail "task 2 got a second worker: $(cat "$log")"
 # Without a run that runs, a resume runs the plan itself, and that needs the repository.
 if outside run "$dir/plan8.md" --resume >"$dir/out15" 2>&1; then fail "a run outside the repository started: $(cat "$dir/out15")"; fi
 grep -q 'run scratchcrew run inside the git repository of the work' "$dir/out15" || fail "the refusal does not name the repository: $(cat "$dir/out15")"

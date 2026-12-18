@@ -503,7 +503,9 @@ impl Indexer {
         let parsed = id.trim().rsplit_once('#').and_then(|(doc, section)| Some((doc, SectionId::from_str_radix(section, 16).ok()?)));
         let (doc, section) = parsed.context("a section has the form name#id, as an earlier answer gives it")?;
         // The id comes from an agent and becomes a path.
-        let about = self.about(doc).filter(|_| index::project_name(doc) == doc).with_context(|| format!("there is no documentation {doc}"))?;
+        let about = self.about(doc).filter(|_| index::project_name(doc) == doc).with_context(|| {
+            format!("there is no documentation {doc}. Copy the id of a section from an answer of a search, with its part before and after the #, and do not build one from a title")
+        })?;
         let folder = self.docs().folder(&about.family);
         let hit = tokio::task::spawn_blocking(move || Store::open(&folder, about.sections.iter().copied().collect())?.section(section)).await??;
         Ok(format!("{}\n{}{}\n\n{}\n", hit.trail, about.base, hit.path, hit.text))

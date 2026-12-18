@@ -118,7 +118,7 @@ mod tests {
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
         ## Task 2: Part\n\nRole: coder, about 20 minutes\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/a.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n\n\
-        ## Task 3: End\n\nRole: coder, about 20 minutes\nGoal: run all (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
+        ## Task 3: End\n\nRole: coder, about 20 minutes\nUser documentation: yes\nGoal: run all (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/b.txt`: add a line\nSteps:\n1. Run.\nAcceptance criteria:\n1. All pass.\nCheck: `make test`\nDepends on: Task 2\n";
 
     #[test]

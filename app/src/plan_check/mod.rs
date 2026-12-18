@@ -133,6 +133,7 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
     if checklist.is_some() && (purpose == Purpose::Goal || tasks.iter().any(|t| t.base)) {
         check_base(&tasks, &mut found);
         check_acceptance(&tasks, &mut found);
+        check_documents(&tasks, &mut found);
         check_specification(text, &mut found);
         check_identity(text, &mut found);
         check_cases(text, &mut found);
@@ -404,6 +405,19 @@ fn check_acceptance(tasks: &[PlanTask], found: &mut Findings) {
     }
 }
 
+/// The user documentation of a plan for a goal: one task writes it. No specification has to ask
+/// for it, because a product that nobody can start from its own document is not done.
+fn check_documents(tasks: &[PlanTask], found: &mut Findings) {
+    if !tasks.iter().any(|t| t.documents) {
+        found.errors.push(
+            "The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: after the end \
+             task, its worker writes the document that a user reads first, with each setting and the commands that start each \
+             thing that ships."
+                .into(),
+        );
+    }
+}
+
 pub(crate) const REVIEW_FINDINGS: &str = "Review findings";
 pub(crate) const REVIEW_COLUMNS: [&str; 3] = ["Finding", "Fixed in", "Test"];
 pub(crate) const SECTION: &str = "Plan check";
@@ -559,7 +573,9 @@ fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings) {
             ));
         }
     }
-    let files: Vec<&str> = task.changed_files().into_iter().filter(|f| f.starts_with(['/', '~', '$'])).collect();
+    // A file in the home folder or in /tmp is lost for later tasks. Another absolute path is one of
+    // the system, such as a path inside a container that a test starts, and no file of the task.
+    let files: Vec<&str> = task.changed_files().into_iter().filter(|f| f.starts_with("/tmp/") || !home_paths(f, home).is_empty()).collect();
     if !files.is_empty() {
         found.errors.push(format!(
             "Task {n}: it changes `{}`, outside the repository. A worker changes only the files of its work tree, and later tasks get only what is merged. Name each file by its path relative to the root of the repository, also a file of notes.",

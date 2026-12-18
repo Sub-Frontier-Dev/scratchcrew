@@ -269,7 +269,7 @@ async fn connection(mut client: UnixStream, ctx: Socket) -> Result<()> {
             let given = read_body(&mut client, &head, body).await?;
             (body, fixed) = match policy::prepared(kind, libpod, &given, &ctx.made()) {
                 Ok(prepared) => prepared,
-                Err(why) => return refuse(&mut client, &format!("cannot add the owner to the {}: {why}", kind.name())).await,
+                Err(why) => return refuse(&mut client, &why).await,
             };
             made_kind = Some(kind);
             head.set("Transfer-Encoding", None);

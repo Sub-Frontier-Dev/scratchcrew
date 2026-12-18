@@ -480,7 +480,7 @@ fn docs_tool() -> Tool {
         "Search the official documentation of the languages and libraries of your repository, in their versions. Good for how something is done: guides, settings and examples. For the exact signature of a name, use code_lookup.",
         json!({"type": "object", "properties": {
             "question": {"type": "string", "description": "what you want to know, with the words that the documentation would use, such as: retry a failed payment request"},
-            "library": {"type": "string", "description": "only the documentation of this library, language or tool, such as python or react. Add the version if the project uses several: react 18. One that the project does not use works too, such as postgresql, npm:zod or https://github.com/owner/repository@v1.2.3. Its first question can take two minutes"},
+            "library": {"type": "string", "description": "only the documentation of this library, language or tool, such as python or react. Add the version if the project uses several: react 18. One that the project does not use works too, such as postgresql, npm:zod, com.google.guava:guava or https://github.com/owner/repository@v1.2.3. Its first question can take two minutes"},
             "section": {"type": "string", "description": "the id of a section from an earlier answer, to read all of it. Then no question is needed."},
             "repo": {"type": "string", "description": "full path of a folder in the repository. A worker does not need it."}
         }}),

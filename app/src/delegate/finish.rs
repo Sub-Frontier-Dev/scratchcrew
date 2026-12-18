@@ -18,6 +18,9 @@ use crate::{git, review_task};
 
 /// The start of the line on standard error with the token use of a worker.
 pub(super) const USAGE: &str = "scratchcrew-usage: ";
+/// The first line that a worker that failed adds to its error output. What the harness wrote stands
+/// above it, and `scratchcrew run` reads the cause of the failure from there.
+pub(crate) const FAILED: &str = "scratchcrew-failed: ";
 
 /// The most changed files that a failed worker lists.
 const LISTED: usize = 40;
@@ -58,6 +61,9 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>) 
 
 /// Prints and records the result, and gives the exit status of the worker.
 pub(super) fn finish(worker: &Worker, session: &Session, end: &End) -> Result<i32> {
+    if session.status != 0 {
+        eprintln!("{FAILED}status={}", session.status);
+    }
     print_report(worker, session, end)?;
     let kept = keep_change(worker);
     let used = session.id.as_ref().and_then(|id| session::usage(end.sessions, id, end.records_before).ok());

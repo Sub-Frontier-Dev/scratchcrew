@@ -23,6 +23,9 @@ pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(110);
 /// After this time, a library without documentation is looked up again: a server can have been away.
 const TRY_AGAIN: Duration = Duration::from_secs(600);
 
+/// Maven Central finds nothing by a short name, and people call a Java library by one.
+const JAVA_NAMES: &str = "A library of Java or Kotlin needs its group and artifact, such as com.google.guava:guava.";
+
 /// What the agents of a repository asked for.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Asked {
@@ -96,6 +99,17 @@ fn with_part(newest: Vec<Origin>, part: &str) -> Result<Vec<Origin>> {
     }
 }
 
+/// Why no registry has a name. The first words are what an agent can act on: the answers of the single
+/// registries name whichever was asked first, often one of another language.
+fn unknown(name: &str, failed: Vec<String>) -> String {
+    let first = failed.into_iter().next();
+    match first {
+        Some(first) if name.contains([':', '/']) => first,
+        Some(first) => format!("no package registry has a library with the name {name}. {JAVA_NAMES} The first registry says: {first}"),
+        None => format!("no package registry has a library {name}"),
+    }
+}
+
 /// The origins that one name means. A name that several registries have must say which one it means, as
 /// libraries of the same name have nothing else in common.
 fn one_registry(found: Vec<Origin>, name: &str) -> Result<Vec<Origin>> {
@@ -103,7 +117,7 @@ fn one_registry(found: Vec<Origin>, name: &str) -> Result<Vec<Origin>> {
     names.sort();
     names.dedup();
     if names.len() > 1 {
-        bail!("several package registries have a {name}. Name one of them: {}", names.join(", "));
+        bail!("several package registries have a {name}. Name one of them: {}. {JAVA_NAMES}", names.join(", "));
     }
     Ok(found)
 }
@@ -181,7 +195,8 @@ impl Indexer {
     }
 
     /// The documentations that a request can mean: an address, a library of the repository, a name of
-    /// DevDocs, or a library of a package registry, in this order. DevDocs comes before the registries, as
+    /// DevDocs, the name of a repository of the list of sources, or a library of a package registry, in
+    /// this order. DevDocs comes before the registries, as
     /// people chose what it has, and a registry can have any package under a well-known name.
     pub(super) async fn groups_of(&self, tree: &Path, library: &str, lists: &[Listed], docs: &[Doc]) -> Result<Vec<Group>> {
         if library.trim().to_lowercase().starts_with("https://") {
@@ -204,6 +219,14 @@ impl Indexer {
             let repository = doc.repository().map(|url| Pick::Repository { url: url.into(), folders: Vec::new() });
             let picks = [Pick::DevDocs { doc, skip: Vec::new() }].into_iter().chain(repository).collect();
             return Ok(vec![Group { picks, libraries: vec![origin] }]);
+        }
+        if used.is_empty()
+            && !name.contains(':')
+            && let Some(address) = choice::address_of(lists, name)
+        {
+            let source = source::parse(&address)?;
+            let origin = Origin { ecosystem: "source".into(), name: source.place, version: version.unwrap_or("newest").into(), repository: Some(source.url), ..Default::default() };
+            return Ok(groups(vec![origin], lists, docs));
         }
         let version = version.or(used.first().map(|l| l.version.as_str()).filter(|v| v.contains(|c: char| c.is_ascii_digit())));
         // Only the registries of the languages of the repository, else a name fits by chance.
@@ -231,7 +254,7 @@ impl Indexer {
             }
         }
         if found.is_empty() {
-            bail!("{}", failed.into_iter().next().unwrap_or_else(|| format!("no package registry has a library {name}")));
+            bail!("{}", unknown(name, failed));
         }
         Ok(found)
     }
@@ -295,7 +318,15 @@ mod tests {
         let of = |ecosystem: &str| Origin { ecosystem: ecosystem.into(), name: "pay".into(), version: "1.0".into(), ..Default::default() };
         assert_eq!(one_registry(vec![of("npm")], "pay").unwrap().len(), 1);
         let error = one_registry(vec![of("python"), of("npm")], "pay").unwrap_err().to_string();
-        assert!(error.contains("npm:pay, python:pay"), "{error}");
+        assert!(error.contains("npm:pay, python:pay. A library of Java"), "{error}");
+    }
+
+    #[test]
+    fn a_short_name_that_no_registry_has_gets_the_form_of_a_java_library() {
+        let error = unknown("cart", vec!["nuget.org has no package cart".into()]);
+        assert!(error.starts_with("no package registry has a library with the name cart. A library of Java or Kotlin needs its group and artifact"), "{error}");
+        assert!(error.ends_with("nuget.org has no package cart"), "a failed request stays visible: {error}");
+        assert_eq!(unknown("org.shop:cart", vec!["no org.shop:cart".into()]), "no org.shop:cart");
     }
 
     #[test]

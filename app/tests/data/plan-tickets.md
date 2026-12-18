@@ -210,6 +210,7 @@ Depends on: 1
 ## Task 9: End
 
 Role: senior — runs the acceptance tests against the joined parts.
+User documentation: yes
 
 Goal: the acceptance tests pass against the built service.
 

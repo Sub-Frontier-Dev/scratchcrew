@@ -204,10 +204,13 @@ fn first_word(text: &str) -> String {
 }
 
 /// True if the title of a finding ends with its state `fixed` after a colon, a dash or a bracket, as
-/// in `**must fix \u{2014} the header: fixed.**`. The title is the bold part at its start.
+/// in `**must fix \u{2014} the header: fixed.**`. The title is the bold part at its start, or else the
+/// first sentence.
 fn titled_fixed(item: &str) -> bool {
     let item = item.trim_start();
-    let title = item.strip_prefix("**").and_then(|t| t.split_once("**")).map_or(item, |(title, _)| title);
+    // Without a bold title, the first sentence is the title, as in "`must fix` the header \u{2014} **fixed**. It now ...".
+    let sentence = || item.split_once(". ").map_or(item, |(first, _)| first);
+    let title = item.strip_prefix("**").and_then(|t| t.split_once("**")).map_or_else(sentence, |(title, _)| title);
     let end = |t: &str| t.trim_end_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ".)]".contains(c)).len();
     let title = &title[..end(title)];
     let Some(before) = title.len().checked_sub("fixed".len()).filter(|&at| title.is_char_boundary(at)) else { return false };
@@ -316,8 +319,7 @@ impl Reading {
         if let Some((number, item)) = numbered_item(stripped) {
             let own = own_severity(&item.to_ascii_lowercase());
             if let Some(must) = own.map(|(_, must)| must).or(self.section) {
-                let fixed = titled_fixed(item) || own.is_some_and(|(end, _)| first_word(&item[end..]) == "fixed");
-                let state = if fixed { "fixed".to_string() } else { first_word(item) };
+                let state = if fixed(item) { "fixed".to_string() } else { first_word(item) };
                 self.finding(must, &state, Some(number), trimmed);
             }
             return;
@@ -419,7 +421,18 @@ fn decision_at_start(line: &str) -> Option<bool> {
 /// or a should fix finding needs a fix.
 pub fn needs_fix(text: &str) -> bool {
     let lower = text.to_lowercase();
-    verdict(&lower).unwrap_or_else(|| ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| lower.contains(w)))
+    let names = |line: &str| ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| line.to_lowercase().contains(w));
+    verdict(&lower).unwrap_or_else(|| text.lines().any(|line| names(line) && !settled(line)))
+}
+
+/// A numbered finding of an earlier review that the line reports as fixed.
+fn settled(line: &str) -> bool {
+    let stripped = line.trim().trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c));
+    numbered_item(stripped).is_some_and(|(_, item)| fixed(item))
+}
+
+fn fixed(item: &str) -> bool {
+    titled_fixed(item) || own_severity(&item.to_ascii_lowercase()).is_some_and(|(end, _)| first_word(&item[end..]) == "fixed")
 }
 
 fn verdict(lower: &str) -> Option<bool> {
@@ -591,6 +604,16 @@ mod tests {
         assert!(needs_fix("Verdict: `fix first: 1`"));
         assert!(needs_fix("Verdict: do not ship, fix first: 1"));
         assert!(needs_fix("No verdict. Finding 1 (must-fix): the count is wrong."));
+        // A second review without a verdict line that reports each earlier finding as fixed, and has only nits left.
+        let all_fixed = "## Earlier findings\n\n1. `must fix` weak assertions (`scripts/check.sh:122-132`) \u{2014} **fixed**. The body runs with a stub.\n\
+                         2. `must fix` comments with numbers \u{2014} **fixed**. `grep` finds none.\n3. `should fix` hard-coded path: fixed.\n\n## Findings\n\n1. `nit`, `a.sh:3`: a count of raw text.\n";
+        assert!(!needs_fix(all_fixed) && !has_must_fix(all_fixed));
+        assert!(needs_fix(&all_fixed.replace("comments with numbers \u{2014} **fixed**", "comments with numbers \u{2014} still there")), "one finding stays open");
+        assert!(
+            needs_fix("1. `must fix`: the fixed header is wrong. It must move.") && has_must_fix("1. `must fix`: the fixed header is wrong. It must move."),
+            "fixed as a word of the finding"
+        );
+        assert!(needs_fix("1. `should fix` the column is fixed-width. Use a list."));
         assert!(!needs_fix("Findings: none."));
         assert!(needs_fix("Verdict: fix first\n\nlater text\nVerdict: not ship"));
         assert_eq!(status_word("**Status:** `done`\n"), "done");

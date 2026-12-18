@@ -98,7 +98,13 @@ struct Endpoint {
 struct ToolOutput {
     inline_bytes: u32,
     read_bytes: u32,
+    own_limit: [&'static str; 1],
 }
+
+/// The tools whose answers `scratchcrew serve` cuts to a budget of its own, so that crewhand shows them
+/// whole. The search of the documentation gives a few ranked excerpts, and a digest of their first
+/// and last lines would drop the middle ones.
+const OWN_LIMIT: [&str; 1] = ["mcp__web__docs_search"];
 
 #[derive(Debug, Serialize)]
 struct Retry {
@@ -363,7 +369,7 @@ pub fn models(m: &Models) -> Result<Part> {
         helpers: (!roles.is_empty()).then_some(Helpers { max_active: m.most, roles }),
         notes: Some(Notes { time_after_secs: u64::from(m.planned_minutes) * 60, context: true, continue_after_limit: BTreeMap::new() }),
         prompts: Some(BTreeMap::from(prompts)),
-        tool_output: Some(ToolOutput { inline_bytes: m.config.worker.inline_output_bytes, read_bytes: m.config.worker.read_bytes }),
+        tool_output: Some(ToolOutput { inline_bytes: m.config.worker.inline_output_bytes, read_bytes: m.config.worker.read_bytes, own_limit: OWN_LIMIT }),
         ..Part::default()
     })
 }

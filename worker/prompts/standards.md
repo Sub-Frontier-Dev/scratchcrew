@@ -8,7 +8,7 @@ Everyone who plans, writes or reviews code in this work follows these rules. The
    - If the reference project uses another framework, find the feature of this framework for the same job.
    - If no such feature exists, write your own, and name the source that shows it.
    - Use the standard library before you write a new class.
-3. A comment says why, and only for a reason that the code cannot show, such as a workaround or a limit of another system. A comment describes the code as it is now. It never tells history, a task or review number, or what the code does not do. It never repeats the code. Names and structure say what the code does.
+3. Write a short comment where a reader would ask why: a rule of the requirements that the code applies, a limit or a number that was chosen, a choice between two ways, a workaround, a limit of another system. Most functions need none. A comment describes the code as it is now. It never tells history, a task or review number, or what the code does not do. It never repeats the code. If a comment holds a reason and also such a reference, keep the reason and delete only the reference.
 4. Write each thing once. Two classes, files or functions that differ in one line are one.
 5. Keep it small. Add no mechanism, option or layer that nobody asked for. A fix removes code before it adds a guard.
 6. Names say what a thing is or does. A function is short and does one thing.

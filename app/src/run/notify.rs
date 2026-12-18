@@ -96,10 +96,7 @@ fn watch(mut child: Child, input: &str, name: &str, log: &Path, limit: Duration)
 
 fn warn(log: &Path, line: &str) {
     eprintln!("warning: {line}");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-        // A lost line of the log costs only the log, and the run goes on.
-        let _ = writeln!(file, "warning: {line}");
-    }
+    super::folder::log_line(log, &format!("warning: {line}"));
 }
 
 #[cfg(test)]

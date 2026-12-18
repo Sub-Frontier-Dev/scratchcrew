@@ -149,9 +149,13 @@ pub struct Fixed {
 /// Testcontainers keeps the rules of its worker. Each fixed TCP port goes to a free port of the
 /// loopback, so that two workers can ask for one fixed port and no port is open to the LAN.
 pub fn prepared(kind: Kind, libpod: bool, body: &[u8], made: &Made) -> Result<(Vec<u8>, Vec<Fixed>), String> {
+    let unread = |why: String| format!("cannot add the owner to the {}: {why}", kind.name());
     let mut value: Value =
-        if body.iter().all(u8::is_ascii_whitespace) { Value::Object(Map::new()) } else { serde_json::from_slice(body).map_err(|e| format!("the body is no JSON: {e}"))? };
-    let object = value.as_object_mut().ok_or("the body is no JSON object")?;
+        if body.iter().all(u8::is_ascii_whitespace) { Value::Object(Map::new()) } else { serde_json::from_slice(body).map_err(|e| unread(format!("the body is no JSON: {e}")))? };
+    let object = value.as_object_mut().ok_or_else(|| unread("the body is no JSON object".into()))?;
+    if made.own_network && matches!(kind, Kind::Container | Kind::Pod) && host_network(object) {
+        return Err(HOST_NETWORK.into());
+    }
     label(object, kind, libpod, made);
     let mut fixed = Vec::new();
     if matches!(kind, Kind::Container) {
@@ -162,6 +166,20 @@ pub fn prepared(kind: Kind, libpod: bool, body: &[u8], made: &Made) -> Result<(V
         libpod_ports(object, &mut fixed);
     }
     Ok((serde_json::to_vec(&value).map_err(|e| e.to_string())?, fixed))
+}
+
+/// Why the room makes no container with the network of the host, and what works. The commands of a
+/// room have a network of their own, and the host of a container is the computer of the service,
+/// so neither side would reach the other, and a fixed port would meet that of another worker.
+const HOST_NETWORK: &str = "a container with the network of the host (--network=host) does not share the network of your commands here, so it would not reach them and they would not reach it. \
+    Publish its ports with -p and use 127.0.0.1 and that port from your commands. Let containers reach each other on one network of their own (docker network create), by their names";
+
+/// True if the body asks for the network of the host: `HostConfig.NetworkMode` of the Docker API, or
+/// `netns.nsmode` of Podman.
+fn host_network(object: &mut Map<String, Value>) -> bool {
+    let is_host = |value: &Value| value.as_str().is_some_and(|mode| mode.eq_ignore_ascii_case("host"));
+    let docker = fields(object, "HostConfig").filter_map(Value::as_object_mut).any(|config| fields(config, "NetworkMode").any(|mode| is_host(mode)));
+    docker || fields(object, "netns").filter_map(Value::as_object_mut).any(|netns| fields(netns, "nsmode").any(|mode| is_host(mode)))
 }
 
 /// Go reads the keys of JSON without regard to case, so `Labels` and `labels` are one field for the
@@ -370,6 +388,33 @@ mod tests {
         for wrong in ["/containers/prune?filters=nojson", "/containers/prune?filters=%5B%5D", "/containers/prune?filters=%7B%22label%22%3A5%7D"] {
             assert!(owned_prune(wrong, "room-a").is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_room_with_its_own_network_makes_no_container_on_the_network_of_the_host() {
+        let (service, own) = (Path::new("/run/s.sock"), Path::new("/rooms/r/c.sock"));
+        let ours = made(service, own, true);
+        let asks = [
+            (Kind::Container, false, json!({"Image": "x", "HostConfig": {"NetworkMode": "host"}})),
+            (Kind::Container, false, json!({"Image": "x", "hostconfig": {"networkmode": "HOST"}})),
+            (Kind::Container, true, json!({"image": "x", "netns": {"nsmode": "host"}})),
+            (Kind::Pod, true, json!({"name": "p", "netns": {"nsmode": "host"}})),
+        ];
+        for (kind, libpod, given) in &asks {
+            let refused = prepared(*kind, *libpod, given.to_string().as_bytes(), &ours).unwrap_err();
+            assert!(refused.starts_with("a container with the network of the host") && refused.contains("docker network create"), "{refused}");
+            // Without a network of its own, the commands of the room are on the host too.
+            assert!(prepared(*kind, *libpod, given.to_string().as_bytes(), &made(service, own, false)).is_ok(), "{given}");
+        }
+        for fine in [
+            json!({"Image": "x", "HostConfig": {"NetworkMode": "bridge"}}),
+            json!({"Image": "x", "HostConfig": {"NetworkMode": "my-net"}}),
+            json!({"image": "x", "netns": {"nsmode": "bridge"}}),
+            json!({"Image": "host"}),
+        ] {
+            assert!(prepared(Kind::Container, false, fine.to_string().as_bytes(), &ours).is_ok(), "{fine}");
+        }
+        assert!(prepared(Kind::Container, false, b"[1]", &ours).unwrap_err().starts_with("cannot add the owner to the container: the body is no JSON object"));
     }
 
     fn made<'a>(service: &'a Path, own: &'a Path, own_network: bool) -> Made<'a> {

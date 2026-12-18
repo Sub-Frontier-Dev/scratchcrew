@@ -115,11 +115,8 @@ fn revise_with(
         }
     };
     let base = written(&plan);
-    let (revised, refused) = match splice::splice(&base, &PlanSession::strip(&answer)) {
-        Ok(Some(revised)) => (revised, None),
-        Ok(None) => (base.clone(), None),
-        Err(refusal) => (base.clone(), Some(refusal)),
-    };
+    let applied = splice::apply(&base, &PlanSession::strip(&answer));
+    let (revised, refused) = (applied.plan.unwrap_or_else(|| base.clone()), applied.left_out);
     let check = |plan: &str| {
         let mut found = plan_check::check_for(plan, checklist.as_deref(), plan_check::Purpose::Goal);
         found.errors.extend(plan_check::check_review(plan, &review));
@@ -337,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn a_revision_that_puts_a_new_ticket_at_the_number_of_another_goes_back_for_the_whole_plan() {
+    fn a_revision_that_puts_a_new_ticket_at_the_number_of_another_goes_back_for_that_ticket() {
         let other = task_7().replace("## Task 7: Session tracker (dedup, progress, completion)", "## Task 7: Session store");
         let whole = format!(
             "Status: done\n\n{}{}",
@@ -348,7 +345,11 @@ mod tests {
         assert_eq!(steps.len(), 2, "{steps:?}");
         assert!(texts[0].contains("`## Task N: removed`"), "{}", texts[0]);
         assert!(texts[1].contains("`Session tracker (dedup, progress, completion)` in the plan, `Session store` in the answer"), "{}", texts[1]);
-        assert!(texts[1].contains("write the whole corrected plan"), "{}", texts[1]);
+        assert!(
+            texts[1].contains("so the script left them out") && texts[1].contains("tickets of these tasks: 7.") && !texts[1].contains("write the whole corrected plan"),
+            "{}",
+            texts[1]
+        );
         assert!(revised.done && revised.text.contains("## Task 7: Session store (dedup"), "{}", revised.text);
         assert_eq!(revised.text.matches("## Task 7").count(), 1, "{}", revised.text);
     }

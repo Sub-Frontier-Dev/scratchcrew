@@ -35,10 +35,10 @@ Depends on: Task 1
 EOF
 (cd "$dir/repo9" && env "${settings[@]}" "$scratchcrew" run "$dir/plan9.md") >"$dir/out19" 2>&1 || fail "the run failed: $(tail -5 "$dir/out19")"
 log=$dir/plan9.run/log.txt
-merged=$(grep -n -m 1 '^task 2: merged 1 files' "$log" | cut -d: -f1)
-checked=$(grep -n -m 1 '^task 3: the check runs' "$log" | cut -d: -f1)
+merged=$(grep -n -m 1 '^[0-9:]* UTC: task 2: merged 1 files' "$log" | cut -d: -f1)
+checked=$(grep -n -m 1 '^[0-9:]* UTC: task 3: the check runs' "$log" | cut -d: -f1)
 [ -n "$merged" ] && [ -n "$checked" ] && [ "$merged" -lt "$checked" ] || fail "the fast part did not merge before the check of the slow one: $(cat "$log")"
-grep -q "^task 3: merged the work of other tasks into its work tree before its check" "$log" || fail "the merged work did not reach the slow part before its check: $(cat "$log")"
-! grep -q '^task 3: the check failed' "$log" || fail "the check of the slow part ran without the merged work: $(cat "$log")"
+grep -q "^[0-9:]* UTC: task 3: merged the work of other tasks into its work tree before its check" "$log" || fail "the merged work did not reach the slow part before its check: $(cat "$log")"
+! grep -q '^[0-9:]* UTC: task 3: the check failed' "$log" || fail "the check of the slow part ran without the merged work: $(cat "$log")"
 grep -q '3 of 3 tasks are merged and reviewed' "$dir/out19" || fail "the run did not finish: $(tail -5 "$dir/out19")"
 echo "ok: the check of a task runs on its change together with the work that merged while it worked"

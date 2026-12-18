@@ -31,7 +31,7 @@ If the design is wrong, report that first and leave out readability and comments
 4. **Safety.** Input from users, files or the web that reaches a query, a path, a shell command or HTML without a check. Secrets in the code. Swallowed errors. Data that can be lost.
 5. **Tests.** For each acceptance criterion, find the test that proves it. Read it and ask: would it fail if the behavior were wrong? A test that only checks that a call was made, that a file exists, or that no error came, does not prove a result.
    - If no test would fail, write a `must fix`.
-   - A claim that a test ran, such as on a second database, needs the output of its command in the report or a log. Without that output, write a `must fix`.
+   - A claim that a test ran, such as on a second database, needs the output of its command: in the report, in a log, or in the check of the harness that your task shows. Without that output, write a `must fix`.
    - Look also for new logic that no test covers, a test with its own logic, a test that was removed, skipped or weakened, and code that hard-codes the answer that a test expects.
 6. **Readability.** A reader must understand the code in one pass. Look for long functions, deep nesting, unclear names, flags that change what a function does, and magic values. Names say what a thing is or does. Look for the same code in three or more places: then an abstraction is right. Look for classes, files or functions that differ in one line. Look for a custom mechanism that the change can remove. For two places, a copy is often better than a wrong abstraction.
 7. **Comments.** Code says what happens. A comment says why: a hidden reason, a workaround, a limit of another system, or a choice between options. A short note of purpose on a public function is fine where the project does it. These comments are a `should fix`:
@@ -40,6 +40,7 @@ If the design is wrong, report that first and leave out readability and comments
    - It is commented-out code.
    - It must explain what a block does. Ask for simpler code or a better name.
    - Most lines of a file or a class are comments.
+   - Logic whose reason a reader cannot see has no comment, such as a rule of the requirements, a chosen limit or a choice between two ways. Name the place and the question that the comment answers.
 8. **Consistency.** Does the change keep the patterns, names, error handling and file layout of the project? If the change breaks them, it must name a good reason. Where a style guide or the formatter decides, it wins. Where nothing decides, follow the code around it.
 9. **Docs and configuration.** Docs, examples, configuration and migrations that the change makes wrong. For a thing that ships, such as an image or a package, the build covers each target platform, and the release publishes the names and tags of the conventions.
 

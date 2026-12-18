@@ -4,8 +4,10 @@
 //! run`, `scratchcrew plan make` and `scratchcrew ask` start it as a process of its own (`command`).
 
 mod finish;
+pub(crate) use finish::FAILED;
 mod input;
 pub mod models;
+mod own_checks;
 mod planner;
 mod review;
 mod sandbox;
@@ -14,6 +16,7 @@ mod settings;
 pub mod shell;
 mod stop;
 pub(crate) mod turns;
+pub(crate) use turns::NO_SERVICE;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -290,6 +293,7 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let harness = Harness { launch: &launch, vars: &vars, work: &worker.work, run: &worker.run, limit: limit.map(std::time::Duration::from_secs), left: worker.left };
     let mut session = Session::start(&harness, &worker, &sessions, mark.as_deref(), &text)?;
     session.keep_going(&worker)?;
+    own_checks::run(&worker, &mut session)?;
     let review = review::run(&worker, &mut session)?;
     let plan_findings = planner::correct(&worker, &mut session)?;
     let end = finish::End { sessions: &sessions, records_before, answers_before, plan_findings, review, started, limit: hard_limit.unwrap_or_default() };

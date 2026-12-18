@@ -176,6 +176,24 @@ fn a_path_outside_the_repository_in_a_check_or_a_change_is_an_error() {
         check_paths(&task, home, &mut found);
     }
     assert!(found.errors.is_empty(), "{:?}", found.errors);
+    // A senior ticket names its files in `Constraints`. A path inside a container is no file of the task,
+    // a file in /tmp or in the home folder is.
+    let senior = |path: &str| {
+        format!(
+            "## Task 1: Images\n\nRole: senior\nGoal: g\nRead first: r\nConstraints:\n- `{path}`: the database of the startup check\nAcceptance criteria:\n1. a\nDepends on: none\n"
+        )
+    };
+    let errors = |path: &str| {
+        let mut found = Findings::default();
+        parse_plan(&senior(path)).iter().for_each(|task| check_paths(task, home, &mut found));
+        found.errors
+    };
+    for inside in ["/work/startup-1.db", "/var/lib/app/data.db", "/deployments/config/application.yml", "scripts/check.sh"] {
+        assert!(errors(inside).is_empty(), "{inside}: {:?}", errors(inside));
+    }
+    for lost in ["/tmp/notes.md", "~/notes.md", "$HOME/notes.md", "/home/agent/run/notes.md"] {
+        assert_eq!(errors(lost).len(), 1, "{lost}");
+    }
 }
 
 #[test]
@@ -215,6 +233,23 @@ fn a_check_that_forbids_a_text_gives_a_warning() {
     for command in ["make test", "grep -q 'version = 2' build.toml", "! test -f old.txt", "cargo test && grep -c ok out.log"] {
         assert!(!forbids_text(command), "{command}");
     }
+}
+
+#[test]
+fn a_plan_of_a_goal_has_a_task_for_the_user_documentation() {
+    let plan = |end: &str| {
+        format!("## Task 1: Base\n\nRole: senior\nBase: yes\nDepends on: none\n\n## Task 2: Part\n\nRole: coder\nDepends on: 1\n\n## Task 3: Documents\n\nRole: coder\n{end}\n")
+    };
+    let errors = |text: &str, checklist: Option<&str>| -> Vec<String> { check(text, checklist).errors.into_iter().filter(|e| e.contains("User documentation")).collect() };
+    let checklist = Some("- C1 a line");
+    assert!(errors(&plan("User documentation: yes\nDepends on: 2"), checklist).is_empty());
+    assert!(errors(&plan("Depends on: 2. User documentation: yes."), checklist).is_empty(), "after another short field on the line");
+    let none = errors(&plan("Depends on: 2"), checklist);
+    assert!(none.len() == 1 && none[0].starts_with("The plan has no task with the line `User documentation: yes`."), "{none:?}");
+    assert_eq!(errors(&plan("User documentation: no\nDepends on: 2"), checklist).len(), 1, "only yes counts");
+    // A plan of fixes has no base, and a check without a checklist judges no goal.
+    assert!(errors(&plan("Depends on: 2").replace("Base: yes\n", ""), checklist).is_empty());
+    assert!(errors(&plan("Depends on: 2"), None).is_empty());
 }
 
 #[test]

@@ -457,6 +457,7 @@ pub(super) mod tests {
             index: None,
             index_due: false,
             memory: Default::default(),
+            service: Default::default(),
             queued_since: HashMap::new(),
             lock: None,
             notify: super::super::notify::Notifier::new(&[], Path::new("/")),

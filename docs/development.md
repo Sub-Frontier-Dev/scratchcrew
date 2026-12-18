@@ -102,7 +102,7 @@ Some rules need no model. They know no language or framework.
 | `scratchcrew plan check` | Checks the form of a plan: the fields of each ticket, the dependencies, the checklist lines and the width |
 | The report gate of `scratchcrew delegate` | Asks a worker once more for a report without a status line |
 
-The checks only advise. A worker sees their findings below its report. A hook that guards a safety rule fails closed: if it fails, crewhand denies the call. A hook that only adds a note fails open.
+The checks only advise. A worker that writes gets their findings once before it ends, and fixes the ones that are right. What remains stands below its report, and a reviewer gets the findings of the change in front of its task. A hook that guards a safety rule fails closed: if it fails, crewhand denies the call. A hook that only adds a note fails open.
 
 ## Tests
 

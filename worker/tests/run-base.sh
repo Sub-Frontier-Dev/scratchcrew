@@ -28,10 +28,10 @@ Depends on: Task 1
 EOF
 (cd "$dir/repo6" && env "${settings[@]}" "$scratchcrew" run "$dir/plan6.md") >"$dir/out10" 2>&1 || fail "the run failed: $(tail -5 "$dir/out10")"
 log=$dir/plan6.run/log.txt
-started=$(grep -n '^task 2: coder worker starts' "$log" | cut -d: -f1)
-reviewed=$(grep -n -m 1 '^task 1: review 1: ' "$log" | cut -d: -f1)
+started=$(grep -n '^[0-9:]* UTC: task 2: coder worker starts' "$log" | cut -d: -f1)
+reviewed=$(grep -n -m 1 '^[0-9:]* UTC: task 1: review 1: ' "$log" | cut -d: -f1)
 [ -n "$started" ] && [ -n "$reviewed" ] && [ "$started" -lt "$reviewed" ] || fail "the part waited for the review of the base: $(cat "$log")"
-grep -q '^task 2: merged the fixed task 1 into its work tree before its check' "$log" || fail "the fix of the base did not reach the part: $(cat "$log")"
+grep -q '^[0-9:]* UTC: task 2: merged the fixed task 1 into its work tree before its check' "$log" || fail "the fix of the base did not reach the part: $(cat "$log")"
 grep -q '2 of 2 tasks are merged and reviewed' "$dir/out10" || fail "the run did not finish: $(tail -5 "$dir/out10")"
 finding='base.sh:1: a comment'
 grep -q "$finding" <<<"$(grep '# Review of one task' "$dir/log.jsonl" | grep 'WRITE=base.sh')" || fail "the review of the base did not get the comment check of its change"

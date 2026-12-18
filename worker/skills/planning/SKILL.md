@@ -130,7 +130,8 @@ The plan exists so that many workers run at the same time. Every task that is re
    - The scenarios live apart from the unit tests and have their own command. Else the checks of other tasks run them before the parts exist. The `Check` of this task only builds them, and the end task runs them.
 3. **The fan-out** is the `coder` tickets. Each one fills in the stubs of one part, with its own tests. Its tests use small fakes of the other parts, not their real code. So each ticket depends only on the base, and all of them run at the same time.
 4. **The join** is one task after a group of parallel tasks. It builds the whole, runs all tests, and adds the tests that need the real parts together. Its line `Joins:` names the tasks of the group. Its review then covers the change of the whole group.
-5. **The end** is a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships. After it come the documents, and then the simplify task.
+5. **The end** is a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships. After it come the user documentation and then the simplify task.
+6. **The user documentation** is one task after the end, with the line `User documentation: yes`. Every plan for a goal has it, also when the specification asks for no document. Its worker writes the document that a user reads first, such as `README.md`: what the product does, each setting with its default, and the commands that build and start each thing that ships. It takes them from the code and runs each command once. Its `Check` runs a command of the document, or tests that it names each required setting.
 
 A task depends on another task only if it needs code that the other task writes and the base does not fix. A test is no reason for an edge, because a test uses a fake. The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. A script checks this.
 
@@ -150,12 +151,13 @@ A task depends on another task only if it needs code that the other task writes 
 ## Rules for cutting
 
 - One task changes one thing. It has at most 3 files to change and 3 to 5 steps. If it needs more, cut it. Long plans make small models drift, and a wrong early step spoils the rest.
+- The same small change in several files is one thing, so it is one task, also with more than 3 files. An example is five tests that move to one shared helper. Name each file and show the change once. Each task costs a worker and a review, so a task for each file costs more than it saves.
 - Cut along files. Tasks that run at the same time must share no file. If two tasks must change one file, they run one after another.
 - Make work parallel through the base, not through guesses. If parts depend on each other, the base fixes their shared names and signatures, and then the parts run at the same time. Only logic that cannot be split stays in one task.
 - Do not make tiny tasks. Each task is worth a worker: at least one function or one file with its test. Put small changes that touch the same code into one task.
 - After a group of parallel tasks, add one join task. It builds the combined result and runs all tests. This is where mismatches show. Name the tasks of the group in its line `Joins:`, and in its `Depends on` too.
 - Keep a move or a refactor in a task apart from a change of behavior.
-- Do not ask for comments, doc comments or notes in the source. Contracts between tasks, such as names, signatures and formats, belong in the plan and never in source files.
+- Do not ask for doc comments or notes in the source, and do not prescribe the text of a comment. The worker writes the few comments that say why, as the standards ask. Contracts between tasks, such as names, signatures and formats, belong in the plan and never in source files.
 - Do not ask for a placeholder test, such as one that checks `1 + 1`. A build task proves itself with the build and the real check of the next task. A worker may not delete a test, so a placeholder stays forever.
 - Do not ask for tests that fix a column order or a count of files. Logic that does not touch a database is tested once. Only database tests run once for each vendor.
 - Make the last task of the last iteration a simplify task for a `senior`. It removes duplicated code and mechanisms that nobody needs, and the notes of spikes, and all tests stay green.
@@ -209,6 +211,7 @@ Write it for a junior developer with one or two years of work. This developer kn
 - Joins: only for a join task, the numbers of the tasks of its group.
 - Base: `yes` only for a task that many later tasks build on, such as the base. The tasks after it start when it is merged, and a fix after its review reaches them before their check. Without such a line, the first task is the base.
 - Acceptance tests: `yes` only for a task that writes the acceptance tests from the specification. A script checks that a plan for a goal has such a task, that it depends only on the base, and that a later task depends on it.
+- User documentation: `yes` for the task that writes the user documentation. A script checks that a plan for a goal has such a task.
 
 An example of a coder ticket, here for a repository class. Copy its shape, not its content. The words in angle brackets stand for the real names of the project. A real ticket gives the real paths and the signatures in the language of the project. It also gives the exact commands of the `Checks` table and of the test tool.
 
@@ -254,6 +257,7 @@ A senior chooses the way to the goal. Give the goal and the limits, not the step
 - Depends on: the numbers of earlier tasks, or none.
 - Base: `yes` for the base task.
 - Acceptance tests: `yes` for a task that writes the acceptance tests.
+- User documentation: `yes` for the task that writes the user documentation.
 
 A ticket is short enough to read in one pass. If it is longer than one page without signatures and examples, cut it.
 

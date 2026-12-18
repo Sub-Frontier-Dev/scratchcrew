@@ -38,6 +38,7 @@ Depends on: Task 1.
 ## Task 3: Readme
 
 Role: coder, about 10 minutes. One short document. It does not need the command line code.
+User documentation: yes
 Goal: `README.md` shows how to run `wcount` and how to run its tests.
 Read first: `goal.md`.
 Use: Markdown.

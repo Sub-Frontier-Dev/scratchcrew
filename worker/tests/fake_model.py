@@ -73,6 +73,7 @@ Depends on: Task 1
 ## Task 3: count users
 
 Role: coder. One method.
+User documentation: yes
 Goal: `UserService.count()` returns the number of users.
 Read first: `src/UserRepository.kt`.
 Use: `UserRepository.findActive`.
@@ -105,6 +106,9 @@ def run_test(messages, system, users, last):
         if "RUN-FIX" in users and "## Findings of the earlier review" not in users:
             return {"content": "Status: done\n\nFindings:\n1. `must fix` RUN-FINDING: the file lacks the line fixed.\n\nVerdict: `fix first: 1`"}
         return {"content": "Status: done\n\nNo problems found.\n\nVerdict: `ship`"}
+    # The worker leaves a finding of the automatic checks as it is, so that the review still gets it.
+    if "A script of the harness found the points below" in last:
+        return {"content": "Status: done\n\nLeft the finding of the script as it is.\n\nNot done: none\nNot checked: none"}
     target = re.search(r"WRITE=(\S+)", users).group(1)
     since = max(i for i, m in enumerate(messages) if m.get("role") == "user")
     fixing = "A task-reviewer checked the change" in last
@@ -243,6 +247,16 @@ def reply(body):
             return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nNo problems found."}, tools
         return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nNo problems found. "
                            "REVIEW-FINDING-1 is fixed.\n\nVerdict: `ship`"}, tools
+    if "You are a coder" in system and "CHECKS-FIX" in users:
+        # A comment with a line of the checklist, which the comment check of the harness names. The
+        # coder removes it when the harness sends the finding.
+        told = "A script of the harness found the points below" in last
+        since = max(i for i, m in enumerate(messages) if m.get("role") == "user")
+        if not any(m.get("role") == "tool" for m in messages[since + 1:]):
+            command = "sed -i '/C12/d' src/Sum.kt" if told else "printf '// C12: the sum\\nval sum = 3\\n' > src/Sum.kt"
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "write the sum", "command": command})}}]}, tools
+        return {"content": "Status: done\n\n" + ("Removed the comment." if told else "Wrote the sum.") + "\n\nNot done: none\nNot checked: none"}, tools
     if "You are a coder" in system and "REVIEW-LOOP" in users:
         if "A task-reviewer checked your change" in last:
             return {"content": "Status: done\n\nFixed REVIEW-FINDING-1.\n\nNot done: none\nNot checked: none"}, tools

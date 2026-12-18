@@ -44,8 +44,8 @@ EOF5
 (cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "$dir/plan5.md") >"$dir/out8" 2>&1 || true
 (cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "$dir/plan5.md" --resume --done 1) >"$dir/out9" 2>&1 || fail "the run with --done failed: $(tail -5 "$dir/out9")"
 grep -qx kept.txt <<<"$(git -C "$dir/repo5" diff --cached --name-only)" || fail "the work of an accepted task is lost: $(git -C "$dir/repo5" status --short)"
-grep -q '^task 1: the orchestrator accepts it as it is, and its change gets a review$' "$dir/plan5.run/log.txt" || fail "the accepted work got no review: $(cat "$dir/plan5.run/log.txt")"
-grep -q '^task 1: review 1: ship$' "$dir/plan5.run/log.txt" || fail "the review of the accepted work did not ship: $(cat "$dir/plan5.run/log.txt")"
+grep -q '^[0-9:]* UTC: task 1: the orchestrator accepts it as it is, and its change gets a review$' "$dir/plan5.run/log.txt" || fail "the accepted work got no review: $(cat "$dir/plan5.run/log.txt")"
+grep -q '^[0-9:]* UTC: task 1: review 1: ship$' "$dir/plan5.run/log.txt" || fail "the review of the accepted work did not ship: $(cat "$dir/plan5.run/log.txt")"
 grep -q '1 of 1 tasks are merged and reviewed' "$dir/out9" || fail "the run did not end after the review: $(tail -5 "$dir/out9")"
 echo "ok: a task that the orchestrator accepts with --done keeps the work that never reached a merge, and gets its review"
 
@@ -68,7 +68,7 @@ status=0
 [ "$status" != 0 ] || fail "a review with findings of accepted work ended the run: $(tail -5 "$dir/out11")"
 grep -q 'the review of the work that the orchestrator accepted found problems' "$dir/out11" || fail "no escalation with the findings: $(tail -8 "$dir/out11")"
 (cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "$dir/plan7.md" --resume --done 1) >"$dir/out12" 2>&1 || fail "the second --done failed: $(tail -5 "$dir/out12")"
-[ "$(grep -c '^task 1: review [0-9]* starts' "$dir/plan7.run/log.txt")" = 1 ] || fail "the second --done started another review: $(cat "$dir/plan7.run/log.txt")"
+[ "$(grep -c '^[0-9:]* UTC: task 1: review [0-9]* starts' "$dir/plan7.run/log.txt")" = 1 ] || fail "the second --done started another review: $(cat "$dir/plan7.run/log.txt")"
 grep -qx kept.txt <<<"$(git -C "$dir/repo7" diff --cached --name-only)" || fail "the work of the accepted task is lost: $(git -C "$dir/repo7" status --short)"
 echo "ok: the findings of the review of accepted work go to the orchestrator, and a second --done accepts it"
 

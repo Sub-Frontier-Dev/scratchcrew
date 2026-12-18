@@ -4,6 +4,7 @@
 //! the gate, the lock that orders the looks of these processes at the lock of the run. The files
 //! of each task, such as its report and its review, are named in jobs.rs.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -89,6 +90,16 @@ impl RunFolder {
 }
 
 const DECISION: &str = "json";
+
+/// Adds one line to the log of a run, with the time of day in front. Each writer of the log calls
+/// this, so each line has the same form.
+pub fn log_line(log: &Path, line: &str) {
+    let time = crate::clock::utc_time(crate::clock::now_secs());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        // A lost line of the log costs only the log, and the run goes on.
+        let _ = writeln!(file, "{time}: {line}");
+    }
+}
 
 #[cfg(test)]
 mod tests {

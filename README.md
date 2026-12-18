@@ -53,6 +53,9 @@ The project is young, and we want to be open about where it stands.
 
 - In our tests, a team of workers gave better reviewed code than one agent alone with the same plan.
 - It was not faster. Planning, checks and reviews take time, and a full run of a small service takes hours. Workers run side by side, and we want that to pay off in time too, but it does not yet.
+- Plan for the time before the first code. For a whole service, the research, the plan and its reviews take an hour or more. That time pays back when many workers start at once from exact tickets.
+- Plan for where the tokens go. The reviewers and the seniors read as much as the coders, so a cheap coder model lowers the cost less than you may expect. Almost all input is context that a worker reads again, so a model server with a prompt cache matters more than the price of output. The lead agent reads its own long context again at each step, and in our runs it cost about as much as all workers together. A subscription fits the lead better than a price for each token.
+- Start small. Give your first run one feature, not a whole service. You see each step in minutes, and you learn what a run costs with your models.
 - The result depends on the models. The planner and the reviewers need a strong one. Small models write good code from exact tickets, and very small ones are hardly tested. [Models](docs/models/README.md) says what we saw.
 - Claude Code is the only lead that we tested. The instructions are a normal agent skill, so another strong agent may work.
 - Settings and file formats can still change.

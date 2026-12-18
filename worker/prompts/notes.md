@@ -63,6 +63,10 @@ The harness stopped after your last message, probably because a tool call was no
 Your last message wrote a tool call as plain text, so it did not run. There is no tool named `{TEXT}`. Call the tool again with the tool-call mechanism. Use exactly one of the tool names that you were given. The web tools are mcp__web__web_search and mcp__web__web_fetch. The browser tools start with mcp__web__browser_, for example mcp__web__browser_navigate, with no web_ in front of browser. Never write a call as text.
 <!-- part report-gate -->
 Your last message is not your report. Write your full report again, in the form of your role, and start it with the Status line.
+<!-- part checks-fix -->
+A script of the harness found the points below in your change. A review would report each one. Fix each one that is right. If you think that one is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+
+{TEXT}
 <!-- part review-fix -->
 A task-reviewer checked your change and found the problems below. Fix each `must fix` and `should fix` finding. If you think that a finding is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
 
@@ -86,7 +90,7 @@ A script puts each section that you write in place of the section with the same 
 
 The script refuses an answer that puts a ticket at the number of another ticket, or that writes a ticket of the plan at a second number.
 <!-- part plan-refused -->
-Your last answer would lose or double a ticket of the plan, so the script did not apply it. These tickets of the answer do that:
+These tickets of your last answer would lose or double a ticket of the plan, so the script left them out. It applied the rest of your answer. Write only these tickets again. A ticket that stays, with changes, keeps its title. If the old ticket is gone, give the new ticket a number that the plan does not use, and write the old number as removed:
 {TEXT}
 <!-- part long-session -->
 Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:

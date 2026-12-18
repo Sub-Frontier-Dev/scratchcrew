@@ -65,18 +65,15 @@ pub(crate) fn rounds(
         if found.errors.is_empty() && (drift.is_empty() || round > 1) {
             break;
         }
-        let whole = refused.is_some() || tickets_to_fix(&plan, &found, &drift).is_none();
+        let whole = tickets_to_fix(&plan, &found, &drift).is_none();
         let answer = ask(round, &message_for(worker_dir, &plan, &found, &drift, whole)?)?;
         // An answer to the request for the whole plan is the plan: a section that it leaves out is gone.
-        let spliced = if whole { Ok(splice::whole(&answer)) } else { splice::splice(&plan, &answer) };
-        refused = match spliced {
-            Ok(Some(next)) => {
-                plan = next;
-                None
-            }
-            Ok(None) => break,
-            Err(refusal) => Some(refusal),
-        };
+        let applied = if whole { splice::Applied { plan: splice::whole(&answer), left_out: None } } else { splice::apply(&plan, &answer) };
+        if applied.plan.is_none() && applied.left_out.is_none() {
+            break;
+        }
+        plan = applied.plan.unwrap_or(plan);
+        refused = applied.left_out;
         (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
     }
     Ok((plan, found, drift))
@@ -86,6 +83,7 @@ fn checked(worker_dir: &Path, plan: &str, refused: Option<&Refusal>, check: &dyn
     let (mut found, drift) = check(plan);
     if let Some(refusal) = refused {
         found.errors.insert(0, prompts::note(worker_dir, "plan-refused", &refusal.lines())?);
+        found.tickets.extend(refusal.numbers());
     }
     Ok((found, drift))
 }
@@ -149,30 +147,29 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_answer_keeps_the_plan_and_the_next_round_asks_for_the_whole_plan() {
+    fn a_ticket_that_would_lose_another_stays_out_and_the_next_round_asks_only_for_it() {
         let plan = "Status: done\n\n## Task 1: a\n\nRole: coder\n\n## Task 2: b\n\nRole: coder\n\n## Task 3: c\n\nRole: coder\nDepends on: Task 2\n";
         let check = |plan: &str| {
-            let errors = if plan.contains("Role: coder") { vec!["Task 2: wrong role".to_string()] } else { vec![] };
+            let errors = if plan.contains("## Task 2: b\n\nRole: coder") || !plan.contains("b two") { vec!["Task 2: wrong role".to_string()] } else { vec![] };
             (Findings { errors, tickets: BTreeSet::from([2]), ..Findings::default() }, Vec::new())
         };
+        // The split of task 2 writes its second half at the number of task 3, under a new title.
         let split = "Status: done\n\n## Task 2: b\n\nRole: senior\n\n## Task 3: b two\n\nRole: senior\n";
-        let whole = "Status: done\n\n## Task 1: a\n\nRole: senior\n\n## Task 2: b\n\nRole: senior\n";
-        let one = "Status: done\n\n## Task 2: b\n\nRole: senior\n";
-        let after_one = plan.replacen("## Task 2: b\n\nRole: coder", "## Task 2: b\n\nRole: senior", 1);
-        for (answers, expected, refused_last) in [(vec![split, whole], whole.to_string(), false), (vec![one, split], after_one, true)] {
+        let at_a_free_number = "Status: done\n\n## Task 5: b two\n\nRole: senior\n";
+        let after_split = plan.replacen("## Task 2: b\n\nRole: coder", "## Task 2: b\n\nRole: senior", 1);
+        for (second, expected, refused_last) in [(at_a_free_number, format!("{after_split}## Task 5: b two\n\nRole: senior\n\n"), false), (split, after_split.clone(), true)] {
+            let answers = [split, second];
             let mut messages = Vec::new();
             let mut ask = |round: usize, text: &str| {
                 messages.push(text.to_string());
                 Ok(answers[round - 1].to_string())
             };
             let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, &check, &mut ask).unwrap();
-            assert_eq!(out, expected, "a refused answer leaves the plan, and an answer for the whole plan is the plan");
+            assert_eq!(out, expected, "the rest of the answer is in the plan, and the ticket of task 3 is as it was");
             assert!(messages[0].contains("tickets of these tasks: 2.") && messages[0].contains("`## Task N: removed`"), "{}", messages[0]);
+            assert!(messages[1].contains("so the script left them out") && messages[1].contains("- Task 3: `c` in the plan, `b two` in the answer"), "{}", messages[1]);
+            assert!(messages[1].contains("tickets of these tasks: 2, 3.") && !messages[1].contains("write the whole corrected plan"), "{}", messages[1]);
             assert_eq!(found.errors.iter().any(|e| e.contains("- Task 3: `c` in the plan, `b two` in the answer")), refused_last, "{:?}", found.errors);
-            if !refused_last {
-                assert!(messages[1].contains("would lose or double a ticket") && messages[1].contains("- Task 3: `c` in the plan, `b two` in the answer"), "{}", messages[1]);
-                assert!(messages[1].contains("write the whole corrected plan"), "{}", messages[1]);
-            }
         }
     }
 }

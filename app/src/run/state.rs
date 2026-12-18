@@ -19,6 +19,9 @@ pub const CHECK_FIXES: u32 = 2;
 pub const MERGE_FIXES: u32 = 2;
 /// Reviews without a report before it is an escalation.
 pub const REVIEW_FAILURES: u32 = 2;
+/// Workers and reviews of one task that may end without a model server before such an end counts as
+/// a failure of the task. `service` sets the pause between them.
+pub const SERVICE_WAITS: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -156,6 +159,12 @@ pub struct Task {
     pub cause: Option<Cause>,
     pub report: Option<PathBuf>,
     pub review: Option<PathBuf>,
+    /// The output of the last check of the task, if it passed. Its review reads it as proof.
+    #[serde(default)]
+    pub passed_check: Option<PathBuf>,
+    /// Workers and reviews of the task that ended without a model server.
+    #[serde(default)]
+    pub service_waits: u32,
     pub job: Option<Job>,
     pub seconds: f64,
 }
@@ -177,6 +186,10 @@ pub struct Ended {
     pub why: String,
     pub check_wrong: Option<String>,
     pub at_limit: bool,
+    /// The harness of the worker got no answer of the model server in all its tries.
+    pub no_service: bool,
+    /// The job was a new worker, which counted as a try of the task when it started.
+    pub new_worker: bool,
     /// The tasks whose merge the blocked worker waits for, from its report. Only tasks that exist
     /// and do not wait for this one.
     pub waits_for: Vec<u64>,
@@ -236,6 +249,20 @@ impl Task {
                 None => (Some(Cause::Blocked), Some(format!("the report says blocked: {}", end.why))),
             };
             return Effect::Escalate;
+        }
+        // No model server is no fault of the task, so the step repeats and does not count. With a
+        // session, the same worker goes on.
+        if end.no_service && self.no_service() {
+            if end.new_worker {
+                self.tries = self.tries.saturating_sub(1);
+            }
+            let goes_on = self.session.is_some() && self.worktree.is_some();
+            self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
+            self.in_session = goes_on;
+            if goes_on {
+                self.note = Some("The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.".into());
+            }
+            return Effect::Wait;
         }
         // A hard limit that the user set stopped the worker in the middle of its work. Its session
         // holds the work, so it goes on there once, not in a new worker.
@@ -430,6 +457,12 @@ impl Task {
         }
     }
 
+    /// Counts an end without a model server. False: the task had too many, so this one is a failure.
+    pub fn no_service(&mut self) -> bool {
+        self.service_waits += 1;
+        self.service_waits <= SERVICE_WAITS
+    }
+
     /// After a restart of `scratchcrew run`: a job whose process is gone and left no result was
     /// lost. It starts again, and it does not count as a try.
     pub fn recover(&mut self, alive: bool) {
@@ -565,6 +598,28 @@ mod tests {
         let mut without = Task::new("coder");
         without.worker_ended(&stopped, true);
         assert!(!without.in_session, "without a session, a new worker");
+    }
+
+    #[test]
+    fn a_worker_without_a_model_server_repeats_its_step_and_does_not_count() {
+        let gone = |new_worker| Ended { no_service: true, new_worker, why: "the worker ended with status 4".into(), ..Ended::default() };
+        // A new worker that never got an answer: a new worker again, and the try is given back.
+        let mut fresh = Task { tries: 1, ..Task::new("coder") };
+        assert_eq!(fresh.worker_ended(&gone(true), true), Effect::Wait);
+        assert_eq!((fresh.state, fresh.in_session, fresh.tries, fresh.note.clone()), (State::Running, false, 0, None));
+        // A worker with a session goes on in it.
+        let mut worked = Task { session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("coder") };
+        assert_eq!(worked.worker_ended(&gone(true), true), Effect::Wait);
+        assert_eq!((worked.state, worked.in_session, worked.tries), (State::Fix, true, 0));
+        assert!(worked.note.as_deref().is_some_and(|n| n.contains("The model server gave no answer")));
+        // A fix in the session of the worker was no new worker, so no try is given back.
+        worked.tries = 1;
+        assert_eq!(worked.worker_ended(&gone(false), true), Effect::Wait);
+        assert_eq!((worked.state, worked.tries, worked.service_waits), (State::Fix, 1, 2));
+        // After the most such ends, the next one counts like any other failure.
+        let mut long = Task { tries: WORKERS, service_waits: SERVICE_WAITS, ..Task::new("coder") };
+        assert_eq!(long.worker_ended(&gone(true), true), Effect::Escalate);
+        assert_eq!(long.state, State::Failed);
     }
 
     #[test]

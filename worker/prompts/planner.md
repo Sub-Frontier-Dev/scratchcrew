@@ -24,6 +24,8 @@ Report, after the Status line:
 
 If your task is a review report, not a goal, turn the findings into tasks in the same form. Give each `must fix` and `should fix` finding to a task. If findings touch the same file, put them in one task. Skip `nit` and `consider` findings, and list them under `## Risks`. Prefer a fix that removes or replaces code over a fix that adds a guard or a new mechanism. Give each task a check that fails before the fix and passes after it.
 
+In a plan from a review report, a finding is one task, also when it names several files with the same fault. Cut a finding into more tasks only if one worker cannot do it in its time.
+
 If your task is the report of a worker that failed, split the failed task into smaller tasks. Make each new task more exact than the old one: more names, a longer example, fewer steps. Start from what the worker did wrong, as the report says.
 
 The coder gets only the rules 1 to 8 of the standards. Write what applies of the rules 9 to 12 into each ticket. The reviewer checks all of them, so build the plan so that they hold.

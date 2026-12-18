@@ -194,6 +194,7 @@ impl Runner<'_> {
             answers: crate::ask::read_for_task(&self.config.worker_dir, &self.plan_file.with_extension("answers.md"), Some(&self.plan_text), Some(n))?,
             task: plan::section(&self.plan_text, n),
             report: task.report.as_deref().map(report_text).unwrap_or_default(),
+            check: task.passed_check.as_deref().map(|out| review_task::Check::new(self.check_line(n), &tail(out, CHECK_LINES))),
         };
         Ok(review_task::text(&review_task::template(&self.config.worker_dir)?, &parts))
     }

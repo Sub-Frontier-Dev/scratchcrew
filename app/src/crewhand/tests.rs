@@ -139,7 +139,7 @@ fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
             resume_later: true,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
-        assert_eq!(part["tool_output"], serde_json::json!({"inline_bytes": written.0, "read_bytes": written.1}), "{text:?}");
+        assert_eq!(part["tool_output"], serde_json::json!({"inline_bytes": written.0, "read_bytes": written.1, "own_limit": ["mcp__web__docs_search"]}), "{text:?}");
     }
 }
 

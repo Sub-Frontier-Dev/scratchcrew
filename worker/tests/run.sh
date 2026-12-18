@@ -56,11 +56,11 @@ run() {
 (cd "$dir/repo" && exec setsid env "${settings[@]}" "$scratchcrew" run "$dir/plan.md") >"$dir/out1" 2>"$dir/err1" &
 runner=$!
 for _ in $(seq 1 240); do
-  grep -q '^task 3: coder worker starts' "$dir/plan.run/log.txt" 2>/dev/null && break
+  grep -q '^[0-9:]* UTC: task 3: coder worker starts' "$dir/plan.run/log.txt" 2>/dev/null && break
   sleep 0.5
 done
-grep -q '^task 3: coder worker starts' "$dir/plan.run/log.txt" || fail "the coders did not start: $(cat "$dir/err1")"
-grep -q '^workers: ' "$dir/plan.run/log.txt" || fail "the log does not say the cap of workers: $(head -3 "$dir/plan.run/log.txt")"
+grep -q '^[0-9:]* UTC: task 3: coder worker starts' "$dir/plan.run/log.txt" || fail "the coders did not start: $(cat "$dir/err1")"
+grep -q '^[0-9:]* UTC: workers: ' "$dir/plan.run/log.txt" || fail "the log does not say the cap of workers: $(head -3 "$dir/plan.run/log.txt")"
 run --resume >/dev/null 2>"$dir/err0" && fail "a second run of the same plan started"
 grep -q 'another scratchcrew run of this plan runs' "$dir/err0" || fail "no lock against a second run: $(cat "$dir/err0")"
 sleep 1

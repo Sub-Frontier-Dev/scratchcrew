@@ -16,7 +16,7 @@ grep -q 'review 2 of 2' "$dir/err" || fail "no second review: $(grep -i review "
 grep -q '^Fixed REVIEW-FINDING-1' <<<"$out" || fail "the fixed report is not the report: $out"
 grep -q '^Review 2 of the task-reviewer: ship' <<<"$out" || fail "no ship after the fix: $out"
 grep -q '^scratchcrew-usage-review: role=task-reviewer ' "$dir/err" || fail "no token count of the review: $(cat "$dir/err")"
-grep -q '^scratchcrew-usage: role=coder requests=3 ' <<<"$(tail -n 1 "$dir/err")" || fail "the last token line is not that of the coder: $(tail -n 2 "$dir/err")"
+grep -q '^scratchcrew-usage: role=coder requests=4 ' <<<"$(tail -n 1 "$dir/err")" || fail "the last token line is not that of the coder: $(tail -n 2 "$dir/err")"
 grep -q "src/UserCount.kt: 50% of the lines are comments" "$dir/log.jsonl" || fail "the review copy does not hold the change of the coder: $(grep -o "Tool said: .*" <<<"$out" | head -1)"
 grep -q "src/UserCount.kt:41: a comment that" "$dir/log.jsonl" || fail "the review got no finding for a comment with the checklist line of the task"
 # The change of the coder is kept under refs/scratchcrew/work, also after its work tree is gone.
@@ -41,9 +41,20 @@ assert coder["model"] == "coder", coder
 verdicts = [e["verdict"] for e in events if e["event"] == "review" and e["id"] == coder["id"]]
 assert verdicts == ["fix first", "ship"], verdicts
 end = [e for e in events if e["event"] == "end" and e["id"] == coder["id"]][0]
-assert end["requests"] == 3 and end["status"] == 0 and end["report"] == "done", end
+assert end["requests"] == 4 and end["status"] == 0 and end["report"] == "done", end
 assert any(e["event"] == "session" and e["id"] == coder["id"] for e in events)
 PY
+
+# The automatic checks go to the worker itself before it ends, once. It fixes the finding, so its
+# report holds none, and no review has to make it.
+printf '## Task\n\nCHECKS-FIX: add a sum (checklist C12).\n' >"$dir/checks-fix.md"
+out=$(run coder "$dir/checks-fix.md" 2>"$dir/err") || fail "the coder with a finding of the checks failed: $(tail -3 "$dir/err")"
+grep -q '^Removed the comment' <<<"$out" || fail "the report after the automatic checks is not the report: $out"
+! grep -q 'a comment that' <<<"$out" || fail "the fixed finding is still in the report: $out"
+work=$(sed -n '/^worktree: /{s///p;q}' <<<"$out")
+[ "$(cat "$work/src/Sum.kt")" = "val sum = 3" ] || fail "the worker did not fix the finding: $(cat "$work/src/Sum.kt")"
+git -C "$dir/repo" worktree remove --force "$work"
+
 # A finding that stays after the second review goes to the caller.
 printf '## Task\n\nREVIEW-LOOP REVIEW-STUCK: add a count.\n' >"$dir/stuck.md"
 out=$(run coder "$dir/stuck.md" REVIEW=1 2>"$dir/err") || fail "the coder with a stuck review failed: $(tail -3 "$dir/err")"

@@ -20,6 +20,8 @@ use crate::{procs, report};
 
 /// The status of a worker that its hard limit stopped, as `timeout` gives it.
 pub(super) const LIMIT_REACHED: i32 = 124;
+/// The status of crewhand when the model server gave no answer in all its tries. The session stays.
+pub(crate) const NO_SERVICE: i32 = 4;
 /// The status of crewhand for a config that it refuses.
 const CONFIG_REFUSED: i32 = 2;
 /// The status when crewhand itself cannot start, as a shell gives it.
@@ -51,10 +53,11 @@ struct Turn {
 }
 
 impl Turn {
-    /// True for an end that another try can mend. The hard limit, a refused config and a missing
-    /// harness are real results.
+    /// True for an end that another try can mend. The hard limit, a refused config, a missing
+    /// harness and a model server that does not answer are real results: the harness tried the
+    /// server often already, and the caller decides when to go on.
     fn broke_off(&self) -> bool {
-        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS) && self.report.trim().is_empty()
+        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS | NO_SERVICE) && self.report.trim().is_empty()
     }
 }
 

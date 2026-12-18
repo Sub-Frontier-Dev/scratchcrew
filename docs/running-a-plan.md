@@ -18,7 +18,7 @@ Steps 2, 4 and 5 can take a long time. Start them as background commands.
 
 ## An example
 
-The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that passes `scratchcrew plan check`. The files show the form. Nobody ran this plan with a real model.
+The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that passes `scratchcrew plan check`. The files show the form. The plan also runs through with real models, so it is a good first run: three tasks, one of them the base, with their checks and reviews.
 
 The goal file states the goal and the inputs. It does not set the form of the tasks or their order, because the planner does that.
 
@@ -77,7 +77,7 @@ Check the form of the plan:
 scratchcrew plan check plan.md checklist.md
 ```
 
-It prints the errors and warnings, and a line `shape` with the tasks at each level. The exit status is 0 if the plan has no error.
+It prints the errors and warnings, and a line `shape` with the tasks at each level. A plan for a goal needs a base, a task that writes the acceptance tests and a task that writes the user documentation, marked with `Base: yes`, `Acceptance tests: yes` and `User documentation: yes`. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. The exit status is 0 if the plan has no error.
 
 A plan for a larger goal has more sections, such as `## Specification`, `## Conventions` and `## Data model`. A planner writes them. You do not write them by hand.
 
@@ -131,6 +131,18 @@ If you revised the plan, use the newest file here and in all commands below, suc
 3. If the check passes, it merges the change into your repository and stages it. It commits nothing.
 4. A `task-reviewer` reads the change while the next tasks already run. A finding goes back to the same worker session. Only the base and the joins, which are tasks that combine a group, wait for their review.
 5. A task that fails a check or a review gets a fix. After the second review, only a `must fix` stops the task.
+
+### When no model server answers
+
+A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker for a while: one minute first, and twice as long after each further such end, up to 15 minutes. Checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker that ends well ends the pause. A task whose workers and reviews ended six times this way is an escalation.
+
+### Why a change merges before its review
+
+The check of a task decides the merge, and the review comes after it. So no worker waits for a reviewer, and the tasks that depend on a change start as soon as its check passes. The cost is that your repository can hold a change for some minutes that a review still corrects. The fix comes on top as a new change of the same task, and the tasks that started meanwhile get it merged into their work tree before their own check.
+
+The base and the joins are different, because many tasks build on them. Their dependents wait for the review.
+
+`scratchcrew run` commits nothing. You commit when the run and the review of the whole change are done.
 
 These options set the limits:
 
@@ -287,7 +299,7 @@ The settings `[review]` in [configuration](configuration.md#review) turn the tas
 
 | File or folder | Content |
 |---|---|
-| `plan.run/` next to `plan.md` | The state of each task in `state.json`, the milestones in `summary.md`, each step in `log.txt`, and the reports, reviews and check output of each task |
+| `plan.run/` next to `plan.md` | The state of each task in `state.json`, the milestones in `summary.md`, each step with its time of day (UTC) in `log.txt`, and the reports, reviews and check output of each task |
 | `plan.answers.md` | The questions that workers asked the planner, and the answers |
 | `~/.cache/scratchcrew-worktrees` | The work tree of each worker. A failed task keeps its work tree. Set `SCRATCHCREW_WORKTREES` to move it. |
 | `refs/scratchcrew/work/ID` in your repository | The change of each worker that writes, also after a failure. `git show refs/scratchcrew/work/ID --stat` shows it. |

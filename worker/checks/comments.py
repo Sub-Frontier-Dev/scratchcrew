@@ -116,7 +116,7 @@ def main():
             findings.append(f"{name}: {round(100 * len(comments) / total)}% of the lines are comments, in the lines that this change wrote. The limit is {round(100 * MAX_RATIO)}%. Delete the comments that repeat the code or tell history.")
         for number, text in comments:
             if HISTORY.search(text) or (checklist and checklist.search(text)):
-                findings.append(f"{name}:{number}: a comment that tells history or points to the plan, the spec or a review: {text[:90]}")
+                findings.append(f"{name}:{number}: a comment that tells history or points to the plan, the spec or a review. Keep its reason, if it has one, and delete only the reference: {text[:90]}")
     if findings:
         print("Comment check of the harness. Fix these: a comment says why the code is so, as it is now.")
         for finding in findings[:MAX_FINDINGS]:

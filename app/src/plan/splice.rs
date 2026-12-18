@@ -62,6 +62,39 @@ impl Refusal {
     }
 }
 
+impl Refusal {
+    /// The numbers of the tickets of the answer that the refusal names.
+    pub fn numbers(&self) -> BTreeSet<u64> {
+        self.0
+            .iter()
+            .map(|c| match c {
+                Conflict::Overwritten { number, .. } | Conflict::Copied { number, .. } => *number,
+            })
+            .collect()
+    }
+}
+
+/// What a partial answer did: the plan with its sections, and the tickets that were left out
+/// because they would lose or double a ticket. Without a plan, the answer changed nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub plan: Option<String>,
+    pub left_out: Option<Refusal>,
+}
+
+/// Puts the answer into the plan as `splice` does. The tickets of a refusal stay out, and the
+/// rest of the answer goes in, so that the planner writes only those tickets again.
+pub fn apply(plan: &str, answer: &str) -> Applied {
+    match splice(plan, answer) {
+        Ok(plan) => Applied { plan, left_out: None },
+        Err(refusal) => {
+            let left = refusal.numbers();
+            let rest: String = sections(answer).iter().filter(|s| !matches!(s.heading, Heading::Task(n, _) if left.contains(&n))).map(|s| s.text).collect();
+            Applied { plan: splice(plan, &rest).ok().flatten(), left_out: Some(refusal) }
+        }
+    }
+}
+
 /// True if no two task sections of the plan have one number, so that each corrected ticket has
 /// one place.
 pub(crate) fn numbers_are_unique(plan: &str) -> bool {
@@ -301,6 +334,21 @@ pub(crate) mod tests {
         }
         let lines = Refusal(vec![overwritten(3, "c", "b two"), copied(5, 3, "c")]).lines();
         assert_eq!(lines, "- Task 3: `c` in the plan, `b two` in the answer\n- Task 5: `c`, which is still task 3 of the plan\n");
+    }
+
+    #[test]
+    fn the_rest_of_a_refused_answer_goes_into_the_plan() {
+        // Task 2 gets a new title, which could lose the old ticket. Task 4 only changes.
+        let answer = "## Task 2: b in two parts\n\nRole: senior\n\n## Task 4: d\n\nRole: senior\nDepends on: Task 3\n";
+        let applied = apply(SMALL, answer);
+        assert_eq!(applied.left_out.as_ref().map(Refusal::numbers), Some(BTreeSet::from([2])));
+        let plan = applied.plan.unwrap();
+        assert_eq!(by_heading(&plan).get("## Task 2: b"), by_heading(SMALL).get("## Task 2: b"), "the old ticket stays");
+        assert!(by_heading(&plan).get("## Task 4: d").is_some_and(|t| t.contains("Role: senior")), "{plan}");
+        // An answer of only such tickets changes nothing, and an answer without a conflict goes in whole.
+        assert_eq!(apply(SMALL, "## Task 2: b in two parts\n\nRole: senior\n"), Applied { plan: None, left_out: applied.left_out });
+        assert_eq!(apply(SMALL, "## Task 4: d\n\nRole: senior\n").left_out, None);
+        assert_eq!(apply(SMALL, "No section."), Applied { plan: None, left_out: None });
     }
 
     #[test]

@@ -54,3 +54,14 @@ The worker got these findings and changed its work. Check each one first.
 ## The report of the worker
 
 {REPORT}
+
+<!-- part check -->
+## The check of the harness
+
+After the work, the harness ran this command on the change, and it passed: `{COMMAND}`. The end of its output:
+
+```
+{OUTPUT}
+```
+
+This output is the proof that the command ran and passed. Do not ask the worker to show it again.

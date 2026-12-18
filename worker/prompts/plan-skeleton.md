@@ -11,7 +11,7 @@ The skeleton is one Markdown table with these columns, one row for each task:
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
 
-Cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets:
+Cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. After the end task comes one task for the user documentation. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets:
 
 - one base, and besides it only spikes
 - a short longest path by your minutes

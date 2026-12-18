@@ -38,7 +38,7 @@ The orchestrator needs the same data as text.
 
 | Command | Result |
 |---|---|
-| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. `--all` lists the workers that ended too. |
+| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. A worker that was lost, for example at a crash of the computer, stays in the list for an hour. `--all` lists the workers that ended and the ones that were lost earlier too. |
 | `scratchcrew worker ID` | The same line, and the last messages of the worker: its thinking, its tool calls and the results. `--messages N` sets how many. |
 
 The id of a worker comes from `scratchcrew workers`.

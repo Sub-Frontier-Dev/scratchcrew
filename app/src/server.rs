@@ -180,15 +180,18 @@ impl App {
         if name == "code_find" && found_nothing(tool, &text) {
             text.push_str(&format!("\nNothing in {}. code_lookup searches all projects of the repository at once.", code(&project)));
         }
-        Ok(text)
+        Ok(self.with_gaps(&[&project], tool, &wanted, text).await)
     }
 
     /// A tool of the graph program. A worker names one project of its repository, of its
     /// libraries or of public sources in each call, because the graph program knows every
     /// project of this computer.
     async fn graph(&self, caller: &Caller, name: &str, arguments: JsonObject) -> Result<String, String> {
+        let argument = |key: &str| arguments.get(key).and_then(Value::as_str).map(String::from);
+        let (project, traced) = (argument("project").unwrap_or_default(), argument("function_name").unwrap_or_default());
         let Caller::Repo(home) = caller else {
-            return self.index.graph_text(name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"));
+            let text = self.index.graph_text(name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"))?;
+            return Ok(self.with_gaps(&[&project], name, &traced, text).await);
         };
         let note = |part: &str, text: &str| crate::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
         if let Some(answer) = graph_rule(name, &arguments, &self.index.projects_of(home), note) {
@@ -200,7 +203,7 @@ impl App {
             Err(e) => return Err(without_other_projects(&self.failed(caller, e))),
         };
         if !found_nothing(name, &text) {
-            return Ok(text);
+            return Ok(self.with_gaps(&[&project], name, &traced, text).await);
         }
         let Some(asked) = asked else { return Ok(text) };
         let catalogs = self.index.lookup_catalogs(None, home);
@@ -223,7 +226,32 @@ impl App {
         let input: Input = parse(&self.worker_dir, arguments)?;
         let (tree, home) = repository(caller, input.repo)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
-        self.index.lookup(&catalogs, Some(&home), &input.name).await.map_err(|e| self.failed(caller, e))
+        let found = self.index.lookup(&catalogs, Some(&home), &input.name).await.map_err(|e| self.failed(caller, e))?;
+        let projects = self.index.projects_of(&home);
+        let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
+        Ok(self.with_gaps(&projects, "search_graph", &input.name, found).await)
+    }
+
+    /// The answer of a graph tool, with a note if it depends on a file that the graph holds only in
+    /// part. The graph program says so itself only where it shows the source of such a file.
+    async fn with_gaps(&self, projects: &[&str], tool: &str, name: &str, text: String) -> String {
+        let callers_of = match tool {
+            "search_graph" | "search_code" => None,
+            "trace_path" => Some(name),
+            _ => return text,
+        };
+        let note = match self.index.gap_note(projects, callers_of, &text).await {
+            Some(index::gaps::Note::Files(lines)) => crate::prompts::note(&self.worker_dir, "graph-gaps", &lines),
+            Some(index::gaps::Note::Unlisted(count)) => crate::prompts::note(&self.worker_dir, "graph-gaps-unlisted", &count.to_string()),
+            None => return text,
+        };
+        match note {
+            Ok(note) => format!("{text}\n\n{note}"),
+            Err(e) => {
+                eprintln!("scratchcrew: {e:#}");
+                text
+            }
+        }
     }
 
     async fn docs_search(&self, caller: &Caller, code: Option<&str>, arguments: JsonObject) -> Result<String, String> {

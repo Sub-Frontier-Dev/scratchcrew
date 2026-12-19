@@ -190,7 +190,7 @@ A worker sees the code index of its own repository only.
 ## Limits
 
 - Do not give library questions to a very small model. The `code-researcher` is the role for them.
-- The graph can miss code. The tool reports each file that it read only in part.
+- The graph can miss code. Where a part of a file does not parse, its definitions and calls can be missing. An answer that depends on such a file names the file and the lines, so that the agent reads them. Signature files are the exception: they are declarations without bodies, which are in the graph, and they get no such note.
 - In TypeScript type files, the methods of an interface are not separate entries. Find the interface, then search its text.
 - Decompiled and signature files show no comments.
 - Private package registries do not work, unless a variable names one.

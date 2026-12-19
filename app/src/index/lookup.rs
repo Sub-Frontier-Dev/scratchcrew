@@ -355,7 +355,7 @@ impl Indexer {
     }
 }
 
-fn text_files(answer: &Value) -> Vec<String> {
+pub(super) fn text_files(answer: &Value) -> Vec<String> {
     #[derive(Default, Deserialize)]
     struct Files {
         #[serde(default)]

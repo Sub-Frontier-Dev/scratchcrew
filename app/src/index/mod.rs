@@ -10,6 +10,7 @@ mod catalog;
 pub mod clean;
 mod comments;
 pub(crate) mod copy;
+pub mod gaps;
 pub mod hand_first;
 mod later;
 pub mod links;

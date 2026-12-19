@@ -96,6 +96,7 @@ Some rules need no model. They know no language or framework.
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
 | Command tool `scratchcrew ask` | Gives a worker the tool `ask_planner` |
+| The code tools of `scratchcrew serve` | Add a note to an answer that depends on a file that the graph program could parse only in part, with the lines to read |
 | The run hook of the user, `run` of `[hooks]` | A program that hears of each escalation, each merged task and the end of a run. It runs beside the run with a time limit, and a failure is a warning. |
 | Hooks of the user, `[[hooks.worker]]` | The hooks of crewhand that a user adds for the workers of some roles. They come before the hooks of scratchcrew, and the `before_tool` hook of the sandbox judges each call that they correct. |
 | `worker/checks/comments.py` | Flags a change with many comments, comments that tell history or name a task or a line of the checklist, and a name or a text of the code that holds a line of the checklist |

@@ -57,6 +57,11 @@ The argument repo is the full path of the folder of a git repository, such as th
 <!-- part graph-nothing -->
 Code index: nothing in this project. All projects of this repository:
 {TEXT}
+<!-- part graph-gaps -->
+Code index: it read these files only in part. Definitions and calls in the lines below can be missing from the graph, and so from this answer. Read those lines before you rely on it.
+{TEXT}
+<!-- part graph-gaps-unlisted -->
+Code index: it read {TEXT} files of this project only in part, so this answer can lack definitions and calls. Before you say that something does not exist, search the text of the project too.
 <!-- part resume -->
 The harness stopped after your last message, probably because a tool call was not valid JSON. Go on with your task from where you are. Check the state of your work first.
 <!-- part tool-as-text -->

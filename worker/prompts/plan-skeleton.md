@@ -11,7 +11,7 @@ The skeleton is one Markdown table with these columns, one row for each task:
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
 
-First count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts: N` above the table, with one short line under it that names the parts.
+First count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts:` above the table, and under it one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items. Two parts that name the same file are not apart, so the script counts them as one.
 
 The size of the plan follows that number. The plan has about one task for each part, and only the shared tasks that it needs:
 
@@ -28,10 +28,12 @@ For a plan with many parts, cut it as the planning method says: one base that fi
 - one base, and besides it only spikes
 - a short longest path by your minutes
 - a widest level with about one coder task for every few checklist lines
-- coder tasks within the limits of a ticket
+- coder tasks within the limits of a ticket, and no task longer than the timebox of its role
 - no file in two tasks that run at the same time
 - every checklist line in a task
 - many tasks busy at once, as far as the independent parts allow
 - no more tasks than the independent parts and the shared tasks: half as many as the parts, and at least two
+
+The tickets of the next step keep these targets. A plan that misses a target that its skeleton met is an error.
 
 Report the table after the Status line, and nothing else.

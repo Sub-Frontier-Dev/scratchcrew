@@ -121,6 +121,7 @@ fn graph_of(rows: &[Row]) -> Graph {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drift {
+    /// None for a target that the skeleton met and the plan misses.
     pub task: Option<u64>,
     pub text: String,
 }
@@ -129,11 +130,17 @@ impl Drift {
     fn of(task: u64, text: String) -> Drift {
         Drift { task: Some(task), text }
     }
+
+    /// A plan that misses a target of its skeleton is not the plan that was measured, so this
+    /// drift is an error. A task that moved within the targets is a warning.
+    pub fn misses_target(&self) -> bool {
+        self.task.is_none()
+    }
 }
 
 /// How the written plan left its skeleton: targets that the skeleton met and the plan misses, and
 /// dependencies that the skeleton did not have. Empty if the plan keeps the shape.
-pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Drift> {
+pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Drift> {
     let before = measure(skeleton, checklist, parts);
     let after = measure(plan, checklist, parts);
     let mut out: Vec<Drift> =
@@ -189,15 +196,60 @@ fn list(numbers: &[u64]) -> String {
     if numbers.is_empty() { "none".to_string() } else { numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") }
 }
 
-/// The line `Independent parts: N` of a skeleton: how many parts of the change a worker can build
-/// apart from the others. It bounds the width of the plan, so that a small change gets a small plan.
-pub fn parts(text: &str) -> Option<usize> {
-    let value = text.lines().find_map(|l| l.trim().trim_start_matches(['-', '*', ' ']).strip_prefix("Independent parts:"))?;
-    let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok().filter(|n| *n > 0)
+/// The parts of a change that a worker can build apart from the others, as the skeleton names
+/// them. Their number bounds the width of the plan, so that a small change gets a small plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parts {
+    pub count: usize,
+    /// The pairs of listed parts that share a file. Each pair counts as one part.
+    pub joined: Vec<String>,
 }
 
-pub fn measure(rows: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Measure> {
+impl Parts {
+    pub fn of(count: usize) -> Parts {
+        Parts { count, joined: Vec::new() }
+    }
+}
+
+const PARTS: &str = "Independent parts:";
+
+fn list_item(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+    rest.or_else(|| line.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(_, rest)| rest))
+}
+
+/// The parts under the line `Independent parts:` of a skeleton: one list item for each part, with
+/// its files in code marks. Parts that share a file are not apart, so they count as one, whatever
+/// number the planner wrote. A line with a number alone, without a list, gives that number.
+pub fn parts(text: &str) -> Option<Parts> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (at, value) = lines.iter().enumerate().find_map(|(i, l)| Some((i, l.trim().trim_start_matches(['-', '*', '#', ' ']).strip_prefix(PARTS)?)))?;
+    let items: Vec<(String, BTreeSet<String>)> = lines[at + 1..]
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map_while(|l| list_item(l))
+        .map(|item| (item.split([':', '`']).next().unwrap_or_default().trim().trim_matches('*').to_string(), code_spans(item).into_iter().collect()))
+        .collect();
+    if items.is_empty() {
+        let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
+        return digits.parse().ok().filter(|n| *n > 0).map(Parts::of);
+    }
+    // The group of each part: parts that share a file get the group of the first of them.
+    let mut group: Vec<usize> = (0..items.len()).collect();
+    let mut joined = Vec::new();
+    for b in 1..items.len() {
+        for a in 0..b {
+            let Some(file) = items[a].1.intersection(&items[b].1).next() else { continue };
+            joined.push(format!("{} and {} share `{file}`", items[a].0, items[b].0));
+            let (from, to) = (group[b], group[a]);
+            group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
+        }
+    }
+    Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined })
+}
+
+pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Measure> {
     let mut out = Vec::new();
     let mut add = |met: bool, what: String, target: String| out.push(Measure { met, what, target });
     if rows.is_empty() {
@@ -215,7 +267,7 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Measu
     let uncovered: Vec<&str> = all_lines.difference(&covered).take(12).map(String::as_str).collect();
     let by_lines = all_lines.len().div_ceil(MOST_LINES).max(1);
     // A change has only so many parts that can be built apart, however many lines its checklist has.
-    let want_width_of = parts.map_or(by_lines, |p| by_lines.min(p));
+    let want_width_of = parts.map_or(by_lines, |p| by_lines.min(p.count));
     let want_coders = if rows.len() <= SMALL_PLAN_TASKS { 0 } else { want_width_of };
     let want_width = want_width_of.min(rows.len().saturating_sub(2).max(1));
     let most_seniors = (rows.len() / 5).max(3);
@@ -234,7 +286,7 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Measu
     let no_role = numbers_of(&|r| r.role.is_none());
     let big = numbers_of(&|r| !r.senior() && r.files.len() > plan::MOST_CODER_FILES);
     let heavy = numbers_of(&|r| !r.senior() && r.lines.len() > MOST_LINES);
-    let long = numbers_of(&|r| r.senior() && r.minutes.is_some_and(|m| m > plan::SENIOR_MINUTES));
+    let long = numbers_of(&|r| r.minutes.zip(r.role).is_some_and(|(m, role)| m > role.minutes()));
     let none_or = |items: &[String]| if items.is_empty() { "none".to_string() } else { items.join("; ") };
     add(no_minutes.is_empty() && no_role.is_empty(), format!("rows without a number of minutes: {}; rows without a role: {}", list(&no_minutes), list(&no_role)), "none".into());
     add(
@@ -257,14 +309,20 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Measu
     add(heavy.is_empty(), format!("coder tasks with more than {MOST_LINES} checklist lines: {}", list(&heavy)), "none".into());
     add(clashes.is_empty(), format!("tasks that can run at the same time and change the same file: {}", none_or(&clashes)), "none".into());
     add(uncovered.is_empty(), format!("checklist lines in no task: {}", if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") }), "none".into());
-    add(long.is_empty(), format!("senior tasks longer than {} min: {}", plan::SENIOR_MINUTES, list(&long)), "none".into());
+    add(
+        long.is_empty(),
+        format!("tasks longer than the timebox of their role: {}", list(&long)),
+        format!("none: a senior task has at most {} min, another task at most {}", plan::SENIOR_MINUTES, plan::CODER_MINUTES),
+    );
     add(busy >= want_busy, format!("sum of all minutes: {} min, so {busy:.1} workers are busy on average", graph.work()), format!("at least {want_busy:.1}"));
     if let Some(parts) = parts {
-        let shared = most_shared_tasks(parts);
-        let most = parts + shared;
+        let count = parts.count;
+        let shared = most_shared_tasks(count);
+        let most = count + shared;
+        let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
         add(
             rows.len() <= most,
-            format!("tasks: {}, for {parts} independent parts", rows.len()),
+            format!("tasks: {}, for {count} independent parts{joined}", rows.len()),
             format!("at most {most}: one task for each part, and at most {shared} that serve all parts"),
         );
     }
@@ -325,7 +383,7 @@ mod tests {
         assert!(failed.iter().any(|f| f.contains("more than 3 files: 2")), "{failed:?}");
         assert!(failed.iter().any(|f| f.contains("more than 5 checklist lines: 2")), "{failed:?}");
         assert!(failed.iter().any(|f| f.contains("tasks 2 and 3: b")), "{failed:?}");
-        assert!(failed.iter().any(|f| f.contains("longer than 45 min: 4")), "{failed:?}");
+        assert!(failed.iter().any(|f| f.contains("longer than the timebox of their role: 4")), "{failed:?}");
         let wide = table(&[
             "1 | Base | senior | 40 | `a` | C1 | none",
             "2 | P1 | coder | 20 | `b` | C2, C3 | 1",
@@ -395,11 +453,14 @@ mod tests {
             ("- Independent parts: 2 (the client, the setup)\n", Some(2)),
             ("**Independent parts:** 12\n", Some(12)),
             ("* Independent parts: **4**\n", Some(4)),
+            ("Independent parts: 5\n\nThe client and the setup.\n\n| Task |\n", Some(5)),
+            ("Independent parts:\n- client: `a.kt`, `b.kt`\n- setup: `c.kt`\n\n| Task |\n|---|\n| 1 |\n", Some(2)),
+            ("## Independent parts: 4\n\n1. **client**: `a.kt`\n2. setup: `c.kt`\n3. docs, no file yet\n", Some(3)),
             ("Independent parts: 0\n", None),
             ("Independent parts: few\n", None),
             ("no such line\n", None),
         ] {
-            assert_eq!(super::parts(text), parts, "{text}");
+            assert_eq!(super::parts(text).map(|p| p.count), parts, "{text}");
         }
     }
 
@@ -413,7 +474,7 @@ mod tests {
             &format!("2 | One | senior | 30 | `b` | {} | 1", all[10..20].join(", ")),
             &format!("3 | Two | senior | 30 | `c` | {} | 1", all[20..].join(", ")),
         ]);
-        let unmet = |parts| measure(&parse(&narrow), &lines, parts).into_iter().filter(|m| !m.met).map(|m| m.what).collect::<Vec<_>>();
+        let unmet = |parts: Option<usize>| measure(&parse(&narrow), &lines, parts.map(Parts::of).as_ref()).into_iter().filter(|m| !m.met).map(|m| m.what).collect::<Vec<_>>();
         assert!(unmet(None).iter().any(|w| w.starts_with("sum of all minutes")), "without the parts, the checklist sets how many are busy: {:?}", unmet(None));
         assert!(unmet(Some(2)).is_empty(), "{:?}", unmet(Some(2)));
         // More tasks than the parts and the shared tasks is a miss, at the bound it is met.
@@ -422,10 +483,49 @@ mod tests {
             rows.extend((2..=n).map(|i| format!("{i} | Part | coder | 20 | `f{i}` | C{i} | 1")));
             table(&rows.iter().map(String::as_str).collect::<Vec<_>>())
         };
-        let tasks = |n: usize| measure(&parse(&rows(n)), &lines, Some(2)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().met;
+        let tasks = |n: usize| measure(&parse(&rows(n)), &lines, Some(&Parts::of(2))).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().met;
         assert!(tasks(4), "2 parts and 2 shared tasks");
         assert!(!tasks(5), "one more");
         assert_eq!([1, 3, 5, 8, 15, 26].map(most_shared_tasks), [2, 2, 2, 4, 7, 13], "the shared tasks grow with the parts");
         assert!(measure(&parse(&rows(7)), &lines, None).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
+    }
+
+    #[test]
+    fn parts_that_share_a_file_count_as_one() {
+        let text = "Independent parts: 4\n- detection: `Client.kt`, `Detector.kt`\n- history: `Service.kt`\n- update: `Service.kt`, `Dto.kt`\n- setup: `Setup.kt`, `Dto.kt`\n";
+        let found = super::parts(text).unwrap();
+        assert_eq!(found.count, 2, "history, update and setup hang together through two files");
+        assert_eq!(found.joined, ["history and update share `Service.kt`", "update and setup share `Dto.kt`"]);
+        let rows = parse(&table(&["1 | Base | senior | 30 | `a` | C1 | none", "2 | P | coder | 20 | `b` | C2 | 1"]));
+        let said = measure(&rows, LIST, Some(&found)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
+        assert_eq!(said, "tasks: 2, for 2 independent parts (history and update share `Service.kt`; update and setup share `Dto.kt`, so they count as one)");
+        assert_eq!(super::parts("Independent parts:\n- a: `x`\n- b: `y`\n- c: `z`\n").unwrap(), Parts::of(3), "parts with files of their own stay apart");
+    }
+
+    #[test]
+    fn a_task_over_the_timebox_of_its_role_misses_a_target() {
+        let long = |row: &str| {
+            let rows = parse(&table(&["1 | Base | senior | 40 | `a` | C1 | none", row]));
+            !measure(&rows, LIST, None).into_iter().find(|m| m.what.starts_with("tasks longer")).unwrap().met
+        };
+        assert!(!long("2 | P | coder | 30 | `b` | C2 | 1"));
+        assert!(long("2 | P | coder | 31 | `b` | C2 | 1"));
+        assert!(long("2 | P | frontend | 45 | `b` | C2 | 1"));
+        assert!(!long("2 | P | senior | 45 | `b` | C2 | 1"));
+        assert!(long("2 | P | senior | 46 | `b` | C2 | 1"));
+    }
+
+    #[test]
+    fn only_a_missed_target_of_the_skeleton_is_a_drift_that_misses_a_target() {
+        let skeleton = parse(&table(&["1 | Base | senior | 40 | `a` | C1 | none", "2 | P1 | coder | 20 | `b` | C2 | 1", "3 | P2 | coder | 20 | `c` | C3 | 1"]));
+        let mut grown = skeleton.clone();
+        grown.extend(parse(&table(&["4 | P3 | coder | 20 | `d` | C4 | 1", "5 | P4 | coder | 20 | `e` | C5 | 1"])));
+        let found = drift(&skeleton, &grown, LIST, Some(&Parts::of(2)));
+        let misses: Vec<&str> = found.iter().filter(|d| d.misses_target()).map(|d| d.text.as_str()).collect();
+        assert_eq!(misses, ["tasks: 5, for 2 independent parts (target: at most 4: one task for each part, and at most 2 that serve all parts)"]);
+        assert!(found.iter().any(|d| !d.misses_target() && d.text == "task 4 is not in the skeleton"), "{found:?}");
+        let mut moved = skeleton.clone();
+        moved[1].files.insert("x".into());
+        assert!(drift(&skeleton, &moved, LIST, Some(&Parts::of(2))).iter().all(|d| !d.misses_target()), "a file more keeps the targets");
     }
 }

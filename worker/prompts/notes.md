@@ -106,7 +106,7 @@ The checklist lets the proof of these lines drop out on this computer, so that a
 {TEXT}
 The proof of a checklist line must be able to fail here. Name a check that this computer runs and that fails if the line is not met. An example is a command that reads a property of the built artifact. Some parts can only run on another computer, such as a build for another CPU architecture. Put such a part into the CI workflow. The check here then proves that the workflow runs it. Change these lines in the checklist, then run the command again.
 <!-- part plan-drift -->
-The tickets also differ from your skeleton, which met its targets. Give each task back what the skeleton gave it:
+The tickets also differ from your skeleton, which met its targets. Give each task back what the skeleton gave it. Put the work of a task that the skeleton did not have into the task of the skeleton that it belongs to, and write its section as removed. A line with a target is an error: the plan must meet it again.
 {TEXT}
 <!-- part missing-files -->
 Note of the harness: these files that the task names are not committed, so they are not in your work tree. Read them at these full paths (read-only):

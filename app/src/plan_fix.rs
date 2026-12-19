@@ -51,7 +51,8 @@ fn message_for(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift],
 const CORRECTIONS: usize = 2;
 
 /// The rounds of corrections of a plan in the session of its planner. `refused` is the refusal of
-/// the answer that gave the plan, if the splice refused it. A drift alone gets one round. A refused
+/// the answer that gave the plan, if the splice refused it. A drift alone gets one round, unless it
+/// misses a target of the skeleton, which counts as an error. A refused
 /// answer leaves the plan as it was, counts as an error, and the next round asks for the whole plan.
 pub(crate) fn rounds(
     worker_dir: &Path,
@@ -62,7 +63,7 @@ pub(crate) fn rounds(
 ) -> Result<(String, Findings, Vec<Drift>)> {
     let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
     for round in 1..=CORRECTIONS {
-        if found.errors.is_empty() && (drift.is_empty() || round > 1) {
+        if found.errors.is_empty() && !drift.iter().any(Drift::misses_target) && (drift.is_empty() || round > 1) {
             break;
         }
         let whole = tickets_to_fix(&plan, &found, &drift).is_none();

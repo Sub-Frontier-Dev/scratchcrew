@@ -80,7 +80,8 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let mut report = ask(&first, None)?;
     let noted = PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?;
     let session = noted.id.clone();
-    let mut measures = skeleton::measure(&skeleton::parse(&report), &checklist);
+    let mut parts = skeleton::parts(&report);
+    let mut measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts);
     for round in 1..=ROUNDS {
         if measures.iter().all(|m| m.met) {
             break;
@@ -88,7 +89,8 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         eprintln!("scratchcrew plan make: the skeleton misses its targets, round {round} of {ROUNDS}:\n{}", skeleton::report(&measures));
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
-        measures = skeleton::measure(&skeleton::parse(&report), &checklist);
+        parts = skeleton::parts(&report).or(parts);
+        measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts);
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
     let text = prompt(config, "plan-from-skeleton.md")?.replace("{MEASURES}", &skeleton::report(&measures)).replace("{FIELDS}", &fields());
@@ -96,7 +98,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
     let check = |plan: &str| {
-        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist);
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist, parts);
         let mut found = plan_check::check_for(plan, Some(&checklist), plan_check::Purpose::Goal);
         proofs.check(plan, &mut found);
         (found, drift)

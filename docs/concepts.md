@@ -81,11 +81,11 @@ The [running a plan](running-a-plan.md) page shows these steps with real files.
 | `reviewer` | Reviews the whole merged change | No | Large, and another model than the coders |
 | `reviewer-alternative` | Reviews the plan beside the `plan-reviewer`, on a model of another family | No | Another family than the planner and the plan reviewer |
 | `final-reviewer` | Builds and runs the product against the checklist | No | The largest model that you have |
-| `researcher` | Collects facts from sources and the web | No | The smallest model that you have |
-| `code-researcher` | Collects facts from the code and its libraries | No | The smallest model that you have |
+| `researcher` | Collects facts from sources and the web | No | Small. A tiny one only for simple facts. |
+| `code-researcher` | Collects facts from the code and its libraries | No | Small, such as the model of the coders |
 | `scout` | One narrow search for a text | No | The smallest model that you have |
 
-Reading costs many tokens and little thought. So the research roles can use small models, and the tokens of the reading stay away from the larger model that asked.
+Reading costs many tokens and little thought. So the research roles can use small models, and the tokens of the reading stay away from the larger model that asked. A wrong fact from research goes into the plan, so do not give the research for a plan to a tiny model.
 
 The planner, the senior and the reviewers can start helpers of the research roles. A helper reads, and its parent gets a short answer.
 

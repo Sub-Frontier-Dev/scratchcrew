@@ -6,7 +6,7 @@ You need:
 
 - A computer with Linux. Windows is not supported. macOS does not work, because the sandbox of the workers uses features of the Linux kernel.
 - Models that can call tools, behind an address that speaks the OpenAI chat completions API. That can be a local server such as vLLM, llama.cpp or Ollama, or a service such as OpenRouter.
-- For real work with plans: [Claude Code](https://code.claude.com/docs). It takes the role of the orchestrator. You can try a single worker without it.
+- For real work with plans: a lead agent that takes the role of the orchestrator. This guide uses [Claude Code](https://code.claude.com/docs), which led our runs. Any strong agent that can load a skill can lead. You can try a single worker without one.
 
 ## Choose a way to install
 
@@ -39,7 +39,7 @@ If you take the container, do the steps of [that page](container.md) now. Then g
    | git, zstd, Python 3.11 or newer | Work trees, session files and helper scripts |
    | Podman with podman-compose | The search service and the browsers. Without them, workers have no web search. |
 
-2. Install [Rust](https://rustup.rs), if `cargo --version` does not answer.
+2. Install [Rust](https://rustup.rs), if `cargo --version` does not answer. The build needs Rust 1.92 or newer, so an older package of your system is not enough.
 
 3. Get and build both programs:
 

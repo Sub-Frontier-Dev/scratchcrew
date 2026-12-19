@@ -2,7 +2,7 @@
 
 Let one strong AI model lead, and let smaller models do the work.
 
-`scratchcrew` takes a plan for a piece of software and runs it with a team of AI workers. Each worker gets one task, its own copy of your repository and its own sandbox. scratchcrew runs the tests of each task, has another model review the change, sends problems back, and merges what passes. You, or Claude Code for you, only make the decisions.
+`scratchcrew` takes a plan for a piece of software and runs it with a team of AI workers. Each worker gets one task, its own copy of your repository and its own sandbox. scratchcrew runs the tests of each task, has another model review the change, sends problems back, and merges what passes. You, or a lead agent such as Claude Code for you, only make the decisions.
 
 The models can run anywhere: on your own graphics card, on a server, or at a service such as OpenRouter.
 
@@ -31,7 +31,7 @@ It does not fit if you want quick small edits. Use a normal coding assistant for
   You
    │  say what you want
    ▼
-  Claude Code ─────── leads: approves the plan, decides hard cases
+  Lead agent ──────── leads: approves the plan, decides hard cases
    │
    ▼
   scratchcrew run ────────── starts workers, runs checks, merges, asks for reviews
@@ -74,7 +74,7 @@ The project is young, and we want to be open about where it stands.
 - Linux. Windows is not supported. macOS does not work.
 - Podman. We recommend to run everything in [the Fedora container](docs/container.md) that comes with the project. You can also [install it directly](docs/getting-started.md#install-without-a-container).
 - Models that can call tools, with an OpenAI-compatible address and room for long conversations.
-- Claude Code, if you want it to lead.
+- A lead agent that can load a skill, if you want one to lead. Our runs used Claude Code.
 
 The workers run in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), our small agent program. The setup guide installs it.
 
@@ -106,4 +106,4 @@ Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole in the sandb
 
 ## License
 
-GNU Affero General Public License, version 3. See [LICENSE](LICENSE).
+GNU Affero General Public License, version 3 only. See [LICENSE](LICENSE).

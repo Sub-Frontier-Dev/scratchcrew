@@ -22,10 +22,11 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 
 | Folder | Content |
 |---|---|
-| `app` | `scratchcrew`, a Rust program. It holds the logic. |
-| `worker` | The script that starts a worker, the prompts and skills of the workers, the sandbox wrapper and the tests |
-| `providers` | One small program for each language, for the code index |
+| `app` | `scratchcrew`, a Rust program. It holds the logic. The language providers of the code index are in `app/src/providers`. |
+| `worker` | The prompts and skills of the workers, the sandbox wrapper, the checks and the tests |
 | `skills` | The skill that turns a strong agent into the orchestrator |
+| `deploy` | The containers: the search page, the browsers, and the image that holds everything |
+| `examples` | Settings and a small plan that you can copy |
 | `docs` | The documents |
 
 [Development](docs/development.md) explains the parts and where each kind of logic lives.
@@ -55,4 +56,4 @@ The file [AGENTS.md](AGENTS.md) holds the stricter rules for agents that work in
 
 ## License
 
-The project is under the GNU Affero General Public License, version 3. By contributing, you agree that your work uses the same license.
+The project is under the GNU Affero General Public License, version 3 only. By contributing, you agree that your work uses the same license.

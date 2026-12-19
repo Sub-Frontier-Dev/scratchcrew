@@ -190,7 +190,7 @@ Paths with `~/` start in your home folder.
 | `challenge_settle_secs` | `8` | The pause before a page is read again after a challenge showed |
 | `search_min_interval_ms` | `1500` | The shortest time between two searches |
 | `notify` | `true` | Show a desktop notice when a person must solve a challenge |
-| `deploy_dir`, `worker_dir`, `providers_dir` | folders of this repository | Where the containers, the worker files and the providers are. Set them only if you move them. |
+| `deploy_dir`, `worker_dir` | folders of this repository | Where the files of the containers and the files of the workers are. Set them only if you move them. |
 
 After you change `gpu`, `spoof_webgl`, `browser_sandbox` or `site_isolation`, run `scratchcrew up` again. After other changes, restart `scratchcrew serve`.
 
@@ -362,6 +362,9 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_EVENTS` | The event log of the workers. `none` writes no log. |
 | `SCRATCHCREW_URL` | The address of the MCP server that workers use. Default: `listen`. |
 | `SCRATCHCREW_TIMEOUT` | A hard time limit for one worker, as the program `timeout` takes it, such as `90m` |
+| `SCRATCHCREW_ASK=0` | Take the tool `ask_planner` away from the workers of a plan |
+| `SCRATCHCREW_ASK_SECONDS` | The time limit of one answer of the planner to `ask_planner`. Default 900. |
+| `SCRATCHCREW_QUICK_END` | A worker that ends within this many seconds without a report starts again, up to three times. Default 120. |
 | `SCRATCHCREW_GRAPH_BIN` | The graph program of the [code index](code-index.md) |
 | `SCRATCHCREW_INDEX=0` | Build no code index |
 | `SCRATCHCREW_BUILD=0` | Never let a provider run a build tool |
@@ -370,6 +373,8 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_INDEX_BIG_JOBS` | How many large index jobs run at once. Default 1. |
 | `SCRATCHCREW_INDEX_MEMORY_MB` | The memory limit of the graph program. Default 60% of the memory. `0` turns it off. |
 | `SCRATCHCREW_SOURCE_MAX_FILES` | The most files that a source repository can have to be indexed whole |
+| `SCRATCHCREW_GRADLE`, `SCRATCHCREW_MVN`, `SCRATCHCREW_GO`, `SCRATCHCREW_DOTNET`, `SCRATCHCREW_ILSPY` | The program that a language provider runs, if it is not on `PATH` |
+| `SCRATCHCREW_M2` | The local repository of Maven, if it is not `~/.m2/repository` |
 
 Other variables go with one call of `scratchcrew delegate`:
 

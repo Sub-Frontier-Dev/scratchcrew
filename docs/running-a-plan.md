@@ -79,7 +79,7 @@ Check the form of the plan:
 scratchcrew plan check plan.md checklist.md
 ```
 
-It prints the errors and warnings, and a line `shape` with the tasks at each level. A plan for a goal needs a base, a task that writes the acceptance tests and a task that writes the user documentation, marked with `Base: yes`, `Acceptance tests: yes` and `User documentation: yes`. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. The exit status is 0 if the plan has no error.
+It prints the errors and warnings, and a line `shape` with the tasks at each level. A plan for a goal, as `scratchcrew plan make` writes it, needs a base, a task that writes the acceptance tests and a task that writes the user documentation, marked with `Base: yes`, `Acceptance tests: yes` and `User documentation: yes`. A plan without `Base: yes`, such as the small example, is checked as a list of tasks only. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. The exit status is 0 if the plan has no error.
 
 A plan for a larger goal has more sections, such as `## Specification`, `## Conventions` and `## Data model`. A planner writes them. You do not write them by hand.
 
@@ -91,7 +91,7 @@ scratchcrew plan make goal.md --checklist checklist.md > plan.md
 
 The planner first writes a table of its tasks, the skeleton. `scratchcrew` measures it: one base, a short longest chain, a wide level, small tickets, and every checklist line in a task. The planner gets the numbers back for up to two rounds. Then it writes the tickets, and a script checks their form again.
 
-Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A longer chain than a quarter of the tasks is an error, because many workers should run at the same time. Two tasks that run at the same time and change the same file are an error too.
+Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A chain of more than four tasks that is also longer than a quarter of the tasks is an error, because many workers should run at the same time. Two tasks that run at the same time and change the same file are an error too.
 
 ## Review the plan
 

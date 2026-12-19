@@ -12,10 +12,11 @@ Our full runs used Qwen4-35B-A3B as the coder, with all reviews on. That is the 
 
 | Your models | What you can likely turn down | Setting |
 |---|---|---|
-| A senior and a task reviewer of about 100 billion parameters | Task reviews find less, because the senior makes fewer faults and a coder gets better fixes. Try a run without them. | `task_reviews = false` in `[review]` |
-| Coders of about 100 billion parameters | The same, and more so. Keep the final review. | `task_reviews = false` in `[review]` |
+| Coders of about 100 billion parameters | Task reviews find less, because such a coder makes fewer faults. Try a run without them, and keep the final review. | `task_reviews = false` in `[review]` |
 | A planner of about 1,000 billion parameters | The plan needs fewer rounds of review, and no second reviewer. | `review_rounds = 1` or `2` and `second_reviewer = false` in `[plan]` |
 | A small product, or you run it yourself | The final review can go. | `final_review = false` in `[review]` |
+
+For the senior and the task reviewer beside small coders, we suggest a model of about 100 billion parameters, for example a mixture-of-experts model that answers fast. These two roles get many requests, and their work decides what a small coder gets back. We have not compared sizes in these two roles.
 
 Keep at least one round of plan review with any model. The worst faults of our products were already in the plan, and a round costs little against the work of many coders on a wrong plan.
 

@@ -26,6 +26,7 @@ So the lead and the planner can be hosted for little money, because they send fe
 
 - **Planner and plan reviewer: DeepSeek V4.1 Flash**, for example through a subscription such as OpenCode Go. *Our runs used this.*
 - **A second plan reviewer of another family**, such as GLM-5.3-Flash. *Our runs used this.*
+- **Senior and task reviewer: DeepSeek V4.1 Flash.** *Our runs used this.*
 - **Lead agent: Claude Code.** *Our runs used this.* A strong hosted model such as GLM 5.4 Max or Kimi 3.1 Pro in an agent that can load a skill is *an idea*.
 - **Coders, researchers and scouts: Qwen4-35B-A3B.** *Our runs used this*, from a hosted service. On your own cards it is the same model, so the result depends on the number of bits and on your server.
 
@@ -33,7 +34,7 @@ So the lead and the planner can be hosted for little money, because they send fe
 
 - **Researchers and scouts: Ling 3.0 Tiny** on one 8 GB card. One old card then serves several researchers side by side, if the server handles many requests at once. See [which server](#which-server). *Tested in its role*: good as a scout, and as a researcher only for simple web facts. See [tiny models](tiny.md#ling-30-tiny).
 - **Coders: MiniCPM5-15B-A2.5B or Qwen4-35B-A3B** on one card with 12 to 16 GB, such as a Tesla V100 16 GB, a Radeon Instinct MI50 or an RTX 3060 12 GB. Qwen4-35B-A3B is the coder of our runs. MiniCPM5 is *tested in its role*: small, exact tickets, with a review. See [small models](small.md).
-- **Seniors and task reviewers** need a stronger model than the coders. If your cards cannot hold one, host these two roles. They send fewer requests than the coders.
+- **Seniors and task reviewers** need a stronger model than the coders. We suggest one of about 100 billion parameters, such as a mixture-of-experts model that answers fast. *An idea.* If your cards cannot hold one, host these two roles. They send fewer requests than the coders.
 
 ## Which server
 

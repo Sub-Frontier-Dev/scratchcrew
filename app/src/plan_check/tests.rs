@@ -1,5 +1,5 @@
 /// Tasks that make a plan larger than a small plan, which needs no task for the acceptance tests or the documents alone.
-const MORE_PARTS: &str = "## Task 5: Part\n\nRole: coder\nDepends on: 1\n\n## Task 6: Part\n\nRole: coder\nDepends on: 1\n\n## Task 7: Part\n\nRole: coder\nDepends on: 1\n";
+const MORE_PARTS: &str = "## Task 5: Part\n\nRole: coder\nDepends on: 1\n\n## Task 6: Part\n\nRole: coder\nDepends on: 1\n\n## Task 7: Part\n\nRole: coder\nDepends on: 1\n\n## Task 8: Part\n\nRole: coder\nDepends on: 1\n\n## Task 9: Part\n\nRole: coder\nDepends on: 1\n\n## Task 10: Part\n\nRole: coder\nDepends on: 1\n";
 
 #[test]
 fn a_check_that_only_reads_its_own_document_is_a_warning() {
@@ -319,7 +319,7 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
     // the identity of its rows and the section of the specification.
     let plan = "# Plan\n\n## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT` |\n\n## Task 1: Base\n\nRole: senior, because it is the base.\n\
                 Depends on: none\n\n## Task 2: Part\n\nRole: coder, about 20 minutes.\nDepends on: 1\n";
-    let plan = &format!("{plan}\n{MORE_PARTS}\n## Task 8: Part\n\nRole: coder\nDepends on: 1\n");
+    let plan = &format!("{plan}\n{MORE_PARTS}\n## Task 11: Part\n\nRole: coder\nDepends on: 1\n");
     let checklist = Some("- C1 a line");
     let goal = check_for(plan, checklist, Purpose::Goal).errors.join("\n");
     for part in ["No task has the line `Base: yes`.", "no task with the line `Acceptance tests: yes`", "no section `## Specification`", "has no line `Identity:`"] {

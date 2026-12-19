@@ -11,14 +11,14 @@ The skeleton is one Markdown table with these columns, one row for each task:
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
 
-First count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts: N` above the table, with one short line under it that names the parts.
+First count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts: N` above the table, with one short line under it that names the parts.
 
 The size of the plan follows that number. The plan has about one task for each part, and only the shared tasks that it needs:
 
 - A base only if the parts share new names, signatures or files. If the base would hold most of the work, the change is one task, or two or three in a row.
 - A join only if tasks that ran at the same time made work that must be put together.
 - In a project that already has a test suite, each task writes the tests of its own change. A task for acceptance tests alone is for a new product, and for criteria that no single task can test.
-- A plan of at most five tasks needs no task for the user documentation alone: the task that changes a behavior changes its document too.
+- A plan of at most eight tasks needs no task for the user documentation alone: the task that changes a behavior changes its document too.
 - No task that only runs what the final review runs anyway.
 
 In an existing project, a ticket names the file whose pattern the worker follows. Write code into the plan only for a new contract that tasks share.
@@ -32,6 +32,6 @@ For a plan with many parts, cut it as the planning method says: one base that fi
 - no file in two tasks that run at the same time
 - every checklist line in a task
 - many tasks busy at once, as far as the independent parts allow
-- no more tasks than the independent parts and four shared tasks
+- no more tasks than the independent parts and the shared tasks: half as many as the parts, and at least two
 
 Report the table after the Status line, and nothing else.

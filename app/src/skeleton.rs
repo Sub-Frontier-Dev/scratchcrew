@@ -16,11 +16,17 @@ pub const MOST_PATH_MINUTES: u32 = 150;
 pub const MOST_LINES: usize = 5;
 /// Workers busy on average that a large plan reaches: the work of all tasks by the longest path.
 pub const BUSY: f64 = 3.5;
-/// The tasks beside the parts that a plan can need: a base, the acceptance tests, a join and an end.
-pub const MOST_SHARED_TASKS: usize = 4;
+/// The fewest tasks beside the parts that any plan may have: a base and a join.
+pub const FEWEST_SHARED_TASKS: usize = 2;
 /// A plan of at most this many tasks is small: each task writes the tests and the documents of its
 /// own change, so the plan needs no task for the acceptance tests or the user documentation alone.
-pub const SMALL_PLAN_TASKS: usize = 5;
+pub const SMALL_PLAN_TASKS: usize = 8;
+
+/// The tasks that serve all parts, such as a base, acceptance tests, a join, an end and documents.
+/// A large plan needs more of them than a small one, so the bound grows with the parts.
+pub fn most_shared_tasks(parts: usize) -> usize {
+    (parts / 2).max(FEWEST_SHARED_TASKS)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -254,11 +260,12 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<usize>) -> Vec<Measu
     add(long.is_empty(), format!("senior tasks longer than {} min: {}", plan::SENIOR_MINUTES, list(&long)), "none".into());
     add(busy >= want_busy, format!("sum of all minutes: {} min, so {busy:.1} workers are busy on average", graph.work()), format!("at least {want_busy:.1}"));
     if let Some(parts) = parts {
-        let most = parts + MOST_SHARED_TASKS;
+        let shared = most_shared_tasks(parts);
+        let most = parts + shared;
         add(
             rows.len() <= most,
             format!("tasks: {}, for {parts} independent parts", rows.len()),
-            format!("at most {most}: one task for each part, and at most {MOST_SHARED_TASKS} that serve all parts"),
+            format!("at most {most}: one task for each part, and at most {shared} that serve all parts"),
         );
     }
     out
@@ -416,8 +423,9 @@ mod tests {
             table(&rows.iter().map(String::as_str).collect::<Vec<_>>())
         };
         let tasks = |n: usize| measure(&parse(&rows(n)), &lines, Some(2)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().met;
-        assert!(tasks(6), "2 parts and 4 shared tasks");
-        assert!(!tasks(7), "one more");
+        assert!(tasks(4), "2 parts and 2 shared tasks");
+        assert!(!tasks(5), "one more");
+        assert_eq!([1, 3, 5, 8, 15, 26].map(most_shared_tasks), [2, 2, 2, 4, 7, 13], "the shared tasks grow with the parts");
         assert!(measure(&parse(&rows(7)), &lines, None).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
     }
 }

@@ -18,7 +18,7 @@ The data model:
 The tickets:
 - Is each ticket small and clear? Does it fit its time: about 30 minutes for a coder, about 45 for a senior?
 - Does a senior get work that coders could do?
-- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not.
+- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. The task with `Acceptance tests: yes` is the one exception: its worker sees no implementation, so its check only builds the tests, and the end task runs them.
 - Does each acceptance scenario start with an input from outside the product? A scenario that writes the store of the product or calls its classes is a finding.
 - Can about as many tasks run at the same time as the goal has independent parts? More tasks than workers are fine.
 

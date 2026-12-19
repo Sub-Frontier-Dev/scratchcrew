@@ -1,0 +1,30 @@
+# Tuning for your models
+
+The defaults of `scratchcrew` assume small coders, of about 15 to 35 billion parameters. Such a coder needs an exact ticket, a check, and another model that reads its change. So the defaults plan carefully and review a lot.
+
+If your models are larger, you can turn much of this down. This page says where, and how sure we are.
+
+## What we know and what we expect
+
+Our full runs used Qwen4-35B-A3B as the coder, with all reviews on. That is the setup that we know. We have not measured a run with fewer reviews. So read each rule below as what we expect, and test it with your own project.
+
+## Rules of thumb
+
+| Your models | What you can likely turn down | Setting |
+|---|---|---|
+| A senior and a task reviewer of about 100 billion parameters | Task reviews find less, because the senior makes fewer faults and a coder gets better fixes. Try a run without them. | `task_reviews = false` in `[review]` |
+| Coders of about 100 billion parameters | The same, and more so. Keep the final review. | `task_reviews = false` in `[review]` |
+| A planner of about 1,000 billion parameters | The plan needs fewer rounds of review, and no second reviewer. | `review_rounds = 1` or `2` and `second_reviewer = false` in `[plan]` |
+| A small product, or you run it yourself | The final review can go. | `final_review = false` in `[review]` |
+
+Keep at least one round of plan review with any model. The worst faults of our products were already in the plan, and a round costs little against the work of many coders on a wrong plan.
+
+Go one step at a time. Turn one thing down, run a piece of work that you know, and read the result before you turn down the next.
+
+## Where the settings are
+
+[Configuration](../configuration.md#fewer-reviews-to-save-tokens) has the recipe with all of these settings, and the reference of `[plan]` and `[review]`. `scratchcrew status` prints the values that are in force.
+
+## In the other direction
+
+If your coders are smaller than ours, keep every review on, and give the plan more care: smaller tasks, exact names, an example in each ticket. [Small models](small.md) and [tiny models](tiny.md) say what we saw.

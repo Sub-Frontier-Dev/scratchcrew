@@ -70,6 +70,10 @@ impl RunDir {
     pub fn index_state(&self) -> PathBuf {
         self.0.join("index-state.json")
     }
+    /// The output of a program of the code index notes that runs on after its hook, by a name of the caller.
+    pub fn index_later(&self, name: &str) -> PathBuf {
+        self.0.join(format!("index-later-{name}.out"))
+    }
     /// The lock of a build of the index by the code index notes: one build at a time.
     pub fn index_build_lock(&self) -> PathBuf {
         self.0.join("index-build.lock")

@@ -20,6 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::later::{self, Coming, Started};
 use crate::run_dir::RunDir;
 
 /// Compiler messages that name something unknown. The group is the name.
@@ -67,6 +68,8 @@ const EVERY: u32 = 4;
 const ARCHIVES: usize = 2;
 const LOOKUP_LIMIT: Duration = Duration::from_secs(90);
 const INDEX_LIMIT: Duration = Duration::from_secs(600);
+/// How long a call waits for a library that comes into the index. A library that is there already answers within it.
+const BRING_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub fn reads_by_hand(command: &str) -> bool {
     BY_HAND.iter().any(|p| p.is_match(command))
@@ -287,6 +290,12 @@ struct State {
     /// For each agent, the libraries and problems of the last note of a build of the index.
     #[serde(default)]
     reported: BTreeMap<String, String>,
+    /// The libraries whose way into the index runs on after the call that started it.
+    #[serde(default)]
+    coming: Vec<Coming>,
+    /// For each agent, the libraries whose first read by hand was refused. An empty name stands for a command that names none.
+    #[serde(default)]
+    refused: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The input of an `after_tool` hook, as crewhand writes it (`docs/hooks.md` of crewhand).
@@ -372,18 +381,18 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
 }
 
 /// The texts of the notes, from `worker/prompts/index-notes.md`.
-struct Texts(crate::prompts::Parts);
+pub(super) struct Texts(crate::prompts::Parts);
 
 impl Texts {
-    fn load(worker_dir: &Path) -> Result<Texts> {
+    pub(super) fn load(worker_dir: &Path) -> Result<Texts> {
         crate::prompts::Parts::load(worker_dir, "index-notes.md").map(Texts)
     }
 
-    fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
+    pub(super) fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
         self.0.get(name, values)
     }
 
-    fn how(&self) -> String {
+    pub(super) fn how(&self) -> String {
         self.get("how", &[])
     }
 }
@@ -405,9 +414,11 @@ struct Plan {
     fetch_hint: bool,
     /// The command read a library by hand, which the counts have already.
     by_hand: bool,
+    /// The libraries of this agent that came into the index since an earlier call, each with the output of its program.
+    arrived: Vec<(String, String)>,
 }
 
-fn command_of(arguments: &Value) -> String {
+pub(super) fn command_of(arguments: &Value) -> String {
     match arguments {
         Value::String(text) => text.clone(),
         other => other["command"].as_str().map_or_else(|| other.to_string(), str::to_string),
@@ -466,7 +477,7 @@ fn plan(state: &mut State, input: &Input, stamp: Option<String>, can_build: bool
     }
 }
 
-fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> (Vec<String>, bool) {
+fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<(Vec<String>, bool)> {
     let scratchcrew = |args: &[String], limit| run(&setup.scratchcrew, args, &setup.folder, &[], limit);
     let mut notes = Vec::new();
     if plan.rebuild {
@@ -477,8 +488,9 @@ fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> (Vec<Str
         args.extend(plan.find.iter().cloned());
         notes.push(scratchcrew(&args, LOOKUP_LIMIT).unwrap_or_default());
     }
+    notes.extend(plan.arrived.iter().filter_map(|(library, made)| library_note(library, made, texts)));
     if plan.order {
-        notes.push(bring(plan, setup, texts));
+        notes.push(bring(plan, input, setup, texts)?);
         notes.push(texts.get("order", &[]));
     }
     let mut fetched = false;
@@ -488,7 +500,7 @@ fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> (Vec<Str
         fetched = true;
         notes.push(hint);
     }
-    (notes, fetched)
+    Ok((notes, fetched))
 }
 
 const NEW_PROJECTS: &str = "New library projects";
@@ -539,24 +551,62 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     texts.get("rebuilt", &[("LINES", &lines.join("\n")), ("HOW", &texts.how())])
 }
 
-fn bring(plan: &Plan, setup: &Setup, texts: &Texts) -> String {
+/// The note for a library whose program gave `made`, or None if it brought no project.
+fn library_note(library: &str, made: &str, texts: &Texts) -> Option<String> {
     static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^Library "[^"\n]*": (lib-[^\s,]+)"#).expect("a valid pattern"));
-    static FOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Code lookup .*definitions? in").expect("a valid pattern"));
-    let mut notes = Vec::new();
-    for (provider, library) in &plan.libraries {
+    MADE.captures(made).map(|project| texts.get("library", &[("PROJECT", &project[1]), ("LIBRARY", library), ("HOW", &texts.how())]))
+}
+
+/// Claims the first read by hand of `session` for the first of `libraries`, or for a command that
+/// names none. None if that read was refused before, so the command runs. Otherwise the
+/// libraries that no call brought into the index yet.
+pub(super) fn first_hand_read(setup: &Setup, session: &str, libraries: Vec<(&'static str, String)>) -> Result<Option<Vec<(&'static str, String)>>> {
+    let key = libraries.first().map(|(_, name)| name.clone()).unwrap_or_default();
+    with_state(setup, |state| {
+        if !state.refused.entry(session.to_string()).or_default().insert(key) {
+            return None;
+        }
+        Some(libraries.into_iter().filter(|(_, name)| state.tried.insert(name.clone())).take(ARCHIVES).collect())
+    })
+}
+
+/// Brings the libraries into the index and gives their notes. One that needs longer than
+/// `BRING_WAIT` runs on, and a later call of the agent `session` notes it.
+pub(super) fn bring_libraries(libraries: &[(&'static str, String)], session: &str, setup: &Setup, texts: &Texts) -> Result<String> {
+    let mut notes: Vec<String> = Vec::new();
+    let mut coming = Vec::new();
+    for (provider, library) in libraries {
         let args = for_worker("index", &[setup.folder.display().to_string(), "--library".into(), library.clone(), "--provider".into(), provider.to_string()]);
-        let Some(made) = run(&setup.scratchcrew, &args, &setup.folder, &[("SCRATCHCREW_NO_GRAPH", None)], INDEX_LIMIT) else { continue };
-        if let Some(project) = MADE.captures(&made) {
-            notes.push(texts.get("library", &[("PROJECT", &project[1]), ("LIBRARY", library), ("HOW", &texts.how())]));
+        let mut command = Command::new(&setup.scratchcrew);
+        command.args(&args).current_dir(&setup.folder).env_remove("SCRATCHCREW_NO_GRAPH");
+        let output = setup.run.index_later(&crate::config::random_hex(6));
+        match later::start(&mut command, &output, library, session, BRING_WAIT) {
+            Some(Started::Done(made)) => notes.extend(library_note(library, &made, texts)),
+            Some(Started::Later(later)) => {
+                notes.push(texts.get("library-coming", &[("LIBRARY", library), ("HOW", &texts.how())]));
+                coming.push(later);
+            }
+            None => {}
         }
     }
+    if !coming.is_empty() {
+        with_state(setup, |state| state.coming.extend(coming))?;
+    }
+    Ok(notes.join("\n"))
+}
+
+/// The notes for a command that read a library by hand: its libraries, and the name that it searched.
+fn bring(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<String> {
+    static FOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Code lookup .*definitions? in").expect("a valid pattern"));
+    let mut notes = vec![bring_libraries(&plan.libraries, &input.session_id, setup, texts)?];
     if let Some(name) = &plan.look_up
         && let Some(found) = run(&setup.scratchcrew, &for_worker("lookup", &["--".into(), name.clone()]), &setup.folder, &[], LOOKUP_LIMIT)
         && FOUND.is_match(&found)
     {
         notes.push(found.lines().take(7).collect::<Vec<_>>().join("\n"));
     }
-    notes.join("\n")
+    notes.retain(|n| !n.is_empty());
+    Ok(notes.join("\n"))
 }
 
 /// The state of a worker under its lock: `change` changes it, and the state and the counts are
@@ -600,12 +650,14 @@ pub fn after_tool(setup: &Setup, input: &Input) -> Result<Option<Answer>> {
         }
         // The stamp is taken under the lock, so a later call never stores an older one.
         let stamp = command.then(|| build_stamp(&setup.folder, 4, &state.build_files));
-        plan(state, input, stamp, setup.runner.is_some())
+        let mut plan = plan(state, input, stamp, setup.runner.is_some());
+        plan.arrived = later::take_ended(&mut state.coming, &input.session_id);
+        plan
     })?;
     if plan == Plan::default() {
         return Ok(None);
     }
-    let (notes, fetched) = perform(&plan, input, setup, &texts);
+    let (notes, fetched) = perform(&plan, input, setup, &texts)?;
     let added = notes.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n\n");
     let names_index = added.contains("Code index") || added.contains("code index");
     if fetched && !plan.by_hand || names_index {
@@ -773,13 +825,61 @@ mod tests {
         let scratchcrew = root.join("scratchcrew");
         std::fs::write(
             &scratchcrew,
-            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && echo \"Library \\\"$3\\\": lib-$3, made\" ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
+            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && { case \"$3\" in slow*) sleep 3 ;; esac; echo \"Library \\\"$3\\\": lib-$3, made\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
         std::fs::set_permissions(&scratchcrew, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
         let setup = Setup { scratchcrew, worker_dir, repo: root.join("work"), folder: root.join("work"), run: RunDir(root.join("run")), runner: None };
         (root, setup)
+    }
+
+    #[test]
+    fn a_library_that_takes_long_comes_with_a_later_call() {
+        let (root, setup) = worker();
+        let begin = Instant::now();
+        let first = after_tool(&setup, &call("bash", json!({"command": "unzip -l slow-lib-1.0.jar"}), "", "a")).unwrap().unwrap().note;
+        assert!(begin.elapsed() < Duration::from_millis(2500), "the call does not wait for the index");
+        assert!(first.starts_with("Code index: the library slow-lib comes into the index now."), "{first}");
+        assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().is_none(), "no note while it still runs");
+        std::thread::sleep(Duration::from_millis(3200));
+        assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "b")).unwrap().is_none(), "another agent does not get it");
+        let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
+        assert!(later.starts_with("Code index: use the project lib-slow-lib for the library slow-lib, not the files."), "{later}");
+        assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().is_none(), "the note comes once");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_first_read_by_hand_is_refused_once_for_each_agent_and_library() {
+        use crate::index::hand_first::before_tool;
+        let (root, setup) = worker();
+        let unzip = call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "", "a");
+        let refused = before_tool(&setup, &unzip).unwrap();
+        let reason = refused.reason().expect("the first read by hand is refused");
+        assert!(
+            reason.starts_with(
+                "Code index first. This command reads a library by hand, so it did not run. Code index: use the project lib-quarkus-arc for the library quarkus-arc, not the files."
+            ),
+            "{reason}"
+        );
+        assert!(reason.ends_with("If the index cannot answer your question, send the same command again: it runs then."), "{reason}");
+        assert_eq!(before_tool(&setup, &unzip).unwrap().reason(), None, "the same command runs the second time");
+        let again = call("bash", json!({"command": "unzip -p quarkus-arc-3.40.2.jar META-INF/services/x"}), "", "a");
+        assert_eq!(before_tool(&setup, &again).unwrap().reason(), None, "another command for the same library runs too");
+        let other = before_tool(&setup, &call("bash", json!({"command": "unzip -l jboss-logging-3.6.3.jar"}), "", "a")).unwrap();
+        assert!(other.reason().is_some_and(|r| r.contains("lib-jboss-logging")), "another library is refused once: {other:?}");
+        let helper =
+            before_tool(&setup, &unzip).map(|_| ()).and_then(|()| before_tool(&setup, &call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "", "b"))).unwrap();
+        let reason = helper.reason().expect("each agent gets its own first refusal");
+        assert!(!reason.contains("lib-quarkus-arc"), "a library that is in the index already is not brought again: {reason}");
+        let no_name = call("bash", json!({"command": "javap -c Foo.class"}), "", "a");
+        assert!(before_tool(&setup, &no_name).unwrap().reason().is_some(), "a command that names no library is refused once");
+        assert_eq!(before_tool(&setup, &call("bash", json!({"command": "javap -p Bar.class"}), "", "a")).unwrap().reason(), None);
+        for (tool, arguments) in [("bash", json!({"command": "./gradlew test"})), ("read", json!({"path": "quarkus-arc-3.40.2.jar"}))] {
+            assert_eq!(before_tool(&setup, &call(tool, arguments, "", "c")).unwrap().reason(), None, "{tool} is no read by hand");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn call(tool: &str, arguments: Value, result: &str, session: &str) -> Input {

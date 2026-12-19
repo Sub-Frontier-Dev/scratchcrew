@@ -6,15 +6,24 @@ Let one strong AI model lead, and let smaller models do the work.
 
 The models can run anywhere: on your own graphics card, on a server, or at a service such as OpenRouter.
 
+## What it is built for
+
+`scratchcrew` is opinionated. It aims at code that you can keep, not at a product that only looks done. So it spends tokens on a plan, on checks and on reviews, and it may spend more than you expect.
+
+It is built for small models, the kind that run on your own graphics card. They write good code when the ticket is exact and when another model reads their work. The defaults assume such coders, so they review a lot.
+
+Use it with whatever models you can use. With larger models you need less of this, and the settings let you turn it down: [Tuning for your models](docs/models/tuning.md). You do not need an expensive machine either: [Example setups](docs/models/setups.md).
+
 ## Is this for you?
 
 It fits if you
 
 - have a project that is too large for one agent session,
+- run small or local models and want their code checked and reviewed,
 - want to use your own or cheaper models for most of the work, and an expensive one only where it matters,
 - want to see and limit what AI agents do on your computer.
 
-It does not fit if you want quick small edits. Use a normal coding assistant for those.
+It does not fit if you want quick small edits. Use a normal coding assistant for those. It does not fit either if you want a product fast and do not care what the code looks like.
 
 ## How it works
 
@@ -57,7 +66,7 @@ The project is young, and we want to be open about where it stands.
 - Plan for where the tokens go. The reviewers and the seniors read as much as the coders, so a cheap coder model lowers the cost less than you may expect. Almost all input is context that a worker reads again, so a model server with a prompt cache matters more than the price of output. The lead agent reads its own long context again at each step, and in our runs it cost about as much as all workers together. A subscription fits the lead better than a price for each token.
 - Start small. Give your first run one feature, not a whole service. You see each step in minutes, and you learn what a run costs with your models.
 - The result depends on the models. The planner and the reviewers need a strong one. Small models write good code from exact tickets, and very small ones are hardly tested. [Models](docs/models/README.md) says what we saw.
-- Claude Code is the only lead that we tested. The instructions are a normal agent skill, so another strong agent may work.
+- Any strong agent can lead. The instructions are a normal agent skill. Our runs used Claude Code, so that is the lead that we know best.
 - Settings and file formats can still change.
 
 ## Requirements
@@ -82,6 +91,8 @@ Follow [Getting started](docs/getting-started.md). It leads you step by step to 
 | [Concepts](docs/concepts.md) | What are the roles, plans and reviews? |
 | [Running a plan](docs/running-a-plan.md) | How do I run a plan and decide what comes back? |
 | [Models](docs/models/README.md) | Which model fits which role, and what did we see in tests? |
+| [Tuning for your models](docs/models/tuning.md) | How much review and planning do my models need? |
+| [Example setups](docs/models/setups.md) | Which models on which hardware, also on a small budget? |
 | [Configuration](docs/configuration.md) | Which settings are there? |
 | [Isolation](docs/isolation.md) | What can a worker reach on my computer? |
 | [Monitoring](docs/monitoring.md) | What are my workers doing? |

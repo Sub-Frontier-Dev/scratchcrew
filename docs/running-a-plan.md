@@ -16,6 +16,8 @@ Run the commands inside the git repository that holds your code. Keep the files 
 
 Steps 2, 4 and 5 can take a long time. Start them as background commands.
 
+Wait for a step that you started in the background with `scratchcrew wait`, without a plan. It returns when each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that ran at its call has ended, and it names them. So no script needs a sleep of a guessed length. After 30 minutes it returns with a line for each step that still runs.
+
 ## An example
 
 The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that passes `scratchcrew plan check`. The files show the form. The plan also runs through with real models, so it is a good first run: three tasks, one of them the base, with their checks and reviews.
@@ -230,6 +232,8 @@ scratchcrew run plan.md --resume --set-check '3=make test'   # a new check for t
 ```
 
 While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, the command says why.
+
+A check runs in the work tree of the task, inside the sandbox, so it sees no file of your home folder. `--set-check` and `--project-check` refuse a command that names one. Write a longer check into the command itself, or let a task add the script to the repository.
 
 `--done` merges the work tree of the task without its check. The task then gets the review that its check could not give. If that review finds problems, the task comes back to you.
 

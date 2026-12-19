@@ -37,7 +37,21 @@ async fn main() -> Result<()> {
     if let Some(done) = without_settings(&cli.command) {
         std::process::exit(done?);
     }
+    // A step holds its lock until the process ends, so that `scratchcrew wait` sees its end.
+    let _step = match &cli.command {
+        Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } } => scratchcrew::steps::begin(&step_name()).unwrap_or_else(|e| {
+            eprintln!("scratchcrew: `scratchcrew wait` will not see this step: {e:#}");
+            None
+        }),
+        _ => None,
+    };
     with_settings(cli.command).await
+}
+
+/// The command line of this process as a caller typed it, without the folder of the program.
+fn step_name() -> String {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    format!("scratchcrew {}", words.join(" "))
 }
 
 /// The commands that read scratchcrew.toml.

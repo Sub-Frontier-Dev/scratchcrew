@@ -2,6 +2,7 @@
 //! sandbox of the workers, checks and makes plans, runs them, and chooses the models.
 
 pub mod ask;
+pub mod before_tool;
 pub mod browser;
 pub mod change;
 pub mod clock;
@@ -56,6 +57,7 @@ pub mod server;
 pub mod shared_files;
 pub mod skeleton;
 pub mod source_fetch;
+pub mod steps;
 pub mod take;
 pub mod testing;
 pub mod user_hooks;

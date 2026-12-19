@@ -120,13 +120,16 @@ pub(crate) enum Task {
     /// Starts the workers, checks, merges, reviews and fixes, until each task is done or needs a
     /// decision. Run it inside the repository.
     Run(RunArgs),
-    /// Wait until the run of a plan ends
+    /// Wait until the run of a plan ends, or without a plan until the steps that run have ended
     ///
-    /// Then it prints the summary of the stop. It also returns when a new escalation waits for a
+    /// With a plan it prints the summary of the stop. It also returns when a new escalation waits for a
     /// decision while the run goes on, and prints it, and when the run still runs after MINUTES, so that the caller can look at the workers.
+    ///
+    /// Without a plan it waits for each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that runs at the call and that no
+    /// worker started, and prints which of them ended. Use it in place of a sleep.
     Wait {
         /// The plan that scratchcrew run runs
-        plan: PathBuf,
+        plan: Option<PathBuf>,
         /// The longest wait in minutes
         #[arg(long, default_value_t = 30)]
         minutes: u64,
@@ -384,6 +387,18 @@ pub(crate) enum GraphAction {
 
 #[derive(Subcommand)]
 pub(crate) enum HookAction {
+    /// The code index before a command: refuse the first read of a library by hand once, {"decision": ...}
+    BeforeTool {
+        /// The folder of the harness files of scratchcrew, for the text of the refusal
+        #[arg(long)]
+        worker_dir: PathBuf,
+        /// The run folder of the worker, which holds the state of the notes
+        #[arg(long)]
+        run: PathBuf,
+        /// The repository of the work tree, which names its git folder
+        #[arg(long)]
+        repo: PathBuf,
+    },
     /// The notes of the code index after a tool call: {"note": ...}, or nothing
     AfterTool {
         /// The folder of the harness files of scratchcrew, for the texts of the notes

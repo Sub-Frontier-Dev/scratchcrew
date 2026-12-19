@@ -93,4 +93,17 @@ python3 "$checks/comments.py" "$dir/task" "$dir/change.json" C7 C12 >"$dir/out"
 grep -q 'src/names.lua:1: ' "$dir/out" || fail "the comment check missed the name of a checklist line: $(cat "$dir/out")"
 ! grep -q 'src/names.lua:[23]: ' "$dir/out" || fail "the comment check took another name for a checklist line: $(cat "$dir/out")"
 
+# A checklist name in the code itself: the name of a test, a variable, a text that a script prints.
+# A name inside another word is none.
+printf '%s\n' 'fun `C12 movie is recorded under both ids`() {}' 'val colorC7x = "#C7C7C7"' 'val port = 8012' >"$dir/task/src/NamesTest.kt"
+printf '%s\n' '#!/bin/sh' 'APP_C7="app-c7-$$"' 'echo "==> the configuration file (C12)"' 'echo "MAC70 and XC12"' >"$dir/task/src/names.sh"
+"$scratchcrew" change "$dir/task" --repo "$repo" >"$dir/change.json"
+python3 "$checks/comments.py" "$dir/task" "$dir/change.json" C7 C12 >"$dir/out"
+for line in 'src/NamesTest.kt:1: a name or a text of the code holds C12' 'src/names.sh:2: a name or a text of the code holds C7' 'src/names.sh:3: a name or a text of the code holds C12'; do
+  grep -qF "$line" "$dir/out" || fail "the comment check missed a checklist name in the code, $line: $(cat "$dir/out")"
+done
+! grep -qE 'src/NamesTest.kt:[23]: |src/names.sh:4: ' "$dir/out" || fail "the comment check took a part of another word for a checklist name: $(cat "$dir/out")"
+python3 "$checks/comments.py" "$dir/task" "$dir/change.json" >"$dir/out"
+! grep -q 'a name or a text' "$dir/out" || fail "without names of the plan, no code line is a finding: $(cat "$dir/out")"
+
 echo "ok: the comment check and the copy check work"

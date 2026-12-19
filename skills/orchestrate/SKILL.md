@@ -124,7 +124,7 @@ Also write a checklist file.
 
 #### Make the plan
 
-Make the plan with `scratchcrew plan make`, in the repository, as a background command: `cd <repository> && scratchcrew plan make <goal-file> --checklist <checklist-file> > <run-folder>/plan.md`.
+Make the plan with `scratchcrew plan make`, in the repository, as a background command: `cd <repository> && scratchcrew plan make <goal-file> --checklist <checklist-file> > <run-folder>/plan.md`. Then wait for it with `scratchcrew wait`, never with a sleep.
 
 - The planner first writes the skeleton of the plan, a table of its tasks, and `scratchcrew` measures it: one base, a short longest path, a wide level, small tickets, no file in two tasks that run at the same time, and every checklist line in a task.
 - The planner gets the numbers back for at most two rounds, then writes the tickets for the skeleton in the same session.
@@ -169,7 +169,7 @@ Before you start any worker on the plan, give it to one `plan-reviewer`: `PLAN=<
 
 The task file names the goal, the plan, the research notes and the checklist. The reviewer knows the questions of a plan review. Add a question only if this plan needs one more.
 
-If the line `plan review` of `scratchcrew status` names a `reviewer-alternative`, give it the same task file at the same time, as a second background command. It runs on another model, so it finds other faults.
+If the line `plan review` of `scratchcrew status` names a `reviewer-alternative`, give it the same task file at the same time, as a second background command. It runs on another model, so it finds other faults. One `scratchcrew wait` waits for both.
 
 Then merge the reports and your own findings into one file:
 
@@ -179,7 +179,7 @@ Then merge the reports and your own findings into one file:
 
 #### The revision
 
-1. Revise the plan with the merged findings, as a background command: `cd <repository> && scratchcrew plan revise <plan-file> <merged-findings> --checklist <checklist-file> > <run-folder>/plan-v2.md`. The planner writes only the tickets that change, and a section `## Review findings` with one row for each must fix. `scratchcrew` keeps the rest of the plan as it was, and checks the result. The exit status 3 says that a must fix still has no row with a task and a test.
+1. Revise the plan with the merged findings, as a background command: `cd <repository> && scratchcrew plan revise <plan-file> <merged-findings> --checklist <checklist-file> > <run-folder>/plan-v2.md`. Wait for it with `scratchcrew wait`. The planner writes only the tickets that change, and a section `## Review findings` with one row for each must fix. `scratchcrew` keeps the rest of the plan as it was, and checks the result. The exit status 3 says that a must fix still has no row with a task and a test.
 2. From now on, `<plan-file>` is the new file, `plan-v2.md`. Never go on with an older file, and never write over one: the next revision starts from `plan-v2.md` and writes `plan-v3.md`.
 3. Give the findings and the section `## Review findings` to one `plan-reviewer` for a short second review. Ask one question: does each row fix its finding in full, in every case that the finding names? A must fix often names two cases, and a revision that fixes one of them looks done. If the line `plan review` says that the `reviewer-alternative` reviews every round, ask it too.
 4. If the review agrees, run the plan. If it does not, start again at step 1 with its findings.
@@ -320,7 +320,15 @@ From inside the repository, as a background command with the longest timeout tha
 scratchcrew delegate <role> <task-file> [model]
 ```
 
-A background command ends with a notice to you. Do not wait with a loop of `pgrep -f`, because `pgrep -f` also finds the shell of the loop, and the loop never ends.
+Wait for a worker or a plan step that you started in the background with `scratchcrew wait`, without a plan file, in the foreground, with a timeout of at least 35 minutes:
+
+```bash
+scratchcrew wait
+```
+
+It returns in the second in which each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that ran at its call has ended, and it names them. After 30 minutes it returns with a line for each one that still runs: look at the workers with `scratchcrew workers`, and call it again. If you started two workers at the same time, one call waits for both.
+
+Never wait with `sleep`. A sleep of a guessed length wakes long after the worker has ended, and the whole run stands still for that time. Do not wait with a loop of `pgrep -f` either, because `pgrep -f` also finds the shell of the loop, and the loop never ends.
 
 The first line of the output gives the work tree of the worker.
 

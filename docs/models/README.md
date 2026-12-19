@@ -19,7 +19,7 @@ Read each rating with these limits in mind:
 | Model | Size | Planner | Senior | Coder | Reviewer | Researcher | Scout |
 |---|---|---|---|---|---|---|---|
 | [GLM-5.3-Flash](large.md#glm-53-flash) | large | good, with a review | one test, usable | not tested | good | not tested | not tested |
-| [DeepSeek V4.1 Flash](large.md#deepseek-v41-flash) | large | not tested | good | not tested | good | not tested | not tested |
+| [DeepSeek V4.1 Flash](large.md#deepseek-v41-flash) | large | good, with a review | good | not tested | good | not tested | not tested |
 | [Qwen3.8-Flash](large.md#qwen38-flash) | large | not tested | usable | best that we tested, few tries | good for single tasks | best that we tested | good |
 | [Qwen4-35B-A3B](small.md#qwen4-35b-a3b) | small | not tested | one test, usable | good, with a review | good for single tasks, misses some faults | good | good |
 | [Inkling 2 Mini](small.md#inkling-2-mini) | small | only for tiny plans | not tested | not tested | only for tiny changes | good | not tested |
@@ -27,7 +27,7 @@ Read each rating with these limits in mind:
 | [Ling 3.0 Tiny](tiny.md#ling-30-tiny) | tiny | not tested | not tested | not tested | not tested | only simple web facts | good, with a time limit |
 | [LFM3-1.7B](tiny.md#lfm3-17b) | tiny | no | no | not tested | not tested | not tested | with care |
 
-Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Claude Haiku 5.5 led one tiny run. We have not tested another orchestrator.
+Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Claude Haiku 5.5 led one tiny run. Any strong agent that can load a skill can lead. We have not tested another one.
 
 "Large" means a model that needs a server or several graphics cards. "Small" means a model of about 15 to 35 billion parameters that one or two graphics cards can hold. "Tiny" is below that and can run on a processor.
 
@@ -52,6 +52,8 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 | One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, or MiniCPM5-15B-A2.5B in Q6 as a coder for small tickets, with a part of it in system memory. Hosted models take the other roles. We have no tested setup that runs everything on such a card. |
 
 Give a coder a context window of at least about 120,000 tokens. It starts with up to 20,000 tokens of rules, tools and plan, and some tasks pass 100,000.
+
+[Example setups](setups.md) has more setups, also for old and cheap hardware. [Tuning for your models](tuning.md) says how much review and planning larger models need.
 
 ## Ideas that we have not built
 

@@ -26,10 +26,11 @@ Our advice: always let a model of another family review its plans, and expect tw
 
 ## DeepSeek V4.1 Flash
 
-**Good as senior, as reviewer of single tasks and as second reviewer of plans.**
+**Good as planner with a review, as senior, as reviewer of single tasks and as reviewer of plans.**
 
 It does well:
 
+- As planner in two full runs it wrote plans of about thirty tasks that many coders could run side by side. Each plan needed two or three rounds of review first.
 - It solves hard tasks with several unknowns, such as a first build setup or a fault in the environment.
 - Its reviews of single tasks are exact. In the run where we checked every demand for a fix, each one named a real fault.
 - As second reviewer of a plan it found more serious faults than the first reviewer.

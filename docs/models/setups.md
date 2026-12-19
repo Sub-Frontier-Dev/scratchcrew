@@ -1,0 +1,63 @@
+# Example setups
+
+`scratchcrew` does not need one large machine. The roles differ in what they ask of a model, so you can put each role where it is cheapest. This page gives setups to start from.
+
+Each part has one of three marks:
+
+- **Our runs used this.** Full runs of a service were built this way.
+- **Tested in its role.** We tested the model in this role, in smaller tests. It works if nothing larger is there.
+- **An idea.** It should work from what we and others saw. We have not run it.
+
+We name graphics cards here to give a size. We give no speeds: they depend on your cards, your server and your settings.
+
+## What each role asks for
+
+| Role | Sessions at once | What matters |
+|---|---|---|
+| Lead agent (orchestrator) | one | The strongest model that you can use. It reads one long conversation. |
+| Planner, plan reviewer | one or two | Strength, not speed. It sends few requests. |
+| Senior, task reviewer | a few | Strength, and a prompt cache, because it reads much. |
+| Coder | many | Many sessions side by side. A small model does this well from an exact ticket. |
+| Researcher, scout | many | Many short sessions. The smallest models fit here. |
+
+So the lead and the planner can be hosted for little money, because they send few requests. The coders and researchers send most of the requests, and they are the ones that a small local model can do.
+
+## A mix of hosted and local models
+
+- **Planner and plan reviewer: DeepSeek V4.1 Flash**, for example through a subscription such as OpenCode Go. *Our runs used this.*
+- **A second plan reviewer of another family**, such as GLM-5.3-Flash. *Our runs used this.*
+- **Lead agent: Claude Code.** *Our runs used this.* A strong hosted model such as GLM 5.4 Max or Kimi 3.1 Pro in an agent that can load a skill is *an idea*.
+- **Coders, researchers and scouts: Qwen4-35B-A3B.** *Our runs used this*, from a hosted service. On your own cards it is the same model, so the result depends on the number of bits and on your server.
+
+## All workers on your own cards
+
+- **Researchers and scouts: Ling 3.0 Tiny** on one 8 GB card. One old card then serves several researchers side by side, if the server handles many requests at once. See [which server](#which-server). *Tested in its role*: good as a scout, and as a researcher only for simple web facts. See [tiny models](tiny.md#ling-30-tiny).
+- **Coders: MiniCPM5-15B-A2.5B or Qwen4-35B-A3B** on one card with 12 to 16 GB, such as a Tesla V100 16 GB, a Radeon Instinct MI50 or an RTX 3060 12 GB. Qwen4-35B-A3B is the coder of our runs. MiniCPM5 is *tested in its role*: small, exact tickets, with a review. See [small models](small.md).
+- **Seniors and task reviewers** need a stronger model than the coders. If your cards cannot hold one, host these two roles. They send fewer requests than the coders.
+
+## Which server
+
+Many workers send requests at the same time. A server that is built for that, such as vLLM or SGLang, answers them side by side and gives much more work per card than a server that takes one request after the other.
+
+So if a model fits on your card with room to spare, run it in vLLM or SGLang. Use llama.cpp or one of the special engines below when the model does not fit on the card, or when the card is too old for the other servers.
+
+## Old server cards behind a newer card
+
+A Tesla M10 is an old server card with four small graphics processors and 32 GB of memory in all. Two projects show how to use it for Qwen4-35B-A3B:
+
+- [M10-llama-maxwell](https://github.com/ABagOfPotato/M10-llama-maxwell) runs the model on the M10 alone, with a patched llama.cpp.
+- [tesla-m10-llm](https://github.com/Yafrovon/tesla-m10-llm) puts one or two M10 cards behind a main card, such as an RTX 2070 or a GTX 1080. The M10 holds the parts of the model that do not fit on the main card, so that they do not fall back to the processor.
+
+With this, a machine of used parts can run all coders. *An idea*: we have not run `scratchcrew` on such a machine.
+
+## The planner on hardware that is too small for it
+
+A planner sends few requests and can be slow. So it can run mostly in system memory, on an old workstation with 128 to 256 GB of memory, with a model such as Mistral 5 Nano or Qwen 3.8 Flash Next. [Project Maya](https://github.com/mw00/project-maya) is made for this: it runs a model that is larger than the memory of a consumer graphics card, for example on a machine with a single card of 32 GB. The engine Strata of the project [tesla-m10-llm](https://github.com/Yafrovon/tesla-m10-llm) is another way. *An idea*: we have not tested these models as a planner on such a machine.
+
+## What this adds up to
+
+We believe that a machine of used parts for about 1,000 to 1,500 USD, with this harness, can give surprisingly good results. That is a belief, not a measurement. If you build one, [tell us what you saw](README.md#add-your-results).
+
+## What comes next
+
+We want to test Muse Glimmer 1.5 30B and Mistral 5 Nano in the worker roles. This page changes when we have.

@@ -31,8 +31,12 @@ HISTORY = re.compile(
 
 
 def names_pattern(names):
-    """A pattern for the given names as words of their own, or None without names."""
-    return re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b") if names else None
+    """A pattern for the given names as words of their own, or None without names.
+
+    A letter or a digit next to a name makes another word. An underscore or a dash does not,
+    because identifiers and file names join their words with them.
+    """
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(map(re.escape, names))})(?![A-Za-z0-9])") if names else None
 
 
 def load_change(path):
@@ -117,8 +121,12 @@ def main():
         for number, text in comments:
             if HISTORY.search(text) or (checklist and checklist.search(text)):
                 findings.append(f"{name}:{number}: a comment that tells history or points to the plan, the spec or a review. Keep its reason, if it has one, and delete only the reference: {text[:90]}")
+        for number in code if checklist else []:
+            found = checklist.search(lines[number - 1]) if written(change, name, number, number) else None
+            if found:
+                findings.append(f"{name}:{number}: a name or a text of the code holds {found.group()}, a line of the checklist. It means nothing to a reader without the plan. Say what is required in words: {lines[number - 1].strip()[:90]}")
     if findings:
-        print("Comment check of the harness. Fix these: a comment says why the code is so, as it is now.")
+        print("Comment check of the harness. Fix these: a comment says why the code is so, as it is now, and the code names no line of the plan.")
         for finding in findings[:MAX_FINDINGS]:
             print("- " + finding)
         if len(findings) > MAX_FINDINGS:

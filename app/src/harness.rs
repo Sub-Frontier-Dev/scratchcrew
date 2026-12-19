@@ -142,6 +142,12 @@ fn index_runner(worker: &Worker, switches: &Switches, worker_dir: &Path) -> Opti
     (worker.tmp.is_some() && switches.build).then(|| sandbox_wrapper(worker_dir))
 }
 
+/// The hook of the code index before a command of a worker: `scratchcrew hook before-tool`.
+pub fn index_before_hook(worker: &Worker, scratchcrew: &Path, worker_dir: &Path) -> Vec<String> {
+    let path = |p: &Path| p.display().to_string();
+    vec![path(scratchcrew), "hook".into(), "before-tool".into(), "--worker-dir".into(), path(worker_dir), "--run".into(), path(&worker.run), "--repo".into(), path(&worker.repo)]
+}
+
 pub fn index_hook(worker: &Worker, switches: &Switches, scratchcrew: &Path, worker_dir: &Path) -> Vec<String> {
     let path = |p: &Path| p.display().to_string();
     let mut command = vec![path(scratchcrew), "hook".into(), "after-tool".into(), "--worker-dir".into(), path(worker_dir), "--run".into(), path(&worker.run)];
@@ -331,7 +337,7 @@ mod tests {
         let fence = || vec!["before_tool".to_string()];
         assert_eq!(both(&worker(&run, "coder"), &switches()), (fence(), vec!["ask_planner".into()]), "no code tools, no index notes");
         std::fs::write(run.join("code-tools"), "short").unwrap();
-        let notes = vec!["before_tool".to_string(), "after_tool".into()];
+        let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into()];
         assert_eq!(both(&worker(&run, "reviewer"), &switches()), (notes.clone(), vec![]), "a role that only reads asks no planner");
         let no_plan = Worker { plan: None, ..worker(&run, "senior") };
         assert_eq!(both(&no_plan, &switches()), (notes, vec![]), "no plan, no planner to ask");

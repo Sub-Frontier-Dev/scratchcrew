@@ -576,6 +576,9 @@ fn hooks(s: &Setup, worker_dir: &Path, run: &RunDir) -> Result<Vec<Hook>> {
         helpers: true,
     });
     if crate::harness::index_notes(run, s.switches)? {
+        // After the fence, so that it brings no library for a command that the fence refuses.
+        let before = crate::harness::index_before_hook(s.worker, s.scratchcrew, worker_dir);
+        hooks.push(Hook { event: HookEvent::BeforeTool, command: before, tools: vec!["bash".into()], timeout_secs: 30, helpers: true });
         let command = crate::harness::index_hook(s.worker, s.switches, s.scratchcrew, worker_dir);
         hooks.push(Hook { event: HookEvent::AfterTool, command, tools: Vec::new(), timeout_secs: NOTES_SECONDS, helpers: true });
     }

@@ -92,12 +92,13 @@ Some rules need no model. They know no language or framework.
 |---|---|
 | Notes of crewhand | Ask the model to go on when an answer reached the length limit, and tell it when its planned time passed and how full its context window is |
 | `before_tool` hook `scratchcrew sandbox call` | Gives the file tools the view of the sandbox, and refuses graph projects of other repositories |
+| `before_tool` hook `scratchcrew hook before-tool` | Refuses the first read of a library by hand once, names the way through the code index, and brings the library into the index |
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
 | Command tool `scratchcrew ask` | Gives a worker the tool `ask_planner` |
 | The run hook of the user, `run` of `[hooks]` | A program that hears of each escalation, each merged task and the end of a run. It runs beside the run with a time limit, and a failure is a warning. |
 | Hooks of the user, `[[hooks.worker]]` | The hooks of crewhand that a user adds for the workers of some roles. They come before the hooks of scratchcrew, and the `before_tool` hook of the sandbox judges each call that they correct. |
-| `worker/checks/comments.py` | Flags a change with many comments, or comments that tell history or name a task or a line of the checklist |
+| `worker/checks/comments.py` | Flags a change with many comments, comments that tell history or name a task or a line of the checklist, and a name or a text of the code that holds a line of the checklist |
 | `worker/checks/copies.py` | Flags copied code, with [jscpd](https://github.com/kucherenko/jscpd) if it is installed |
 | `scratchcrew plan check` | Checks the form of a plan: the fields of each ticket, the dependencies, the checklist lines and the width |
 | The report gate of `scratchcrew delegate` | Asks a worker once more for a report without a status line |

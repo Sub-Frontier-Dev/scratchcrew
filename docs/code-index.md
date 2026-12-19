@@ -162,7 +162,8 @@ Small models often do not ask the index by themselves. So a hook, `scratchcrew h
 
 - After a command that changed a build file, it builds the index again and names the new library projects.
 - If a command reports an unknown type, it runs `scratchcrew find` and adds the answer.
-- If a command reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, it names the project to use instead.
+- The first time that a worker reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, the command does not run. The worker gets the project to use instead, and the note that the same command runs if it sends it again. The index cannot answer every question, for example one about a file of a library that is no code.
+- After such a command has run, a note names the project to use instead. A library that is not in the index yet comes into it then. If that takes more than a few seconds, the worker goes on, and a later note names the project.
 - If a command downloads library code, it names the `code_index` call that replaces the download.
 
 The same note appears when a worker downloads library code through `web_fetch`. With the optional [web cache](web-tools.md#the-web-cache), a script that downloads library code gets a refusal that names the same call.

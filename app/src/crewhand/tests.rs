@@ -348,8 +348,10 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     let hooks = part["hooks"].as_array().unwrap();
     assert_eq!(hooks[0]["command"], json!(["/bin/scratchcrew", "sandbox", "call", "--worker-dir", shipped().display().to_string()]), "the hook finds its texts");
     assert_eq!(hooks[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["command", "event", "helpers", "timeout_secs"], "no empty list of tools");
-    assert_eq!(hooks[1]["event"], "after_tool");
-    let notes: Vec<&str> = hooks[1]["command"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!((hooks[1]["event"].as_str(), &hooks[1]["tools"]), (Some("before_tool"), &json!(["bash"])), "the code index judges only commands, after the fence");
+    assert_eq!(hooks[1]["command"].as_array().unwrap()[..3], [json!("/bin/scratchcrew"), json!("hook"), json!("before-tool")]);
+    assert_eq!(hooks[2]["event"], "after_tool");
+    let notes: Vec<&str> = hooks[2]["command"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(notes.windows(2).any(|p| p == ["--runner", shipped().join("sandbox/bwrap-keep-tmp").to_str().unwrap()]), "{notes:?}");
     let ask = &part["tools"][0];
     assert_eq!((ask["name"].as_str(), ask["helpers"].as_bool()), (Some("ask_planner"), Some(false)));
@@ -361,7 +363,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     assert!(run.join("tmp/.var-tmp").is_dir());
     assert!(part["sandbox"]["own_places"].as_array().unwrap().contains(&json!("/home/u")));
 
-    assert_eq!(hooks.len(), 2, "a coder without helpers gets no note after a run of lookups");
+    assert_eq!(hooks.len(), 3, "a coder without helpers gets no note after a run of lookups");
 
     std::fs::write(run.join("code-tools"), "none").unwrap();
     let r = Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(&run, "reviewer") };

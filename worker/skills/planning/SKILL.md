@@ -158,6 +158,7 @@ A task depends on another task only if it needs code that the other task writes 
 - After a group of parallel tasks, add one join task. It builds the combined result and runs all tests. This is where mismatches show. Name the tasks of the group in its line `Joins:`, and in its `Depends on` too.
 - Keep a move or a refactor in a task apart from a change of behavior.
 - Do not ask for doc comments or notes in the source, and do not prescribe the text of a comment. The worker writes the few comments that say why, as the standards ask. Contracts between tasks, such as names, signatures and formats, belong in the plan and never in source files.
+- Do not ask for a checklist line, a task number or a decision in the code: not in a comment, not in the name of a test, not in the output of a script. The code stays when the plan is gone. The worker names the test for each checklist line in its report, and the review reads it there.
 - Do not ask for a placeholder test, such as one that checks `1 + 1`. A build task proves itself with the build and the real check of the next task. A worker may not delete a test, so a placeholder stays forever.
 - Do not ask for tests that fix a column order or a count of files. Logic that does not touch a database is tested once. Only database tests run once for each vendor.
 - Make the last task of the last iteration a simplify task for a `senior`. It removes duplicated code and mechanisms that nobody needs, and the notes of spikes, and all tests stay green.

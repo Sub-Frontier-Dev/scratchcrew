@@ -10,7 +10,8 @@ use crate::cli::{AskArgs, HookAction, PlanAction, RoomAction, SandboxAction, Tas
 pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
     let done = match task {
         Task::Plan { action: PlanAction::Check { plan, checklist, review, form } } => plan_check(plan, checklist.as_deref(), review.as_deref(), form),
-        Task::Wait { plan, minutes } => printed(scratchcrew::run::wait::wait(plan, std::time::Duration::from_secs(minutes * 60)).map(|(_, text)| text)),
+        Task::Wait { plan: Some(plan), minutes } => printed(scratchcrew::run::wait::wait(plan, std::time::Duration::from_secs(minutes * 60)).map(|(_, text)| text)),
+        Task::Wait { plan: None, minutes } => printed(scratchcrew::steps::wait(std::time::Duration::from_secs(minutes * 60))),
         Task::Change { work, repo, base } => change(work, repo, base.as_deref()),
         Task::Sandbox { action } => sandbox(action),
         Task::Hook { action } => hook(action),
@@ -196,6 +197,24 @@ fn ask(args: &AskArgs) -> Result<i32> {
 fn hook(action: &HookAction) -> Result<i32> {
     let folder = std::env::current_dir()?;
     match action {
+        HookAction::BeforeTool { worker_dir, run, repo } => {
+            let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of a before_tool hook as JSON on standard input")?;
+            let setup = scratchcrew::index::notes::Setup {
+                scratchcrew: scratchcrew::procs::own_program().context("cannot find the program scratchcrew")?,
+                worker_dir: worker_dir.clone(),
+                repo: repo.clone(),
+                folder,
+                run: scratchcrew::run_dir::RunDir(run.clone()),
+                runner: None,
+            };
+            // This hook only steers. A fault of its own must not stop the command of the worker.
+            let decision = scratchcrew::index::hand_first::before_tool(&setup, &input).unwrap_or_else(|e| {
+                eprintln!("scratchcrew: the code index does not judge this call: {e:#}");
+                scratchcrew::before_tool::Decision::allow()
+            });
+            println!("{}", serde_json::to_string(&decision)?);
+            Ok(0)
+        }
         HookAction::AfterTool { worker_dir, run, repo, runner } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
             let setup = scratchcrew::index::notes::Setup {
@@ -233,24 +252,10 @@ fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox
         arguments: serde_json::Value,
         cwd: PathBuf,
     }
-    /// The answer of a `before_tool` hook, as crewhand reads it (`docs/hooks.md` of crewhand).
-    #[derive(serde::Serialize)]
-    struct Decision {
-        decision: Verdict,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        reason: Option<String>,
-    }
-    #[derive(serde::Serialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Verdict {
-        Allow,
-        Deny,
-    }
     let call: Call = serde_json::from_reader(std::io::stdin()).context("a tool call as JSON on standard input")?;
     let refusal = scratchcrew::fence::refusal(&call.tool, &call.arguments, &call.cwd, &inputs.home, |p| view.visible(p))
         .map(|reason| other_copy(view, &call.tool, &call.arguments, &call.cwd, &inputs.home, worker_dir).unwrap_or(reason));
-    let decision = Decision { decision: if refusal.is_some() { Verdict::Deny } else { Verdict::Allow }, reason: refusal };
-    println!("{}", serde_json::to_string(&decision)?);
+    println!("{}", serde_json::to_string(&scratchcrew::before_tool::Decision::of(refusal))?);
     Ok(0)
 }
 

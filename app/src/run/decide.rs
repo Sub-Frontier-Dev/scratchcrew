@@ -51,6 +51,7 @@ impl Decisions {
     /// The decisions of the arguments of `scratchcrew run`. A note is read from its file now, so that a
     /// missing file fails before anything changes.
     pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String]) -> Result<Decisions> {
+        let home = crate::config::home().ok().map(|h| h.to_string_lossy().into_owned());
         let notes = notes
             .iter()
             .map(|n| {
@@ -62,7 +63,7 @@ impl Decisions {
         Ok(Decisions {
             retry: retry.iter().map(|r| parse_retry(r)).collect::<Result<_>>()?,
             notes,
-            set_checks: set_checks.iter().map(|c| parse_set_check(c)).collect::<Result<_>>()?,
+            set_checks: set_checks.iter().map(|c| parse_set_check(c, home.as_deref())).collect::<Result<_>>()?,
             done,
         })
     }
@@ -175,12 +176,16 @@ fn parse_retry(text: &str) -> Result<Retry> {
     Ok(Retry { task: number.trim().parse().with_context(|| format!("--retry {text}: not a task number"))?, role })
 }
 
-/// `N=COMMAND`.
-fn parse_set_check(text: &str) -> Result<SetCheck> {
+/// `N=COMMAND`. A command that names a file which the check cannot see is refused here: the check would
+/// fail on each work, and the worker would get fix rounds for a fault that is not its own.
+fn parse_set_check(text: &str, home: Option<&str>) -> Result<SetCheck> {
     let (number, command) = text.split_once('=').with_context(|| format!("--set-check {text}: write N=COMMAND"))?;
     let command = command.trim();
     if command.is_empty() {
         bail!("--set-check {text}: the command is empty");
+    }
+    if let Some(hidden) = crate::plan_check::hidden_in_a_check(command, home) {
+        bail!("--set-check {}: {hidden} Write a longer check into the command itself, such as `python3 -c '...'`.", number.trim());
     }
     Ok(SetCheck { task: number.trim().parse().with_context(|| format!("--set-check {text}: not a task number"))?, command: command.to_string() })
 }
@@ -352,8 +357,16 @@ pub(super) mod tests {
         assert!(parse_retry("x").is_err());
         assert_eq!(parse_note("4=answer.md").unwrap(), (4, PathBuf::from("answer.md")));
         assert!(parse_note("4").is_err());
-        assert_eq!(parse_set_check(" 2 = make test ").unwrap(), SetCheck { task: 2, command: "make test".into() });
-        assert!(parse_set_check("2=  ").is_err());
+        let home = Some("/home/agent");
+        assert_eq!(parse_set_check(" 2 = make test ", home).unwrap(), SetCheck { task: 2, command: "make test".into() });
+        assert!(parse_set_check("2=  ", home).is_err());
+        for hidden in ["python3 /home/agent/run/check0.py", "./gradlew test && sh ~/run/check.sh", "test -f $HOME/notes.md"] {
+            let error = parse_set_check(&format!("0={hidden}"), home).unwrap_err().to_string();
+            assert!(error.starts_with("--set-check 0: the check names `") && error.contains("the home folder is hidden"), "{hidden}: {error}");
+        }
+        for seen in ["python3 scripts/check0.py", "python3 -c 'import yaml'", "test -f /deployments/config/application.yml", "grep -q agent /etc/passwd"] {
+            assert!(parse_set_check(&format!("0={seen}"), home).is_ok(), "{seen}");
+        }
         assert!(Decisions::from_args(&[], vec![], &["4=/no/such/note.md".into()], &[]).is_err(), "a missing note fails before the run");
     }
 

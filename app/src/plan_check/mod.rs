@@ -564,14 +564,9 @@ fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings) {
 
 fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings) {
     let n = task.number;
-    if let Some(command) = code_span(task.fields.get("Check").map(String::as_str).unwrap_or_default()) {
-        let paths = home_paths(&command, home);
-        if !paths.is_empty() {
-            found.errors.push(format!(
-                "Task {n}: the check names `{}`, outside the repository. The check runs in the work tree of the task, inside the sandbox, where the home folder is hidden. Name each file by its path relative to the root of the repository.",
-                paths.join("`, `")
-            ));
-        }
+    let command = code_span(task.fields.get("Check").map(String::as_str).unwrap_or_default());
+    if let Some(hidden) = command.and_then(|command| hidden_in_a_check(&command, home)) {
+        found.errors.push(format!("Task {n}: {hidden}"));
     }
     // A file in the home folder or in /tmp is lost for later tasks. Another absolute path is one of
     // the system, such as a path inside a container that a test starts, and no file of the task.
@@ -615,6 +610,19 @@ fn check_proof(task: &PlanTask, found: &mut Findings) {
             task.number
         ));
     }
+}
+
+/// Why a check command cannot work, if it names a file in the home folder: the sandbox of a check
+/// hides that folder. Each source of a check command asks here: the plan and the options of
+/// `scratchcrew run`.
+pub fn hidden_in_a_check(command: &str, home: Option<&str>) -> Option<String> {
+    let paths = home_paths(command, home);
+    (!paths.is_empty()).then(|| {
+        format!(
+            "the check names `{}`, outside the repository. The check runs in the work tree of the task, inside the sandbox, where the home folder is hidden. Name each file by its path relative to the root of the repository.",
+            paths.join("`, `")
+        )
+    })
 }
 
 fn home_paths(command: &str, home: Option<&str>) -> Vec<String> {

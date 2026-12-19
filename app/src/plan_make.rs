@@ -81,7 +81,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let noted = PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?;
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
-    let mut measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts);
+    let mut measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts.as_ref());
     for round in 1..=ROUNDS {
         if measures.iter().all(|m| m.met) {
             break;
@@ -90,7 +90,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
         parts = skeleton::parts(&report).or(parts);
-        measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts);
+        measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts.as_ref());
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
     let text = prompt(config, "plan-from-skeleton.md")?.replace("{MEASURES}", &skeleton::report(&measures)).replace("{FIELDS}", &fields());
@@ -98,7 +98,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
     let check = |plan: &str| {
-        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist, parts);
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist, parts.as_ref());
         let mut found = plan_check::check_for(plan, Some(&checklist), plan_check::Purpose::Goal);
         proofs.check(plan, &mut found);
         (found, drift)
@@ -106,7 +106,8 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
     let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, &check, &mut correct)?;
     for left in drift {
-        found.warnings.push(format!("The plan left its skeleton: {}", left.text));
+        let text = format!("The plan left its skeleton: {}", left.text);
+        if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }
     }
     // A planner that answers ask_planner later starts from the goal, not from the step of the skeleton.
     Ok(format!("{}\n{}\n{}\n", plan.trim_end(), found.section(), noted.with_goal(goal).line()))
@@ -242,6 +243,40 @@ mod tests {
         assert!(asked.contains("The errors name the tickets of these tasks: 2.") && !asked.contains("whole corrected plan"), "{asked}");
         assert!(out.starts_with(PLAN.trim_end()), "task 1 and the sections stay as they were: {out}");
         assert!(!out.contains("- error"), "{out}");
+    }
+
+    #[test]
+    fn a_plan_with_more_tasks_than_its_parts_allow_is_an_error_and_is_sent_back_twice() {
+        let table = format!(
+            "Status: done\n\nIndependent parts:\n- the part: `src/a.txt`, `src/b.txt`\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2 | 2 |\n",
+            skeleton::COLUMNS.join(" | ")
+        );
+        let more = "## Task 4: More\n\nRole: coder, about 20 minutes\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/c.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f c.txt`\nDepends on: Task 3\n";
+        let grown = format!("{PLAN}\n{more}");
+        let answers = |last: &'static str| {
+            let (table, grown) = (table.clone(), grown.clone());
+            move |step: &str| match step {
+                "skeleton" => format!("{table}\n{SESSION}\n"),
+                s if s.starts_with("skeleton-") => table.clone(),
+                "tickets" => grown.clone(),
+                s if s == last => "Status: done\n\n## Task 4: removed\n\nIts work is in task 3.\n".to_string(),
+                _ => format!("Status: done\n\n{more}"),
+            }
+        };
+        let (out, steps, texts) = run_with_texts(&answers("corrections-2"));
+        let names: Vec<&str> = steps.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(names[names.len() - 2..], ["corrections-1", "corrections-2"], "a missed target gets the second round");
+        let asked = &texts[texts.len() - 2];
+        assert!(
+            asked.contains("- tasks: 4, for 1 independent parts (target: at most 3:")
+                && asked.contains("- task 4 is not in the skeleton")
+                && asked.contains("write its section as removed"),
+            "{asked}"
+        );
+        assert!(!out.contains("## Task 4") && !out.contains("- error"), "the removal brings the plan back to its skeleton: {out}");
+        let (out, _) = run(&answers("never"));
+        assert!(out.contains("- error: The plan left its skeleton: tasks: 4, for 1 independent parts"), "{out}");
+        assert!(out.contains("- warning: The plan left its skeleton: task 4 is not in the skeleton"), "{out}");
     }
 
     #[test]

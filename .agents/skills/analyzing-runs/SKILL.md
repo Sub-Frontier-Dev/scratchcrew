@@ -7,7 +7,7 @@ description: How to monitor and judge a run of the harness from its data. It nam
 
 A finding without evidence is a guess. A guess that reads like a finding leads to a fix for the wrong cause. So each finding names the data that shows it, and each unchecked cause says that it is unchecked.
 
-Analysis reads only. Do not change code, settings or state files while you analyze. Do not edit `state.json` of a run. The orchestrator decides with `scratchcrew run PLAN --resume` and its options. Fixes come after the analysis, with `.claude/skills/fixing-bugs/SKILL.md`.
+Analysis reads only. Do not change code, settings or state files while you analyze. Do not edit `state.json` of a run. The orchestrator decides with `scratchcrew run PLAN --resume` and its options. Fixes come after the analysis, with `.agents/skills/fixing-bugs/SKILL.md`.
 
 ## Where the data is
 
@@ -16,11 +16,10 @@ The paths below are the defaults. A variable in brackets moves them.
 | Data | Place | What it shows |
 |---|---|---|
 | Event log | `~/.local/state/scratchcrew/events.jsonl` (`SCRATCHCREW_EVENTS`, `XDG_STATE_HOME`) | One JSON line for each start, end, session, review, question, task, merge, state and index of a worker. The timeline and the parent of each worker. `docs/development.md` lists the files that the parts exchange. |
-| Sessions of workers | `~/.scratchcrew/sessions/--<work folder with / as ->--/session-*` (`SCRATCHCREW_WORKER_HOME`) | Each request of a worker: the messages, the tool calls and their results, the tokens and the times. The files are JSON lines, compressed with zstd. Read them with `zstd -dc`. `python3 worker/session.py usage SESSIONS ID` sums the tokens. |
+| Sessions of workers | `~/.scratchcrew/sessions/--<work folder with / as ->--/session-*` (`SCRATCHCREW_WORKER_HOME`) | Each request of a worker: the messages, the tool calls and their results, the tokens and the times. The files are JSON lines, compressed with zstd. Read them with `zstd -dc`. `scratchcrew worker ID` shows the requests and the tokens of one worker. |
 | Dashboard | `scratchcrew dash`, then `/api/run` and `/api/workers/<id>?messages=1` | The same data as JSON: workers, roles, models, tokens, speeds, levels of the plan. For a run without an event log, use `--since 0` and the folder of the sessions. |
 | Folder of a plan run | `PLAN.run/` next to the plan | `state.json` with the state, the work tree, the session and the jobs of each task. `summary.md` with the milestones. `log.txt` with each step. The output and the result file of each job. |
 | Answers of the planner | `PLAN.answers.md` | Each question of a worker and its answer, with the lines `Plan change`. |
-| Starts of tasks | `PLAN.starts` | The start commit of each task, for the review of a join. |
 | Kept changes | `refs/scratchcrew/work/<worker id>` in the repository | The change of each worker that writes, also after a failure. `git show refs/scratchcrew/work/<id> --stat` shows it. |
 | Work trees | `~/.cache/scratchcrew-worktrees/<role>-*` (`SCRATCHCREW_WORKTREES`) | The files of a worker. A failed task keeps its work tree. |
 | Error output of `scratchcrew delegate` | the output of the call, or the `err` file of a job | Warnings, tries again, nudges, the plan check, `scratchcrew-usage:` lines with the tokens of a worker. |

@@ -15,7 +15,7 @@ A prompt line asks a model to behave. A script makes the behavior sure, and it c
 2. Can a script detect it and send it back to the same session? The report gate and the plan check work this way.
 3. Only then write a prompt line.
 
-A line for one failure of one run is a fix for the case. `.claude/skills/fixing-bugs/SKILL.md` applies to prompts too. Write the rule for the class of failures, in general words.
+A line for one failure of one run is a fix for the case. `.agents/skills/fixing-bugs/SKILL.md` applies to prompts too. Write the rule for the class of failures, in general words.
 
 ## 2. Keep the knowledge of test projects out
 
@@ -70,7 +70,7 @@ Each line goes into every request of every worker of that role. Small models fol
 
 - `app/src/prompts.rs` joins the files of a role. It removes HTML comments, so a comment is a note for maintainers.
 - `roles.toml` refuses unknown keys. A new key needs a change in `prompts.rs`.
-- Workers do not read `.claude/skills`. The skills of workers live in `worker/skills` only.
+- The skills of the roles live in `worker/skills` only. The skills in `.agents/skills` are for people and agents who change `scratchcrew`.
 - Text that code sends to a model lives in `worker/prompts` too: a review task, a correction round, a note to a stopped worker. `scratchcrew` reads the file and fills its placeholders, as `app/src/review_task.rs` does. A prompt sentence in a Rust string or a shell `printf` escapes the checks of the build. A search for a rule in `worker/prompts` misses it too. Two copies of a prompt drift apart as two copies of a rule do.
 - A format that code reads back from the answer, such as the columns of a table, comes from a constant in `app`. A placeholder fills it into the prompt, as `{COLUMNS}` and `{MEASURES}` are filled. Do not write such a format out by hand in the prompt. A number that the code decides, such as the count of rounds, comes in the same way. Where no placeholder exists yet, change the code and the prompt in one commit.
 - Text that `scratchcrew` adds to a prompt, such as findings or a note, follows section 5 too.

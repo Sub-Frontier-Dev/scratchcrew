@@ -20,11 +20,11 @@ Then search for an existing home. Search for the key words of the rule in `app/s
 
 ## 2. Move logic out of shell or Python
 
-Use this method when your change touches a block that parses or decides. Copy the pattern of `scratchcrew plan check` (`app/src/plan_check.rs`) and `scratchcrew sandbox` (`app/src/sandbox.rs`).
+Use this method when your change touches a block that parses or decides. Copy the pattern of `scratchcrew plan check` (`app/src/plan_check`) and `scratchcrew sandbox` (`app/src/sandbox.rs`).
 
 1. Write down what the old code does, as inputs and outputs. Turn its existing tests, such as the cases in `worker/tests/plan-check.sh`, into Rust unit tests first.
 2. Write a module with one job. Its first doc comment names the rule that it owns and each user of it.
-3. Add a subcommand in `app/src/main.rs`, in a group that fits, such as `scratchcrew plan ...`, `scratchcrew sandbox ...` or a new group for reports. Keep the logic in the module. `main.rs` only parses arguments and prints.
+3. Add a subcommand in `app/src/cli.rs`, in a group that fits, such as `scratchcrew plan ...`, `scratchcrew sandbox ...` or a new group for reports. Keep the logic in the module. `cli.rs` only declares the arguments, and `main.rs` and `offline.rs` only call the module and print.
 4. Give the result as JSON of one serde struct, or as one value per line. Give the exit status a named constant, as `plan_check::ERRORS` does.
 5. Replace the old block with one call of the command. Delete the old code in the same commit. Keep no fallback copy "for safety", because the copies then drift apart. `scratchcrew plan check` shows the form.
 6. Run the end-to-end script in `worker/tests` that covered the old block. It must pass without a change to its expectations.
@@ -62,7 +62,7 @@ The sandbox, the fence, the folder rules and the limits of `scratchcrew run` gua
 
 ## 6. Stay neutral
 
-Search your diff for names of languages, frameworks, build tools and package managers. Examples are gradle, maven, npm, cargo, kotlin, pytest and quarkus. Each hit must be data in `providers/` or in the lists of toolchains and caches of the sandbox. A hit in a prompt, a check, the plan format or a branch of control flow breaks the rule. The same change must work for a Lua project and for a Kotlin project.
+Search your diff for names of languages, frameworks, build tools and package managers. Examples are gradle, maven, npm, cargo, kotlin, pytest and quarkus. Each hit must be data in `app/src/providers` or in the lists of toolchains and caches of the sandbox. A hit in a prompt, a check, the plan format or a branch of control flow breaks the rule. The same change must work for a Lua project and for a Kotlin project.
 
 ## 7. Prove it
 
@@ -70,12 +70,12 @@ Search your diff for names of languages, frameworks, build tools and package man
 |---|---|
 | `app` | `cargo test` and `cargo clippy --all-targets` in `app` |
 | any shell script | `shellcheck` on the script |
-| `app/src/plan_check.rs` | `worker/tests/plan-check.sh` |
+| `app/src/plan_check` | `worker/tests/plan-check.sh` |
 | `app/src/report.rs`, `worker/checks` | `worker/tests/checks.sh` |
 | `app/src/plan_make.rs`, `app/src/skeleton.rs`, the plan check of a planner | `worker/tests/planner.sh` |
 | `worker/sandbox`, `app/src/fence.rs`, `app/src/sandbox.rs`, `app/src/sandbox_run.rs`, `app/src/room.rs`, `app/src/sandbox_net.rs` | `worker/tests/sandbox.sh`, `worker/tests/sandbox-room.sh`, `worker/tests/sandbox-net.sh`, `worker/tests/sandbox-keys.sh` and `worker/tests/sandbox-workers.sh` |
 | `app/src/delegate` | `worker/tests/worker-rules.sh`, `worker/tests/review-loop.sh` and `worker/tests/sandbox-workers.sh` |
-| `scratchcrew run` | `worker/tests/run.sh`, `run-conflict.sh`, `run-check.sh`, `run-hooks.sh`, `run-memory.sh`, `run-base.sh`, `run-wait.sh` and `run-live.sh` |
+| `scratchcrew run` | `worker/tests/run.sh` and the other `run-*.sh` scripts in that folder |
 | `app/src/ask.rs` | `worker/tests/ask-planner.sh` |
 | the web cache | `worker/tests/web-cache.sh` |
 

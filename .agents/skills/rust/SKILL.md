@@ -54,7 +54,7 @@ These rules take the parts of the [Microsoft Pragmatic Rust Guidelines](https://
 - A choice between cases is a pure function of plain inputs, with a table test. The caller gathers the inputs, calls the function and acts on the result. `run/admission.rs` and `inspect::own_tree` show the form.
 - A function that reads files, starts processes or awaits, and also decides, has no unit test for its decision. If you fix a bug in such a function, first move the decision out. Pass a process tree, a clock or a call of the planner in as a value or a closure.
 - A `match` on an enum of this crate names each variant. It has no `_` arm, also not in the dispatch of subcommands. Then the compiler names each place that a new variant must reach. A `_` arm is fine on outside data, such as a string or a number.
-- A missing setting gets a finite default as a named `const`, and the doc of the setting names it. `u32::MAX`, `None` as "no limit", or a guessed value for an empty cell hides the gap. A rule that guards safety fails closed. See `.claude/skills/harness-change/SKILL.md`.
+- A missing setting gets a finite default as a named `const`, and the doc of the setting names it. `u32::MAX`, `None` as "no limit", or a guessed value for an empty cell hides the gap. A rule that guards safety fails closed. See `.agents/skills/harness-change/SKILL.md`.
 
 ## Processes and files that jobs share
 
@@ -76,7 +76,7 @@ These rules take the parts of the [Microsoft Pragmatic Rust Guidelines](https://
 - No prompt text in Rust. A text that a model reads is a file in `worker/prompts` with placeholders. `plan_make::prompt` and `review_task.rs` read such files. A sentence in a Rust string escapes the checks of the prompt build, and a search of `worker/prompts` does not find it.
 - A format that code reads back from a model, such as the columns of a table, is a `const` in Rust. The const fills the placeholder in the prompt, as `skeleton::COLUMNS` fills `{COLUMNS}`. The code reads the table by the names of its header row, not by position.
 - Read a labeled line of model text, such as `Status:` or `Check wrong:`, with `label.rs`. Do not write another reader of `Label: value`.
-- Text that `scratchcrew` adds for a model, such as a finding, follows `.claude/skills/worker-prompts/SKILL.md`: no capitals for stress and no history.
+- Text that `scratchcrew` adds for a model, such as a finding, follows `.agents/skills/worker-prompts/SKILL.md`: no capitals for stress and no history.
 
 ## Tests
 

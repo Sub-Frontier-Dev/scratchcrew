@@ -160,6 +160,8 @@ ln -s /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
 
 In the container, the path in the last line starts with `/opt`.
 
+The skill has the open [Agent Skills](https://agentskills.io) format, so another agent can load it too. Link it into the skill folder of that agent, or into `~/.agents/skills`, the folder that agents share.
+
 Start `claude` in your repository, type `/orchestrate`, and say what you want to build. Claude Code then collects facts with research workers, has a planner write a plan, has it reviewed, and starts `scratchcrew run`. It asks you about decisions that are yours.
 
 Start small: a feature that you could describe in half a page. A full run can take hours and starts many workers. [Running a plan](running-a-plan.md) shows what happens and how to do the same by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).

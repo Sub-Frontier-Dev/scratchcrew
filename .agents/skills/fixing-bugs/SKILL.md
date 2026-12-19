@@ -9,7 +9,7 @@ A run shows one case. The bug is a class of cases. A fix for the one case leaves
 
 ## 1. Reproduce
 
-Find one command that shows the failure: a unit test, a run of a script in `worker/tests` with the fake model, or a command and its output. Keep the exact output. For a bug from a run, take the input from the data of the run: the report, the task file or the session. `.claude/skills/analyzing-runs/SKILL.md` says where they are. If you cannot reproduce the failure, do not fix it. Report what you tried.
+Find one command that shows the failure: a unit test, a run of a script in `worker/tests` with the fake model, or a command and its output. Keep the exact output. For a bug from a run, take the input from the data of the run: the report, the task file or the session. `.agents/skills/analyzing-runs/SKILL.md` says where they are. If you cannot reproduce the failure, do not fix it. Report what you tried.
 
 ## 2. Find the root cause
 
@@ -37,7 +37,7 @@ Write one sentence: "every input that ... fails". Then list at least three membe
 Take the first of these that works:
 
 1. Remove the cause. Delete the second copy of a rule. Replace text parsing by a typed result. Replace a string by an enum. Change the data flow so that the bad state cannot exist.
-2. Fix the shared code once, in the home of the rule. If the rule lives in shell, move it into `scratchcrew` first. `.claude/skills/harness-change/SKILL.md` gives the method.
+2. Fix the shared code once, in the home of the rule. If the rule lives in shell, move it into `scratchcrew` first. `.agents/skills/harness-change/SKILL.md` gives the method.
 3. Make the rule fail safe for the whole class. An unknown value leads to the safe state, and the code says so in its output. Examples of a safe state are "not done" or "needs a fix".
 4. Add a guard for the whole class at the border where the data comes in.
 

@@ -12,15 +12,15 @@ The goal of every change is a mechanism that prevents a class of failures. A pat
 
 ## Skills for this repository
 
-Read the skill before the work that it names. The skills are in `.claude/skills`. Claude Code loads them by name. Other agents read the file.
+Read the skill before the work that it names. The skills are in `.agents/skills`, in the open [Agent Skills](https://agentskills.io) format. An agent that knows the format loads them by name. `.claude/skills` is a link to the same folder. Other agents read the file.
 
 | Before you | Read |
 |---|---|
-| change the start of a worker (`app/src/delegate`), `worker/` (sandbox, checks), the config of crewhand that `scratchcrew` writes, or add a `scratchcrew` command for them | `.claude/skills/harness-change/SKILL.md` |
-| write or review Rust in `app` | `.claude/skills/rust/SKILL.md` |
-| fix a bug from a test, a review or a run | `.claude/skills/fixing-bugs/SKILL.md` |
-| change a prompt, a role, a worker skill, `skills/orchestrate`, or which files a role gets | `.claude/skills/worker-prompts/SKILL.md` |
-| monitor or judge a run | `.claude/skills/analyzing-runs/SKILL.md` |
+| change the start of a worker (`app/src/delegate`), `worker/` (sandbox, checks), the config of crewhand that `scratchcrew` writes, or add a `scratchcrew` command for them | `.agents/skills/harness-change/SKILL.md` |
+| write or review Rust in `app` | `.agents/skills/rust/SKILL.md` |
+| fix a bug from a test, a review or a run | `.agents/skills/fixing-bugs/SKILL.md` |
+| change a prompt, a role, a worker skill, `skills/orchestrate`, or which files a role gets | `.agents/skills/worker-prompts/SKILL.md` |
+| monitor or judge a run | `.agents/skills/analyzing-runs/SKILL.md` |
 
 ## Where code goes
 
@@ -34,7 +34,7 @@ Each kind of logic has one home. Put it there. A smaller change in another place
 - A prompt is the whole text that a role gets, not one file. After a change, read the whole prompt of each role that the change reaches, in the order of `worker/prompts/roles.toml`. Each line must apply to the role, be possible with its tools, and agree with every other line.
 - Text that a model reads lives in `worker/prompts`. This is also true for text that `scratchcrew` or a script builds. The code fills placeholders in the file, as `app/src/review_task.rs` does. No sentence for a model goes into a Rust string or a shell `printf`.
 - Knowledge of a language, a framework or a build tool lives only where its name says so: the providers in `app/src/providers` and the lists of toolchains and caches of the sandbox. Prompts, checks, the plan format and all control flow stay neutral. The harness must work for a Lua project as well as for a Kotlin project.
-- Knowledge of a test project stays out of every text that a model reads: no fact, example or rule whose only source is a run or a review of a test project, and no known fault in the prompt of a test run. `.claude/skills/worker-prompts/SKILL.md`, section 2, gives the rules.
+- Knowledge of a test project stays out of every text that a model reads: no fact, example or rule whose only source is a run or a review of a test project, and no known fault in the prompt of a test run. `.agents/skills/worker-prompts/SKILL.md`, section 2, gives the rules.
 
 ## Size limits
 
@@ -57,12 +57,12 @@ A limit is a trigger to rethink the design before you add code. It is not a targ
 
 ## Safety checks and limits
 
-- A check that guards hidden files, the sandbox or a limit fails closed. It names what is safe and refuses all else. A missing, unknown or unreadable value gives the safe answer, never "allowed" and never "no limit". `.claude/skills/harness-change/SKILL.md` gives the method.
+- A check that guards hidden files, the sandbox or a limit fails closed. It names what is safe and refuses all else. A missing, unknown or unreadable value gives the safe answer, never "allowed" and never "no limit". `.agents/skills/harness-change/SKILL.md` gives the method.
 - Never delete a lock file, and hold a lock until the work that it guards is done.
 
 ## Fixing bugs
 
-Read `.claude/skills/fixing-bugs/SKILL.md`. In short:
+Read `.agents/skills/fixing-bugs/SKILL.md`. In short:
 
 1. Reproduce the failure with a test or a command before you change code.
 2. Find the root cause: the code or the design that allowed the failure, not the line where it showed.
@@ -88,7 +88,7 @@ Some fixes treat only the case. Such a fix names a value that you saw, such as a
 
 ## Analyzing runs
 
-If you monitor or judge a run of the harness, check each cause in the data before you state it: the session files of the workers, the event log, the reports and error output of each worker, and `scratchcrew dash`. Name the evidence with each finding. If you cannot check a cause, say that it is not checked and how to check it. Never present a guess as a finding. `.claude/skills/analyzing-runs/SKILL.md` names where each piece of data is.
+If you monitor or judge a run of the harness, check each cause in the data before you state it: the session files of the workers, the event log, the reports and error output of each worker, and `scratchcrew dash`. Name the evidence with each finding. If you cannot check a cause, say that it is not checked and how to check it. Never present a guess as a finding. `.agents/skills/analyzing-runs/SKILL.md` names where each piece of data is.
 
 ## Rules
 

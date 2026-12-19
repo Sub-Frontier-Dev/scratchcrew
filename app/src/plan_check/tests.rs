@@ -1,3 +1,6 @@
+/// Tasks that make a plan larger than a small plan, which needs no task for the acceptance tests or the documents alone.
+const MORE_PARTS: &str = "## Task 5: Part\n\nRole: coder\nDepends on: 1\n\n## Task 6: Part\n\nRole: coder\nDepends on: 1\n\n## Task 7: Part\n\nRole: coder\nDepends on: 1\n";
+
 #[test]
 fn a_check_that_only_reads_its_own_document_is_a_warning() {
     let ticket = |check: &str| format!("## Task 4: Proof\nRole: coder\nChange:\n- `docs/proof.md`: the proof.\nCheck: `{check}`\n");
@@ -238,7 +241,9 @@ fn a_check_that_forbids_a_text_gives_a_warning() {
 #[test]
 fn a_plan_of_a_goal_has_a_task_for_the_user_documentation() {
     let plan = |end: &str| {
-        format!("## Task 1: Base\n\nRole: senior\nBase: yes\nDepends on: none\n\n## Task 2: Part\n\nRole: coder\nDepends on: 1\n\n## Task 3: Documents\n\nRole: coder\n{end}\n")
+        format!(
+            "## Task 1: Base\n\nRole: senior\nBase: yes\nDepends on: none\n\n## Task 2: Part\n\nRole: coder\nDepends on: 1\n\n## Task 3: Documents\n\nRole: coder\n{end}\n\n{MORE_PARTS}"
+        )
     };
     let errors = |text: &str, checklist: Option<&str>| -> Vec<String> { check(text, checklist).errors.into_iter().filter(|e| e.contains("User documentation")).collect() };
     let checklist = Some("- C1 a line");
@@ -247,6 +252,8 @@ fn a_plan_of_a_goal_has_a_task_for_the_user_documentation() {
     let none = errors(&plan("Depends on: 2"), checklist);
     assert!(none.len() == 1 && none[0].starts_with("The plan has no task with the line `User documentation: yes`."), "{none:?}");
     assert_eq!(errors(&plan("User documentation: no\nDepends on: 2"), checklist).len(), 1, "only yes counts");
+    // In a small plan, the task that changes a behavior changes its document too.
+    assert!(errors(&plan("Depends on: 2").replace(MORE_PARTS, ""), checklist).is_empty());
     // A plan of fixes has no base, and a check without a checklist judges no goal.
     assert!(errors(&plan("Depends on: 2").replace("Base: yes\n", ""), checklist).is_empty());
     assert!(errors(&plan("Depends on: 2"), None).is_empty());
@@ -257,7 +264,7 @@ fn a_plan_of_a_goal_has_acceptance_tests_beside_the_fan_out_that_a_later_task_ru
     let plan = |acceptance: &str| {
         format!(
             "## Task 1: Base\n\nRole: senior\nBase: yes\nDepends on: none\n\n## Task 2: Part\n\nRole: coder\nDepends on: 1\n\n\
-             ## Task 3: Acceptance\n\nRole: coder\n{acceptance}\n\n## Task 4: End\n\nRole: senior\nDepends on: 2, 3\n"
+             ## Task 3: Acceptance\n\nRole: coder\n{acceptance}\n\n## Task 4: End\n\nRole: senior\nDepends on: 2, 3\n\n{MORE_PARTS}"
         )
     };
     let errors =
@@ -266,6 +273,8 @@ fn a_plan_of_a_goal_has_acceptance_tests_beside_the_fan_out_that_a_later_task_ru
     assert!(errors(&plan("Acceptance tests: yes\nDepends on: 1"), checklist).is_empty());
     let none = errors(&plan("Depends on: 1"), checklist);
     assert!(none.len() == 1 && none[0].contains("no task with the line `Acceptance tests: yes`"), "{none:?}");
+    // In a small plan, each task tests its own change.
+    assert!(errors(&plan("Depends on: 1").replace(MORE_PARTS, ""), checklist).is_empty());
     // On a part, the tests would repeat the view of its implementation.
     let late = errors(&plan("Acceptance tests: yes\nDepends on: 1, 2"), checklist);
     assert!(late.len() == 1 && late[0].starts_with("Task 3 has the line `Acceptance tests: yes`, but it depends on task 2"), "{late:?}");
@@ -310,6 +319,7 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
     // the identity of its rows and the section of the specification.
     let plan = "# Plan\n\n## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT` |\n\n## Task 1: Base\n\nRole: senior, because it is the base.\n\
                 Depends on: none\n\n## Task 2: Part\n\nRole: coder, about 20 minutes.\nDepends on: 1\n";
+    let plan = &format!("{plan}\n{MORE_PARTS}\n## Task 8: Part\n\nRole: coder\nDepends on: 1\n");
     let checklist = Some("- C1 a line");
     let goal = check_for(plan, checklist, Purpose::Goal).errors.join("\n");
     for part in ["No task has the line `Base: yes`.", "no task with the line `Acceptance tests: yes`", "no section `## Specification`", "has no line `Identity:`"] {

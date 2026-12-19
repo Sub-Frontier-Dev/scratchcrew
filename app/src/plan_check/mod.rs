@@ -376,10 +376,11 @@ fn check_specification(text: &str, found: &mut Findings) {
 }
 
 /// The acceptance tests of a plan for a goal: at least one task writes them from the specification,
-/// it depends only on the base, so that it sees no implementation, and a later task runs them.
+/// it depends only on the base, so that it sees no implementation, and a later task runs them. A
+/// small plan needs no such task: each of its tasks tests its own change.
 fn check_acceptance(tasks: &[PlanTask], found: &mut Findings) {
     let writers: Vec<&PlanTask> = tasks.iter().filter(|t| t.acceptance).collect();
-    if writers.is_empty() {
+    if writers.is_empty() && tasks.len() > crate::skeleton::SMALL_PLAN_TASKS {
         found.errors.push(
             "The plan has no task with the line `Acceptance tests: yes`. Add one, as the planning method says: it depends only on \
              the base, its worker writes acceptance tests from the specification alone, apart from the unit tests, and the end \
@@ -406,9 +407,10 @@ fn check_acceptance(tasks: &[PlanTask], found: &mut Findings) {
 }
 
 /// The user documentation of a plan for a goal: one task writes it. No specification has to ask
-/// for it, because a product that nobody can start from its own document is not done.
+/// for it, because a product that nobody can start from its own document is not done. In a small
+/// plan the task that changes a behavior also changes its document.
 fn check_documents(tasks: &[PlanTask], found: &mut Findings) {
-    if !tasks.iter().any(|t| t.documents) {
+    if tasks.len() > crate::skeleton::SMALL_PLAN_TASKS && !tasks.iter().any(|t| t.documents) {
         found.errors.push(
             "The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: after the end \
              task, its worker writes the document that a user reads first, with each setting and the commands that start each \

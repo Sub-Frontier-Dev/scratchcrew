@@ -95,7 +95,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         eprintln!("scratchcrew plan make: the skeleton misses its targets, round {round} of {ROUNDS}:\n{}", skeleton::report(&measures));
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
-        parts = skeleton::parts(&report).or(parts);
+        parts = skeleton::Parts::corrected(parts, skeleton::parts(&report));
         design = crate::design::measure(&report).or(design);
         measures = measured(&report, parts.as_ref(), &design);
     }

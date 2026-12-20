@@ -223,6 +223,16 @@ impl Parts {
         format!("{PARTS_MARK}{} -->\n", self.count)
     }
 
+    /// The parts after a correction of the skeleton. A planner that is told that its plan has too
+    /// many tasks for its parts can list more parts in place of fewer tasks, so the count of the
+    /// first skeleton stays the most.
+    pub fn corrected(first: Option<Parts>, again: Option<Parts>) -> Option<Parts> {
+        match (first, again) {
+            (Some(first), Some(again)) if again.count > first.count => Some(first),
+            (first, again) => again.or(first),
+        }
+    }
+
     pub fn of_plan(plan: &str) -> Option<Parts> {
         plan.lines().find_map(|l| l.trim().strip_prefix(PARTS_MARK)?.strip_suffix("-->")?.trim().parse().ok()).filter(|n| *n > 0).map(Parts::of)
     }
@@ -544,6 +554,16 @@ mod tests {
         assert!(!tasks(5), "one more");
         assert_eq!([1, 3, 5, 8, 15, 26].map(most_shared_tasks), [2, 2, 2, 4, 7, 13], "the shared tasks grow with the parts");
         assert!(measure(&parse(&rows(7)), &lines, None).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
+    }
+
+    #[test]
+    fn a_correction_of_the_skeleton_cannot_list_more_parts_than_the_first_skeleton() {
+        let cases =
+            [(Some(2), Some(10), Some(2)), (Some(4), Some(3), Some(3)), (Some(2), None, Some(2)), (None, Some(5), Some(5)), (None, None, None), (Some(3), Some(3), Some(3))];
+        for (first, again, expected) in cases {
+            let found = Parts::corrected(first.map(Parts::of), again.map(Parts::of)).map(|p| p.count);
+            assert_eq!(found, expected, "{first:?} then {again:?}");
+        }
     }
 
     #[test]

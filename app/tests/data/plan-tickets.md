@@ -12,6 +12,12 @@ Services: the Jellyfin `/Sessions` call, as the research notes give it.
 
 **Stack (binding):** Quarkus **3.40.2** (never 4), Kotlin **2.5.0** if the Quarkus Gradle integration accepts it, else **2.4.10** (the SQLite/Kotlin spike decides and records the value; everything here works on both), Java **25** (toolchain + `jvmTarget`), Gradle **9.9.3** via committed wrapper, Hibernate ORM + Panache Kotlin, Flyway and Testcontainers as managed by the `io.quarkus.platform:quarkus-bom:3.40.2` enforced platform, quarkus-jdbc-sqlite **3.0.11**, quarkus-wiremock-test **1.8.1**. 100% Kotlin. Project name / root package: **`viewing-history` / `com.viewinghistory`**.
 
+## Design
+
+Precedent: none, a new product
+Shape: one base, the parts beside it and a join.
+New: none
+
 ## Chosen values
 
 | Value | Used by | Basis |

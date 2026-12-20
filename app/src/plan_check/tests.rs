@@ -38,7 +38,7 @@ fn the_fixed_in_cell_names_a_task_only_after_the_word_task() {
 
 use super::*;
 
-const GOOD: &str = "# Plan\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\n**Role:** senior, about 40 minutes.\n**Goal:** the build (C1).\n**Read first:** `SPEC.md`\n\
+const GOOD: &str = "# Plan\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\n**Role:** senior, about 40 minutes.\n**Goal:** the build (C1).\n**Read first:** `SPEC.md`\n\
     **Constraints:** none\n**Acceptance criteria:**\n1. The build runs.\n**Check:** `make test`\n**Depends on:** none\n\n\
     ## Task 2: Part\n\nRole - coder, about 20 minutes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
     - `src/a.txt`: add a line\n- `src/b.txt` with `-x`\n```\n- `src/c.txt`\n```\nSteps:\n1. Write.\n2. Test.\n\

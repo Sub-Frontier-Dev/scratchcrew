@@ -9,6 +9,12 @@ The decisions:
 - Does each library of a build file exist under that group, name and version, in the research notes or in `scratchcrew artifacts`?
 - Are the conventions sound?
 
+The design:
+- Read the files of `Precedent:`. Is this the closest thing that the project already has? If the project has a closer one, name its files.
+- Does the plan build the change in the shape of the precedent? Name each type, setting or mechanism of the tickets that the precedent does not have and `New:` does not list.
+- Read each quoted sentence under `New:` in the goal. Is it there, word for word? Can the goal be met without the new thing? A wish, such as a sentence with "ideally" or "prefer", demands nothing. A new thing that rests on a wish, or on no sentence, is a `must fix`, and the finding says how the shape of the precedent meets the goal without it.
+- Is the size of the tests in proportion to the change, and are they written as the tests of the project are?
+
 The data model:
 - Is it sound?
 - For each line `Identity:`, change one part of the identity at a time. Does the plan keep the same row, or does it start a new one? Does the specification say the same?

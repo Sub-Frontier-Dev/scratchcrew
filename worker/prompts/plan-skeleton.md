@@ -11,7 +11,9 @@ The skeleton is one Markdown table with these columns, one row for each task:
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
 
-First count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts:` above the table, and under it one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items. Two parts that name the same file are not apart, so the script counts them as one.
+First write the design, as the part Design of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again.
+
+Then count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts:` above the table, and under it one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items. Two parts that name the same file are not apart, so the script counts them as one.
 
 The size of the plan follows that number. The plan has about one task for each part, and only the shared tasks that it needs:
 
@@ -33,7 +35,8 @@ For a plan with many parts, cut it as the planning method says: one base that fi
 - every checklist line in a task
 - many tasks busy at once, as far as the independent parts allow
 - no more tasks than the independent parts and the shared tasks: half as many as the parts, and at least two
+- a design with a precedent in the project or `none`, and a quoted sentence of the goal for each new thing
 
 The tickets of the next step keep these targets. A plan that misses a target that its skeleton met is an error.
 
-Report the table after the Status line, and nothing else.
+Report the design, the parts and the table after the Status line, and nothing else.

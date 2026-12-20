@@ -17,7 +17,7 @@ Give each helper one question. Do not put your own assumptions into it, such as 
 Follow the planning method below.
 
 Report, after the Status line:
-- The first sections of the plan, as the planning method says: `## Specification`, `## Conventions`, `## Data model` if the work stores data, `## Chosen values` and `## Facts to prove`. Every task gets the first three.
+- The first sections of the plan, as the planning method says: `## Specification`, `## Conventions`, `## Design`, `## Data model` if the work stores data, `## Chosen values` and `## Facts to prove`. Every task gets `## Specification`, `## Conventions` and `## Data model`.
 - One section for each task, with the heading `## Task N: title`, where N is the number. Write the section as a full task file for a worker, in the form that the method gives. A script cuts out each section and gives it to a worker as its task, so the section must stand alone.
 - `## Open questions`: decisions that the person who gave the goal must make, each with your recommended answer.
 - `## Risks`: what can go wrong, and which task it affects.

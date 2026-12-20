@@ -138,13 +138,17 @@ impl Drift {
     }
 }
 
+/// The targets that the rows `before` met and the rows `after` miss. A plan keeps the targets that
+/// it met at each later step: in its tickets, and in a revision after a review.
+pub fn lost_targets(before: &[Row], after: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Drift> {
+    let (before, after) = (measure(before, checklist, parts), measure(after, checklist, parts));
+    before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target) }).collect()
+}
+
 /// How the written plan left its skeleton: targets that the skeleton met and the plan misses, and
 /// dependencies that the skeleton did not have. Empty if the plan keeps the shape.
 pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Drift> {
-    let before = measure(skeleton, checklist, parts);
-    let after = measure(plan, checklist, parts);
-    let mut out: Vec<Drift> =
-        before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target) }).collect();
+    let mut out = lost_targets(skeleton, plan, checklist, parts);
     let planned: BTreeMap<u64, &Row> = skeleton.iter().map(|r| (r.number, r)).collect();
     // The task of the skeleton that each checklist line belongs to, so that a moved line names its home.
     let home: BTreeMap<&str, u64> = skeleton.iter().flat_map(|r| r.lines.iter().map(move |l| (l.as_str(), r.number))).collect();
@@ -209,9 +213,24 @@ impl Parts {
     pub fn of(count: usize) -> Parts {
         Parts { count, joined: Vec::new() }
     }
+
+    /// The line below a plan that keeps the number of its parts, so that a revision of the plan is
+    /// held to the same bound as its skeleton.
+    pub fn mark(&self) -> String {
+        format!("{PARTS_MARK}{} -->\n", self.count)
+    }
+
+    pub fn of_plan(plan: &str) -> Option<Parts> {
+        plan.lines().find_map(|l| l.trim().strip_prefix(PARTS_MARK)?.strip_suffix("-->")?.trim().parse().ok()).filter(|n| *n > 0).map(Parts::of)
+    }
+
+    pub fn is_mark(line: &str) -> bool {
+        line.trim_start().starts_with(PARTS_MARK)
+    }
 }
 
 const PARTS: &str = "Independent parts:";
+const PARTS_MARK: &str = "<!-- scratchcrew-parts ";
 
 fn list_item(line: &str) -> Option<&str> {
     let line = line.trim_start();

@@ -24,11 +24,29 @@ fn tickets_to_fix(plan: &str, found: &Findings, drift: &[Drift]) -> Option<BTree
     (splice::numbers_are_unique(plan) && !parse_plan(plan).is_empty()).then_some(tickets)
 }
 
-pub fn message(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift]) -> Result<String> {
-    message_for(worker_dir, plan, found, drift, false)
+/// What a plan left, which names the note that sends its drift back to the planner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Left {
+    /// The tickets left the skeleton of the plan.
+    Skeleton,
+    /// A revision left the targets that the plan met before its review.
+    Targets,
 }
 
-fn message_for(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift], whole: bool) -> Result<String> {
+impl Left {
+    fn note(self) -> &'static str {
+        match self {
+            Left::Skeleton => "plan-drift",
+            Left::Targets => "plan-revision-drift",
+        }
+    }
+}
+
+pub fn message(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift]) -> Result<String> {
+    message_for(worker_dir, plan, found, drift, Left::Skeleton, false)
+}
+
+fn message_for(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift], left: Left, whole: bool) -> Result<String> {
     let findings = found.report().0;
     let head = match tickets_to_fix(plan, found, drift).filter(|_| !whole) {
         Some(tickets) => {
@@ -44,7 +62,7 @@ fn message_for(worker_dir: &Path, plan: &str, found: &Findings, drift: &[Drift],
         return Ok(format!("{}\n", head.trim_end()));
     }
     let list: String = drift.iter().map(|d| format!("- {}\n", d.text)).collect();
-    Ok(format!("{}\n\n{}\n", head.trim_end(), prompts::note(worker_dir, "plan-drift", &list)?))
+    Ok(format!("{}\n\n{}\n", head.trim_end(), prompts::note(worker_dir, left.note(), &list)?))
 }
 
 /// Rounds of corrections. A second round runs only while the plan check finds errors.
@@ -58,6 +76,7 @@ pub(crate) fn rounds(
     worker_dir: &Path,
     mut plan: String,
     mut refused: Option<Refusal>,
+    left: Left,
     check: &dyn Fn(&str) -> (Findings, Vec<Drift>),
     ask: &mut dyn FnMut(usize, &str) -> Result<String>,
 ) -> Result<(String, Findings, Vec<Drift>)> {
@@ -67,7 +86,7 @@ pub(crate) fn rounds(
             break;
         }
         let whole = tickets_to_fix(&plan, &found, &drift).is_none();
-        let answer = ask(round, &message_for(worker_dir, &plan, &found, &drift, whole)?)?;
+        let answer = ask(round, &message_for(worker_dir, &plan, &found, &drift, left, whole)?)?;
         // An answer to the request for the whole plan is the plan: a section that it leaves out is gone.
         let applied = if whole { splice::Applied { plan: splice::whole(&answer), left_out: None } } else { splice::apply(&plan, &answer) };
         if applied.plan.is_none() && applied.left_out.is_none() {
@@ -165,7 +184,7 @@ mod tests {
                 messages.push(text.to_string());
                 Ok(answers[round - 1].to_string())
             };
-            let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, &check, &mut ask).unwrap();
+            let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, Left::Skeleton, &check, &mut ask).unwrap();
             assert_eq!(out, expected, "the rest of the answer is in the plan, and the ticket of task 3 is as it was");
             assert!(messages[0].contains("tickets of these tasks: 2.") && messages[0].contains("`## Task N: removed`"), "{}", messages[0]);
             assert!(messages[1].contains("so the script left them out") && messages[1].contains("- Task 3: `c` in the plan, `b two` in the answer"), "{}", messages[1]);

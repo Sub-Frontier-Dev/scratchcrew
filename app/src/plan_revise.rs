@@ -3,7 +3,9 @@
 //! session is gone. It writes only the sections that change, and the section `## Review findings`
 //! with a row for each must fix. `plan::splice` puts them in place, and the rest of the plan stays
 //! as it was. The plan check, `plan_check::check_review` and `plan_check::check_cases_kept` then
-//! run with the rounds of `plan_fix`. The revision is done only when each must fix has its row. A
+//! run with the rounds of `plan_fix`. The revised plan also keeps each target of `skeleton` that the
+//! plan met before, with the number of parts that `plan make` noted below the plan, so a review
+//! does not undo the size of the plan. The revision is done only when each must fix has its row. A
 //! mark below the plan counts its rounds of review and revision, and a plan that had the rounds
 //! that the setting `review_rounds` of `[plan]` allows gets no more.
 
@@ -18,6 +20,7 @@ use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
 use crate::plan_session::PlanSession;
+use crate::skeleton::{self, Parts};
 use crate::{plan_fix, prompts};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +43,7 @@ fn rounds_mark(rounds: u32) -> String {
 /// that the planner wrote.
 fn written(plan: &str) -> String {
     let kept: String = sections(plan).iter().filter(|s| !matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SECTION))).map(|s| s.text).collect();
-    PlanSession::strip(&kept).split_inclusive('\n').filter(|l| !l.trim_start().starts_with(ROUNDS_MARK)).collect()
+    PlanSession::strip(&kept).split_inclusive('\n').filter(|l| !l.trim_start().starts_with(ROUNDS_MARK) && !Parts::is_mark(l)).collect()
 }
 
 pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
@@ -60,7 +63,7 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
     with_proofs(|proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }
 
-fn request_file(config: &Config, plan_file: &Path, review: &str) -> Result<PathBuf> {
+fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {
     let columns = format!("| {} |\n|{}", REVIEW_COLUMNS.join(" | "), "---|".repeat(REVIEW_COLUMNS.len()));
     let text = prompts::fill(
         &prompt(config, "plan-revise.md")?,
@@ -69,6 +72,7 @@ fn request_file(config: &Config, plan_file: &Path, review: &str) -> Result<PathB
             ("SECTION", REVIEW_FINDINGS),
             ("COLUMNS", &columns),
             ("SECTIONS", &prompts::note(&config.worker_dir, "plan-sections", "")?),
+            ("TARGETS", targets.trim_end()),
             ("REVIEW", review.trim()),
         ],
     );
@@ -101,7 +105,12 @@ fn revise_with(
     // The planner cannot number the findings of the review, so a review that the gate cannot
     // read stops the revision before a planner runs.
     crate::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
-    let task = request_file(config, plan_file, &review)?;
+    let base = written(&plan);
+    let parts = Parts::of_plan(&plan);
+    let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
+    let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
+    let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
+    let task = request_file(config, plan_file, &review, &skeleton::report(&met))?;
     let mut session = PlanSession::find(&plan);
     let answer = match session.as_ref().map(|s| ask(&task, Some(s))) {
         Some(Ok(answer)) => answer,
@@ -114,7 +123,6 @@ fn revise_with(
             answer
         }
     };
-    let base = written(&plan);
     let applied = splice::apply(&base, &PlanSession::strip(&answer));
     let (revised, refused) = (applied.plan.unwrap_or_else(|| base.clone()), applied.left_out);
     let check = |plan: &str| {
@@ -124,14 +132,15 @@ fn revise_with(
         found.errors.extend(kept.errors);
         found.warnings.extend(kept.warnings);
         proofs.check(plan, &mut found);
-        (found, Vec::new())
+        (found, skeleton::lost_targets(&base_rows, &rows(plan), lines, parts.as_ref()))
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(plan_file, &format!("revise-corrections-{round}"), text)?, session.as_ref());
-    let (revised, found, _) = plan_fix::rounds(&config.worker_dir, revised, refused, &check, &mut correct)?;
+    let (revised, mut found, lost) = plan_fix::rounds(&config.worker_dir, revised, refused, plan_fix::Left::Targets, &check, &mut correct)?;
+    found.errors.extend(lost.iter().map(|l| format!("The revision misses a target that the plan met before its review: {}", l.text)));
     let done = plan_check::check_review(&revised, &review).is_empty();
     let line = session.map(|s| format!("{}\n", s.line())).unwrap_or_default();
     // The session line stays the last line, where the readers of a plan expect it.
-    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1)), done })
+    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1) + &parts.map(|p| p.mark()).unwrap_or_default()), done })
 }
 
 #[cfg(test)]
@@ -240,6 +249,53 @@ mod tests {
         assert_eq!(texts.len(), 2, "one round of corrections");
         assert!(texts[1].contains("`Final state`") && texts[1].contains("never goes back") && texts[1].contains("the last poll win"), "{}", texts[1]);
         assert!(revised.done && revised.text.contains(latch) && !revised.text.contains("the last poll win"), "{}", revised.text);
+    }
+
+    /// Revises the test plan of 7 tasks, noted with `parts` parts, with a planner that adds a task 10
+    /// in its first answer and gives `correction` to each round of corrections.
+    fn revise_with_a_new_task(parts: Option<usize>, correction: &str) -> (Revised, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let mark = parts.map(|n| Parts::of(n).mark()).unwrap_or_default();
+        std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let added = task_7().replace("## Task 7: Session tracker", "## Task 10: Session tracker again").replace("Depends on: 1", "Depends on: 7");
+        let mut texts = Vec::new();
+        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, _| {
+            texts.push(std::fs::read_to_string(task).unwrap());
+            Ok(if texts.len() == 1 { format!("Status: done\n\n{}{added}{}", task_7(), findings(&[ROW_1, ROW_2])) } else { format!("Status: done\n\n{correction}") })
+        })
+        .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        (revised, texts)
+    }
+
+    const MISSED: &str = "tasks: 8, for 5 independent parts (target: at most 7";
+
+    #[test]
+    fn a_revision_is_held_to_the_tasks_that_the_parts_of_the_plan_allow() {
+        let tasks = |text: &str| crate::plan::parse_plan(text).len();
+        // The request names the bound before the planner writes.
+        let (revised, texts) = revise_with_a_new_task(Some(5), "## Task 10: removed\n\nTask 7 holds its work.\n");
+        assert!(texts[0].contains("- met: tasks: 7, for 5 independent parts (target: at most 7"), "{}", texts[0]);
+        assert_eq!(texts.len(), 2, "one round of corrections");
+        assert!(texts[1].contains("misses targets that the plan met before its review") && texts[1].contains(MISSED), "{}", texts[1]);
+        assert!(tasks(&revised.text) == 7 && !revised.text.contains(MISSED), "{}", revised.text);
+        assert!(revised.text.contains("<!-- scratchcrew-parts 5 -->\n") && revised.text.trim_end().ends_with(SESSION), "the next revision has the same bound: {}", revised.text);
+
+        // A planner that keeps the task gets two rounds, and the plan then names the error.
+        let (revised, texts) = revise_with_a_new_task(Some(5), "## Risks\n\nNone.\n");
+        assert_eq!(texts.len(), 3, "two rounds of corrections");
+        assert!(tasks(&revised.text) == 8 && revised.text.contains(&format!("The revision misses a target that the plan met before its review: {MISSED}")), "{}", revised.text);
+
+        // More parts allow the task, and a plan without the number of its parts has no bound of tasks.
+        for parts in [Some(6), None] {
+            let (revised, texts) = revise_with_a_new_task(parts, "");
+            assert!(tasks(&revised.text) == 8 && !revised.text.contains("misses a target"), "{parts:?}: {}", revised.text);
+            assert_eq!(texts.len(), 1, "{parts:?}");
+        }
     }
 
     #[test]

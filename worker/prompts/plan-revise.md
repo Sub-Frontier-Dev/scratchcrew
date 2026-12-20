@@ -2,6 +2,12 @@
 
 A reviewer checked your plan in the file {PLAN_FILE}. Its report is below. Fix each `must fix` and `should fix` finding in the plan.
 
+The plan met these targets before the review, and the revised plan must meet them too:
+
+{TARGETS}
+
+Fix a finding in the task that it belongs to. A finding is no reason for a new task: add a task only if no task of the plan can hold the fix, and only within the targets.
+
 Write again only the sections that you change, not the whole plan. Write each section in full, from its `## ` heading to its end. A ticket has all the fields of its role.
 
 {SECTIONS}

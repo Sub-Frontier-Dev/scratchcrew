@@ -24,6 +24,7 @@ Rules for what you write:
 
 - The goal file states the goal and the facts of the research. It names no framework, file format, image tool or class layout, because the planner decides those against the conventions.
 - If a decision weakens a word of the specification, such as `required` or `must`, write it into `decisions.md` with the quote and the reason.
+- A wish of the specification, such as a sentence with "ideally" or "prefer", stays a wish in the goal file, in the checklist and in `decisions.md`. Do not turn it into a mechanism. The planner chooses the mechanism in `## Design`, in the shape that the project already has.
 - If a fix only suits the computer of this run, it never goes into the default configuration of the product.
 
 ## Before the first task

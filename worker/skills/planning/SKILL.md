@@ -91,13 +91,22 @@ If an input cannot happen to the table, write `none` and the reason. If a later 
 
 Write the section `## Design` before you decide the files and the tasks. It says which shape the change gets. A change to an existing project gets the shape that the project already has, so that a maintainer finds nothing in it that surprises.
 
-- `Precedent:` the place in the project that already does the same kind of work, with its files in code marks. Examples are a second variant of the same kind of backend, another setting of the same kind, or another command. Read it in the code. Write `none` and the reason for a new product, or if the project has nothing of the kind.
-- `Shape:` the change in a few sentences, in the terms of the precedent: what it copies, and where it differs.
-- `New:` a list with one item for each type, setting or mechanism that the change adds and the precedent does not have. Each item gives the name and, in double quotes, word for word, the sentence of the goal that demands it. Write `none` if the change adds no such thing. A script refuses an item without a quoted sentence, and the plan review reads each sentence in the goal.
+- `Precedent:` the one or two places in the project that already do the same kind of work, with their files in code marks. Examples are a second variant of the same kind of backend, another setting of the same kind, or another command. Read them in the code. Write `none` and the reason for a new product, or if the project has nothing of the kind.
+- `Shape:` the change in a few sentences, in the terms of the precedent: what it copies, and where it differs. The tasks and their files do not belong here.
+- `New:` a list with one item for each type, setting or mechanism of the product that the change adds and the precedent does not have. One more variant in the form of the precedent is not new. Tests and documents are not listed. Write `none` if the change adds no such thing, and for a new product. Each item has three pieces:
+  - the name,
+  - in double quotes, word for word, the one sentence of the specification that demands it,
+  - after the words `Without it:`, how the shape of the precedent meets that sentence without the new thing, and what is lost.
 
-A sentence demands a thing only if the goal cannot be met without it. A wish demands nothing. A sentence with "ideally", "prefer", "if possible" or "as little as possible" asks for the best that the shape of the project allows. If only a new mechanism can meet a wish in full, keep the shape of the precedent and meet the wish as far as that shape goes. Then name the other way under `## Open questions`: what it adds, and what it gives. The person who gave the goal can choose it.
+A script refuses an item that misses one of the three pieces. The plan review reads each sentence in the specification.
 
-Of two designs that meet the goal, the one with the shorter list under `New:` is right. Tests follow the same measure: a test helper, a fake or a fixture of a new kind is a new thing too, if the tests of the project have none.
+A sentence demands a thing only if the specification cannot be met without it. A wish demands nothing. A sentence with "ideally", "prefer", "if possible" or "as little as possible" asks for the best that the shape of the project allows. So does a summary of the goal by the person who wrote your task: quote the specification itself.
+
+If only a new mechanism can meet a wish in full, keep the shape of the precedent and meet the wish as far as that shape goes. Then name the other way under `## Open questions`: what it adds, and what it gives. The person who gave the goal can choose it.
+
+If what you write after `Without it:` still meets every demand of the specification, the new thing is not needed. Take it out, and build the shape of the precedent. Of two designs that meet the specification, the one with the shorter list under `New:` is right.
+
+Tests follow the project too: write them as the tests of the project are written, with its helpers, and in proportion to the change.
 
 ### Chosen values
 

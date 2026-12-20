@@ -40,7 +40,7 @@ printf '# Plan\n\nNo tasks.\n' >"$dir/empty.md"
 expect "$dir/empty.md" 'no section `## Task N`'
 expect "$dir/no-values.md" 'no section `## Chosen values`'
 expect "$dir/no-design.md" 'no section `## Design`'
-expect "$dir/no-demand.md" 'quotes no sentence of the goal that demands it'
+expect "$dir/no-demand.md" 'quotes no sentence of the specification that demands it'
 { ticket 1 coder none; } | sed 's/^1\. s$/1. a\n2. b\n3. c\n4. d\n5. e\n6. f/' >"$dir/long.md"
 "$scratchcrew" plan check "$dir/long.md" >"$dir/out" || true
 grep -q 'warning: Task 1: has 6 steps' "$dir/out" || fail "no warning for 6 steps: $(cat "$dir/out")"

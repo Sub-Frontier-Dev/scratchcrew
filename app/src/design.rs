@@ -13,8 +13,13 @@ const PRECEDENT: &str = "Precedent";
 const SHAPE: &str = "Shape";
 const NEW: &str = "New";
 const NONE: &str = "none";
-/// The fewest words of a quoted sentence. A shorter quote is a name, not a sentence of the goal.
+const WITHOUT: &str = "Without it:";
+/// The fewest and the most words of a quoted sentence. A shorter quote is a name, and a longer one
+/// is a paragraph that says nothing about the one thing.
 const FEWEST_WORDS: usize = 4;
+const MOST_WORDS: usize = 40;
+/// The most words of the shape. A longer text is the plan itself, not its design.
+const MOST_SHAPE_WORDS: usize = 120;
 
 /// The design that a text states.
 #[derive(Debug, PartialEq)]
@@ -73,8 +78,10 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
             files
         }
     };
-    if field(&lines, SHAPE).is_none_or(|(_, value)| value.is_empty()) {
-        errors.push(format!("the design has no line `{SHAPE}:` with the change in a few sentences"));
+    match field(&lines, SHAPE).map(|(_, value)| value.split_whitespace().count()) {
+        None | Some(0) => errors.push(format!("the design has no line `{SHAPE}:` with the change in a few sentences")),
+        Some(words) if words > MOST_SHAPE_WORDS => errors.push(format!("`{SHAPE}:` has {words} words, and a design says its shape in at most {MOST_SHAPE_WORDS}")),
+        Some(_) => {}
     }
     let mut new = Vec::new();
     match field(&lines, NEW) {
@@ -88,8 +95,14 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
             }
             for item in items {
                 let name = name_of(item);
-                if quoted(item).is_none_or(|q| q.split_whitespace().count() < FEWEST_WORDS) {
-                    errors.push(format!("`{name}` under `{NEW}:` quotes no sentence of the goal that demands it"));
+                let words = quoted(item).map_or(0, |q| q.split_whitespace().count());
+                if words < FEWEST_WORDS {
+                    errors.push(format!("`{name}` under `{NEW}:` quotes no sentence of the specification that demands it"));
+                } else if words > MOST_WORDS {
+                    errors.push(format!("`{name}` under `{NEW}:` quotes {words} words: quote the one sentence that demands it, in at most {MOST_WORDS} words"));
+                }
+                if item.split_once(WITHOUT).is_none_or(|(_, rest)| rest.split_whitespace().count() < FEWEST_WORDS) {
+                    errors.push(format!("`{name}` under `{NEW}:` does not say after `{WITHOUT}` how the shape of the precedent meets that sentence without it, and what is lost"));
                 }
                 new.push(name);
             }
@@ -100,7 +113,7 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
 
 /// The design as one line of the measures of a skeleton. None for a text without a design.
 pub fn measure(text: &str) -> Option<Measure> {
-    let target = "a precedent in the project or `none`, the shape, and for each new thing a quoted sentence of the goal that demands it".to_string();
+    let target = "a precedent in the project or `none`, the shape, and for each new thing the quoted sentence that demands it and what the precedent does without it".to_string();
     Some(match read(text)? {
         Ok(design) => {
             let after = if design.precedent.is_empty() { "no precedent".to_string() } else { format!("after `{}`", design.precedent.join("`, `")) };
@@ -120,7 +133,7 @@ pub fn errors_of_plan(plan: &str) -> Vec<String> {
     let section = plan.lines().position(|l| l.strip_prefix("## ").is_some_and(|h| h.trim().eq_ignore_ascii_case(SECTION)));
     let Some(at) = section else {
         return vec![format!(
-            "The plan has no section `## {SECTION}`. Name the precedent in the project that the change follows, the shape of the change, and each new thing beside the precedent with the quoted sentence of the goal that demands it."
+            "The plan has no section `## {SECTION}`. Name the precedent in the project that the change follows, the shape of the change, and each new thing beside the precedent with the quoted sentence of the specification that demands it."
         )];
     };
     let text: String = plan.lines().skip(at).collect::<Vec<_>>().join("\n");
@@ -135,7 +148,7 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "Design:\n- Precedent: `src/media/EmbyConfig.kt`, `src/media/JellyfinConfig.kt`\n- Shape: a second client beside the first, chosen by a setting.\n- New:\n  \
-        - `Version` setting: \"The user must be able to choose the version of the server.\"\n\nIndependent parts:\n- one: `a.kt`\n";
+        - `Version` setting: \"The user must be able to choose the version of the server.\" Without it: the precedent has one fixed version, so a second server cannot be chosen.\n\nIndependent parts:\n- one: `a.kt`\n";
 
     #[test]
     fn a_design_names_its_precedent_and_each_new_thing() {
@@ -161,9 +174,24 @@ mod tests {
             ("## Design\n\nPrecedent: `a.kt`\nNew: none\n", Some("no line `Shape:`")),
             ("## Design\n\nPrecedent: `a.kt`\nShape: x\n", Some("no line `New:`")),
             ("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n\n## Task 1: a\n", Some("lists nothing below it")),
-            ("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: it is cleaner\n", Some("`Router` under `New:` quotes no sentence")),
-            ("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \"SPEC 3\"\n", Some("`Router` under `New:` quotes no sentence")),
-            ("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \u{201c}Both versions must work at once.\u{201d}\n", None),
+            (
+                "## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: it is cleaner. Without it: one more setting does the same.\n",
+                Some("`Router` under `New:` quotes no sentence"),
+            ),
+            (
+                "## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \"SPEC 3\" Without it: one more setting does the same.\n",
+                Some("`Router` under `New:` quotes no sentence"),
+            ),
+            ("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \"Both versions must work at once.\"\n", Some("does not say after `Without it:`")),
+            (
+                &format!("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \"{}\" Without it: one more setting does the same.\n", "word ".repeat(41)),
+                Some("quotes 41 words"),
+            ),
+            (&format!("## Design\n\nPrecedent: `a.kt`\nShape: {}\nNew: none\n", "word ".repeat(121)), Some("`Shape:` has 121 words")),
+            (
+                "## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \u{201c}Both versions must work at once.\u{201d} Without it: a setting picks one version for each start.\n",
+                None,
+            ),
         ];
         for (plan, expected) in cases {
             let errors = errors_of_plan(plan);

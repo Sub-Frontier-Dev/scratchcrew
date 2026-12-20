@@ -104,6 +104,8 @@ A sentence demands a thing only if the specification cannot be met without it. A
 
 If only a new mechanism can meet a wish in full, keep the shape of the precedent and meet the wish as far as that shape goes. Then name the other way under `## Open questions`: what it adds, and what it gives. The person who gave the goal can choose it.
 
+A difference between two variants lives in the variant, behind the contract that the callers already use. A caller does not ask which variant it has, and gets no branch for one of them. If the project selects a variant when it builds its objects, select the new variant there too.
+
 If what you write after `Without it:` still meets every demand of the specification, the new thing is not needed. Take it out, and build the shape of the precedent. Of two designs that meet the specification, the one with the shorter list under `New:` is right.
 
 Tests follow the project too: write them as the tests of the project are written, with its helpers, and in proportion to the change.

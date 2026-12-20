@@ -2,7 +2,7 @@
 
 Let one strong AI model lead, and let smaller models do the work.
 
-`scratchcrew` takes a plan for a piece of software and runs it with a team of AI workers. Each worker gets one task, its own copy of your repository and its own sandbox. scratchcrew runs the tests of each task, has another model review the change, sends problems back, and merges what passes. You, or a lead agent such as Claude Code for you, only make the decisions.
+You tell a lead agent, such as Claude Code, what you want to build. The agent has a plan written and reviewed, and `scratchcrew` runs that plan with a team of AI workers. Each worker gets one task, its own copy of your repository and its own sandbox. scratchcrew runs the tests of each task, has another model review the change, sends problems back, and merges what passes. The lead agent decides the hard cases and asks you for the decisions that are yours. You can also lead yourself, with the same commands.
 
 The models can run anywhere: on your own graphics card, on a server, or at a service such as OpenRouter.
 
@@ -80,16 +80,26 @@ The workers run in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), our
 
 ## Start
 
-Follow [Getting started](docs/getting-started.md). It leads you step by step to a first worker and a first plan.
+Follow [Getting started](docs/getting-started.md) once. It leads you step by step to a first worker and connects your lead agent.
+
+After that, you start work by talking to the agent in your repository:
+
+```text
+$ claude
+> /orchestrate
+> Add an export of the order list as a CSV file, with the same columns as the page.
+```
+
+You write no goal file and no plan. The agent asks you what only you can decide, writes the files and starts the workers. If you already have a specification, name its path in your message.
 
 ## Documents
 
 | Page | What it answers |
 |---|---|
-| [Getting started](docs/getting-started.md) | How do I install it and run a first task? |
+| [Getting started](docs/getting-started.md) | How do I install it, run a first task and start work with my lead agent? |
 | [Run in a container](docs/container.md) | How do I keep it all in one place? |
 | [Concepts](docs/concepts.md) | What are the roles, plans and reviews? |
-| [Running a plan](docs/running-a-plan.md) | How do I run a plan and decide what comes back? |
+| [Running a plan](docs/running-a-plan.md) | What happens in a run, and how do I do the steps by hand? |
 | [Models](docs/models/README.md) | Which model fits which role, and what did we see in tests? |
 | [Tuning for your models](docs/models/tuning.md) | How much review and planning do my models need? |
 | [Example setups](docs/models/setups.md) | Which models on which hardware, also on a small budget? |

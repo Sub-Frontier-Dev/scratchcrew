@@ -208,7 +208,7 @@ mod tests {
         });
         let text_of = |name: &str| &texts[steps.iter().position(|(step, _)| step == name).unwrap()];
         assert!(text_of("skeleton-1").contains("no lines `Design:` above the parts"), "{}", text_of("skeleton-1"));
-        assert!(text_of("skeleton-2").contains("`Router` under `New:` quotes no sentence of the goal that demands it"), "{}", text_of("skeleton-2"));
+        assert!(text_of("skeleton-2").contains("`Router` under `New:` quotes no sentence of the specification that demands it"), "{}", text_of("skeleton-2"));
         assert!(text_of("tickets").contains("`Router` under `New:` quotes no sentence"), "the design of round 1 stays: {}", text_of("tickets"));
     }
 

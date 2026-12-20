@@ -1,10 +1,14 @@
 # Running a plan
 
-This page shows the steps from a goal to merged code, with the commands. The orchestrator runs these commands for you in orchestration mode. You can also run them yourself. The [concepts](concepts.md) page explains the words.
+This page shows the steps from a goal to merged code, with the commands. The [concepts](concepts.md) page explains the words.
+
+You do not need this page to start work. In orchestration mode, you [tell your lead agent what you want](getting-started.md#start-work-by-talking). The agent writes the files and runs the commands for you. Read on to understand what it does, or to do the steps by hand.
 
 Run the commands inside the git repository that holds your code. Keep the files of the run, such as the goal and the plan, in one folder without secrets. A worker can read the folder of its task file, but nothing else of your home folder.
 
 ## The steps
+
+The orchestrator does these steps in orchestration mode. Without one, you do them:
 
 1. Write a goal file and a checklist.
 2. Make a plan: `scratchcrew plan make goal.md --checklist checklist.md > plan.md`.

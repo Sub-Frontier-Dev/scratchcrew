@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from nothing to a first worker, and then to a first plan. Each step says how to see that it worked.
+This guide takes you from nothing to a first worker, and then to work that you start by talking to a lead agent. Each step says how to see that it worked.
 
 You need:
 
@@ -146,9 +146,9 @@ git diff --staged
 
 `scratchcrew take` stages the change. You commit it yourself. The folder of the worker is then no longer needed: `git worktree remove --force FOLDER` deletes it.
 
-## Your first plan
+## Connect your lead agent
 
-For more than one small task, let Claude Code lead. Install it, and connect it to scratchcrew:
+For more than one small task, let Claude Code lead. You do this setup once. Install Claude Code, and connect it to scratchcrew:
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
@@ -158,13 +158,30 @@ mkdir -p ~/.claude/skills
 ln -s /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
 ```
 
-In the container, the path in the last line starts with `/opt`.
+In the container, the path in the last line is `/opt/scratchcrew/skills/orchestrate`.
 
 The skill has the open [Agent Skills](https://agentskills.io) format, so another agent can load it too. Link it into the skill folder of that agent, or into `~/.agents/skills`, the folder that agents share.
 
-Start `claude` in your repository, type `/orchestrate`, and say what you want to build. Claude Code then collects facts with research workers, has a planner write a plan, has it reviewed, and starts `scratchcrew run`. It asks you about decisions that are yours.
+## Start work by talking
 
-Start small: a feature that you could describe in half a page. A full run can take hours and starts many workers. [Running a plan](running-a-plan.md) shows what happens and how to do the same by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).
+Start `claude` in your repository, type `/orchestrate`, and say what you want:
+
+```text
+> /orchestrate
+> Add an export of the order list as a CSV file, with the same columns as the page.
+```
+
+You write no file for this. `/orchestrate` switches the orchestration mode on for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
+
+1. It asks you about the decisions that are yours.
+2. It collects facts with research workers.
+3. It writes the goal file and the checklist, and has a planner write the plan.
+4. It has the plan reviewed, and starts `scratchcrew run`.
+5. It decides what the run asks, and tells you at the end what changed and what is still open.
+
+If you already have a specification, name its path in your message, such as `Build what docs/export.md describes`. You do not need one.
+
+Start small: a feature that you could describe in half a page. A full run can take hours and starts many workers. [Running a plan](running-a-plan.md) explains each step and shows how to do the same by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).
 
 ## Where to go next
 

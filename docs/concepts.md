@@ -14,7 +14,7 @@ The orchestrator is a normal coding agent, for example Claude Code, with the ski
 
 ```mermaid
 flowchart TD
-    A[You give a goal] --> B[Research by workers]
+    A[You say what you want] --> B[Research by workers]
     B --> C[Goal file and checklist]
     C --> D[Planner writes the plan]
     D --> E[Reviewers check the plan]
@@ -31,9 +31,9 @@ flowchart TD
     L --> M[Report to you]
 ```
 
-1. You give the orchestrator a goal.
+1. You tell the orchestrator what you want, as a message in its chat. If you already have a specification, the message names its path.
 2. The orchestrator asks research workers for facts, such as the versions of libraries. It does not search the web itself.
-3. It writes a goal file and a checklist. The checklist has one line for each thing that the goal requires, and each line names a command that proves it.
+3. It writes a goal file and a checklist from your message and the facts. The checklist has one line for each thing that the goal requires, and each line names a command that proves it.
 4. The planner turns the goal into a plan. The plan is a list of small tasks with exact tickets.
 5. Reviewers read the plan before any code exists. The planner revises it until the findings are fixed or the rounds are used.
 6. `scratchcrew run` starts the workers. It starts each task when the tasks that it depends on are merged, and it starts all ready tasks at once.

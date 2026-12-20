@@ -207,11 +207,14 @@ pub struct Parts {
     pub count: usize,
     /// The pairs of listed parts that share a file. Each pair counts as one part.
     pub joined: Vec<String>,
+    /// The listed parts whose files are all tests or documents. They prove or describe a part, so
+    /// they count as none.
+    pub proofs: Vec<String>,
 }
 
 impl Parts {
     pub fn of(count: usize) -> Parts {
-        Parts { count, joined: Vec::new() }
+        Parts { count, joined: Vec::new(), proofs: Vec::new() }
     }
 
     /// The line below a plan that keeps the number of its parts, so that a revision of the plan is
@@ -236,6 +239,21 @@ pub(crate) fn list_item(line: &str) -> Option<&str> {
     let line = line.trim_start();
     let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
     rest.or_else(|| line.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(_, rest)| rest))
+}
+
+/// The folders and the endings of file names that hold tests in the common layouts of projects.
+const TEST_FOLDERS: [&str; 6] = ["test", "tests", "__tests__", "spec", "specs", "testdata"];
+const TEST_ENDINGS: [&str; 7] = ["Test", "Tests", "IT", "_test", ".test", ".spec", "_spec"];
+const DOCUMENT_TYPES: [&str; 3] = ["md", "rst", "adoc"];
+
+/// True for a file that proves or describes a change and holds none of its behavior: a test or a
+/// document, by its folder, its name or its type.
+fn proves(file: &str) -> bool {
+    let path = std::path::Path::new(file);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let document = path.extension().and_then(|e| e.to_str()).is_some_and(|e| DOCUMENT_TYPES.iter().any(|d| e.eq_ignore_ascii_case(d)));
+    let in_tests = path.parent().is_some_and(|folder| folder.components().any(|c| c.as_os_str().to_str().is_some_and(|c| TEST_FOLDERS.contains(&c))));
+    document || in_tests || stem.starts_with("test_") || TEST_ENDINGS.iter().any(|ending| stem.ends_with(ending))
 }
 
 fn parts_value(line: &str) -> Option<&str> {
@@ -263,6 +281,11 @@ pub fn parts(text: &str) -> Option<Parts> {
         let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
         return digits.parse().ok().filter(|n| *n > 0).map(Parts::of);
     }
+    let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| !files.is_empty() && files.iter().all(|f| proves(f)));
+    let proofs: Vec<String> = proofs.into_iter().map(|(name, _)| name).collect();
+    if items.is_empty() {
+        return Some(Parts { count: 1, joined: Vec::new(), proofs });
+    }
     // The group of each part: parts that share a file get the group of the first of them.
     let mut group: Vec<usize> = (0..items.len()).collect();
     let mut joined = Vec::new();
@@ -274,7 +297,7 @@ pub fn parts(text: &str) -> Option<Parts> {
             group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
         }
     }
-    Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined })
+    Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined, proofs })
 }
 
 pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Measure> {
@@ -348,9 +371,14 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Meas
         let shared = most_shared_tasks(count);
         let most = count + shared;
         let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
+        let proofs = if parts.proofs.is_empty() {
+            String::new()
+        } else {
+            format!(" ({} hold only tests or documents, which belong to the part that they prove, so they count as none)", parts.proofs.join(", "))
+        };
         add(
             rows.len() <= most,
-            format!("tasks: {}, for {count} independent parts{joined}", rows.len()),
+            format!("tasks: {}, for {count} independent parts{joined}{proofs}", rows.len()),
             format!("at most {most}: one task for each part, and at most {shared} that serve all parts"),
         );
     }
@@ -516,6 +544,20 @@ mod tests {
         assert!(!tasks(5), "one more");
         assert_eq!([1, 3, 5, 8, 15, 26].map(most_shared_tasks), [2, 2, 2, 4, 7, 13], "the shared tasks grow with the parts");
         assert!(measure(&parse(&rows(7)), &lines, None).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
+    }
+
+    #[test]
+    fn a_part_of_tests_or_documents_alone_counts_as_none() {
+        let text = "Independent parts:\n- client: `src/main/kotlin/a/Client.kt`\n- dialect tests: `src/test/kotlin/a/ClientTest.kt`, `src/test/kotlin/a/Fake.kt`\n- record: `docs/api.md`, `README.md`\n\
+            - go tests: `pkg/a/client_test.go`\n- python tests: `test_client.py`\n- setup: `src/main/kotlin/a/Setup.kt`, `src/test/kotlin/a/SetupTest.kt`\n- latest: `src/main/kotlin/a/Latest.kt`\n";
+        let found = super::parts(text).unwrap();
+        assert_eq!(found.count, 3, "client, setup with its test, and latest");
+        assert_eq!(found.proofs, ["dialect tests", "record", "go tests", "python tests"]);
+        let rows = parse(&table(&["1 | Base | senior | 30 | `a` | C1 | none", "2 | P | coder | 20 | `b` | C2 | 1"]));
+        let said = measure(&rows, LIST, Some(&found)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
+        assert!(said.contains("for 3 independent parts (dialect tests, record, go tests, python tests hold only tests or documents"), "{said}");
+        assert_eq!(super::parts("Independent parts:\n- tests: `src/test/a/ATest.kt`\n").unwrap().count, 1, "a change of tests alone is one part");
+        assert_eq!(super::parts("Independent parts:\n- contest: `src/contest/Latest.kt`\n").unwrap().proofs, Vec::<String>::new(), "a name that only holds the word");
     }
 
     #[test]

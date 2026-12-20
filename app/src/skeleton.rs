@@ -49,7 +49,7 @@ fn cells(line: &str) -> Vec<String> {
     line.trim().trim_matches('|').split('|').map(|c| c.trim().trim_matches('*').trim().to_string()).collect()
 }
 
-fn code_spans(text: &str) -> Vec<String> {
+pub(crate) fn code_spans(text: &str) -> Vec<String> {
     text.split('`').skip(1).step_by(2).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
@@ -232,10 +232,19 @@ impl Parts {
 const PARTS: &str = "Independent parts:";
 const PARTS_MARK: &str = "<!-- scratchcrew-parts ";
 
-fn list_item(line: &str) -> Option<&str> {
+pub(crate) fn list_item(line: &str) -> Option<&str> {
     let line = line.trim_start();
     let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
     rest.or_else(|| line.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(_, rest)| rest))
+}
+
+fn parts_value(line: &str) -> Option<&str> {
+    line.trim().trim_start_matches(['-', '*', '#', ' ']).strip_prefix(PARTS)
+}
+
+/// True for the line that starts the list of the parts.
+pub(crate) fn is_parts_line(line: &str) -> bool {
+    parts_value(line).is_some()
 }
 
 /// The parts under the line `Independent parts:` of a skeleton: one list item for each part, with
@@ -243,7 +252,7 @@ fn list_item(line: &str) -> Option<&str> {
 /// number the planner wrote. A line with a number alone, without a list, gives that number.
 pub fn parts(text: &str) -> Option<Parts> {
     let lines: Vec<&str> = text.lines().collect();
-    let (at, value) = lines.iter().enumerate().find_map(|(i, l)| Some((i, l.trim().trim_start_matches(['-', '*', '#', ' ']).strip_prefix(PARTS)?)))?;
+    let (at, value) = lines.iter().enumerate().find_map(|(i, l)| Some((i, parts_value(l)?)))?;
     let items: Vec<(String, BTreeSet<String>)> = lines[at + 1..]
         .iter()
         .filter(|l| !l.trim().is_empty())

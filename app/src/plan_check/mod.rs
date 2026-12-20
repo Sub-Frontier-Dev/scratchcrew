@@ -697,6 +697,7 @@ fn check_goal(text: &str, checklist: Option<&str>, found: &mut Findings) {
             "The plan has no section `## {VALUES}`. List each value that the plan chooses and the specification does not set, such as a threshold, a limit or a default, with the tasks that use it and the line it rests on. Write `none` if there is none."
         ));
     }
+    found.errors.extend(crate::design::errors_of_plan(text));
     let named: BTreeSet<String> = text.lines().flat_map(checklist_names).collect();
     for line in checklist::entries(checklist).into_iter().map(|e| e.name) {
         if !named.contains(&line) {

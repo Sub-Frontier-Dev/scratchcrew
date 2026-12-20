@@ -11,7 +11,7 @@ The workers who read your tasks are small models. They read well and follow shor
 
 1. Read the goal and the notes. Read the code that the goal touches. Check that each file, function and command that you name exists.
 2. Find the check that proves the goal: an existing test, a new test, or a command with a clear pass or fail.
-3. Write the first sections of the plan, as the next part says. They come before the tasks, because every task builds on them.
+3. Write the first sections of the plan, as the next part says. They come before the tasks, because every task builds on them. The section `## Design` comes before every choice of a file or a task.
 4. Decide the shape of the plan, as the part "The shape" says.
 5. Cut the work into tasks with the "Rules for cutting". Then size each task, as "Size of a task" says.
 6. Write each task as a ticket, as "The form of a ticket" says.
@@ -87,6 +87,18 @@ Below the identity, write a list `Cases:`. It takes the inputs of rule 12 of the
 
 If an input cannot happen to the table, write `none` and the reason. If a later update changes a field, such as a status, a flag or a position, name under `Final state` the values that the field never leaves.
 
+### Design
+
+Write the section `## Design` before you decide the files and the tasks. It says which shape the change gets. A change to an existing project gets the shape that the project already has, so that a maintainer finds nothing in it that surprises.
+
+- `Precedent:` the place in the project that already does the same kind of work, with its files in code marks. Examples are a second variant of the same kind of backend, another setting of the same kind, or another command. Read it in the code. Write `none` and the reason for a new product, or if the project has nothing of the kind.
+- `Shape:` the change in a few sentences, in the terms of the precedent: what it copies, and where it differs.
+- `New:` a list with one item for each type, setting or mechanism that the change adds and the precedent does not have. Each item gives the name and, in double quotes, word for word, the sentence of the goal that demands it. Write `none` if the change adds no such thing. A script refuses an item without a quoted sentence, and the plan review reads each sentence in the goal.
+
+A sentence demands a thing only if the goal cannot be met without it. A wish demands nothing. A sentence with "ideally", "prefer", "if possible" or "as little as possible" asks for the best that the shape of the project allows. If only a new mechanism can meet a wish in full, keep the shape of the precedent and meet the wish as far as that shape goes. Then name the other way under `## Open questions`: what it adds, and what it gives. The person who gave the goal can choose it.
+
+Of two designs that meet the goal, the one with the shorter list under `New:` is right. Tests follow the same measure: a test helper, a fake or a fixture of a new kind is a new thing too, if the tests of the project have none.
+
 ### Chosen values
 
 Write the section `## Chosen values`. It lists each value that the plan chooses and the specification does not set, such as a threshold, a limit, a default, a time span or a count. Each row gives the value, the tasks that use it, and the quoted line of the specification or of the research that it rests on. A number that the specification gives for another system or another field is no source. If the plan chooses no such value, write `none`.
@@ -109,7 +121,7 @@ Choose a command that fails when the fact is false. `echo` proves nothing. If on
 
 ### Open questions
 
-If the plan leaves the specification or the conventions of the project at some point, give the reason under `## Open questions`.
+If the plan leaves the specification or the conventions of the project at some point, give the reason under `## Open questions`. A way to meet a wish of the goal that the design did not take belongs here too, as the part Design says.
 
 ## The shape
 

@@ -81,7 +81,13 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let noted = PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?;
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
-    let mut measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts.as_ref());
+    let mut design = crate::design::measure(&report);
+    let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>| {
+        let mut measures = skeleton::measure(&skeleton::parse(report), &checklist, parts);
+        measures.push(design.clone().unwrap_or_else(crate::design::missing));
+        measures
+    };
+    let mut measures = measured(&report, parts.as_ref(), &design);
     for round in 1..=ROUNDS {
         if measures.iter().all(|m| m.met) {
             break;
@@ -90,7 +96,8 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
         parts = skeleton::parts(&report).or(parts);
-        measures = skeleton::measure(&skeleton::parse(&report), &checklist, parts.as_ref());
+        design = crate::design::measure(&report).or(design);
+        measures = measured(&report, parts.as_ref(), &design);
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
     let text = prompt(config, "plan-from-skeleton.md")?.replace("{MEASURES}", &skeleton::report(&measures)).replace("{FIELDS}", &fields());
@@ -118,7 +125,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
 mod tests {
     use super::*;
 
-    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nBase: yes\n\
+    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nBase: yes\n\
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
         ## Task 2: Part\n\nRole: coder, about 20 minutes\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/a.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n\n\
@@ -187,6 +194,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(asked, 0, "no planner started");
         assert!(error.contains("- C2: \"if an emulator is installed here\"") && error.contains("must be able to fail here") && !error.contains("C1"), "{error}");
+    }
+
+    #[test]
+    fn a_skeleton_without_a_design_goes_back_and_the_design_stays_when_a_later_answer_leaves_it_out() {
+        let table = "| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | `a.kt` | C1, C2 | none |\n";
+        let design = "Design:\n- Precedent: `src/Old.kt`\n- Shape: as `src/Old.kt`.\n- New:\n  - `Router`: it is cleaner\n\n";
+        let (_, steps, texts) = run_with_texts(&|step| match step {
+            "skeleton" => format!("Status: done\n\n{table}\n{SESSION}\n"),
+            "skeleton-1" => format!("Status: done\n\n{design}{table}"),
+            "skeleton-2" => format!("Status: done\n\n{table}"),
+            _ => PLAN.to_string(),
+        });
+        let text_of = |name: &str| &texts[steps.iter().position(|(step, _)| step == name).unwrap()];
+        assert!(text_of("skeleton-1").contains("no lines `Design:` above the parts"), "{}", text_of("skeleton-1"));
+        assert!(text_of("skeleton-2").contains("`Router` under `New:` quotes no sentence of the goal that demands it"), "{}", text_of("skeleton-2"));
+        assert!(text_of("tickets").contains("`Router` under `New:` quotes no sentence"), "the design of round 1 stays: {}", text_of("tickets"));
     }
 
     #[test]

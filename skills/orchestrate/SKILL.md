@@ -152,12 +152,13 @@ The planner gets one round to fix what the check finds, and a second one while e
 
 #### Read the plan yourself
 
-Read only these parts of the plan: the sections `## Specification`, `## Data model` and `## Chosen values`, the table `Services` of the conventions, and the line `- shape:` of the plan check. Look for gross errors, in the words of the specification.
+Read only these parts of the plan: the sections `## Specification`, `## Design`, `## Data model` and `## Chosen values`, the table `Services` of the conventions, and the line `- shape:` of the plan check. Look for gross errors, in the words of the specification.
 
 Each of these is a `must fix`:
 
 - An `Identity:` line keeps two things in one row that the specification keeps apart, or it splits one thing into two rows.
 - A row of `Services` has no source at the target version.
+- An item under `New:` of `## Design` rests on a wish of the goal, or on no sentence of it.
 - A row of `## Chosen values` rests on a line that does not set the value for this field of this system.
 - A check of your own checklist tests less than the sentence of the specification behind its line. Correct the checklist too.
 

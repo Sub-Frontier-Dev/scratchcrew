@@ -4,7 +4,7 @@ The script measured your skeleton:
 
 {MEASURES}
 
-Now write the full plan for this skeleton, in the form that the planning method gives: the sections `## Specification`, `## Conventions`, `## Data model` if the work stores data, `## Chosen values` and `## Facts to prove`, then one `## Task N` section for each row of the table, with the same number, role, files, checklist lines and dependencies, then `## Open questions` and `## Risks`. Report the whole plan after the Status line.
+Now write the full plan for this skeleton, in the form that the planning method gives: the sections `## Specification`, `## Conventions`, `## Design` with the lines of your skeleton, `## Data model` if the work stores data, `## Chosen values` and `## Facts to prove`, then one `## Task N` section for each row of the table, with the same number, role, files, checklist lines and dependencies, then `## Open questions` and `## Risks`. Report the whole plan after the Status line.
 
 Each ticket has all the fields of its role in the planning method. A script checks the plan. It refuses a ticket that misses one of these fields of its role, each on a line that starts with the field name and a colon:
 

@@ -11,12 +11,14 @@ ticket() { # number, role line, depends
 }
 printf -- '- [ ] C1 one\n- [ ] C2 two\n' >"$dir/checklist.md"
 # A plan for a checklist lists the values that it chooses.
-values() { printf '## Chosen values\n\nnone\n\n'; }
+values() { printf '## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n'; }
 { values; ticket 1 coder none; ticket 2 senior 'Task 1' | sed 's/^Use: u$/Constraints: c/'; } >"$dir/good.md"
 sed -i 's/Goal: g (C1)./Goal: g (C1, C2)./' "$dir/good.md"
 "$scratchcrew" plan check "$dir/good.md" "$dir/checklist.md" >"$dir/out" || fail "a good plan has errors: $(cat "$dir/out")"
 { values; ticket 1 coder none; ticket 2 coder 'Task 1'; } >"$dir/good2.md"
 sed '/^## Chosen values$/,/^none$/d' "$dir/good2.md" >"$dir/no-values.md"
+sed '/^## Design$/,/^New: none$/d' "$dir/good2.md" >"$dir/no-design.md"
+sed 's/^New: none$/New:\n- a router: it is cleaner/' "$dir/good2.md" >"$dir/no-demand.md"
 sed -i '0,/Goal: g (C1)./s//Goal: g (C1, C2)./' "$dir/good2.md"
 "$scratchcrew" plan check "$dir/good2.md" "$dir/checklist.md" >"$dir/out" || fail "a good coder plan has errors: $(cat "$dir/out")"
 expect() { # file, text of the finding
@@ -37,6 +39,8 @@ expect "$dir/role.md" 'Task 1: no `Role:` line'
 printf '# Plan\n\nNo tasks.\n' >"$dir/empty.md"
 expect "$dir/empty.md" 'no section `## Task N`'
 expect "$dir/no-values.md" 'no section `## Chosen values`'
+expect "$dir/no-design.md" 'no section `## Design`'
+expect "$dir/no-demand.md" 'quotes no sentence of the goal that demands it'
 { ticket 1 coder none; } | sed 's/^1\. s$/1. a\n2. b\n3. c\n4. d\n5. e\n6. f/' >"$dir/long.md"
 "$scratchcrew" plan check "$dir/long.md" >"$dir/out" || true
 grep -q 'warning: Task 1: has 6 steps' "$dir/out" || fail "no warning for 6 steps: $(cat "$dir/out")"

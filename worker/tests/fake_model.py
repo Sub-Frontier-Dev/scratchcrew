@@ -87,7 +87,7 @@ Depends on: Task 4
 GOOD_PLAN = BAD_PLAN.replace("Read first: `src/UserRepository.kt`.\nChange: create", "Read first: `src/UserRepository.kt`.\nUse: `UserRepository.findActive`.\nChange: create") \
     .replace("Role: coder. One method.\nGoal: `UserService.all()`", "Role: coder. One method.\nBase: yes\nGoal: `UserService.all()`") \
     .replace("Depends on: Task 4", "Depends on: Task 1, Task 2").replace("number of users.", "number of users (C2).") \
-    .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n")
+    .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n")
 
 
 def text_of(content):
@@ -201,7 +201,7 @@ def reply(body):
                                 "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 120"})}}]}, tools
     if "You are a planner" in system and "SKELETON-GOAL" in users:
         # scratchcrew plan make: a skeleton that misses a target, a corrected one, then the tickets.
-        head = "Status: done\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
+        head = "Status: done\n\nDesign:\nPrecedent: `src/UserRepository.kt`\nShape: one more query, as the repository has them.\nNew: none\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
         facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n"
         if "Step 2 of the plan: the tickets" in last:
             return {"content": GOOD_PLAN.replace("## Facts to prove\n\nnone\n", facts + "| the tool is new | Task 3 | `echo tool 3` | `tool 4` |\n")}, tools

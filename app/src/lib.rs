@@ -10,6 +10,7 @@ pub mod config;
 pub mod ctl;
 pub mod dash;
 pub mod delegate;
+pub mod design;
 pub mod docs;
 pub mod doctor;
 pub mod events;

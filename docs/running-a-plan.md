@@ -122,6 +122,8 @@ scratchcrew plan revise plan.md findings.md --checklist checklist.md > plan-v2.m
 
 The planner of the plan answers in its own session. It writes only the tickets that change, and a row for each `must fix` in a section `## Review findings`. The command ends with exit status 3 while a `must fix` has no row with a task and a test.
 
+A revision keeps the size of the plan. `scratchcrew plan make` notes the number of the parts below the plan, and the revised plan must meet each target that the plan met before, such as the most tasks for its parts. A revision that misses one goes back to the planner, and the plan check names what is left as an error.
+
 The settings `[plan]` in [configuration](configuration.md#plan) set a second reviewer and the most rounds. `scratchcrew status` shows them.
 
 ## Run the plan

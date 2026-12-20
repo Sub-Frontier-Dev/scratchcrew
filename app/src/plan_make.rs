@@ -104,13 +104,14 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         (found, drift)
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, &check, &mut correct)?;
+    let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, crate::plan_fix::Left::Skeleton, &check, &mut correct)?;
     for left in drift {
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }
     }
     // A planner that answers ask_planner later starts from the goal, not from the step of the skeleton.
-    Ok(format!("{}\n{}\n{}\n", plan.trim_end(), found.section(), noted.with_goal(goal).line()))
+    let mark = parts.as_ref().map(skeleton::Parts::mark).unwrap_or_default();
+    Ok(format!("{}\n{}\n{mark}{}\n", plan.trim_end(), found.section(), noted.with_goal(goal).line()))
 }
 
 #[cfg(test)]

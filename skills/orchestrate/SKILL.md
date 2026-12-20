@@ -69,11 +69,21 @@ Read little, because your context is the costly part.
 
 Understand the goal. Ask the user only for decisions that are theirs.
 
+The specification is what the user wants. The planner, the workers and the reviewers read it as a file and quote it.
+
+- If the user names a file that says what they want, that file is the specification.
+- If the user only tells you what they want, write it into the file `spec.md` in the run folder:
+  - Use the words of the user, also for a choice that they made, such as a framework.
+  - Add their answers to your questions, and nothing that they did not say.
+  - Give each topic a heading, so that the checklist can name it.
+  - Show the text to the user, and start the research after they agree.
+- For one small task without a plan, the task file is enough.
+
 ### 2. Prepare the plan
 
 #### The run folder
 
-Keep the files of the run, such as the goal, the checklist, the research notes and the plans, in one folder without secrets.
+Keep the files of the run, such as `spec.md`, the goal, the checklist, the research notes and the plans, in one folder without secrets.
 
 - Workers can read the folder of their task file, but nothing else of your home folder.
 - If workers must read a folder outside the repository, such as a reference project, add it to `read` in `[sandbox]` of `scratchcrew.toml` before you start them.
@@ -95,7 +105,7 @@ The planner researches the other details for the chosen versions with its own he
 
 Write the goal in a file and give it to the `planner`.
 
-- The goal file states the goal and the inputs.
+- The goal file states the goal and the inputs, and names the file of the specification.
 - It does not set the form of the tasks or their order.
 - The planner has its own ticket form, and it orders the tasks by their dependencies.
 
@@ -194,7 +204,7 @@ Run the newest plan: `scratchcrew run <plan-file> --checklist <checklist-file>`,
 
 #### Wait for it
 
-Then wait for it with `scratchcrew wait <plan-file>` in the foreground, with a timeout of at least 35 minutes.
+Then wait for it with `scratchcrew wait <plan-file>`, as the section "Wait" says.
 
 - It returns at once when `scratchcrew run` ends, when a new escalation waits for you while the run goes on, and when the run answers a decision of yours: taken, or refused with the reason.
 - It prints what `scratchcrew run` says.
@@ -320,21 +330,24 @@ From inside the repository, as a background command with the longest timeout tha
 scratchcrew delegate <role> <task-file> [model]
 ```
 
-Wait for a worker or a plan step that you started in the background with `scratchcrew wait`, without a plan file, in the foreground, with a timeout of at least 35 minutes:
-
-```bash
-scratchcrew wait
-```
-
-It returns in the second in which each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that ran at its call has ended, and it names them. After 30 minutes it returns with a line for each one that still runs: look at the workers with `scratchcrew workers`, and call it again. If you started two workers at the same time, one call waits for both.
-
-Never wait with `sleep`. A sleep of a guessed length wakes long after the worker has ended, and the whole run stands still for that time. Do not wait with a loop of `pgrep -f` either, because `pgrep -f` also finds the shell of the loop, and the loop never ends.
-
 The first line of the output gives the work tree of the worker.
 
 If you start several workers of one role together, first run `scratchcrew model <role> --jobs <number>`, and pass the printed model to each call.
 
 On a computer where two models do not fit together, they take turns. Each change of turn makes every worker read its whole history again. So start the workers of one model together, and add `CAN_WAIT=1` to the calls for the other model.
+
+## Wait
+
+Wait for a run with `scratchcrew wait <plan-file>`. Wait for a worker or a plan step that you started in the background with `scratchcrew wait`, without a plan file.
+
+How you start this command depends on your shell tool and on the session:
+
+- If the tool wakes you when a background command ends, and the user can write to you in this session, start it as a background command and end your turn. The user can then talk to you while the workers work. If they write, answer them, and start no second wait for the same work.
+- If not, start it in the foreground, with a timeout of at least 35 minutes. If the tool allows only a shorter timeout, add `--minutes <number>` with a number below that timeout.
+
+Without a plan file, it returns in the second in which each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that ran at its call has ended, and it names them. After 30 minutes it returns with a line for each one that still runs: look at the workers with `scratchcrew workers`, and call it again. If you started two workers at the same time, one call waits for both.
+
+Never wait with `sleep`. A sleep of a guessed length wakes long after the worker has ended, and the whole run stands still for that time. Do not wait with a loop of `pgrep -f` either, because `pgrep -f` also finds the shell of the loop, and the loop never ends.
 
 ## The manual way
 

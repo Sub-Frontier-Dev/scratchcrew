@@ -173,13 +173,15 @@ Start `claude` in your repository, type `/orchestrate`, and say what you want:
 
 You write no file for this. `/orchestrate` switches the orchestration mode on for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
 
-1. It asks you about the decisions that are yours.
+1. It asks you about the decisions that are yours. It writes what you want into a file `spec.md` and shows it to you, so that you can correct it before the work starts.
 2. It collects facts with research workers.
 3. It writes the goal file and the checklist, and has a planner write the plan.
 4. It has the plan reviewed, and starts `scratchcrew run`.
 5. It decides what the run asks, and tells you at the end what changed and what is still open.
 
 If you already have a specification, name its path in your message, such as `Build what docs/export.md describes`. You do not need one.
+
+You can go on talking to Claude Code while the workers work. Ask how far the run is, or why a task failed.
 
 Start small: a feature that you could describe in half a page. A full run can take hours and starts many workers. [Running a plan](running-a-plan.md) explains each step and shows how to do the same by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).
 

@@ -365,13 +365,31 @@ pub struct Split {
     pub refused: Option<String>,
 }
 
+/// The pieces that a line quotes: a text in double quotes, straight or typographic, or else in
+/// code marks. Reviewers write both. A code mark inside a quoted text is part of that piece, as a
+/// ticket has names in code marks, and a name alone would count as a second piece. The comma or
+/// the full stop that ends a quoted clause is not part of it.
+fn quoted(line: &str) -> std::collections::BTreeSet<String> {
+    static SPOKEN: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new("\u{201c}([^\u{201d}]{4,})\u{201d}|\"([^\"]{4,})\"").expect("the pattern is valid"));
+    static MARKED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"`([^`]{4,})`").expect("the pattern is valid"));
+    let piece = |c: regex::Captures| c.iter().skip(1).flatten().next().map(|m| m.as_str().trim().trim_end_matches([',', '.', ';', ':', '\u{2026}']).trim().to_string());
+    let rest = SPOKEN.replace_all(line, " ");
+    SPOKEN.captures_iter(line).chain(MARKED.captures_iter(&rest)).filter_map(piece).filter(|p| !p.is_empty()).collect()
+}
+
+/// A text without its code marks and with single spaces. A quote in code marks cannot hold the
+/// code marks of the ticket, so a piece is compared without them.
+fn without_marks(text: &str) -> String {
+    text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The findings of a plan review that ask to split a task: a must fix or a should fix that says
-/// `split Task N`. A finding counts only if it quotes, in code marks, at least `LEAST_SPLIT_QUOTES`
+/// `split Task N`. A finding counts only if it quotes at least `LEAST_SPLIT_QUOTES`
 /// pieces of the ticket that it wants apart, word for word. So each side that agrees to a split
 /// reads the same facts, and a wish alone raises no bound. A task counts once.
 pub fn splits_asked(review: &str, plan: &str) -> Vec<Split> {
     static ASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bsplit `?task (\d+)\b").expect("the pattern is valid"));
-    static QUOTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"`([^`]{4,})`").expect("the pattern is valid"));
     let mut out: Vec<Split> = Vec::new();
     for line in review.lines() {
         let lower = line.to_lowercase();
@@ -383,12 +401,11 @@ pub fn splits_asked(review: &str, plan: &str) -> Vec<Split> {
             continue;
         }
         let ticket = crate::plan::ticket(plan, task);
-        let quotes: std::collections::BTreeSet<&str> = QUOTE.captures_iter(line).filter_map(|c| c.get(1)).map(|m| m.as_str().trim()).collect();
-        let found = ticket.as_deref().map_or(0, |ticket| quotes.iter().filter(|q| ticket.contains(**q)).count());
+        let found = ticket.as_deref().map(without_marks).map_or(0, |ticket| quoted(line).iter().filter(|q| ticket.contains(&without_marks(q))).count());
         let refused = match &ticket {
             None => Some(format!("the plan has no Task {task}")),
             Some(_) if found < LEAST_SPLIT_QUOTES => Some(format!(
-                "the finding quotes {found} pieces of the ticket of Task {task} in code marks, and a split needs at least {LEAST_SPLIT_QUOTES}: the pieces of work that it wants apart, word for word"
+                "the finding quotes {found} pieces of the ticket of Task {task}, and a split needs at least {LEAST_SPLIT_QUOTES}: the pieces of work that it wants apart, word for word and in code marks"
             )),
             Some(_) => None,
         };
@@ -518,6 +535,30 @@ mod must_fix_tests {
             1,
             "a task counts once"
         );
+    }
+
+    #[test]
+    fn a_split_reads_the_pieces_in_each_way_that_reviewers_quote() {
+        let plan = "## Task 1: Base\nIn `Service`, implement `plan(items)` and `write(item)`.\nCreate the shared test server in the assigned file, and the fixtures.\nAcceptance criteria:\n1. The parity test passes.\n";
+        for (finding, counts, why) in [
+            (
+                "\u{201c}In `Service`, implement `plan(items)` and `write(item)`.\u{201d} and \u{201c}Create the shared test server in the assigned file,\u{201d}",
+                true,
+                "typographic quotes, one with the comma of its clause",
+            ),
+            ("\"The parity test passes.\" is apart from \"Create the shared test server\"", true, "straight quotes"),
+            ("\u{201c}The parity test passes\u{201d} is apart from `Create the shared test server`", true, "one quote of each kind"),
+            ("\u{201c}In `Service`, implement `plan(items)` and `write(item)`.\u{201d} is too much", false, "one quoted sentence is one piece, whatever names it holds"),
+            ("\u{201c}Small change\u{201d} and \u{201c}a second timebox\u{201d}", false, "quotes that the ticket does not hold"),
+            (
+                "`In Service, implement plan(items) and write(item)` is apart from `The parity test passes.`",
+                true,
+                "a quote in code marks of a sentence that has code marks in the ticket",
+            ),
+        ] {
+            let found = crate::report::splits_asked(&format!("1. must fix: split Task 1: {finding}\n"), plan);
+            assert_eq!(found[0].refused.is_none(), counts, "{why}: {found:?}");
+        }
     }
 
     #[test]

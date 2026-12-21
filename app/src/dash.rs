@@ -1,7 +1,9 @@
 //! The dashboard: one web page about the workers of a run. The state of the workers comes from
-//! `workers.rs`, and this module adds the totals, the plan, the orchestrator and the models.
+//! `workers.rs`, and this module adds the totals, the helpers below each worker, the plan, the
+//! orchestrator and the models.
 //! It changes nothing. See docs/monitoring.md.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +14,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::thinking::{Lengths, Split, Thinking};
@@ -51,7 +53,9 @@ impl Dash {
         let at = now();
         let (workers, sessions) = self.workers.workers();
         let views: Vec<WorkerView> = workers.iter().map(|w| Workers::view(w, sessions.get(&w.id), at)).collect();
-        let (peak, series) = at_once(&views);
+        // A helper works inside the time of its parent, so only the other workers count as running.
+        let (peak, series) = at_once(views.iter().filter(|w| !w.helper));
+        let (helpers, below) = Helpers::of(&views);
         let mut by_role: Map<String, Value> = Map::new();
         let mut by_model: Map<String, Value> = Map::new();
         let mut zero =
@@ -72,9 +76,12 @@ impl Dash {
         }
         let start = views.iter().map(|w| w.start).reduce(f64::min);
         let end = views.iter().map(|w| w.start + w.seconds).reduce(f64::max);
-        let running = views.iter().filter(|w| w.state == WorkerState::Running).count();
+        let running = views.iter().filter(|w| !w.helper && w.state == WorkerState::Running).count();
         let plan = Self::plan(&workers, &views);
         let mut list: Vec<Value> = views.iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
+        for (w, view) in list.iter_mut().zip(&views) {
+            w["helpers"] = json!(below.get(&view.id));
+        }
         let web_cache = self.web_cache(&mut list);
         json!({
             "now": at,
@@ -84,6 +91,7 @@ impl Dash {
             "peak": peak,
             "output_per_second": recent as f64 / RECENT,
             "total": total,
+            "helpers": helpers,
             "by_role": by_role,
             "by_model": by_model,
             "series": series,
@@ -148,7 +156,7 @@ impl Dash {
         // The blocks of one answer come in several lines with the same id and the same usage. The
         // lengths of all its lines count for the estimate of its thinking.
         let mut answers: Vec<(u64, Lengths)> = Vec::new();
-        let mut by_id: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut by_id: HashMap<String, usize> = HashMap::new();
         for line in text.lines() {
             let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
             if record["type"] != "assistant" {
@@ -194,7 +202,7 @@ impl Dash {
 
 /// The workers that run at each moment, as steps of time and count, and the highest count: +1 at
 /// each start and -1 at each end.
-fn at_once(views: &[WorkerView]) -> (i64, Vec<Value>) {
+fn at_once<'a>(views: impl Iterator<Item = &'a WorkerView>) -> (i64, Vec<Value>) {
     let mut steps: Vec<(f64, i64)> = Vec::new();
     for w in views {
         steps.push((w.start, 1));
@@ -208,6 +216,62 @@ fn at_once(views: &[WorkerView]) -> (i64, Vec<Value>) {
         series.push(json!([time, running]));
     }
     (peak, series)
+}
+
+/// The helpers of the run, or the ones below one worker at any depth: how many, on which roles and
+/// models, and their requests and tokens. The totals of the run hold these numbers too. The numbers
+/// of the worker above do not.
+#[derive(Default, Serialize)]
+struct Helpers {
+    count: u64,
+    running: u64,
+    requests: u64,
+    input: u64,
+    output: u64,
+    cached: u64,
+    by: Vec<Group>,
+}
+
+#[derive(Serialize)]
+struct Group {
+    role: String,
+    model: String,
+    count: u64,
+    output: u64,
+}
+
+impl Helpers {
+    /// The helpers of the whole run, and the ones below each worker by the id of that worker.
+    fn of(views: &[WorkerView]) -> (Helpers, HashMap<String, Helpers>) {
+        let parents: HashMap<&str, &str> = views.iter().filter(|w| w.helper).filter_map(|w| Some((w.id.as_str(), w.parent.as_deref()?))).collect();
+        let (mut all, mut below) = (Helpers::default(), HashMap::<String, Helpers>::new());
+        for helper in views.iter().filter(|w| w.helper) {
+            all.add(helper);
+            // The list of the workers holds a parent before its helpers, so this walk ends.
+            let mut above = helper.parent.as_deref();
+            while let Some(id) = above {
+                below.entry(id.to_string()).or_default().add(helper);
+                above = parents.get(id).copied();
+            }
+        }
+        for helpers in below.values_mut().chain([&mut all]) {
+            helpers.by.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| (&a.role, &a.model).cmp(&(&b.role, &b.model))));
+        }
+        (all, below)
+    }
+
+    fn add(&mut self, helper: &WorkerView) {
+        self.count += 1;
+        self.running += u64::from(helper.state == WorkerState::Running);
+        self.requests += helper.requests;
+        self.input += helper.input;
+        self.output += helper.output;
+        self.cached += helper.cached;
+        match self.by.iter_mut().find(|g| g.role == helper.role && g.model == helper.model) {
+            Some(group) => (group.count, group.output) = (group.count + 1, group.output + helper.output),
+            None => self.by.push(Group { role: helper.role.clone(), model: helper.model.clone(), count: 1, output: helper.output }),
+        }
+    }
 }
 
 fn add(entry: &mut Value, worker: &WorkerView) {
@@ -421,5 +485,86 @@ mod tests {
             (&run["orchestrator"]["turns"], &run["orchestrator"]["output"], &run["orchestrator"]["thinking"], &run["orchestrator"]["thinking_estimated"]),
             (&json!(1), &json!(100), &json!(30), &json!(30))
         );
+    }
+
+    /// One session in the project folder `group`. The session of a helper has a plain id as its name.
+    fn write_agent(dir: &std::path::Path, group: &str, name: &str, created: u64, model: &str, output: u64, more: &[String]) {
+        let folder = dir.join("sessions").join(group).join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut lines = vec![
+            format!(r#"{{"type":"session","id":"{name}","createdAt":{created}000,"cwd":"/w/senior-AbC123"}}"#),
+            format!(r#"{{"type":"turn/start","time":{created}000,"data":{{"turn":1}}}}"#),
+            format!(r#"{{"type":"request/header","time":{created}000,"data":{{"header":{{"config":{{"model":"{model}"}}}}}}}}"#),
+            format!(r#"{{"type":"step/start","time":{created}000,"data":{{}}}}"#),
+            format!(r#"{{"type":"assistant/message","time":{}000,"data":{{"usage":{{"inputTokens":7,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#, created + 1),
+        ];
+        lines.extend(more.iter().cloned());
+        lines.push(format!(r#"{{"type":"turn/end","time":{}000,"data":{{"reason":{{"kind":"completed"}},"turn":1}}}}"#, created + 2));
+        std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
+    }
+
+    fn catalog(child: &str, time: u64, tool: &str) -> String {
+        format!(r#"{{"type":"subagent/catalog","time":{time}000,"data":{{"childId":"{child}","tool":"{tool}","name":"n","label":"l","mode":"continuable","version":3}}}}"#)
+    }
+
+    /// A planner starts a helper at once. A senior in its own work tree starts two later, and one of
+    /// them starts a helper of its own. A second worker continues the session of the planner late in
+    /// the run and starts one more.
+    fn run_with_helpers(dir: &std::path::Path) -> Arc<Dash> {
+        let late = "{\"type\":\"turn/start\",\"time\":1500000,\"data\":{\"turn\":2}}\n".to_string() + &catalog("0e-late", 1501, "start_researcher");
+        write_agent(dir, "--w-main--", "session-plan", 1000, "big", 100, &[catalog("0a-first", 1001, "start_researcher"), late]);
+        write_agent(dir, "--w-main--", "0a-first", 1001, "small", 10, &[]);
+        write_agent(dir, "--w-main--", "0e-late", 1501, "small", 50, &[]);
+        write_agent(dir, "--w-senior-AbC123--", "session-senior", 1100, "big", 200, &[catalog("0b-code", 1101, "start_code_researcher"), catalog("0c-scout", 1101, "start_scout")]);
+        write_agent(dir, "--w-senior-AbC123--", "0b-code", 1101, "small", 20, &[catalog("0d-deep", 1102, "start_code_researcher")]);
+        write_agent(dir, "--w-senior-AbC123--", "0c-scout", 1101, "tiny", 30, &[]);
+        write_agent(dir, "--w-senior-AbC123--", "0d-deep", 1102, "small", 40, &[]);
+        let mut events = String::new();
+        for (id, role, session, start, end) in [("w-1", "planner", "plan", 1000, 1010), ("w-2", "senior", "senior", 1100, 1110), ("w-3", "planner", "plan", 1500, 1510)] {
+            events.push_str(&format!("{{\"time\":{start},\"event\":\"start\",\"id\":\"{id}\",\"role\":\"{role}\",\"model\":\"big\",\"session\":\"session-{session}\"}}\n"));
+            events.push_str(&format!("{{\"time\":{end},\"event\":\"end\",\"id\":\"{id}\",\"status\":0}}\n"));
+        }
+        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+        Dash::new(Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None })
+    }
+
+    #[test]
+    fn the_helpers_of_a_worker_show_below_it_and_count_in_the_totals() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-helpers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dash = run_with_helpers(&dir);
+        let run = dash.snapshot();
+        let detail = dash.detail("h-0d-deep", true).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let list = run["workers"].as_array().unwrap();
+        let shown = |id: &str| list.iter().find(|w| w["id"] == id).unwrap_or_else(|| panic!("the worker {id} is not shown"));
+        let helper = |id: &str| {
+            let w = shown(id);
+            assert_eq!((&w["helper"], &w["state"]), (&json!(true), &json!("done")), "{id}");
+            (w["parent"].as_str().unwrap().to_string(), w["role"].as_str().unwrap().to_string(), w["model"].as_str().unwrap().to_string(), w["output"].as_u64().unwrap())
+        };
+        assert_eq!(helper("h-0a-first"), ("w-1".into(), "researcher".into(), "small".into(), 10));
+        assert_eq!(helper("h-0e-late"), ("w-3".into(), "researcher".into(), "small".into(), 50));
+        assert_eq!(helper("h-0b-code"), ("w-2".into(), "code-researcher".into(), "small".into(), 20));
+        assert_eq!(helper("h-0c-scout"), ("w-2".into(), "scout".into(), "tiny".into(), 30));
+        assert_eq!(helper("h-0d-deep"), ("h-0b-code".into(), "code-researcher".into(), "small".into(), 40));
+        assert_eq!(list.len(), 8);
+        // The numbers of a worker are its own. Its helpers at any depth stand beside them.
+        assert_eq!((&shown("w-2")["output"], &shown("w-2")["helper"]), (&json!(200), &json!(false)));
+        assert_eq!(
+            shown("w-2")["helpers"],
+            json!({"count": 3, "running": 0, "requests": 3, "input": 21, "output": 90, "cached": 0, "by": [
+            {"role": "code-researcher", "model": "small", "count": 2, "output": 60}, {"role": "scout", "model": "tiny", "count": 1, "output": 30}]})
+        );
+        assert_eq!((&shown("h-0b-code")["helpers"]["count"], &shown("w-1")["helpers"]["count"], &shown("w-3")["helpers"]["output"]), (&json!(1), &json!(1), &json!(50)));
+        assert!(shown("h-0c-scout")["helpers"].is_null());
+        // The run counts each helper once, and its totals hold them.
+        assert_eq!((&run["helpers"]["count"], &run["helpers"]["output"], &run["helpers"]["requests"]), (&json!(5), &json!(150), &json!(5)));
+        assert_eq!(run["helpers"]["by"][0], json!({"role": "code-researcher", "model": "small", "count": 2, "output": 60}));
+        assert_eq!((&run["total"]["workers"], &run["total"]["output"]), (&json!(8), &json!(100 + 200 + 150)));
+        assert_eq!((&run["by_role"]["researcher"]["workers"], &run["by_model"]["small"]["output"]), (&json!(2), &json!(120)));
+        // A helper works inside the time of its parent: it is no further worker at once.
+        assert_eq!(run["peak"], 1);
+        assert_eq!((&detail["parent"], &detail["request_list"][0]["output"], detail["messages"].as_array().map(Vec::len)), (&json!("h-0b-code"), &json!(40), Some(1)));
     }
 }

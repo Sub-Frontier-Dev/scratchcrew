@@ -1,8 +1,10 @@
 //! The state of the workers of a run: who runs, since when, in which session, with how many
 //! requests and tokens, and what their messages say. It reads the event log and the
 //! session files of the workers, and changes nothing. This module owns that reading.
+//! A helper that a worker started has no event. It is a worker of this list too: the session of
+//! its parent names it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +20,19 @@ use serde_json::{Map, Value, json};
 const QUIET: std::time::Duration = std::time::Duration::from_secs(1800);
 /// The longest text of one message in the detail view.
 const LONGEST: usize = 4000;
+/// A session without an end and without a new record for this long has ended.
+const IDLE: f64 = 120.0;
+/// The clocks of the event log and of a session can differ by this many seconds.
+const SLACK: f64 = 1.0;
+/// The start of the folder name of the session of a main agent, as crewhand names it. The session of
+/// a helper has a plain id.
+const MAIN: &str = "session-";
+/// The role of a helper whose start no session names.
+const HELPER: &str = "helper";
+
+fn is_main(name: &str) -> bool {
+    name.starts_with(MAIN)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Request {
@@ -42,6 +57,20 @@ pub(crate) struct Session {
     pub context_window: Option<u64>,
     pub first_input: String,
     pub requests: Vec<Request>,
+    /// The helpers that the agent of this session started.
+    pub helpers: Vec<Started>,
+    /// A turn started and did not end: the agent works now, or it was stopped.
+    pub in_turn: bool,
+    /// The last turn ended with an error.
+    pub failed: bool,
+}
+
+/// The start of a helper, as the session of its parent records it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Started {
+    pub child: String,
+    pub time: f64,
+    pub tool: String,
 }
 
 fn seconds(ms: &Value) -> f64 {
@@ -123,6 +152,13 @@ pub(crate) fn parse_session(text: &str) -> Session {
                 session.first_input = text_of(&data["content"]).chars().take(400).collect();
             }
             "step/start" => step = Some(time),
+            "turn/start" => (session.in_turn, session.failed) = (true, false),
+            "turn/end" => (session.in_turn, session.failed) = (false, data["reason"]["kind"] == "error"),
+            "subagent/catalog" => {
+                if let Some(child) = data["childId"].as_str() {
+                    session.helpers.push(Started { child: child.to_string(), time, tool: string(&data["tool"]) });
+                }
+            }
             "request/header" => {
                 if let Some(name) = data["header"]["config"]["model"].as_str() {
                     model = name.to_string();
@@ -180,6 +216,8 @@ pub(crate) use crate::clock::now;
 pub(crate) struct Worker {
     pub(crate) id: String,
     pub(crate) parent: Option<String>,
+    /// A worker started it with a tool, and no event tells of it.
+    pub(crate) helper: bool,
     pub(crate) role: String,
     pub(crate) model: String,
     pub(crate) task: String,
@@ -222,6 +260,7 @@ pub enum WorkerState {
 pub struct WorkerView {
     pub id: String,
     pub parent: Option<String>,
+    pub helper: bool,
     pub role: String,
     pub model: String,
     pub task: String,
@@ -354,6 +393,83 @@ fn state_of(worker: &Worker, last: Option<f64>, at: f64) -> (WorkerState, f64) {
     (state, worker.end.unwrap_or(if lost { last.unwrap_or(at) } else { at }))
 }
 
+impl Worker {
+    fn ran_at(&self, time: f64) -> bool {
+        time >= self.start - SLACK && time <= self.end.unwrap_or(f64::MAX) + SLACK
+    }
+}
+
+fn helper_id(session: &str) -> String {
+    format!("h-{session}")
+}
+
+/// The role of a helper from the tool that started it. A tool of no built-in role stands for itself.
+fn helper_role(tool: &str) -> String {
+    let role = crate::roles::BUILT_IN.iter().find(|role| crate::crewhand::start_tool(role) == tool);
+    role.map_or_else(|| if tool.is_empty() { HELPER.to_string() } else { tool.to_string() }, |role| role.to_string())
+}
+
+/// The worker of one helper. No event tells its state, so its session and its parent do: it runs
+/// while a turn of its session is open and its parent runs. An open turn without a parent that
+/// runs is a lost helper.
+fn helper(started: &Started, parent: Option<&Worker>, session: Option<&Session>, at: f64) -> Worker {
+    let last = session.map_or(started.time, |s| s.last);
+    let in_turn = session.is_none_or(|s| s.in_turn);
+    let alive = match parent {
+        Some(parent) => parent.end.is_none() && !parent.gone,
+        None => at - last <= IDLE,
+    };
+    Worker {
+        id: helper_id(&started.child),
+        parent: parent.map(|p| p.id.clone()),
+        helper: true,
+        role: helper_role(&started.tool),
+        model: session.and_then(|s| s.requests.first()).map(|r| r.model.clone()).unwrap_or_default(),
+        worktree: session.map(|s| name_of(&s.cwd)).unwrap_or_default(),
+        start: session.map(|s| s.created).filter(|created| *created > 0.0).unwrap_or(started.time),
+        end: (!in_turn).then_some(last),
+        // A helper has no exit status. A turn that ended with an error counts as a failure.
+        status: session.is_some_and(|s| s.failed).then_some(1),
+        session: Some(started.child.clone()),
+        gone: in_turn && !alive,
+        ..Worker::default()
+    }
+}
+
+/// Adds the helpers of each worker, and the helpers of those helpers, from `helpers`: the sessions
+/// of all helpers by their ids. A session that several workers continued gives a helper to the
+/// worker that ran at its start. A helper that no session of a worker names stays in the list,
+/// without a parent, so that no session of a helper is hidden.
+fn add_helpers(workers: &mut Vec<Worker>, by_id: &mut HashMap<String, Arc<Session>>, helpers: &HashMap<String, Arc<Session>>, at: f64) {
+    let mut taken: HashSet<&str> = HashSet::new();
+    let mut next = 0;
+    loop {
+        while next < workers.len() {
+            let parent = workers[next].clone();
+            next += 1;
+            let Some(session) = by_id.get(&parent.id).cloned() else { continue };
+            for started in session.helpers.iter().filter(|s| parent.ran_at(s.time)) {
+                let own = helpers.get_key_value(&started.child);
+                // A session without a file yet is a helper too. One that a worker has is no second helper.
+                if own.is_some_and(|(name, _)| !taken.insert(name)) || workers.iter().any(|w| w.id == helper_id(&started.child)) {
+                    continue;
+                }
+                workers.push(helper(started, Some(&parent), own.map(|(_, s)| s.as_ref()), at));
+                by_id.extend(own.map(|(name, s)| (helper_id(name), s.clone())));
+            }
+        }
+        // The oldest one first: it can be the parent of the others.
+        let alone = helpers.iter().filter(|(name, _)| !taken.contains(name.as_str())).min_by(|a, b| a.1.created.total_cmp(&b.1.created).then(a.0.cmp(b.0)));
+        let Some((name, own)) = alone else { break };
+        taken.insert(name);
+        workers.push(helper(&Started { child: name.clone(), time: own.created, tool: String::new() }, None, Some(own), at));
+        by_id.insert(helper_id(name), own.clone());
+    }
+}
+
+/// A session file: its project folder, the name of its own folder, and the file.
+type SessionFile = (String, String, PathBuf);
+
 struct Read {
     size: u64,
     time: Option<SystemTime>,
@@ -424,7 +540,7 @@ impl Workers {
         Some(session)
     }
 
-    fn session_files(&self, since: f64) -> Vec<(String, String, PathBuf)> {
+    fn session_files(&self, since: f64) -> Vec<SessionFile> {
         let mut found = Vec::new();
         let Ok(groups) = std::fs::read_dir(&self.sessions) else { return found };
         for group in groups.flatten() {
@@ -432,9 +548,6 @@ impl Workers {
             let Ok(entries) = std::fs::read_dir(&group_path) else { continue };
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with("session-") {
-                    continue;
-                }
                 let Some(file) = session_file(&entry.path()) else { continue };
                 if modified(&file).map(epoch).unwrap_or(0.0) < since {
                     continue;
@@ -447,14 +560,16 @@ impl Workers {
 
     pub(crate) fn workers(&self) -> (Vec<Worker>, HashMap<String, Arc<Session>>) {
         let mut workers = from_events(self.events());
-        let by_id = self.with_sessions(&mut workers);
+        let since = self.since.or_else(|| workers.iter().map(|w| w.start).reduce(f64::min)).unwrap_or(now() - 86400.0);
+        let files = self.session_files(since - 60.0);
+        let mut by_id = self.with_sessions(&mut workers, &files);
+        let helpers = files.iter().filter(|(_, name, _)| !is_main(name)).filter_map(|(_, name, file)| Some((name.clone(), self.session(file)?))).collect();
+        add_helpers(&mut workers, &mut by_id, &helpers, now());
         workers.sort_by(|a, b| a.start.total_cmp(&b.start));
         (workers, by_id)
     }
 
-    fn with_sessions(&self, workers: &mut Vec<Worker>) -> HashMap<String, Arc<Session>> {
-        let since = self.since.or_else(|| workers.iter().map(|w| w.start).reduce(f64::min)).unwrap_or(now() - 86400.0);
-        let files = self.session_files(since - 60.0);
+    fn with_sessions(&self, workers: &mut Vec<Worker>, files: &[SessionFile]) -> HashMap<String, Arc<Session>> {
         let mut by_id: HashMap<String, Arc<Session>> = HashMap::new();
         let mut claimed: Vec<String> = Vec::new();
         for worker in workers.iter_mut() {
@@ -465,7 +580,7 @@ impl Workers {
                 files
                     .iter()
                     // Compare the folder names only, so that a copy of the sessions in another place works too.
-                    .filter(|(group, _, _)| worker.sessions.as_deref().is_none_or(|s| name_of(s.trim_end_matches('/')) == name_of(group)))
+                    .filter(|(group, name, _)| is_main(name) && worker.sessions.as_deref().is_none_or(|s| name_of(s.trim_end_matches('/')) == name_of(group)))
                     .filter_map(|(_, _, f)| self.session(f))
                     .filter(|s| s.first_input.contains(mark.as_str()))
                     .max_by(|a, b| a.created.total_cmp(&b.created))
@@ -484,8 +599,8 @@ impl Workers {
         // Sessions without an event are workers too, such as those of a run without an event log.
         // The session of an earlier try of a worker carries the mark of that worker. It is no worker.
         let marks: Vec<String> = workers.iter().filter_map(|w| w.mark.clone()).collect();
-        for (_, name, file) in &files {
-            if claimed.contains(name) {
+        for (_, name, file) in files {
+            if !is_main(name) || claimed.contains(name) {
                 continue;
             }
             let Some(session) = self.session(file) else { continue };
@@ -499,7 +614,7 @@ impl Workers {
                 model: session.requests.first().map(|r| r.model.clone()).unwrap_or_default(),
                 worktree: name_of(&session.cwd),
                 start: session.created,
-                end: (now() - session.last > 120.0).then_some(session.last),
+                end: (now() - session.last > IDLE).then_some(session.last),
                 session: Some(name.clone()),
                 ..Worker::default()
             });
@@ -511,7 +626,7 @@ impl Workers {
     pub(crate) fn requests<'a>(worker: &Worker, session: Option<&'a Arc<Session>>) -> Vec<&'a Request> {
         let Some(session) = session else { return Vec::new() };
         let end = worker.end.unwrap_or(f64::MAX);
-        session.requests.iter().filter(|r| r.done >= worker.start - 1.0 && r.sent <= end + 1.0).collect()
+        session.requests.iter().filter(|r| r.done >= worker.start - SLACK && r.sent <= end + SLACK).collect()
     }
 
     pub(crate) fn view(worker: &Worker, session: Option<&Arc<Session>>, at: f64) -> WorkerView {
@@ -537,6 +652,7 @@ impl Workers {
         WorkerView {
             id: worker.id.clone(),
             parent: worker.parent.clone(),
+            helper: worker.helper,
             role: worker.role.clone(),
             model: worker.model.clone(),
             task: worker.task.clone(),
@@ -718,5 +834,94 @@ mod tests {
         assert_eq!((first.sent, first.done, first.output, first.cached), (1000.003, 1004.003, 200, 100));
         assert_eq!(first.tools, vec!["bash".to_string()]);
         assert_eq!((session.requests[1].sent, session.requests[1].model.as_str()), (1005.0, "small"));
+    }
+
+    fn agent(created: f64, started: &[(&str, f64, &str)], in_turn: bool, failed: bool) -> Arc<Session> {
+        let helpers = started.iter().map(|(child, time, tool)| Started { child: child.to_string(), time: *time, tool: tool.to_string() }).collect();
+        Arc::new(Session { created, last: created + 5.0, helpers, in_turn, failed, ..Session::default() })
+    }
+
+    fn worker(id: &str, start: f64, end: Option<f64>) -> Worker {
+        Worker { id: id.into(), start, end, ..Worker::default() }
+    }
+
+    #[test]
+    fn a_helper_is_a_worker_below_the_worker_that_ran_at_its_start() {
+        // Two workers continued the session of the planner, one after the other. A senior runs in its own session.
+        let mut workers = vec![worker("w-1", 100.0, Some(200.0)), worker("w-2", 300.0, Some(400.0)), worker("w-3", 300.0, None)];
+        let planner = agent(100.0, &[("a", 150.0, "start_researcher"), ("b", 350.0, "start_code_researcher")], false, false);
+        let senior = agent(300.0, &[("c", 320.0, "start_scout"), ("f", 340.0, "start_of_a_role"), ("c", 345.0, "start_scout")], true, false);
+        let mut by_id: HashMap<String, Arc<Session>> = [("w-1".to_string(), planner.clone()), ("w-2".to_string(), planner), ("w-3".to_string(), senior)].into();
+        // The helper c started a helper of its own. No session names e. The session of f has no file yet.
+        let helpers: HashMap<String, Arc<Session>> = [
+            ("a".to_string(), agent(150.0, &[], false, false)),
+            ("b".to_string(), agent(350.0, &[], false, false)),
+            ("c".to_string(), agent(320.0, &[("d", 330.0, "start_code_researcher")], true, false)),
+            ("d".to_string(), agent(330.0, &[], true, false)),
+            ("e".to_string(), agent(500.0, &[], false, false)),
+        ]
+        .into();
+        add_helpers(&mut workers, &mut by_id, &helpers, 600.0);
+        let mut found: Vec<(&str, Option<&str>, &str)> = workers.iter().filter(|w| w.helper).map(|w| (w.id.as_str(), w.parent.as_deref(), w.role.as_str())).collect();
+        found.sort();
+        let expected = [
+            ("h-a", Some("w-1"), "researcher"),
+            ("h-b", Some("w-2"), "code-researcher"),
+            ("h-c", Some("w-3"), "scout"),
+            ("h-d", Some("h-c"), "code-researcher"),
+            ("h-e", None, "helper"),
+            ("h-f", Some("w-3"), "start_of_a_role"),
+        ];
+        assert_eq!(found, expected);
+        assert_eq!(workers.iter().filter(|w| !w.helper).count(), 3);
+        assert!(["h-a", "h-b", "h-c", "h-d", "h-e"].iter().all(|id| by_id.contains_key(*id)) && !by_id.contains_key("h-f"));
+    }
+
+    #[test]
+    fn a_helper_runs_while_its_turn_is_open_and_its_parent_runs() {
+        let started = Started { child: "a".into(), time: 100.0, tool: "start_scout".into() };
+        let runs = worker("w-1", 50.0, None);
+        let ended = worker("w-1", 50.0, Some(300.0));
+        let gone = Worker { gone: true, ..worker("w-1", 50.0, None) };
+        // The session had its last record at 105.
+        let cases = [
+            ("an open turn below a parent that runs", Some(&runs), true, false, 110.0, WorkerState::Running),
+            ("an open turn below a parent that ended", Some(&ended), true, false, 310.0, WorkerState::Lost),
+            ("an open turn below a parent whose process is gone", Some(&gone), true, false, 110.0, WorkerState::Lost),
+            ("a turn that ended, while the parent still runs", Some(&runs), false, false, 110.0, WorkerState::Done),
+            ("a turn that ended with an error", Some(&runs), false, true, 110.0, WorkerState::Failed),
+            ("an open turn without a parent, with a new record", None, true, false, 110.0, WorkerState::Running),
+            ("an open turn without a parent, quiet for long", None, true, false, 105.0 + IDLE + 1.0, WorkerState::Lost),
+            ("a turn that ended without a parent", None, false, false, 110.0, WorkerState::Done),
+        ];
+        for (name, parent, in_turn, failed, at, state) in cases {
+            let session = agent(100.0, &[], in_turn, failed);
+            let view = Workers::view(&helper(&started, parent, Some(&session), at), Some(&session), at);
+            assert_eq!((view.state, view.start, view.helper), (state, 100.0, true), "{name}");
+        }
+        // Without a session file the start is the time in the session of the parent.
+        let view = Workers::view(&helper(&started, Some(&runs), None, 110.0), None, 110.0);
+        assert_eq!((view.state, view.start, view.requests), (WorkerState::Running, 100.0, 0));
+    }
+
+    #[test]
+    fn a_session_names_its_helpers_and_tells_if_a_turn_is_open() {
+        let head = r#"{"type":"session","id":"session-1","createdAt":1000000,"cwd":"/w/senior-AbC123","delegationDepth":0}"#;
+        let catalog = r#"{"type":"subagent/catalog","time":1004000,"data":{"childId":"0254306d","cwd":"/w/senior-AbC123","label":"Map it","mode":"continuable","name":"map","tool":"start_code_researcher","version":3}}"#;
+        let start = r#"{"type":"turn/start","time":1001000,"data":{"turn":1}}"#;
+        let completed = r#"{"type":"turn/end","time":1009000,"data":{"reason":{"kind":"completed"},"turn":1}}"#;
+        let error = r#"{"type":"turn/end","time":1009000,"data":{"reason":{"kind":"error","error":{"message":"no answer","code":"x"}},"turn":1}}"#;
+        let open = parse_session(&[head, start, catalog].join("\n"));
+        assert_eq!(open.helpers, [Started { child: "0254306d".into(), time: 1004.0, tool: "start_code_researcher".into() }]);
+        assert_eq!((open.in_turn, open.failed), (true, false));
+        let done = parse_session(&[head, start, catalog, completed].join("\n"));
+        assert_eq!((done.in_turn, done.failed, done.helpers.len()), (false, false, 1));
+        let failed = parse_session(&[head, start, error].join("\n"));
+        assert_eq!((failed.in_turn, failed.failed), (false, true));
+        // A session that a second turn continues works again, and its old error is over.
+        let again = parse_session(&[head, start, error, start].join("\n"));
+        assert_eq!((again.in_turn, again.failed), (true, false));
+        // A record that is cut in the middle of a write names no helper.
+        assert!(parse_session(&[head, &catalog[..catalog.len() - 40]].join("\n")).helpers.is_empty());
     }
 }

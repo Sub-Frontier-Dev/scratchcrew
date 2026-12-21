@@ -15,6 +15,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::thinking::{Lengths, Split, Thinking};
 use crate::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
 use tokio_util::sync::CancellationToken;
 
@@ -65,7 +66,8 @@ impl Dash {
         }
         let mut by_role: Map<String, Value> = Map::new();
         let mut by_model: Map<String, Value> = Map::new();
-        let mut zero = json!({"workers": 0, "requests": 0, "compactions": 0, "input": 0, "output": 0, "cached": 0, "seconds": 0.0});
+        let mut zero =
+            json!({"workers": 0, "requests": 0, "compactions": 0, "input": 0, "output": 0, "cached": 0, "thinking": 0, "thinking_estimated": 0, "output_split": 0, "seconds": 0.0});
         for key in INDEX_COUNTS {
             zero[key] = json!(0);
         }
@@ -154,26 +156,38 @@ impl Dash {
     fn orchestrator(&self) -> Value {
         let Some(path) = &self.sources.orchestrator else { return Value::Null };
         let Ok(text) = std::fs::read_to_string(path) else { return Value::Null };
-        let (mut turns, mut input, mut output, mut cached, mut written) = (0u64, 0u64, 0u64, 0u64, 0u64);
-        let mut seen = std::collections::HashSet::new();
+        let (mut turns, mut input, mut cached, mut written) = (0u64, 0u64, 0u64, 0u64);
+        // The blocks of one answer come in several lines with the same id and the same usage. The
+        // lengths of all its lines count for the estimate of its thinking.
+        let mut answers: Vec<(u64, Lengths)> = Vec::new();
+        let mut by_id: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for line in text.lines() {
             let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
             if record["type"] != "assistant" {
                 continue;
             }
-            // One answer can come in several lines with the same id and the same usage.
             let id = record["message"]["id"].as_str().unwrap_or("").to_string();
-            if !id.is_empty() && !seen.insert(id) {
+            let lengths = Lengths::of_claude(&record["message"]["content"]);
+            if !id.is_empty()
+                && let Some(&at) = by_id.get(&id)
+            {
+                answers[at].1 = answers[at].1.plus(lengths);
                 continue;
             }
             let usage = &record["message"]["usage"];
             turns += 1;
             input += usage["input_tokens"].as_u64().unwrap_or(0);
-            output += usage["output_tokens"].as_u64().unwrap_or(0);
             cached += usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
             written += usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            by_id.insert(id, answers.len());
+            answers.push((usage["output_tokens"].as_u64().unwrap_or(0), lengths));
         }
-        json!({"turns": turns, "input": input, "output": output, "cached": cached, "cache_written": written})
+        let mut split = Split::default();
+        for (output, lengths) in &answers {
+            split.add(*output, Thinking::estimate(*output, *lengths));
+        }
+        json!({"turns": turns, "input": input, "output": split.output_split, "cached": cached, "cache_written": written,
+               "thinking": split.thinking, "thinking_estimated": split.thinking_estimated, "output_split": split.output_split})
     }
 
     pub fn detail(&self, id: &str, messages: bool) -> Option<Value> {
@@ -193,7 +207,16 @@ impl Dash {
 fn add(entry: &mut Value, worker: &WorkerView) {
     let mut plus = |key: &str, n: u64| entry[key] = json!(entry[key].as_u64().unwrap_or(0) + n);
     plus("workers", 1);
-    for (key, n) in [("requests", worker.requests), ("compactions", worker.compactions as u64), ("input", worker.input), ("output", worker.output), ("cached", worker.cached)] {
+    for (key, n) in [
+        ("requests", worker.requests),
+        ("compactions", worker.compactions as u64),
+        ("input", worker.input),
+        ("output", worker.output),
+        ("cached", worker.cached),
+        ("thinking", worker.split.thinking),
+        ("thinking_estimated", worker.split.thinking_estimated),
+        ("output_split", worker.split.output_split),
+    ] {
         plus(key, n);
     }
     for key in INDEX_COUNTS {
@@ -331,5 +354,66 @@ mod tests {
         assert!(run["workers"].as_array().unwrap().iter().find(|w| w["id"] == "w-2").unwrap()["index"].is_null());
         assert_eq!((&run["by_role"]["coder"]["index_lookups"], &run["total"]["notes_followed"]), (&json!(5), &json!(2)));
         assert_eq!(run["workers"][0]["web"]["hit_bytes"], 10);
+    }
+
+    fn write_session(dir: &std::path::Path, n: u32, role: &str, content: &str, usage: &str) {
+        let folder = dir.join("sessions").join(format!("--w{n}--")).join(format!("session-{n}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let lines = [
+            format!(r#"{{"type":"session","id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}"}}"#),
+            r#"{"type":"step/start","time":1001000,"data":{}}"#.to_string(),
+            format!(r#"{{"type":"assistant/message","time":1002000,"data":{{"usage":{usage},"message":{{"content":{content}}}}}}}"#),
+        ];
+        std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
+    }
+
+    #[test]
+    fn the_output_is_split_into_thinking_by_the_reported_count_or_an_estimate() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-thinking-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let think = format!(r#"{{"type":"reasoning","text":"{}"}}"#, "t".repeat(300));
+        let text = format!(r#"{{"type":"text","text":"{}"}}"#, "o".repeat(100));
+        // A count of the server, which beats the lengths of the parts.
+        write_session(&dir, 1, "coder", &format!("[{think},{text}]"), r#"{"inputTokens":5,"outputTokens":1000,"reasoningTokens":900}"#);
+        // The same message of a crewhand without the field: an estimate from the lengths.
+        write_session(&dir, 2, "senior", &format!("[{think},{text}]"), r#"{"inputTokens":5,"outputTokens":1000,"cacheReadTokens":0}"#);
+        // No thinking at all.
+        write_session(&dir, 3, "researcher", &format!("[{text}]"), r#"{"inputTokens":5,"outputTokens":400}"#);
+        let claude = [
+            format!(r#"{{"type":"assistant","message":{{"id":"m1","usage":{{"output_tokens":100}},"content":[{{"type":"thinking","thinking":"{}"}}]}}}}"#, "a".repeat(30)),
+            format!(r#"{{"type":"assistant","message":{{"id":"m1","usage":{{"output_tokens":100}},"content":[{{"type":"text","text":"{}"}}]}}}}"#, "b".repeat(70)),
+        ];
+        std::fs::write(dir.join("claude.jsonl"), claude.join("\n")).unwrap();
+        let mut events = String::new();
+        for (n, role) in [(1, "coder"), (2, "senior"), (3, "researcher")] {
+            events.push_str(&format!("{{\"time\":1000,\"event\":\"start\",\"id\":\"w-{n}\",\"role\":\"{role}\",\"model\":\"m\"}}\n"));
+            events.push_str(&format!("{{\"time\":1003,\"event\":\"end\",\"id\":\"w-{n}\",\"status\":0,\"session\":\"session-{n}\"}}\n"));
+        }
+        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+        let dash = Dash::new(Sources {
+            events: Some(dir.join("events.jsonl")),
+            sessions: dir.join("sessions"),
+            scheduler: None,
+            orchestrator: Some(dir.join("claude.jsonl")),
+            since: Some(0.0),
+            web_cache: None,
+        });
+        let run = dash.snapshot();
+        let detail = dash.detail("w-2", false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let role =
+            |name: &str| (&run["by_role"][name]["output"], &run["by_role"][name]["thinking"], &run["by_role"][name]["thinking_estimated"], &run["by_role"][name]["output_split"]);
+        assert_eq!(role("coder"), (&json!(1000), &json!(900), &json!(0), &json!(1000)), "the count of the server is used and is no estimate");
+        assert_eq!(role("senior"), (&json!(1000), &json!(750), &json!(750), &json!(1000)), "without the field the output is shared by the lengths");
+        assert_eq!(role("researcher"), (&json!(400), &json!(0), &json!(0), &json!(400)), "no thinking text and no count: none, and no estimate");
+        assert_eq!((&run["total"]["output"], &run["total"]["thinking"], &run["total"]["thinking_estimated"]), (&json!(2400), &json!(1650), &json!(750)));
+        let worker = run["workers"].as_array().unwrap().iter().find(|w| w["id"] == "w-2").unwrap();
+        assert_eq!((&worker["thinking"], &worker["thinking_estimated"], &worker["output_split"]), (&json!(750), &json!(750), &json!(1000)));
+        assert_eq!((&detail["request_list"][0]["thinking"], &detail["request_list"][0]["thinking_estimated"]), (&json!(750), &json!(true)));
+        // One answer in two lines: the lengths of both count, and its usage counts once.
+        assert_eq!(
+            (&run["orchestrator"]["turns"], &run["orchestrator"]["output"], &run["orchestrator"]["thinking"], &run["orchestrator"]["thinking_estimated"]),
+            (&json!(1), &json!(100), &json!(30), &json!(30))
+        );
     }
 }

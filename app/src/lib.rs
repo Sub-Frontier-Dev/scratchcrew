@@ -60,6 +60,7 @@ pub mod source_fetch;
 pub mod steps;
 pub mod take;
 pub mod testing;
+pub mod thinking;
 pub mod user_hooks;
 pub mod vars;
 pub mod webcache;

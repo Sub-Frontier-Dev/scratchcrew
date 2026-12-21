@@ -59,6 +59,8 @@
   <div class="stat"><b id="s-speed">-</b><span>output tokens/s, last 30 s</span></div>
   <div class="stat"><b id="s-in">-</b><span>input tokens</span></div>
   <div class="stat"><b id="s-out">-</b><span>output tokens</span></div>
+  <div class="stat"><b id="s-think">-</b><span id="s-think-label">of it thinking</span></div>
+  <div class="stat"><b id="s-answer">-</b><span>of it answer and tool calls</span></div>
   <div class="stat"><b id="s-cached">-</b><span>cached tokens</span></div>
   <div class="stat"><b id="s-compact">-</b><span>compactions</span></div>
   <div class="stat" id="scratchcrew-stat" hidden><b id="s-scratchcrew">-</b><span>orchestrator turns / output</span></div>
@@ -99,6 +101,16 @@ const ROLE_COLORS = {
 };
 const color = r => ROLE_COLORS[r] || "#888";
 const $ = id => document.getElementById(id);
+// The thinking in the output of v (a total, a worker or an orchestrator): "~1.16M (73%, estimated)".
+// A "~" marks a number that holds an estimate. The percent is of the output that has a split.
+const splitOf = v => {
+  const whole = v.output_split || 0, think = v.thinking || 0, est = v.thinking_estimated || 0;
+  if (!whole) return {think: "-", answer: "-", note: ""};
+  const thinkPct = Math.round(think / whole * 100);
+  const note = est ? (est >= think ? "estimated" : "partly estimated") : "";
+  const mark = est ? "~" : "";
+  return {think: `${mark}${fmt(think)} (${thinkPct}%${note ? ", " + note : ""})`, answer: `${mark}${fmt(whole - think)} (${100 - thinkPct}%)`, note};
+};
 const fmt = n => n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(2) + "G" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n));
 const dur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`; };
 const clock = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "-";
@@ -114,9 +126,13 @@ function header(run) {
   $("s-speed").textContent = Math.round(run.output_per_second);
   $("s-in").textContent = fmt(t.input);
   $("s-out").textContent = fmt(t.output);
+  const split = splitOf(t);
+  $("s-think").textContent = split.think;
+  $("s-answer").textContent = split.answer;
+  $("s-think-label").title = split.note ? "An estimate from the lengths of the thinking and of the other parts, for the answers whose server gave no count." : "";
   $("s-cached").textContent = fmt(t.cached);
   $("s-compact").textContent = t.compactions || 0;
-  if (run.orchestrator) { $("scratchcrew-stat").hidden = false; $("s-scratchcrew").textContent = `${run.orchestrator.turns} / ${fmt(run.orchestrator.output)}`; }
+  if (run.orchestrator) { $("scratchcrew-stat").hidden = false; $("s-scratchcrew").textContent = `${run.orchestrator.turns} / ${fmt(run.orchestrator.output)}, thinking ${splitOf(run.orchestrator).think}`; }
   const web = run.web_cache && run.web_cache.run;
   if (web) { $("web-stat").hidden = false; $("s-web").textContent = `${web.hits} / ${web.misses}, ${fmt(web.hit_bytes)}`; }
   $("s-updated").textContent = "updated " + clock(run.now);
@@ -205,12 +221,12 @@ function planGraph(run) {
 }
 
 function workersTable(run) {
-  const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
+  const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
   const rows = [...run.workers].reverse().map(w => `<tr class="click ${w.id === selected ? "sel" : ""}" data-id="${esc(w.id)}">
     <td><i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)}${w.retry ? " <span class=muted>retry</span>" : ""}</td>
     <td class="left">${esc(w.model)}</td><td class="left">${w.task_no ? "T" + w.task_no + " " : ""}<span class="muted">${esc(w.task)}</span></td>
     <td class="left state-${w.state}">${w.state}${w.report ? ` <span class="muted">${esc(w.report)}</span>` : ""}</td>
-    <td>${clock(w.start)}</td><td>${dur(w.seconds)}</td><td>${w.requests}</td><td>${fmt(w.input)}</td><td>${fmt(w.output)}</td><td>${fmt(w.cached)}</td>
+    <td>${clock(w.start)}</td><td>${dur(w.seconds)}</td><td>${w.requests}</td><td>${fmt(w.input)}</td><td>${fmt(w.output)}</td><td>${splitOf(w).think}</td><td>${fmt(w.cached)}</td>
     <td>${w.output_per_second ? w.output_per_second.toFixed(1) : "-"}</td>
     <td>${w.context_used ? Math.round(w.context_used * 100) + "%" : "-"}</td>
     <td>${w.compactions || "-"}</td>
@@ -223,10 +239,10 @@ function workersTable(run) {
 }
 
 function totals(id, map) {
-  const head = `<tr><th class="left">name</th><th>workers</th><th>worker time</th><th>requests</th><th>compactions</th><th>in</th><th>out</th><th>cached</th><th>index / by hand</th><th>notes followed</th><th class="left">share of output</th></tr>`;
+  const head = `<tr><th class="left">name</th><th>workers</th><th>worker time</th><th>requests</th><th>compactions</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>index / by hand</th><th>notes followed</th><th class="left">share of output</th></tr>`;
   const all = Object.values(map).reduce((a, v) => a + (v.output || 0), 0) || 1;
   const rows = Object.entries(map).sort((a, b) => b[1].output - a[1].output).map(([k, v]) => `<tr><td>${id === "roles" ? `<i class="dot" style="background:${color(k)}"></i>` : ""}${esc(k)}</td>
-    <td>${v.workers}</td><td>${dur(v.seconds)}</td><td>${v.requests}</td><td>${v.compactions || 0}</td><td>${fmt(v.input)}</td><td>${fmt(v.output)}</td><td>${fmt(v.cached)}</td>
+    <td>${v.workers}</td><td>${dur(v.seconds)}</td><td>${v.requests}</td><td>${v.compactions || 0}</td><td>${fmt(v.input)}</td><td>${fmt(v.output)}</td><td>${splitOf(v).think}</td><td>${fmt(v.cached)}</td>
     <td>${(v.index_lookups || 0) + " / " + (v.hand_reads || 0)}</td><td>${v.index_notes ? v.notes_followed + " of " + v.index_notes : "-"}</td>
     <td class="left"><div class="bars"><div style="width:${(v.output / all * 100).toFixed(1)}%;background:${id === "roles" ? color(k) : "var(--accent)"}"></div></div></td></tr>`).join("");
   $(id).innerHTML = head + rows;
@@ -258,9 +274,9 @@ async function detail() {
   $("d-title").innerHTML = `<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)} ${w.task_no ? "task " + w.task_no : ""} <span class="muted">${esc(w.model)} · ${esc(w.worktree)} · ${esc(w.session || "")}</span> <button id="close">close</button> <button id="msgs">${showMessages ? "hide messages" : "show messages"}</button>`;
   $("close").onclick = () => { selected = null; $("detail").classList.remove("open"); if (lastRun) { timeline(lastRun); workersTable(lastRun); } };
   $("msgs").onclick = () => { showMessages = !showMessages; detail(); };
-  const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;
-  const rows = (w.request_list || []).map(q => `<tr><td>${clock(q.sent)}</td><td>${q.seconds.toFixed(1)} s</td><td>${fmt(q.input)}</td><td>${fmt(q.output)}</td><td>${fmt(q.cached)}</td><td>${q.output_per_second.toFixed(1)}</td><td class="left">${esc(q.tools.join(", "))}</td></tr>`).join("");
-  let body = `<p class="muted">${w.state}, ${dur(w.seconds)}, ${w.requests} requests, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p><table>${head}${rows}</table>`;
+  const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>thinking</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;
+  const rows = (w.request_list || []).map(q => `<tr><td>${clock(q.sent)}</td><td>${q.seconds.toFixed(1)} s</td><td>${fmt(q.input)}</td><td>${fmt(q.output)}</td><td>${q.thinking_estimated ? "~" : ""}${fmt(q.thinking)}</td><td>${fmt(q.cached)}</td><td>${q.output_per_second.toFixed(1)}</td><td class="left">${esc(q.tools.join(", "))}</td></tr>`).join("");
+  let body = `<p class="muted">${w.state}, ${dur(w.seconds)}, ${w.requests} requests, output ${fmt(w.output)}, of it thinking ${splitOf(w).think}, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p><table>${head}${rows}</table>`;
   if (showMessages && Array.isArray(w.messages)) {
     body += w.messages.map(m => `<div class="msg"><span class="who">${esc(m.who)} · ${clock(m.time)}${m.cut ? " · cut" : ""}</span><pre>${esc(m.text)}</pre></div>`).join("");
   }

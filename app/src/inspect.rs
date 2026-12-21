@@ -106,7 +106,7 @@ fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u
     let last = worker.last_request.map_or("no answer yet".to_string(), |t| format!("last answer {} ago", minutes(at - t)));
     let state = serde_json::to_value(worker.state).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let mut out = format!(
-        "{}  {}  {}  {} {}  {}  {} requests, {} output tokens, context {:.0}%\n",
+        "{}  {}  {}  {} {}  {}  {} requests, {} output tokens{}, context {:.0}%\n",
         worker.id,
         worker.role,
         task,
@@ -115,6 +115,7 @@ fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u
         last,
         worker.requests,
         worker.output,
+        worker.split.phrase(),
         worker.context_used * 100.0
     );
     if let Some(pid) = worker.pid.filter(|_| worker.state == WorkerState::Running) {
@@ -203,6 +204,7 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::thinking::Split;
 
     #[test]
     fn the_short_list_drops_a_lost_worker_an_hour_after_its_last_sign() {
@@ -268,5 +270,8 @@ mod tests {
         };
         let line = describe(&worker, 1000.0 + 600.0, &std::collections::HashMap::new());
         assert_eq!(line, "w-1  coder  task 4  running 60 min  last answer 10 min ago  40 requests, 9000 output tokens, context 42%\n");
+        let split = Split { thinking: 6000, thinking_estimated: 6000, output_split: 9000 };
+        let line = describe(&WorkerView { split, ..worker }, 1000.0 + 600.0, &std::collections::HashMap::new());
+        assert!(line.contains("40 requests, 9000 output tokens, of it thinking ~6000 (67%, estimated), context 42%"), "{line}");
     }
 }

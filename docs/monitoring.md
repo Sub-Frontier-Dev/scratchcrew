@@ -19,6 +19,10 @@ The page shows:
 - The detail of one worker: each request with its time, tokens and speed, and its messages.
 - Totals by role and by model.
 
+Every output count comes with its split into thinking and the rest. The header shows how many output tokens were thinking and how many were answer and tool calls, each with its share. The tables of workers, roles and models, the requests of one worker and the orchestrator in the header show the thinking beside the output, for example `1.16M (73%)`. The output count itself stays the whole number, thinking included, because the model servers count and price that number.
+
+The split comes from the count that the model server reports, if the worker harness records it. Without a count, the page estimates the thinking from the length of the thinking text against the length of the other parts of each answer. A number that holds an estimate has a `~` before it and the word `estimated` or `partly estimated` after it. An answer without thinking text and without a count counts as no thinking. The orchestrator's own session has no count, so its thinking is always an estimate. The JSON of `/api/run` and `/api/workers/ID` has `thinking`, `thinking_estimated` and `output_split` beside `output`. `output_split` is the part of the output that has a split, and the percent is of that part. The commands `scratchcrew workers` and `scratchcrew worker ID` show the same split in the line of each worker.
+
 Useful options:
 
 | Option | Meaning |

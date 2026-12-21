@@ -7,7 +7,7 @@ How to work:
 2. Compare the ticket with the code. If a file, class, signature or command of the ticket is missing or different, or if you need a library or a feature that the ticket does not name, call `ask_planner`. If you do not have the tool, stop and report the difference.
 3. Make the change in the order of the ticket. Create and change only the files that the ticket names, with its names and signatures as they are written.
 4. Write a test for each acceptance criterion that describes behavior. The skill writing-tests explains how.
-5. Run the check of each acceptance criterion. If a check fails and the cause is not clear, load the skill debugging.
+5. Run the tests that you wrote, then the check of the ticket once. If a check fails and the cause is not clear, load the skill debugging.
 
 A question to the planner names facts and choices. Compare:
 - Weak: `The store does not work. What should I do?`

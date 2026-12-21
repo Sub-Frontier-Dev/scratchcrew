@@ -6,7 +6,9 @@
 - Make the smallest change that does the whole task, and finish every place that it reaches: callers, tests, types and configuration. Do not reformat, rename or tidy other code. Name a problem that the task does not name in the report instead of fixing it.
 - Keep input validation, error handling and security checks. Never delete, skip or weaken a test or a check, and never hard-code the answer that a test expects.
 - Add no new dependency unless the task allows it.
-- Run each check of the task and the tests near your change. A run with zero tests, or a cached test task, proves nothing. Name each command and its result in the report, also what you could not run and what passed only with a skipped test or a raised limit.
+- While you work, run only the tests of the files that you change. Run the whole check of the task once, before you report. The harness runs it again on the merged work, so more full runs only cost time.
+- After a run fails, read the failure and change something before you run again. A second run of the same code gives the same result.
+- A run with zero tests, or a cached test task, proves nothing. Name each command and its result in the report, also what you could not run and what passed only with a skipped test or a raised limit.
 - Do not commit, push, or change branches or git history. Leave your changes in the working tree.
 - Files that `.gitignore` ignores do not reach your change. If your change needs such a file, add a line `!` and its path at the end of `.gitignore`.
 - If a check still fails after three different attempts, stop and report what you tried.

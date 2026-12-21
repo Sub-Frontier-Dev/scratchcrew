@@ -262,6 +262,7 @@ The plan decides most of a run, so it gets reviews before any worker starts.
 | `final_review` | `true` | One `final-reviewer` builds and runs the product after the last iteration. With it off, the run ends after its last iteration, and scratchcrew refuses to start a `final-reviewer`. |
 | `iteration_runs_product` | `false` | The review of each iteration also builds and runs the product. Off, it reads the merged change against the plan and the specification, and only the final review runs the product. Turn it on if the faults of your product show mostly when it starts, such as one that runs in containers. |
 | `iteration_review` | `"auto"` | When a `reviewer` reads the merged change of a plan. `"auto"` leaves this review out for a plan of at most 8 tasks, which goes to the final review. The two reviews read the same change of a small plan, and each brings a round of fixes. Without a final review, `"auto"` keeps it. `"always"` runs it for every plan, and `"never"` for none. |
+| `direct_fixes` | `6` | The most `must fix` and `should fix` findings of a review that one worker fixes in one session. `scratchcrew plan fixes` writes the plan of that one task. A larger report goes to the planner, which cuts it into fix tasks. `0` sends every report to the planner. |
 
 ### `[docs]`
 

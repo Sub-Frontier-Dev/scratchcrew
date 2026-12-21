@@ -69,6 +69,7 @@ The files of `worker/prompts` reach these roles:
 | `review-iteration.md` | The reviewer of an iteration. If the setting `iteration_runs_product` is on, its task also holds `review-run.md`. |
 | `final-reviewer.md`, `review-run.md` | The final reviewer |
 | `task-review.md` | The task of a `task-reviewer`, filled by `scratchcrew` |
+| `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
 | `code-index.md` | Every role that plans, researches or reviews. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
 

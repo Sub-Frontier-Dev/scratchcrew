@@ -338,6 +338,22 @@ pub(crate) enum PlanAction {
         #[arg(long)]
         checklist: Option<PathBuf>,
     },
+    /// Write the plan for a small set of review findings, without a planner
+    ///
+    /// If the report has few findings that name their files, the output is a plan of one task:
+    /// one worker fixes them in one session. Run it in the repository, then run the plan with
+    /// `scratchcrew run`. Exit status 3 if the report is too large for one worker. The reason is on
+    /// standard error, and the report then goes to the planner.
+    Fixes {
+        /// The report of the review
+        report: PathBuf,
+        /// The plan whose work the review read
+        #[arg(long)]
+        plan: PathBuf,
+        /// The command that proves the work. Default: the check of the last task of the plan
+        #[arg(long)]
+        check: Option<String>,
+    },
 }
 
 /// The arguments of `scratchcrew ask`.

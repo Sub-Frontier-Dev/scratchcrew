@@ -95,7 +95,7 @@ async fn with_settings(task: Task) -> Result<()> {
             Ok(())
         }
         Task::Serve => commands::serve(&config, &dir).await,
-        Task::Plan { action: action @ (PlanAction::Make { .. } | PlanAction::Revise { .. }) } => commands::plan(&config, action),
+        Task::Plan { action: action @ (PlanAction::Make { .. } | PlanAction::Revise { .. } | PlanAction::Fixes { .. }) } => commands::plan(&config, action),
         // `main` and without_settings run these before the settings load.
         Task::Doctor
         | Task::Wait { .. }

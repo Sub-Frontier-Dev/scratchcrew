@@ -147,7 +147,8 @@ pub fn list(all: bool) -> Result<String> {
     let mut out = String::new();
     for worker in &workers {
         let view = Workers::view(worker, sessions.get(&worker.id), at);
-        if all || listed(&view, at) {
+        // A helper is part of the work of its parent. The dashboard shows it.
+        if !worker.helper && (all || listed(&view, at)) {
             out += &describe(&view, at, &children);
         }
     }

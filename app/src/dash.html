@@ -47,6 +47,8 @@
   button { font: inherit; background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
   .bars { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 80px; }
   .err { color: var(--bad); }
+  a { color: var(--accent); }
+  button.fold { padding: 0 7px; }
 </style>
 </head>
 <body>
@@ -56,6 +58,7 @@
   <div class="stat"><b id="s-running">-</b><span>running now</span></div>
   <div class="stat"><b id="s-peak">-</b><span>most at once</span></div>
   <div class="stat"><b id="s-workers">-</b><span>workers</span></div>
+  <div class="stat" id="helper-stat" hidden><b id="s-helpers">-</b><span>helpers, their tokens are in the totals</span></div>
   <div class="stat"><b id="s-speed">-</b><span>output tokens/s, last 30 s</span></div>
   <div class="stat"><b id="s-in">-</b><span>input tokens</span></div>
   <div class="stat"><b id="s-out">-</b><span>output tokens</span></div>
@@ -83,8 +86,13 @@
     <div id="d-body"></div>
   </section>
   <section>
-    <h2>Workers</h2>
+    <h2>Workers <button id="fold-all" hidden></button></h2>
     <table id="workers"></table>
+  </section>
+  <section id="helpers-section" hidden>
+    <h2>Helpers</h2>
+    <div class="legend">A helper is a worker that another worker started with a tool. The totals of the run and the tables by role and by model count the helpers too. The numbers of a worker do not hold the numbers of its helpers.</div>
+    <table id="helpers"></table>
   </section>
   <div class="row">
     <section><h2>By role</h2><table id="roles"></table></section>
@@ -115,14 +123,32 @@ const fmt = n => n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(2) + "G" : n >= 
 const dur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`; };
 const clock = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "-";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-let selected = null, lastRun = null, showMessages = false;
+let selected = null, lastRun = null, showMessages = false, openAll = false;
+const open = new Set();
+// "2 code-researcher on m1, 1 scout on m2" for the helpers of a worker or of the run.
+const helperText = h => h.by.map(g => `${g.count} ${g.role} on ${g.model || "?"}`).join(", ");
+
+// The workers to show, each with its depth. The helpers of a worker stay folded under it until a
+// click opens them, so that the page shows the run and not each helper.
+function shown(run, newestFirst) {
+  const ids = new Set(run.workers.map(w => w.id)), kids = new Map();
+  const below = w => w.helper && ids.has(w.parent);
+  for (const w of run.workers.filter(below)) kids.set(w.parent, [...(kids.get(w.parent) || []), w]);
+  const under = (w, depth) => [{w, depth}, ...(openAll || open.has(w.id) ? (kids.get(w.id) || []).flatMap(k => under(k, depth + 1)) : [])];
+  const tops = run.workers.filter(w => !below(w));
+  return (newestFirst ? tops.reverse() : tops).flatMap(w => under(w, 0));
+}
 
 function header(run) {
   const t = run.total || {};
   $("s-time").textContent = run.start ? dur((run.end || run.now) - run.start) : "-";
   $("s-running").textContent = run.running;
   $("s-peak").textContent = run.peak;
-  $("s-workers").textContent = t.workers;
+  const h = run.helpers || {count: 0, by: []};
+  $("s-workers").textContent = t.workers - h.count;
+  $("helper-stat").hidden = !h.count;
+  $("s-helpers").textContent = `${h.count}${h.running ? `, ${h.running} running` : ""}, output ${fmt(h.output)}`;
+  $("helper-stat").title = helperText(h);
   $("s-speed").textContent = Math.round(run.output_per_second);
   $("s-in").textContent = fmt(t.input);
   $("s-out").textContent = fmt(t.output);
@@ -139,7 +165,7 @@ function header(run) {
 }
 
 function timeline(run) {
-  const ws = run.workers, svg = $("timeline");
+  const ws = shown(run, false).map(r => r.w), svg = $("timeline");
   const roles = [...new Set(ws.map(w => w.role))];
   $("legend").innerHTML = roles.map(r => `<span><i class="dot" style="background:${color(r)}"></i>${esc(r)}</span>`).join("")
     + `<span>lines: a worker that another worker started</span>`;
@@ -221,11 +247,12 @@ function planGraph(run) {
 }
 
 function workersTable(run) {
-  const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
-  const rows = [...run.workers].reverse().map(w => `<tr class="click ${w.id === selected ? "sel" : ""}" data-id="${esc(w.id)}">
-    <td><i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)}${w.retry ? " <span class=muted>retry</span>" : ""}</td>
+  const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th class="left" title="the helpers that this worker started, and the helpers of those. Their numbers are not part of this row. Click to show them">helpers</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
+  const rows = shown(run, true).map(({w, depth}) => `<tr class="click ${w.id === selected ? "sel" : ""}" data-id="${esc(w.id)}">
+    <td>${depth ? `<span style="padding-left:${depth * 18 - 14}px">↳ </span>` : ""}<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)}${w.retry ? " <span class=muted>retry</span>" : ""}</td>
     <td class="left">${esc(w.model)}</td><td class="left">${w.task_no ? "T" + w.task_no + " " : ""}<span class="muted">${esc(w.task)}</span></td>
     <td class="left state-${w.state}">${w.state}${w.report ? ` <span class="muted">${esc(w.report)}</span>` : ""}</td>
+    <td class="left">${w.helpers ? `<button class="fold" data-fold="${esc(w.id)}" title="${esc(helperText(w.helpers))}">${openAll || open.has(w.id) ? "▾" : "▸"} ${w.helpers.count}</button> <span class="muted">output ${fmt(w.helpers.output)}</span>` : ""}</td>
     <td>${clock(w.start)}</td><td>${dur(w.seconds)}</td><td>${w.requests}</td><td>${fmt(w.input)}</td><td>${fmt(w.output)}</td><td>${splitOf(w).think}</td><td>${fmt(w.cached)}</td>
     <td>${w.output_per_second ? w.output_per_second.toFixed(1) : "-"}</td>
     <td>${w.context_used ? Math.round(w.context_used * 100) + "%" : "-"}</td>
@@ -236,10 +263,38 @@ function workersTable(run) {
     <td class="left">${(w.reviews || []).map(r => esc(r.verdict)).join(", ")}</td></tr>`).join("");
   $("workers").innerHTML = head + rows;
   $("workers").querySelectorAll("tr.click").forEach(r => r.addEventListener("click", () => select(r.dataset.id)));
+  $("workers").querySelectorAll("button.fold").forEach(b => b.addEventListener("click", e => { e.stopPropagation(); fold(b.dataset.fold); }));
+  const count = (run.helpers || {}).count || 0;
+  $("fold-all").hidden = !count;
+  $("fold-all").textContent = openAll ? "fold the helpers" : `show all ${count} helpers`;
+}
+
+function fold(id) {
+  if (id == null) { openAll = !openAll; open.clear(); }
+  else if (openAll) { openAll = false; lastRun.workers.filter(w => w.helpers && w.id !== id).forEach(w => open.add(w.id)); }
+  else if (!open.delete(id)) open.add(id);
+  timeline(lastRun); workersTable(lastRun);
+}
+
+// One row for each role and model of the helpers, with the roles of the workers that started them.
+function helpersTable(run) {
+  const h = run.helpers || {count: 0, by: []}, byId = new Map(run.workers.map(w => [w.id, w]));
+  $("helpers-section").hidden = !h.count;
+  const head = `<tr><th class="left">role</th><th class="left">model</th><th>helpers</th><th>out</th><th class="left">started by</th></tr>`;
+  const rows = h.by.map(g => {
+    const by = new Map();
+    for (const w of run.workers.filter(w => w.helper && w.role === g.role && w.model === g.model)) {
+      const role = byId.has(w.parent) ? byId.get(w.parent).role : "unknown";
+      by.set(role, (by.get(role) || 0) + 1);
+    }
+    const starters = [...by].sort((a, b) => b[1] - a[1]).map(([role, n]) => `${n} ${role}`).join(", ");
+    return `<tr><td><i class="dot" style="background:${color(g.role)}"></i>${esc(g.role)}</td><td class="left">${esc(g.model)}</td><td>${g.count}</td><td>${fmt(g.output)}</td><td class="left">${esc(starters)}</td></tr>`;
+  }).join("");
+  $("helpers").innerHTML = head + rows + `<tr><td>all</td><td></td><td>${h.count}</td><td>${fmt(h.output)}</td><td class="left muted">${h.requests} requests, in ${fmt(h.input)}, cached ${fmt(h.cached)}</td></tr>`;
 }
 
 function totals(id, map) {
-  const head = `<tr><th class="left">name</th><th>workers</th><th>worker time</th><th>requests</th><th>compactions</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>index / by hand</th><th>notes followed</th><th class="left">share of output</th></tr>`;
+  const head = `<tr><th class="left">name</th><th title="helpers count as workers of their role and model">workers</th><th>worker time</th><th>requests</th><th>compactions</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>index / by hand</th><th>notes followed</th><th class="left">share of output</th></tr>`;
   const all = Object.values(map).reduce((a, v) => a + (v.output || 0), 0) || 1;
   const rows = Object.entries(map).sort((a, b) => b[1].output - a[1].output).map(([k, v]) => `<tr><td>${id === "roles" ? `<i class="dot" style="background:${color(k)}"></i>` : ""}${esc(k)}</td>
     <td>${v.workers}</td><td>${dur(v.seconds)}</td><td>${v.requests}</td><td>${v.compactions || 0}</td><td>${fmt(v.input)}</td><td>${fmt(v.output)}</td><td>${splitOf(v).think}</td><td>${fmt(v.cached)}</td>
@@ -276,21 +331,33 @@ async function detail() {
   $("msgs").onclick = () => { showMessages = !showMessages; detail(); };
   const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>thinking</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;
   const rows = (w.request_list || []).map(q => `<tr><td>${clock(q.sent)}</td><td>${q.seconds.toFixed(1)} s</td><td>${fmt(q.input)}</td><td>${fmt(q.output)}</td><td>${q.thinking_estimated ? "~" : ""}${fmt(q.thinking)}</td><td>${fmt(q.cached)}</td><td>${q.output_per_second.toFixed(1)}</td><td class="left">${esc(q.tools.join(", "))}</td></tr>`).join("");
-  let body = `<p class="muted">${w.state}, ${dur(w.seconds)}, ${w.requests} requests, output ${fmt(w.output)}, of it thinking ${splitOf(w).think}, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p><table>${head}${rows}</table>`;
+  let body = `<p class="muted">${w.state}, ${dur(w.seconds)}, ${w.requests} requests, output ${fmt(w.output)}, of it thinking ${splitOf(w).think}, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p>${family(w)}<table>${head}${rows}</table>`;
   if (showMessages && Array.isArray(w.messages)) {
     body += w.messages.map(m => `<div class="msg"><span class="who">${esc(m.who)} · ${clock(m.time)}${m.cut ? " · cut" : ""}</span><pre>${esc(m.text)}</pre></div>`).join("");
   }
   $("d-body").innerHTML = body;
+  $("d-body").querySelectorAll("a[data-id]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); select(a.dataset.id); }));
+}
+
+// The worker that started this helper, and the helpers that this worker started, as links.
+function family(w) {
+  const ws = lastRun ? lastRun.workers : [], me = ws.find(x => x.id === w.id);
+  const link = x => `<a href="#" data-id="${esc(x.id)}">${esc(x.role)}</a> <span class="muted">${esc(x.model)}, ${x.state}, ${x.requests} requests, output ${fmt(x.output)}</span>`;
+  const parent = w.helper && ws.find(x => x.id === w.parent), kids = ws.filter(x => x.helper && x.parent === w.id);
+  let out = parent ? `<p>Helper of ${link(parent)}</p>` : "";
+  if (me && me.helpers) out += `<p>Helpers, not part of the numbers above: ${esc(helperText(me.helpers))}, output ${fmt(me.helpers.output)}</p><ul>${kids.map(k => `<li>${link(k)}</li>`).join("")}</ul>`;
+  return out;
 }
 
 async function tick() {
   try {
     const run = await (await fetch("api/run")).json();
     lastRun = run;
-    header(run); timeline(run); planGraph(run); workersTable(run); totals("roles", run.by_role); totals("models", run.by_model);
+    header(run); timeline(run); planGraph(run); workersTable(run); helpersTable(run); totals("roles", run.by_role); totals("models", run.by_model);
     if (selected && !showMessages) detail();
   } catch (e) { $("s-updated").textContent = "no answer: " + e; }
 }
+$("fold-all").addEventListener("click", () => fold(null));
 tick(); sched();
 setInterval(tick, 3000);
 setInterval(sched, 5000);

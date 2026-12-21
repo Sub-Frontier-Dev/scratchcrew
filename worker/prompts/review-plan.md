@@ -41,4 +41,4 @@ If your task asks for a short second review, answer only the questions of your t
 The size of a task:
 - Does a task hold more work than a worker of its role does in its timebox? Then write a finding that starts with the words `split Task N`, with the number of the task. Ask for a split only for that reason, never to make a plan longer.
 - Give the facts, not an opinion. Quote in code marks, word for word from the ticket, at least two pieces of work that belong into a task of their own, such as a file, an acceptance criterion or a step. Say for each side of the cut why it fills a timebox.
-- A script checks the quotes against the ticket. Only then the plan may have one more task.
+- A script checks the quotes against the ticket. Only then the plan may have one more task, and over all reviews at most as many more tasks as the change has independent parts.

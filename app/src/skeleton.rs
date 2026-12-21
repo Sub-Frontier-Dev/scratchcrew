@@ -219,9 +219,11 @@ impl Parts {
         Parts { count, joined: Vec::new(), proofs: Vec::new(), splits: 0 }
     }
 
-    /// The same parts with one more task for each task that a review asked to split.
+    /// The same parts with one more task for each task that a review asked to split. Over all
+    /// reviews of a plan, the splits are at most as many as its parts, so that a plan cannot grow
+    /// without end by its reviews.
     pub fn with_splits(mut self, more: usize) -> Parts {
-        self.splits += more;
+        self.splits = (self.splits + more).min(self.count.max(1));
         self
     }
 
@@ -274,14 +276,29 @@ const TEST_FOLDERS: [&str; 6] = ["test", "tests", "__tests__", "spec", "specs", 
 const TEST_ENDINGS: [&str; 7] = ["Test", "Tests", "IT", "_test", ".test", ".spec", "_spec"];
 const DOCUMENT_TYPES: [&str; 3] = ["md", "rst", "adoc"];
 
+/// True for a file whose name says that it is a test.
+fn named_test(file: &str) -> bool {
+    let stem = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    stem.starts_with("test_") || TEST_ENDINGS.iter().any(|ending| stem.ends_with(ending))
+}
+
 /// True for a file that proves or describes a change and holds none of its behavior: a test or a
 /// document, by its folder, its name or its type.
 fn proves(file: &str) -> bool {
     let path = std::path::Path::new(file);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
     let document = path.extension().and_then(|e| e.to_str()).is_some_and(|e| DOCUMENT_TYPES.iter().any(|d| e.eq_ignore_ascii_case(d)));
     let in_tests = path.parent().is_some_and(|folder| folder.components().any(|c| c.as_os_str().to_str().is_some_and(|c| TEST_FOLDERS.contains(&c))));
-    document || in_tests || stem.starts_with("test_") || TEST_ENDINGS.iter().any(|ending| stem.ends_with(ending))
+    document || in_tests || named_test(file)
+}
+
+/// True for a part that only proves or describes the change. `tests_have_names` says that the
+/// tests of this change are known by their names. Then a file in a test folder without such a
+/// name is code that the tests stand on, such as a fake server or the setup of an environment. A
+/// part that is mostly such code is work, and a test with a helper beside it is not.
+fn only_proves(files: &BTreeSet<String>, tests_have_names: bool) -> bool {
+    let document = |f: &String| std::path::Path::new(f).extension().and_then(|e| e.to_str()).is_some_and(|e| DOCUMENT_TYPES.iter().any(|d| e.eq_ignore_ascii_case(d)));
+    let support = files.iter().filter(|f| !named_test(f) && !document(f)).count();
+    !files.is_empty() && files.iter().all(|f| proves(f)) && !(tests_have_names && support * 2 > files.len())
 }
 
 fn parts_value(line: &str) -> Option<&str> {
@@ -309,7 +326,8 @@ pub fn parts(text: &str) -> Option<Parts> {
         let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
         return digits.parse().ok().filter(|n| *n > 0).map(Parts::of);
     }
-    let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| !files.is_empty() && files.iter().all(|f| proves(f)));
+    let tests_have_names = items.iter().flat_map(|(_, files)| files).any(|f| named_test(f));
+    let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| only_proves(files, tests_have_names));
     let proofs: Vec<String> = proofs.into_iter().map(|(name, _)| name).collect();
     if items.is_empty() {
         return Some(Parts { count: 1, joined: Vec::new(), proofs, splits: 0 });
@@ -433,10 +451,27 @@ mod tests {
     }
 
     #[test]
+    fn code_that_the_tests_stand_on_is_work_and_a_test_is_not() {
+        let listed = |items: &str| parts(&format!("Independent parts: see below\n{items}")).unwrap();
+        // Tests with names: the setup of an environment in the test folder is a part of its own.
+        let named = listed(
+            "- client: `src/main/Client.kt`, `src/test/ClientTest.kt`\n- local environment: `src/test/containers/Server.kt`, `src/test/setup/Setup.kt`, `src/test/setup/SetupTest.kt`\n- parity tests: `src/test/ParityTest.kt`, `src/test/Fake.kt`\n- record: `docs/api.md`\n",
+        );
+        assert_eq!((named.count, named.proofs), (2, vec!["parity tests".to_string(), "record".to_string()]));
+        // No file has the name of a test: the folder says what a test is, and such a part counts as none.
+        let by_folder = listed("- client: `src/client.rs`\n- cases: `tests/client.rs`, `tests/common/mod.rs`\n");
+        assert_eq!((by_folder.count, by_folder.proofs), (1, vec!["cases".to_string()]));
+        let python = listed("- client: `app/client.py`\n- cases: `tests/test_client.py`\n- fake server: `tests/fake_server.py`\n");
+        assert_eq!((python.count, python.proofs), (2, vec!["cases".to_string()]));
+    }
+
+    #[test]
     fn the_mark_of_the_parts_keeps_the_splits_that_reviews_asked_for() {
         assert_eq!(Parts::of(2).mark(), "<!-- scratchcrew-parts 2 -->\n");
-        let split = Parts::of(1).with_splits(1).with_splits(1);
-        assert_eq!(split.mark(), "<!-- scratchcrew-parts 1 splits 2 -->\n");
+        let split = Parts::of(2).with_splits(1).with_splits(1);
+        assert_eq!(split.mark(), "<!-- scratchcrew-parts 2 splits 2 -->\n");
+        assert_eq!(split.clone().with_splits(3).splits, 2, "at most as many splits as parts");
+        assert_eq!(Parts::of(1).with_splits(4).splits, 1);
         assert_eq!(Parts::of_plan(&format!("## Task 1: A\n{}", split.mark())), Some(split));
         assert_eq!(Parts::of_plan("<!-- scratchcrew-parts 3 -->"), Some(Parts::of(3)));
         for wrong in ["<!-- scratchcrew-parts 0 -->", "<!-- scratchcrew-parts 2 splits x -->", "<!-- scratchcrew-parts -->"] {

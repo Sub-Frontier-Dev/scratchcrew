@@ -441,6 +441,26 @@ pub fn brief(text: &str) -> String {
     out
 }
 
+/// The ticket of task `number` alone, without the shared sections.
+pub fn ticket(text: &str, number: u64) -> Option<String> {
+    let mut out: Option<String> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            let own = rest.strip_prefix("Task ").and_then(|r| r.split(':').next()).and_then(|n| n.trim().parse::<u64>().ok()) == Some(number);
+            match (own, &out) {
+                (true, _) => out = Some(String::new()),
+                (false, Some(_)) => break,
+                (false, None) => {}
+            }
+        }
+        if let Some(text) = out.as_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    out
+}
+
 pub fn task_section(text: &str, number: u64) -> Option<String> {
     parse_plan(text).iter().any(|t| t.number == number).then(|| section(text, number))
 }

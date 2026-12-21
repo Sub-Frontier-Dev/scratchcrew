@@ -294,11 +294,13 @@ fn proves(file: &str) -> bool {
 /// True for a part that only proves or describes the change. `tests_have_names` says that the
 /// tests of this change are known by their names. Then a file in a test folder without such a
 /// name is code that the tests stand on, such as a fake server or the setup of an environment. A
-/// part that is mostly such code is work, and a test with a helper beside it is not.
+/// part with more such files than tests is work, and a test with a helper beside it is not. A
+/// document says nothing about either.
 fn only_proves(files: &BTreeSet<String>, tests_have_names: bool) -> bool {
     let document = |f: &String| std::path::Path::new(f).extension().and_then(|e| e.to_str()).is_some_and(|e| DOCUMENT_TYPES.iter().any(|d| e.eq_ignore_ascii_case(d)));
+    let tests = files.iter().filter(|f| named_test(f)).count();
     let support = files.iter().filter(|f| !named_test(f) && !document(f)).count();
-    !files.is_empty() && files.iter().all(|f| proves(f)) && !(tests_have_names && support * 2 > files.len())
+    !files.is_empty() && files.iter().all(|f| proves(f)) && !(tests_have_names && support > tests)
 }
 
 fn parts_value(line: &str) -> Option<&str> {
@@ -326,7 +328,8 @@ pub fn parts(text: &str) -> Option<Parts> {
         let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
         return digits.parse().ok().filter(|n| *n > 0).map(Parts::of);
     }
-    let tests_have_names = items.iter().flat_map(|(_, files)| files).any(|f| named_test(f));
+    // The table of the tasks names tests too, also when no part does.
+    let tests_have_names = code_spans(text).iter().any(|f| named_test(f));
     let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| only_proves(files, tests_have_names));
     let proofs: Vec<String> = proofs.into_iter().map(|(name, _)| name).collect();
     if items.is_empty() {
@@ -644,6 +647,31 @@ mod tests {
         assert!(said.contains("for 3 independent parts (dialect tests, record, go tests, python tests hold only tests or documents"), "{said}");
         assert_eq!(super::parts("Independent parts:\n- tests: `src/test/a/ATest.kt`\n").unwrap().count, 1, "a change of tests alone is one part");
         assert_eq!(super::parts("Independent parts:\n- contest: `src/contest/Latest.kt`\n").unwrap().proofs, Vec::<String>::new(), "a name that only holds the word");
+    }
+
+    #[test]
+    fn code_that_tests_stand_on_is_a_part_when_the_tests_of_the_change_have_names() {
+        let listed = |parts: &str, table: &str| super::parts(&format!("{table}\nIndependent parts:\n- client: `src/main/a/Client.kt`\n{parts}")).unwrap();
+        let named = "| 1 | Base | senior | 30 | `src/test/a/ClientTest.kt` | C1 | none |";
+        for (part, work, why) in [
+            (
+                "- env: `src/test/a/Container.kt`, `src/test/a/Setup.kt`, `src/test/a/Env.kt`, `docs/dev.md`",
+                true,
+                "setup code with a document, and the tests are named only in the table",
+            ),
+            (
+                "- env: `src/test/a/Container.kt`, `src/test/a/Env.kt`, `src/test/a/ContainerTest.kt`, `docs/dev.md`",
+                true,
+                "more setup files than tests, and a document does not count",
+            ),
+            ("- fake: `src/test/a/Fake.kt`", true, "a fake server alone"),
+            ("- proofs: `src/test/a/Fake.kt`, `src/test/a/ATest.kt`, `src/test/a/BTest.kt`, `src/test/a/CTest.kt`", false, "tests with one helper beside them"),
+            ("- proofs: `src/test/a/Fake.kt`, `src/test/a/ATest.kt`", false, "one test with its helper"),
+            ("- record: `docs/dev.md`", false, "a document alone"),
+        ] {
+            assert_eq!(listed(part, named).count, if work { 2 } else { 1 }, "{why}");
+        }
+        assert_eq!(listed("- cases: `tests/cases.rs`, `tests/more.rs`", "").count, 1, "without a named test, a file in a test folder can be a test");
     }
 
     #[test]

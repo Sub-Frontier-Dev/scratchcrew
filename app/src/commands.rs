@@ -260,6 +260,16 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
                 std::process::exit(scratchcrew::exit::NO);
             }
         }
+        PlanAction::Fixes { report, plan, check } => {
+            let repository = std::env::current_dir().context("cannot read the current folder")?;
+            match scratchcrew::plan_fixes::fixes(config, &repository, &report, &plan, check.as_deref())? {
+                scratchcrew::plan_fixes::Way::Direct(text) => print!("{text}"),
+                scratchcrew::plan_fixes::Way::Planner(why) => {
+                    eprintln!("scratchcrew plan fixes: {why}. Give the report to the planner: scratchcrew delegate planner {}", report.display());
+                    std::process::exit(scratchcrew::exit::NO);
+                }
+            }
+        }
         _ => unreachable!("without_settings runs the other plan commands"),
     }
     Ok(())

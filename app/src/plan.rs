@@ -384,14 +384,13 @@ pub const SPECIFICATION: &str = "Specification";
 /// The headings of the sections that every task of a plan gets with its own section.
 pub const SHARED: [&str; 3] = [SPECIFICATION, "Conventions", "Data model"];
 
-/// The text that a worker of task `number` gets: its section and the sections of `SHARED`.
-pub fn section(text: &str, number: u64) -> String {
+/// The sections of `SHARED` of a plan, and the sections whose heading `keep` takes.
+fn sections_with(text: &str, keep: impl Fn(&str) -> bool) -> String {
     let mut out = String::new();
     let mut on = false;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
-            let task = rest.strip_prefix("Task ").filter(|r| r.starts_with(&number.to_string()));
-            on = task.is_some_and(|r| r[number.to_string().len()..].chars().next().is_none_or(|c| !c.is_ascii_digit())) || SHARED.iter().any(|name| rest.starts_with(name));
+            on = keep(rest) || SHARED.iter().any(|name| rest.starts_with(name));
         }
         if on {
             out.push_str(line);
@@ -399,6 +398,19 @@ pub fn section(text: &str, number: u64) -> String {
         }
     }
     out
+}
+
+/// The text that a worker of task `number` gets: its section and the sections of `SHARED`.
+pub fn section(text: &str, number: u64) -> String {
+    sections_with(text, |heading| {
+        let task = heading.strip_prefix("Task ").filter(|r| r.starts_with(&number.to_string()));
+        task.is_some_and(|r| r[number.to_string().len()..].chars().next().is_none_or(|c| !c.is_ascii_digit()))
+    })
+}
+
+/// The sections of `SHARED` alone, for a plan that is made from another plan.
+pub fn shared_sections(text: &str) -> String {
+    sections_with(text, |_| false)
 }
 
 pub fn task_section(text: &str, number: u64) -> Option<String> {

@@ -44,7 +44,7 @@ pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
         | Task::Scheduler { .. }
         | Task::Dash(_)
         | Task::Graph { .. }
-        | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } } => return None,
+        | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } | PlanAction::Fixes { .. } } => return None,
     };
     Some(done)
 }

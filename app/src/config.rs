@@ -65,6 +65,9 @@ impl Default for DocsSettings {
     }
 }
 
+/// The default of `direct_fixes`: about as many findings as one worker holds in one session.
+pub const DIRECT_FIXES: u32 = 6;
+
 /// When a reviewer reads the merged change of an iteration. Users: `ReviewSettings::reviews_iteration`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,11 +99,15 @@ pub struct ReviewSettings {
     /// When the review of an iteration runs. It and the final review read the same change of a
     /// small plan, and each brings a round of fixes, so `auto` leaves it out there.
     pub iteration_review: IterationReview,
+    /// The most `must fix` and `should fix` findings of a review that one worker fixes in one
+    /// session, without a planner. A larger report goes to the planner, which cuts it into tasks.
+    /// 0 sends every report to the planner.
+    pub direct_fixes: u32,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
-        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false, iteration_review: IterationReview::Auto }
+        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false, iteration_review: IterationReview::Auto, direct_fixes: DIRECT_FIXES }
     }
 }
 

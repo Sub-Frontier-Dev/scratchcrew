@@ -298,7 +298,14 @@ The last line of `scratchcrew run` names the next step. If it names the final re
 
 ### 6. Fix tasks
 
-Give the review report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks. Run them like the first ones: `scratchcrew run fixes.md --checklist <checklist-file>`. Do not write fix tasks yourself.
+First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`.
+
+- Exit status 0: the report is small, and `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed.
+- Exit status 3: the report is too large for one worker, and the reason is on standard error. Give the report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks.
+
+Run `fixes.md` like the first plan: `scratchcrew run fixes.md --checklist <checklist-file>`. Do not write fix tasks yourself.
+
+If you raised or dropped a finding of the report, write the findings that count into one file first, each on a line with its number, its severity and its file, and give that file to both commands.
 
 ### 7. Final review
 

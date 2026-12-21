@@ -231,7 +231,7 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 | `efforts` | none | Levels of the harness, mapped to the words of the model |
 | `parallel` | none | How many workers of this role `scratchcrew run` starts at once. Without it, every ready task starts at once. |
 | `stand_ins` | none | Other roles whose model can do this work, best first. A scheduler uses them. |
-| `helper_roles` | `scout`, `researcher`, `code-researcher` | The helpers that a planner, a senior or a reviewer can start. `[]` takes them away. Other roles start none. |
+| `helper_roles` | `scout`, `researcher`, `code-researcher` | The helpers that a planner, a senior or a reviewer can start. `[]` takes them away from this role. Other roles start none. `helpers = false` in `[worker]` takes them away from all roles. |
 | `max_helpers` | `8` | How many helpers one worker can have alive. The count is for each worker. `0` means none. |
 | `time_limit_minutes` | `45` | The planned time of one task. When it has passed, a note tells the worker the time. It does not stop the worker. |
 | `hard_limit_minutes` | none | Stop a worker after this time. Its session stays, so that it can continue. |
@@ -283,6 +283,7 @@ Where the [documentation](code-index.md#documentation) of a library may come fro
 | `read_bytes` | `8192` | The most bytes that a `read` without a line limit gives. `0` turns the limit off. |
 | `command_wait_secs` | none | The most seconds that one command of a worker runs before the worker gets the control back. The command then goes on in the background, and the worker reads its output so far. A worker asks for up to ten minutes by itself, so a test that hangs can cost that long. From 1 to 600. Without the setting, the limit of crewhand holds. The setting needs a crewhand that knows `limits.command_wait_ms`. |
 | `read_call_bytes` | none | The most bytes that one `read` call for several files gives. The answer names the files to read in another call. Without it, each file of a call gives up to `read_bytes`. It needs a crewhand with `tool_output.read_call_bytes` |
+| `helpers` | `true` | `false` takes the helpers away from every role. Each worker then does its reading itself, in its own context and on its own model. To take them from one role only, set `helper_roles = []` in the table of that role. |
 
 ### `[run]`
 

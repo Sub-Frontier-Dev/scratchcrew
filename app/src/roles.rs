@@ -144,10 +144,11 @@ impl Role {
             "senior" | "reviewer" | "plan-reviewer" | "reviewer-alternative" | "task-reviewer" | "final-reviewer" => &["scout", "researcher", "code-researcher"],
             _ => &[],
         };
-        // An empty list of helper roles or max_helpers = 0 means no helpers, and so no helper tools.
+        // `helpers = false` of [worker], an empty list of helper roles or max_helpers = 0 means no
+        // helpers, and so no helper tools.
         let roles = set.helper_roles.unwrap_or_else(|| usual.iter().map(|r| r.to_string()).collect());
         let most = set.max_helpers.unwrap_or(8);
-        let helpers = (!usual.is_empty() && !roles.is_empty() && most > 0).then_some((roles, most));
+        let helpers = (config.worker.helpers && !usual.is_empty() && !roles.is_empty() && most > 0).then_some((roles, most));
         Ok(Role {
             name: name.into(),
             // Without a setting of the role, the model of [llm] counts. Without that, the role
@@ -243,5 +244,18 @@ mod tests {
         assert_eq!(helpers(&config, "task-reviewer"), None);
         assert_eq!(helpers(&config, "final-reviewer"), None);
         assert!(helpers(&config, "reviewer").is_some());
+    }
+
+    #[test]
+    fn one_setting_takes_the_helpers_away_from_every_role() {
+        let mut config = Config::default();
+        config.roles.entry("senior".into()).or_default().helper_roles = Some(vec!["scout".into()]);
+        for role in ["planner", "senior", "reviewer", "task-reviewer"] {
+            assert!(helpers(&config, role).is_some(), "{role} has helpers by default");
+        }
+        config.worker.helpers = false;
+        for role in ["planner", "senior", "reviewer", "plan-reviewer", "task-reviewer", "final-reviewer", "coder"] {
+            assert_eq!(helpers(&config, role), None, "{role}");
+        }
     }
 }

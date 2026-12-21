@@ -181,6 +181,9 @@ pub struct WorkerSettings {
     /// The most bytes that one `read` call of a worker for several files gives. Not set: the limit of crewhand.
     /// It needs a crewhand that knows `tool_output.read_call_bytes`.
     pub read_call_bytes: Option<u32>,
+    /// False takes the helpers away from every role, whatever `helper_roles` of a role says. Each
+    /// worker then does its reading itself, in its own context and on its own model.
+    pub helpers: bool,
 }
 
 /// Small enough that a large output becomes a digest, and large enough that an output a little over
@@ -191,7 +194,7 @@ pub const READ_BYTES: u32 = 8192;
 
 impl Default for WorkerSettings {
     fn default() -> Self {
-        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES, command_wait_secs: None, read_call_bytes: None }
+        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES, command_wait_secs: None, read_call_bytes: None, helpers: true }
     }
 }
 

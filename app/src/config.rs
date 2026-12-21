@@ -306,6 +306,8 @@ pub struct Llm {
     pub extra_body: serde_json::Map<String, serde_json::Value>,
     /// A header that gets the session of each request, for a server that routes by session.
     pub session_header: Option<String>,
+    /// Whether each request says `"store": false`. Off for a server that refuses a field that it does not know.
+    pub send_store: bool,
     /// How long a stream of this server may send nothing before the worker asks again. Without
     /// it, `idle_secs` decides.
     pub idle_timeout_secs: Option<u64>,
@@ -313,7 +315,7 @@ pub struct Llm {
 
 /// One more model server, a table `[endpoints.NAME]`, for the roles that name it in `endpoint`. Its
 /// fields mean what those of `[llm]` mean.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Server {
     pub base_url: String,
@@ -321,7 +323,23 @@ pub struct Server {
     pub headers: BTreeMap<String, String>,
     pub extra_body: serde_json::Map<String, serde_json::Value>,
     pub session_header: Option<String>,
+    /// Whether each request says `"store": false`. Off for a server that refuses a field that it does not know.
+    pub send_store: bool,
     pub idle_timeout_secs: Option<u64>,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Server {
+            base_url: String::new(),
+            api_key_env: String::new(),
+            headers: BTreeMap::new(),
+            extra_body: serde_json::Map::new(),
+            session_header: None,
+            send_store: true,
+            idle_timeout_secs: None,
+        }
+    }
 }
 
 /// The keys of the orchestrator, which stay with it. A worker keeps only those that the settings of
@@ -364,6 +382,7 @@ impl Default for Llm {
             headers: BTreeMap::new(),
             extra_body: serde_json::Map::new(),
             session_header: None,
+            send_store: true,
             idle_timeout_secs: None,
         }
     }

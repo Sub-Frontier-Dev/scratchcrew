@@ -210,11 +210,12 @@ The server of every role that names no endpoint of its own.
 | `headers` | none | More HTTP headers, such as a `User-Agent` that a server asks for |
 | `extra_body` | none | Fields for each request body, such as `provider = { order = ["NAME"] }` for a router that should send all requests of a model to one provider, so that its prompt cache holds |
 | `session_header` | none | A header that gets the session of each request, for a server that routes by session |
+| `send_store` | `true` | Each request says `"store": false`, so that the server keeps no copy of the conversation. Set it to `false` for a server that refuses a field that it does not know |
 | `idle_timeout_secs` | 300 for `https`, else 1500 | How long a stream may send nothing before the worker asks again. A server behind a scheduler gets the longer value, because a request can wait for its model. |
 
 ### `[endpoints.NAME]`
 
-Another model server. It takes `base_url`, `api_key_env`, `headers`, `extra_body`, `session_header` and `idle_timeout_secs`, with the same meaning as in `[llm]`.
+Another model server. It takes `base_url`, `api_key_env`, `headers`, `extra_body`, `session_header`, `send_store` and `idle_timeout_secs`, with the same meaning as in `[llm]`.
 
 ### `[roles.NAME]`
 

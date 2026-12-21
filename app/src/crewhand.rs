@@ -84,6 +84,8 @@ struct Endpoint {
     extra_body: serde_json::Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_header: Option<String>,
+    #[serde(skip_serializing_if = "sent")]
+    send_store: bool,
     idle_timeout_ms: u64,
     /// The requests that the server serves at once, the setting `parallel` of the role. With fewer
     /// than the agents of a worker, crewhand lets them take turns, so that each keeps its prompt cache.
@@ -293,6 +295,11 @@ pub struct Models<'a> {
 /// next turn follows at once still has it, and a compaction there saves nothing and takes away the
 /// reasoning that the next step builds on. So only a caller that knows that a pause follows turns
 /// it on (`resume_later`).
+/// crewhand sends the field by default, so the config names the setting only when it is off.
+fn sent(send_store: &bool) -> bool {
+    *send_store
+}
+
 fn model(id: &str, limits: &Role, resume_later: bool) -> Model {
     let (headroom_tokens, summary_max_tokens) = compaction_tokens(limits);
     let end_above_tokens = limits.compact_at_end_tokens.filter(|_| resume_later);
@@ -320,6 +327,7 @@ fn endpoint(config: &Config, parallel: Option<u32>) -> Endpoint {
         headers: llm.headers.clone(),
         extra_body: llm.extra_body.clone(),
         session_header: llm.session_header.clone(),
+        send_store: llm.send_store,
         idle_timeout_secs: llm.idle_timeout_secs,
     };
     let idle_timeout_ms = crate::config::idle_secs(&llm.base_url, llm.idle_timeout_secs, !llm.scheduler.is_empty()) * 1000;
@@ -334,6 +342,7 @@ fn named(name: &str, server: &crate::config::Server) -> Endpoint {
         headers: server.headers.clone(),
         extra_body: server.extra_body.clone(),
         session_header: server.session_header.clone(),
+        send_store: server.send_store,
         idle_timeout_ms: crate::config::idle_secs(&server.base_url, server.idle_timeout_secs, false) * 1000,
         parallel: None,
         retry: Retry { max: RETRIES, first_delay_ms: RETRY_FIRST_DELAY_MS, max_delay_ms: RETRY_MAX_DELAY_MS },

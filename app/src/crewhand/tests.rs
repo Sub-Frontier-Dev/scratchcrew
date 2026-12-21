@@ -52,6 +52,17 @@ fn each_server_gets_the_stream_limit_of_its_address_or_its_setting() {
 }
 
 #[test]
+fn an_endpoint_names_the_store_field_only_when_it_stays_out() {
+    let strict: crate::config::Server = toml::from_str("base_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
+    let plain: crate::config::Server = toml::from_str("base_url = \"http://plain/v1\"\n").unwrap();
+    assert_eq!(serde_json::to_value(named("strict", &strict)).unwrap()["send_store"], false);
+    assert!(serde_json::to_value(named("plain", &plain)).unwrap().get("send_store").is_none());
+    let config: Config = toml::from_str("[llm]\nbase_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
+    assert_eq!(serde_json::to_value(endpoint(&config, None)).unwrap()["send_store"], false);
+    assert!(serde_json::to_value(endpoint(&Config::default(), None)).unwrap().get("send_store").is_none());
+}
+
+#[test]
 fn a_role_can_name_its_own_server_and_whether_its_reasoning_goes_back() {
     let text = r#"
 [llm]

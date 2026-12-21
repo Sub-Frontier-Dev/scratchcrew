@@ -106,7 +106,11 @@ fn revise_with(
     // read stops the revision before a planner runs.
     crate::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
     let base = written(&plan);
-    let parts = Parts::of_plan(&plan).map(|parts| parts.with_splits(crate::report::splits_asked(&review)));
+    let splits = crate::report::splits_asked(&review, &plan);
+    for split in splits.iter().filter(|s| s.refused.is_some()) {
+        eprintln!("scratchcrew plan revise: the finding that asks to split Task {} allows no more task: {}", split.task, split.refused.as_deref().unwrap_or_default());
+    }
+    let parts = Parts::of_plan(&plan).map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
     let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
     let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
     let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
@@ -280,7 +284,12 @@ mod tests {
 
     #[test]
     fn a_review_that_asks_to_split_a_task_allows_one_more_task() {
-        let review = format!("{}\n9. should fix: split Task 3, it holds two timeboxes (plan.md:40)\n", REVIEW.trim_end());
+        let ticket = crate::plan::ticket(PLAN, 7).expect("the test plan has a task 7");
+        let pieces: Vec<&str> = ticket.lines().skip(1).map(str::trim).filter(|l| l.len() >= 4 && !l.contains('`')).take(2).collect();
+        let review = format!("{}\n9. should fix: split Task 7: `{}` is work apart from `{}` (plan.md:40)\n", REVIEW.trim_end(), pieces[0], pieces[1]);
+        let wish = format!("{}\n9. should fix: split Task 7, it holds two timeboxes (plan.md:40)\n", REVIEW.trim_end());
+        let (_, texts) = revise_with_a_new_task_after(Some(5), "", &wish);
+        assert!(texts[0].contains("for 5 independent parts (target: at most 7"), "a wish without the pieces of the ticket raises no bound: {}", texts[0]);
         let (revised, texts) = revise_with_a_new_task_after(Some(5), "", &review);
         assert!(texts[0].contains("for 5 independent parts (target: at most 8") && texts[0].contains("and 1 more for the tasks that a review asked to split"), "{}", texts[0]);
         assert!(crate::plan::parse_plan(&revised.text).len() == 8 && !revised.text.contains("misses a target"), "{}", revised.text);

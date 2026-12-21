@@ -354,17 +354,47 @@ pub fn must_fix_numbers(text: &str) -> anyhow::Result<Vec<u64>> {
     must_fixes(text).numbered()
 }
 
-/// The tasks that the findings of a plan review ask to split: the lines of a must fix or a should
-/// fix that say `split` and name a task. Each task counts once.
-pub fn splits_asked(text: &str) -> usize {
-    static TASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\btask (\d+)").expect("the pattern is valid"));
-    static SPLIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bsplit\b").expect("the pattern is valid"));
-    let finding = |line: &&str| {
+/// The fewest pieces of work that a finding must quote from a ticket to ask for its split.
+pub const LEAST_SPLIT_QUOTES: usize = 2;
+
+/// A finding of a plan review that asks to split a task, checked against the ticket of that task.
+#[derive(Debug, PartialEq)]
+pub struct Split {
+    pub task: u64,
+    /// Why the finding does not count, or nothing if it does.
+    pub refused: Option<String>,
+}
+
+/// The findings of a plan review that ask to split a task: a must fix or a should fix that says
+/// `split Task N`. A finding counts only if it quotes, in code marks, at least `LEAST_SPLIT_QUOTES`
+/// pieces of the ticket that it wants apart, word for word. So each side that agrees to a split
+/// reads the same facts, and a wish alone raises no bound. A task counts once.
+pub fn splits_asked(review: &str, plan: &str) -> Vec<Split> {
+    static ASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bsplit `?task (\d+)\b").expect("the pattern is valid"));
+    static QUOTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"`([^`]{4,})`").expect("the pattern is valid"));
+    let mut out: Vec<Split> = Vec::new();
+    for line in review.lines() {
         let lower = line.to_lowercase();
-        ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| lower.contains(w)) && SPLIT.is_match(line)
-    };
-    let tasks: std::collections::BTreeSet<&str> = text.lines().filter(finding).flat_map(|line| TASK.captures_iter(line).filter_map(|c| c.get(1)).map(|m| m.as_str())).collect();
-    tasks.len()
+        if !["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| lower.contains(w)) {
+            continue;
+        }
+        let Some(task) = ASK.captures(line).and_then(|c| c[1].parse::<u64>().ok()) else { continue };
+        if out.iter().any(|s| s.task == task) {
+            continue;
+        }
+        let ticket = crate::plan::ticket(plan, task);
+        let quotes: std::collections::BTreeSet<&str> = QUOTE.captures_iter(line).filter_map(|c| c.get(1)).map(|m| m.as_str().trim()).collect();
+        let found = ticket.as_deref().map_or(0, |ticket| quotes.iter().filter(|q| ticket.contains(**q)).count());
+        let refused = match &ticket {
+            None => Some(format!("the plan has no Task {task}")),
+            Some(_) if found < LEAST_SPLIT_QUOTES => Some(format!(
+                "the finding quotes {found} pieces of the ticket of Task {task} in code marks, and a split needs at least {LEAST_SPLIT_QUOTES}: the pieces of work that it wants apart, word for word"
+            )),
+            Some(_) => None,
+        };
+        out.push(Split { task, refused });
+    }
+    out
 }
 
 pub fn findings(text: &str) -> u32 {
@@ -468,12 +498,26 @@ mod must_fix_tests {
     use super::{has_must_fix, must_fix_numbers, must_fixes};
 
     #[test]
-    fn a_finding_that_asks_to_split_a_task_counts_its_task_once() {
-        let review = "1. must fix: split Task 3 at the container test (plan.md:120)\n2. should fix: Split task 3 and Task 5: both hold two timeboxes\n3. nit: split Task 7\n\
-                      4. must fix: Task 2 names the wrong route\nThe reviewer would also split Task 9.\n5. should-fix: Task 4 is too large, split it\n";
-        assert_eq!(crate::report::splits_asked(review), 3, "tasks 3, 5 and 4: a nit, a plain sentence and a finding without the word do not count");
-        assert_eq!(crate::report::splits_asked("1. must fix: the splitter of Task 2 is wrong\n"), 0, "the word alone, not a part of another word");
-        assert_eq!(crate::report::splits_asked(""), 0);
+    fn a_split_counts_only_with_the_pieces_of_the_ticket_that_it_wants_apart() {
+        let plan = "## Task 2: Other\nChange: `src/Other.kt`\n\n## Task 3: Dialects\nChange: `src/A.kt` and `src/SetupTest.kt`\nAcceptance criteria:\n1. The real container starts.\n2. The parity test passes.\n\n## Task 13: Docs\nChange: `docs/a.md`\n";
+        let split = |review: &str| crate::report::splits_asked(review, plan);
+        let good = split("4. should fix: split Task 3: `src/SetupTest.kt` with `The real container starts.` is the work of a second timebox, apart from `src/A.kt`\n");
+        assert_eq!(good, [crate::report::Split { task: 3, refused: None }]);
+        let wish = split("4. must fix: split Task 3, it is too large\n");
+        assert!(wish[0].refused.as_deref().is_some_and(|why| why.contains("quotes 0 pieces") && why.contains("at least 2")), "{wish:?}");
+        let other = split("4. should fix: split Task 3: `src/Other.kt` and `docs/a.md` belong elsewhere\n");
+        assert!(other[0].refused.is_some(), "quotes of other tickets do not count: {other:?}");
+        assert!(split("4. should fix: split Task 9: `a.kt` and `b.kt`\n")[0].refused.as_deref().is_some_and(|why| why.contains("no Task 9")));
+        assert_eq!(
+            split("4. nit: split Task 3: `src/A.kt` `src/SetupTest.kt`\nThe reviewer would split Task 3.\n5. must fix: the splitter of Task 3 is wrong\n"),
+            [],
+            "a nit, a plain sentence and another word ask for nothing"
+        );
+        assert_eq!(
+            split("1. should fix: split Task 3: `src/A.kt` `src/SetupTest.kt`\n2. must fix: split Task 3: `src/A.kt` `The parity test passes.`\n").len(),
+            1,
+            "a task counts once"
+        );
     }
 
     #[test]

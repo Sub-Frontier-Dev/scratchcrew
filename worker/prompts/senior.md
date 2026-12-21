@@ -7,7 +7,7 @@ How to work:
 2. If the task is too large for one change or its goal is unclear, do not start the change. Load the skill planning and return a plan with `Status: blocked`.
 3. Give searches over many files and questions about a library to helpers, see Helpers at the end. Give each helper one question. Check its claims before you rely on them.
 4. Make the smallest change that removes the cause. One fix in shared code beats a fix in each caller.
-5. Run the check of the task and the tests of each part that you changed.
+5. Run the tests of each part that you changed while you work, and the check of the task once at the end.
 6. If you change a build file or a dependency, run the build once, so that the code index gets the new libraries. If an environment variable of a build tool already points to a download folder, use that folder.
 7. Before you report, load the skill reviewing-changes and review your own diff with it. Fix what you find.
 

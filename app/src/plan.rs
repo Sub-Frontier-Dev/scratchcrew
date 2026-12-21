@@ -413,6 +413,34 @@ pub fn shared_sections(text: &str) -> String {
     sections_with(text, |_| false)
 }
 
+/// The fields of a ticket that say what a task must reach. The rest of a ticket says how to work.
+const BRIEF_FIELDS: [&str; 10] = ["Role", "Goal and problem", "Change", "Acceptance criteria", "Check", "Depends on", "Base", "Acceptance tests", "User documentation", "Joins"];
+
+/// The plan for a reader who compares a result with it: every section that is no task as it is, and of
+/// each task the heading and the fields of `BRIEF_FIELDS`.
+pub fn brief(text: &str) -> String {
+    let mut out = String::new();
+    let (mut in_task, mut keep, mut in_code) = (false, true, false);
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code && line.starts_with("## ") {
+            in_task = line.starts_with("## Task ");
+            keep = true;
+        } else if in_task && !in_code {
+            let label = line.trim_start_matches("- ").split_once(':').map(|(name, _)| name).filter(|name| name.chars().next().is_some_and(char::is_uppercase) && name.len() <= 24);
+            if let Some(name) = label.filter(|name| !line.starts_with(' ') && name.chars().all(|c| c.is_alphabetic() || c == ' ')) {
+                keep = BRIEF_FIELDS.contains(&name);
+            }
+        }
+        if keep {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 pub fn task_section(text: &str, number: u64) -> Option<String> {
     parse_plan(text).iter().any(|t| t.number == number).then(|| section(text, number))
 }
@@ -420,6 +448,34 @@ pub fn task_section(text: &str, number: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_brief_keeps_what_a_task_must_reach_and_drops_how_to_work() {
+        let plan = "## Specification\n\n`SPEC.md`\n\n## Design\n\nShape: one client.\n\n## Task 1: Base\nRole: senior, about 30 minutes\nRead first: `A.kt`\nSteps:\n1. Read `A.kt`.\n2. Write it.\n\
+                    Example: for 1 it gives 2\nAcceptance criteria:\n1. It gives 2 (checklist C1).\n2. The test passes.\nCheck: `make test`\nDo not: change `B.kt`.\nDepends on: none\n\n\
+                    ## Task 2: Next\n- Role: `coder`\n- Constraints: keep the names\n- Acceptance criteria:\n  1. Done: yes\n- Check: `make lint`\n\n## Review findings\n\nSteps: none\n";
+        let said = brief(plan);
+        for kept in [
+            "`SPEC.md`",
+            "Shape: one client.",
+            "## Task 1: Base",
+            "Role: senior",
+            "1. It gives 2 (checklist C1).",
+            "2. The test passes.",
+            "Check: `make test`",
+            "Depends on: none",
+            "- Role: `coder`",
+            "  1. Done: yes",
+            "- Check: `make lint`",
+            "## Review findings\n\nSteps: none",
+        ] {
+            assert!(said.contains(kept), "{kept}: {said}");
+        }
+        for dropped in ["Read first", "1. Read `A.kt`.", "2. Write it.", "Example:", "Do not:", "Constraints"] {
+            assert!(!said.contains(dropped), "{dropped}: {said}");
+        }
+        assert_eq!(brief("## Specification\n\ntext\n"), "## Specification\n\ntext\n", "a plan without tasks stays whole");
+    }
 
     #[test]
     fn the_outline_names_the_line_of_each_section_and_skips_headings_in_code() {

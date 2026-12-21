@@ -344,6 +344,12 @@ pub(crate) enum PlanAction {
     /// one worker fixes them in one session. Run it in the repository, then run the plan with
     /// `scratchcrew run`. Exit status 3 if the report is too large for one worker. The reason is on
     /// standard error, and the report then goes to the planner.
+    /// Print a plan without the working steps of its tickets
+    ///
+    /// The output has each section that is no task as it is, and of each task what it must reach:
+    /// its role, its goal, its acceptance criteria, its check and what it depends on. For a reader
+    /// who compares a result with the plan.
+    Brief { plan: PathBuf },
     Fixes {
         /// The report of the review
         report: PathBuf,

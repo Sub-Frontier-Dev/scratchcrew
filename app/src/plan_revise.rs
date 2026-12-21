@@ -106,7 +106,7 @@ fn revise_with(
     // read stops the revision before a planner runs.
     crate::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
     let base = written(&plan);
-    let parts = Parts::of_plan(&plan);
+    let parts = Parts::of_plan(&plan).map(|parts| parts.with_splits(crate::report::splits_asked(&review)));
     let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
     let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
     let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
@@ -254,12 +254,16 @@ mod tests {
     /// Revises the test plan of 7 tasks, noted with `parts` parts, with a planner that adds a task 10
     /// in its first answer and gives `correction` to each round of corrections.
     fn revise_with_a_new_task(parts: Option<usize>, correction: &str) -> (Revised, Vec<String>) {
+        revise_with_a_new_task_after(parts, correction, REVIEW)
+    }
+
+    fn revise_with_a_new_task_after(parts: Option<usize>, correction: &str, review_text: &str) -> (Revised, Vec<String>) {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let mark = parts.map(|n| Parts::of(n).mark()).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
-        std::fs::write(&review, REVIEW).unwrap();
+        std::fs::write(&review, review_text).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let added = task_7().replace("## Task 7: Session tracker", "## Task 10: Session tracker again").replace("Depends on: 1", "Depends on: 7");
         let mut texts = Vec::new();
@@ -273,6 +277,16 @@ mod tests {
     }
 
     const MISSED: &str = "tasks: 8, for 5 independent parts (target: at most 7";
+
+    #[test]
+    fn a_review_that_asks_to_split_a_task_allows_one_more_task() {
+        let review = format!("{}\n9. should fix: split Task 3, it holds two timeboxes (plan.md:40)\n", REVIEW.trim_end());
+        let (revised, texts) = revise_with_a_new_task_after(Some(5), "", &review);
+        assert!(texts[0].contains("for 5 independent parts (target: at most 8") && texts[0].contains("and 1 more for the tasks that a review asked to split"), "{}", texts[0]);
+        assert!(crate::plan::parse_plan(&revised.text).len() == 8 && !revised.text.contains("misses a target"), "{}", revised.text);
+        assert!(revised.text.contains("<!-- scratchcrew-parts 5 splits 1 -->\n"), "the next revision keeps the raised bound: {}", revised.text);
+        assert_eq!(texts.len(), 1, "no correction");
+    }
 
     #[test]
     fn a_revision_is_held_to_the_tasks_that_the_parts_of_the_plan_allow() {

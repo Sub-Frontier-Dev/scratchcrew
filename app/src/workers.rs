@@ -341,6 +341,19 @@ fn ended(worker: &mut Worker, time: f64, end: &events::End) {
 /// The counts of the code index notes in the end event of a worker.
 pub(crate) const INDEX_COUNTS: [&str; 5] = ["index_lookups", "hand_reads", "index_notes", "notes_followed", "notes_ignored"];
 
+/// The state of a worker and the time of its end, at the time `at`. `last` is the time of the last
+/// record of its session. A worker without an end is lost if its process is gone or its session is quiet.
+fn state_of(worker: &Worker, last: Option<f64>, at: f64) -> (WorkerState, f64) {
+    let lost = worker.end.is_none() && (worker.gone || last.is_some_and(|last| at - last > QUIET.as_secs_f64()));
+    let state = match (worker.end, worker.status) {
+        (Some(_), Some(0) | None) => WorkerState::Done,
+        (Some(_), Some(_)) => WorkerState::Failed,
+        (None, _) if lost => WorkerState::Lost,
+        (None, _) => WorkerState::Running,
+    };
+    (state, worker.end.unwrap_or(if lost { last.unwrap_or(at) } else { at }))
+}
+
 struct Read {
     size: u64,
     time: Option<SystemTime>,
@@ -520,14 +533,7 @@ impl Workers {
         }
         let last = requests.last();
         let context = session.and_then(|s| s.context_window);
-        let lost = worker.end.is_none() && (worker.gone || session.is_some_and(|s| at - s.last > QUIET.as_secs_f64()));
-        let state = match (worker.end, worker.status) {
-            (Some(_), Some(0) | None) => WorkerState::Done,
-            (Some(_), Some(_)) => WorkerState::Failed,
-            (None, _) if lost => WorkerState::Lost,
-            (None, _) => WorkerState::Running,
-        };
-        let end = worker.end.unwrap_or(if lost { session.map(|s| s.last).unwrap_or(at) } else { at });
+        let (state, end) = state_of(worker, session.map(|s| s.last), at);
         WorkerView {
             id: worker.id.clone(),
             parent: worker.parent.clone(),

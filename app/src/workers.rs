@@ -74,6 +74,27 @@ pub(crate) fn role_in_folder(cwd: &str) -> Option<String> {
     (tail.len() == 6 && tail.chars().all(|c| c.is_ascii_alphanumeric())).then(|| role.to_string())
 }
 
+/// One request from the record of its answer. `sent` is the time of its step.
+fn request(data: &Value, sent: f64, done: f64, model: &str, compaction: bool) -> Request {
+    let usage = &data["usage"];
+    let tools = data["message"]["content"]
+        .as_array()
+        .map(|parts| parts.iter().filter(|p| p["type"] == "tool-call").filter_map(|p| p["name"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let output = usage["outputTokens"].as_u64().unwrap_or(0);
+    Request {
+        sent,
+        done,
+        model: model.to_string(),
+        input: usage["inputTokens"].as_u64().unwrap_or(0),
+        output,
+        cached: usage["cacheReadTokens"].as_u64().unwrap_or(0),
+        thinking: Thinking::of_record(data, output),
+        tools,
+        compaction,
+    }
+}
+
 /// Read the records of one session. A file that is still written can end in the middle of
 /// a line, so a line that does not parse is skipped.
 pub(crate) fn parse_session(text: &str) -> Session {
@@ -111,24 +132,7 @@ pub(crate) fn parse_session(text: &str) -> Session {
                 session.context_window = data["contextWindow"].as_u64().or(session.context_window);
             }
             "assistant/message" | "compaction/summary" => {
-                let usage = &data["usage"];
-                let at = step.take().unwrap_or(time);
-                let tools = data["message"]["content"]
-                    .as_array()
-                    .map(|parts| parts.iter().filter(|p| p["type"] == "tool-call").filter_map(|p| p["name"].as_str().map(str::to_string)).collect())
-                    .unwrap_or_default();
-                let output = usage["outputTokens"].as_u64().unwrap_or(0);
-                session.requests.push(Request {
-                    sent: at,
-                    done: time,
-                    model: model.clone(),
-                    input: usage["inputTokens"].as_u64().unwrap_or(0),
-                    output,
-                    cached: usage["cacheReadTokens"].as_u64().unwrap_or(0),
-                    thinking: Thinking::of_record(&data, output),
-                    tools,
-                    compaction: kind == "compaction/summary",
-                });
+                session.requests.push(request(&data, step.take().unwrap_or(time), time, &model, kind == "compaction/summary"));
             }
             _ => {}
         }

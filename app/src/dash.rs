@@ -51,19 +51,7 @@ impl Dash {
         let at = now();
         let (workers, sessions) = self.workers.workers();
         let views: Vec<WorkerView> = workers.iter().map(|w| Workers::view(w, sessions.get(&w.id), at)).collect();
-        // Workers that run at each moment: +1 at each start and -1 at each end.
-        let mut steps: Vec<(f64, i64)> = Vec::new();
-        for w in &views {
-            steps.push((w.start, 1));
-            steps.push((w.start + w.seconds, -1));
-        }
-        steps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let (mut running, mut peak, mut series) = (0i64, 0i64, Vec::new());
-        for (time, change) in steps {
-            running += change;
-            peak = peak.max(running);
-            series.push(json!([time, running]));
-        }
+        let (peak, series) = at_once(&views);
         let mut by_role: Map<String, Value> = Map::new();
         let mut by_model: Map<String, Value> = Map::new();
         let mut zero =
@@ -202,6 +190,24 @@ impl Dash {
             Err(error) => json!({"error": error.to_string()}),
         }
     }
+}
+
+/// The workers that run at each moment, as steps of time and count, and the highest count: +1 at
+/// each start and -1 at each end.
+fn at_once(views: &[WorkerView]) -> (i64, Vec<Value>) {
+    let mut steps: Vec<(f64, i64)> = Vec::new();
+    for w in views {
+        steps.push((w.start, 1));
+        steps.push((w.start + w.seconds, -1));
+    }
+    steps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let (mut running, mut peak, mut series) = (0i64, 0i64, Vec::new());
+    for (time, change) in steps {
+        running += change;
+        peak = peak.max(running);
+        series.push(json!([time, running]));
+    }
+    (peak, series)
 }
 
 fn add(entry: &mut Value, worker: &WorkerView) {

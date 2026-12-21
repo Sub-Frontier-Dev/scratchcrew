@@ -354,6 +354,19 @@ pub fn must_fix_numbers(text: &str) -> anyhow::Result<Vec<u64>> {
     must_fixes(text).numbered()
 }
 
+/// The tasks that the findings of a plan review ask to split: the lines of a must fix or a should
+/// fix that say `split` and name a task. Each task counts once.
+pub fn splits_asked(text: &str) -> usize {
+    static TASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\btask (\d+)").expect("the pattern is valid"));
+    static SPLIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bsplit\b").expect("the pattern is valid"));
+    let finding = |line: &&str| {
+        let lower = line.to_lowercase();
+        ["must fix", "must-fix", "should fix", "should-fix"].iter().any(|w| lower.contains(w)) && SPLIT.is_match(line)
+    };
+    let tasks: std::collections::BTreeSet<&str> = text.lines().filter(finding).flat_map(|line| TASK.captures_iter(line).filter_map(|c| c.get(1)).map(|m| m.as_str())).collect();
+    tasks.len()
+}
+
 pub fn findings(text: &str) -> u32 {
     let count = text.lines().filter(|l| {
         let l = l.to_lowercase();
@@ -453,6 +466,15 @@ pub fn without_worktree_line(text: &str) -> &str {
 #[cfg(test)]
 mod must_fix_tests {
     use super::{has_must_fix, must_fix_numbers, must_fixes};
+
+    #[test]
+    fn a_finding_that_asks_to_split_a_task_counts_its_task_once() {
+        let review = "1. must fix: split Task 3 at the container test (plan.md:120)\n2. should fix: Split task 3 and Task 5: both hold two timeboxes\n3. nit: split Task 7\n\
+                      4. must fix: Task 2 names the wrong route\nThe reviewer would also split Task 9.\n5. should-fix: Task 4 is too large, split it\n";
+        assert_eq!(crate::report::splits_asked(review), 3, "tasks 3, 5 and 4: a nit, a plain sentence and a finding without the word do not count");
+        assert_eq!(crate::report::splits_asked("1. must fix: the splitter of Task 2 is wrong\n"), 0, "the word alone, not a part of another word");
+        assert_eq!(crate::report::splits_asked(""), 0);
+    }
 
     #[test]
     fn the_must_fix_findings_of_a_review_are_found_by_number() {

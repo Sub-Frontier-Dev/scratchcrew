@@ -188,6 +188,7 @@ Then merge the reports and your own findings into one file:
 - Number the findings anew from 1, and keep the severity of each.
 - If two reports name the same fault, keep it once, with the higher severity.
 - Write each finding as one line that starts with its number and its severity, such as `3. must fix: <the finding, with the line of the plan>`. `scratchcrew plan revise` reads only that form.
+- A plan cannot get more tasks in a revision than its parts allow. The one way is a finding that starts with `split Task N`: each such must fix or should fix in the merged file allows one more task. Keep such a finding only if you agree that the task holds more work than its timebox, and drop it if you do not.
 
 #### The revision
 

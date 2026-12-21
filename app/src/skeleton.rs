@@ -210,17 +210,28 @@ pub struct Parts {
     /// The listed parts whose files are all tests or documents. They prove or describe a part, so
     /// they count as none.
     pub proofs: Vec<String>,
+    /// The tasks that a review of the plan asked to split. Each allows one more task.
+    pub splits: usize,
 }
 
 impl Parts {
     pub fn of(count: usize) -> Parts {
-        Parts { count, joined: Vec::new(), proofs: Vec::new() }
+        Parts { count, joined: Vec::new(), proofs: Vec::new(), splits: 0 }
+    }
+
+    /// The same parts with one more task for each task that a review asked to split.
+    pub fn with_splits(mut self, more: usize) -> Parts {
+        self.splits += more;
+        self
     }
 
     /// The line below a plan that keeps the number of its parts, so that a revision of the plan is
     /// held to the same bound as its skeleton.
     pub fn mark(&self) -> String {
-        format!("{PARTS_MARK}{} -->\n", self.count)
+        match self.splits {
+            0 => format!("{PARTS_MARK}{} -->\n", self.count),
+            splits => format!("{PARTS_MARK}{} splits {splits} -->\n", self.count),
+        }
     }
 
     /// The parts after a correction of the skeleton. A planner that is told that its plan has too
@@ -234,7 +245,14 @@ impl Parts {
     }
 
     pub fn of_plan(plan: &str) -> Option<Parts> {
-        plan.lines().find_map(|l| l.trim().strip_prefix(PARTS_MARK)?.strip_suffix("-->")?.trim().parse().ok()).filter(|n| *n > 0).map(Parts::of)
+        let mark = plan.lines().find_map(|l| l.trim().strip_prefix(PARTS_MARK)?.strip_suffix("-->"))?;
+        let mut words = mark.split_whitespace();
+        let count: usize = words.next()?.parse().ok().filter(|n| *n > 0)?;
+        let splits = match (words.next(), words.next()) {
+            (Some("splits"), Some(n)) => n.parse().ok()?,
+            _ => 0,
+        };
+        Some(Parts::of(count).with_splits(splits))
     }
 
     pub fn is_mark(line: &str) -> bool {
@@ -294,7 +312,7 @@ pub fn parts(text: &str) -> Option<Parts> {
     let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| !files.is_empty() && files.iter().all(|f| proves(f)));
     let proofs: Vec<String> = proofs.into_iter().map(|(name, _)| name).collect();
     if items.is_empty() {
-        return Some(Parts { count: 1, joined: Vec::new(), proofs });
+        return Some(Parts { count: 1, joined: Vec::new(), proofs, splits: 0 });
     }
     // The group of each part: parts that share a file get the group of the first of them.
     let mut group: Vec<usize> = (0..items.len()).collect();
@@ -307,7 +325,7 @@ pub fn parts(text: &str) -> Option<Parts> {
             group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
         }
     }
-    Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined, proofs })
+    Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined, proofs, splits: 0 })
 }
 
 pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Measure> {
@@ -379,7 +397,8 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Meas
     if let Some(parts) = parts {
         let count = parts.count;
         let shared = most_shared_tasks(count);
-        let most = count + shared;
+        let most = count + shared + parts.splits;
+        let split = if parts.splits == 0 { String::new() } else { format!(", and {} more for the tasks that a review asked to split", parts.splits) };
         let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
         let proofs = if parts.proofs.is_empty() {
             String::new()
@@ -389,7 +408,7 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Meas
         add(
             rows.len() <= most,
             format!("tasks: {}, for {count} independent parts{joined}{proofs}", rows.len()),
-            format!("at most {most}: one task for each part, and at most {shared} that serve all parts"),
+            format!("at most {most}: one task for each part, and at most {shared} that serve all parts{split}"),
         );
     }
     out
@@ -411,6 +430,18 @@ mod tests {
             text += &format!("| {row} |\n");
         }
         text
+    }
+
+    #[test]
+    fn the_mark_of_the_parts_keeps_the_splits_that_reviews_asked_for() {
+        assert_eq!(Parts::of(2).mark(), "<!-- scratchcrew-parts 2 -->\n");
+        let split = Parts::of(1).with_splits(1).with_splits(1);
+        assert_eq!(split.mark(), "<!-- scratchcrew-parts 1 splits 2 -->\n");
+        assert_eq!(Parts::of_plan(&format!("## Task 1: A\n{}", split.mark())), Some(split));
+        assert_eq!(Parts::of_plan("<!-- scratchcrew-parts 3 -->"), Some(Parts::of(3)));
+        for wrong in ["<!-- scratchcrew-parts 0 -->", "<!-- scratchcrew-parts 2 splits x -->", "<!-- scratchcrew-parts -->"] {
+            assert_eq!(Parts::of_plan(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

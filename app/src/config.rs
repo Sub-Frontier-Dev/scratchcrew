@@ -178,6 +178,9 @@ pub struct WorkerSettings {
     /// so a test that hangs costs that long. Without the setting, the limit of crewhand holds. It
     /// needs a crewhand that knows `limits.command_wait_ms`.
     pub command_wait_secs: Option<u32>,
+    /// The most bytes that one `read` call of a worker for several files gives. Not set: the limit of crewhand.
+    /// It needs a crewhand that knows `tool_output.read_call_bytes`.
+    pub read_call_bytes: Option<u32>,
 }
 
 /// Small enough that a large output becomes a digest, and large enough that an output a little over
@@ -188,7 +191,7 @@ pub const READ_BYTES: u32 = 8192;
 
 impl Default for WorkerSettings {
     fn default() -> Self {
-        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES, command_wait_secs: None }
+        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES, command_wait_secs: None, read_call_bytes: None }
     }
 }
 

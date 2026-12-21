@@ -52,6 +52,15 @@ fn each_server_gets_the_stream_limit_of_its_address_or_its_setting() {
 }
 
 #[test]
+fn the_cap_of_a_read_call_is_written_only_when_it_is_set() {
+    let output = |cap| serde_json::to_value(ToolOutput { inline_bytes: 1, read_bytes: 2, read_call_bytes: cap, own_limit: OWN_LIMIT }).unwrap();
+    assert_eq!(output(Some(24576))["read_call_bytes"], 24576);
+    assert!(output(None).get("read_call_bytes").is_none());
+    let config: Config = toml::from_str("[worker]\nread_call_bytes = 24576\n").unwrap();
+    assert_eq!((config.worker.read_call_bytes, Config::default().worker.read_call_bytes), (Some(24576), None));
+}
+
+#[test]
 fn an_endpoint_names_the_store_field_only_when_it_stays_out() {
     let strict: crate::config::Server = toml::from_str("base_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
     let plain: crate::config::Server = toml::from_str("base_url = \"http://plain/v1\"\n").unwrap();

@@ -10,6 +10,7 @@ use crate::cli::{AskArgs, HookAction, PlanAction, RoomAction, SandboxAction, Tas
 pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
     let done = match task {
         Task::Plan { action: PlanAction::Check { plan, checklist, review, form } } => plan_check(plan, checklist.as_deref(), review.as_deref(), form),
+        Task::Plan { action: PlanAction::Brief { plan } } => printed(read(plan).map(|text| scratchcrew::plan::brief(&text))),
         Task::Wait { plan: Some(plan), minutes } => printed(scratchcrew::run::wait::wait(plan, std::time::Duration::from_secs(minutes * 60)).map(|(_, text)| text)),
         Task::Wait { plan: None, minutes } => printed(scratchcrew::steps::wait(std::time::Duration::from_secs(minutes * 60))),
         Task::Change { work, repo, base } => change(work, repo, base.as_deref()),

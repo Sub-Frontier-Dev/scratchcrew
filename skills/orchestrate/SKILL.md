@@ -29,7 +29,7 @@ Rules for what you write:
 
 ## Before the first task
 
-1. Run `scratchcrew status`. If a part is DOWN or missing, tell the user. Its line `plan review` says who reviews a plan and how many rounds of review and revision one plan gets. Its line `iteration review` says whether the review of an iteration runs the product. Its lines `task reviews` and `final review` say whether those reviews are on.
+1. Run `scratchcrew status`. If a part is DOWN or missing, tell the user. Its line `plan review` says who reviews a plan and how many rounds of review and revision one plan gets. Its line `iteration review` says for which plans the review of an iteration runs, and whether it runs the product. Its lines `task reviews` and `final review` say whether those reviews are on.
 2. In the repository, run `scratchcrew index --build`. It builds code graphs of the repository, of its libraries, of the standard libraries and of build tools, and prints their project names.
 3. Read the whole list before any other work. For each line "Not indexed", do what it says. Start no worker that needs such a library until it has a project, or until you told the user why it cannot have one.
 4. If the repository has no build yet, the plan creates it. Its base task, the one with the line `Base: yes`, sets up the build with the dependencies of the plan, and every other task waits for it. Do not start a task of your own for the build before the plan or beside it.
@@ -289,7 +289,7 @@ Then read the lines `Plan change` in the file of the answers beside the plan, su
 
 ### 5. Review each iteration
 
-When an iteration has its tasks merged, give the whole merged change to one `reviewer`: `PLAN=<plan-file> scratchcrew delegate reviewer <task-file>`. The task file names the iteration, the checklist, and the commit that the iteration started from if there is one.
+The last line of `scratchcrew run` names the next step. If it names the final review, this plan gets no review of its iteration: go to step 7. If it names the review of the iteration, give the whole merged change to one `reviewer`: `PLAN=<plan-file> scratchcrew delegate reviewer <task-file>`. The task file names the iteration, the checklist, and the commit that the iteration started from if there is one.
 
 - A fact that only a run of the product can show, and that this review could not check, goes to the final review as "not checked". It does not become a must fix for a document: a proof of behavior is a test or a script that a check runs.
 - Do at most 2 rounds of review and fix for an iteration.
@@ -302,7 +302,7 @@ Give the review report to the `planner`: `scratchcrew delegate planner <review-r
 
 ### 7. Final review
 
-When every task is merged and no other worker is left, start one final review, if it is on: `PLAN=<plan-file> scratchcrew delegate final-reviewer <task-file>`. Start no other worker before it ends, because its model can need all of the computer. Then do the follow-up work of its findings, in the way of step 6.
+When every task is merged and no other worker is left, start one final review, if it is on: `PLAN=<plan-file> scratchcrew delegate final-reviewer <task-file>`. Start no other worker before it ends, because its model can need all of the computer. Then do the follow-up work of its findings, in the way of step 6. Its findings get one round of fixes. The check and the task review of each fix cover that round, so do not start a second final review for it.
 
 If the final review is off, the run ends after the review of its last iteration. Say in your report that nothing ran the product as a whole.
 

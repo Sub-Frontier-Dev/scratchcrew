@@ -849,7 +849,7 @@ impl Runner<'_> {
             }
         }
         if escalated.is_empty() && merged == tasks.len() {
-            lines.push(format!("Next: the review of the iteration, with the plan and the staged change. It {}.", crate::ctl::iteration_review(&self.config.review)));
+            lines.push(crate::ctl::after_tasks(&self.config.review, tasks.len()));
         } else {
             lines.push(decide::next_step(&plan));
         }

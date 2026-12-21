@@ -65,6 +65,17 @@ impl Default for DocsSettings {
     }
 }
 
+/// When a reviewer reads the merged change of an iteration. Users: `ReviewSettings::reviews_iteration`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IterationReview {
+    /// Not for a small plan that the final review reads anyway, and for every other plan.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
 /// Which reviews a run gets after its plan. A review costs mostly input tokens, because the change,
 /// the ticket and the plan go into each request. Users: `scratchcrew run`, `Role::resolve`, `scratchcrew status`.
 #[derive(Debug, Clone, Deserialize)]
@@ -82,11 +93,27 @@ pub struct ReviewSettings {
     /// and test run in the middle of the work. Off by default: the review then reads the merged change
     /// against the plan and the specification.
     pub iteration_runs_product: bool,
+    /// When the review of an iteration runs. It and the final review read the same change of a
+    /// small plan, and each brings a round of fixes, so `auto` leaves it out there.
+    pub iteration_review: IterationReview,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
-        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false }
+        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false, iteration_review: IterationReview::Auto }
+    }
+}
+
+impl ReviewSettings {
+    /// Whether a plan of this many tasks gets a review of its iteration. With `auto`, a small plan
+    /// goes to the final review alone. Without a final review, `auto` keeps the review of the
+    /// iteration, so that a reviewer reads the whole change.
+    pub fn reviews_iteration(&self, tasks: usize) -> bool {
+        match self.iteration_review {
+            IterationReview::Always => true,
+            IterationReview::Never => false,
+            IterationReview::Auto => !(self.final_review && tasks <= crate::skeleton::SMALL_PLAN_TASKS),
+        }
     }
 }
 

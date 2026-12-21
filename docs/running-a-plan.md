@@ -293,13 +293,13 @@ The program runs outside the sandbox with the rights of your user. Keep it in a 
 
 When all tasks are merged:
 
-1. A `reviewer` reads the whole change against the plan and the specification. Start it with `PLAN=plan.md scratchcrew delegate reviewer task-file.md`.
+1. A `reviewer` reads the whole change against the plan and the specification. Start it with `PLAN=plan.md scratchcrew delegate reviewer task-file.md`. The last line of `scratchcrew run` says if this review is left out. By default a small plan goes to the final review without it.
 2. Give its report to the planner: `scratchcrew delegate planner review-report.md > fixes.md`. The planner turns the findings into fix tasks.
 3. Run the fix tasks like the first ones: `scratchcrew run fixes.md --checklist checklist.md`.
 4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
 5. Read the staged changes and commit them.
 
-The settings `[review]` in [configuration](configuration.md#review) turn the task review and the final review off, or let the review of an iteration run the product.
+The settings `[review]` in [configuration](configuration.md#review) turn the task review and the final review off, say when the review of an iteration runs, or let it run the product.
 
 ## What scratchcrew run never does
 

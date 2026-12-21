@@ -63,7 +63,7 @@ The [running a plan](running-a-plan.md) page shows these steps with real files.
 |---|---|---|
 | Plan review | The plan | Before any worker starts |
 | Task review | The change of one task | Right after its check passes, while the next tasks already run |
-| Iteration review | The whole merged change of a plan | When all its tasks are merged |
+| Iteration review | The whole merged change of a plan | When all its tasks are merged. A small plan goes to the final review without it |
 | Final review | The merged product, which it builds and runs | After the last iteration |
 
 **Escalation.** A situation that `scratchcrew run` cannot decide. Examples are a task that failed twice and a finding that is still open after two reviews. The orchestrator decides, and the run goes on. See [running a plan](running-a-plan.md#decide-escalations).

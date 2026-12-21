@@ -76,11 +76,7 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let checklist = std::fs::read_to_string(checklist_file).with_context(|| format!("cannot read {}", checklist_file.display()))?;
     plan_check::checklist::refuse_escapes(&config.worker_dir, &checklist)?;
     let columns = format!("| {} |", skeleton::COLUMNS.join(" | "));
-    let first = step_file(
-        goal,
-        "skeleton",
-        &format!("{}\n\n{goal_text}", prompt(config, "plan-skeleton.md")?.replace("{COLUMNS}", &columns).replace("{TARGETS}", skeleton::targets().trim_end())),
-    )?;
+    let first = step_file(goal, "skeleton", &format!("{}\n\n{goal_text}", prompt(config, "plan-skeleton.md")?.replace("{COLUMNS}", &columns)))?;
     let mut report = ask(&first, None)?;
     let noted = PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?;
     let session = noted.id.clone();

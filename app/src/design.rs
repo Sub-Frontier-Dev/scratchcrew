@@ -19,7 +19,7 @@ const WITHOUT: &str = "Without it:";
 const FEWEST_WORDS: usize = 4;
 const MOST_WORDS: usize = 40;
 /// The most words of the shape. A longer text is the plan itself, not its design.
-pub(crate) const MOST_SHAPE_WORDS: usize = 150;
+const MOST_SHAPE_WORDS: usize = 150;
 
 /// The design that a text states.
 #[derive(Debug, PartialEq)]

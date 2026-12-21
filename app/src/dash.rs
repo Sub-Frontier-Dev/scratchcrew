@@ -519,6 +519,9 @@ mod tests {
         write_agent(dir, "--w-senior-AbC123--", "0b-code", 1101, "small", 20, &[catalog("0d-deep", 1102, "start_code_researcher")]);
         write_agent(dir, "--w-senior-AbC123--", "0c-scout", 1101, "tiny", 30, &[]);
         write_agent(dir, "--w-senior-AbC123--", "0d-deep", 1102, "small", 40, &[]);
+        // Another run keeps its sessions in the same folder: a worker of no event here, and its helper.
+        write_agent(dir, "--w-other--", "0f-other", 1103, "small", 1000, &[catalog("0g-below", 1104, "start_scout")]);
+        write_agent(dir, "--w-other--", "0g-below", 1104, "small", 1000, &[]);
         let mut events = String::new();
         for (id, role, session, start, end) in [("w-1", "planner", "plan", 1000, 1010), ("w-2", "senior", "senior", 1100, 1110), ("w-3", "planner", "plan", 1500, 1510)] {
             events.push_str(&format!("{{\"time\":{start},\"event\":\"start\",\"id\":\"{id}\",\"role\":\"{role}\",\"model\":\"big\",\"session\":\"session-{session}\"}}\n"));
@@ -548,7 +551,8 @@ mod tests {
         assert_eq!(helper("h-0b-code"), ("w-2".into(), "code-researcher".into(), "small".into(), 20));
         assert_eq!(helper("h-0c-scout"), ("w-2".into(), "scout".into(), "tiny".into(), 30));
         assert_eq!(helper("h-0d-deep"), ("h-0b-code".into(), "code-researcher".into(), "small".into(), 40));
-        assert_eq!(list.len(), 8);
+        assert_eq!(list.len(), 8, "the helpers of another run in the same sessions folder are not shown");
+        assert!(list.iter().all(|w| w["session"] != "0f-other" && w["session"] != "0g-below"));
         // The numbers of a worker are its own. Its helpers at any depth stand beside them.
         assert_eq!((&shown("w-2")["output"], &shown("w-2")["helper"]), (&json!(200), &json!(false)));
         assert_eq!(

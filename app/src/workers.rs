@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::events::{self, Event, Line};
 use crate::procs;
+use crate::thinking::{Split, Thinking};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -26,6 +27,7 @@ pub(crate) struct Request {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    pub thinking: Thinking,
     pub tools: Vec<String>,
     pub compaction: bool,
 }
@@ -115,13 +117,15 @@ pub(crate) fn parse_session(text: &str) -> Session {
                     .as_array()
                     .map(|parts| parts.iter().filter(|p| p["type"] == "tool-call").filter_map(|p| p["name"].as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
+                let output = usage["outputTokens"].as_u64().unwrap_or(0);
                 session.requests.push(Request {
                     sent: at,
                     done: time,
                     model: model.clone(),
                     input: usage["inputTokens"].as_u64().unwrap_or(0),
-                    output: usage["outputTokens"].as_u64().unwrap_or(0),
+                    output,
                     cached: usage["cacheReadTokens"].as_u64().unwrap_or(0),
+                    thinking: Thinking::of_record(&data, output),
                     tools,
                     compaction: kind == "compaction/summary",
                 });
@@ -235,6 +239,9 @@ pub struct WorkerView {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    /// How much of `output` was thinking. Flat in the JSON, beside `output`.
+    #[serde(flatten)]
+    pub split: Split,
     pub output_per_second: f64,
     pub context_window: Option<u64>,
     pub context_used: f64,
@@ -493,12 +500,13 @@ impl Workers {
     pub(crate) fn view(worker: &Worker, session: Option<&Arc<Session>>, at: f64) -> WorkerView {
         let requests = Self::requests(worker, session);
         let (mut count, mut input, mut output, mut cached) = (requests.len() as u64, 0, 0, 0);
-        let mut busy = 0.0;
+        let (mut busy, mut split) = (0.0, Split::default());
         let compactions = requests.iter().filter(|r| r.compaction).count();
         for r in &requests {
             input += r.input;
             output += r.output;
             cached += r.cached;
+            split.add(r.output, r.thinking);
             busy += (r.done - r.sent).max(0.0);
         }
         if requests.is_empty()
@@ -540,6 +548,7 @@ impl Workers {
             input,
             output,
             cached,
+            split,
             output_per_second: if busy > 0.0 { output as f64 / busy } else { 0.0 },
             context_window: context,
             context_used: match (last, context) {
@@ -572,6 +581,7 @@ impl Workers {
             .map(|r| {
                 let time = (r.done - r.sent).max(0.0);
                 json!({"sent": r.sent, "seconds": time, "model": r.model, "input": r.input, "output": r.output, "cached": r.cached,
+                       "thinking": r.thinking.tokens, "thinking_estimated": r.thinking.estimated,
                        "output_per_second": if time > 0.0 { r.output as f64 / time } else { 0.0 }, "tools": r.tools})
             })
             .collect();

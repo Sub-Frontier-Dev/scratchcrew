@@ -171,7 +171,7 @@ pub async fn status(config: &Config) -> Result<()> {
         (problem, _) => println!("code graph   {}  {}", word(false), problem.unwrap_or_default()),
     }
     println!("plan review  {}", plan_review(&config.plan));
-    println!("iteration review  {}", iteration_review(&config.review));
+    println!("iteration review  {}", iteration_review_line(&config.review));
     println!("task reviews  {}", task_reviews(&config.review));
     println!("final review  {}", final_review(&config.review));
     Ok(())
@@ -200,6 +200,34 @@ pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str 
         (true, _) => "runs the product too: the acceptance tests, the commands of the checklist and scenarios of its own",
         (false, true) => "reads the merged change against the plan and the specification and runs nothing. The final review runs the product",
         (false, false) => "reads the merged change against the plan and the specification and runs nothing. The final review is off, so no review runs the product",
+    }
+}
+
+/// When the review of an iteration runs and what it does, for the line of `scratchcrew status`.
+pub fn iteration_review_line(review: &crate::config::ReviewSettings) -> String {
+    use crate::config::IterationReview;
+    let does = iteration_review(review);
+    let small = crate::skeleton::SMALL_PLAN_TASKS;
+    match (review.iteration_review, review.final_review) {
+        (IterationReview::Never, true) => "off: no reviewer reads the merged change of an iteration, and the final review is the review of the whole change".to_string(),
+        (IterationReview::Never, false) => {
+            "off: no reviewer reads the merged change of an iteration. The final review is off too, so only the task reviews read a change".to_string()
+        }
+        (IterationReview::Auto, true) => format!("left out for a plan of at most {small} tasks, which goes to the final review. For a larger plan it {does}"),
+        (IterationReview::Always, _) | (IterationReview::Auto, false) => does.to_string(),
+    }
+}
+
+/// The step after the tasks of a plan of this many tasks are merged, for the last line of `scratchcrew run`.
+pub fn after_tasks(review: &crate::config::ReviewSettings, tasks: usize) -> String {
+    if review.reviews_iteration(tasks) {
+        return format!("Next: the review of the iteration, with the plan and the staged change. It {}.", iteration_review(review));
+    }
+    let left_out = format!("The review of the iteration is left out for this plan of {tasks} tasks (setting iteration_review of [review])");
+    if review.final_review {
+        format!("Next: the final review, unless it already ran on this work. {left_out}.")
+    } else {
+        format!("Next: your report. {left_out}, and the final review is off.")
     }
 }
 
@@ -279,6 +307,38 @@ mod tests {
         assert!(task_reviews(&review).starts_with("off:") && final_review(&review).starts_with("off:"));
         let config: crate::config::Config = toml::from_str("[review]\ntask_reviews = false\nfinal_review = false\n").unwrap();
         assert!(!config.review.task_reviews && !config.review.final_review, "the table of scratchcrew.toml sets them");
+    }
+
+    #[test]
+    fn a_small_plan_goes_to_the_final_review_without_a_review_of_its_iteration() {
+        use crate::config::{IterationReview, ReviewSettings};
+        let small = crate::skeleton::SMALL_PLAN_TASKS;
+        let review = ReviewSettings::default();
+        let cases = [(1, false), (small, false), (small + 1, true), (40, true)];
+        for (tasks, expected) in cases {
+            assert_eq!(review.reviews_iteration(tasks), expected, "auto, {tasks} tasks");
+        }
+        assert!(
+            after_tasks(&review, 4).starts_with("Next: the final review, unless it already ran on this work. The review of the iteration is left out for this plan of 4 tasks")
+        );
+        assert!(after_tasks(&review, small + 1).starts_with("Next: the review of the iteration"));
+        assert!(iteration_review_line(&review).starts_with(&format!("left out for a plan of at most {small} tasks")), "{}", iteration_review_line(&review));
+
+        let no_final = ReviewSettings { final_review: false, ..ReviewSettings::default() };
+        assert!(no_final.reviews_iteration(1), "without a final review, a reviewer still reads the whole change");
+        assert!(iteration_review_line(&no_final).starts_with("reads the merged change"));
+
+        let always = ReviewSettings { iteration_review: IterationReview::Always, ..ReviewSettings::default() };
+        assert!(always.reviews_iteration(1) && iteration_review_line(&always).starts_with("reads the merged change"));
+
+        let never = ReviewSettings { iteration_review: IterationReview::Never, ..ReviewSettings::default() };
+        assert!(!never.reviews_iteration(40) && iteration_review_line(&never).starts_with("off:"));
+        let alone = ReviewSettings { final_review: false, ..never };
+        assert!(after_tasks(&alone, 40).starts_with("Next: your report."), "{}", after_tasks(&alone, 40));
+
+        let config: crate::config::Config = toml::from_str("[review]\niteration_review = \"always\"\n").unwrap();
+        assert_eq!(config.review.iteration_review, IterationReview::Always, "the table of scratchcrew.toml sets it");
+        assert!(toml::from_str::<crate::config::Config>("[review]\niteration_review = \"sometimes\"\n").is_err(), "an unknown word is an error");
     }
 
     #[test]

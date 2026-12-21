@@ -106,6 +106,8 @@ If only a new mechanism can meet a wish in full, keep the shape of the precedent
 
 A difference between two variants lives in the variant, behind the contract that the callers already use. A caller does not ask which variant it has, and gets no branch for one of them. If the project selects a variant when it builds its objects, select the new variant there too.
 
+A new variant states only what differs from the contract that the variants share. What is the same stays in one place that every variant uses. Do not copy the shared part into each variant, and add no layer that only hands each call on.
+
 If what you write after `Without it:` still meets every demand of the specification, the new thing is not needed. Take it out, and build the shape of the precedent. Of two designs that meet the specification, the one with the shorter list under `New:` is right.
 
 Tests follow the project too: write them as the tests of the project are written, with its helpers, and in proportion to the change.

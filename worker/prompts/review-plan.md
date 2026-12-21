@@ -13,6 +13,7 @@ The design:
 - Read the files of `Precedent:`. Is this the closest thing that the project already has? If the project has a closer one, name its files.
 - Does the plan build the change in the shape of the precedent? Name each type, setting or mechanism of the tickets that the precedent does not have and `New:` does not list.
 - Does a caller ask which variant it has, or get a branch for one of them? The difference belongs into the variant, behind the contract that the callers already use. A branch in a caller is a `must fix`.
+- Does a new variant state only what differs from the contract that the variants share? A copy of the shared part for each variant is a `must fix`, and so is a layer that only hands each call on. The finding names the one place where the shared part stays.
 - Read each quoted sentence under `New:` in the specification. Is it there, word for word? A sentence of the goal file that the specification does not have is no demand.
 - Read what each item says after `Without it:`. Does the shape of the precedent meet every demand of the specification without the new thing? A wish, such as a sentence with "ideally" or "prefer", demands nothing. A new thing that rests on a wish, or that the specification can do without, is a `must fix`, and the finding says how the shape of the precedent does it.
 - Is the size of the tests in proportion to the change, and are they written as the tests of the project are?

@@ -29,7 +29,7 @@ Rules for what you write:
 
 ## Before the first task
 
-1. Run `scratchcrew status`. If a part is DOWN or missing, tell the user. Its line `plan review` says who reviews a plan and how many rounds of review and revision one plan gets. Its line `iteration review` says for which plans the review of an iteration runs, and whether it runs the product. Its lines `task reviews` and `final review` say whether those reviews are on.
+1. Run `scratchcrew status`. If a part is DOWN or missing, tell the user. Its line `plan review` says who reviews a plan and how many rounds of review and revision one plan gets. Its line `iteration review` says for which plans the review of an iteration runs, and whether it runs the product. Its lines `task reviews` and `final review` say whether those reviews are on. Its line `tests` says how many tests the user wants: with `lean`, do not ask for more tests than that line names in your checklist and in your own findings.
 2. In the repository, run `scratchcrew index --build`. It builds code graphs of the repository, of its libraries, of the standard libraries and of build tools, and prints their project names.
 3. Read the whole list before any other work. For each line "Not indexed", do what it says. Start no worker that needs such a library until it has a project, or until you told the user why it cannot have one.
 4. If the repository has no build yet, the plan creates it. Its base task, the one with the line `Base: yes`, sets up the build with the dependencies of the plan, and every other task waits for it. Do not start a task of your own for the build before the plan or beside it.

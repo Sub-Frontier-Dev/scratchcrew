@@ -251,6 +251,7 @@ The plan decides most of a run, so it gets reviews before any worker starts.
 | `second_reviewer` | `false` | A `reviewer-alternative` reviews each plan beside the `plan-reviewer`, on another model, so that the two reviews find different faults. It doubles the tokens of a plan review. With it off, scratchcrew refuses to start a `reviewer-alternative`. |
 | `second_reviewer_every_round` | `false` | The `reviewer-alternative` also reviews each later round. Later rounds mostly find what the fixes broke, so a second model finds less there. It needs `second_reviewer`. |
 | `review_rounds` | `5` | The most rounds of review and revision of one plan. `scratchcrew plan revise` refuses one more. `0` allows no revision. |
+| `tests` | `"full"` | How many tests a change gets. With `"full"`, the planner and the reviewers ask for the tests that they find right for the specification. With `"lean"`, a change gets the tests of the behavior that it changes, in the form of the tests that the project has. The planner then plans no new test tooling, such as a fake of a server or a test against a real service, unless the specification demands it, and no reviewer asks for more. Tests are most of what the workers of a small change write, so `"lean"` makes a run shorter. |
 
 `scratchcrew status` prints these settings, and the orchestrator follows them.
 

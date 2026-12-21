@@ -299,7 +299,7 @@ When all tasks are merged:
 4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
 5. Read the staged changes and commit them.
 
-The settings `[review]` in [configuration](configuration.md#review) turn the task review and the final review off, say when the review of an iteration runs, or let it run the product.
+The setting `tests` of `[plan]` says how many tests the plan asks for and the reviewers demand. The settings `[review]` in [configuration](configuration.md#review) turn the task review and the final review off, say when the review of an iteration runs, or let it run the product.
 
 ## What scratchcrew run never does
 

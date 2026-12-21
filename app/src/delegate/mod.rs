@@ -289,7 +289,10 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let vars = room.vars(&worker.vars)?;
     let launch = harness::launch(config, &worker.setup(&room, &sessions, hard_limit.clone()), &worker.work, &vars).await?;
     worker.event(finish::start_event(&worker, &sessions, mark.as_deref()));
-    let text = input::text(&worker, &input::Parts { mark: mark.as_deref(), index: &index, hidden: hidden.as_deref(), runs_product: config.review.iteration_runs_product })?;
+    let text = input::text(
+        &worker,
+        &input::Parts { mark: mark.as_deref(), index: &index, hidden: hidden.as_deref(), runs_product: config.review.iteration_runs_product, tests: config.plan.tests },
+    )?;
     let harness = Harness { launch: &launch, vars: &vars, work: &worker.work, run: &worker.run, limit: limit.map(std::time::Duration::from_secs), left: worker.left };
     let mut session = Session::start(&harness, &worker, &sessions, mark.as_deref(), &text)?;
     session.keep_going(&worker)?;

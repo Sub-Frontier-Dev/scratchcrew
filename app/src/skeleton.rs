@@ -395,6 +395,29 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Meas
     out
 }
 
+/// The targets of `measure` as the planner reads them before it writes a skeleton, with the numbers that `measure` uses.
+pub fn targets() -> String {
+    [
+        format!("one task without a dependency, the base. Besides it only spikes: senior tasks of at most {} min", plan::SPIKE_MINUTES),
+        format!("longest path by your minutes: at most {MOST_PATH_MINUTES} min"),
+        format!("widest level: at least W tasks. W is the number of checklist lines divided by {MOST_LINES}, rounded up, and at most the number of independent parts and the number of tasks less 2"),
+        format!("senior tasks: at most 3, or a fifth of all tasks if that is more. A plan of more than {SMALL_PLAN_TASKS} tasks has at least W coder tasks"),
+        format!("a coder task: at most {} files and at most {MOST_LINES} checklist lines", plan::MOST_CODER_FILES),
+        format!("minutes of a task: at most {} for a senior, at most {} for another role", plan::SENIOR_MINUTES, plan::CODER_MINUTES),
+        "no file in two tasks that can run at the same time".to_string(),
+        "every checklist line in a task".to_string(),
+        format!("workers busy on average, the sum of all minutes divided by the longest path: at least {BUSY}, or half of W if that is less, and never less than 1"),
+        format!(
+            "tasks: at most one for each independent part, plus shared tasks such as the base, the join and the documentation. The shared tasks are at most half as many as the parts, rounded down, and at least {FEWEST_SHARED_TASKS}. \
+             Parts that share a file count as one part, and a part of only tests or documents counts as none"
+        ),
+        format!("the design: `Precedent:` with a file of the project or `none`, `Shape:` in at most {} words, and each thing under `New:` with a quoted sentence of the specification and `Without it:`", crate::design::MOST_SHAPE_WORDS),
+    ]
+    .iter()
+    .map(|line| format!("- {line}\n"))
+    .collect()
+}
+
 pub fn report(measures: &[Measure]) -> String {
     measures.iter().map(|m| format!("- {}: {} (target: {})\n", if m.met { "met" } else { "not met" }, m.what, m.target)).collect()
 }
@@ -411,6 +434,24 @@ mod tests {
             text += &format!("| {row} |\n");
         }
         text
+    }
+
+    #[test]
+    fn the_targets_for_the_planner_hold_the_numbers_of_the_measure() {
+        let said = targets();
+        for part in [
+            "at most 150 min",
+            "divided by 5",
+            "at most 3 files and at most 5 checklist lines",
+            "at most 45 for a senior, at most 30 for another role",
+            "at least 3.5",
+            "at least 2",
+            "at most 150 words",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_eq!(said.lines().count(), 11);
+        assert!(said.lines().all(|l| l.starts_with("- ")));
     }
 
     #[test]

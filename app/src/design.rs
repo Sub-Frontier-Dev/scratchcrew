@@ -19,7 +19,7 @@ const WITHOUT: &str = "Without it:";
 const FEWEST_WORDS: usize = 4;
 const MOST_WORDS: usize = 40;
 /// The most words of the shape. A longer text is the plan itself, not its design.
-const MOST_SHAPE_WORDS: usize = 120;
+const MOST_SHAPE_WORDS: usize = 150;
 
 /// The design that a text states.
 #[derive(Debug, PartialEq)]
@@ -187,7 +187,7 @@ mod tests {
                 &format!("## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \"{}\" Without it: one more setting does the same.\n", "word ".repeat(41)),
                 Some("quotes 41 words"),
             ),
-            (&format!("## Design\n\nPrecedent: `a.kt`\nShape: {}\nNew: none\n", "word ".repeat(121)), Some("`Shape:` has 121 words")),
+            (&format!("## Design\n\nPrecedent: `a.kt`\nShape: {}\nNew: none\n", "word ".repeat(151)), Some("`Shape:` has 151 words")),
             (
                 "## Design\n\nPrecedent: `a.kt`\nShape: x\nNew:\n- `Router`: \u{201c}Both versions must work at once.\u{201d} Without it: a setting picks one version for each start.\n",
                 None,

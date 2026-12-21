@@ -171,10 +171,18 @@ pub async fn status(config: &Config) -> Result<()> {
         (problem, _) => println!("code graph   {}  {}", word(false), problem.unwrap_or_default()),
     }
     println!("plan review  {}", plan_review(&config.plan));
+    println!("tests  {}", tests(config.plan.tests));
     println!("iteration review  {}", iteration_review_line(&config.review));
     println!("task reviews  {}", task_reviews(&config.review));
     println!("final review  {}", final_review(&config.review));
     Ok(())
+}
+
+pub fn tests(tests: crate::config::Tests) -> &'static str {
+    match tests {
+        crate::config::Tests::Full => "full: the planner and the reviewers ask for the tests that the specification needs",
+        crate::config::Tests::Lean => "lean: the tests of the changed behavior, as the project writes its tests, and no new test tooling unless the specification demands it",
+    }
 }
 
 pub fn task_reviews(review: &crate::config::ReviewSettings) -> &'static str {
@@ -307,6 +315,16 @@ mod tests {
         assert!(task_reviews(&review).starts_with("off:") && final_review(&review).starts_with("off:"));
         let config: crate::config::Config = toml::from_str("[review]\ntask_reviews = false\nfinal_review = false\n").unwrap();
         assert!(!config.review.task_reviews && !config.review.final_review, "the table of scratchcrew.toml sets them");
+    }
+
+    #[test]
+    fn the_tests_are_full_unless_the_setting_asks_for_lean_ones() {
+        let config = crate::config::Config::default();
+        assert_eq!(config.plan.tests, crate::config::Tests::Full);
+        assert!(tests(config.plan.tests).starts_with("full:"));
+        let config: crate::config::Config = toml::from_str("[plan]\ntests = \"lean\"\n").unwrap();
+        assert!(tests(config.plan.tests).starts_with("lean:"), "the table of scratchcrew.toml sets it");
+        assert!(toml::from_str::<crate::config::Config>("[plan]\ntests = \"none\"\n").is_err(), "an unknown word is an error");
     }
 
     #[test]

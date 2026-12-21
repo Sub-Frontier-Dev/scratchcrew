@@ -137,6 +137,21 @@ pub struct PlanSettings {
     pub second_reviewer_every_round: bool,
     /// The most rounds of review and revision of one plan. 0 allows no revision.
     pub review_rounds: u32,
+    /// How many tests a plan asks for and its reviewers demand.
+    pub tests: Tests,
+}
+
+/// How many tests a change gets. Tests are most of what the workers of a small change write, so a
+/// user who wants a fast run can ask for fewer. Users: `delegate::input` and `scratchcrew status`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tests {
+    /// What the planner and the reviewers find right for the specification.
+    #[default]
+    Full,
+    /// The tests of the changed behavior, in the form and with the helpers of the tests that the
+    /// project has. No new kind of test tooling unless the specification demands it.
+    Lean,
 }
 
 /// Enough rounds for a review to confirm the fixes of the must fix findings of the one before.
@@ -144,7 +159,7 @@ pub const REVIEW_ROUNDS: u32 = 5;
 
 impl Default for PlanSettings {
     fn default() -> Self {
-        PlanSettings { second_reviewer: false, second_reviewer_every_round: false, review_rounds: REVIEW_ROUNDS }
+        PlanSettings { second_reviewer: false, second_reviewer_every_round: false, review_rounds: REVIEW_ROUNDS, tests: Tests::Full }
     }
 }
 

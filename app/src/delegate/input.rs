@@ -16,6 +16,14 @@ pub(super) struct Parts<'a> {
     pub hidden: Option<&'a str>,
     /// The setting `iteration_runs_product` of `[review]`.
     pub runs_product: bool,
+    /// The setting `tests` of `[plan]`.
+    pub tests: crate::config::Tests,
+}
+
+/// The note on lean tests goes to the roles that decide how many tests a change gets: the planner
+/// writes them into the tickets, and a reviewer can ask for more. A writer follows its ticket.
+fn decides_tests(role: &str) -> bool {
+    role == super::planner::ROLE || crate::report::is_reviewer(role)
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -95,6 +103,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
             text += &format!("{}\n\n", read(&worker.worker_dir.join("prompts/review-run.md"))?.trim());
         }
     }
+    if parts.tests == crate::config::Tests::Lean && decides_tests(worker.role()) {
+        text += &format!("{}\n\n", note(&worker.worker_dir, "tests-lean", "")?);
+    }
     text += &format!("## Task\n\n{}", read(&worker.task)?);
     if let Some(note) = &worker.settings.note {
         text += &format!("\n\n{}", read(note)?);
@@ -154,4 +165,32 @@ fn outline(worker_dir: &Path, plan: &Path, answers: Option<&Path>) -> Result<Str
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_planner_and_each_reviewer_decide_the_tests_and_a_writer_does_not() {
+        let cases = [
+            ("planner", true),
+            ("plan-reviewer", true),
+            ("reviewer-alternative", true),
+            ("task-reviewer", true),
+            ("reviewer", true),
+            ("final-reviewer", true),
+            ("coder", false),
+            ("frontend", false),
+            ("senior", false),
+            ("researcher", false),
+            ("scout", false),
+        ];
+        for (role, expected) in cases {
+            assert_eq!(decides_tests(role), expected, "{role}");
+        }
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let text = note(&worker_dir, "tests-lean", "").unwrap();
+        assert!(text.starts_with("Note of the harness:") && text.contains("setting `tests` of `[plan]`"), "{text}");
+    }
 }

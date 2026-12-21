@@ -111,6 +111,8 @@ The tickets also differ from your skeleton, which met its targets. Give each tas
 <!-- part plan-revision-drift -->
 The revised plan also misses targets that the plan met before its review. Each line is an error: the plan must meet the target again, and keep the fix of each finding. If the revision added a task, put its work into the task of the plan that it belongs to, and write the section of the added task as removed. If a task grew past a target, move work between the tasks of the plan.
 {TEXT}
+<!-- part tests-lean -->
+Note of the harness: the user chose lean tests for this work (setting `tests` of `[plan]`). A change gets the tests of the behavior that it changes, in the form of the tests that the project has and with its helpers. Do not plan and do not ask for a new kind of test tooling, such as a fake of a server, a test against a real service, or a new kind of fixture, unless the specification says that it must exist. A test that is missing beyond that is no finding. A wrong test stays a finding, and so does changed behavior without any test.
 <!-- part missing-files -->
 Note of the harness: these files that the task names are not committed, so they are not in your work tree. Read them at these full paths (read-only):
 {TEXT}

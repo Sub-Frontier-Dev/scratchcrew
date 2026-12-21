@@ -100,6 +100,8 @@ struct Endpoint {
 struct ToolOutput {
     inline_bytes: u32,
     read_bytes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_call_bytes: Option<u32>,
     own_limit: [&'static str; 1],
 }
 
@@ -393,7 +395,12 @@ pub fn models(m: &Models) -> Result<Part> {
         helpers: (!roles.is_empty()).then_some(Helpers { max_active: m.most, roles }),
         notes: Some(Notes { time_after_secs: u64::from(m.planned_minutes) * 60, context: true, continue_after_limit: BTreeMap::new() }),
         prompts: Some(BTreeMap::from(prompts)),
-        tool_output: Some(ToolOutput { inline_bytes: m.config.worker.inline_output_bytes, read_bytes: m.config.worker.read_bytes, own_limit: OWN_LIMIT }),
+        tool_output: Some(ToolOutput {
+            inline_bytes: m.config.worker.inline_output_bytes,
+            read_bytes: m.config.worker.read_bytes,
+            read_call_bytes: m.config.worker.read_call_bytes,
+            own_limit: OWN_LIMIT,
+        }),
         ..Part::default()
     })
 }

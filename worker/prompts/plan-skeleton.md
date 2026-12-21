@@ -25,9 +25,18 @@ The size of the plan follows that number. The plan has about one task for each p
 
 In an existing project, a ticket names the file whose pattern the worker follows. Write code into the plan only for a new contract that tasks share.
 
-For a plan with many parts, cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. After the end task comes one task for the user documentation. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets, and these are all of its rules:
+For a plan with many parts, cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. After the end task comes one task for the user documentation. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets:
 
-{TARGETS}
+- one base, and besides it only spikes
+- a short longest path by your minutes
+- a widest level with about one coder task for every few checklist lines
+- coder tasks within the limits of a ticket, and no task longer than the timebox of its role
+- no file in two tasks that run at the same time
+- every checklist line in a task
+- many tasks busy at once, as far as the independent parts allow
+- no more tasks than the independent parts and the shared tasks: half as many as the parts, and at least two
+- a design with a precedent in the project or `none`, a short shape, and for each new thing the quoted sentence that demands it and what the precedent does without it
+
 The tickets of the next step keep these targets. A plan that misses a target that its skeleton met is an error.
 
 Report the design, the parts and the table after the Status line, and nothing else.

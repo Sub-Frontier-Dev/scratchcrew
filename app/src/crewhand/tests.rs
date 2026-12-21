@@ -245,6 +245,7 @@ fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_open
         work: Path::new("/w/tree"),
         own: "",
         user_hooks: &[],
+        command_wait_secs: None,
     };
     let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
     let shown: Vec<PathBuf> = serde_json::from_value(part["sandbox"]["shown"].clone()).unwrap();
@@ -273,6 +274,7 @@ fn a_worker_with_helpers_gets_the_note_after_a_run_of_lookups_for_its_main_agent
         work: Path::new("/w/tree"),
         own: "",
         user_hooks: &[],
+        command_wait_secs: None,
     };
     let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
     let hooks = part["hooks"].as_array().unwrap();
@@ -300,6 +302,7 @@ fn the_hooks_of_the_user_for_the_role_come_before_the_fence() {
             work: Path::new("/w/tree"),
             own: "",
             user_hooks: &user,
+            command_wait_secs: None,
         };
         serde_json::to_value(super::worker(&s).unwrap()).unwrap()["hooks"].as_array().unwrap().clone()
     };
@@ -332,6 +335,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
         work: Path::new("/w/tree"),
         own: "",
         user_hooks: &[],
+        command_wait_secs: None,
     };
     let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
     assert_eq!(part["permission"], "workspace-write");
@@ -376,6 +380,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
         work: Path::new("/w/tree"),
         own: "",
         user_hooks: &[],
+        command_wait_secs: None,
     };
     let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
     assert_eq!(part["permission"], "read-only");
@@ -394,4 +399,20 @@ fn a_hard_limit_of_timeout_in_seconds() {
     for wrong in ["", "m", "5x", "-3s", "abc", "inf"] {
         assert!(timeout_secs(wrong).is_err(), "{wrong}");
     }
+}
+
+#[test]
+fn the_wait_of_a_command_reaches_crewhand_only_when_the_setting_names_it() {
+    let cases = [(None, Ok(None)), (Some(1), Ok(Some(1000))), (Some(180), Ok(Some(180_000))), (Some(600), Ok(Some(600_000))), (Some(0), Err(())), (Some(601), Err(()))];
+    for (secs, expected) in cases {
+        let found = super::command_wait_ms(secs).map_err(|error| assert!(error.to_string().contains("command_wait_secs of [worker]"), "{error}"));
+        assert_eq!(found, expected, "{secs:?}");
+    }
+    let without = serde_json::to_value(super::Limits { turn_timeout_secs: None, command_wait_ms: None }).unwrap();
+    assert_eq!(without, json!({}), "a crewhand that does not know the field gets no such key");
+    let with = serde_json::to_value(super::Limits { turn_timeout_secs: None, command_wait_ms: Some(180_000) }).unwrap();
+    assert_eq!(with, json!({"command_wait_ms": 180_000}));
+    let config: crate::config::Config = toml::from_str("[worker]\ncommand_wait_secs = 180\n").unwrap();
+    assert_eq!(config.worker.command_wait_secs, Some(180), "the table of scratchcrew.toml sets it");
+    assert_eq!(crate::config::Config::default().worker.command_wait_secs, None);
 }

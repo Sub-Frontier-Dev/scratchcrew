@@ -280,6 +280,7 @@ Where the [documentation](code-index.md#documentation) of a library may come fro
 |---|---|---|
 | `inline_output_bytes` | `2048` | The most bytes of one tool output that a worker reads whole. From 1024 to 64000. |
 | `read_bytes` | `8192` | The most bytes that a `read` without a line limit gives. `0` turns the limit off. |
+| `command_wait_secs` | none | The most seconds that one command of a worker runs before the worker gets the control back. The command then goes on in the background, and the worker reads its output so far. A worker asks for up to ten minutes by itself, so a test that hangs can cost that long. From 1 to 600. Without the setting, the limit of crewhand holds. The setting needs a crewhand that knows `limits.command_wait_ms`. |
 
 ### `[run]`
 

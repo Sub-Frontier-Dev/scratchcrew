@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -224,6 +224,21 @@ struct Sessions {
 struct Limits {
     #[serde(skip_serializing_if = "Option::is_none")]
     turn_timeout_secs: Option<u64>,
+    /// Left out without the setting, so that a crewhand that does not know the field still starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command_wait_ms: Option<u64>,
+}
+
+/// The range of the setting `command_wait_secs` of `[worker]`, as crewhand takes it.
+const COMMAND_WAIT_SECS: std::ops::RangeInclusive<u32> = 1..=600;
+
+fn command_wait_ms(secs: Option<u32>) -> Result<Option<u64>> {
+    match secs {
+        Some(secs) if !COMMAND_WAIT_SECS.contains(&secs) => {
+            bail!("command_wait_secs of [worker] in scratchcrew.toml is {secs}, but it must be from {} to {}", COMMAND_WAIT_SECS.start(), COMMAND_WAIT_SECS.end())
+        }
+        secs => Ok(secs.map(|secs| u64::from(secs) * 1000)),
+    }
 }
 
 /// The points of the loop of crewhand where a hook runs. `docs/hooks.md` of crewhand describes each.
@@ -520,6 +535,8 @@ pub struct Setup<'a> {
     pub own: &'a str,
     /// The hooks of the user in `[hooks]` of scratchcrew.toml.
     pub user_hooks: &'a [crate::user_hooks::WorkerHook],
+    /// The setting `command_wait_secs` of `[worker]`.
+    pub command_wait_secs: Option<u32>,
 }
 
 /// The folders that the file tools find at their own place: those that the sandbox shows the
@@ -632,7 +649,7 @@ pub fn worker(s: &Setup) -> Result<Part> {
         skills: Some(Skills { project: vec![".scratchcrew/skills".into(), ".agents/skills".into()], global: vec![home.join("skills"), "~/.agents/skills".into()] }),
         instructions: Some(Instructions { global: vec![home.join("AGENTS.md"), "~/.agents/AGENTS.md".into()] }),
         sessions: w.sessions.clone().map(|dir| Sessions { dir }),
-        limits: Some(Limits { turn_timeout_secs: hard.map(|secs| secs + BACKUP_MARGIN_SECS) }),
+        limits: Some(Limits { turn_timeout_secs: hard.map(|secs| secs + BACKUP_MARGIN_SECS), command_wait_ms: command_wait_ms(s.command_wait_secs)? }),
         hooks: Some(hooks(s, &worker_dir, &run)?),
         tools: Some(tools),
         ..Part::default()

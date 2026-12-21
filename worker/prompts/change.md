@@ -8,6 +8,7 @@
 - Add no new dependency unless the task allows it.
 - While you work, run only the tests of the files that you change. Run the whole check of the task once, before you report. The harness runs it again on the merged work, so more full runs only cost time.
 - After a run fails, read the failure and change something before you run again. A second run of the same code gives the same result.
+- Give a build or a test command a time limit a little above the time of its last full run. If a command passes its limit, do not wait for it again: read its output so far and stop it. A test that hangs once hangs again. Find the test that did not end, run it alone with a short limit, and fix the cause before the next full run.
 - A run with zero tests, or a cached test task, proves nothing. Name each command and its result in the report, also what you could not run and what passed only with a skipped test or a raised limit.
 - Do not commit, push, or change branches or git history. Leave your changes in the working tree.
 - Files that `.gitignore` ignores do not reach your change. If your change needs such a file, add a line `!` and its path at the end of `.gitignore`.

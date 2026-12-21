@@ -173,6 +173,11 @@ pub struct WorkerSettings {
     /// with how to read on. Each later request of the worker carries all that it read, so it reads
     /// a long file in parts, and the whole file only when it asks for every line. 0 turns it off.
     pub read_bytes: u32,
+    /// The most seconds that one command of a worker runs before the worker gets the control back.
+    /// The command then goes on in the background. A worker asks for up to ten minutes by itself,
+    /// so a test that hangs costs that long. Without the setting, the limit of crewhand holds. It
+    /// needs a crewhand that knows `limits.command_wait_ms`.
+    pub command_wait_secs: Option<u32>,
 }
 
 /// Small enough that a large output becomes a digest, and large enough that an output a little over
@@ -183,7 +188,7 @@ pub const READ_BYTES: u32 = 8192;
 
 impl Default for WorkerSettings {
     fn default() -> Self {
-        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES }
+        WorkerSettings { inline_output_bytes: INLINE_OUTPUT_BYTES, read_bytes: READ_BYTES, command_wait_secs: None }
     }
 }
 

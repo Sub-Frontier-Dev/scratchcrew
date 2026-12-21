@@ -240,7 +240,17 @@ pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path
     let url = vars.get("SCRATCHCREW_URL").unwrap_or_else(|| config.mcp_url());
     let own = vars.get("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default();
     let view = worker.sandboxed.then(|| crate::sandbox::Inputs::of(vars).map(|i| crate::sandbox::View::new(&i))).transpose()?;
-    let setup = crate::crewhand::Setup { worker, switches: &switches, scratchcrew: &scratchcrew, url, view: view.as_ref(), work, own: &own, user_hooks: &config.hooks.worker };
+    let setup = crate::crewhand::Setup {
+        worker,
+        switches: &switches,
+        scratchcrew: &scratchcrew,
+        url,
+        view: view.as_ref(),
+        work,
+        own: &own,
+        user_hooks: &config.hooks.worker,
+        command_wait_secs: config.worker.command_wait_secs,
+    };
     let launch = setup_crewhand(&setup)?;
     // The code index notes build the index again when a build file changes after this stamp.
     if let Some(indexer) = &indexer {
@@ -324,6 +334,7 @@ mod tests {
             work: Path::new("/w"),
             own: "",
             user_hooks: &[],
+            command_wait_secs: None,
         };
         let part = serde_json::to_value(crate::crewhand::worker(&setup)?)?;
         let names = |key: &str, field: &str| part[key].as_array().unwrap().iter().map(|h| h[field].as_str().unwrap().to_string()).collect();

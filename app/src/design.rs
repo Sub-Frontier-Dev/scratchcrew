@@ -5,6 +5,7 @@
 //! cannot tell whether the precedent is the closest one, or whether a sentence is a demand: the
 //! plan review asks that.
 
+use crate::code_marks;
 use crate::skeleton::{self, Measure};
 
 /// The heading of the section in a plan, and of the lines in a skeleton.
@@ -49,7 +50,10 @@ fn quoted(item: &str) -> Option<&str> {
 }
 
 fn name_of(item: &str) -> String {
-    skeleton::code_spans(item).into_iter().next().unwrap_or_else(|| item.split([':', '"', '\u{201c}']).next().unwrap_or_default().trim().trim_matches('*').to_string())
+    code_marks::spans(item)
+        .first()
+        .map(|name| name.to_string())
+        .unwrap_or_else(|| item.split([':', '"', '\u{201c}']).next().unwrap_or_default().trim().trim_matches('*').to_string())
 }
 
 /// The lines of the design in a text: from its heading to the next heading, the parts or the table.
@@ -71,7 +75,7 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
         }
         Some((_, value)) if is_none(value) => Vec::new(),
         Some((_, value)) => {
-            let files = skeleton::code_spans(value);
+            let files: Vec<String> = code_marks::spans(value).into_iter().map(String::from).collect();
             if files.is_empty() {
                 errors.push(format!("`{PRECEDENT}:` names no file of the project in code marks, and does not say `{NONE}`"));
             }

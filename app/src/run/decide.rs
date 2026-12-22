@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::folder::RunFolder;
 use super::{Problem, Runner, runs, state};
+use crate::code_marks::{self, Command};
 use crate::flock::{self, Held};
 use crate::git;
 use crate::plan;
@@ -178,6 +179,15 @@ fn parse_retry(text: &str) -> Result<Retry> {
 
 /// `N=COMMAND`. A command that names a file which the check cannot see is refused here: the check would
 /// fail on each work, and the worker would get fix rounds for a fault that is not its own.
+/// The error for a task that still needs its check while its `Check` line cannot be read whole and no
+/// check of the orchestrator replaces it. Such a check would run cut, so the run does not start.
+pub(super) fn unclear_check(tasks: &BTreeMap<u64, plan::PlanTask>, state: &RunState, decisions: &Decisions) -> Option<String> {
+    let replaced = |n: u64| decisions.set_checks.iter().any(|c| c.task == n) || state.tasks.get(&n).is_some_and(|t| t.check_command.is_some());
+    let needed = |n: u64| !decisions.done.contains(&n) && state.tasks.get(&n).is_none_or(|t| t.state != State::Merged);
+    let task = tasks.values().find(|t| t.check == Command::Unclear && !replaced(t.number) && needed(t.number))?;
+    Some(format!("{} Or set the check with --set-check {}=COMMAND.", crate::plan_check::unclear_check(task)?, task.number))
+}
+
 fn parse_set_check(text: &str, home: Option<&str>) -> Result<SetCheck> {
     let (number, command) = text.split_once('=').with_context(|| format!("--set-check {text}: write N=COMMAND"))?;
     let command = command.trim();
@@ -299,7 +309,7 @@ impl Runner<'_> {
                 task.check_fixes = 0;
                 task.tries = task.tries.min(state::WORKERS - 1);
             }
-            self.log(&format!("task {n}: the orchestrator sets the check `{command}`"));
+            self.log(&format!("task {n}: the orchestrator sets the check {}", code_marks::wrap(&command)));
             if checked_again {
                 self.set_state(n, State::Checking);
             }
@@ -492,6 +502,25 @@ pub(super) mod tests {
             lock: None,
             notify: super::super::notify::Notifier::new(&[], Path::new("/")),
         }
+    }
+
+    #[test]
+    fn a_run_refuses_a_check_that_it_cannot_read_whole_unless_the_task_needs_none() {
+        let plan = "## Task 1: one\n\nRole: coder\nCheck: `grep -F '`Status`' README.md`\n\n## Task 2: two\n\nRole: coder\nCheck: `` grep -F '`Status`' a.md ``\n\n\
+                    ## Task 3: three\n\nRole: coder\nCheck: `make test` and `make lint`\n";
+        let tasks: BTreeMap<u64, plan::PlanTask> = plan::parse_plan(plan).into_iter().map(|t| (t.number, t)).collect();
+        let state_with = |n: u64, task: Task| RunState { tasks: BTreeMap::from([(n, task)]), ..RunState::default() };
+        let merged = |n: u64| state_with(n, Task { state: State::Merged, ..Task::new("coder") });
+        let set = |n: u64| Decisions { set_checks: vec![SetCheck { task: n, command: "make".into() }], ..Decisions::default() };
+        let refused = |state: &RunState, decisions: &Decisions| unclear_check(&tasks, state, decisions).map(|e| e.split(':').next().unwrap_or_default().to_string());
+        let none = Decisions::default();
+        assert_eq!(refused(&RunState::default(), &none).as_deref(), Some("Task 1"));
+        assert!(unclear_check(&tasks, &RunState::default(), &none).unwrap().contains("--set-check 1=COMMAND"));
+        assert_eq!(refused(&merged(1), &none).as_deref(), Some("Task 3"), "a merged task needs no check");
+        assert_eq!(refused(&RunState::default(), &set(1)).as_deref(), Some("Task 3"), "a new check of the orchestrator replaces it");
+        assert_eq!(refused(&state_with(1, Task { check_command: Some("make".into()), ..Task::new("coder") }), &none).as_deref(), Some("Task 3"));
+        let done = Decisions { done: vec![1, 3], ..Decisions::default() };
+        assert_eq!(refused(&RunState::default(), &done), None, "task 2 holds its backtick in double marks");
     }
 
     #[test]

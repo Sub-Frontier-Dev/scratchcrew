@@ -10,8 +10,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use crate::code_marks::{self, Command};
 use crate::config::Config;
 use crate::plan::{self, PlanRole};
+use crate::plan_check::unclear_check;
 
 /// Who turns the findings of a review into work.
 #[derive(Debug, PartialEq)]
@@ -39,7 +41,7 @@ fn planner_needed(findings: u32, files: usize, most: u32) -> Option<String> {
 
 /// The files of the repository that a text names in code marks, such as `src/a.kt` or `src/a.kt:12`.
 fn named_files(text: &str, repository: &Path) -> BTreeSet<String> {
-    let spans = text.split('`').skip(1).step_by(2);
+    let spans = code_marks::spans(text).into_iter();
     let paths = spans.map(|span| span.split(':').next().unwrap_or_default().trim()).filter(|path| !path.is_empty() && !path.starts_with('/'));
     paths.filter(|path| repository.join(path).is_file()).map(String::from).collect()
 }
@@ -62,9 +64,15 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, plan_file: &Path
         return Ok(Way::Planner(why));
     }
     let tasks = plan::parse_plan(&plan_text);
-    let of_plan = tasks.iter().rev().find_map(|task| task.check.clone());
-    let Some(check) = check.map(String::from).or(of_plan) else {
-        bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", plan_file.display());
+    let check = match check {
+        Some(check) => check.to_string(),
+        None => {
+            let Some(last) = tasks.iter().rev().find(|task| task.check != Command::Missing) else {
+                bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", plan_file.display());
+            };
+            let unclear = || format!("{}: {} Or give the command that proves the work with --check.", plan_file.display(), unclear_check(last).unwrap_or_default());
+            last.check.given().map(String::from).with_context(unclear)?
+        }
     };
     let full = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf()).display().to_string();
     let listed: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
@@ -75,7 +83,7 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, plan_file: &Path
         ("{REPORT}", full(report)),
         ("{PLAN}", full(plan_file)),
         ("{FILES}", listed.join(", ")),
-        ("{CHECK}", check),
+        ("{CHECK}", code_marks::wrap(&check)),
     ];
     let pairs: Vec<(&str, &str)> = pairs.iter().map(|(name, value)| (*name, value.as_str())).collect();
     Ok(Way::Direct(fill(&template, &pairs)))
@@ -131,12 +139,16 @@ mod tests {
         assert_eq!(found.errors, Vec::<String>::new(), "{plan}");
         let tasks = plan::parse_plan(&plan);
         assert_eq!(tasks.len(), 1);
-        assert_eq!((tasks[0].role.as_str(), tasks[0].check.as_deref()), ("senior", Some("make test")));
+        assert_eq!((tasks[0].role.as_str(), tasks[0].check.given()), ("senior", Some("make test")));
         assert!(plan.contains("## Specification\n\n`SPEC.md`") && plan.contains("## Conventions") && !plan.contains("## Chosen values"), "{plan}");
         assert!(plan.contains("the findings name: `src/a.txt`\n"), "only the files that exist: {plan}");
         assert!(!plan.contains('{'), "no placeholder is left: {plan}");
         let Way::Direct(plan) = run(review, 6, Some("make all")).unwrap() else { panic!() };
-        assert_eq!(plan::parse_plan(&plan)[0].check.as_deref(), Some("make all"));
+        assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some("make all"));
+        for command in ["grep -F '`a`' src/a.txt", "echo `date` && test -f src/a.txt", "sh -c 'echo ``x``'"] {
+            let Way::Direct(plan) = run(review, 6, Some(command)).unwrap() else { panic!() };
+            assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
+        }
     }
 
     #[test]

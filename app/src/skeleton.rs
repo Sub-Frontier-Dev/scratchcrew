@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::code_marks;
 use crate::plan::graph::{Graph, Node};
 use crate::plan::{self, PlanRole, PlanTask, checklist_names};
 
@@ -49,10 +50,6 @@ fn cells(line: &str) -> Vec<String> {
     line.trim().trim_matches('|').split('|').map(|c| c.trim().trim_matches('*').trim().to_string()).collect()
 }
 
-pub(crate) fn code_spans(text: &str) -> Vec<String> {
-    text.split('`').skip(1).step_by(2).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
-}
-
 fn numbers(text: &str) -> Vec<u64> {
     text.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok()).collect()
 }
@@ -74,7 +71,7 @@ pub fn parse(text: &str) -> Vec<Row> {
         let row = cells(line);
         let Ok(number) = cell(&row, &at, 0).trim_start_matches('T').parse::<u64>() else { continue };
         let files_cell = cell(&row, &at, 4);
-        let mut files: BTreeSet<String> = code_spans(files_cell).into_iter().collect();
+        let mut files: BTreeSet<String> = code_marks::spans(files_cell).into_iter().map(String::from).collect();
         if files.is_empty() {
             files = files_cell.split(',').map(str::trim).filter(|f| !f.is_empty() && *f != "-").map(String::from).collect();
         }
@@ -322,14 +319,14 @@ pub fn parts(text: &str) -> Option<Parts> {
         .iter()
         .filter(|l| !l.trim().is_empty())
         .map_while(|l| list_item(l))
-        .map(|item| (item.split([':', '`']).next().unwrap_or_default().trim().trim_matches('*').to_string(), code_spans(item).into_iter().collect()))
+        .map(|item| (item.split([':', '`']).next().unwrap_or_default().trim().trim_matches('*').to_string(), code_marks::spans(item).into_iter().map(String::from).collect()))
         .collect();
     if items.is_empty() {
         let digits: String = value.trim().trim_start_matches('*').trim().chars().take_while(char::is_ascii_digit).collect();
         return digits.parse().ok().filter(|n| *n > 0).map(Parts::of);
     }
     // The table of the tasks names tests too, also when no part does.
-    let tests_have_names = code_spans(text).iter().any(|f| named_test(f));
+    let tests_have_names = code_marks::spans(text).into_iter().any(named_test);
     let (proofs, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, files)| only_proves(files, tests_have_names));
     let proofs: Vec<String> = proofs.into_iter().map(|(name, _)| name).collect();
     if items.is_empty() {

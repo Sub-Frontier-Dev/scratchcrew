@@ -64,7 +64,7 @@ pub fn text(template: &str, parts: &Parts) -> String {
             },
             "task" => prompts::fill(body, &[("TASK", parts.task.trim_end()), ("REPORT", parts.report.trim_end())]),
             "check" => match &parts.check {
-                Some(check) => prompts::fill(body, &[("COMMAND", &check.command), ("OUTPUT", check.output.trim_end())]),
+                Some(check) => prompts::fill(body, &[("COMMAND", &crate::code_marks::wrap(&check.command)), ("OUTPUT", check.output.trim_end())]),
                 None => continue,
             },
             _ => continue,

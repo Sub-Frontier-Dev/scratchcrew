@@ -67,8 +67,7 @@ pub fn written(line: &str, len: usize) -> Option<&str> {
 fn after_sentence(line: &str, at: usize) -> bool {
     let before = line[..at].trim_end_matches(['*', '_']);
     let ends_sentence = before.trim_end().ends_with(['.', ';', '\u{2014}', '\u{2013}', '!', '?']) && before.ends_with(char::is_whitespace);
-    let in_code = line[..at].matches('`').count() % 2 == 1;
-    ends_sentence && !in_code
+    ends_sentence && !crate::code_marks::inside(line, at)
 }
 
 /// The labels of `names` inside a line, each at the start of a word after the end of a sentence
@@ -126,7 +125,16 @@ mod tests {
         let names = ["Depends on", "Base"];
         assert_eq!(inner_labels("Role: senior. Base: yes. Depends on: 1.", &names), [14, 25]);
         assert_eq!(inner_labels("Depends on: 1. **Base:** yes", &names), [15], "the bold marks start the label");
-        for text in ["Role: senior, the Base: yes", "Check: `make`. `Base: yes`x", "Role: senior.Base: yes", "Role: x. Based: yes", "Base: yes"] {
+        assert_eq!(inner_labels("Check: `` a`b ``. Base: yes", &names), [18], "double marks hold a single backtick");
+        for text in [
+            "Role: senior, the Base: yes",
+            "Check: `make`. `Base: yes`x",
+            "Check: `x`. `` a`. Base: yes ``",
+            "Check: ` x. Base: yes",
+            "Role: senior.Base: yes",
+            "Role: x. Based: yes",
+            "Base: yes",
+        ] {
             assert!(inner_labels(text, &names).is_empty(), "{text}");
         }
     }

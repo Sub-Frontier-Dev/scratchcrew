@@ -293,6 +293,9 @@ impl Runner<'_> {
             self.state.tasks.entry(*n).or_insert_with(|| Task::new(&task.role));
         }
         let decisions = self.options.decisions.clone();
+        if let Some(unclear) = decide::unclear_check(&self.tasks, &self.state, &decisions) {
+            bail!("{}: {unclear}", self.plan_file.display());
+        }
         self.decide(&decisions)?;
         // Decisions that a call handed to a run that then stopped, for example in a crash.
         self.take_decisions(&self.folder.take_gate()?)?;
@@ -476,7 +479,7 @@ impl Runner<'_> {
     /// The commands of the check of task `n`: its own, from the orchestrator or the plan, then the
     /// check of the project.
     fn checks_of(&self, n: u64) -> Vec<String> {
-        let own = self.state.tasks.get(&n).and_then(|t| t.check_command.clone()).or_else(|| self.tasks.get(&n).and_then(|t| t.check.clone()));
+        let own = self.state.tasks.get(&n).and_then(|t| t.check_command.clone()).or_else(|| self.tasks.get(&n).and_then(|t| t.check.given().map(String::from)));
         own.into_iter().chain(self.state.project_check.clone()).collect()
     }
 

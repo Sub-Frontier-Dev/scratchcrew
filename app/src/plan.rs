@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::code_marks::{self, Command};
+
 pub mod graph;
 pub mod splice;
 
@@ -21,7 +23,7 @@ pub struct PlanTask {
     /// The line `User documentation: yes`: the task writes the document that tells a user how to
     /// configure and start the product.
     pub documents: bool,
-    pub check: Option<String>,
+    pub check: Command,
     /// The timebox of the `Role` line, such as "about 20 minutes".
     pub minutes: Option<u32>,
     pub lines: Vec<String>,
@@ -137,10 +139,9 @@ fn changed_path(line: &str) -> Option<&str> {
         if !after.starts_with(char::is_whitespace) {
             return None;
         }
-        &after[after.find('`')?..]
+        after
     };
-    let inner = &rest[1..];
-    let code = &inner[..inner.find('`')?];
+    let code = code_marks::spans(rest).into_iter().next()?;
     let chars: Vec<char> = code.chars().collect();
     let path = !code.starts_with('-') && !chars.iter().any(|c| c.is_whitespace()) && chars.len() >= 3 && chars[1..chars.len() - 1].iter().any(|c| *c == '/' || *c == '.');
     path.then_some(code)
@@ -183,12 +184,6 @@ fn timebox(value: &str) -> Option<u32> {
     let rest = rest.trim_start();
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     rest[digits.len()..].trim_start().starts_with("min").then(|| digits.parse().ok()).flatten()
-}
-
-pub fn code_span(value: &str) -> Option<String> {
-    let (_, rest) = value.split_once('`')?;
-    let (code, _) = rest.split_once('`')?;
-    Some(code.trim().to_string()).filter(|c| !c.is_empty())
 }
 
 /// The checklist names in a line: a `C` and digits, as a word of its own.
@@ -329,7 +324,7 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
         let (role, minutes) = (role_of(get("Role")), timebox(get("Role")));
         let (depends_named, joins) = (numbers(get("Depends on")), numbers(get("Joins")));
         let yes = |name: &str| get(name).to_lowercase().starts_with("yes");
-        let (base, acceptance, check) = (yes("Base"), yes("Acceptance tests"), code_span(get("Check")));
+        let (base, acceptance, check) = (yes("Base"), yes("Acceptance tests"), code_marks::command(get("Check")));
         let number = task.number;
         task.depends = depends_named.iter().copied().filter(|n| *n < number).collect();
         (task.role, task.minutes, task.depends_named, task.joins, task.base, task.check) = (role, minutes, depends_named, joins, base, check);
@@ -523,10 +518,10 @@ mod tests {
         assert_eq!(tasks.len(), 3);
         let base = &tasks[0];
         assert_eq!((base.title.as_str(), base.role.as_str(), base.depends.clone()), ("Base", "senior", vec![]));
-        assert_eq!((base.base, base.check.as_deref(), base.minutes, base.lines.clone()), (true, Some("make test"), Some(40), vec!["C1".to_string()]));
-        assert_eq!((tasks[1].role.as_str(), tasks[1].depends.clone(), tasks[1].check.clone()), ("coder", vec![1], None));
+        assert_eq!((base.base, base.check.given(), base.minutes, base.lines.clone()), (true, Some("make test"), Some(40), vec!["C1".to_string()]));
+        assert_eq!((tasks[1].role.as_str(), tasks[1].depends.clone(), tasks[1].check.clone()), ("coder", vec![1], Command::Missing));
         assert_eq!((tasks[2].depends.clone(), tasks[2].joins.clone()), (vec![1, 2], vec![1, 2]));
-        assert_eq!((tasks[2].check.clone(), tasks[2].lines.clone()), (None, vec!["C12".to_string()]));
+        assert_eq!((tasks[2].check.clone(), tasks[2].lines.clone()), (Command::Missing, vec!["C12".to_string()]));
     }
 
     #[test]
@@ -541,7 +536,8 @@ mod tests {
         assert_eq!((tasks[1].acceptance, tasks[1].depends.clone(), tasks[1].minutes), (true, vec![1], Some(25)));
         assert_eq!((tasks[2].acceptance, tasks[2].depends.clone()), (true, vec![1]), "a field before Depends on keeps the dependency");
         assert_eq!((tasks[3].depends.clone(), tasks[3].joins.clone()), (vec![2, 3], vec![2, 3]), "Joins in bold after Depends on");
-        assert_eq!((tasks[3].base, tasks[3].check.as_deref()), (false, Some("make")), "a label in code marks or in a long field is text");
+        assert_eq!((tasks[3].base, tasks[3].check.clone()), (false, Command::Unclear), "a label in code marks or in a long field is text");
+        assert!(tasks[3].fields["Check"].contains("`Base: yes` stays"), "{:?}", tasks[3].fields);
     }
 
     #[test]

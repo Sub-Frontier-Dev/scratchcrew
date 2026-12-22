@@ -10,8 +10,9 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
+use crate::code_marks;
 use crate::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
-use crate::plan::{Heading, code_span, numbers, parse_plan, sections};
+use crate::plan::{Heading, numbers, parse_plan, sections};
 use crate::plan_check::Findings;
 
 pub const SECTION: &str = "Facts to prove";
@@ -36,19 +37,16 @@ pub struct Fact {
 fn cells(line: &str) -> Vec<String> {
     let line = line.trim();
     let line = line.strip_prefix('|').unwrap_or(line);
-    let (mut cells, mut cell, mut code) = (Vec::new(), String::new(), false);
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
+    let (mut cells, mut cell) = (Vec::new(), String::new());
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
         match c {
-            '\\' if chars.peek() == Some(&'|') => {
+            '\\' if chars.peek().is_some_and(|(_, next)| *next == '|') => {
                 chars.next();
                 cell.push('|');
             }
-            '|' if !code => cells.push(std::mem::take(&mut cell).trim().to_string()),
-            _ => {
-                code ^= c == '`';
-                cell.push(c);
-            }
+            '|' if !code_marks::inside(line, at) => cells.push(std::mem::take(&mut cell).trim().to_string()),
+            _ => cell.push(c),
         }
     }
     if !cell.trim().is_empty() {
@@ -83,14 +81,21 @@ pub fn parse(plan: &str) -> (Vec<Fact>, Vec<String>) {
         let cell = |at: usize| row.get(at).map(String::as_str).unwrap_or_default();
         let name = cell(fact);
         let needed: BTreeSet<u64> = numbers(cell(tasks)).into_iter().filter(|n| known.contains(n)).collect();
-        let Some(command) = code_span(cell(command)) else {
-            errors.push(format!("The fact `{name}` of `## {SECTION}` has no command in code marks."));
-            continue;
+        let (command, expected) = match (code_marks::command(cell(command)), code_marks::command(cell(expected))) {
+            (code_marks::Command::Missing, _) => {
+                errors.push(format!("The fact `{name}` of `## {SECTION}` has no command in code marks."));
+                continue;
+            }
+            (code_marks::Command::Unclear, _) | (_, code_marks::Command::Unclear) => {
+                errors.push(format!("The command or the expected text of the fact `{name}` of `## {SECTION}` {}", crate::plan_check::UNCLEAR_MARKS));
+                continue;
+            }
+            (code_marks::Command::Given(command), expected) => (command, expected.given().map(String::from)),
         };
         if needed.is_empty() {
             errors.push(format!("The fact `{name}` of `## {SECTION}` names no task of the plan under `{}`.", COLUMNS[1]));
         }
-        facts.push(Fact { text: name.to_string(), tasks: needed, command, expected: code_span(cell(expected)) });
+        facts.push(Fact { text: name.to_string(), tasks: needed, command, expected });
     }
     if facts.len() > MOST {
         errors.push(format!("`## {SECTION}` has {} facts. Keep the {MOST} whose failure would change the most tickets.", facts.len()));
@@ -230,6 +235,8 @@ mod tests {
         assert_eq!(errors, Vec::<String>::new());
         assert_eq!(facts[0], Fact { text: "the tool is new".into(), tasks: [1, 2].into(), command: "tool --version | head -1".into(), expected: Some("tool 4".into()) });
         assert_eq!((facts[1].command.as_str(), facts[1].expected.as_deref()), ("ls a | wc -l", None));
+        let (facts, errors) = parse(&plan(&format!("{HEAD}| a | 1 | `` grep -c '`' f | head -1 `` | ``1`` |\n")));
+        assert_eq!((errors, facts[0].command.as_str(), facts[0].expected.as_deref()), (Vec::<String>::new(), "grep -c '`' f | head -1", Some("1")));
     }
 
     #[test]
@@ -241,6 +248,9 @@ mod tests {
             ("## Facts to prove\n\n| Fact | Command |\n|---|---|\n| a | `b` |", Some("other columns")),
             (&format!("{HEAD}| a | 1 | run it | x |"), Some("`a` of `## Facts to prove` has no command")),
             (&format!("{HEAD}| a | 7 | `b` | x |"), Some("names no task")),
+            (&format!("{HEAD}| a | 1 | `grep -F '`x`' f` | x |"), Some("of the fact `a` of `## Facts to prove` is not clear")),
+            (&format!("{HEAD}| a | 1 | `b` and `c` | x |"), Some("is not clear")),
+            (&format!("{HEAD}| a | 1 | `b` | `x` or `y |"), Some("is not clear")),
         ] {
             let (_, errors) = parse(&plan(section));
             assert_eq!(errors.len(), usize::from(wrong.is_some()), "{section}: {errors:?}");

@@ -6,6 +6,7 @@ pub mod before_tool;
 pub mod browser;
 pub mod change;
 pub mod clock;
+pub mod code_marks;
 pub mod config;
 pub mod ctl;
 pub mod dash;

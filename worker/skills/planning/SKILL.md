@@ -229,6 +229,7 @@ Write it for a junior developer with one or two years of work. This developer kn
   - The last criterion runs the commands of the `Checks` table for the files of the ticket.
 - Check: one line with one shell command in code marks. It ends with the exit status 0 only if the acceptance criteria hold.
   - Join the commands of the criteria with `&&`.
+  - If the command holds a backtick, open and close the code marks with two backticks and a space, as in `` grep -F '`name`' notes.md ``. `scratchcrew plan check` refuses a line with more than one pair of code marks or with a backtick without its pair.
   - `scratchcrew run` runs it in the work tree of the worker before it merges the change.
   - Test the behavior. Do not search for a text. A check such as `! grep -r` also fails on a comment, a test or a default that the specification asks for, and the worker cannot change the check.
   - Leave the field out only if no command can prove the criteria.

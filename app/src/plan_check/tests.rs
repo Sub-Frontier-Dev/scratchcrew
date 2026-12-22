@@ -500,3 +500,17 @@ fn a_revision_keeps_each_case_line_unless_it_names_the_finding_that_changes_it()
     assert_eq!(check_cases_kept(&before, &with_cases(&[restart, latch, &spaced, added])), Findings::default());
     assert_eq!(check_cases_kept("# Plan\n", &with_cases(&[repeat])), Findings::default(), "a plan without cases before keeps none");
 }
+
+#[test]
+fn a_check_line_that_cannot_be_read_whole_is_an_error_that_names_it() {
+    let ticket = |check: &str| format!("## Task 2: Part\n\nRole: coder\nCheck: {check}\nDepends on: none\n");
+    for line in ["`grep -F '`Status: done`' README.md`", "`make test && grep -q '`' out.txt`", "`make test` and then `make lint`", "`make test"] {
+        let found = check(&ticket(line), None);
+        let named = format!("Task 2: the command of the line \"Check: {line}\" is not clear");
+        assert!(found.tickets.contains(&2) && found.errors.iter().any(|e| e.starts_with(&named) && e.contains("two backticks")), "{line}: {:?}", found.errors);
+    }
+    let whole = "`` grep -F '`Status: done`' README.md ``";
+    let found = check(&ticket(whole), None);
+    assert!(!found.errors.iter().any(|e| e.contains("is not clear")), "{:?}", found.errors);
+    assert_eq!(plan::parse_plan(&ticket(whole))[0].check.given(), Some("grep -F '`Status: done`' README.md"));
+}

@@ -142,8 +142,13 @@ pub(super) fn lock_or_hand_over(folder: &RunFolder, decisions: &Decisions, own_o
     }
     let state = load()?;
     hand_over(folder, decisions, &state.tasks, &state.refused, &gate)?;
-    println!("scratchcrew run of this plan runs now. It applies these decisions on its next step, and its log {} names each one.", folder.log().display());
+    print!("{}", handed(&folder.log()));
     Ok(None)
+}
+
+/// What a call that handed its decisions to the running run prints. `log` is the log of the run.
+pub(crate) fn handed(log: &Path) -> String {
+    format!("scratchcrew run of this plan runs now. It applies these decisions on its next step, and its log {} names each one.\n", log.display())
 }
 
 /// Hand `decisions` to the run that runs in `folder`, whose state is `tasks` and `endpoints`. It refuses all of

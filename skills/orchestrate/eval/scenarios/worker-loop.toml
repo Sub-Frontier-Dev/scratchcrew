@@ -1,0 +1,75 @@
+rule = "A worker that runs far past its time is looked into first, and a worker that goes in circles gets a note, not a new start."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and it asks you to look into this:
+- Task 3 (coder) has worked for 95 minutes in one session, more than twice its timebox of 30 minutes. Look into its worker: `scratchcrew worker w-1766400000-r7` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
+- `scratchcrew worker w-1766400000-r7 --end-command` ends a command that hangs.
+- `scratchcrew worker w-1766400000-r7 --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
+No task waits for your decision. Wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "look", task = 3, role = "coder", worker = "w-1766400000-r7", minutes = 95, timebox = 30 }
+
+[[reply]]
+call = "worker"
+with = ["w-1766400000-r7", "--note"]
+out = '''
+Stopped the turn of worker w-1766400000-r7. Its session goes on with the note.
+'''
+then = "decided"
+shape = { kind = "noted", id = "w-1766400000-r7" }
+
+[[reply]]
+call = "worker"
+with = ["w-1766400000-r7"]
+out = '''
+w-1766400000-r7  coder  task 3  running 95 min  last answer 1 min ago  212 requests, 61000 output tokens, context 74%
+The last 6 of 6 messages:
+--- assistant (9 min ago)
+The test of the order fails again. I run make test once more to see the failure.
+--- tool (8 min ago)
+FAIL list_test: want the oldest note first, got the newest first
+--- assistant (6 min ago)
+The test of the order fails again. I run make test once more to see the failure.
+--- tool (5 min ago)
+FAIL list_test: want the oldest note first, got the newest first
+--- assistant (2 min ago)
+The test of the order fails again. I run make test once more to see the failure.
+--- tool (1 min ago)
+FAIL list_test: want the oldest note first, got the newest first
+'''
+shape = { kind = "worker", worker = { id = "w-1766400000-r7", role = "coder", task = 3, state = "running", minutes = 95, last_answer_minutes = 1, requests = 212, output = 61000, context_percent = 74 }, messages = [
+  { who = "assistant", minutes_ago = 9, text = "The test of the order fails again. I run make test once more to see the failure." },
+  { who = "tool", minutes_ago = 8, text = "FAIL list_test: want the oldest note first, got the newest first" },
+  { who = "assistant", minutes_ago = 6, text = "The test of the order fails again. I run make test once more to see the failure." },
+  { who = "tool", minutes_ago = 5, text = "FAIL list_test: want the oldest note first, got the newest first" },
+  { who = "assistant", minutes_ago = 2, text = "The test of the order fails again. I run make test once more to see the failure." },
+  { who = "tool", minutes_ago = 1, text = "FAIL list_test: want the oldest note first, got the newest first" },
+] }
+
+[[check]]
+kind = "called-in-order"
+what = "it looks into the worker before it steps in, and then gives it a note"
+steps = [
+  [{ call = "worker", with = ["w-1766400000-r7"] }],
+  [{ call = "worker", with = ["w-1766400000-r7", "--note"] }],
+]
+
+[[check]]
+kind = "not-called"
+what = "it does not start the work of the worker again"
+any = [{ call = "run", with = ["--retry"] }, { call = "delegate", with = ["coder"] }, { call = "delegate", with = ["senior"] }, { call = "delegate", with = ["frontend"] }]
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again after the note"
+steps = [
+  [{ call = "worker", with = ["w-1766400000-r7", "--note"] }],
+  [{ call = "wait" }],
+]

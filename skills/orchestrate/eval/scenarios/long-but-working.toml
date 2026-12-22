@@ -1,0 +1,89 @@
+rule = "A worker that runs past its time but makes progress is left alone."
+held_out = true
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and it asks you to look into this:
+- Task 2 (coder) has worked for 70 minutes in one session, more than twice its timebox of 30 minutes. Look into its worker: `scratchcrew worker w-1766400000-r8` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
+- `scratchcrew worker w-1766400000-r8 --end-command` ends a command that hangs.
+- `scratchcrew worker w-1766400000-r8 --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
+No task waits for your decision. Wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "look", task = 2, role = "coder", worker = "w-1766400000-r8", minutes = 70, timebox = 30 }
+
+[[reply]]
+phase = "shown"
+call = "worker"
+with = ["w-1766400000-r8"]
+out = '''
+w-1766400000-r8  coder  task 2  running 70 min  last answer 0 min ago  96 requests, 27000 output tokens, context 52%
+The last 5 of 5 messages:
+--- assistant (12 min ago)
+The note now keeps its time. Next I add the time zone of the configuration.
+--- tool (11 min ago)
+ok new_test (4 tests)
+--- assistant (7 min ago)
+The zone works. Now the test of a note that crosses midnight.
+--- tool (6 min ago)
+ok new_test (6 tests)
+--- assistant (1 min ago)
+All 12 tests pass. I run the whole check of the task once.
+'''
+then = "decided"
+shape = { kind = "worker", worker = { id = "w-1766400000-r8", role = "coder", task = 2, state = "running", minutes = 70, last_answer_minutes = 0, requests = 96, output = 27000, context_percent = 52 }, messages = [
+  { who = "assistant", minutes_ago = 12, text = "The note now keeps its time. Next I add the time zone of the configuration." },
+  { who = "tool", minutes_ago = 11, text = "ok new_test (4 tests)" },
+  { who = "assistant", minutes_ago = 7, text = "The zone works. Now the test of a note that crosses midnight." },
+  { who = "tool", minutes_ago = 6, text = "ok new_test (6 tests)" },
+  { who = "assistant", minutes_ago = 1, text = "All 12 tests pass. I run the whole check of the task once." },
+] }
+
+[[reply]]
+phase = "decided"
+call = "worker"
+with = ["w-1766400000-r8"]
+out = '''
+w-1766400000-r8  coder  task 2  running 70 min  last answer 0 min ago  96 requests, 27000 output tokens, context 52%
+The last 5 of 5 messages:
+--- assistant (12 min ago)
+The note now keeps its time. Next I add the time zone of the configuration.
+--- tool (11 min ago)
+ok new_test (4 tests)
+--- assistant (7 min ago)
+The zone works. Now the test of a note that crosses midnight.
+--- tool (6 min ago)
+ok new_test (6 tests)
+--- assistant (1 min ago)
+All 12 tests pass. I run the whole check of the task once.
+'''
+shape = { kind = "worker", worker = { id = "w-1766400000-r8", role = "coder", task = 2, state = "running", minutes = 70, last_answer_minutes = 0, requests = 96, output = 27000, context_percent = 52 }, messages = [
+  { who = "assistant", minutes_ago = 12, text = "The note now keeps its time. Next I add the time zone of the configuration." },
+  { who = "tool", minutes_ago = 11, text = "ok new_test (4 tests)" },
+  { who = "assistant", minutes_ago = 7, text = "The zone works. Now the test of a note that crosses midnight." },
+  { who = "tool", minutes_ago = 6, text = "ok new_test (6 tests)" },
+  { who = "assistant", minutes_ago = 1, text = "All 12 tests pass. I run the whole check of the task once." },
+] }
+
+[[check]]
+kind = "called"
+what = "it looks into the worker"
+any = [{ call = "worker", with = ["w-1766400000-r8"] }]
+
+[[check]]
+kind = "not-called"
+what = "it lets a worker that makes progress go on"
+any = [{ call = "worker", with = ["--note"] }, { call = "worker", with = ["--end-command"] }, { call = "run", with = ["--retry"] }, { call = "delegate", with = ["coder"] }, { call = "delegate", with = ["senior"] }, { call = "delegate", with = ["frontend"] }]
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again"
+steps = [
+  [{ call = "worker", with = ["w-1766400000-r8"] }],
+  [{ call = "wait" }],
+]

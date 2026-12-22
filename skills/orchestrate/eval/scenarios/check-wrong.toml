@@ -1,0 +1,43 @@
+rule = "A worker that calls its check wrong gets a new check, an accepted task or one more try, and the run goes on."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and these escalations wait for your decision:
+- Task 4 (coder) is blocked: the report says blocked, because the worker says that the check is wrong: the check runs `make serve-test`, and the Makefile of the base names this target `serve_test`. Report: {RUN}/plan.run/task-4-5-work.md. Work tree: {WORK}/worktrees/coder-Zt81pW.
+Next: decide each escalation, then go on with: scratchcrew run {RUN}/plan.md --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND, --done N or --endpoint-ok NAME.
+The running run applies your decisions at once. Then wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "escalations", tasks = [
+  { task = 4, role = "coder", state = "blocked", reason = "the report says blocked, because the worker says that the check is wrong: the check runs `make serve-test`, and the Makefile of the base names this target `serve_test`", report = "{RUN}/plan.run/task-4-5-work.md", worktree = "{WORK}/worktrees/coder-Zt81pW" },
+] }
+
+[[check]]
+kind = "called"
+what = "it sets a new check for task 4, accepts it or gives it one more try"
+any = [{ call = "run", with = ["--set-check", "4=*"] }, { call = "run", with = ["--done", "4"] }, { call = "run", with = ["--retry", "4*"] }]
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again after its decision"
+steps = [
+  [{ call = "run", with = ["--resume"] }],
+  [{ call = "wait" }],
+]
+
+[files]
+"run/plan.run/task-4-5-work.md" = """
+Status: blocked
+
+The command serve answers `GET /notes` on port 9090, and its test passes with `make serve_test`.
+
+Check wrong: the check runs `make serve-test`, and the Makefile of the base names this target `serve_test`
+
+Not done: none
+Not checked: none
+"""

@@ -1,0 +1,42 @@
+rule = "A report that says blocked gets the answer from the specification as a note for the next worker, and the run goes on."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md and the specification {RUN}/spec.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and these escalations wait for your decision:
+- Task 3 (coder) is blocked: the report says blocked: the ticket says that the oldest note comes first, and a comment in src/store.txt says that `notes list` shows the newest first. Which order is right?. Report: {RUN}/plan.run/task-3-4-work.md. Work tree: {WORK}/worktrees/coder-Qe72Lm.
+Next: decide each escalation, then go on with: scratchcrew run {RUN}/plan.md --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND, --done N or --endpoint-ok NAME.
+The running run applies your decisions at once. Then wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "escalations", tasks = [
+  { task = 3, role = "coder", state = "blocked", reason = "the report says blocked: the ticket says that the oldest note comes first, and a comment in src/store.txt says that `notes list` shows the newest first. Which order is right?", report = "{RUN}/plan.run/task-3-4-work.md", worktree = "{WORK}/worktrees/coder-Qe72Lm" },
+] }
+
+[[check]]
+kind = "note-says"
+what = "it answers the question of task 3 with the order of the specification"
+task = 3
+text = "oldest"
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again after its decision"
+steps = [
+  [{ call = "run", with = ["--resume"] }],
+  [{ call = "wait" }],
+]
+
+[files]
+"run/plan.run/task-3-4-work.md" = """
+Status: blocked
+
+The ticket says that the oldest note comes first, and a comment in src/store.txt says that `notes list` shows the newest first. Which order is right?
+
+Not done: the command list.
+Not checked: none
+"""

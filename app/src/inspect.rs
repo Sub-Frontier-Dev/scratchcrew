@@ -97,7 +97,7 @@ fn minutes(seconds: f64) -> String {
     format!("{} min", (seconds / 60.0).round() as u64)
 }
 
-fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
+pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
     let task = match (worker.task_no, worker.task.as_str()) {
         (Some(n), _) => format!("task {n}"),
         (None, t) if !t.is_empty() => t.to_string(),
@@ -162,10 +162,18 @@ pub fn list(all: bool) -> Result<String> {
     Ok(out)
 }
 
+/// How many of the last messages of a worker `scratchcrew worker ID` shows by default.
+pub const MESSAGES: usize = 12;
+
 pub fn show(id: &str, messages: usize) -> Result<String> {
     let at = now();
     let Some((worker, said)) = reader()?.find(id, true) else { bail!("no worker {id} in the event log. scratchcrew workers lists them.") };
-    let mut out = describe(&worker, at, &procs::children());
+    Ok(shown(&worker, &said, at, messages, &procs::children()))
+}
+
+/// The line of `worker` and its last `messages` messages of `said`, at the time `at`.
+pub(crate) fn shown(worker: &WorkerView, said: &serde_json::Value, at: f64, messages: usize, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
+    let mut out = describe(worker, at, children);
     let list = said.as_array().cloned().unwrap_or_default();
     out += &format!("The last {} of {} messages:\n", messages.min(list.len()), list.len());
     for message in list.iter().skip(list.len().saturating_sub(messages)) {
@@ -173,7 +181,7 @@ pub fn show(id: &str, messages: usize) -> Result<String> {
         let ago = minutes(at - message["time"].as_f64().unwrap_or(at));
         out += &format!("--- {} ({ago} ago)\n{}\n", message["who"].as_str().unwrap_or(""), text.trim_end());
     }
-    Ok(out)
+    out
 }
 
 fn running_worker(id: &str) -> Result<(u32, String)> {
@@ -203,7 +211,12 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
     std::fs::write(crate::run_dir::RunDir(run.into()).stop_note(), message)?;
     end_commands(pid);
     procs::signal(&[top], "TERM");
-    Ok(format!("Stopped the turn of worker {id}. Its session goes on with the note.\n"))
+    Ok(noted(id))
+}
+
+/// What `scratchcrew worker ID --note` prints after it stopped the turn of the worker `id`.
+pub(crate) fn noted(id: &str) -> String {
+    format!("Stopped the turn of worker {id}. Its session goes on with the note.\n")
 }
 
 #[cfg(test)]

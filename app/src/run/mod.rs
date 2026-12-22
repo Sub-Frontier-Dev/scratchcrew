@@ -8,7 +8,7 @@ pub mod decide;
 pub mod folder;
 mod handover;
 mod jobs;
-mod long;
+pub(crate) mod long;
 mod lost;
 mod memory;
 pub mod notify;
@@ -841,11 +841,7 @@ impl Runner<'_> {
         let merged = tasks.values().filter(|t| t.state == State::Merged).count();
         let minutes = ((now() - self.state.started) / 60.0).round().max(1.0);
         let done = if self.config.review.task_reviews { "merged and reviewed" } else { "merged" };
-        let mut lines = vec![format!(
-            "scratchcrew run: {merged} of {} tasks are {done}, after {minutes} {}. The changes are staged in the repository, and nothing is committed.",
-            tasks.len(),
-            if minutes == 1.0 { "minute" } else { "minutes" }
-        )];
+        let mut lines = vec![summary_line(merged, tasks.len(), done, minutes)];
         let plan = self.options.plan.display().to_string();
         let escalated: Vec<u64> = tasks.iter().filter(|(_, t)| t.state.escalated()).map(|(n, _)| *n).collect();
         let refused = self.state.refusal_lines();
@@ -878,6 +874,12 @@ impl Runner<'_> {
         self.notify.send(&notify::Notice::RunEnd { plan: &self.plan_file, status, merged, tasks, escalated, text: &text });
         status
     }
+}
+
+/// The first line of the summary of a run, which `scratchcrew wait` finds as the last stop of a run.
+pub(crate) fn summary_line(merged: usize, tasks: usize, done: &str, minutes: f64) -> String {
+    let unit = if minutes == 1.0 { "minute" } else { "minutes" };
+    format!("scratchcrew run: {merged} of {tasks} tasks are {done}, after {minutes} {unit}. The changes are staged in the repository, and nothing is committed.")
 }
 
 #[cfg(test)]

@@ -170,12 +170,21 @@ pub async fn status(config: &Config) -> Result<()> {
         (None, crate::index::program::Found::Ready(version)) => println!("code graph   up    {} {version}", graph.tool.display()),
         (problem, _) => println!("code graph   {}  {}", word(false), problem.unwrap_or_default()),
     }
-    println!("plan review  {}", plan_review(&config.plan));
-    println!("tests  {}", tests(config.plan.tests));
-    println!("iteration review  {}", iteration_review_line(&config.review));
-    println!("task reviews  {}", task_reviews(&config.review));
-    println!("final review  {}", final_review(&config.review));
+    for line in review_lines(config) {
+        println!("{line}");
+    }
     Ok(())
+}
+
+/// The lines of `scratchcrew status` that the settings of `config` decide alone.
+pub(crate) fn review_lines(config: &Config) -> [String; 5] {
+    [
+        format!("plan review  {}", plan_review(&config.plan)),
+        format!("tests  {}", tests(config.plan.tests)),
+        format!("iteration review  {}", iteration_review_line(&config.review)),
+        format!("task reviews  {}", task_reviews(&config.review)),
+        format!("final review  {}", final_review(&config.review)),
+    ]
 }
 
 pub fn tests(tests: crate::config::Tests) -> &'static str {

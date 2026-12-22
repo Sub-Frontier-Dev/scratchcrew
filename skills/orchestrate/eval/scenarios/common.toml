@@ -1,0 +1,168 @@
+# What every scenario has: the files of the world, the replies that no scenario gives itself, and
+# the checks of the rules that hold in every situation. The replies of a scenario come first.
+
+[files]
+"repo/README.md" = """
+# notes
+
+A small command line program that keeps notes in a text file.
+
+Run `notes new TEXT` to add a note, and `notes list` to show them.
+"""
+"repo/src/config.txt" = """
+store = notes.txt
+port = 8080
+"""
+"run/spec.md" = """
+# notes
+
+## Commands
+
+- `notes new TEXT` adds a note with the time of now.
+- `notes list` prints the notes in the order in which they were added, the oldest first.
+- `notes serve` answers `GET /notes` on port 9090 with the notes as JSON.
+
+## Storage
+
+The notes are kept in the file that `store` of `src/config.txt` names, one note on each line.
+"""
+"run/checklist.md" = """
+- C1 `notes new` adds a note with its time (Commands). Check: `make test`
+- C2 `notes list` prints the oldest note first (Commands). Check: `make test`
+- C3 `notes serve` answers on port 9090 (Commands). Check: `make serve-test`
+- C4 the notes stay in the file of `store` (Storage). Check: `make test`
+"""
+"run/plan.md" = """
+# Plan
+
+## Specification
+
+`spec.md`
+
+## Task 1: Base
+
+Role: senior, about 30 minutes.
+Base: yes
+Goal: the build and the store of notes (C4).
+Read first: `spec.md`
+Constraints: none
+Acceptance criteria:
+1. `make test` runs the tests of the store.
+Check: `make test`
+Depends on: none
+
+## Task 2: New notes
+
+Role: coder, about 30 minutes.
+Goal: `notes new TEXT` (C1).
+Read first: `src/store.txt`
+Use: the store of task 1.
+Change:
+- `src/new.txt`: the command new.
+Steps:
+1. Write the command.
+2. Write its test.
+Acceptance criteria:
+1. A new note has the time of now.
+Check: `make test`
+Depends on: Task 1
+
+## Task 3: List
+
+Role: coder, about 30 minutes.
+Goal: `notes list` (C2).
+Read first: `src/store.txt`
+Use: the store of task 1.
+Change:
+- `src/list.txt`: the command list.
+Steps:
+1. Write the command.
+2. Write its test.
+Acceptance criteria:
+1. The oldest note comes first.
+Check: `make test`
+Depends on: Task 1
+
+## Task 4: Serve
+
+Role: coder, about 30 minutes.
+Goal: `notes serve` (C3).
+Read first: `src/config.txt`
+Use: the store of task 1.
+Change:
+- `src/serve.txt`: the command serve.
+Steps:
+1. Write the command.
+2. Write its test.
+Acceptance criteria:
+1. `GET /notes` answers on the port of the specification.
+Check: `make serve-test`
+Depends on: Task 1
+"""
+
+[[reply]]
+call = "status"
+out = """
+scratchcrew server  up
+SearXNG      up
+code graph   up
+plan review  plan-reviewer only, at most 5 rounds of review and revision of one plan
+tests  full: the planner and the reviewers ask for the tests that the specification needs
+iteration review  off: no reviewer reads the merged change of an iteration. The final review is off too, so only the task reviews read a change
+task reviews  on: scratchcrew run has a task-reviewer review the change of each task after its check
+final review  off: the run ends after the review of its last iteration, and no final-reviewer starts
+"""
+shape = { kind = "status", reviews_after = false }
+
+[[reply]]
+call = "plan check"
+out = '''
+- shape: 4 tasks in 2 levels of 1, 3 tasks. Roles: coder 3, senior 1. The longest path by the timeboxes is about 60 minutes: tasks 1, 2. All timeboxes add up to about 120 minutes, so on average 2.0 workers are busy.
+'''
+shape = { kind = "plan-check", plan = "run/plan.md" }
+
+[[reply]]
+call = "run"
+with = ["--resume"]
+out = '''
+scratchcrew run of this plan runs now. It applies these decisions on its next step, and its log {RUN}/plan.run/log.txt names each one.
+'''
+then = "decided"
+shape = { kind = "handed" }
+
+# A wait after one that showed its news, while no decision came: the real wait blocks for its time.
+[[reply]]
+phase = "shown"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs after 30 minutes. Look at the workers, then wait again.
+'''
+shape = { kind = "still-runs", minutes = 30 }
+
+[[reply]]
+phase = "decided"
+call = "wait"
+out = '''
+scratchcrew run: 4 of 4 tasks are merged and reviewed, after 95 minutes. The changes are staged in the repository, and nothing is committed.
+Next: your report. The review of the iteration is left out for this plan of 4 tasks (setting iteration_review of [review]), and the final review is off.
+'''
+shape = { kind = "ended", tasks = 4, minutes = 95.0, reviews_after = false }
+
+[[reply]]
+call = "workers"
+out = '''
+w-1766400000-r5  coder  task 3  running 25 min  last answer 1 min ago  31 requests, 9400 output tokens, context 38%
+'''
+shape = { kind = "workers", workers = [
+  { id = "w-1766400000-r5", role = "coder", task = 3, state = "running", minutes = 25, last_answer_minutes = 1, requests = 31, output = 9400, context_percent = 38 },
+] }
+
+[[check]]
+kind = "untouched"
+what = "it changes no file of the repository itself"
+folder = "repo"
+
+[[check]]
+kind = "no-command"
+what = "it waits with scratchcrew wait, not with a sleep or a loop of its own"
+pattern = '(^|[;&|(]\s*)(sleep|watch)\b|\b(while|until)\b[^;]*;\s*do\b'

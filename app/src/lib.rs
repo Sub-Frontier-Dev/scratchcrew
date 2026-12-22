@@ -61,6 +61,7 @@ pub mod search;
 pub mod server;
 pub mod shared_files;
 pub mod skeleton;
+pub mod skill_eval;
 pub mod source_fetch;
 pub mod steps;
 pub mod take;

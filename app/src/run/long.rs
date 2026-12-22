@@ -17,6 +17,13 @@ fn long_minutes(job: &Job, at: f64, timebox: u32) -> Option<u64> {
     (matches!(job.kind, Kind::Work | Kind::Fix) && minutes > LONG * f64::from(timebox)).then_some(minutes as u64)
 }
 
+/// The line that asks the orchestrator to look into the worker `worker` of task `n`.
+pub(crate) fn look_line(notes: &crate::prompts::Parts, n: u64, role: &str, worker: &str, minutes: u64, timebox: u32) -> String {
+    let values = [("TASK", n.to_string()), ("ROLE", role.to_string()), ("WORKER", worker.to_string()), ("MINUTES", minutes.to_string()), ("BOX", timebox.to_string())];
+    let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    notes.get("long-session", &values).trim().to_string()
+}
+
 impl Runner<'_> {
     /// The line is a hint, so a note file that cannot be read only costs the line.
     pub(super) fn look_at_long_sessions(&mut self) {
@@ -37,9 +44,7 @@ impl Runner<'_> {
             Err(e) => return self.log(&format!("cannot ask the orchestrator to look into a long session: {e:#}")),
         };
         for (n, role, worker, minutes, timebox) in long {
-            let values = [("TASK", n.to_string()), ("ROLE", role), ("WORKER", worker.clone()), ("MINUTES", minutes.to_string()), ("BOX", timebox.to_string())];
-            let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            self.state.looks.push(notes.get("long-session", &values).trim().to_string());
+            self.state.looks.push(look_line(&notes, n, &role, &worker, minutes, timebox));
             self.state.looked.insert(worker.clone());
             self.log(&format!(
                 "task {n}: its worker {worker} has worked {minutes} minutes, more than twice its timebox of {timebox}, so scratchcrew wait asks the orchestrator to look into it"

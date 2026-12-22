@@ -252,7 +252,9 @@ When `scratchcrew wait` returns, read only what it prints: the milestones, the e
 
 #### Escalations
 
-Each escalation is a decision for you: a task that failed twice, a report that says `blocked`, findings that remain after two reviews, a merge conflict, or a check that its worker calls wrong.
+Each escalation is a decision for you: a task that failed twice, a report that says `blocked`, findings that remain after two reviews, a merge conflict, a check that its worker calls wrong, or an endpoint that refused a worker for reasons of the account.
+
+An endpoint that refused the account needs the user: a key that is not valid, a credit that is used up, or a model that the plan does not hold. The jobs of its roles wait, and the other roles go on. Tell the user the endpoint and the words of the server. Allow the endpoint again only after the user says that the account is fixed.
 
 Decide each one as soon as `scratchcrew wait` shows it.
 
@@ -271,6 +273,7 @@ The decisions:
 - `--note N=FILE` adds your answer or a hint for the next worker.
 - `--done N` accepts the task as it is. Its work then gets the task review that its check could not give, and if that review finds problems, the task comes back to you once more.
 - `--set-check 'N=COMMAND'` replaces a wrong check of task N: if the task stopped at its check, the new check runs on its work. Ask the planner first if the check rests on a decision of the plan.
+- `--endpoint-ok NAME` lets the jobs of a refused endpoint start again. Their tasks kept their tries.
 
 #### A fault of the machine
 

@@ -1,4 +1,5 @@
-//! The decisions of the orchestrator on escalated tasks: --retry, --note, --set-check and --done.
+//! The decisions of the orchestrator on escalated tasks: --retry, --note, --set-check and --done, and
+//! on refused endpoints: --endpoint-ok.
 //! It owns their form, how the arguments become `Decisions`, and how the runner applies them. It
 //! also owns the hand-over to a run that runs: a call of `scratchcrew run --resume` writes its decisions
 //! into a file of the run folder, and the run applies the file on its next step, as a resume does.
@@ -16,7 +17,7 @@ use crate::code_marks::{self, Command};
 use crate::flock::{self, Held};
 use crate::git;
 use crate::plan;
-use state::{RunState, State, Task};
+use state::{Refusal, RunState, State, Task};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -46,12 +47,14 @@ pub struct Decisions {
     pub notes: Vec<Note>,
     pub set_checks: Vec<SetCheck>,
     pub done: Vec<u64>,
+    /// Endpoints that refused a worker for reasons of the account and may serve again.
+    pub endpoints_ok: Vec<String>,
 }
 
 impl Decisions {
     /// The decisions of the arguments of `scratchcrew run`. A note is read from its file now, so that a
     /// missing file fails before anything changes.
-    pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String]) -> Result<Decisions> {
+    pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String], endpoints_ok: Vec<String>) -> Result<Decisions> {
         let home = crate::config::home().ok().map(|h| h.to_string_lossy().into_owned());
         let notes = notes
             .iter()
@@ -66,11 +69,12 @@ impl Decisions {
             notes,
             set_checks: set_checks.iter().map(|c| parse_set_check(c, home.as_deref())).collect::<Result<_>>()?,
             done,
+            endpoints_ok,
         })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.retry.is_empty() && self.notes.is_empty() && self.set_checks.is_empty() && self.done.is_empty()
+        self.retry.is_empty() && self.notes.is_empty() && self.set_checks.is_empty() && self.done.is_empty() && self.endpoints_ok.is_empty()
     }
 
     fn by_task(&self) -> BTreeMap<u64, Decisions> {
@@ -92,8 +96,9 @@ impl Decisions {
 
     /// The decisions that a running run takes now, and the reason for each other one. A running
     /// run takes a decision only for a task that waits for the orchestrator: the steps of each
-    /// other task still go, and a decision would cut into them.
-    pub(super) fn for_running(&self, tasks: &BTreeMap<u64, Task>) -> (Decisions, Vec<String>) {
+    /// other task still go, and a decision would cut into them. It takes --endpoint-ok only for an
+    /// endpoint in `refused`.
+    pub(super) fn for_running(&self, tasks: &BTreeMap<u64, Task>, refused_endpoints: &BTreeMap<String, Refusal>) -> (Decisions, Vec<String>) {
         let mut refused = Vec::new();
         let mut open = |flag: &str, n: u64| match tasks.get(&n) {
             Some(task) if task.state.escalated() => true,
@@ -111,8 +116,11 @@ impl Decisions {
             notes: self.notes.iter().filter(|n| open("note", n.task)).cloned().collect(),
             set_checks: self.set_checks.iter().filter(|c| open("set-check", c.task)).cloned().collect(),
             done: self.done.iter().copied().filter(|n| open("done", *n)).collect(),
+            endpoints_ok: Vec::new(),
         };
-        (taken, refused)
+        let (endpoints_ok, unknown): (Vec<String>, Vec<String>) = self.endpoints_ok.iter().cloned().partition(|e| refused_endpoints.contains_key(e));
+        refused.extend(unknown.iter().map(|e| not_refused(e)));
+        (Decisions { endpoints_ok, ..taken }, refused)
     }
 }
 
@@ -132,16 +140,17 @@ pub(super) fn lock_or_hand_over(folder: &RunFolder, decisions: &Decisions, own_o
     if decisions.is_empty() {
         bail!("another scratchcrew run of this plan runs now");
     }
-    hand_over(folder, decisions, &load()?.tasks, &gate)?;
+    let state = load()?;
+    hand_over(folder, decisions, &state.tasks, &state.refused, &gate)?;
     println!("scratchcrew run of this plan runs now. It applies these decisions on its next step, and its log {} names each one.", folder.log().display());
     Ok(None)
 }
 
-/// Hand `decisions` to the run that runs in `folder`, whose state is `tasks`. It refuses all of
+/// Hand `decisions` to the run that runs in `folder`, whose state is `tasks` and `endpoints`. It refuses all of
 /// them if one is refused, so that a call either hands over all or nothing. The caller holds the
 /// gate.
-fn hand_over(folder: &RunFolder, decisions: &Decisions, tasks: &BTreeMap<u64, Task>, _gate: &Held) -> Result<PathBuf> {
-    let (_, refused) = decisions.for_running(tasks);
+fn hand_over(folder: &RunFolder, decisions: &Decisions, tasks: &BTreeMap<u64, Task>, endpoints: &BTreeMap<String, Refusal>, _gate: &Held) -> Result<PathBuf> {
+    let (_, refused) = decisions.for_running(tasks, endpoints);
     if !refused.is_empty() {
         bail!("the run of this plan runs now, and it refuses: {}", refused.join("; "));
     }
@@ -160,7 +169,13 @@ fn read(file: &Path) -> Result<Decisions> {
 }
 
 pub(super) fn next_step(plan: &str) -> String {
-    format!("Next: decide each escalation, then go on with: scratchcrew run {plan} --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND or --done N.")
+    format!(
+        "Next: decide each escalation, then go on with: scratchcrew run {plan} --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND, --done N or --endpoint-ok NAME."
+    )
+}
+
+fn not_refused(endpoint: &str) -> String {
+    format!("--endpoint-ok {endpoint}: the endpoint {endpoint} refused no worker of this run")
 }
 
 /// `N` or `N:ROLE`.
@@ -221,7 +236,7 @@ impl Runner<'_> {
     }
 
     fn decide_running(&mut self, decisions: &Decisions) {
-        let (taken, refused) = decisions.for_running(&self.state.tasks);
+        let (taken, refused) = decisions.for_running(&self.state.tasks, &self.state.refused);
         for why in refused {
             self.answer(format!("decision refused: {why}"));
         }
@@ -231,6 +246,12 @@ impl Runner<'_> {
                     let now = self.task(n).state.name();
                     self.answer(format!("decision taken: task {n} is {now} now"));
                 }
+                Err(e) => self.answer(format!("decision refused: {e:#}")),
+            }
+        }
+        for endpoint in &taken.endpoints_ok {
+            match self.endpoint_ok(endpoint) {
+                Ok(()) => self.answer(format!("decision taken: the endpoint {endpoint} may serve again")),
                 Err(e) => self.answer(format!("decision refused: {e:#}")),
             }
         }
@@ -249,7 +270,17 @@ impl Runner<'_> {
     pub(super) fn decide(&mut self, decisions: &Decisions) -> Result<()> {
         self.give_notes_and_retries(decisions)?;
         self.set_checks(decisions)?;
-        self.accept_done(decisions)
+        self.accept_done(decisions)?;
+        decisions.endpoints_ok.iter().try_for_each(|endpoint| self.endpoint_ok(endpoint))
+    }
+
+    /// --endpoint-ok: the jobs of the roles on a refused endpoint start again. Their tasks kept their tries.
+    fn endpoint_ok(&mut self, endpoint: &str) -> Result<()> {
+        if self.state.refused.remove(endpoint).is_none() {
+            bail!("{}", not_refused(endpoint));
+        }
+        self.log(&format!("the orchestrator says that the endpoint {endpoint} may serve again, so the jobs of its roles start"));
+        Ok(())
     }
 
     /// A merged task gets one more worker, after a plan change that reached it too late.
@@ -394,7 +425,7 @@ pub(super) mod tests {
         for seen in ["python3 scripts/check0.py", "python3 -c 'import yaml'", "test -f /deployments/config/application.yml", "grep -q agent /etc/passwd"] {
             assert!(parse_set_check(&format!("0={seen}"), home).is_ok(), "{seen}");
         }
-        assert!(Decisions::from_args(&[], vec![], &["4=/no/such/note.md".into()], &[]).is_err(), "a missing note fails before the run");
+        assert!(Decisions::from_args(&[], vec![], &["4=/no/such/note.md".into()], &[], vec![]).is_err(), "a missing note fails before the run");
     }
 
     fn tasks() -> BTreeMap<u64, Task> {
@@ -408,13 +439,14 @@ pub(super) mod tests {
             notes: vec![Note { task: 4, text: "Keep the \"old\" name.\n".into() }],
             set_checks: vec![SetCheck { task: 2, command: "test -f a.txt && echo 'ok'".into() }],
             done: vec![],
+            endpoints_ok: vec![],
         }
     }
 
     #[test]
     fn a_running_run_takes_decisions_only_for_escalated_tasks() {
         let asked = Decisions { done: vec![1, 2, 3, 9], retry: vec![Retry { task: 5, role: None }, Retry { task: 4, role: None }], ..some() };
-        let (taken, refused) = asked.for_running(&tasks());
+        let (taken, refused) = asked.for_running(&tasks(), &BTreeMap::new());
         assert_eq!(taken.done, vec![2], "a blocked task can be accepted");
         assert_eq!(taken.retry, vec![Retry { task: 4, role: None }], "a failed task gets a retry");
         assert_eq!((taken.notes.len(), taken.set_checks.len()), (1, 1));
@@ -431,6 +463,11 @@ pub(super) mod tests {
         assert_eq!(split.keys().copied().collect::<Vec<_>>(), vec![2, 4]);
         assert_eq!((split[&4].retry.len(), split[&4].notes.len(), split[&4].set_checks.len()), (1, 1, 0), "a note stays with the retry of its task");
         assert!(Decisions::default().is_empty() && !some().is_empty());
+        let refused = BTreeMap::from([("paid".to_string(), Refusal::default())]);
+        let asked = Decisions { endpoints_ok: vec!["paid".into(), "free".into()], ..Decisions::default() };
+        let (taken, why) = asked.for_running(&tasks(), &refused);
+        assert_eq!((taken.endpoints_ok, why), (vec!["paid".to_string()], vec!["--endpoint-ok free: the endpoint free refused no worker of this run".to_string()]));
+        assert!(!asked.is_empty(), "a decision on an endpoint alone is a decision");
     }
 
     #[test]
@@ -440,8 +477,8 @@ pub(super) mod tests {
         std::fs::create_dir_all(folder.path()).unwrap();
         assert!(folder.pending_decisions().unwrap().is_empty(), "no folder of decisions yet");
         let gate = folder.take_gate().unwrap();
-        let first = hand_over(&folder, &some(), &tasks(), &gate).unwrap();
-        let second = hand_over(&folder, &Decisions { done: vec![2], ..Decisions::default() }, &tasks(), &gate).unwrap();
+        let first = hand_over(&folder, &some(), &tasks(), &BTreeMap::new(), &gate).unwrap();
+        let second = hand_over(&folder, &Decisions { done: vec![2], ..Decisions::default() }, &tasks(), &BTreeMap::new(), &gate).unwrap();
         // A file that is still being written does not count.
         std::fs::write(folder.new_decision(1, "half").1, "{\"retry\": [").unwrap();
         let mut both = vec![first.clone(), second.clone()];
@@ -455,7 +492,7 @@ pub(super) mod tests {
         std::fs::remove_file(early).unwrap();
         assert_eq!(read(&first).unwrap(), some(), "quotes, a new line and shell marks come back as they were");
         assert_eq!(read(&second).unwrap().done, vec![2]);
-        let refused = hand_over(&folder, &Decisions { done: vec![2, 3], ..Decisions::default() }, &tasks(), &gate);
+        let refused = hand_over(&folder, &Decisions { done: vec![2, 3], ..Decisions::default() }, &tasks(), &BTreeMap::new(), &gate);
         assert!(refused.unwrap_err().to_string().contains("--done 3: task 3 is running"));
         assert_eq!(folder.pending_decisions().unwrap().len(), 2, "a refused call hands over nothing, also not task 2");
         std::fs::write(&first, "{\"retry\": [], \"skip\": [3]}").unwrap();
@@ -584,7 +621,7 @@ pub(super) mod tests {
         assert_eq!(wait(&plan, std::time::Duration::from_secs(10)).unwrap().0, Waited::News, "the first wait shows the escalations");
 
         let gate = folder.take_gate().unwrap();
-        hand_over(&folder, &Decisions { done: vec![1], ..Decisions::default() }, &tasks, &gate).unwrap();
+        hand_over(&folder, &Decisions { done: vec![1], ..Decisions::default() }, &tasks, &BTreeMap::new(), &gate).unwrap();
         run.take_decisions(&gate).unwrap();
         drop(gate);
         run.state.save(&folder.state()).unwrap();
@@ -595,10 +632,10 @@ pub(super) mod tests {
         assert!(text.contains("- decision refused: --done 1: its work conflicts in a.txt") && text.contains("- Task 1 (coder) is blocked: why."), "{text}");
 
         let gate = folder.take_gate().unwrap();
-        hand_over(&folder, &Decisions { done: vec![3], ..Decisions::default() }, &tasks, &gate).unwrap();
+        hand_over(&folder, &Decisions { done: vec![3], ..Decisions::default() }, &tasks, &BTreeMap::new(), &gate).unwrap();
         std::fs::write(folder.new_decision(u64::MAX, "bad").0, "{\"skip\": [1]}").unwrap();
         run.task(3).state = State::Running;
-        hand_over(&folder, &Decisions { retry: vec![Retry { task: 2, role: None }], ..Decisions::default() }, &tasks, &gate).unwrap();
+        hand_over(&folder, &Decisions { retry: vec![Retry { task: 2, role: None }], ..Decisions::default() }, &tasks, &BTreeMap::new(), &gate).unwrap();
         run.take_decisions(&gate).unwrap();
         drop(gate);
         run.state.save(&folder.state()).unwrap();

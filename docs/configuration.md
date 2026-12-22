@@ -243,7 +243,7 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 
 The harness makes a long history shorter before the context window is full. For this, scratchcrew keeps one eighth of the window free, and 65,536 tokens at most.
 
-If a model server does not answer, a worker asks again for about five minutes.
+If a model server does not answer, a worker asks again for about five minutes. If the server refuses the account, with 401, 402 or 403, the worker ends at once, and `scratchcrew run` holds the roles on that endpoint until you allow it again. See "When a model server refuses the account" in `docs/running-a-plan.md`.
 
 ### `[plan]`
 

@@ -66,9 +66,10 @@ fn state(folder: &RunFolder) -> Result<Option<RunState>> {
 
 /// True if the run answered a decision since the last wait showed its answers, it asks the
 /// orchestrator to look into a long session that no wait showed, or it said an escalation that no
-/// wait showed, and a task still waits for a decision.
+/// wait showed, and a task or an endpoint still waits for a decision.
 fn fresh(state: &RunState, shown: &Shown) -> bool {
-    state.answers.len() > shown.answers || state.looks.len() > shown.looks || (state.escalations > shown.escalations && state.tasks.values().any(|t| t.state.escalated()))
+    let open = state.tasks.values().any(|t| t.state.escalated()) || !state.refused.is_empty();
+    state.answers.len() > shown.answers || state.looks.len() > shown.looks || (state.escalations > shown.escalations && open)
 }
 
 pub fn wait(plan: &Path, limit: Duration) -> Result<(Waited, String)> {
@@ -102,12 +103,13 @@ fn news(state: Option<&RunState>, shown: &Shown, plan: &str) -> String {
         lines.push(format!("scratchcrew run of {plan} still runs, and it asks you to look into this:"));
         lines.extend(looks.iter().map(|l| format!("- {l}")));
     }
-    let escalated: Vec<String> = state.into_iter().flat_map(|s| &s.tasks).filter(|(_, t)| t.state.escalated()).map(|(n, t)| t.escalation_line(*n)).collect();
+    let mut escalated: Vec<String> = state.into_iter().flat_map(|s| &s.tasks).filter(|(_, t)| t.state.escalated()).map(|(n, t)| t.escalation_line(*n)).collect();
+    escalated.extend(state.map(RunState::refusal_lines).unwrap_or_default());
     if escalated.is_empty() {
         lines.push(format!("No task waits for your decision. Wait again with: scratchcrew wait {plan}"));
         return lines.join("\n") + "\n";
     }
-    lines.push(format!("scratchcrew run of {plan} still runs, and these tasks wait for your decision:"));
+    lines.push(format!("scratchcrew run of {plan} still runs, and these escalations wait for your decision:"));
     lines.extend(escalated);
     lines.push(next_step(plan));
     lines.push(format!("The running run applies your decisions at once. Then wait again with: scratchcrew wait {plan}"));
@@ -218,6 +220,10 @@ mod tests {
         assert!(fresh(&answered(&["decision taken: task 1 is running now"], &[State::Running]), &shown), "a taken decision leaves no escalation");
         assert!(!fresh(&answered(&["decision taken: task 1 is running now"], &[State::Running]), &Shown { escalations: 1, answers: 1, looks: 0 }), "a wait showed it already");
         assert!(!fresh(&answered(&[], &[State::Running]), &Shown { escalations: 1, answers: 4, looks: 0 }), "fewer answers than shown is no news");
+        let refused = |escalations| RunState { refused: [("paid".to_string(), Default::default())].into(), ..run(escalations, &[State::Running]) };
+        assert!(fresh(&refused(2), &shown), "a refused endpoint waits for a decision too");
+        assert!(!fresh(&refused(1), &shown), "a wait showed the refusal already");
+        assert!(!fresh(&run(2, &[State::Running]), &shown), "the endpoint was allowed again before the wait looked");
     }
 
     #[test]

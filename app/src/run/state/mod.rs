@@ -209,7 +209,8 @@ pub struct Ended {
     pub why: String,
     pub check_wrong: Option<String>,
     pub at_limit: bool,
-    /// The harness of the worker got no answer of the model server in all its tries.
+    /// The model server did not serve the worker: no answer in all tries of its harness, or a
+    /// refusal for reasons of the account.
     pub no_service: bool,
     /// The job was a new worker, which counted as a try of the task when it started.
     pub new_worker: bool,
@@ -671,9 +672,40 @@ pub struct RunState {
     /// The plan changes that no worker has read yet: the task and the number of the answer. A
     /// change waits here while its task is checked or reviewed, as no worker of it runs then.
     pub plan_changes_pending: Vec<(u64, u64)>,
+    /// The endpoints that refused a worker for reasons of the account, by name. No job of a role on
+    /// such an endpoint starts until the orchestrator decides with `--endpoint-ok`.
+    pub refused: BTreeMap<String, Refusal>,
+}
+
+/// A refusal of an endpoint for reasons of the account: what the server said, and the job that got it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Refusal {
+    pub task: u64,
+    pub role: String,
+    pub http_status: Option<u16>,
+    pub message: String,
+}
+
+impl Refusal {
+    /// The escalation of the refused `endpoint`, after "the" or "The".
+    pub fn text(&self, endpoint: &str) -> String {
+        let status = self.http_status.map(|s| format!(", with HTTP {s}")).unwrap_or_default();
+        format!(
+            "endpoint {endpoint} refused a worker of task {} ({}) for reasons of the account{status}: {}. The jobs of the roles on it wait, and the other roles go on. Fix the key, the credit or the plan of the endpoint, then decide with --endpoint-ok {endpoint}.",
+            self.task,
+            self.role,
+            self.message.trim().trim_end_matches('.')
+        )
+    }
 }
 
 impl RunState {
+    /// A line for each refused endpoint, for the lists of escalations.
+    pub fn refusal_lines(&self) -> Vec<String> {
+        self.refused.iter().map(|(endpoint, refusal)| format!("- The {}", refusal.text(endpoint))).collect()
+    }
+
     pub fn load(path: &Path) -> Result<RunState> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
         serde_json::from_str(&text).with_context(|| format!("{} is not a state of scratchcrew run", path.display()))

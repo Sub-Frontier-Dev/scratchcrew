@@ -23,6 +23,7 @@ pub mod free_memory;
 pub mod git;
 
 pub mod crewhand;
+pub mod crewhand_outcome;
 pub mod gitignore;
 pub mod guard;
 pub mod harness;

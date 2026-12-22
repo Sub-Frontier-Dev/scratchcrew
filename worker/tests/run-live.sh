@@ -40,7 +40,7 @@ runner=$!
 log=$dir/plan8.run/log.txt
 
 in_repo wait "$dir/plan8.md" --minutes 3 >"$dir/wait1" 2>&1 || fail "scratchcrew wait failed: $(cat "$dir/wait1")"
-grep -q 'still runs, and these tasks wait for your decision' "$dir/wait1" || fail "scratchcrew wait did not return at the escalation: $(cat "$dir/wait1")"
+grep -q 'still runs, and these escalations wait for your decision' "$dir/wait1" || fail "scratchcrew wait did not return at the escalation: $(cat "$dir/wait1")"
 grep -q '^- Task 2 (coder) is blocked: .*the check is wrong' "$dir/wait1" || fail "scratchcrew wait did not show task 2: $(cat "$dir/wait1")"
 kill -0 "$runner" 2>/dev/null || fail "the run ended before the decision: $(tail -5 "$dir/out12")"
 

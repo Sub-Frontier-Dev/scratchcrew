@@ -12,6 +12,7 @@ use regex::Regex;
 
 use super::stop::{GRACE, Leftovers};
 use super::{Worker, session};
+use crate::crewhand_outcome::{self, Server};
 use crate::harness::Launch;
 use crate::prompts::note;
 use crate::run_dir::RunDir;
@@ -22,6 +23,9 @@ use crate::{procs, report};
 pub(super) const LIMIT_REACHED: i32 = 124;
 /// The status of crewhand when the model server gave no answer in all its tries. The session stays.
 pub(crate) const NO_SERVICE: i32 = 4;
+/// The status of crewhand when the model server refused the request for reasons of the account. The
+/// session stays.
+pub(crate) const ACCOUNT_REFUSED: i32 = 5;
 /// The status of crewhand for a config that it refuses.
 const CONFIG_REFUSED: i32 = 2;
 /// The status when crewhand itself cannot start, as a shell gives it.
@@ -50,15 +54,22 @@ struct Turn {
     status: i32,
     report: String,
     time: Duration,
+    server: Option<Server>,
 }
 
 impl Turn {
     /// True for an end that another try can mend. The hard limit, a refused config, a missing
-    /// harness and a model server that does not answer are real results: the harness tried the
-    /// server often already, and the caller decides when to go on.
+    /// harness and a model server that does not serve are real results: the harness tried the
+    /// server often already, or the server refused the account, and the caller decides when to go on.
     fn broke_off(&self) -> bool {
-        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS | NO_SERVICE) && self.report.trim().is_empty()
+        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS) && !unserved(self.status) && self.report.trim().is_empty()
     }
+}
+
+/// True for a status of crewhand whose model server did not serve the turn: no answer in all
+/// tries, or a refusal for reasons of the account. Such an end is no fault of the task.
+pub(crate) fn unserved(status: i32) -> bool {
+    matches!(status, NO_SERVICE | ACCOUNT_REFUSED)
 }
 
 pub(crate) fn status_of(status: ExitStatus) -> i32 {
@@ -84,8 +95,15 @@ impl Harness<'_> {
             }
         };
         self.left.hold();
-        let report = std::fs::read(&report).with_context(|| format!("cannot read {}", report.display()))?;
-        Ok(Turn { status, report: String::from_utf8_lossy(&report).into_owned(), time: started.elapsed() })
+        let output = std::fs::read(&report).with_context(|| format!("cannot read {}", report.display()))?;
+        let outcome = crewhand_outcome::read(&String::from_utf8_lossy(&output)).unwrap_or_default();
+        if let Some(error) = &outcome.error {
+            // The error output of the worker names the cause, as crewhand says it without JSON.
+            eprintln!("crewhand: {error}. The session {} stays.", outcome.session_id.as_deref().unwrap_or("(none)"));
+        }
+        // As in the text output of crewhand, the report ends with a newline, and the sections after it start there.
+        let report = if outcome.report.is_empty() { outcome.report } else { format!("{}\n", outcome.report) };
+        Ok(Turn { status, report, time: started.elapsed(), server: outcome.server })
     }
 
     fn wait(&self, mut child: Child) -> Result<i32> {
@@ -130,6 +148,8 @@ pub(super) struct Session<'a> {
     pub id: Option<String>,
     pub status: i32,
     pub report: String,
+    /// What the model server said when it did not serve the last turn.
+    pub server: Option<Server>,
 }
 
 impl<'a> Session<'a> {
@@ -164,7 +184,7 @@ impl<'a> Session<'a> {
             ),
             (Some(_), None) => {}
         }
-        Ok(Session { harness, role, id, status: turn.status, report: turn.report })
+        Ok(Session { harness, role, id, status: turn.status, report: turn.report, server: turn.server })
     }
 
     /// Sends one more message to the session. Its answer becomes the report. False: there is no
@@ -172,7 +192,7 @@ impl<'a> Session<'a> {
     pub fn go_on(&mut self, message: &str) -> Result<bool> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
-        (self.status, self.report) = (turn.status, turn.report);
+        (self.status, self.report, self.server) = (turn.status, turn.report, turn.server);
         Ok(self.status == 0)
     }
 
@@ -187,7 +207,7 @@ impl<'a> Session<'a> {
     /// the orchestrator (`scratchcrew worker ID --note`) stops a turn too, and is then the next message.
     fn resume(&mut self, worker: &Worker) -> Result<()> {
         for resume in 1..=RESUMES {
-            let turn = Turn { status: self.status, report: self.report.clone(), time: Duration::ZERO };
+            let turn = Turn { status: self.status, report: self.report.clone(), time: Duration::ZERO, server: None };
             if self.status == 0 || self.id.is_none() || !turn.broke_off() {
                 return Ok(());
             }
@@ -230,7 +250,7 @@ impl<'a> Session<'a> {
 
     /// Takes an earlier report back, after a message that brought no better one.
     pub fn keep(&mut self, report: String) {
-        (self.status, self.report) = (0, report);
+        (self.status, self.report, self.server) = (0, report, None);
     }
 }
 
@@ -240,11 +260,11 @@ mod tests {
 
     #[test]
     fn only_an_end_without_a_result_is_tried_again() {
-        let turn = |status, report: &str| Turn { status, report: report.into(), time: Duration::ZERO }.broke_off();
+        let turn = |status, report: &str| Turn { status, report: report.into(), time: Duration::ZERO, server: None }.broke_off();
         for (status, report) in [(0, ""), (0, " \n\t\n"), (1, ""), (143, "")] {
             assert!(turn(status, report), "{status} {report:?}");
         }
-        for (status, report) in [(0, "Status: done"), (1, "half a report"), (LIMIT_REACHED, ""), (CONFIG_REFUSED, ""), (NO_HARNESS, "")] {
+        for (status, report) in [(0, "Status: done"), (1, "half a report"), (LIMIT_REACHED, ""), (CONFIG_REFUSED, ""), (NO_HARNESS, ""), (NO_SERVICE, ""), (ACCOUNT_REFUSED, "")] {
             assert!(!turn(status, report), "{status} {report:?}");
         }
     }
@@ -268,16 +288,21 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_gives_the_output_and_the_status_of_the_harness() {
-        let turn = sh("echo \"got $(cat)\"; exit 4", None);
-        assert_eq!((turn.status, turn.report.as_str()), (4, "got the task\n"));
+    fn a_turn_gives_the_report_and_the_server_of_the_outcome_and_the_status_of_the_harness() {
+        let turn = sh("printf '{\"report\":\"got %s\"}' \"$(cat)\"; exit 0", None);
+        assert_eq!((turn.status, turn.report.as_str(), turn.server), (0, "got the task\n", None));
+        let refused = r#"printf '{"status":"refused","report":"","error":"no credit","session_id":"s-1","server":{"endpoint":"paid","http_status":402,"message":"Insufficient credits","retry_after_secs":null}}'; exit 5"#;
+        let turn = sh(refused, None);
+        let server = Server { endpoint: "paid".into(), http_status: Some(402), message: "Insufficient credits".into(), retry_after_secs: None };
+        assert_eq!((turn.status, turn.report.as_str(), turn.server), (ACCOUNT_REFUSED, "", Some(server)));
         assert_eq!(sh("kill -TERM $$", None).status, 143, "a signal is an error status");
-        assert_eq!(sh("echo in time", Some(Duration::from_secs(30))).report, "in time\n");
+        assert_eq!(sh("printf '{\"report\":\"in time\"}'", Some(Duration::from_secs(30))).report, "in time\n");
+        assert_eq!(sh("echo plain text; exit 4", None).report, "", "an output that is no outcome is no report");
     }
 
     #[test]
     fn the_hard_limit_ends_a_turn_and_keeps_what_it_wrote() {
-        let turn = sh("echo early; exec sleep 30", Some(Duration::from_millis(400)));
+        let turn = sh("printf '{\"report\":\"early\"}'; exec sleep 30", Some(Duration::from_millis(400)));
         assert_eq!((turn.status, turn.report.as_str()), (LIMIT_REACHED, "early\n"));
         assert!(turn.time < Duration::from_secs(8), "{:?}", turn.time);
     }

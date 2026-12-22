@@ -21,6 +21,9 @@ pub struct Outcome {
     pub session: Option<String>,
     pub worktree: Option<String>,
     pub worker: Option<String>,
+    /// What the model server said when it did not serve the last turn of the worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<crate::crewhand_outcome::Server>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +99,7 @@ pub struct Worker<'a> {
     pub session: Option<&'a str>,
     pub worktree: &'a str,
     pub worker: &'a str,
+    pub server: Option<&'a crate::crewhand_outcome::Server>,
 }
 
 /// The roles that judge a change or a plan.
@@ -124,6 +128,7 @@ impl Outcome {
             session: worker.session.filter(|s| !s.is_empty()).map(str::to_string),
             worktree: Some(worker.worktree.to_string()),
             worker: Some(worker.worker.to_string()),
+            server: worker.server.cloned(),
         }
     }
 }
@@ -802,14 +807,19 @@ mod tests {
         let file = dir.join("result.json");
         std::fs::write(&file, r#"{"exit":0,"status":"done","done":true,"verdict":null,"findings":0,"session":"session-1","worktree":"/w","worker":"w-1"}"#).unwrap();
         let outcome = Outcome::read(&file).unwrap();
-        assert_eq!((outcome.exit, outcome.done, outcome.session.as_deref(), outcome.verdict), (Some(0), Some(true), Some("session-1"), None));
+        assert_eq!((outcome.exit, outcome.done, outcome.session.as_deref(), outcome.verdict, outcome.server), (Some(0), Some(true), Some("session-1"), None, None));
+        let server = crate::crewhand_outcome::Server { endpoint: "paid".into(), http_status: Some(402), message: "Insufficient credits".into(), retry_after_secs: Some(60) };
+        let refused = Outcome::of("", &Worker { role: "senior", exit: 5, session: Some("s-1"), worktree: "/w", worker: "w-2", server: Some(&server) });
+        std::fs::write(&file, serde_json::to_string(&refused).unwrap()).unwrap();
+        let read = Outcome::read(&file).unwrap();
+        assert_eq!((read.exit, read.server), (Some(5), Some(server)), "the result file keeps what the model server said");
         assert!(Outcome::read(&dir.join("missing.json")).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn the_result_of_a_worker_holds_a_verdict_only_for_a_reviewer_with_a_report() {
-        let of = |role, report: &str| Outcome::of(report, &Worker { role, exit: 0, session: Some(""), worktree: "/w", worker: "w-1" });
+        let of = |role, report: &str| Outcome::of(report, &Worker { role, exit: 0, session: Some(""), worktree: "/w", worker: "w-1", server: None });
         let review = of("task-reviewer", "Status: done\n\nVerdict: `ship`\n");
         assert_eq!((review.verdict, review.done, review.session), (Some(Verdict::Ship), Some(true), None));
         assert_eq!(of("final-reviewer", "Verdict: fix first: 1").verdict, Some(Verdict::FixFirst));

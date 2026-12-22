@@ -312,6 +312,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # An endpoint under /refuse-NNN/ refuses each request with NNN while the file LOG.refuse exists.
+        refused = re.match(r"/refuse-(\d{3})/", self.path)
+        if refused and os.path.exists(LOG + ".refuse"):
+            status = int(refused.group(1))
+            data = json.dumps({"error": {"message": "Insufficient credits", "code": status}}).encode()
+            with open(LOG, "a") as log:
+                log.write(json.dumps({"model": body.get("model"), "refused": status}) + "\n")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         message, tools = reply(body)
         prompt = message.pop("prompt_tokens", 10)
         usage = {"prompt_tokens": prompt, "completion_tokens": 10, "total_tokens": prompt + 10}

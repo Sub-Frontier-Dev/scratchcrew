@@ -264,7 +264,7 @@ A check runs in the work tree of the task, inside the sandbox, so it sees no fil
 
 `--done` merges the work tree of the task without its check. The task then gets the review that its check could not give. If that review finds problems, the task comes back to you.
 
-If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew run plan.md --resume` without a decision. It reads its state and goes on. Without `--resume`, it refuses to start when a state file exists.
+If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew run plan.md --resume` without a decision. It reads its state and goes on. A worker that stopped with it left no result. If its session and its work tree are left, that session goes on, with a note that the harness stopped and that the worker must check the state of its work tree. Else a new worker starts the step again. The log of the run names which of the two happened. Without `--resume`, it refuses to start when a state file exists.
 
 The exit status is 0 if every task is merged, 3 if escalations remain, and 1 for an error of `scratchcrew run`.
 

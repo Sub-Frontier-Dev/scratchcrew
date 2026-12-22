@@ -11,7 +11,7 @@ mod own_checks;
 mod planner;
 mod review;
 mod sandbox;
-mod session;
+pub(crate) mod session;
 mod settings;
 pub mod shell;
 mod stop;

@@ -42,7 +42,7 @@ fn text(folder: &Path) -> Result<String> {
 
 /// The newest session in the folder `sessions` whose text holds `mark`. A session that cannot be
 /// read is passed over, as another worker may write it now.
-pub(super) fn find(sessions: &Path, mark: &str) -> Option<String> {
+pub(crate) fn find(sessions: &Path, mark: &str) -> Option<String> {
     let mut folders: Vec<_> = std::fs::read_dir(sessions)
         .ok()?
         .flatten()

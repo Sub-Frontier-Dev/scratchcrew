@@ -175,6 +175,12 @@ pub struct Task {
     pub seconds: f64,
 }
 
+/// True for a job that a restart cannot take back: its process is gone and it left no result.
+/// A check always starts again: its exit status went to the run that started it.
+pub fn lost(job: &Job, alive: bool) -> bool {
+    job.kind == Kind::Check || (!alive && !job.result.as_ref().is_some_and(|r| r.exists()))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Wait,
@@ -555,13 +561,21 @@ impl Task {
     /// lost. It starts again, and it does not count as a try.
     pub fn recover(&mut self, alive: bool) {
         let Some(job) = &self.job else { return };
-        let ended_with_result = job.result.as_ref().is_some_and(|r| r.exists());
-        if job.kind == Kind::Check || (!alive && !ended_with_result) {
+        if lost(job, alive) {
             if job.new_worker {
                 self.tries = self.tries.saturating_sub(1);
             }
             self.job = None;
         }
+    }
+
+    /// A lost worker whose session and work tree are left goes on in that session, as the same
+    /// try: its session holds what it did, and a new worker would start that work again.
+    pub fn resume_lost(&mut self, session: String, worktree: PathBuf, note: String) {
+        self.job = None;
+        (self.session, self.worktree, self.note) = (Some(session), Some(worktree), Some(note));
+        self.in_session = true;
+        self.state = State::Fix;
     }
 
     pub fn escalation_line(&self, n: u64) -> String {

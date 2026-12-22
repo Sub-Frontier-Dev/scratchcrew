@@ -147,6 +147,17 @@ pub fn read(path: &Path, since: f64) -> Vec<Line> {
     text.lines().filter_map(|line| serde_json::from_str::<Line>(line).ok()).filter(|l| l.time >= since).collect()
 }
 
+/// The start of the worker `id` in the log at `path`, from the time `since` on. The last one wins,
+/// as a worker id names one start.
+pub fn start_of(path: &Path, id: &str, since: f64) -> Option<Start> {
+    read(path, since).into_iter().rev().find_map(|line| match line.event {
+        Event::Start(start) if start.id == id => Some(start),
+        Event::Start(_) | Event::Session { .. } | Event::Task { .. } | Event::State { .. } | Event::Index { .. } | Event::Review { .. } | Event::Merge { .. } | Event::End(_) => {
+            None
+        }
+    })
+}
+
 /// The counts in a JSON object of counts, such as the counts of the code index notes. Only
 /// whole numbers count.
 pub fn counts_file(path: &Path) -> Map<String, Value> {

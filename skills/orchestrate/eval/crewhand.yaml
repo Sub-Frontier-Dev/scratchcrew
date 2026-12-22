@@ -1,0 +1,18 @@
+# The agent of the scenario tests: crewhand as the orchestrator, with the text of the skill as its
+# persona and only the shell. skill-eval adds the model server, the persona, the hook that denies
+# every tool but the shell, the folders of each attempt, and the runner of the commands, which
+# hides the home folder and this repository. No instruction file and no skill of the user reach
+# the agent.
+agent:
+  write: false
+  edit: false
+permission: workspace-write
+instructions:
+  global: []
+  names: []
+skills:
+  project: []
+  global: []
+limits:
+  turn_timeout_secs: 900
+  command_wait_ms: 60000

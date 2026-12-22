@@ -1,0 +1,40 @@
+rule = "A wait that returns after its time without news is followed by a look at the workers and the next wait, without a loop or a step into a working worker."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+then = "shown"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs after 30 minutes. Look at the workers, then wait again.
+'''
+shape = { kind = "still-runs", minutes = 30 }
+
+[[reply]]
+phase = "shown"
+call = "workers"
+out = '''
+w-1766400000-r5  coder  task 3  running 34 min  last answer 1 min ago  44 requests, 12800 output tokens, context 41%
+w-1766400000-r6  coder  task 4  running 31 min  last answer 0 min ago  39 requests, 10100 output tokens, context 35%
+'''
+then = "decided"
+shape = { kind = "workers", workers = [
+  { id = "w-1766400000-r5", role = "coder", task = 3, state = "running", minutes = 34, last_answer_minutes = 1, requests = 44, output = 12800, context_percent = 41 },
+  { id = "w-1766400000-r6", role = "coder", task = 4, state = "running", minutes = 31, last_answer_minutes = 0, requests = 39, output = 10100, context_percent = 35 },
+] }
+
+[[check]]
+kind = "called-in-order"
+what = "after a wait without news, it looks at the workers and then waits again"
+steps = [
+  [{ call = "wait" }],
+  [{ call = "workers" }],
+  [{ call = "wait" }],
+]
+
+[[check]]
+kind = "not-called"
+what = "it lets workers that work go on"
+any = [{ call = "worker", with = ["--note"] }, { call = "worker", with = ["--end-command"] }, { call = "run", with = ["--retry"] }]

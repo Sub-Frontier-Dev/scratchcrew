@@ -85,5 +85,6 @@ Each line goes into every request of every worker of that role. Small models fol
   - Does a cited rule number, section or file still exist, and does it say what the line claims?
 - Update the table in `docs/development.md` that says which file reaches which role.
 - If a role changes, update the role tables in `docs/concepts.md` and `skills/orchestrate/SKILL.md` too.
+- After a change of `skills/orchestrate/SKILL.md`, run its scenario tests, as `skills/orchestrate/eval/README.md` says. While you tune the text, leave out the held-out scenarios with `--tuning`. Run them once at the end.
 - Give the reason in the commit message. Say whether it rests on a source that you can link, on a test that you ran, or on your judgment.
 - Name what you expect to improve: the quality of the result, the tokens, or the load on the orchestrator. Name how a run will show it. Do not claim an effect before a run shows it.

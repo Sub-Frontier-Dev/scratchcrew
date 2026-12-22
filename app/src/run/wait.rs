@@ -79,7 +79,7 @@ pub fn wait(plan: &Path, limit: Duration) -> Result<(Waited, String)> {
     let waited = wait_for_lock(&folder, START, limit, || Ok(state(&folder)?.is_some_and(|s| fresh(&s, &shown))))?;
     let state = state(&folder)?;
     let text = match waited {
-        Waited::Runs => format!("scratchcrew run of {} still runs after {} minutes. Look at the workers, then wait again.\n", plan.display(), limit.as_secs() / 60),
+        Waited::Runs => still_runs(&plan.display().to_string(), limit.as_secs() / 60),
         Waited::Ended => last_stop(&std::fs::read_to_string(folder.summary()).unwrap_or_default()),
         Waited::News => news(state.as_ref(), &shown, &plan.display().to_string()),
     };
@@ -89,6 +89,16 @@ pub fn wait(plan: &Path, limit: Duration) -> Result<(Waited, String)> {
         Shown { escalations: state.escalations, answers: state.answers.len(), looks: state.looks.len() }.write(&folder)?;
     }
     Ok((waited, text))
+}
+
+pub(crate) fn still_runs(plan: &str, minutes: u64) -> String {
+    format!("scratchcrew run of {plan} still runs after {minutes} minutes. Look at the workers, then wait again.\n")
+}
+
+/// What a wait shows of `state` when no wait showed any of it before.
+#[cfg(test)]
+pub(crate) fn news_of(state: &RunState, plan: &str) -> String {
+    news(Some(state), &Shown::default(), plan)
 }
 
 fn news(state: Option<&RunState>, shown: &Shown, plan: &str) -> String {

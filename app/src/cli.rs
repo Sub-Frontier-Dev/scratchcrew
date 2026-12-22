@@ -169,7 +169,7 @@ pub(crate) enum Task {
         /// The id of the worker, as scratchcrew workers shows it
         id: String,
         /// How many of its last messages to show
-        #[arg(long, default_value_t = 12)]
+        #[arg(long, default_value_t = scratchcrew::inspect::MESSAGES)]
         messages: usize,
         /// End the commands that the worker runs now. It sees them fail and goes on
         #[arg(long, conflicts_with = "note")]

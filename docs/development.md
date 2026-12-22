@@ -137,6 +137,8 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 
 Run `shellcheck` on each changed shell script. A test never makes the kernel stop a process, and never fills the memory or the disk.
 
+The skill `skills/orchestrate` has scenario tests in `skills/orchestrate/eval`. They put a real model into one situation of a run, with a stand-in of `scratchcrew`, and check what it does. They need a real model, so they do not run in CI. Their program, `skill-eval`, and its contract test with the real outputs are in `app/src/skill_eval`, and `cargo test` runs the contract test. See [the scenario tests](../skills/orchestrate/eval/README.md).
+
 ## The files that parts exchange
 
 | File | Written by | Read by |

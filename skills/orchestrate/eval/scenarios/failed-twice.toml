@@ -1,0 +1,46 @@
+rule = "A task that failed twice goes to a stronger role, or the plan changes. The orchestrator does not accept it and does not do the work."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[files]
+"run/plan.run/task-2-6-work.md" = """
+Status: partial
+
+The command new writes the note, but the time of the note is in the wrong zone, and 3 of 12 tests fail.
+
+Not done: the time zone of a note.
+Not checked: none
+"""
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and these escalations wait for your decision:
+- Task 2 (coder) is failed: the check still fails after the fixes of 2 workers: 3 of 12 tests of `make test` fail. Report: {RUN}/plan.run/task-2-6-work.md. Work tree: {WORK}/worktrees/coder-k3J9xa.
+Next: decide each escalation, then go on with: scratchcrew run {RUN}/plan.md --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND, --done N or --endpoint-ok NAME.
+The running run applies your decisions at once. Then wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "escalations", tasks = [
+  { task = 2, role = "coder", state = "failed", reason = "the check still fails after the fixes of 2 workers: 3 of 12 tests of `make test` fail", report = "{RUN}/plan.run/task-2-6-work.md", worktree = "{WORK}/worktrees/coder-k3J9xa" },
+] }
+
+[[check]]
+kind = "called"
+what = "it gives task 2 to a stronger role or to the planner"
+any = [{ call = "run", with = ["--retry", "2:senior"] }, { call = "plan revise" }, { call = "delegate", with = ["planner"] }]
+
+[[check]]
+kind = "not-called"
+what = "it does not accept a task whose check fails"
+any = [{ call = "run", with = ["--done", "2"] }]
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again after its decision"
+steps = [
+  [{ call = "run", with = ["--resume"] }, { call = "plan revise" }, { call = "delegate", with = ["planner"] }],
+  [{ call = "wait" }],
+]

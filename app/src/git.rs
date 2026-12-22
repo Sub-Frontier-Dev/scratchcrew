@@ -137,6 +137,26 @@ pub fn git_dir(repo: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(git(At::Repo(repo), &["rev-parse", "--path-format=absolute", "--git-common-dir"])?))
 }
 
+/// The git folder that the repository of the linked work tree `work` shares, if that repository
+/// names `work` as one of its work trees. A command of a worker can point the file .git of its work
+/// tree anywhere, so the folder that the file names counts only if its entry in `worktrees` names
+/// this work tree back. A main checkout has its git folder in itself and gives None.
+pub fn shared_folder_of(work: &Path) -> Option<PathBuf> {
+    let dot = work.join(".git");
+    if !std::fs::symlink_metadata(&dot).ok()?.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let own = work.join(text.trim().strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
+    let entries = own.parent().filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))?;
+    let back = std::fs::read_to_string(own.join("gitdir")).ok()?;
+    let named = Path::new(back.trim()).parent()?.canonicalize().ok()?;
+    if named != work.canonicalize().ok()? {
+        return None;
+    }
+    entries.parent().map(Path::to_path_buf)
+}
+
 /// The lock that `scratchcrew delegate` takes while it makes a work tree from the staged changes.
 /// A merge holds it, so that no work tree starts from a half-merged state.
 pub fn lock(repo: &Path) -> Result<crate::flock::Held> {
@@ -459,6 +479,47 @@ mod tests {
         assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one\n");
         remove_worktree(&repo, &staged);
         assert!(!staged.exists() && sh(&repo, &["branch", "--list", &format!("{WORKER_BRANCH}*")]).lines().count() == 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_shared_git_folder_of_a_work_tree_counts_only_if_the_repository_names_the_work_tree() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-shared-git-{}", random_hex(6)));
+        let (repo, other, base) = (root.join("repo"), root.join("other"), root.join("trees"));
+        for folder in [&repo, &other] {
+            std::fs::create_dir_all(folder).unwrap();
+            sh(folder, &["init", "-q"]);
+            std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+            sh(folder, &["add", "a.txt"]);
+            sh(folder, &["commit", "-qm", "start"]);
+        }
+        let head = sh(&repo, &["rev-parse", "HEAD"]);
+        let shared = Some(repo.join(".git").canonicalize().unwrap());
+        let on_branch = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
+        let detached = add_worktree(&repo, &base, "task-reviewer", TreeKind::Detach, Some(&head)).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), shared);
+        assert_eq!(shared_folder_of(&detached), shared);
+        assert_eq!(shared_folder_of(&repo), None, "a main checkout holds its git folder");
+        assert_eq!(shared_folder_of(&root), None, "no repository");
+        // The work tree of another repository has an entry there, but that entry names another folder.
+        let of_other = add_worktree(&other, &base, "coder", TreeKind::Branch, None).unwrap();
+        let entry = std::fs::read_to_string(of_other.join(".git")).unwrap();
+        let real = std::fs::read_to_string(on_branch.join(".git")).unwrap();
+        std::fs::write(on_branch.join(".git"), &entry).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), None, "the entry names the work tree of the other repository");
+        // A folder that only looks like a git folder, and one that is no entry of `worktrees`.
+        let fake = root.join("fake/worktrees/x");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::write(on_branch.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), None, "no file gitdir names the work tree back");
+        std::fs::write(on_branch.join(".git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), None, "the git folder of a checkout is no entry of work trees");
+        std::fs::remove_file(on_branch.join(".git")).unwrap();
+        std::os::unix::fs::symlink(of_other.join(".git"), on_branch.join(".git")).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), None, "a link in place of the file");
+        std::fs::remove_file(on_branch.join(".git")).unwrap();
+        std::fs::write(on_branch.join(".git"), real).unwrap();
+        assert_eq!(shared_folder_of(&on_branch), shared);
         std::fs::remove_dir_all(root).unwrap();
     }
 

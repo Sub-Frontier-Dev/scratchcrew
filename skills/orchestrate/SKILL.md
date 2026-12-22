@@ -232,6 +232,7 @@ Then wait for it with `scratchcrew wait <plan-file>`, as the section "Wait" says
 While it runs, look at it about every 30 minutes with `scratchcrew workers`, and judge each worker that runs long by what it does, not by its time.
 
 - A worker whose last answer is recent and whose requests grow works, even after hours: let it go on.
+- A `waiting` worker gets no answers while a worker that it started works, such as its task-reviewer. The line names that worker. Judge that worker.
 - Look into one with `scratchcrew worker ID`, which shows its last messages and the command that it runs.
 
 #### Step in

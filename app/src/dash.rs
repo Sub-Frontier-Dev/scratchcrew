@@ -52,7 +52,7 @@ impl Dash {
     pub fn snapshot(&self) -> Value {
         let at = now();
         let (workers, sessions) = self.workers.workers();
-        let views: Vec<WorkerView> = workers.iter().map(|w| Workers::view(w, sessions.get(&w.id), at)).collect();
+        let views = Workers::views(&workers, &sessions, at);
         // A helper works inside the time of its parent, so only the other workers count as running.
         let (peak, series) = at_once(views.iter().filter(|w| !w.helper));
         let (helpers, below) = Helpers::of(&views);
@@ -76,7 +76,8 @@ impl Dash {
         }
         let start = views.iter().map(|w| w.start).reduce(f64::min);
         let end = views.iter().map(|w| w.start + w.seconds).reduce(f64::max);
-        let running = views.iter().filter(|w| !w.helper && w.state == WorkerState::Running).count();
+        let count = |state: WorkerState| views.iter().filter(|w| !w.helper && w.state == state).count();
+        let (running, waiting) = (count(WorkerState::Running), count(WorkerState::Waiting));
         let plan = Self::plan(&workers, &views);
         let mut list: Vec<Value> = views.iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
         for (w, view) in list.iter_mut().zip(&views) {
@@ -88,6 +89,7 @@ impl Dash {
             "start": start,
             "end": end,
             "running": running,
+            "waiting": waiting,
             "peak": peak,
             "output_per_second": recent as f64 / RECENT,
             "total": total,
@@ -133,7 +135,7 @@ impl Dash {
                 .collect();
             let guessed = match mine.last() {
                 None => "waiting",
-                Some(w) if w.state == WorkerState::Running => "running",
+                Some(w) if w.state.lives() => "running",
                 Some(w) if w.state == WorkerState::Done && w.report.as_deref().unwrap_or("done").contains("done") => "done",
                 Some(w) if w.state == WorkerState::Done => "blocked",
                 Some(_) => "failed",
@@ -424,6 +426,24 @@ mod tests {
         assert!(run["workers"].as_array().unwrap().iter().find(|w| w["id"] == "w-2").unwrap()["index"].is_null());
         assert_eq!((&run["by_role"]["coder"]["index_lookups"], &run["total"]["notes_followed"]), (&json!(5), &json!(2)));
         assert_eq!(run["workers"][0]["web"]["hit_bytes"], 10);
+    }
+
+    #[test]
+    fn a_worker_that_waits_for_its_review_does_not_count_as_running() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let events = [
+            r#"{"time":1000,"event":"start","id":"w-1","role":"coder","model":"m"}"#,
+            r#"{"time":1100,"event":"start","id":"w-2","role":"task-reviewer","model":"m","parent":"w-1"}"#,
+        ];
+        std::fs::write(dir.join("events.jsonl"), events.join("\n") + "\n").unwrap();
+        let sources = Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None };
+        let run = Dash::new(sources).snapshot();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((&run["running"], &run["waiting"]), (&json!(1), &json!(1)));
+        let (coder, reviewer) = (&run["workers"][0], &run["workers"][1]);
+        assert_eq!((&coder["state"], &coder["waits_for"]), (&json!("waiting"), &json!({"id": "w-2", "role": "task-reviewer", "since": 1100.0})));
+        assert_eq!((&reviewer["state"], &reviewer["waits_for"]), (&json!("running"), &Value::Null));
     }
 
     fn write_session(dir: &std::path::Path, n: u32, role: &str, content: &str, usage: &str) {

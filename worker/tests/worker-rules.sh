@@ -47,12 +47,7 @@ grep -q 'reached the hard limit of 8.*continue it with SESSION_ID=session-' "$di
 
 # The orchestrator looks into a running worker, ends its hung command, and the worker goes on.
 wait_for_command() { # file of the output
-  for _ in $(seq 1 60); do
-    env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" workers >"$1" 2>&1 || true
-    grep -q 'a command runs for .*sleep 120' "$1" && return 0
-    sleep 1
-  done
-  fail "scratchcrew workers does not show the hung command: $(cat "$1")"
+  workers_show "$1" 'a command runs for .*sleep 120' || fail "scratchcrew workers does not show the hung command: $(cat "$1")"
 }
 printf '## Task\n\nPROBE-BASH: sleep 120\nPROBE-READ: %s\n' "$dir/hard.md" >"$dir/hung.md"
 run coder "$dir/hung.md" >"$dir/hung.out" 2>"$dir/hung.err" &

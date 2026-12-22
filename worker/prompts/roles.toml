@@ -32,13 +32,13 @@ skills = ["researching"]
 [coder]
 files = "write"
 code = "basic"
-prompt = ["coder.md", "standards.md", "change.md", "shared.md", "code-index-coder.md"]
+prompt = ["coder.md", "standards.md", "change.md", "handover.md", "shared.md", "code-index-coder.md"]
 skills = ["debugging", "writing-tests"]
 
 [frontend]
 files = "write"
 code = "basic"
-prompt = ["frontend.md", "standards.md", "change.md", "shared.md", "code-index-coder.md"]
+prompt = ["frontend.md", "standards.md", "change.md", "handover.md", "shared.md", "code-index-coder.md"]
 skills = ["debugging", "writing-tests"]
 
 [senior]

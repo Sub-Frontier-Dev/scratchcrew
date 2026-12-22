@@ -55,6 +55,17 @@ pub struct RoleSettings {
     /// At the end of a turn, a worker of this role compacts a history of more tokens, while the server
     /// still holds its prompt cache. Only a worker whose session goes on after a pause does it.
     pub compact_at_end_tokens: Option<u32>,
+    /// The role that takes over a task that a worker of this role cannot finish. An empty text
+    /// means none. Without it, the coder and the frontend worker hand over to the senior.
+    pub hand_over_to: Option<String>,
+}
+
+/// The role that takes over a task of `role` that its workers cannot finish: by a request of the
+/// worker, or when its reviews leave a must fix. None: such a task goes to the orchestrator.
+pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
+    let usual = matches!(role, "coder" | "frontend").then(|| "senior".to_string());
+    let set = config.roles.get(role).and_then(|r| r.hand_over_to.clone());
+    set.or(usual).filter(|to| !to.is_empty() && to != role)
 }
 
 /// Whether the history of a request holds the reasoning of the earlier answers. Some model APIs ask
@@ -257,5 +268,21 @@ mod tests {
         for role in ["planner", "senior", "reviewer", "plan-reviewer", "task-reviewer", "final-reviewer", "coder"] {
             assert_eq!(helpers(&config, role), None, "{role}");
         }
+    }
+
+    #[test]
+    fn a_coder_and_a_frontend_worker_hand_over_to_the_senior_unless_the_setting_says_otherwise() {
+        let mut config = Config::default();
+        assert_eq!(hand_over_to(&config, "coder").as_deref(), Some("senior"));
+        assert_eq!(hand_over_to(&config, "frontend").as_deref(), Some("senior"));
+        for role in ["senior", "planner", "task-reviewer", "researcher"] {
+            assert_eq!(hand_over_to(&config, role), None, "{role}");
+        }
+        config.roles.entry("coder".into()).or_default().hand_over_to = Some(String::new());
+        assert_eq!(hand_over_to(&config, "coder"), None, "an empty text turns it off");
+        config.roles.entry("frontend".into()).or_default().hand_over_to = Some("coder".into());
+        assert_eq!(hand_over_to(&config, "frontend").as_deref(), Some("coder"));
+        config.roles.entry("senior".into()).or_default().hand_over_to = Some("senior".into());
+        assert_eq!(hand_over_to(&config, "senior"), None, "a role does not hand over to itself");
     }
 }

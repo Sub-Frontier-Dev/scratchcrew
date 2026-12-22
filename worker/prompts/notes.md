@@ -22,6 +22,21 @@ The change is not committed. `git status` lists its files, and `git diff` shows 
 ## The plan of the whole work
 
 This is background. Your task comes after it.
+<!-- part handover-worker -->
+Note of the harness: a {ROLE} worker could not finish this task and handed it over to you. You do not have its session, only its report below and its work, which is in your work tree. Check the state of the work first: read the changed files and run the check of the task. Keep what is sound, and change or remove the rest. Then finish the task and write your full report, in the form of your role, with the Status line first.
+
+The report of the {ROLE} worker:
+
+{TEXT}
+<!-- part handover-reviews -->
+Note of the harness: the reviews of this task left findings that the {ROLE} worker did not fix in its rounds, so the task is yours now. You do not have its session. The change is merged already, and other tasks may build on it, so keep the names and signatures that the plan fixes. Read the change first. Fix each `must fix` and `should fix` finding below. If you think that a finding is wrong, say why in your report. Run the checks of the task again. Your change gets one review. Then write your full report, in the form of your role, with the Status line first.
+
+{TEXT}
+<!-- part handover-too-early -->
+Note of the harness: you asked for a handover, but the harness has not seen your work fail yet. A handover is the last resort. Go on once more: finish as much of the ticket as you can and run its check. If you still cannot finish it, report `Status: handover` again, with the parts Needs, Tried, Fails and State. A {ROLE} worker then takes the task over.
+<!-- part handover-files -->
+Other workers work on these tasks now, and these files are theirs. If the task needs a change in one of them, ask the planner before you change it:
+{TEXT}
 <!-- part planner-questions -->
 ## Questions to the planner
 

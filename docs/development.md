@@ -131,6 +131,7 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 | `worker/checks` | `checks.sh` |
 | The sandbox, the fence, the room, the network, the keys | `sandbox.sh`, `sandbox-room.sh`, `sandbox-net.sh`, `sandbox-keys.sh`, `sandbox-workers.sh` |
 | `scratchcrew delegate` | `worker-rules.sh`, `review-loop.sh` |
+| `scratchcrew workers`, `scratchcrew worker` and the states of the workers | `worker-rules.sh`, `review-loop.sh` |
 | `scratchcrew run` | `run.sh` and the other `run-*.sh` scripts |
 | `scratchcrew ask` | `ask-planner.sh` |
 | The web cache | `web-cache.sh` |

@@ -154,8 +154,11 @@ pub(crate) enum Task {
     /// List the workers that run now
     ///
     /// Shows the role, task, time, last answer, requests and each command that runs. A worker that
-    /// waits for a worker that it started, such as its task-reviewer, names that worker. Use it before
-    /// you judge a worker that runs long.
+    /// waits for a worker that it started, such as its task-reviewer, names that worker. A worker whose
+    /// process runs, but whose session has no new record for 30 minutes, is quiet, and the line names
+    /// the tool call that is open or that it waits for the model. SCRATCHCREW_QUIET=N sets that time in
+    /// seconds. Only a worker whose process is gone without an end is lost. Use it before you judge a
+    /// worker that runs long.
     Workers {
         /// All workers of the event log, also those that ended
         #[arg(long)]
@@ -180,7 +183,8 @@ pub(crate) enum Task {
     },
     /// Serve a web page about the workers of a run
     ///
-    /// It shows their roles, models, tokens and speeds.
+    /// It shows their roles, models, tokens and speeds, and their states as scratchcrew workers does.
+    /// SCRATCHCREW_QUIET=N sets the quiet time in seconds there too.
     Dash(DashArgs),
     /// Build the code graphs of a repository and its libraries
     Index(IndexArgs),

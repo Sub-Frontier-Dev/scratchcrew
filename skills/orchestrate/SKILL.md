@@ -233,6 +233,8 @@ While it runs, look at it about every 30 minutes with `scratchcrew workers`, and
 
 - A worker whose last answer is recent and whose requests grow works, even after hours: let it go on.
 - A `waiting` worker gets no answers while a worker that it started works, such as its task-reviewer. The line names that worker. Judge that worker.
+- A `quiet` worker runs, but its session has no new record for a long time. The line names its open tool call, such as a long build, or says that it waits for the model. Do not stop it or start it again.
+- A `lost` worker has no process any more. Only a lost worker needs a new start, as [docs/troubleshooting.md](../../docs/troubleshooting.md#after-a-crash-or-a-lost-network) says.
 - Look into one with `scratchcrew worker ID`, which shows its last messages and the command that it runs.
 
 #### Step in

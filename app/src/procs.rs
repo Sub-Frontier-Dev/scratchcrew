@@ -1,7 +1,8 @@
 //! The processes of this computer, from `/proc`: parents, children, process groups, command lines,
 //! ages, resident memory and signals, and the memory of the computer. This module owns the reading
-//! of `/proc`. It also owns the start of a program that scratchcrew has just written (`spawn_written`) and
-//! the path of scratchcrew itself (`own_program`), which each part uses that starts scratchcrew again.
+//! of `/proc`, and the rule whether a process that scratchcrew started still runs (`life`). It also
+//! owns the start of a program that scratchcrew has just written (`spawn_written`) and the path of
+//! scratchcrew itself (`own_program`), which each part uses that starts scratchcrew again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,6 +36,47 @@ pub(crate) fn start_ticks(pid: u32) -> Option<u64> {
         return None;
     }
     fields.get(19)?.parse().ok()
+}
+
+/// Whether a process that scratchcrew started, and recorded by its pid and its start, still runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Life {
+    Lives,
+    Gone,
+    /// The record cannot tell, such as a record without the start of the process, or no record at all.
+    #[default]
+    Unknown,
+}
+
+impl Life {
+    /// Only a process that is surely gone counts as gone. The callers act on a gone process: they start
+    /// its work again, and a second start beside a process that runs throws work away.
+    pub(crate) fn gone(self) -> bool {
+        match self {
+            Life::Gone => true,
+            Life::Lives | Life::Unknown => false,
+        }
+    }
+}
+
+/// The one answer to "does the process that scratchcrew started still run", for the jobs of `scratchcrew run`
+/// and the states of the workers. The process can lead a group of its own, and a process of that
+/// group, such as the harness of a worker, can outlive it.
+pub(crate) fn life(pid: u32, ticks: Option<u64>) -> Life {
+    life_of(ticks, start_ticks(pid), || group_alive(pid))
+}
+
+/// `recorded` is the start of the process at its record, `now` the start of the process that has its
+/// pid now. Linux gives a pid to no new process while a group of that id lives, so a pid with another
+/// start means that the group is gone too.
+fn life_of(recorded: Option<u64>, now: Option<u64>, group_lives: impl FnOnce() -> bool) -> Life {
+    match (recorded, now) {
+        (Some(recorded), Some(now)) if recorded == now => Life::Lives,
+        (Some(_), Some(_)) => Life::Gone,
+        (None, Some(_)) => Life::Unknown,
+        (_, None) if group_lives() => Life::Lives,
+        (_, None) => Life::Gone,
+    }
 }
 
 pub(crate) fn cmdline(pid: u32) -> Vec<String> {
@@ -248,6 +290,28 @@ mod tests {
         assert_eq!(resident_mb(&[u32::MAX]), 0, "a pid that is gone counts 0");
         signal_group(group, "KILL");
         leader.wait().unwrap();
+    }
+
+    #[test]
+    fn a_recorded_process_lives_while_its_start_matches_or_its_group_runs() {
+        let cases = [
+            ("the same start", Some(7), Some(7), false, Life::Lives),
+            ("another process has the pid", Some(7), Some(9), true, Life::Gone),
+            ("the pid is free, the group runs on", Some(7), None, true, Life::Lives),
+            ("the pid is free and the group is gone", Some(7), None, false, Life::Gone),
+            ("a record without the start, the pid is taken", None, Some(9), false, Life::Unknown),
+            ("a record without the start, the pid is free", None, None, false, Life::Gone),
+        ];
+        for (name, recorded, now, group, expected) in cases {
+            assert_eq!(life_of(recorded, now, || group), expected, "{name}");
+        }
+        assert!(Life::Gone.gone() && !Life::Lives.gone() && !Life::Unknown.gone(), "an unknown is no reason to start again");
+        let me = std::process::id();
+        assert_eq!(life(me, start_ticks(me)), Life::Lives);
+        let mut ended = Command::new("true").spawn().unwrap();
+        let (pid, ticks) = (ended.id(), start_ticks(ended.id()));
+        ended.wait().unwrap();
+        assert_eq!(life(pid, ticks), Life::Gone, "a process that ended");
     }
 
     #[test]

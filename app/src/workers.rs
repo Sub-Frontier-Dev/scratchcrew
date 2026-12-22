@@ -1,4 +1,4 @@
-//! The state of the workers of a run: who runs or waits (`wait`), since when, in which session, with how many
+//! The state of the workers of a run: who runs, waits (`wait`) or is quiet (`state`), since when, in which session, with how many
 //! requests and tokens, and what their messages say. It reads the event log and the
 //! session files of the workers, and changes nothing. This module owns that reading.
 //! A helper that a worker started has no event. It is a worker of this list too: the session of
@@ -7,26 +7,29 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod served;
 pub(crate) mod session;
+mod state;
 mod wait;
 
 pub use served::Served;
+pub use session::{Call, Doing};
 pub(crate) use session::{Request, Session, Started, parse_session, read_session_file, session_file, string};
+#[cfg(test)]
+pub(crate) use state::QUIET;
+pub use state::{WorkerState, quiet_after};
 pub use wait::Wait;
 
 use crate::events::{self, Event, Line};
-use crate::procs;
+use crate::procs::{self, Life};
 use crate::thinking::Split;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use session::{is_main, seconds, text_of};
 
-/// A worker without an end event and without a new request for this long is lost.
-const QUIET: std::time::Duration = std::time::Duration::from_secs(1800);
 /// The longest text of one message in the detail view.
 const LONGEST: usize = 4000;
 /// A session without an end and without a new record for this long has ended.
@@ -65,39 +68,16 @@ pub(crate) struct Worker {
     pub(crate) session: Option<String>,
     pub(crate) sessions: Option<String>,
     pub(crate) mark: Option<String>,
-    /// The process of `scratchcrew delegate`, and its run folder, from the start event.
+    /// The process of `scratchcrew delegate`, its start in clock ticks, and its run folder, from the start event.
     pub(crate) pid: Option<u32>,
+    pub(crate) ticks: Option<u64>,
     pub(crate) run: Option<String>,
-    /// The process of `scratchcrew delegate` is gone, or another process has its pid, but the worker wrote
-    /// no end.
-    pub(crate) gone: bool,
+    /// Whether that process runs, for a worker without an end. A helper has the life of its parent.
+    pub(crate) life: Life,
     /// From the end event, for a worker whose session is gone.
     pub(crate) counted: Option<(u64, u64, u64, u64)>,
     /// How the worker used the code index, from the end event. See [`INDEX_COUNTS`].
     pub(crate) index: Option<Value>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkerState {
-    #[default]
-    Running,
-    /// It runs, but a nested worker works for it now, and it sends no request. See [`Wait`].
-    Waiting,
-    /// No end, but its process is gone or its session is quiet for too long.
-    Lost,
-    Done,
-    Failed,
-}
-
-impl WorkerState {
-    /// The process of the worker runs: it works or it waits.
-    pub(crate) fn lives(self) -> bool {
-        match self {
-            WorkerState::Running | WorkerState::Waiting => true,
-            WorkerState::Lost | WorkerState::Done | WorkerState::Failed => false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -115,6 +95,7 @@ pub struct WorkerView {
     pub start: f64,
     pub end: Option<f64>,
     pub seconds: f64,
+    #[serde(flatten)]
     pub state: WorkerState,
     pub waits_for: Option<Wait>,
     pub status: Option<i64>,
@@ -178,15 +159,14 @@ fn from_events(events: Vec<Line>) -> Vec<Worker> {
             worker.plan = worker.plan.clone().or_else(|| plan.clone());
         }
     }
+    // A worker without an end runs only while its process runs.
+    for worker in workers.iter_mut().filter(|w| w.end.is_none()) {
+        worker.life = worker.pid.map_or(Life::Unknown, |pid| procs::life(pid, worker.ticks));
+    }
     workers
 }
 
 fn started(time: f64, start: events::Start) -> Worker {
-    // A worker without an end is running only while its process runs.
-    let gone = match (start.pid, start.ticks) {
-        (Some(pid), Some(ticks)) => procs::start_ticks(pid) != Some(ticks),
-        _ => false,
-    };
     Worker {
         id: start.id,
         parent: start.parent,
@@ -202,8 +182,8 @@ fn started(time: f64, start: events::Start) -> Worker {
         sessions: start.sessions,
         mark: start.mark,
         pid: start.pid,
+        ticks: start.ticks,
         run: start.run,
-        gone,
         ..Worker::default()
     }
 }
@@ -227,30 +207,14 @@ fn ended(worker: &mut Worker, time: f64, end: &events::End) {
 /// The counts of the code index notes in the end event of a worker.
 pub(crate) const INDEX_COUNTS: [&str; 5] = ["index_lookups", "hand_reads", "index_notes", "notes_followed", "notes_ignored"];
 
-/// The state of a worker and the time of its end, at the time `at`. `last` is the time of the last
-/// record of its session. A worker without an end is lost if its process is gone or its session is quiet.
-/// A worker that `waits` for a nested worker is quiet for as long as that one works, so it is not lost.
-fn state_of(worker: &Worker, last: Option<f64>, at: f64, waits: bool) -> (WorkerState, f64) {
-    let quiet = !waits && last.is_some_and(|last| at - last > QUIET.as_secs_f64());
-    let lost = worker.end.is_none() && (worker.gone || quiet);
-    let state = match (worker.end, worker.status) {
-        (Some(_), Some(0) | None) => WorkerState::Done,
-        (Some(_), Some(_)) => WorkerState::Failed,
-        (None, _) if lost => WorkerState::Lost,
-        (None, _) if waits => WorkerState::Waiting,
-        (None, _) => WorkerState::Running,
-    };
-    (state, worker.end.unwrap_or(if lost { last.unwrap_or(at) } else { at }))
-}
-
 impl Worker {
     fn ran_at(&self, time: f64) -> bool {
         time >= self.start - SLACK && time <= self.end.unwrap_or(f64::MAX) + SLACK
     }
 
-    /// Its process runs: it wrote no end, and the process of its start is still there.
+    /// Its process may run: it wrote no end, and the process of its start is not surely gone.
     fn alive(&self) -> bool {
-        self.end.is_none() && !self.gone
+        self.end.is_none() && !self.life.gone()
     }
 }
 
@@ -283,7 +247,7 @@ fn helper(started: &Started, parent: &Worker, session: Option<&Session>) -> Work
         // A helper has no exit status. A turn that ended with an error counts as a failure.
         status: session.is_some_and(|s| s.failed).then_some(1),
         session: Some(started.child.clone()),
-        gone: in_turn && !alive,
+        life: if in_turn && !alive { Life::Gone } else { parent.life },
         ..Worker::default()
     }
 }
@@ -354,12 +318,18 @@ pub struct Workers {
     events: Option<PathBuf>,
     sessions: PathBuf,
     since: Option<f64>,
+    /// A worker that lives and has no new record for this long is quiet. See [`quiet_after`].
+    quiet: Duration,
     cache: Mutex<HashMap<PathBuf, Read>>,
 }
 
 impl Workers {
-    pub fn new(events: Option<PathBuf>, sessions: PathBuf, since: Option<f64>) -> Workers {
-        Workers { events, sessions, since, cache: Mutex::new(HashMap::new()) }
+    pub fn new(events: Option<PathBuf>, sessions: PathBuf, since: Option<f64>, quiet: Duration) -> Workers {
+        Workers { events, sessions, since, quiet, cache: Mutex::new(HashMap::new()) }
+    }
+
+    pub(crate) fn quiet(&self) -> Duration {
+        self.quiet
     }
 
     fn events(&self) -> Vec<Line> {
@@ -471,18 +441,18 @@ impl Workers {
 
     /// The view of each worker at the time `at`. A wait needs the states of the nested workers, so a
     /// worker that waits gets its view again with the wait.
-    pub(crate) fn views(workers: &[Worker], sessions: &HashMap<String, Arc<Session>>, at: f64) -> Vec<WorkerView> {
-        let mut views: Vec<WorkerView> = workers.iter().map(|w| Self::view(w, sessions.get(&w.id), at, None)).collect();
+    pub(crate) fn views(workers: &[Worker], sessions: &HashMap<String, Arc<Session>>, at: f64, quiet: Duration) -> Vec<WorkerView> {
+        let mut views: Vec<WorkerView> = workers.iter().map(|w| Self::view(w, sessions.get(&w.id), at, quiet, None)).collect();
         let waits: Vec<Option<Wait>> = views.iter().zip(workers).map(|(view, worker)| wait::of(view, worker.alive(), &views)).collect();
         for ((view, worker), wait) in views.iter_mut().zip(workers).zip(waits) {
             if wait.is_some() {
-                *view = Self::view(worker, sessions.get(&worker.id), at, wait);
+                *view = Self::view(worker, sessions.get(&worker.id), at, quiet, wait);
             }
         }
         views
     }
 
-    fn view(worker: &Worker, session: Option<&Arc<Session>>, at: f64, wait: Option<Wait>) -> WorkerView {
+    fn view(worker: &Worker, session: Option<&Arc<Session>>, at: f64, quiet: Duration, wait: Option<Wait>) -> WorkerView {
         let requests = Self::requests(worker, session);
         let (mut count, mut input, mut output, mut cached) = (requests.len() as u64, 0, 0, 0);
         let (mut busy, mut split) = (0.0, Split::default());
@@ -502,7 +472,7 @@ impl Workers {
         let last = requests.last();
         let named = requests.iter().rev().find(|r| r.served_model.is_some() || r.served_provider.is_some());
         let context = session.and_then(|s| s.context_window);
-        let (state, end) = state_of(worker, session.map(|s| s.last), at, wait.is_some());
+        let (state, end) = state::state_of(worker, session.map(Arc::as_ref), at, wait.is_some(), quiet);
         WorkerView {
             id: worker.id.clone(),
             parent: worker.parent.clone(),
@@ -549,7 +519,7 @@ impl Workers {
         let i = workers.iter().position(|w| w.id == id)?;
         let session = sessions.get(id);
         let said = if messages { session.map(|s| self.messages(s, &workers[i])).unwrap_or(Value::Null) } else { Value::Null };
-        Some((Self::views(&workers, &sessions, at).swap_remove(i), said))
+        Some((Self::views(&workers, &sessions, at, self.quiet).swap_remove(i), said))
     }
 
     pub fn detail(&self, id: &str, messages: bool) -> Option<Value> {
@@ -557,7 +527,7 @@ impl Workers {
         let (workers, sessions) = self.workers();
         let i = workers.iter().position(|w| w.id == id)?;
         let (worker, session) = (&workers[i], sessions.get(id));
-        let mut out = serde_json::to_value(Self::views(&workers, &sessions, at).swap_remove(i)).ok()?;
+        let mut out = serde_json::to_value(Self::views(&workers, &sessions, at, self.quiet).swap_remove(i)).ok()?;
         let requests: Vec<Value> = Self::requests(worker, session)
             .iter()
             .map(|r| {
@@ -627,9 +597,9 @@ mod tests {
             let start = events::Start { id: id.into(), pid, ticks, role: "coder".into(), ..events::Start::default() };
             events::append(&log, Event::Start(start)).unwrap();
         }
-        let reader = Workers::new(Some(log), dir.join("sessions"), Some(0.0));
+        let reader = Workers::new(Some(log), dir.join("sessions"), Some(0.0), state::QUIET);
         let (workers, _) = reader.workers();
-        let state = |id: &str| Workers::view(workers.iter().find(|w| w.id == id).unwrap(), None, now(), None).state;
+        let state = |id: &str| Workers::view(workers.iter().find(|w| w.id == id).unwrap(), None, now(), state::QUIET, None).state;
         assert_eq!(state("alive"), WorkerState::Running);
         assert_eq!(state("reused"), WorkerState::Lost, "another process has the pid");
         assert_eq!(state("old"), WorkerState::Running, "an event without ticks cannot tell");
@@ -707,7 +677,8 @@ mod tests {
         let started = Started { child: "a".into(), time: 100.0, tool: "start_scout".into() };
         let runs = worker("w-1", 50.0, None);
         let ended = worker("w-1", 50.0, Some(300.0));
-        let gone = Worker { gone: true, ..worker("w-1", 50.0, None) };
+        let gone = Worker { life: Life::Gone, ..worker("w-1", 50.0, None) };
+        let silent = 105.0 + state::QUIET.as_secs_f64() + 10.0;
         // The session had its last record at 105.
         let cases = [
             ("an open turn below a parent that runs", &runs, true, false, 110.0, WorkerState::Running),
@@ -716,14 +687,15 @@ mod tests {
             ("a turn that ended, while the parent still runs", &runs, false, false, 110.0, WorkerState::Done),
             ("a turn that ended with an error", &runs, false, true, 110.0, WorkerState::Failed),
             ("a turn that ended below a parent that ended", &ended, false, false, 310.0, WorkerState::Done),
+            ("an open turn without a record for long, below a parent that runs", &runs, true, false, silent, WorkerState::Quiet { doing: Doing::default() }),
         ];
         for (name, parent, in_turn, failed, at, state) in cases {
             let session = agent(100.0, &[], in_turn, failed);
-            let view = Workers::view(&helper(&started, parent, Some(&session)), Some(&session), at, None);
+            let view = Workers::view(&helper(&started, parent, Some(&session)), Some(&session), at, state::QUIET, None);
             assert_eq!((view.state, view.start, view.helper), (state, 100.0, true), "{name}");
         }
         // Without a session file the start is the time in the session of the parent.
-        let view = Workers::view(&helper(&started, &runs, None), None, 110.0, None);
+        let view = Workers::view(&helper(&started, &runs, None), None, 110.0, state::QUIET, None);
         assert_eq!((view.state, view.start, view.requests), (WorkerState::Running, 100.0, 0));
     }
 }

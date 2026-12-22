@@ -34,6 +34,7 @@
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
   .state-running { color: var(--accent); font-weight: 600; }
   .state-waiting { color: var(--muted); font-weight: 600; }
+  .state-quiet { color: var(--accent); font-weight: 600; font-style: italic; }
   .state-failed, .state-lost { color: var(--bad); font-weight: 600; }
   .muted { color: var(--muted); }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
@@ -57,6 +58,7 @@
   <h1>scratchcrew dash</h1>
   <div class="stat"><b id="s-time">-</b><span>run time</span></div>
   <div class="stat"><b id="s-running">-</b><span>running now</span></div>
+  <div class="stat" id="quiet-stat" hidden><b id="s-quiet">-</b><span>of them quiet</span></div>
   <div class="stat" id="waiting-stat" hidden><b id="s-waiting">-</b><span>waiting for another worker</span></div>
   <div class="stat"><b id="s-peak">-</b><span>most at once</span></div>
   <div class="stat"><b id="s-workers">-</b><span>workers</span></div>
@@ -131,8 +133,15 @@ let selected = null, lastRun = null, showMessages = false, openAll = false;
 const open = new Set();
 // "2 code-researcher on m1, 1 scout on m2" for the helpers of a worker or of the run.
 const helperText = h => h.by.map(g => `${g.count} ${g.role} on ${g.model || "?"}`).join(", ");
-// "waiting for task-reviewer, 4m 10s" for a worker that waits for a worker that it started, else the state.
-const stateText = (w, now) => w.waits_for ? `${w.state} for ${esc(w.waits_for.role)}, ${dur(now - w.waits_for.since)}` : w.state;
+// What keeps a quiet worker silent: "in bash (make test) and 1 more, 40m", "waits for the model, 40m".
+const doingText = (d, now) => {
+  const calls = d.calls || [], more = calls.length > 1 ? ` and ${calls.length - 1} more` : "";
+  const what = {tools: calls.length ? `in ${esc(calls[0].tool)} (${esc(calls[0].call)})${more}` : "in a call", model: "waits for the model", nothing: "nothing open in its session"}[d.kind];
+  return `${what || esc(d.kind)}, ${dur(now - d.since)}`;
+};
+// "waiting for task-reviewer, 4m 10s" for a worker that waits for a worker that it started, "quiet ..."
+// for a worker that lives without a new record for long, else the state.
+const stateText = (w, now) => w.waits_for ? `${w.state} for ${esc(w.waits_for.role)}, ${dur(now - w.waits_for.since)}` : w.doing ? `${w.state}: ${doingText(w.doing, now)}` : w.state;
 
 // The workers to show, each with its depth. The helpers of a worker stay folded under it until a
 // click opens them, so that the page shows the run and not each helper.
@@ -149,6 +158,8 @@ function header(run) {
   const t = run.total || {};
   $("s-time").textContent = run.start ? dur((run.end || run.now) - run.start) : "-";
   $("s-running").textContent = run.running;
+  $("quiet-stat").hidden = !run.quiet;
+  $("s-quiet").textContent = run.quiet;
   $("waiting-stat").hidden = !run.waiting;
   $("s-waiting").textContent = run.waiting;
   $("s-peak").textContent = run.peak;
@@ -198,7 +209,7 @@ function timeline(run) {
     const task = taskOf(w), label = (task ? `T${task} ` : "") + (w.parent ? "↳ " : "") + w.role;
     out += `<text x="${left - 6}" y="${y + rowH - 3}" text-anchor="end">${esc(label)}</text>`;
     const stroke = w.state === "failed" || w.state === "lost" ? `stroke="var(--bad)" stroke-width="2"` : w.id === selected ? `stroke="var(--ink)" stroke-width="2"` : "";
-    out += `<rect class="bar" data-id="${esc(w.id)}" x="${x(w.start)}" y="${y}" width="${Math.max(2, x(end) - x(w.start))}" height="${rowH}" rx="3" fill="${color(w.role)}" ${{running: 'opacity=".75"', waiting: 'opacity=".35"'}[w.state] || ""} ${stroke}><title>${esc(w.role)} ${esc(w.model)} ${esc(w.task)}${w.task_no ? " task " + w.task_no : ""}\n${dur(w.seconds)}, ${w.requests} requests, ${fmt(w.output)} out\n${stateText(w, run.now)}${w.report ? ", " + esc(w.report) : ""}</title></rect>`;
+    out += `<rect class="bar" data-id="${esc(w.id)}" x="${x(w.start)}" y="${y}" width="${Math.max(2, x(end) - x(w.start))}" height="${rowH}" rx="3" fill="${color(w.role)}" ${{running: 'opacity=".75"', quiet: 'opacity=".75"', waiting: 'opacity=".35"'}[w.state] || ""} ${stroke}><title>${esc(w.role)} ${esc(w.model)} ${esc(w.task)}${w.task_no ? " task " + w.task_no : ""}\n${dur(w.seconds)}, ${w.requests} requests, ${fmt(w.output)} out\n${stateText(w, run.now)}${w.report ? ", " + esc(w.report) : ""}</title></rect>`;
     if (w.parent && row.has(w.parent)) {
       const py = top + row.get(w.parent) * (rowH + gap) + rowH / 2, cy = y + rowH / 2, cx = x(w.start);
       out += `<path d="M${cx},${py} L${cx},${cy}" stroke="${color(w.role)}" stroke-width="1.5" fill="none" stroke-dasharray="${w.role === "planner" ? "3 2" : ""}"/>`;
@@ -340,7 +351,8 @@ async function detail() {
   const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>thinking</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;
   const rows = (w.request_list || []).map(q => `<tr><td>${clock(q.sent)}</td><td>${q.seconds.toFixed(1)} s</td><td>${fmt(q.input)}</td><td>${fmt(q.output)}</td><td>${q.thinking_estimated ? "~" : ""}${fmt(q.thinking)}</td><td>${fmt(q.cached)}</td><td>${q.output_per_second.toFixed(1)}</td><td class="left">${esc(q.tools.join(", "))}</td></tr>`).join("");
   const waits = w.waits_for ? ` for <a href="#" data-id="${esc(w.waits_for.id)}">${esc(w.waits_for.role)}</a> since ${clock(w.waits_for.since)}` : "";
-  let body = `<p class="muted">${w.state}${waits}, ${dur(w.seconds)}, ${w.requests} requests, output ${fmt(w.output)}, of it thinking ${splitOf(w).think}, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p>${family(w)}<table>${head}${rows}</table>`;
+  const doing = w.doing ? `: ${doingText(w.doing, lastRun ? lastRun.now : Date.now() / 1000)}` : "";
+  let body = `<p class="muted">${w.state}${waits}${doing}, ${dur(w.seconds)}, ${w.requests} requests, output ${fmt(w.output)}, of it thinking ${splitOf(w).think}, context ${w.context_window ? fmt(w.context_window) : "-"}${w.parent ? ", started by another worker" : ""}</p>${family(w)}<table>${head}${rows}</table>`;
   if (showMessages && Array.isArray(w.messages)) {
     body += w.messages.map(m => `<div class="msg"><span class="who">${esc(m.who)} · ${clock(m.time)}${m.cut ? " · cut" : ""}</span><pre>${esc(m.text)}</pre></div>`).join("");
   }

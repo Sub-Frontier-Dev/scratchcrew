@@ -25,6 +25,7 @@ The folder [examples](../examples) holds more files that you can copy:
 | `scratchcrew-local.toml` | One server on this computer, one model for every role |
 | `scratchcrew-openrouter.toml` | A hosted service, with a model for each role |
 | `scratchcrew-litellm.toml` | A LiteLLM router in front of several servers |
+| `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs: a model, an effort and a time for each role, two plan reviewers, lean tests, and the limits of the workers. Start here when the first run works. |
 | `scheduler.toml` | The settings of `scratchcrew scheduler`. See [scheduler](scheduler.md). |
 
 ## Recipes
@@ -290,10 +291,14 @@ Where the [documentation](code-index.md#documentation) of a library may come fro
 
 Each job of `scratchcrew run` can start builds, test servers and containers. If the kernel runs out of memory, it kills processes, and a worker loses its work. So `scratchcrew run` looks at the free memory before it starts a job. It also stops new jobs while the memory pressure of the kernel is high. It never stops a job that runs, and when no job runs, one always starts.
 
+How much a new job counts is measured, not set. `scratchcrew run` takes the typical memory of the jobs of the same group that run or ran in this run. By default the roles that write code are one group, because they run the same builds and tests of one project. A review is a group of its own: it mostly reads, so it counts with little and does not wait for the memory of a build. Until a group has shown its memory, a new job of it counts with 256 MB. A job that does not fit waits, and a smaller job behind it starts.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | `min_free_mb` | 10% of the memory | The free memory that `scratchcrew run` keeps. `0` turns the rule off. |
-| `job_memory_mb` | measured | The memory of one job. Without it, `scratchcrew run` measures the jobs of the run. `0` turns the rule off. |
+| `job_memory_mb` | measured | The memory of one job with a build. Without it, `scratchcrew run` measures the jobs of the run. `0` turns the rule off. |
+| `job_start_mb` | `256` | The memory that a new job with a build counts with until a job of its group shows its memory |
+| `memory_groups` | `[["coder", "frontend", "senior"]]` | The roles whose jobs are measured together. A role that no group names is a group of its own. |
 | `max_memory_pressure` | `30` | The pressure in percent at which no new job starts. `0` turns the brake off. |
 | `fix_merged_after_plan_change` | `false` | An answer of the planner can change a task that is merged already. With `false`, `scratchcrew wait` asks the orchestrator to decide. With `true`, the run gives the task one more worker by itself, and checks, merges and reviews its change again. That is a whole new round of work for a task that was done, so turn it on only if you want a run to follow each plan change without you. |
 

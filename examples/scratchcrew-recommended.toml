@@ -1,0 +1,172 @@
+# Recommended settings for whole runs on hosted models.
+# Copy this file to ~/.config/scratchcrew/scratchcrew.toml and replace each
+# "vendor/model-name". The other example files are the smallest settings that
+# work. This one holds the values that gave good results in long runs: who
+# reviews what, how long a role may think, and how many workers run at once.
+# Every setting is explained in docs/configuration.md. A setting that is
+# written here with its default value is here so that you see it.
+
+[llm]
+base_url = "https://openrouter.ai/api/v1"
+# The name of the variable that holds your key.
+api_key_env = "OPENROUTER_API_KEY"
+
+# ---------------------------------------------------------------- roles
+
+# The planner reads much and writes the plan that all others follow. Give it
+# your strongest model with a large context. It may start many helpers, and
+# its history is compacted before the window is full.
+[roles.planner]
+model = "vendor/model-name"
+context_window = 500000
+max_tokens = 128000
+effort = "high"
+efforts = { low = "low", high = "high", max = "max" }
+time_limit_minutes = 120
+max_helpers = 16
+compact_at_end_tokens = 375000
+
+# The senior takes the tasks that need judgment, and the tasks that a coder
+# hands over. A strong model, a few at once.
+[roles.senior]
+model = "vendor/model-name"
+context_window = 500000
+max_tokens = 32000
+effort = "high"
+efforts = { low = "low", high = "high", max = "max" }
+parallel = 3
+time_limit_minutes = 90
+
+# The coder does most of the work. A small, fast and cheap model with low
+# effort fits, because the plan tells it what to do and a review follows.
+# `parallel` is the number of requests that your provider serves at once.
+[roles.coder]
+model = "vendor/model-name"
+context_window = 250000
+max_tokens = 32000
+effort = "low"
+efforts = { low = "low", high = "high", max = "max" }
+parallel = 6
+time_limit_minutes = 60
+stand_ins = ["senior"]
+
+[roles.frontend]
+model = "vendor/model-name"
+context_window = 250000
+max_tokens = 32000
+effort = "low"
+efforts = { low = "low", high = "high", max = "max" }
+parallel = 1
+time_limit_minutes = 60
+stand_ins = ["coder"]
+
+# Helpers find, count and quote for the worker that asks them. They decide
+# nothing, so the model of the coder is enough. The code-researcher uses the
+# settings of the researcher until it gets its own table.
+[roles.researcher]
+model = "vendor/model-name"
+context_window = 250000
+max_tokens = 16000
+effort = "low"
+efforts = { low = "low", high = "high", max = "max" }
+time_limit_minutes = 30
+stand_ins = ["coder"]
+
+[roles.scout]
+model = "vendor/model-name"
+context_window = 250000
+max_tokens = 8000
+effort = "low"
+efforts = { low = "low", high = "high", max = "max" }
+time_limit_minutes = 15
+stand_ins = ["researcher"]
+
+# The task-reviewer reads the change of each task after its check. Use a
+# stronger model than the coder: it is the reason why a small coder is enough.
+[roles.task-reviewer]
+model = "vendor/model-name"
+context_window = 250000
+max_tokens = 32000
+effort = "high"
+efforts = { low = "low", high = "high", max = "max" }
+parallel = 6
+time_limit_minutes = 30
+
+# The reviewer reviews the plan and, at the end, the whole product.
+[roles.reviewer]
+model = "vendor/model-name"
+context_window = 500000
+max_tokens = 64000
+effort = "high"
+efforts = { low = "low", high = "high", max = "max" }
+time_limit_minutes = 60
+
+# The second plan reviewer. Take a model of another family than the reviewer,
+# so that the two find different faults.
+[roles.reviewer-alternative]
+model = "vendor/model-name"
+context_window = 500000
+effort = "high"
+efforts = { low = "low", high = "high", max = "max" }
+time_limit_minutes = 45
+
+# ------------------------------------------------------- plan and reviews
+
+[plan]
+# Two models review the first version of a plan at the same time. A fault in
+# the plan costs more than any other, because every task inherits it.
+second_reviewer = true
+# The most rounds of review and revision of one plan.
+review_rounds = 5
+# "lean": a change gets the tests of the changed behavior, as the project
+# writes its tests. "full" lets the planner and the reviewers ask for all the
+# tests that they find right. Lean runs are much shorter.
+tests = "lean"
+
+[review]
+# A task-reviewer reads each change next to the work that goes on.
+task_reviews = true
+# One reviewer runs and judges the product after the last iteration.
+final_review = true
+# A plan of at most 8 tasks goes straight to the final review.
+iteration_review = "auto"
+# A review with at most this many findings is fixed by one worker in one
+# session. A larger one goes back to the planner.
+direct_fixes = 6
+
+# ---------------------------------------------------------------- workers
+
+[worker]
+# A command that runs longer gives the control back to the worker and goes on
+# in the background. Without it, a hung test holds a worker for its whole time.
+command_wait_secs = 180
+# The most bytes of one read call for several files, so that one call does
+# not fill the context.
+read_call_bytes = 24576
+
+[sandbox]
+# The roles that may use Docker or Podman, for tests with containers. Read
+# docs/isolation.md first: a container can mount any folder of yours.
+containers = ["coder", "frontend", "senior", "task-reviewer", "reviewer", "final-reviewer"]
+# On Podman without root, your user has the same id inside a container, as
+# with Docker, so a test that mounts a folder works.
+containers_keep_user = true
+
+# -------------------------------------------------------------------- run
+
+[run]
+# `scratchcrew run` starts a job only when the free memory holds it. It
+# measures what the jobs of this run use and sets no fixed size. The roles of
+# one group are measured together: the roles that write code run the same
+# builds. A review is a group of its own, so it does not wait for the memory
+# of a build.
+memory_groups = [["coder", "frontend", "senior"]]
+# What a new job with a build counts with until one job of its group was
+# measured. Raise it if the first builds of a run fill the memory.
+job_start_mb = 256
+
+# An optional caching proxy for curl, pip and similar commands of the workers.
+# It is off, because the workers then trust a certificate authority of this
+# computer. Read docs/web-tools.md before you turn it on.
+[web_cache]
+enabled = false

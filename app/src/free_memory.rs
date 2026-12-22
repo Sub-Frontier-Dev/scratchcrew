@@ -1,8 +1,9 @@
 //! The memory that scratchcrew may use: that of the computer from /proc/meminfo, or less where a cgroup
 //! above scratchcrew limits it, with the free swap and the memory pressure. It also owns the rule of
 //! `scratchcrew run` for the jobs that it starts: as many as the free memory and a share of the free swap
-//! hold, at the typical memory of a job, and none while the pressure is high. The rule fails closed:
-//! without a reading of the free memory, no job starts while another runs.
+//! hold, each at the typical memory of the jobs of its group, and none while the pressure is high.
+//! A group is the roles whose jobs are measured together. The rule fails closed: without a reading
+//! of the free memory, no job starts while another runs.
 
 use std::path::Path;
 use std::time::Duration;
@@ -28,9 +29,10 @@ pub(crate) fn min_free_mb(setting: Option<u64>, total: Option<u64>) -> Option<u6
     setting.or_else(|| total.map(|mb| mb * FREE_SHARE / 100))
 }
 
-/// The memory of a new job in MB until a job of the run shows its memory: a worker with its
-/// harness and a build.
-const JOB_MB: u64 = 1024;
+/// The memory of a new job in MB until a job of its group shows its memory, without the setting
+/// `job_start_mb`: a worker with its harness. What a build needs differs much between projects, so
+/// the run measures it and does not guess.
+const JOB_START_MB: u64 = 256;
 /// The least memory in MB that a new job counts with when it comes from measured jobs. Jobs that
 /// have not built yet look small, and they still build later.
 const JOB_MIN_MB: u64 = 256;
@@ -150,15 +152,25 @@ pub(crate) struct JobMemory {
     pub age: Duration,
     pub now_mb: u64,
     pub peak_mb: u64,
+    /// The place of its group in `Reading::groups`.
+    pub group: usize,
+}
+
+/// The roles whose jobs are measured together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Group {
+    /// Its jobs only read and run no build of their own, such as a review. The settings
+    /// `job_memory_mb` and `job_start_mb` are for jobs with a build and not for it.
+    pub reads: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Basis {
     Setting,
-    /// The typical memory of the jobs of the run: the median of the running jobs past the ramp,
+    /// The typical memory of the jobs of the group: the median of the running jobs past the ramp,
     /// else of the peaks of the jobs that ended.
     Measured,
-    /// No job of the run showed its memory yet: `JOB_MB`.
+    /// No job of the group showed its memory yet: the setting `job_start_mb`, or `JOB_START_MB`.
     Default,
 }
 
@@ -166,8 +178,8 @@ impl std::fmt::Display for Basis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Basis::Setting => "setting [run] job_memory_mb",
-            Basis::Measured => "measured on the jobs of this run",
-            Basis::Default => "until a job of this run shows its memory",
+            Basis::Measured => "measured on such jobs of this run",
+            Basis::Default => "until such a job of this run shows its memory",
         })
     }
 }
@@ -178,21 +190,21 @@ pub(crate) struct Estimate {
     pub basis: Basis,
 }
 
-/// The memory of a new job: the setting, or the typical memory of the jobs of the run. That is the
-/// median of the running jobs past the ramp, each with its share of the memory outside the
-/// processes of the jobs, else the median of the peaks of the jobs that ended. A peak of one job is
-/// short, and the swap and the memory pressure take it, so it does not hold back all new jobs.
-/// The young jobs do not count, because they look small.
-fn estimate(setting: Option<u64>, running: &[JobMemory], ended: &[u64], outside_mb: u64) -> Estimate {
-    if let Some(mb) = setting {
+/// The memory of a new job of one group: `fixed`, the setting for it, or the typical memory of the
+/// jobs of the group, which `running` and `ended` hold, or `start` before one of them shows it. That is the median of the running jobs past the ramp,
+/// each with `share`, its part of the memory outside the processes of all jobs, else the median of
+/// the peaks of the jobs that ended. A peak of one job is short, and the swap and the memory
+/// pressure take it, so it does not hold back all new jobs. The young jobs do not count, because
+/// they look small.
+fn estimate(fixed: Option<u64>, running: &[JobMemory], ended: &[u64], share: u64, start: u64) -> Estimate {
+    if let Some(mb) = fixed {
         return Estimate { mb, basis: Basis::Setting };
     }
-    let share = outside_mb.checked_div(running.len() as u64).unwrap_or(0);
     let now: Vec<u64> = running.iter().filter(|j| j.age >= RAMP).map(|j| j.now_mb + share).collect();
     let sizes = if now.is_empty() { ended.to_vec() } else { now };
     match median(sizes) {
         Some(mb) => Estimate { mb: mb.clamp(JOB_MIN_MB, JOB_MAX_MB), basis: Basis::Measured },
-        None => Estimate { mb: JOB_MB, basis: Basis::Default },
+        None => Estimate { mb: start, basis: Basis::Default },
     }
 }
 
@@ -209,57 +221,66 @@ fn outside_mb(idle_free: Option<u64>, free: u64, running: &[JobMemory]) -> u64 {
     idle_free.map_or(0, |idle| idle.saturating_sub(free).saturating_sub(processes))
 }
 
-/// How many more jobs may start: the free memory and a share of the free swap above what `scratchcrew
-/// run` keeps, less the growth of each young job up to the estimate, divided by the estimate. None
-/// while the memory pressure is high. At least one when no job runs, so that a run always goes on.
-/// No limit if `keep` or `job_mb` is 0.
-fn admit(now: &Free, job_mb: u64, running: &[JobMemory], most_pressure: Option<f64>) -> usize {
-    if now.keep == 0 || job_mb == 0 {
-        return usize::MAX;
+/// The memory in MB that new jobs may take: the free memory and a share of the free swap above what
+/// `scratchcrew run` keeps, less `growth`, what the young jobs still grow up to their estimates. 0
+/// while the memory pressure is high.
+fn room_mb(now: &Free, growth: u64, most_pressure: Option<f64>) -> u64 {
+    if now.pressure.is_some_and(|p| p.high(most_pressure)) {
+        return 0;
     }
-    let more = if now.pressure.is_some_and(|p| p.high(most_pressure)) {
-        0
-    } else {
-        let growth: u64 = running.iter().filter(|j| j.age < RAMP).map(|j| job_mb.saturating_sub(j.now_mb)).sum();
-        let room = now.free.saturating_add(now.swap.saturating_mul(SWAP_SHARE) / 100);
-        usize::try_from(room.saturating_sub(now.keep).saturating_sub(growth) / job_mb).unwrap_or(usize::MAX)
-    };
-    if running.is_empty() { more.max(1) } else { more }
+    let room = now.free.saturating_add(now.swap.saturating_mul(SWAP_SHARE) / 100);
+    room.saturating_sub(now.keep).saturating_sub(growth)
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reading<'a> {
     pub min_free: Option<u64>,
     pub job_memory: Option<u64>,
+    /// The setting `job_start_mb`.
+    pub job_start: Option<u64>,
     pub most_pressure: Option<f64>,
     /// The free memory, the free swap, the memory to keep and the pressure, or None if
     /// /proc/meminfo did not give them.
     pub memory: Option<Free>,
     pub running: &'a [JobMemory],
-    pub ended: &'a [u64],
+    /// The peak of each job that ended, with the place of its group.
+    pub ended: &'a [(usize, u64)],
     pub idle_free: Option<u64>,
+    pub groups: &'a [Group],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Room {
     /// A setting of 0 turned the rule off.
     Off,
-    /// The free memory could not be read: one job when none runs, else none.
-    Unread { more: usize },
-    /// The free memory and swap hold `more` jobs of `estimate`, or the pressure stops them.
-    Read { more: usize, now: Free, estimate: Estimate },
+    /// The free memory could not be read: no new job fits. The admission still starts one job when
+    /// none runs, so that a run always goes on.
+    Unread,
+    /// The free memory and swap hold `mb` of new jobs, each at the estimate of its group, or the
+    /// pressure stops them.
+    Read { mb: u64, now: Free, estimates: Vec<Estimate> },
 }
 
 pub(crate) fn room(reading: &Reading) -> Room {
     if reading.min_free == Some(0) || reading.job_memory == Some(0) {
         return Room::Off;
     }
-    let Some(now) = reading.memory else {
-        return Room::Unread { more: usize::from(reading.running.is_empty()) };
-    };
+    let Some(now) = reading.memory else { return Room::Unread };
+    if now.keep == 0 {
+        return Room::Off;
+    }
     let outside = outside_mb(reading.idle_free, now.free, reading.running);
-    let estimate = estimate(reading.job_memory, reading.running, reading.ended, outside);
-    Room::Read { more: admit(&now, estimate.mb, reading.running, reading.most_pressure), now, estimate }
+    let share = outside.checked_div(reading.running.len() as u64).unwrap_or(0);
+    let of_group = |place: usize, group: &Group| {
+        let running: Vec<JobMemory> = reading.running.iter().filter(|j| j.group == place).copied().collect();
+        let ended: Vec<u64> = reading.ended.iter().filter(|(group, _)| *group == place).map(|(_, peak)| *peak).collect();
+        let (fixed, start) = if group.reads { (None, JOB_START_MB) } else { (reading.job_memory, reading.job_start.unwrap_or(JOB_START_MB)) };
+        estimate(fixed, &running, &ended, share, start)
+    };
+    let estimates: Vec<Estimate> = reading.groups.iter().enumerate().map(|(place, group)| of_group(place, group)).collect();
+    let grows = |job: &JobMemory| estimates.get(job.group).map_or(0, |estimate| estimate.mb.saturating_sub(job.now_mb));
+    let growth: u64 = reading.running.iter().filter(|j| j.age < RAMP).map(grows).sum();
+    Room::Read { mb: room_mb(&now, growth, reading.most_pressure), now, estimates }
 }
 
 #[cfg(test)]
@@ -269,7 +290,7 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     fn job(minutes: u64, now_mb: u64, peak_mb: u64) -> JobMemory {
-        JobMemory { age: MINUTE * minutes as u32, now_mb, peak_mb }
+        JobMemory { age: MINUTE * minutes as u32, now_mb, peak_mb, group: 0 }
     }
 
     fn measured(mb: u64) -> Estimate {
@@ -323,30 +344,40 @@ mod tests {
         assert_eq!(available_mb("MemTotal: 1 kB\n"), None);
     }
 
-    fn admit_at(now: &Free, job_mb: u64, running: &[JobMemory]) -> usize {
-        admit(now, job_mb, running, None)
+    /// How many jobs of `job_mb` fit beside `running`, whose young jobs grow to `job_mb`.
+    fn admit_at(now: &Free, job_mb: u64, running: &[JobMemory]) -> u64 {
+        let growth: u64 = running.iter().filter(|j| j.age < RAMP).map(|j| job_mb.saturating_sub(j.now_mb)).sum();
+        room_mb(now, growth, None) / job_mb
     }
 
     fn free(free: u64, keep: u64, swap: u64) -> Free {
         Free { free, keep, swap, pressure: Some(Pressure { some: 0.0, full: 0.0 }) }
     }
 
+    const BUILDS: [Group; 1] = [Group { reads: false }];
+
+    fn reading<'a>(memory: Option<Free>, running: &'a [JobMemory]) -> Reading<'a> {
+        Reading { min_free: None, job_memory: None, job_start: None, most_pressure: None, memory, running, ended: &[], idle_free: None, groups: &BUILDS }
+    }
+
     #[test]
-    fn a_new_job_counts_with_the_typical_memory_of_the_run() {
-        let default = Estimate { mb: JOB_MB, basis: Basis::Default };
-        assert_eq!(estimate(None, &[], &[], 0), default, "no job ran yet");
-        assert_eq!(estimate(None, &[job(1, 40, 40), job(2, 900, 900)], &[], 0), default, "young jobs do not show their need");
+    fn a_new_job_counts_with_the_typical_memory_of_its_group() {
+        let start = JOB_START_MB;
+        let default = Estimate { mb: start, basis: Basis::Default };
+        assert_eq!(estimate(None, &[], &[], 0, start), default, "no job ran yet");
+        assert_eq!(estimate(None, &[job(1, 40, 40), job(2, 900, 900)], &[], 0, start), default, "young jobs do not show their need");
+        assert_eq!(estimate(None, &[], &[], 0, 1024), Estimate { mb: 1024, basis: Basis::Default }, "the start of the setting");
         let small = [job(6, 300, 300), job(8, 280, 280), job(20, 400, 400)];
-        assert_eq!(estimate(None, &small, &[], 0), measured(300), "the median of the running jobs");
+        assert_eq!(estimate(None, &small, &[], 0, start), measured(300), "the median of the running jobs");
         let build = [job(6, 300, 300), job(7, 320, 320), job(9, 3600, 3600)];
-        assert_eq!(estimate(None, &build, &[], 0), measured(320), "one big build does not set the size of every new job");
-        assert_eq!(estimate(None, &[job(6, 10, 12), job(7, 10, 12)], &[], 0), measured(JOB_MIN_MB), "idle jobs still build later");
+        assert_eq!(estimate(None, &build, &[], 0, start), measured(320), "one big build does not set the size of every new job");
+        assert_eq!(estimate(None, &[job(6, 10, 12), job(7, 10, 12)], &[], 0, start), measured(JOB_MIN_MB), "idle jobs still build later");
         let mixed: Vec<u64> = std::iter::repeat_n(120, 18).chain([900, 950]).collect();
-        assert_eq!(estimate(None, &[], &mixed, 0), measured(JOB_MIN_MB), "without running jobs, the median of the ended ones");
-        assert_eq!(estimate(None, &[job(9, 9000, 12_000)], &[], 0), measured(JOB_MAX_MB));
-        assert_eq!(estimate(None, &small, &[], 3000), measured(1300), "memory outside the processes is shared out");
+        assert_eq!(estimate(None, &[], &mixed, 0, start), measured(JOB_MIN_MB), "without running jobs, the median of the ended ones");
+        assert_eq!(estimate(None, &[job(9, 9000, 12_000)], &[], 0, start), measured(JOB_MAX_MB));
+        assert_eq!(estimate(None, &small, &[], 3000, start), measured(3300), "each job has its share of the memory outside the processes");
         let set = Estimate { mb: 2048, basis: Basis::Setting };
-        assert_eq!(estimate(Some(2048), &small, &[100], 0), set, "a setting wins");
+        assert_eq!(estimate(Some(2048), &small, &[100], 0, start), set, "a setting wins");
     }
 
     #[test]
@@ -365,9 +396,31 @@ mod tests {
         assert_eq!(admit_at(&free(10_000, 1_200, 0), 1_024, &young), 3, "jobs that just started count with the estimate");
         let grown = [job(1, 1_024, 1_024), job(2, 2_000, 2_000), job(1, 524, 524)];
         assert_eq!(admit_at(&free(10_000, 1_200, 0), 1_024, &grown), 8, "a young job counts only its growth to the estimate");
-        assert_eq!(admit_at(&free(1_000, 1_200, 0), 1_024, &[job(6, 50, 50); 2]), 0, "below the memory to keep, no job starts while others run");
-        assert_eq!(admit_at(&free(1_000, 1_200, 0), 1_024, &[]), 1, "but one starts when none runs");
-        assert_eq!(admit_at(&free(1_000, 0, 0), 1_024, &young), usize::MAX, "0 turns the rule off");
+        assert_eq!(admit_at(&free(1_000, 1_200, 0), 1_024, &[job(6, 50, 50); 2]), 0, "below the memory to keep, no job fits");
+        assert_eq!(room(&reading(Some(free(1_000, 0, 0)), &young)), Room::Off, "nothing to keep turns the rule off");
+    }
+
+    #[test]
+    fn each_group_counts_with_its_own_jobs() {
+        // Two coders with a build, a senior of the same group, and reviews that only read.
+        let groups = [Group { reads: false }, Group { reads: true }];
+        let review = |minutes, mb| JobMemory { group: 1, ..job(minutes, mb, mb) };
+        let running = [job(10, 2_000, 2_400), job(12, 2_200, 2_600), job(8, 1_800, 1_900), review(9, 120), review(1, 40)];
+        let given = Reading { groups: &groups, ..reading(Some(free(4_000, 1_024, 0)), &running) };
+        let Room::Read { mb, estimates, .. } = room(&given) else { panic!("{:?}", room(&given)) };
+        assert_eq!(estimates, [measured(2_000), measured(JOB_MIN_MB)], "a review does not count as a build");
+        assert_eq!(mb, 4_000 - 1_024 - (JOB_MIN_MB - 40), "the young review grows only to the size of a review");
+        // The peaks of ended jobs stay with their group.
+        let ended = [(0, 3_000), (0, 2_800), (1, 300)];
+        let fresh = Reading { ended: &ended, groups: &groups, ..reading(Some(free(4_000, 1_024, 0)), &[]) };
+        let Room::Read { estimates, .. } = room(&fresh) else { panic!() };
+        assert_eq!(estimates, [measured(3_000), measured(300)]);
+        // The settings for a job with a build are not for a review, which is measured or starts small.
+        let set = Reading { job_memory: Some(2_048), job_start: Some(1_024), ended: &[], ..fresh };
+        let Room::Read { estimates, .. } = room(&set) else { panic!() };
+        assert_eq!(estimates, [Estimate { mb: 2_048, basis: Basis::Setting }, Estimate { mb: JOB_START_MB, basis: Basis::Default }]);
+        let Room::Read { estimates, .. } = room(&Reading { job_memory: None, ..set }) else { panic!() };
+        assert_eq!(estimates[0], Estimate { mb: 1_024, basis: Basis::Default }, "the start of the setting until a job shows its memory");
     }
 
     #[test]
@@ -376,15 +429,13 @@ mod tests {
         // builds and grows to 4 GB for a while.
         let mut running = vec![job(10, 500, 500); 7];
         running.push(job(10, 4_000, 4_000));
-        let quiet = Reading { min_free: None, job_memory: None, most_pressure: None, memory: Some(free(2_000, 1_024, 9_000)), running: &running, ended: &[], idle_free: None };
-        let Room::Read { more, estimate, .. } = room(&quiet) else { panic!("{:?}", room(&quiet)) };
-        assert_eq!(estimate, measured(500), "the typical job, not the peak");
-        assert_eq!(more, (2_000 + 4_500 - 1_024) / 500, "the swap takes the peak");
-        // While processes wait for memory, no job starts, whatever the numbers say.
+        let quiet = reading(Some(free(2_000, 1_024, 9_000)), &running);
+        let Room::Read { mb, estimates, .. } = room(&quiet) else { panic!("{:?}", room(&quiet)) };
+        assert_eq!(estimates, [measured(500)], "the typical job, not the peak");
+        assert_eq!(mb, 2_000 + 4_500 - 1_024, "the swap takes the peak");
+        // While processes wait for memory, no job fits, whatever the numbers say.
         let busy = Free { pressure: Some(Pressure { some: 45.0, full: 12.0 }), ..free(2_000, 1_024, 9_000) };
-        assert!(matches!(room(&Reading { memory: Some(busy), ..quiet }), Room::Read { more: 0, .. }));
-        let waiting = Free { pressure: Some(Pressure { some: 35.0, full: 0.5 }), ..busy };
-        assert!(matches!(room(&Reading { memory: Some(waiting), running: &[], ..quiet }), Room::Read { more: 1, .. }), "one job when none runs");
+        assert!(matches!(room(&Reading { memory: Some(busy), ..quiet }), Room::Read { mb: 0, .. }));
         assert!(Pressure::parse("some avg10=32.50 avg60=1.00 avg300=0.30 total=5\nfull avg10=0.50 avg60=0.10 avg300=0.00 total=2\n").is_some_and(|p| p.high(None)));
         // A busy laptop that swaps to zram: below the brake.
         let busy_laptop = Pressure::parse("some avg10=3.00 avg60=0.34 avg300=0.63 total=6\nfull avg10=2.10 avg60=0.24 avg300=0.57 total=6\n").unwrap();
@@ -399,26 +450,25 @@ mod tests {
         // 13 GB free in 24 GB, 2401 MB kept, 25 jobs, 10 of them younger than the ramp.
         let mut running = vec![job(2, 30, 40); 10];
         running.extend([job(12, 300, 300); 15]);
-        let reading = Reading { min_free: None, job_memory: None, most_pressure: None, memory: Some(free(13_000, 2_401, 0)), running: &running, ended: &[], idle_free: None };
+        let reading = reading(Some(free(13_000, 2_401, 0)), &running);
         let fixed = Reading { job_memory: Some(1024), ..reading };
-        assert!(matches!(room(&fixed), Room::Read { more: 0, .. }));
-        // 300 MB from the running jobs: (13000 - 2401 - 10 * 270) / 300 = 26.
-        assert_eq!(room(&reading), Room::Read { more: 26, now: free(13_000, 2_401, 0), estimate: measured(300) });
+        assert!(matches!(room(&fixed), Room::Read { mb, .. } if mb < 1024));
+        // 300 MB from the running jobs: 13000 - 2401 - 10 * 270 holds 26 of them.
+        assert_eq!(room(&reading), Room::Read { mb: 26 * 300 + 99, now: free(13_000, 2_401, 0), estimates: vec![measured(300)] });
     }
 
     #[test]
     fn the_rule_fails_closed_without_a_reading_and_a_setting_of_0_turns_it_off() {
         let running = [job(6, 300, 300)];
-        let unread = Reading { min_free: None, job_memory: None, most_pressure: None, memory: None, running: &running, ended: &[], idle_free: None };
-        assert_eq!(room(&unread), Room::Unread { more: 0 });
-        assert_eq!(room(&Reading { running: &[], ..unread }), Room::Unread { more: 1 }, "one job when none runs");
+        let unread = reading(None, &running);
+        assert_eq!(room(&unread), Room::Unread);
         assert_eq!(room(&Reading { min_free: Some(0), ..unread }), Room::Off);
         assert_eq!(room(&Reading { job_memory: Some(0), ..unread }), Room::Off);
         let full = Reading { memory: Some(free(3_000, 2_401, 0)), ..unread };
-        assert_eq!(room(&full), Room::Read { more: 1, now: free(3_000, 2_401, 0), estimate: measured(300) });
+        assert_eq!(room(&full), Room::Read { mb: 599, now: free(3_000, 2_401, 0), estimates: vec![measured(300)] });
         let lost = Reading { idle_free: Some(9_000), ..full };
         let shared = measured(300 + 9_000 - 3_000 - 300);
-        assert_eq!(room(&lost), Room::Read { more: 0, now: free(3_000, 2_401, 0), estimate: shared }, "a container of the job counts");
+        assert_eq!(room(&lost), Room::Read { mb: 599, now: free(3_000, 2_401, 0), estimates: vec![shared] }, "a container of the job counts");
     }
 
     #[test]

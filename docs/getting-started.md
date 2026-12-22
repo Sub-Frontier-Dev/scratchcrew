@@ -79,6 +79,7 @@ On Ubuntu 24.04 and newer, the system can block the sandbox with the message `Op
    | `scratchcrew-local.toml` | One server and one model for all roles |
    | `scratchcrew-openrouter.toml` | OpenRouter, with a model for each role |
    | `scratchcrew-litellm.toml` | A LiteLLM router in front of several servers |
+   | `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs |
 
 2. Open `~/.config/scratchcrew/scratchcrew.toml` in an editor. Set `base_url` to the address of your models and `model` to the name of a model. Set `context_window` to the size that your server really gives to one request. Ollama, for example, uses a small size unless you raise it, and a worker quickly fills that up. We recommend 128,000 tokens or more.
 

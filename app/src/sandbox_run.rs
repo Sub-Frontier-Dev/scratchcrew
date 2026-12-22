@@ -483,7 +483,11 @@ fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args
     let variables = room.variables(&folders, &home, |name| std::env::var(name).ok());
     let writable = variables.iter().find(|(name, _)| name == "SCRATCHCREW_WRITABLE").map(|(_, v)| v.clone()).unwrap_or_default();
     let program_folder = program.parent().unwrap_or(Path::new("/"));
-    let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &[program_folder], &room.tmp, &writable)?;
+    // A build file can ask git for the branch or the last tag, and the git folder of a linked work
+    // tree lies outside of it. A worker sees it read-only too.
+    let git = crate::git::shared_folder_of(tree);
+    let beside: Vec<&Path> = std::iter::once(program_folder).chain(git.as_deref()).collect();
+    let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &beside, &room.tmp, &writable)?;
     let mut view = View::new(&inputs);
     let shown = shown_caches(reach.caches, &view);
     view.writable.retain(|w| w.place.as_ref().is_none_or(|p| !shown.iter().any(|c| c.starts_with(p) || p.starts_with(c))));
@@ -492,7 +496,7 @@ fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args
     let mut given: Vec<String> = PROFILE.map(String::from).to_vec();
     // The work tree and the program come back after the /tmp of the room, also from below /tmp. One
     // in a writable folder is in view through it, and a mount in it would be refused.
-    for folder in [tree, program_folder].into_iter().filter(|f| !writes.iter().any(|w| f.starts_with(w))) {
+    for folder in std::iter::once(tree).chain(beside).filter(|f| !writes.iter().any(|w| f.starts_with(w))) {
         given.extend(["--ro-bind-try".to_string(), folder.display().to_string(), folder.display().to_string()]);
     }
     for folder in writes {

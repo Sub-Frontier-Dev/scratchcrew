@@ -198,7 +198,7 @@ impl Default for WorkerSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunSettings {
     /// The free memory in MB that `scratchcrew run` keeps: below it, no new job starts while another runs.
@@ -208,6 +208,12 @@ pub struct RunSettings {
     /// only as far as the free memory above `min_free_mb` holds them. Without the setting, `scratchcrew
     /// run` measures the jobs of the run (see `free_memory`). 0 turns it off.
     pub job_memory_mb: Option<u64>,
+    /// The memory in MB that a new job with a build counts with until a job of its group shows its
+    /// memory. Without the setting, 256.
+    pub job_start_mb: Option<u64>,
+    /// The roles whose jobs `scratchcrew run` measures together for the memory of a new job. A role
+    /// that no group names is a group of its own.
+    pub memory_groups: Vec<Vec<String>>,
     /// The memory pressure in percent at which no new job starts: the share of the last 10
     /// seconds in which some processes waited for memory, or a third of it for all of them.
     /// Without the setting, 30. 0 turns the brake off.
@@ -217,6 +223,20 @@ pub struct RunSettings {
     /// orchestrator decides. It is off by default, because each such change is a whole new round
     /// of work for a task that was done.
     pub fix_merged_after_plan_change: bool,
+}
+
+impl Default for RunSettings {
+    fn default() -> Self {
+        RunSettings {
+            min_free_mb: None,
+            job_memory_mb: None,
+            job_start_mb: None,
+            // The roles that write code run the same builds and tests of one project.
+            memory_groups: vec![crate::plan::ROLES.map(String::from).to_vec()],
+            max_memory_pressure: None,
+            fix_merged_after_plan_change: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -598,6 +618,15 @@ mod tests {
     #[test]
     fn unknown_setting_is_an_error() {
         assert!(toml::from_str::<Config>("alow_hosts = []").is_err());
+        // Each settings file that the repository offers to copy is read without an error.
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let offered: Vec<PathBuf> =
+            std::fs::read_dir(&examples).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("scratchcrew-"))).collect();
+        assert!(offered.len() >= 4, "{offered:?}");
+        for file in offered {
+            let read = toml::from_str::<Config>(&std::fs::read_to_string(&file).unwrap());
+            assert!(read.is_ok(), "{}: {:?}", file.display(), read.err());
+        }
         let config: Config = toml::from_str("gpu = \"intel\"").unwrap();
         assert_eq!(config.gpu, "intel");
         assert_eq!(config.browsers.len(), 2);

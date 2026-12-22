@@ -17,6 +17,8 @@ pub struct Queued {
     /// Since when the job waits, in seconds since 1970. A review of a task that merged earlier
     /// starts before the review of a task with a lower number that merged later.
     pub since: f64,
+    /// The memory in MB that the job counts with: the estimate of its group.
+    pub mb: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -31,33 +33,56 @@ pub struct Limits {
     pub jobs: u32,
     pub checks: u32,
     pub roles: HashMap<String, u32>,
-    /// New jobs that the free memory admits now, checks included.
-    pub memory: usize,
+    /// The memory in MB that new jobs may take now, checks included. None for no limit.
+    pub memory: Option<u64>,
 }
 
-pub fn choose(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> Vec<Queued> {
+/// The jobs that start now, and whether a job stays in the queue only because of the memory.
+#[derive(Debug, Default)]
+pub struct Admitted {
+    pub jobs: Vec<Queued>,
+    pub held: bool,
+}
+
+#[cfg(test)]
+pub fn choose(queue: Vec<Queued>, running: Running, limits: &Limits) -> Vec<Queued> {
+    admit(queue, running, limits).jobs
+}
+
+/// A job that does not fit into the memory waits, and a smaller job behind it can start: a review
+/// that only reads does not wait for the memory of a build. One job always starts when none runs,
+/// so that a run goes on.
+pub fn admit(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> Admitted {
     queue.sort_by(|a, b| a.class.cmp(&b.class).then(a.since.total_cmp(&b.since)).then(a.task.cmp(&b.task)));
-    let mut chosen = Vec::new();
+    let idle = running.workers + running.checks == 0;
+    let mut left = limits.memory.unwrap_or(u64::MAX);
+    let mut chosen: Vec<Queued> = Vec::new();
+    let mut held = false;
     for job in queue {
-        if chosen.len() >= limits.memory {
-            break;
+        if job.mb > left && !(idle && chosen.is_empty()) {
+            held = true;
+            continue;
         }
+        let before = chosen.len();
         if job.kind == Kind::Check {
             if running.checks < limits.checks.max(1) {
                 running.checks += 1;
                 chosen.push(job);
             }
-            continue;
+        } else {
+            let cap = limits.roles.get(&job.role).copied().unwrap_or(limits.jobs).clamp(1, limits.jobs.max(1));
+            let now = running.by_role.entry(job.role.clone()).or_default();
+            if running.workers < limits.jobs.max(1) && *now < cap {
+                *now += 1;
+                running.workers += 1;
+                chosen.push(job);
+            }
         }
-        let cap = limits.roles.get(&job.role).copied().unwrap_or(limits.jobs).clamp(1, limits.jobs.max(1));
-        let now = running.by_role.entry(job.role.clone()).or_default();
-        if running.workers < limits.jobs.max(1) && *now < cap {
-            *now += 1;
-            running.workers += 1;
-            chosen.push(job);
+        if let Some(started) = chosen.get(before) {
+            left = left.saturating_sub(started.mb);
         }
     }
-    chosen
+    Admitted { jobs: chosen, held }
 }
 
 #[cfg(test)]
@@ -65,7 +90,7 @@ mod tests {
     use super::*;
 
     fn job(task: u64, kind: Kind, role: &str, class: u8) -> Queued {
-        Queued { task, kind, role: role.into(), class, since: 0.0 }
+        Queued { task, kind, role: role.into(), class, since: 0.0, mb: 1 }
     }
 
     #[test]
@@ -79,7 +104,7 @@ mod tests {
     }
 
     fn limits(jobs: u32, memory: usize) -> Limits {
-        Limits { jobs, checks: 1, roles: HashMap::from([("coder".into(), 3), ("task-reviewer".into(), 1)]), memory }
+        Limits { jobs, checks: 1, roles: HashMap::from([("coder".into(), 3), ("task-reviewer".into(), 1)]), memory: u64::try_from(memory).ok() }
     }
 
     fn tasks(chosen: &[Queued]) -> Vec<u64> {
@@ -104,7 +129,29 @@ mod tests {
         assert_eq!(tasks(&choose(queue.clone(), busy, &limits(10, usize::MAX))), [2, 8]);
         // The memory admits two new jobs, checks included, before the scheduler learns the count.
         assert_eq!(tasks(&choose(queue.clone(), Running::default(), &limits(10, 2))), [3, 2]);
-        assert!(choose(queue, Running::default(), &limits(10, 0)).is_empty());
+        assert_eq!(tasks(&choose(queue.clone(), Running::default(), &limits(10, 0))), [3], "one job starts when none runs, so that a run goes on");
+        let one = Running { workers: 1, checks: 0, by_role: HashMap::from([("senior".into(), 1)]) };
+        assert!(choose(queue, one, &limits(10, 0)).is_empty());
+    }
+
+    #[test]
+    fn a_small_job_starts_while_a_job_that_does_not_fit_waits_for_memory() {
+        let sized = |task, kind, role, class, mb| Queued { mb, ..job(task, kind, role, class) };
+        let queue = vec![sized(5, Kind::Work, "coder", 2, 2_000), sized(6, Kind::Work, "coder", 2, 2_000), sized(8, Kind::Review, "task-reviewer", 3, 256)];
+        let one = Running { workers: 1, checks: 0, by_role: HashMap::from([("senior".into(), 1)]) };
+        let limits = |mb| Limits { memory: Some(mb), ..limits(10, 0) };
+        let admitted = admit(queue.clone(), one.clone(), &limits(2_500));
+        assert_eq!((tasks(&admitted.jobs), admitted.held), (vec![5, 8], true), "the second build waits, the review does not");
+        let admitted = admit(queue.clone(), one.clone(), &limits(300));
+        assert_eq!((tasks(&admitted.jobs), admitted.held), (vec![8], true));
+        let admitted = admit(queue.clone(), one.clone(), &limits(5_000));
+        assert_eq!((tasks(&admitted.jobs), admitted.held), (vec![5, 6, 8], false));
+        let admitted = admit(queue.clone(), one, &Limits { memory: None, ..limits(0) });
+        assert_eq!((tasks(&admitted.jobs), admitted.held), (vec![5, 6, 8], false), "no limit");
+        // A cap holds a job, not the memory: nothing to say about memory.
+        let full = Running { workers: 3, checks: 0, by_role: HashMap::from([("coder".into(), 3), ("task-reviewer".into(), 1)]) };
+        let admitted = admit(queue, full, &limits(50_000));
+        assert_eq!((tasks(&admitted.jobs), admitted.held), (vec![], false));
     }
 
     #[test]

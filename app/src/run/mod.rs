@@ -715,8 +715,12 @@ impl Runner<'_> {
             None => all_jobs(&self.parallel_of_roles()?.into_iter().map(|(_, p)| p).collect::<Vec<_>>()),
         };
         let running = self.running();
-        let Some(memory) = self.memory_room() else { return Ok(0) };
+        let room = self.memory_room();
         let mut queue = self.queue();
+        for job in &mut queue {
+            let group = self.memory_group(&self.memory_role(job.task, job.kind));
+            job.mb = self.job_mb(&room, group);
+        }
         if self.service.waits(now()) {
             // A check needs no model server.
             queue.retain(|q| q.kind == Kind::Check);
@@ -727,8 +731,10 @@ impl Runner<'_> {
                 roles.insert(job.role.clone(), Role::resolve(self.config, &job.role)?.parallel.unwrap_or(jobs));
             }
         }
-        let limits = admission::Limits { jobs, checks: self.options.checks, roles, memory };
-        let chosen: Vec<(u64, Kind, String)> = admission::choose(queue, running, &limits).into_iter().map(|q| (q.task, q.kind, q.role)).collect();
+        let limits = admission::Limits { jobs, checks: self.options.checks, roles, memory: room.mb };
+        let admitted = admission::admit(queue, running, &limits);
+        self.memory_held(admitted.held, &room);
+        let chosen: Vec<(u64, Kind, String)> = admitted.jobs.into_iter().map(|q| (q.task, q.kind, q.role)).collect();
         let models = self.models(&chosen).await?;
         let started = chosen.len();
         for (n, kind, role) in chosen {
@@ -783,7 +789,7 @@ impl Runner<'_> {
                 State::Running => (2, Kind::Work, task.role.clone()),
                 _ => continue,
             };
-            queue.push(admission::Queued { task: *n, kind, role, class, since: 0.0 });
+            queue.push(admission::Queued { task: *n, kind, role, class, since: 0.0, mb: 0 });
         }
         // A job keeps the time of its first tick in the queue while it stays there with its kind.
         let mut since = HashMap::new();

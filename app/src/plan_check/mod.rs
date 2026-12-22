@@ -106,6 +106,8 @@ pub fn check(text: &str, checklist: Option<&str>) -> Findings {
 /// is an error, not a plan of fixes.
 pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findings {
     let tasks = parse_plan(text);
+    let mut found = Findings::default();
+    check_length(text, &mut found);
     if tasks.is_empty() {
         // A planner sometimes puts the whole plan into one code block, where no heading counts.
         let fenced = text.lines().any(|l| l.starts_with("## Task "));
@@ -114,9 +116,10 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
         } else {
             "The plan has no section `## Task N`."
         };
-        return Findings { errors: vec![error.into()], shape: "no tasks.".into(), ..Findings::default() };
+        found.errors.push(error.into());
+        found.shape = "no tasks.".into();
+        return found;
     }
-    let mut found = Findings::default();
     let home = crate::config::home().ok().map(|h| h.to_string_lossy().into_owned());
     let numbers_seen: Vec<u64> = tasks.iter().map(|t| t.number).collect();
     let twice: BTreeSet<u64> = numbers_seen.iter().copied().filter(|n| numbers_seen.iter().filter(|m| *m == n).count() > 1).collect();
@@ -147,6 +150,19 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
         check_schedule(&tasks, &mut found);
     }
     found
+}
+
+/// One absolute limit of the size of a plan, for every purpose. The other size rules judge single
+/// tickets and the shape, and a plan can meet them all and still hold too much work for one run.
+fn check_length(text: &str, found: &mut Findings) {
+    let lines = text.lines().count();
+    if lines > plan::MOST_PLAN_LINES {
+        found.errors.push(format!(
+            "The plan has {lines} lines, and a plan has at most {} lines. Split the work into iterations: plan a first part of the goal \
+             that works on its own, run it, and plan the rest after it. Or split it into plans of their own that run one after another.",
+            plan::MOST_PLAN_LINES
+        ));
+    }
 }
 
 fn check_base(tasks: &[PlanTask], found: &mut Findings) {

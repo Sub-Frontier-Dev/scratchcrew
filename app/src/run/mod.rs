@@ -340,7 +340,7 @@ impl Runner<'_> {
             self.look_at_long_sessions();
             self.state.save(&self.state_file())?;
             let busy = self.state.tasks.values().any(|t| t.job.is_some());
-            if !busy && started == 0 && !self.service.waits(now()) {
+            if !busy && started == 0 && !self.service.any_waits(now()) {
                 // A call that hands over decisions takes the gate too, so it either comes before
                 // this last look, or it finds the run ended and resumes it itself.
                 let gate = self.folder.take_gate()?;
@@ -430,7 +430,7 @@ impl Runner<'_> {
         let now_role = task.role.clone();
         let waiting = (task.state == State::Waiting).then(|| task.waits_for.iter().map(u64::to_string).collect::<Vec<_>>().join(", "));
         self.log(&format!("task {n}: the worker ended with status {exit}, done {done}{}", if why.is_empty() { String::new() } else { format!(", {why}") }));
-        self.heard_of_service(exit);
+        self.heard_of_service(n, &role, exit, outcome.server.as_ref());
         if now_role != role {
             self.log(&format!("task {n}: its {role} worker asked for a handover, so a {now_role} worker takes the task over"));
         }
@@ -463,7 +463,7 @@ impl Runner<'_> {
             why,
             check_wrong: outcome.check_wrong.clone().or_else(|| report::check_wrong(&report)),
             at_limit: exit == state::AT_LIMIT,
-            no_service: exit == crate::delegate::NO_SERVICE,
+            no_service: crate::delegate::unserved(exit),
             new_worker: job.new_worker,
             waits_for: self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }),
         }
@@ -504,29 +504,13 @@ impl Runner<'_> {
         self.after(n, before, effect);
     }
 
-    /// Each end of a worker says whether the model server serves. One without a server starts a
-    /// pause, and one that ended well ends it.
-    fn heard_of_service(&mut self, exit: i32) {
-        if exit == 0 {
-            self.service.answered();
-        } else if exit == crate::delegate::NO_SERVICE
-            && let Some(pause) = self.service.gone(now())
-        {
-            self.say(&format!(
-                "{}: a worker got no answer of the model server in all its tries, so no new worker starts for {:.0} minutes. Its task goes on then, and this does not count as a try.",
-                crate::clock::utc_time(crate::clock::now_secs()),
-                pause / 60.0
-            ));
-        }
-    }
-
     fn review_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
         let outcome = job.result.as_deref().and_then(Outcome::read).unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
-        self.heard_of_service(exit);
-        if exit == crate::delegate::NO_SERVICE && self.task(n).no_service() {
+        self.heard_of_service(n, REVIEW_ROLE, exit, outcome.server.as_ref());
+        if crate::delegate::unserved(exit) && self.task(n).no_service() {
             self.task(n).job = None;
-            self.log(&format!("task {n}: the review found no model server, so it starts again"));
+            self.log(&format!("task {n}: the model server did not serve the review, so it starts again when its endpoint serves"));
             return;
         }
         let review = report_text(&job.out);
@@ -724,10 +708,7 @@ impl Runner<'_> {
             let group = self.memory_group(&self.memory_role(job.task, job.kind));
             job.mb = self.job_mb(&room, group);
         }
-        if self.service.waits(now()) {
-            // A check needs no model server.
-            queue.retain(|q| q.kind == Kind::Check);
-        }
+        self.hold_unserved(&mut queue);
         let mut roles = HashMap::new();
         for job in queue.iter().filter(|q| q.kind != Kind::Check) {
             if !roles.contains_key(&job.role) {
@@ -864,11 +845,11 @@ impl Runner<'_> {
         )];
         let plan = self.options.plan.display().to_string();
         let escalated: Vec<u64> = tasks.iter().filter(|(_, t)| t.state.escalated()).map(|(n, _)| *n).collect();
-        if !escalated.is_empty() {
+        let refused = self.state.refusal_lines();
+        if !escalated.is_empty() || !refused.is_empty() {
             lines.push("Escalations:".into());
-            for n in &escalated {
-                lines.push(tasks[n].escalation_line(*n));
-            }
+            lines.extend(escalated.iter().map(|n| tasks[n].escalation_line(*n)));
+            lines.extend(refused);
         }
         let stuck: Vec<u64> = tasks.iter().filter(|(_, t)| t.state == State::Waiting).map(|(n, _)| *n).collect();
         if !stuck.is_empty() {

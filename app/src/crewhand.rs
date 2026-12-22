@@ -20,6 +20,11 @@ use crate::run_dir::RunDir;
 use crate::schedule::Choice;
 
 const PROVIDER: &str = "router";
+
+/// The name of the endpoint of `role` in the config of crewhand, which the outcome of crewhand names too.
+pub fn endpoint_name(role: &Role) -> &str {
+    role.endpoint.as_deref().unwrap_or(PROVIDER)
+}
 /// The time limit of one call of a tool of the web server of scratchcrew: a lookup waits up to 100
 /// seconds for an index, and the call ends after this.
 pub const MCP_TIMEOUT_MS: u64 = 180_000;

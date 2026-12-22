@@ -625,6 +625,10 @@ pub(crate) struct RunArgs {
     /// its check runs the new one on its work
     #[arg(long, value_name = "N=COMMAND", requires = "resume")]
     pub(crate) set_check: Vec<String>,
+    /// The endpoint NAME, which refused a worker for reasons of the account, may serve again: the
+    /// jobs of the roles on it start
+    #[arg(long, value_name = "NAME", requires = "resume")]
+    pub(crate) endpoint_ok: Vec<String>,
 }
 
 #[derive(Args)]

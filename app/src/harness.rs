@@ -194,7 +194,9 @@ pub fn setup_crewhand(setup: &crate::crewhand::Setup) -> Result<Launch> {
     let run = RunDir(setup.worker.run.clone());
     crate::crewhand::write(&run.crewhand_config(), &crate::crewhand::worker(setup)?)?;
     let config = |file: PathBuf| ["-c".to_string(), file.display().to_string()];
-    let args = [vec!["run".to_string()], config(run.crewhand_models()).to_vec(), config(run.crewhand_config()).to_vec()].concat();
+    // The outcome in JSON names the endpoint and the answer of a model server that did not serve.
+    let output = ["--output".to_string(), "json".to_string()];
+    let args = [vec!["run".to_string()], config(run.crewhand_models()).to_vec(), config(run.crewhand_config()).to_vec(), output.to_vec()].concat();
     Ok(Launch { program: setup.switches.crewhand_bin.clone(), args, resume: "--resume".into() })
 }
 

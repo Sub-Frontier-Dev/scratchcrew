@@ -151,7 +151,10 @@ fn record(worker: &Worker, session: &Session, end: &End, used: Option<Usage>) ->
     }));
     let Some(file) = &worker.settings.result else { return Ok(()) };
     let (role, work) = (worker.role(), worker.work.display().to_string());
-    let outcome = Outcome::of(&session.report, &report::Worker { role, exit: session.status, session: session.id.as_deref(), worktree: &work, worker: &worker.id });
+    let outcome = Outcome::of(
+        &session.report,
+        &report::Worker { role, exit: session.status, session: session.id.as_deref(), worktree: &work, worker: &worker.id, server: session.server.as_ref() },
+    );
     std::fs::write(file, serde_json::to_string(&outcome)?).with_context(|| format!("cannot write the result file {}", file.display()))
 }
 

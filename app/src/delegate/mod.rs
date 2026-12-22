@@ -16,7 +16,7 @@ mod settings;
 pub mod shell;
 mod stop;
 pub(crate) mod turns;
-pub(crate) use turns::NO_SERVICE;
+pub(crate) use turns::{ACCOUNT_REFUSED, NO_SERVICE, unserved};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

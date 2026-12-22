@@ -146,7 +146,15 @@ If you revised the plan, use the newest file here and in all commands below, suc
 
 ### When no model server answers
 
-A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker for a while: one minute first, and twice as long after each further such end, up to 15 minutes. Checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker that ends well ends the pause. A task whose workers and reviews ended six times this way is an escalation.
+A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker on the endpoint of that server for a while: one minute first, and twice as long after each further such end, up to 15 minutes. If the server asked for a longer wait, the pause lasts that long. The roles on other endpoints go on, and checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker on the endpoint that ends well ends its pause. A task whose workers and reviews ended six times this way is an escalation.
+
+### When a model server refuses the account
+
+A model server can refuse a request for reasons of the account: the key is not valid (401), the credit is used up (402), or the plan or the budget does not allow the model (403). Some servers also answer 403 for a content filter. Another try fails the same way until a person changes the account, so the worker does not try again and ends at once.
+
+Then `scratchcrew run` holds the jobs of each role on that endpoint, and the roles on other endpoints go on. The end does not count as a try of the task. One escalation names the endpoint, the status and the words of the server. A worker on the same endpoint that is refused too waits for the same decision and gives no second escalation. The run ends when nothing else can run, and the endpoint stays refused in the state of the run, also after a resume.
+
+The pause ends only with your decision `--endpoint-ok NAME`. Give it after you fixed the key, the credit or the plan. The tasks of the endpoint then go on, in the session of their worker if they have one. If the server refuses again, a new escalation comes. A refusal with a `Retry-After` header is a wait, not a refusal: the worker waits and tries again, as for a server that gives no answer.
 
 ### Why a change merges before its review
 
@@ -232,6 +240,7 @@ When a `must fix` remains after the second review of a task of a coder or a fron
 | A merge conflict that cannot be solved | Give the task one more try on the merged work |
 | A review gave no report twice | Accept the change, or try again |
 | The worker writes `Check wrong: REASON` | Set a new check, accept the task, or give it one more try |
+| An endpoint refused a worker for reasons of the account | Fix the key, the credit or the plan of the endpoint, then allow it again with `--endpoint-ok NAME` |
 
 A worker that has run for more than twice the planned time of its task is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID` and step in only if it goes in circles.
 
@@ -244,9 +253,10 @@ scratchcrew run plan.md --resume --retry 5            # for a merged task: open 
 scratchcrew run plan.md --resume --note 3=answer.md   # text for the next worker of task 3
 scratchcrew run plan.md --resume --done 3             # accept task 3 as it is
 scratchcrew run plan.md --resume --set-check '3=make test'   # a new check for task 3
+scratchcrew run plan.md --resume --endpoint-ok paid   # the endpoint paid may serve again
 ```
 
-While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, the command says why.
+While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, or the endpoint refused no worker, the command says why.
 
 A check runs in the work tree of the task, inside the sandbox, so it sees no file of your home folder. `--set-check` and `--project-check` refuse a command that names one. Write a longer check into the command itself, or let a task add the script to the repository.
 
@@ -258,7 +268,7 @@ The exit status is 0 if every task is merged, 3 if escalations remain, and 1 for
 
 ## A notice when the run needs you
 
-A run can take hours. A program of yours can tell you when a task needs a decision, when a task is merged, and when the run ends. Name it in `scratchcrew.toml`:
+A run can take hours. A program of yours can tell you when a task or an endpoint needs a decision, when a task is merged, and when the run ends. Name it in `scratchcrew.toml`:
 
 ```toml
 [hooks]
@@ -269,6 +279,7 @@ run = ["~/.config/scratchcrew/hooks/notify"]
 
 ```json
 {"event": "escalation", "plan": "/work/plan.md", "task": 3, "state": "failed", "reason": "the check `make test` fails after 2 workers"}
+{"event": "refused", "plan": "/work/plan.md", "endpoint": "paid", "reason": "endpoint paid refused a worker of task 2 (senior) for reasons of the account, with HTTP 402: Insufficient credits. …"}
 {"event": "merged", "plan": "/work/plan.md", "task": 2}
 {"event": "run_end", "plan": "/work/plan.md", "status": 3, "merged": 5, "tasks": 6, "escalated": [3], "text": "scratchcrew run: 5 of 6 tasks are merged and reviewed, after 42 minutes. …"}
 ```
@@ -281,6 +292,7 @@ notice=$(cat)
 field() { printf '%s' "$notice" | jq -r "$1"; }
 case $(field .event) in
   escalation) notify-send "Task $(field .task) needs a decision" "$(field .reason)" ;;
+  refused) notify-send "The endpoint $(field .endpoint) refused the account" "$(field .reason)" ;;
   run_end) notify-send "The run ended" "$(field .text)" ;;
 esac
 ```

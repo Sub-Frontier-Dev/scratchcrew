@@ -21,6 +21,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 pub enum Notice<'a> {
     /// A task needs a decision.
     Escalation { plan: &'a Path, task: u64, state: &'a str, reason: &'a str },
+    /// An endpoint refused a worker for reasons of the account, and its jobs wait for a decision.
+    Refused { plan: &'a Path, endpoint: &'a str, reason: &'a str },
     /// A task reached the state `merged`.
     Merged { plan: &'a Path, task: u64 },
     /// The run ended with this exit status.

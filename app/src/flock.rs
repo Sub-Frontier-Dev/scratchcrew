@@ -30,6 +30,13 @@ impl Held {
         Ok(Held { file })
     }
 
+    /// Wait until no handle holds the lock of `file` alone, and take it together with other
+    /// readers. It blocks like [`Held::wait`].
+    pub fn wait_shared(file: File) -> std::io::Result<Held> {
+        file.lock_shared()?;
+        Ok(Held { file })
+    }
+
     pub fn try_take(file: File) -> std::io::Result<Option<Held>> {
         match file.try_lock() {
             Ok(()) => Ok(Some(Held { file })),
@@ -102,5 +109,19 @@ mod tests {
         drop(open(&path).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept", "open does not truncate");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn readers_hold_a_lock_together_and_a_writer_waits_for_all_of_them() {
+        let path = folder().join("lock");
+        let (one, two) = (Held::wait_shared(open(&path).unwrap()).unwrap(), Held::wait_shared(open(&path).unwrap()).unwrap());
+        assert!(Held::try_take(open(&path).unwrap()).unwrap().is_none(), "a writer does not get in beside readers");
+        drop(one);
+        assert!(Held::try_take(open(&path).unwrap()).unwrap().is_none(), "one reader is still there");
+        drop(two);
+        let writer = Held::try_take(open(&path).unwrap()).unwrap().expect("the lock is free after the last reader");
+        assert!(open(&path).unwrap().try_lock_shared().is_err(), "no reader gets in beside a writer");
+        drop(writer);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

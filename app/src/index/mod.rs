@@ -169,7 +169,7 @@ pub struct Indexer {
     /// The folder where scratchcrew makes the work trees of workers (`git::worktrees_folder`). A build for
     /// workers runs only in a work tree there. None: in none.
     pub worktrees: Option<PathBuf>,
-    pub caches: Arc<tokio::sync::OnceCell<Vec<PathBuf>>>,
+    pub caches: Arc<tokio::sync::OnceCell<Vec<(String, Vec<PathBuf>)>>>,
     /// The variables that a provider does not get when it runs for workers, as it can run project files.
     pub secrets: Vec<String>,
     /// The providers run for workers, outside their sandbox, in a sandbox that writes only the folders
@@ -418,8 +418,11 @@ impl Indexer {
     }
 
     pub(crate) async fn call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
-        let caches = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
-        Call { caches, ..self.plain_call(provider, tree, build_in) }
+        let named = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
+        // Only the provider that names an own cache of a room among its folders opens it.
+        let own_caches = named.iter().any(|(name, found)| *name == provider.name() && found.iter().any(|c| crate::room::in_own_cache(c)));
+        let caches = named.into_iter().flat_map(|(_, found)| found).collect();
+        Call { caches, own_caches, ..self.plain_call(provider, tree, build_in) }
     }
 
     fn plain_call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
@@ -427,18 +430,18 @@ impl Indexer {
         let repository = format!("{:016x}", hash(shared_git_folder(tree).as_os_str().as_encoded_bytes()));
         let (state, cache) = (self.layout().state().join(&name).join(repository), self.layout().shared().join(&name));
         let for_workers = self.providers_for_workers.then_some(tree);
-        Call { state, cache, build_in, for_workers, root: self.cache.clone(), caches: Vec::new(), secrets: self.secrets.clone() }
+        Call { state, cache, build_in, for_workers, root: self.cache.clone(), caches: Vec::new(), own_caches: false, secrets: self.secrets.clone() }
     }
 
-    /// The folders of packages that the providers name, asked once. For workers the call runs in their
+    /// The folders of packages that each provider names, asked once. For workers the call runs in their
     /// sandbox too, with no folder of packages shown yet.
-    async fn caches(&self, tree: &Path) -> Vec<PathBuf> {
+    async fn caches(&self, tree: &Path) -> Vec<(String, Vec<PathBuf>)> {
         let ask = || async {
             let mut caches = Vec::new();
             for program in self.providers.find() {
                 let call = self.plain_call(&program, tree, None);
                 match provider::caches(&program, &call).await {
-                    Ok(found) => caches.extend(found),
+                    Ok(found) => caches.push((program.name(), found)),
                     Err(e) => tracing::debug!("provider {} names no folders of packages: {e:#}", program.name()),
                 }
             }
@@ -726,7 +729,7 @@ impl Indexer {
     }
 
     pub(crate) async fn reach_for(&self, tree: &Path) -> Result<copy::Reach> {
-        let caches = self.caches(tree).await;
+        let caches: Vec<PathBuf> = self.caches(tree).await.into_iter().flat_map(|(_, found)| found).collect();
         let inputs = crate::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref())?;
         let view = crate::sandbox::View::new(&inputs);
         let covered: Vec<PathBuf> = crate::sandbox::COVERED.iter().map(PathBuf::from).collect();
@@ -736,7 +739,8 @@ impl Indexer {
     pub async fn build_file_patterns(&self, tree: &Path) -> Vec<String> {
         let mut patterns = Vec::new();
         for program in self.providers.find() {
-            match provider::build_files(&program, &self.call(&program, tree, None).await).await {
+            // The call prints fixed patterns and opens no folder of packages, so it asks for none.
+            match provider::build_files(&program, &self.plain_call(&program, tree, None)).await {
                 Ok(found) => patterns.extend(found),
                 Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.name()),
             }

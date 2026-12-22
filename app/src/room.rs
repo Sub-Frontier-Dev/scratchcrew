@@ -39,6 +39,11 @@ pub const OWN_CACHES: [OwnCache; 1] = [OwnCache {
     files: &[("init.d/scratchcrew-no-cache-cleanup.gradle", include_str!("gradle-no-cache-cleanup.gradle"))],
 }];
 
+/// True for a folder that a command of a worker sees inside one of the own caches of its room.
+pub fn in_own_cache(path: &Path) -> bool {
+    OWN_CACHES.iter().any(|cache| path.starts_with(cache.place_for_commands()))
+}
+
 pub struct Folders {
     root: PathBuf,
 }
@@ -116,16 +121,31 @@ impl Room {
     }
 
     pub fn make(folders: &Folders, home: &Path, work: &Path) -> Result<Room> {
+        let room = Room::for_call(folders, home, work, false)?;
+        let fill = |cache: &OwnCache| -> Result<()> {
+            let taken = folders.seeds(cache).fill(&cache.home(&room.tmp), &folders.workers().join(cache.name))?;
+            std::fs::write(room.seed_file(cache), taken.map_or(String::new(), |n| n.to_string())).context("cannot write the snapshot of the room")
+        };
+        if let Err(error) = OWN_CACHES.iter().try_for_each(fill) {
+            // A room that is half filled has no owner that would remove it later.
+            let _ = crate::shared_files::remove_tree(room.folder());
+            return Err(error);
+        }
+        Ok(room)
+    }
+
+    /// The room of one call that scratchcrew runs for workers, such as a provider of the code index.
+    /// It gets the own caches only if the call reads or writes them (`own_caches`): a fill copies
+    /// a whole snapshot, and most calls of a worker start never open a cache.
+    pub fn for_call(folders: &Folders, home: &Path, work: &Path, own_caches: bool) -> Result<Room> {
+        if own_caches {
+            return Room::make(folders, home, work);
+        }
         let layout = Layout::new(&folders.root);
         for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.workers().join("m2"), folders.kotlin(), kotlin_of_user(home)] {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
-        let room = Room::bare(folders, work)?;
-        for cache in &OWN_CACHES {
-            let taken = folders.seeds(cache).fill(&cache.home(&room.tmp), &folders.workers().join(cache.name))?;
-            std::fs::write(room.seed_file(cache), taken.map_or(String::new(), |n| n.to_string())).context("cannot write the snapshot of the room")?;
-        }
-        Ok(room)
+        Room::bare(folders, work)
     }
 
     /// Makes a room for the container socket of a worker that only reads: its owner, its socket and
@@ -343,6 +363,33 @@ pub(crate) mod tests {
         std::fs::remove_file(room.folder().join("owner")).unwrap();
         assert_eq!(room.owner(), room.folder().file_name().unwrap().to_string_lossy());
         Room::remove(&folders, &room.tmp).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_room_of_a_call_that_opens_no_cache_gets_none_and_leaves_the_snapshots_alone() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", crate::config::random_hex(6)));
+        let (folders, home, gradle) = (Folders::new(&root.join("cache")), root.join("home"), &OWN_CACHES[0]);
+        // A worker with downloads gave a first snapshot.
+        let first = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
+        let file = gradle.home(&first.tmp).join("caches/modules-2/files-2.1/g/a/1/f00d/a-1.jar");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"jar").unwrap();
+        Room::remove(&folders, &first.tmp).unwrap();
+        let current = std::fs::read_to_string(root.join("cache/gradle-seeds/current")).unwrap();
+        for own_caches in [false, true] {
+            let room = Room::for_call(&folders, &home, Path::new("/w/coder-y"), own_caches).unwrap();
+            assert_eq!(gradle.home(&room.tmp).join("caches/modules-2/files-2.1/g/a/1/f00d/a-1.jar").is_file(), own_caches);
+            assert_eq!(room.seed_file(gradle).is_file(), own_caches, "only a filled room names its snapshot");
+            assert!(folders.workers().join("gradle").is_dir(), "the shared folders are there for both");
+            let vars: BTreeMap<String, String> = room.variables(&folders, &home, |_| None).into_iter().collect();
+            assert_eq!(vars["GRADLE_USER_HOME"], "/tmp/gradle-home", "the commands of both get the same variables");
+            Room::remove(&folders, &room.tmp).unwrap();
+            assert!(!room.folder().exists());
+            assert_eq!(std::fs::read_to_string(root.join("cache/gradle-seeds/current")).unwrap(), current, "no room without downloads makes a snapshot");
+        }
+        assert!(in_own_cache(Path::new("/tmp/gradle-home/caches")) && in_own_cache(Path::new("/tmp/gradle-home")));
+        assert!(!in_own_cache(Path::new("/tmp/gradle-homes")) && !in_own_cache(Path::new("/home/u/.gradle/caches")) && !in_own_cache(Path::new("/tmp")));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

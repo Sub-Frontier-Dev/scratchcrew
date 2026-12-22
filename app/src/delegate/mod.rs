@@ -271,10 +271,19 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     live(config, worker, &chosen, started).await
 }
 
+fn millis(time: std::time::Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The life of a worker whose model and work folder are ready.
 async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, started: Instant) -> Result<i32> {
+    let mut setup = crate::events::Setup { model_ms: millis(started.elapsed()), ..Default::default() };
+    let step = Instant::now();
     let index = input::index(&worker)?;
+    setup.index_ms = millis(step.elapsed());
+    let step = Instant::now();
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
+    setup.sandbox_ms = millis(step.elapsed());
     let answers_before = worker.answers().and_then(|f| std::fs::read_to_string(f).ok()).map_or(0, |text| crate::ask::count(&text));
     note_start(&worker)?;
     let sessions = crate::workers::sessions_of(&worker.work)?;
@@ -287,8 +296,10 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let hard_limit = worker.settings.hard_limit.clone().or_else(|| chosen.hard_limit_minutes.map(|minutes| format!("{minutes}m")));
     let limit = hard_limit.as_deref().map(crate::crewhand::timeout_secs).transpose()?.flatten();
     let vars = room.vars(&worker.vars)?;
+    let step = Instant::now();
     let launch = harness::launch(config, &worker.setup(&room, &sessions, hard_limit.clone()), &worker.work, &vars).await?;
-    worker.event(finish::start_event(&worker, &sessions, mark.as_deref()));
+    setup.launch_ms = millis(step.elapsed());
+    worker.event(finish::start_event(&worker, &sessions, mark.as_deref(), setup));
     let text = input::text(
         &worker,
         &input::Parts { mark: mark.as_deref(), index: &index, hidden: hidden.as_deref(), runs_product: config.review.iteration_runs_product, tests: config.plan.tests },

@@ -216,13 +216,10 @@ pub fn count(text: &str) -> usize {
     ANSWER.find_iter(text).count()
 }
 
-/// The plan changes of the answers after the first `seen` ones, each as one line with the heading
-/// of its answer. `plan_change` owns the reading of the part.
+/// The plan changes of the answers after the first `seen` ones, each as one line that starts with
+/// `Plan change:`. `plan_change` owns the reading of the part.
 pub fn plan_changes(text: &str, seen: usize) -> Vec<String> {
-    let line = |entry: &str| {
-        let head = entry.trim_start().lines().next().unwrap_or_default().trim_start_matches(['#', ' ']);
-        crate::plan_change::change_of(entry).map(|change| format!("{head}: Plan change: {}", change.split_whitespace().collect::<Vec<_>>().join(" ")))
-    };
+    let line = |entry: &str| crate::plan_change::change_of(entry).map(|change| format!("Plan change: {}", change.split_whitespace().collect::<Vec<_>>().join(" ")));
     bodies_after(text, seen).into_iter().filter_map(line).collect()
 }
 

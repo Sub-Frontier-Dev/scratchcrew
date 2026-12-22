@@ -109,13 +109,15 @@ printf '.env\n' >"$fake/repo/.gitignore"
 git -C "$fake/repo" add .gitignore
 git -C "$fake/repo" -c user.name=test -c user.email=test@localhost commit -qm ignore
 echo IGNORED-SECRET >"$fake/repo/.env"
-printf '## Task\n\nPROBE-BASH: cd %s; git status --short; echo status-done; cat src/A.kt; cat .env; echo x >w.txt\nPROBE-READ: %s\n' "$fake/repo" "$fake/repo/.env" >"$dir/probe.md"
+# A tool cache that ignores itself with a .gitignore of its own, as some linters write.
+mkdir -p "$fake/repo/.tool-cache/v1" && echo '*' >"$fake/repo/.tool-cache/.gitignore" && echo CACHED-SECRET >"$fake/repo/.tool-cache/v1/data"
+printf '## Task\n\nPROBE-BASH: cd %s; git status --short; echo status-done; cat src/A.kt; cat .env .tool-cache/v1/data; echo x >w.txt\nPROBE-READ: %s\n' "$fake/repo" "$fake/repo/.env" >"$dir/probe.md"
 out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
   SCRATCHCREW_INDEX=0 SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate coder "$dir/probe.md" 2>"$dir/err") || fail "the coder failed: $(tail -3 "$dir/err")"
 grep -q status-done <<<"$out" || fail "the command in the main checkout did not run: $out"
 ! grep -q 'D src/A.kt' <<<"$out" || fail "git in the main checkout calls its files deleted: $out"
 grep -q 'class A' <<<"$out" || fail "the worker cannot read the main checkout: $out"
-! grep -q IGNORED-SECRET <<<"$out" || fail "the worker read a file of the main checkout that git ignores: $out"
+! grep -q -e IGNORED-SECRET -e CACHED-SECRET <<<"$out" || fail "the worker read a file of the main checkout that git ignores: $out"
 grep -q 'outside the folders of this task' <<<"$out" || fail "the file tool read a file that git ignores: $out"
 [ ! -e "$fake/repo/w.txt" ] || fail "the main checkout is writable"
 echo "ok: a worker sees the main checkout read-only and true, without the files that git ignores"

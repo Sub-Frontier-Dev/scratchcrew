@@ -319,7 +319,7 @@ fn ran_default() -> bool {
     true
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct Answer {
     pub note: String,
 }

@@ -29,16 +29,24 @@ const SHORTEST: usize = 20;
 /// hangs before or after the planner.
 const MARGIN: Duration = Duration::from_secs(300);
 
-/// The time of one whole `scratchcrew ask` for a planner with the limit `seconds`: the wait for the
-/// answers of other workers and each planner that it runs share it.
+/// The longest that a question waits behind the questions of other workers. The wait is not part
+/// of the time of its own planner: a question that waited long still gets a planner with its
+/// whole limit.
+const QUEUE: Duration = Duration::from_secs(3600);
+/// The planners that one question can run: the session that wrote the plan, then a new planner.
+const PLANNERS: u32 = 2;
+
+/// The time of one planner of `scratchcrew ask` with the limit `seconds`. Each planner of a question
+/// gets it anew, so a first planner that used its time up leaves the second one its own.
 fn call_limit(seconds: u64) -> Duration {
     Duration::from_secs(seconds) + MARGIN
 }
 
 /// The time limit of one call of the tool ask_planner, for a planner with the limit `seconds`:
-/// after the limit of the whole `scratchcrew ask`, so that the answer of a stopped planner still comes back.
+/// after the wait and the planners of the whole `scratchcrew ask`, so that the answer of a stopped
+/// planner still comes back.
 pub fn tool_seconds(seconds: u64) -> u64 {
-    call_limit(seconds).as_secs() + 60
+    (QUEUE + call_limit(seconds) * PLANNERS).as_secs() + 60
 }
 
 fn lock_until(path: &Path, deadline: Instant) -> Result<Option<crate::flock::Held>> {
@@ -137,7 +145,8 @@ pub fn for_task(worker_dir: &Path, text: &str, file: &Path, task_no: Option<u64>
     let mut other = Vec::new();
     for (number, asker, body) in entries(text) {
         match asker {
-            Some(task) if task != task_no && !depends.contains(&task) => {
+            // An answer to another task that changes this one is read in full too.
+            Some(task) if task != task_no && !depends.contains(&task) && !crate::plan_change::tasks_of(body).contains(&task_no) => {
                 let question = body.lines().find_map(|l| l.strip_prefix("> ")).unwrap_or_default();
                 let short: String = question.chars().take(140).collect();
                 other.push(format!("- Answer {number} (task {task}): {short}"));
@@ -176,6 +185,11 @@ fn entries(text: &str) -> Vec<(u64, Option<u64>, &str)> {
         out.push((number, asker, &text[start..end]));
     }
     out
+}
+
+/// The entries of the answers file after the first `seen` ones, each with its heading.
+pub fn bodies_after(text: &str, seen: usize) -> Vec<&str> {
+    entries(text).into_iter().filter(|(number, _, _)| usize::try_from(*number).is_ok_and(|n| n > seen)).map(|(_, _, body)| body).collect()
 }
 
 /// One line for each entry of the answers file: the line where it starts, its number, who asked and
@@ -335,8 +349,7 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
     let noted = PlanSession::find(&plan_text);
     let goal = noted.as_ref().and_then(|n| std::fs::read_to_string(&n.goal).ok()).unwrap_or_default().trim().to_string();
     let folder = TempFolder::new()?;
-    let deadline = Instant::now() + call_limit(setup.seconds);
-    let Some(_held) = lock_until(&lock_of(&setup.answers), deadline).context("cannot take the lock of the answers of the plan")? else {
+    let Some(_held) = lock_until(&lock_of(&setup.answers), Instant::now() + QUEUE).context("cannot take the lock of the answers of the plan")? else {
         let why = "the planner answered the questions of other workers until the time limit";
         return Ok(texts.get("no-answer", &[("STATUS", "none"), ("WHY", why)]));
     };
@@ -347,7 +360,7 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
     let ask_once = |session: Option<&PlanSession>| -> Result<(Ran, String)> {
         let file = folder.0.join(if session.is_some() { "continued.md" } else { "question.md" });
         std::fs::write(&file, question_task(&texts, setup, &task, question, session.is_some(), &goal)).with_context(|| format!("cannot write {}", file.display()))?;
-        let ran = run_planner(setup, &file, session, deadline);
+        let ran = run_planner(setup, &file, session, Instant::now() + call_limit(setup.seconds));
         let answer = answer_of(&ran.out);
         Ok((ran, answer))
     };
@@ -372,6 +385,8 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
         .open(&setup.answers)
         .and_then(|mut f| f.write_all(line.as_bytes()))
         .with_context(|| format!("cannot write the answers {}", setup.answers.display()))?;
+    // The worker reads this answer now, so no note brings it again.
+    crate::plan_change::saw_own(&setup.run, count(&before) + 1)?;
     Ok(answer)
 }
 
@@ -545,7 +560,8 @@ mod tests {
         drop(other);
         assert!(lock_until(&path, Instant::now() + Duration::from_secs(5)).unwrap().is_some());
         for seconds in [60, 900, 3600] {
-            assert!(Duration::from_secs(tool_seconds(seconds)) > call_limit(seconds));
+            // The tool outlives the wait and both planners, each with its whole limit.
+            assert!(Duration::from_secs(tool_seconds(seconds)) > QUEUE + call_limit(seconds) * PLANNERS);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

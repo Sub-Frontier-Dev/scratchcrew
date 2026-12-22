@@ -23,7 +23,9 @@ impl Runner<'_> {
     /// be read means no handover, so the task goes to the orchestrator as before.
     pub(super) fn handover(&self, n: u64) -> Option<Texts> {
         let to = crate::roles::hand_over_to(self.config, &self.state.tasks.get(&n)?.role)?;
-        let notes = crate::prompts::Parts::load(&self.config.worker_dir, "notes.md").inspect_err(|e| self.log(&format!("task {n}: no handover, as its notes cannot be read: {e:#}"))).ok()?;
+        let notes = crate::prompts::Parts::load(&self.config.worker_dir, "notes.md")
+            .inspect_err(|e| self.log(&format!("task {n}: no handover, as its notes cannot be read: {e:#}")))
+            .ok()?;
         let others = self.files_of_running_tasks(n);
         let files = if others.is_empty() { String::new() } else { format!("\n\n{}", notes.get("handover-files", &[("TEXT", &others)])) };
         let part = |name: &str| format!("{}{files}", notes.get(name, &[]));

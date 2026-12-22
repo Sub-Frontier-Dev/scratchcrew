@@ -37,6 +37,12 @@ Note of the harness: you asked for a handover, but the harness has not seen your
 <!-- part handover-files -->
 Other workers work on these tasks now, and these files are theirs. If the task needs a change in one of them, ask the planner before you change it:
 {TEXT}
+<!-- part plan-change -->
+Note of the harness: the planner answered another worker while you worked, and its answer changes your task. It binds as your ticket does. Read its part `Plan change:` and follow it from here on. If it contradicts work that you did already, change that work.
+
+{TEXT}
+<!-- part plan-change-merged -->
+An answer of the planner changes Task {TASK}, which is merged already, so no worker of it reads the change. Decide: `scratchcrew run {PLAN} --resume --retry {TASK}` gives the task one more worker with the answers, or leave it if a later task covers the change. The answer: {TEXT}
 <!-- part planner-questions -->
 ## Questions to the planner
 

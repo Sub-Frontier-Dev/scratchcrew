@@ -97,7 +97,9 @@ Each role is a model, a prompt and a few settings. [Which model for which role](
 
 The orchestrator uses the most expensive model of the run. Each message that passes through it costs tokens of that model and a turn of waiting. So work goes from role to role without it.
 
-- A coder asks the planner with the tool `ask_planner`. The planner answers in its own session, and later tasks get the answer too.
+- A coder asks the planner with the tool `ask_planner`. The planner answers in its own session, and later tasks get the answer too. The answer names each task that it changes in its part `Plan change:`. A worker of such a task that runs at that time gets the answer as a note after its next tool call. If such a task is merged already, `scratchcrew wait` asks the orchestrator to decide, or with the setting `fix_merged_after_plan_change` the task gets one more worker.
+- A question waits behind the questions of other workers for at most one hour, and that wait does not count against the time of its own answer.
+- A coder or a frontend worker that cannot finish its task hands it over to the senior, and so does a task whose reviews leave a `must fix`.
 - A task review goes to a reviewer without the orchestrator. The same worker session fixes the findings.
 - The orchestrator reads only the short lines that `scratchcrew run` prints: milestones, escalations and notes. It does not read reports or diffs.
 

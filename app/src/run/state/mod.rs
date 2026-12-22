@@ -285,17 +285,43 @@ impl Task {
         self.hand_over(Some(handover), handover.by_worker, text).then_some(Effect::Wait)
     }
 
+    /// The end of a worker whose report asks for a handover. None for another report, and for a
+    /// worker that failed to end, whose report says nothing sure.
+    fn handover_ended(&mut self, end: &Ended, handover: Option<&Handover>) -> Option<Effect> {
+        let text = end.handover.as_deref().filter(|_| end.ok)?;
+        if let Some(effect) = self.asked_handover(text, handover) {
+            return Some(effect);
+        }
+        // A request that cannot be met needs a decision, as a blocked task does.
+        self.state = State::Blocked;
+        (self.cause, self.reason) = (Some(Cause::Blocked), Some("the worker asks to hand the task over, and no other role is left for it".to_string()));
+        Some(Effect::Escalate)
+    }
+
+    /// No model server is no fault of the task, so the step repeats and does not count. With a
+    /// session, the same worker goes on. None if the worker had a model server, or if the task
+    /// had too many such ends.
+    fn service_missed(&mut self, end: &Ended) -> Option<Effect> {
+        if !(end.no_service && self.no_service()) {
+            return None;
+        }
+        if end.new_worker {
+            self.tries = self.tries.saturating_sub(1);
+        }
+        let goes_on = self.session.is_some() && self.worktree.is_some();
+        self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
+        self.in_session = goes_on;
+        if goes_on {
+            self.note = Some("The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.".into());
+        }
+        Some(Effect::Wait)
+    }
+
     pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>) -> Effect {
         self.job = None;
         self.check_wrong = end.check_wrong.clone();
-        if let Some(effect) = end.handover.as_deref().filter(|_| end.ok).and_then(|text| self.asked_handover(text, handover)) {
+        if let Some(effect) = self.handover_ended(end, handover) {
             return effect;
-        }
-        // A request that cannot be met needs a decision, as a blocked task does.
-        if end.handover.is_some() && end.ok {
-            self.state = State::Blocked;
-            (self.cause, self.reason) = (Some(Cause::Blocked), Some("the worker asks to hand the task over, and no other role is left for it".to_string()));
-            return Effect::Escalate;
         }
         // A complete change that builds only with the code of other tasks waits for their merge,
         // once. Then their code comes into its work tree, and its check runs. See `ready`.
@@ -313,19 +339,8 @@ impl Task {
             };
             return Effect::Escalate;
         }
-        // No model server is no fault of the task, so the step repeats and does not count. With a
-        // session, the same worker goes on.
-        if end.no_service && self.no_service() {
-            if end.new_worker {
-                self.tries = self.tries.saturating_sub(1);
-            }
-            let goes_on = self.session.is_some() && self.worktree.is_some();
-            self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
-            self.in_session = goes_on;
-            if goes_on {
-                self.note = Some("The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.".into());
-            }
-            return Effect::Wait;
+        if let Some(effect) = self.service_missed(end) {
+            return effect;
         }
         // A hard limit that the user set stopped the worker in the middle of its work. Its session
         // holds the work, so it goes on there once, not in a new worker.
@@ -557,6 +572,18 @@ impl Task {
         line
     }
 
+    /// A plan change reached this task after it was merged and reviewed: one more worker makes the
+    /// change, in a new work tree from the merged work, and its change gets one review.
+    pub fn reopen(&mut self, note: String) {
+        (self.worktree, self.start, self.merged, self.session) = (None, None, None, None);
+        (self.tries, self.check_fixes, self.merge_fixes, self.review_failures) = (0, 0, 0, 0);
+        self.reviews = REVIEWS.saturating_sub(1);
+        (self.in_session, self.raise, self.settled, self.accepted, self.new_tree) = (false, false, false, false, false);
+        (self.reason, self.cause) = (None, None);
+        self.note = Some(note);
+        self.state = State::Fix;
+    }
+
     pub fn retry(&mut self, role: Option<&str>, note: Option<&str>) {
         let mut text = String::from("The orchestrator gives this task one more try.");
         if let Some(reason) = &self.reason {
@@ -632,6 +659,9 @@ pub struct RunState {
     pub looked: BTreeSet<String>,
     /// The check of the whole project that runs after the check of each task, from --project-check.
     pub project_check: Option<String>,
+    /// How many answers of the planner the run has looked at for changes of merged tasks. None
+    /// before its first look, which starts at the answers that are there.
+    pub plan_answers_seen: Option<usize>,
 }
 
 impl RunState {

@@ -232,6 +232,7 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 | `parallel` | none | How many workers of this role `scratchcrew run` starts at once. Without it, every ready task starts at once. |
 | `stand_ins` | none | Other roles whose model can do this work, best first. A scheduler uses them. |
 | `helper_roles` | `scout`, `researcher`, `code-researcher` | The helpers that a planner, a senior or a reviewer can start. `[]` takes them away from this role. Other roles start none. `helpers = false` in `[worker]` takes them away from all roles. |
+| `hand_over_to` | `senior` for `coder` and `frontend`, else none | The role that takes over a task that a worker of this role cannot finish: when the worker reports `Status: handover`, and when a `must fix` remains after the reviews of the task. `""` turns it off, and such a task goes to the orchestrator. |
 | `max_helpers` | `8` | How many helpers one worker can have alive. The count is for each worker. `0` means none. |
 | `time_limit_minutes` | `45` | The planned time of one task. When it has passed, a note tells the worker the time. It does not stop the worker. |
 | `hard_limit_minutes` | none | Stop a worker after this time. Its session stays, so that it can continue. |
@@ -294,6 +295,7 @@ Each job of `scratchcrew run` can start builds, test servers and containers. If 
 | `min_free_mb` | 10% of the memory | The free memory that `scratchcrew run` keeps. `0` turns the rule off. |
 | `job_memory_mb` | measured | The memory of one job. Without it, `scratchcrew run` measures the jobs of the run. `0` turns the rule off. |
 | `max_memory_pressure` | `30` | The pressure in percent at which no new job starts. `0` turns the brake off. |
+| `fix_merged_after_plan_change` | `false` | An answer of the planner can change a task that is merged already. With `false`, `scratchcrew wait` asks the orchestrator to decide. With `true`, the run gives the task one more worker by itself, and checks, merges and reviews its change again. That is a whole new round of work for a task that was done, so turn it on only if you want a run to follow each plan change without you. |
 
 To limit the memory of each command of one worker, use `memory_max_mb` of `[sandbox]`.
 

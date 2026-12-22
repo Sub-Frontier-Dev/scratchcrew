@@ -231,6 +231,13 @@ fn hook(action: &HookAction) -> Result<i32> {
             }
             Ok(0)
         }
+        HookAction::Answers { worker_dir, run, answers, task } => {
+            let run = scratchcrew::run_dir::RunDir(run.clone());
+            if let Some(answer) = scratchcrew::plan_change::after_tool(&run, worker_dir, answers, *task)? {
+                println!("{}", serde_json::to_string(&answer)?);
+            }
+            Ok(0)
+        }
         HookAction::Lookups { worker_dir, run } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
             let layout = scratchcrew::index::cache::Layout::new(&scratchcrew::config::cache_dir()?);

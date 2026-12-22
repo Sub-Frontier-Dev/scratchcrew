@@ -345,13 +345,17 @@ mod tests {
     fn hooks_and_tools_follow_the_switches_the_role_and_the_room() {
         let run = run_dir("none\n");
         let both = |w: &Worker, s: &Switches| parts(w, s).unwrap();
-        let fence = || vec!["before_tool".to_string()];
+        // The last after_tool hook of a worker of a task brings the plan changes of the planner.
+        let fence = || vec!["before_tool".to_string(), "after_tool".into()];
         assert_eq!(both(&worker(&run, "coder"), &switches()), (fence(), vec!["ask_planner".into()]), "no code tools, no index notes");
         std::fs::write(run.join("code-tools"), "short").unwrap();
         let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into()];
-        assert_eq!(both(&worker(&run, "reviewer"), &switches()), (notes.clone(), vec![]), "a role that only reads asks no planner");
+        let with_changes: Vec<String> = notes.iter().cloned().chain(["after_tool".to_string()]).collect();
+        assert_eq!(both(&worker(&run, "reviewer"), &switches()), (with_changes, vec![]), "a role that only reads asks no planner, and hears of its answers");
         let no_plan = Worker { plan: None, ..worker(&run, "senior") };
-        assert_eq!(both(&no_plan, &switches()), (notes, vec![]), "no plan, no planner to ask");
+        assert_eq!(both(&no_plan, &switches()), (notes.clone(), vec![]), "no plan, no planner to ask and no answers");
+        let no_task = Worker { task_no: None, ..worker(&run, "senior") };
+        assert_eq!(both(&no_task, &switches()).0, notes, "a worker without a task has no task that an answer can change");
         let off = Switches { index: false, ask: false, ..switches() };
         assert_eq!(both(&Worker { sandboxed: false, ..worker(&run, "coder") }, &off), (fence(), vec![]));
         let hook = |w: &Worker| index_hook(w, &switches(), Path::new("/bin/scratchcrew"), &shipped());

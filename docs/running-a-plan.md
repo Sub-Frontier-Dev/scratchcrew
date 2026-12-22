@@ -193,6 +193,8 @@ The run keeps the command in its state. A `--resume` without the option keeps it
 | `failed` | The task needs a decision |
 | `blocked` | The worker reported `Status: blocked`. The task needs a decision. |
 
+A coder or a frontend worker that cannot finish its task can report `Status: handover` with a summary. A senior then takes the task over in the same work tree, with a session of its own, the summary and the list of files that other running tasks own. The harness accepts a handover only after it saw the work fail: a failed check, a review with findings, or an earlier worker that did not finish. A worker that asks before that goes on once. A task is handed over at most once, and the change of the new worker gets one review. The setting `hand_over_to` of a role names the role that takes over.
+
 ```text
 waiting -> running -> checking -> (merge) -> reviewing -> merged
               ^          |                      |
@@ -218,11 +220,13 @@ While a run goes on, look at the workers. See [monitoring](monitoring.md).
 
 `scratchcrew run` prints each escalation when it comes, and `scratchcrew wait` shows it. The run goes on with the other tasks.
 
+When a `must fix` remains after the second review of a task of a coder or a frontend worker, the senior takes the task over with the findings, and no escalation comes. See the handover above.
+
 | Escalation | What you can do |
 |---|---|
 | A task failed twice | Give it to a stronger role, or change the plan |
 | A report says `blocked` | Answer the question, or change the plan |
-| A `must fix` remains after the second review | Accept the task, or give it one more try |
+| A `must fix` remains after the second review, and the task was handed over already or its role has no role to hand over to | Accept the task, or give it one more try |
 | A merge conflict that cannot be solved | Give the task one more try on the merged work |
 | A review gave no report twice | Accept the change, or try again |
 | The worker writes `Check wrong: REASON` | Set a new check, accept the task, or give it one more try |

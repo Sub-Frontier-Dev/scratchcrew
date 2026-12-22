@@ -89,6 +89,14 @@ impl RunDir {
         self.0.join("lookups.lock")
     }
 
+    /// How many answers of the planner the worker has seen: those of its input and of its notes.
+    pub fn answers_seen(&self) -> PathBuf {
+        self.0.join("answers-seen")
+    }
+    pub fn answers_seen_lock(&self) -> PathBuf {
+        self.0.join("answers-seen.lock")
+    }
+
     pub fn ask_count(&self) -> PathBuf {
         self.0.join("ask-count")
     }

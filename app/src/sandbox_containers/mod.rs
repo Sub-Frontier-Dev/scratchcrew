@@ -205,24 +205,45 @@ fn made_id(answer: &[u8]) -> Option<String> {
     value.get("Id").or_else(|| value.get("id")).and_then(Value::as_str).map(String::from)
 }
 
-/// The body `given` of a call that makes a container, with the users of `users.rs` if the body
-/// leaves them open. A body that is no JSON object, and an image that the service does not know,
-/// stay as they are: the service then answers the call with its own error.
-async fn with_kept_user(given: Vec<u8>, libpod: bool, ctx: &Socket) -> Vec<u8> {
+/// The start user of a container of `image`, if the service knows the image.
+async fn start_user(image: &str, ctx: &Socket) -> Option<String> {
+    if !users::plain_name(image) {
+        return None;
+    }
+    let (status, answer) = request(&ctx.upstream, "GET", &format!("/images/{image}/json")).await.ok()?;
+    (status == 200).then(|| serde_json::from_slice(&answer).ok()).flatten().map(|image| users::start_user(&image))
+}
+
+/// True if the socket of a room gave the pod `pod` the user namespace of `users.rs`.
+async fn pod_kept(pod: &str, ctx: &Socket) -> bool {
+    if !users::plain_name(pod) {
+        return false;
+    }
+    let Ok((200, answer)) = request(&ctx.upstream, "GET", &Kind::Pod.inspect(pod).0).await else { return false };
+    serde_json::from_slice(&answer).is_ok_and(|pod| users::pod_kept(&pod))
+}
+
+/// The body `given` of a call that makes a container or a pod, with the users of `users.rs` if the
+/// body leaves them open. A body that is no JSON object, and an image that the service does not
+/// know, stay as they are: the service then answers the call with its own error.
+async fn with_kept_user(given: Vec<u8>, kind: Kind, libpod: bool, ctx: &Socket) -> Vec<u8> {
     let Ok(Value::Object(mut object)) = serde_json::from_slice(&given) else { return given };
-    let start = match users::asked(libpod, &object) {
-        users::Asked::Leave => return given,
-        users::Asked::User => None,
-        users::Asked::Neither { image } => {
-            if !users::plain_name(&image) {
-                return given;
+    match (kind, users::asked(libpod, &object)) {
+        (Kind::Pod, _) if libpod && users::keep_pod(&mut object) => {}
+        (Kind::Container, users::Asked::User) => users::keep(libpod, &mut object),
+        (Kind::Container, users::Asked::Neither { image }) => match start_user(&image, ctx).await {
+            Some(start) => {
+                users::keep(libpod, &mut object);
+                users::start_as(libpod, &mut object, &start);
             }
-            let Ok((200, answer)) = request(&ctx.upstream, "GET", &format!("/images/{image}/json")).await else { return given };
-            let Ok(image) = serde_json::from_slice(&answer) else { return given };
-            Some(users::start_user(&image))
-        }
-    };
-    users::keep(libpod, &mut object, start.as_deref());
+            None => return given,
+        },
+        (Kind::Container, users::Asked::InPod { pod, image }) if pod_kept(&pod, ctx).await => match start_user(&image, ctx).await {
+            Some(start) => users::start_as(libpod, &mut object, &start),
+            None => return given,
+        },
+        (Kind::Container | Kind::Pod | Kind::Volume | Kind::Network, _) => return given,
+    }
     serde_json::to_vec(&object).unwrap_or(given)
 }
 
@@ -234,7 +255,7 @@ async fn create_with_ports(mut client: UnixStream, head: Head, body: Vec<u8>, ki
     if let Some(id) = made_id(&reply)
         && let Err(e) = forward::start(ctx, kind, &id, &fixed).await
     {
-        let path = if kind == Kind::Pod { format!("/libpod/pods/{id}?force=true") } else { format!("/containers/{id}?force=1&v=1") };
+        let path = if kind == Kind::Pod { format!("{}/pods/{id}?force=true", policy::LIBPOD) } else { format!("/containers/{id}?force=1&v=1") };
         let _ = request(&ctx.upstream, "DELETE", &path).await;
         return answer(&mut client, "409 Conflict", &format!("{e:#}")).await;
     }
@@ -291,7 +312,7 @@ async fn connection(mut client: UnixStream, ctx: Socket) -> Result<()> {
         },
         Route::Create { kind, libpod } => {
             let given = read_body(&mut client, &head, body).await?;
-            let given = if ctx.keep_user && kind == Kind::Container { with_kept_user(given, libpod, &ctx).await } else { given };
+            let given = if ctx.keep_user { with_kept_user(given, kind, libpod, &ctx).await } else { given };
             (body, fixed) = match policy::prepared(kind, libpod, &given, &ctx.made()) {
                 Ok(prepared) => prepared,
                 Err(why) => return refuse(&mut client, &why).await,
@@ -390,12 +411,9 @@ async fn serve_room(ctx: Socket) -> Result<()> {
     Ok(())
 }
 
-/// Podman answers a call of its own API only with a version in the path.
-const INFO: &str = "/v4.0.0/libpod/info";
-
 /// True if the service is a Podman without root. Another service, or one that does not answer, is none.
 async fn without_root(upstream: &Path) -> Result<bool> {
-    let Ok((200, answer)) = request(upstream, "GET", INFO).await else { return Ok(false) };
+    let Ok((200, answer)) = request(upstream, "GET", &format!("{}/info", policy::LIBPOD)).await else { return Ok(false) };
     Ok(serde_json::from_slice(&answer).is_ok_and(|info| users::without_root(&info)))
 }
 

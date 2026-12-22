@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::policy::{Kind, ROOM};
+use super::policy::{Kind, LIBPOD, ROOM};
 use super::request;
 
 /// The kinds in the order of their removal: a pod or a network can go only after its containers.
@@ -17,7 +17,7 @@ const ORDER: [Kind; 4] = [Kind::Container, Kind::Pod, Kind::Network, Kind::Volum
 fn calls(kind: Kind, filters: &str, id: &str) -> (String, String) {
     match kind {
         Kind::Container => (format!("/containers/json?all=1&filters={filters}"), format!("/containers/{id}?force=1&v=1")),
-        Kind::Pod => (format!("/libpod/pods/json?filters={filters}"), format!("/libpod/pods/{id}?force=true")),
+        Kind::Pod => (format!("{LIBPOD}/pods/json?filters={filters}"), format!("{LIBPOD}/pods/{id}?force=true")),
         Kind::Network => (format!("/networks?filters={filters}"), format!("/networks/{id}")),
         Kind::Volume => (format!("/volumes?filters={filters}"), format!("/volumes/{id}?force=1")),
     }

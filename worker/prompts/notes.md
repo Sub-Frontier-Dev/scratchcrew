@@ -91,6 +91,12 @@ Code index: it read these files only in part. Definitions and calls in the lines
 Code index: it read {TEXT} files of this project only in part, so this answer can lack definitions and calls. Before you say that something does not exist, search the text of the project too.
 <!-- part resume -->
 The harness stopped after your last message, probably because a tool call was not valid JSON. Go on with your task from where you are. Check the state of your work first.
+<!-- part lost-worker -->
+The harness stopped while you worked, for example because the computer stopped. Your session holds your work up to then, and your work tree holds your changes. A command or a change of a file may be half done. Check the state of your work tree first: what changed, and what a command left behind. Then go on with your task from where you are, and end with your report as before.
+<!-- part lost-worker-note -->
+The last message of the harness to you came just before the stop, so you may not have read it. Here it is again:
+
+{TEXT}
 <!-- part tool-as-text -->
 Your last message wrote a tool call as plain text, so it did not run. There is no tool named `{TEXT}`. Call the tool again with the tool-call mechanism. Use exactly one of the tool names that you were given. The web tools are mcp__web__web_search and mcp__web__web_fetch. The browser tools start with mcp__web__browser_, for example mcp__web__browser_navigate, with no web_ in front of browser. Never write a call as text.
 <!-- part report-gate -->

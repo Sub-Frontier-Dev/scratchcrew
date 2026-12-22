@@ -9,6 +9,7 @@ pub mod folder;
 mod handover;
 mod jobs;
 mod long;
+mod lost;
 mod memory;
 pub mod notify;
 mod plan_changes;
@@ -304,13 +305,17 @@ impl Runner<'_> {
     }
 
     fn recover_jobs(&mut self) {
-        for task in self.state.tasks.values_mut() {
-            if let Some(job) = &task.job {
-                let alive = job_runs(job);
-                if job.kind == Kind::Check && alive {
-                    kill_group(job.pid);
-                }
-                task.recover(alive);
+        let numbers: Vec<u64> = self.state.tasks.keys().copied().collect();
+        for n in numbers {
+            let Some(job) = self.state.tasks[&n].job.clone() else { continue };
+            let alive = job_runs(&job);
+            if job.kind == Kind::Check && alive {
+                kill_group(job.pid);
+            }
+            if matches!(job.kind, Kind::Work | Kind::Fix) && state::lost(&job, alive) {
+                self.recover_lost(n, &job);
+            } else {
+                self.task(n).recover(alive);
             }
         }
     }
@@ -404,10 +409,8 @@ impl Runner<'_> {
     fn worker_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
         let outcome = job.result.as_deref().and_then(Outcome::read);
         if code.is_none() && outcome.is_none() {
-            // A worker of a run before that left no result was lost. It starts again.
-            let task = self.task(n);
-            task.recover(false);
-            self.log(&format!("task {n}: the worker {} was lost, so the step starts again", job.worker.clone().unwrap_or_default()));
+            // A worker of a run before, or one that a signal stopped, left no result.
+            self.recover_lost(n, job);
             return;
         }
         let outcome = outcome.unwrap_or_default();

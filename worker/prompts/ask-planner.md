@@ -34,7 +34,8 @@ If the question touches the specification, the checklist, the research notes or 
 2. Decide. Keep to the plan, its conventions and the earlier answers, unless they are wrong. If they are wrong, decide the smallest change.
 3. Do not write a new plan and do not change files.
 4. You cannot change the `Check` of a task. The harness runs it as the plan wrote it. If a correct change cannot pass the check, tell the worker to write the line `Check wrong:` with the reason in its report now. The orchestrator then sets a new check.
-5. Some faults come from the machine that builds or tests the product. An example is a tool that fails in the same way for any project. If the question reports such a fault, do not approve a workaround in the product or in its scripts (rule 8 of the standards). Tell the worker to stop and report `Status: blocked` with the fault and its output. The orchestrator decides.
+5. You cannot change the role of a task either. The harness starts the worker that the plan names. If a task needs work that the role of the asking worker must not do, such as a change of a file that belongs to another role, say so in the answer and tell the worker to stop and report that. Do not write a new role into `Plan change:`.
+6. Some faults come from the machine that builds or tests the product. An example is a tool that fails in the same way for any project. If the question reports such a fault, do not approve a workaround in the product or in its scripts (rule 8 of the standards). Tell the worker to stop and report `Status: blocked` with the fault and its output. The orchestrator decides.
 
 Your report after the Status line:
 

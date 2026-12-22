@@ -15,6 +15,30 @@ use crate::providers::{Place, files, registry, set, tool, xml};
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
 const FORMAT: &str = "1";
+/// How long a failed build counts for the same build files. Each start of a worker asks for the
+/// build, and a build that fails by its build files fails each time in the same way. After this
+/// time a failure with a cause outside of them, such as the network, gets a new try.
+const FAILURE_HOLDS_SECS: u64 = 15 * 60;
+
+/// The last build that failed: for which build files, when, and how.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Failure {
+    stamp: String,
+    /// Seconds since 1970.
+    at: u64,
+    text: String,
+}
+
+impl Failure {
+    /// True if this failure still stands for the build files with `stamp` at the time `now`.
+    fn holds(&self, stamp: &str, now: u64) -> bool {
+        self.stamp == stamp && now >= self.at && now - self.at < FAILURE_HOLDS_SECS
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
 
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -136,6 +160,28 @@ impl Build {
         Ok(self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
     }
 
+    fn failure_file(at: &Place) -> PathBuf {
+        at.state.join("build-failed.json")
+    }
+
+    /// How the last build of the build files of `folder` failed, if that failure still counts. A
+    /// file that cannot be read is no failure, so the build runs.
+    pub fn failed(folder: &Path, at: &Place) -> Option<String> {
+        let failure: Failure = serde_json::from_str(&std::fs::read_to_string(Build::failure_file(at)).ok()?).ok()?;
+        failure.holds(&stamp(folder).ok()?, now()).then_some(failure.text)
+    }
+
+    /// Keeps the failure `text` of a build of the build files of `folder`. Without it, the next
+    /// call only runs the build again.
+    pub fn keep_failure(folder: &Path, at: &Place, text: &str) {
+        let kept = stamp(folder)
+            .and_then(|stamp| Ok(serde_json::to_string(&Failure { stamp, at: now(), text: text.into() })?))
+            .and_then(|json| Ok(std::fs::write(Build::failure_file(at), json)?));
+        if let Err(error) = kept {
+            eprintln!("the failure of the build is not kept: {error:#}");
+        }
+    }
+
     /// Run the build tool in `folder` and keep the answer.
     pub fn run(tool: Tool, folder: &Path, at: &Place) -> Result<Build> {
         let stamp = stamp(folder)?;
@@ -146,6 +192,8 @@ impl Build {
         let build = Build { stamp, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
+        // A failure before this build says nothing now. A file that is not there is fine.
+        let _ = std::fs::remove_file(Build::failure_file(at));
         Ok(build)
     }
 }
@@ -272,5 +320,28 @@ mod tests {
             assert_eq!(listed_line(line).map(|at| at.to_string()).as_deref(), Some("g:a:1.0"), "{line}");
         }
         assert!(["", "The following files have been resolved:", "   none", "g:a"].iter().all(|line| listed_line(line).is_none()));
+    }
+
+    #[test]
+    fn a_failed_build_counts_for_its_build_files_for_a_while_and_then_gets_a_new_try() {
+        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "the build script fails at line 3".into() };
+        assert!(failure.holds("a1", 1_000) && failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS - 1));
+        assert!(!failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS), "after the time, a cause outside the build files can be gone");
+        assert!(!failure.holds("b2", 1_001), "changed build files get a build at once");
+        assert!(!failure.holds("a1", 999), "a failure from the future is a wrong clock");
+        // The file of a failure: kept, read back for the same build files, and gone after a build.
+        let root = crate::testing::Folder::new("jvm-failed");
+        let (tree, state) = (root.0.join("tree"), root.0.join("state"));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
+        let at = crate::providers::Place { tree: tree.clone(), state: state.clone(), cache: root.0.join("cache"), build_in: Some(tree.clone()) };
+        assert_eq!(super::Build::failed(&tree, &at), None);
+        super::Build::keep_failure(&tree, &at, "the build script fails at line 3");
+        assert_eq!(super::Build::failed(&tree, &at).as_deref(), Some("the build script fails at line 3"));
+        std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
+        assert_eq!(super::Build::failed(&tree, &at), None, "the build files changed");
+        std::fs::write(super::Build::failure_file(&at), "no json").unwrap();
+        assert_eq!(super::Build::failed(&tree, &at), None, "a file that cannot be read is no failure");
     }
 }

@@ -122,6 +122,34 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
     Ok(found)
 }
 
+/// The build of the repository for a call that may run the build tool in `folder`: the saved one
+/// if it is current, else a new one. A build that fails must not hide the JDK and the build tool,
+/// so the saved build stays, and the second value says how the new one failed. A build that
+/// failed a moment ago for the same build files is not run again.
+fn build_for(saved: Option<Build>, folder: &Path, at: &Place) -> Result<(Option<Build>, Option<String>)> {
+    let Some(tool) = Tool::of(folder) else { return Ok((saved, None)) };
+    if matches!(&saved, Some(build) if build.is_current(folder)?) {
+        return Ok((saved, None));
+    }
+    let failure = match Build::failed(folder, at) {
+        Some(kept) => kept,
+        None => match Build::run(tool, folder, at) {
+            Ok(made) => return Ok((Some(made), None)),
+            Err(problem) => {
+                // Without the folder: a worker that reads this must not go there, because it works in
+                // another work tree.
+                let place = folder.display().to_string();
+                let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+                Build::keep_failure(folder, at, &text);
+                text
+            }
+        },
+    };
+    eprintln!("the build failed: {failure}");
+    Ok((saved, Some(failure)))
+}
+
 impl Provider for Jvm {
     fn name(&self) -> &'static str {
         "jvm"
@@ -141,26 +169,10 @@ impl Provider for Jvm {
         if tool.is_none() && files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
             return Ok(Vec::new());
         }
-        let mut build = Build::saved(at)?;
-        let mut failure = None;
-        if let Some(folder) = &at.build_in
-            && let Some(tool) = Tool::of(folder)
-            && !matches!(&build, Some(b) if b.is_current(folder)?)
-        {
-            // A build that fails must not hide the JDK and the build tool.
-            match Build::run(tool, folder, at) {
-                Ok(made) => build = Some(made),
-                Err(problem) => {
-                    // Without the folder: a worker that reads this must not go there, because it works in
-                    // another work tree.
-                    let place = folder.display().to_string();
-                    let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
-                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
-                    eprintln!("the build failed: {text}");
-                    failure = Some(text);
-                }
-            }
-        }
+        let (build, failure) = match &at.build_in {
+            Some(folder) => build_for(Build::saved(at)?, folder, at)?,
+            None => (Build::saved(at)?, None),
+        };
         let install = at.build_in.is_some();
         let mut found = vec![toolchain::standard_library(&at.tree, build.as_ref(), install)?];
         if let Some(tool) = tool {

@@ -9,9 +9,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod checklist;
 
-use crate::plan::{self, Heading, PlanRole, PlanTask, checklist_names, code_span, parse_plan};
+use crate::code_marks::{self, Command};
+use crate::plan::{self, Heading, PlanRole, PlanTask, checklist_names, parse_plan};
 
 pub const ERRORS: i32 = crate::exit::NO;
+
+/// What to write in place of a command in code marks that `code_marks::command` cannot read whole.
+pub(crate) const UNCLEAR_MARKS: &str = "is not clear: it has more than one pair of code marks, or a backtick without its pair. \
+     Write the whole command in one pair of code marks. If the command holds a backtick, open and close the marks with two \
+     backticks and a space, as in `` grep -F '`name`' notes.md ``.";
 
 const CODER: [&str; 8] = ["Role", "Goal", "Read first", "Use", "Change", "Steps", "Acceptance criteria", "Depends on"];
 const SENIOR: [&str; 6] = ["Role", "Goal", "Read first", "Constraints", "Acceptance criteria", "Depends on"];
@@ -293,11 +299,9 @@ pub fn check_cases_kept(before: &str, after: &str) -> Findings {
 }
 
 fn named_paths(text: &str) -> BTreeSet<&str> {
-    text.split('`')
-        .skip(1)
-        .step_by(2)
-        .map(str::trim)
-        .filter(|w| !w.is_empty() && !w.contains(char::is_whitespace) && !w.starts_with('-'))
+    code_marks::spans(text)
+        .into_iter()
+        .filter(|w| !w.contains(char::is_whitespace) && !w.starts_with('-'))
         .filter(|w| {
             w.contains('/') || w.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=6).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
         })
@@ -365,7 +369,7 @@ fn check_reads(tasks: &[PlanTask], found: &mut Findings) {
 /// The section that names the files of the specification. Every task gets it with its own
 /// section, so that its worker reads the part that the task touches when a ticket leaves a doubt.
 fn check_specification(text: &str, found: &mut Findings) {
-    if section_text(text, plan::SPECIFICATION).and_then(code_span).is_none() {
+    if section_text(text, plan::SPECIFICATION).is_none_or(|section| code_marks::spans(section).is_empty()) {
         found.errors.push(format!(
             "The plan has no section `## {0}` that names a file in code marks. Name each file of the specification there, \
              with its path in the repository or in the folder of the goal, such as `docs/spec.md`. Every task gets the section \
@@ -546,28 +550,37 @@ fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings) {
     {
         found.warnings.push(format!("Task {n}: a timebox of {minutes} minutes. A {} ticket fits in about {}. Cut it.", role.name(), role.minutes()));
     }
-    match code_span(field("Check")) {
-        None if role.is_some() => {
+    match &task.check {
+        Command::Missing if role.is_some() => {
             found.warnings.push(format!("Task {n}: no `Check:` line with a command in code marks, so `scratchcrew run` merges it on the report alone."));
         }
-        Some(command) if masks_failure(&command) => {
+        Command::Unclear => found.errors.extend(unclear_check(task)),
+        Command::Given(command) if masks_failure(command) => {
             found.tickets.insert(n);
             found.errors.push(format!(
-                "Task {n}: the check `{command}` has a fallback after `||` that always succeeds, so it passes also when the command \
-                 before it fails. Let each command that proves the behavior fail when the behavior is wrong."
+                "Task {n}: the check {} has a fallback after `||` that always succeeds, so it passes also when the command \
+                 before it fails. Let each command that proves the behavior fail when the behavior is wrong.",
+                code_marks::wrap(command)
             ));
         }
-        Some(command) if forbids_text(&command) => found.warnings.push(format!(
-            "Task {n}: the check `{command}` passes only while a text is absent. It also fails on a comment, a test or a default that the specification asks for, and the worker cannot change it. Check the behavior, or name the one file and the line."
+        Command::Given(command) if forbids_text(command) => found.warnings.push(format!(
+            "Task {n}: the check {} passes only while a text is absent. It also fails on a comment, a test or a default that the specification asks for, and the worker cannot change it. Check the behavior, or name the one file and the line.",
+            code_marks::wrap(command)
         )),
-        _ => {}
+        Command::Missing | Command::Given(_) => {}
     }
+}
+
+/// The error of a task whose `Check` line holds no command that can be read whole. `scratchcrew run`
+/// refuses such a plan too, so that no check runs cut.
+pub(crate) fn unclear_check(task: &PlanTask) -> Option<String> {
+    let line = task.fields.get("Check").map(|value| value.replace('\n', " ")).unwrap_or_default();
+    (task.check == Command::Unclear).then(|| format!("Task {}: the command of the line \"Check: {line}\" {UNCLEAR_MARKS}", task.number))
 }
 
 fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings) {
     let n = task.number;
-    let command = code_span(task.fields.get("Check").map(String::as_str).unwrap_or_default());
-    if let Some(hidden) = command.and_then(|command| hidden_in_a_check(&command, home)) {
+    if let Some(hidden) = task.check.given().and_then(|command| hidden_in_a_check(command, home)) {
         found.errors.push(format!("Task {n}: {hidden}"));
     }
     // A file in the home folder or in /tmp is lost for later tasks. Another absolute path is one of
@@ -599,7 +612,7 @@ fn masks_failure(command: &str) -> bool {
 /// `grep` on a document: it passes for any text in the file, so it proves no behavior.
 fn check_proof(task: &PlanTask, found: &mut Findings) {
     const LOOKS: [&str; 8] = ["test", "[", "grep", "ls", "cat", "head", "wc", "stat"];
-    let Some(command) = code_span(task.fields.get("Check").map(String::as_str).unwrap_or_default()) else { return };
+    let Some(command) = task.check.given() else { return };
     let only_looks = command
         .split(['&', '|', ';'])
         .map(str::trim)

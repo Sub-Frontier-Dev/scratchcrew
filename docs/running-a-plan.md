@@ -75,6 +75,8 @@ Check: `python3 -m unittest`
 Depends on: none.
 ```
 
+The `Check` line holds one command in one pair of code marks. If the command holds a backtick, open and close the marks with two backticks and a space, as in `` grep -F '`name`' notes.md ``. `scratchcrew plan check` and `scratchcrew run` refuse a `Check` line with more than one pair of code marks or with a backtick without its pair. No part of such a line is surely the whole command.
+
 Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. Before the tasks, the plan has a section `## Design`. It names the place in your project whose shape the change follows, and each new thing beside it with the sentence of the specification that demands it. A wish of the goal, such as "ideally", is no reason for a new mechanism: the planner keeps the shape of your project and lists the other way under `## Open questions`. The plan also has a section `## Chosen values` that says `none`, because the plan chooses no value that the goal leaves open. The section `## Facts to prove` lists the facts about your computer and your build that the tickets rest on, each with a command. `scratchcrew plan make` runs these commands in a copy of the repository before any worker starts, and a fact that does not hold goes back to the planner.
 
 Check the form of the plan:

@@ -58,7 +58,7 @@ The worker got these findings and changed its work. Check each one first.
 <!-- part check -->
 ## The check of the harness
 
-After the work, the harness ran this command on the change, and it passed: `{COMMAND}`. The end of its output:
+After the work, the harness ran this command on the change, and it passed: {COMMAND}. The end of its output:
 
 ```
 {OUTPUT}

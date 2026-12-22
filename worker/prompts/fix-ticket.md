@@ -9,5 +9,5 @@ Constraints: Change only what a finding names and what its fix needs. Keep the d
 Acceptance criteria:
 1. Each `must fix` and each `should fix` finding of the report is fixed, or the report of this task says why the finding is wrong.
 2. For each finding about behavior, a test fails before the fix and passes after it.
-Check: `{CHECK}`
+Check: {CHECK}
 Depends on: none

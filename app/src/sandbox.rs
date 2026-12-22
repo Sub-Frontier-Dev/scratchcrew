@@ -607,8 +607,8 @@ pub fn readable_for(file: &Path, home: &Path) -> PathBuf {
 pub fn missing_in_work(text: &str, home: &Path, repo: &Path, work: &Path) -> Vec<PathBuf> {
     let (repo, work) = (real(repo), real(work));
     let mut relative: Vec<String> = Vec::new();
-    for span in text.split('`').skip(1).step_by(2) {
-        let span = span.trim().trim_start_matches("./");
+    for span in crate::code_marks::spans(text) {
+        let span = span.trim_start_matches("./");
         if !span.is_empty() && !span.starts_with(['-', '/', '~']) && !span.contains("://") && !span.contains(char::is_whitespace) {
             relative.push(span.to_string());
         }

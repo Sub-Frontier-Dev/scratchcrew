@@ -379,11 +379,12 @@ impl Task {
             self.check_wrong = None;
             return Effect::Merge;
         }
+        let marked = crate::code_marks::wrap(command);
         // A worker that explains why the check is wrong gets no more rounds against it. The
         // orchestrator decides, for example with a new check (--set-check) or with --done.
         if let Some(why) = self.check_wrong.take() {
             self.state = State::Blocked;
-            (self.cause, self.reason) = (Some(Cause::CheckWrong), Some(format!("the check `{command}` fails, and the worker says that the check is wrong: {why}")));
+            (self.cause, self.reason) = (Some(Cause::CheckWrong), Some(format!("the check {marked} fails, and the worker says that the check is wrong: {why}")));
             return Effect::Escalate;
         }
         let merged = if self.merged_work {
@@ -398,11 +399,11 @@ impl Task {
             None => "it did not end with exit status 0".to_string(),
         };
         let note = format!(
-            "The check of your task failed. The harness ran `{command}` in your work tree, and {ending}.{merged} Its last lines:\n\n```text\n{output}\n```\n\nFix the cause. Run the check again. Then write your full report again, in the form of your role, and start it with the Status line."
+            "The check of your task failed. The harness ran {marked} in your work tree, and {ending}.{merged} Its last lines:\n\n```text\n{output}\n```\n\nFix the cause. Run the check again. Then write your full report again, in the form of your role, and start it with the Status line."
         );
         let reason = match stopped {
-            Some(minutes) => format!("the check `{command}` ran longer than {minutes} minutes after {WORKERS} workers"),
-            None => format!("the check `{command}` fails after {WORKERS} workers"),
+            Some(minutes) => format!("the check {marked} ran longer than {minutes} minutes after {WORKERS} workers"),
+            None => format!("the check {marked} fails after {WORKERS} workers"),
         };
         if self.session.is_some() && self.check_fixes < CHECK_FIXES {
             self.check_fixes += 1;

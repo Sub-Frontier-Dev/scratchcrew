@@ -71,7 +71,7 @@ pub struct View {
     /// maps a /tmp path of a file tool to them before the fence judges it, so the view only shows them.
     pub own_tmp: Vec<PathBuf>,
     /// Places that the view hides inside a folder that it shows: the files of the main checkout that
-    /// git ignores, such as secrets.
+    /// git ignores, such as secrets. No mask lies inside the folder of another.
     pub masks: Vec<Mask>,
     /// The folders of the code index that hold all copies of libraries and sources. The view shows
     /// only the copies of the repository, as they are at each call, also those made after the start.
@@ -305,7 +305,16 @@ fn main_checkout(own: &str) -> Option<(PathBuf, Vec<Mask>)> {
         // bwrap mounts on no link, and the target of a link is in view or hidden by its own place.
         .filter(|mask| !mask.path.is_symlink())
         .collect();
-    Some((main, masks))
+    Some((main, outermost(masks)))
+}
+
+/// The masks without those inside a folder that another mask hides. git lists a folder whose files
+/// all are ignored, and beside it the files that a .gitignore in that folder ignores. The empty
+/// folder of the outer mask hides them already, and it is read-only, so bwrap could make no place
+/// there for their mounts.
+fn outermost(masks: Vec<Mask>) -> Vec<Mask> {
+    let folders: Vec<PathBuf> = masks.iter().filter(|m| m.folder).map(|m| m.path.clone()).collect();
+    masks.into_iter().filter(|m| !folders.iter().any(|f| m.path != *f && m.path.starts_with(f))).collect()
 }
 
 /// The full paths of the lists `hide`, `read` and `write`, and the default entries that an entry
@@ -769,21 +778,24 @@ mod tests {
         assert_eq!(open.writable.len(), 2, "SCRATCHCREW_WRITABLE stays without the hidden home");
     }
 
+    fn git(repo: &Path, args: &[&str]) {
+        assert!(std::process::Command::new("git").arg("-C").arg(repo).args(args).output().unwrap().status.success(), "{args:?}");
+    }
+
     #[test]
     fn a_worker_sees_the_main_checkout_read_only_without_its_ignored_files() {
         let home = scratch("main-checkout");
         let main = home.join("work/repo");
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&main).args(args).output().unwrap().status.success(), "{args:?}");
         for folder in ["src", "build"] {
             fs::create_dir_all(main.join(folder)).unwrap();
         }
-        git(&["init", "-q"]);
+        git(&main, &["init", "-q"]);
         fs::write(main.join(".gitignore"), ".env\nbuild/\n*.key\n").unwrap();
         for (file, text) in [("SPEC.md", "spec"), ("src/a.kt", "code"), (".env", "SECRET=1"), ("build/out.jar", "jar"), ("src/b.key", "key")] {
             fs::write(main.join(file), text).unwrap();
         }
-        git(&["add", "-A"]);
-        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+        git(&main, &["add", "-A"]);
+        git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
         fs::create_dir_all(home.join(".ssh")).unwrap();
         std::os::unix::fs::symlink(home.join(".ssh"), main.join("src/keys")).unwrap();
         let mut given = inputs(&home);
@@ -802,6 +814,57 @@ mod tests {
         assert!(View::new(&given).masks.is_empty());
         given.own = format!("{}/.cache/scratchcrew-worktrees/coder-1:{}/.git", home.display(), home.join("gone").display());
         assert!(!View::new(&given).readable.contains(&home.join("gone")));
+    }
+
+    #[test]
+    fn no_mask_lies_inside_a_folder_that_another_mask_hides() {
+        let home = scratch("nested-masks");
+        let main = home.join("repo");
+        fs::create_dir_all(main.join("src")).unwrap();
+        git(&main, &["init", "-q"]);
+        fs::write(main.join(".gitignore"), "build/\n.tool-cache-notes\n").unwrap();
+        fs::write(main.join("src/a.kt"), "code").unwrap();
+        git(&main, &["add", "-A"]);
+        git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+        // Folders that ignore themselves with a .gitignore of their own, as caches of tools do: at the top,
+        // in a tracked folder, in an untracked folder that holds nothing else, and with files deeper down.
+        for (folder, files) in [(".tool-cache", &["TAG", "v1/data"][..]), ("src/gen", &["out.kt"]), ("docs/cache", &[]), ("deep", &["a/b/c"])] {
+            fs::create_dir_all(main.join(folder)).unwrap();
+            fs::write(main.join(folder).join(".gitignore"), "*\n").unwrap();
+            for file in files {
+                let path = main.join(folder).join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "secret").unwrap();
+            }
+        }
+        fs::create_dir_all(main.join("build/classes")).unwrap();
+        fs::write(main.join(".tool-cache-notes"), "notes").unwrap();
+        let mut given = inputs(&home);
+        given.own = format!("{0}/.cache/scratchcrew-worktrees/coder-1:{1}/.git", home.display(), main.display());
+        let view = View::new(&given);
+        let mut masks: Vec<String> = view.masks.iter().map(|m| format!("{}{}", m.path.strip_prefix(&main).unwrap().display(), if m.folder { "/" } else { "" })).collect();
+        masks.sort();
+        assert_eq!(masks, [".tool-cache-notes", ".tool-cache/", "build/", "deep/", "docs/", "src/gen/"]);
+        for hidden in [".tool-cache/.gitignore", ".tool-cache/v1/data", "src/gen/out.kt", "docs/cache/.gitignore", "deep/a/b/c"] {
+            assert!(!view.visible(&main.join(hidden)), "{hidden}");
+        }
+        assert!(view.visible(&main.join("src/a.kt")));
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_mask_inside_a_masked_folder_goes_and_its_neighbors_stay() {
+        let mask = |path: &str| Mask { path: PathBuf::from(path.trim_end_matches('/')), folder: path.ends_with('/') };
+        let cases: [(&[&str], &[&str]); 5] = [
+            (&["/r/c/", "/r/c/.gitignore", "/r/c/v1/", "/r/c/v1/data"], &["/r/c/"]),
+            (&["/r/c/v1/data", "/r/c/"], &["/r/c/"]),
+            (&["/r/c/", "/r/c-notes", "/r/c2/", "/r/c2/x"], &["/r/c/", "/r/c-notes", "/r/c2/"]),
+            (&["/r/.env", "/r/src/b.key"], &["/r/.env", "/r/src/b.key"]),
+            (&["/r/c/", "/r/c/"], &["/r/c/", "/r/c/"]),
+        ];
+        for (given, kept) in cases {
+            assert_eq!(outermost(given.iter().map(|p| mask(p)).collect()), kept.iter().map(|p| mask(p)).collect::<Vec<_>>(), "{given:?}");
+        }
     }
 
     #[test]

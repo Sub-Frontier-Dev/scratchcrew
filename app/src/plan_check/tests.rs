@@ -514,3 +514,24 @@ fn a_check_line_that_cannot_be_read_whole_is_an_error_that_names_it() {
     assert!(!found.errors.iter().any(|e| e.contains("is not clear")), "{:?}", found.errors);
     assert_eq!(plan::parse_plan(&ticket(whole))[0].check.given(), Some("grep -F '`Status: done`' README.md"));
 }
+
+#[test]
+fn a_plan_of_more_lines_than_the_limit_is_an_error_that_names_the_count_and_the_way_out() {
+    let head = "## Task 1: Base\nRole: senior\nDepends on: none\n";
+    let padded = |lines: usize, end: &str| format!("{head}{}", "More text of the plan.\n".repeat(lines - 3).replace('\n', end));
+    let too_long = |text: &str| check(text, None).errors.into_iter().find(|e| e.starts_with("The plan has") && e.contains("lines"));
+    assert_eq!(too_long(&padded(3000, "\n")), None, "the limit itself is allowed");
+    let error = too_long(&padded(3001, "\n")).expect("one line too many is an error");
+    assert!(error.starts_with("The plan has 3001 lines, and a plan has at most 3000 lines."), "{error}");
+    assert!(error.contains("Split the work into iterations") && error.contains("plans of their own"), "{error}");
+    assert!(too_long(&padded(3001, "\r\n")).is_some(), "Windows line ends count the same");
+    assert_eq!(check(&padded(3001, "\n"), None).report().1, ERRORS, "plan check refuses it");
+    let no_tasks = check(&"text\n".repeat(4000), None).errors;
+    assert!(no_tasks.iter().any(|e| e.starts_with("The plan has 4000 lines")) && no_tasks.iter().any(|e| e.contains("no section")), "{no_tasks:?}");
+}
+
+#[test]
+fn the_planning_method_names_the_line_limit_that_the_check_holds() {
+    let skill = include_str!("../../../worker/skills/planning/SKILL.md");
+    assert!(skill.contains(&format!("The plan file has at most {} lines.", plan::MOST_PLAN_LINES)), "the planning method names another limit");
+}

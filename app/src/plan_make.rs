@@ -100,7 +100,10 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
         measures = measured(&report, parts.as_ref(), &design);
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
-    let text = prompt(config, "plan-from-skeleton.md")?.replace("{MEASURES}", &skeleton::report(&measures)).replace("{FIELDS}", &fields());
+    let text = prompt(config, "plan-from-skeleton.md")?
+        .replace("{MEASURES}", &skeleton::report(&measures))
+        .replace("{FIELDS}", &fields())
+        .replace("{MOST_PLAN_LINES}", &crate::plan::MOST_PLAN_LINES.to_string());
     let skeleton_rows = skeleton::parse(&report);
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
@@ -210,6 +213,7 @@ mod tests {
         assert!(text_of("skeleton-1").contains("no lines `Design:` above the parts"), "{}", text_of("skeleton-1"));
         assert!(text_of("skeleton-2").contains("`Router` under `New:` quotes no sentence of the specification that demands it"), "{}", text_of("skeleton-2"));
         assert!(text_of("tickets").contains("`Router` under `New:` quotes no sentence"), "the design of round 1 stays: {}", text_of("tickets"));
+        assert!(text_of("tickets").contains("refuses a plan of more than 3000 lines.") && !text_of("tickets").contains('{'), "{}", text_of("tickets"));
     }
 
     #[test]

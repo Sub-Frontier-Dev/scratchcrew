@@ -101,6 +101,8 @@ The planner first writes a table of its tasks, the skeleton. `scratchcrew` measu
 
 Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A chain of more than four tasks that is also longer than a quarter of the tasks is an error, because many workers should run at the same time. Two tasks that run at the same time and change the same file are an error too.
 
+A plan file of more than 3000 lines is an error, whatever else it holds. Such a plan holds too much work for one run. Split the work into iterations: plan a first part of the goal that works on its own, run it, and plan the rest after it.
+
 ## Review the plan
 
 The plan decides most of a run, so reviewers read it before any worker starts. Give the goal and the plan to a `plan-reviewer`:

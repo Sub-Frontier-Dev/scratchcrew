@@ -9,3 +9,5 @@ Now write the full plan for this skeleton, in the form that the planning method 
 Each ticket has all the fields of its role in the planning method. A script checks the plan. It refuses a ticket that misses one of these fields of its role, each on a line that starts with the field name and a colon:
 
 {FIELDS}
+
+The script also refuses a plan of more than {MOST_PLAN_LINES} lines.

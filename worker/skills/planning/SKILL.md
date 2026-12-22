@@ -22,6 +22,7 @@ The workers who read your tasks are small models. They read well and follow shor
    - Tasks that run at the same time share no file.
    - Each `Depends on` points to an earlier task.
    - The longest chain of `Depends on` is at most a quarter of the tasks. If it is longer, move more shared parts into the base. Then remove each edge that is not real.
+   - The plan file has at most 3000 lines. If the goal needs more, plan a first part that works on its own, and name the rest under `## Open questions`.
 8. If you get a checklist, name each of its lines, such as `C12`, in a task. A script checks this. A line without a task is a gap, so add the task.
 9. Name what you assumed and what is still open under `## Open questions`. Do not hide a decision inside a task. For each open decision, give your recommended answer and why.
 

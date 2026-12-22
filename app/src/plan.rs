@@ -67,6 +67,9 @@ pub const SENIOR_MINUTES: u32 = 45;
 pub const MOST_CODER_FILES: usize = 3;
 pub const MOST_STEPS: usize = 5;
 pub const MOST_SENIOR_FILES: usize = 8;
+/// The most lines of a plan file. A longer plan is more work than one run should hold: its readers
+/// lose track of it, and a fault in it reaches more tasks.
+pub const MOST_PLAN_LINES: usize = 3000;
 /// The longest spike: a short senior task that checks facts that the design needs.
 pub const SPIKE_MINUTES: u32 = 30;
 

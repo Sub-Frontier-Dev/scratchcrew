@@ -132,7 +132,7 @@ async fn published(upstream: &Path, kind: Kind, id: &str, container: u16) -> Res
 async fn inspect(upstream: &Path, kind: Kind, id: &str) -> Result<Value> {
     let container_id = match kind {
         Kind::Pod => {
-            let (status, body) = request(upstream, "GET", &format!("/libpod/pods/{id}/json")).await?;
+            let (status, body) = request(upstream, "GET", &format!("{}/pods/{id}/json", super::policy::LIBPOD)).await?;
             if status == 404 {
                 bail!("the pod {id} is gone");
             }

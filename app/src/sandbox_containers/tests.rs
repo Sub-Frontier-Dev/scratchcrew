@@ -18,11 +18,13 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
                 "/images/sonarr:4/json" => ("200 OK", r#"{"Config":{"User":""}}"#),
                 "/images/db/json" => ("200 OK", r#"{"Config":{"User":"postgres"}}"#),
                 "/images/unknown/json" => ("404 Not Found", r#"{"message":"no such image"}"#),
+                "/v4.0.0/libpod/pods/kept/json" => ("200 OK", r#"{"Labels":{"scratchcrew.keep-user":"1"}}"#),
+                "/v4.0.0/libpod/pods/plain/json" => ("200 OK", r#"{"Labels":{}}"#),
                 t if t.starts_with("/containers/json?all=1&filters=") => {
                     ("200 OK", r#"[{"Id":"c1","Labels":{"scratchcrew.room":"room-a.1"}},{"Id":"c2","Labels":{"scratchcrew.room":"gone.2"}}]"#)
                 }
                 t if t.starts_with("/volumes?filters=") => ("200 OK", r#"{"Volumes":[{"Name":"v1","Labels":{"scratchcrew.room":"gone.2"}}]}"#),
-                t if t.starts_with("/libpod/pods/json") => ("404 Not Found", r#"{"message":"no pods here"}"#),
+                t if t.starts_with("/v4.0.0/libpod/pods/json") => ("404 Not Found", r#"{"message":"no pods here"}"#),
                 t if t.starts_with("/networks?filters=") => ("200 OK", "[]"),
                 _ => ("200 OK", r#"{"done":true}"#),
             };
@@ -201,8 +203,15 @@ async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
     assert!(call(&own, &create("/v1.41/containers/create", r#"{"Image":"unknown","Env":["D=4"]}"#)).await.starts_with("HTTP/1.1 200"));
     let made = sent("D=4");
     assert_eq!((&made["User"], &made["HostConfig"]), (&Value::Null, &Value::Null));
-    // A pod is no container: its body has no image.
+    // A pod gets the namespace and the label, and a container in such a pod only its start user.
     assert!(call(&own, &create("/v5.0.0/libpod/pods/create", r#"{"name":"p1"}"#)).await.starts_with("HTTP/1.1 200"));
+    let pod = calls.lock().unwrap().iter().rev().find(|call| call.contains("/pods/create")).cloned().unwrap();
+    assert!(pod.contains(r#""nsmode":"keep-id""#) && pod.contains(r#""scratchcrew.keep-user":"1""#), "{pod}");
+    assert!(call(&own, &create("/v5.0.0/libpod/containers/create", r#"{"image":"sonarr:4","pod":"kept","env":{"E":"5"}}"#)).await.starts_with("HTTP/1.1 200"));
+    let made = sent(r#""E":"5""#);
+    assert_eq!((&made["user"], &made["userns"]), (&serde_json::json!("0:0"), &Value::Null));
+    assert!(call(&own, &create("/v5.0.0/libpod/containers/create", r#"{"image":"sonarr:4","pod":"plain","env":{"F":"6"}}"#)).await.starts_with("HTTP/1.1 200"));
+    assert_eq!(sent(r#""F":"6""#)["user"], Value::Null, "a pod without the label keeps its users");
     std::fs::remove_dir_all(&dir).unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(10), serving).await;
     let _ = std::fs::remove_dir_all(base);

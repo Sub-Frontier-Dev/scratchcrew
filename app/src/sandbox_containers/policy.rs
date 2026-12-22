@@ -7,6 +7,10 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+/// The start of each path of the own API of Podman that the socket itself calls. Podman answers such
+/// a path only with a version in it, and takes each version from this one on.
+pub const LIBPOD: &str = "/v4.0.0/libpod";
+
 /// The label that names the room of the worker that made a container, pod, volume or network.
 pub const OWNER: &str = "scratchcrew.owner";
 
@@ -45,7 +49,7 @@ impl Kind {
     pub fn inspect(self, id: &str) -> (String, &'static [&'static str]) {
         match self {
             Kind::Container => (format!("/containers/{id}/json"), &["Config", "Labels"]),
-            Kind::Pod => (format!("/libpod/pods/{id}/json"), &["Labels"]),
+            Kind::Pod => (format!("{LIBPOD}/pods/{id}/json"), &["Labels"]),
             Kind::Volume => (format!("/volumes/{id}"), &["Labels"]),
             Kind::Network => (format!("/networks/{id}"), &["Labels"]),
         }

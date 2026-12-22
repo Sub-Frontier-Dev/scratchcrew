@@ -184,11 +184,11 @@ fn host_network(object: &mut Map<String, Value>) -> bool {
 
 /// Go reads the keys of JSON without regard to case, so `Labels` and `labels` are one field for the
 /// service. These are the values of all keys of `object` that spell `name`.
-fn fields<'a>(object: &'a mut Map<String, Value>, name: &'a str) -> impl Iterator<Item = &'a mut Value> {
+pub(super) fn fields<'a>(object: &'a mut Map<String, Value>, name: &'a str) -> impl Iterator<Item = &'a mut Value> {
     object.iter_mut().filter(move |(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)
 }
 
-fn put(object: &mut Map<String, Value>, name: &str, value: Value) {
+pub(super) fn put(object: &mut Map<String, Value>, name: &str, value: Value) {
     let keys: Vec<String> = object.keys().filter(|k| k.eq_ignore_ascii_case(name)).cloned().collect();
     if keys.is_empty() {
         object.insert(name.into(), value);

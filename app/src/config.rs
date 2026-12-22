@@ -238,6 +238,9 @@ pub struct Sandbox {
     /// their own, see `sandbox_net`.
     pub host_network: Vec<String>,
     pub host_ports: Vec<u16>,
+    /// On a Podman service without root, give each container of a worker the user of scratchcrew with its
+    /// own id, as a Docker service does. See `sandbox_containers/users.rs`.
+    pub containers_keep_user: bool,
 }
 
 impl Default for Sandbox {
@@ -251,6 +254,7 @@ impl Default for Sandbox {
             memory_max_mb: 0,
             host_network: Vec::new(),
             host_ports: Vec::new(),
+            containers_keep_user: true,
         }
     }
 }
@@ -270,6 +274,7 @@ impl Sandbox {
             memory_mb: (self.memory_max_mb > 0).then_some(self.memory_max_mb),
             host_network: self.host_network.iter().any(|r| r == role),
             host_ports: self.host_ports.clone(),
+            containers_keep_user: Some(self.containers_keep_user),
         }
     }
 }
@@ -607,7 +612,7 @@ mod tests {
     fn the_sandbox_settings_of_one_role_go_out_as_json_and_come_back() {
         use crate::sandbox::Settings;
         let back = |json: String| serde_json::from_str::<Settings>(&json).unwrap();
-        assert_eq!(back(Config::default().sandbox.json("coder")), Settings { hide_home: Some(true), ..Settings::default() });
+        assert_eq!(back(Config::default().sandbox.json("coder")), Settings { hide_home: Some(true), containers_keep_user: Some(true), ..Settings::default() });
         let text = "[sandbox]\nread = [\"~/.m2/settings.xml\", \"-~/.local/lib\"]\nwrite = [\"/data/cache\"]\ncontainers = [\"coder\"]\nmemory_max_mb = 64";
         let config: Config = toml::from_str(text).unwrap();
         let coder = back(config.sandbox.json("coder"));

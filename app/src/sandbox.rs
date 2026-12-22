@@ -110,6 +110,9 @@ pub struct Settings {
     pub host_network: bool,
     /// More TCP ports on the loopback of the computer that the commands reach.
     pub host_ports: Vec<u16>,
+    /// On a Podman service without root, the user of the service keeps its id in a container. None
+    /// keeps the default, which is on.
+    pub containers_keep_user: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone)]

@@ -81,6 +81,20 @@ pub struct Start {
     pub retry: u32,
     #[serde(default)]
     pub review: u32,
+    /// How long each step before the first request of the worker took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
+}
+
+/// The steps of `scratchcrew delegate` between its start and the start of the harness, in
+/// milliseconds: the choice of the model with the work folder, the code index, the sandbox and
+/// the launch of the harness.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Setup {
+    pub model_ms: u64,
+    pub index_ms: u64,
+    pub sandbox_ms: u64,
+    pub launch_ms: u64,
 }
 
 pub const USAGE: [&str; 4] = ["requests", "input", "output", "cached"];
@@ -180,5 +194,16 @@ mod tests {
         let Event::End(end) = serde_json::from_str::<Line>(end).unwrap().event else { panic!("an end") };
         assert_eq!((end.count("requests"), end.count("hand_reads")), (Some(3), Some(1)));
         assert!(serde_json::from_str::<Line>(r#"{"time": 1, "event": "unknown"}"#).is_err(), "an unknown event is left out");
+    }
+
+    #[test]
+    fn a_start_names_the_time_of_its_steps_and_an_old_line_has_none() {
+        let setup = Setup { model_ms: 12, index_ms: 3400, sandbox_ms: 80, launch_ms: 150 };
+        let line = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), setup: Some(setup), ..Start::default() })).unwrap();
+        assert!(line.contains(r#""setup":{"model_ms":12,"index_ms":3400,"sandbox_ms":80,"launch_ms":150}"#), "{line}");
+        let without = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), ..Start::default() })).unwrap();
+        assert!(!without.contains("setup"), "{without}");
+        let Event::Start(old) = serde_json::from_str::<Event>(&without).unwrap() else { panic!("a start") };
+        assert_eq!(old.setup, None);
     }
 }

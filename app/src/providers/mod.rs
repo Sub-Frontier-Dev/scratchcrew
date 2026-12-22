@@ -89,6 +89,11 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|p| p.name())
 }
 
+/// The name patterns of the build files of the provider `name`. None for an unknown name.
+pub fn build_files(name: &str) -> Option<Vec<String>> {
+    ALL.iter().find(|p| p.name() == name).map(|p| p.build_files().iter().map(|pattern| pattern.to_string()).collect())
+}
+
 /// Where a call works.
 #[derive(Clone)]
 struct Place {

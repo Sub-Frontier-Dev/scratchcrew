@@ -36,7 +36,7 @@ pub(super) struct End<'a> {
     pub limit: String,
 }
 
-pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>) -> Event {
+pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, setup: events::Setup) -> Event {
     let (settings, text) = (worker.settings, |path: &Path| Some(path.display().to_string()));
     let pid = std::process::id();
     Event::Start(events::Start {
@@ -56,6 +56,7 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>) 
         session: settings.session.clone(),
         retry: settings.retry.into(),
         review: settings.review.into(),
+        setup: Some(setup),
     })
 }
 

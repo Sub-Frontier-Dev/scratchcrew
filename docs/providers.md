@@ -55,6 +55,10 @@ Without `SCRATCHCREW_BUILD_IN`, only read files. The call `resolve` also downloa
 
 For workers, a provider runs in the sandbox of a worker that writes: the home folder is hidden except for the toolchains and the folders that your call `caches` names, which are read-only. `SCRATCHCREW_STATE`, `SCRATCHCREW_CACHE`, `SCRATCHCREW_BUILD_IN`, the target of `fetch` and the shared caches of the build tools are writable. The network works. A path that you print below `/tmp` or `/var/tmp` means the room of that run, which `scratchcrew` keeps before the room goes. By hand, a provider runs without the sandbox.
 
+A build tool such as Gradle keeps a cache of its own in the room of each worker, at a path below `/tmp`. The room of a call gets that cache only if your call `caches` names a folder in it, because a fill copies the whole cache. A folder that you name below `/tmp` or `/var/tmp` is always the one of the room. A folder of the computer with the same path stays hidden.
+
+`scratchcrew` asks a provider that comes with it for `build-files` without a process. A provider that you add is started for it, with no folder of packages in view.
+
 ### Libraries from a package registry
 
 `scratchcrew index --library NAME` and the tool `code_index` first look for `NAME` in the lists of the providers. If no library of the list has this name, or the library has only signatures, or its sources are missing, `scratchcrew` calls `resolve`. It asks the providers that found libraries in the repository. If none did, it asks all providers.

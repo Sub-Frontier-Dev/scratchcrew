@@ -116,6 +116,9 @@ pub struct Call<'a> {
     /// The cache of scratchcrew, where the run makes its room and finds the folders of the workers.
     pub root: PathBuf,
     pub caches: Vec<PathBuf>,
+    /// The provider reads or writes an own cache of a build tool (`room::OWN_CACHES`), so a run for
+    /// workers gets it in its room.
+    pub own_caches: bool,
     /// The variables that a run for workers does not get.
     pub secrets: Vec<String>,
 }
@@ -193,7 +196,8 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     let mut sandbox = match call.for_workers {
         Some(tree) => {
             let writable: Vec<&Path> = call.build_in.into_iter().chain(writes.iter().copied()).collect();
-            Some(crate::sandbox_run::for_workers(&call.root, tree, &writable, &call.caches, &program, &line).context("it cannot start in the sandbox of a worker")?)
+            let reach = crate::sandbox_run::Reach { writes: &writable, caches: &call.caches, own_caches: call.own_caches };
+            Some(crate::sandbox_run::for_workers(&call.root, tree, &reach, &program, &line).context("it cannot start in the sandbox of a worker")?)
         }
         None => None,
     };
@@ -314,6 +318,10 @@ pub async fn is_public(provider: &Program, library: &Origin, call: &Call<'_>) ->
 /// The file name patterns of the build files of the language of one provider, such as
 /// `*.gradle.kts` or `Cargo.toml`. A provider that does not know this call prints nothing.
 pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<String>> {
+    // The patterns of a provider that comes with scratchcrew are fixed data, so no process starts.
+    if let Program::BuiltIn(name) = provider {
+        return Ok(crate::providers::build_files(name).unwrap_or_default());
+    }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(String::from).collect())
 }
@@ -397,5 +405,28 @@ mod tests {
         for path in ["src/Main.kt", "pom.xml.bak", "docs/requirements.md", "gradle.kts.txt"] {
             assert!(!super::is_build_file(&patterns, path), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_build_files_of_a_provider_of_scratchcrew_need_no_process_and_no_room() {
+        // A call for workers would make a room in `root`, which does not exist and stays so.
+        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::config::random_hex(6)));
+        let tree = PathBuf::from("/w/tree");
+        let call = super::Call {
+            state: root.join("s"),
+            cache: root.join("c"),
+            build_in: None,
+            for_workers: Some(&tree),
+            root: root.clone(),
+            caches: Vec::new(),
+            own_caches: false,
+            secrets: Vec::new(),
+        };
+        for (name, pattern) in [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json")] {
+            let found = super::build_files(&super::Program::BuiltIn(name), &call).await.unwrap();
+            assert!(found.iter().any(|p| p == pattern), "{name}: {found:?}");
+        }
+        assert!(super::build_files(&super::Program::BuiltIn("no-such"), &call).await.unwrap().is_empty());
+        assert!(!root.exists(), "no folder was made");
     }
 }

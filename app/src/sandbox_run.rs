@@ -442,22 +442,51 @@ impl Drop for ForWorkers {
     }
 }
 
-/// `program` with `args` in the sandbox of a worker that writes in `tree`, in a room of its own. The
-/// folders `writes` are writable besides, and the folders of packages `caches` are read-only where
-/// they lie outside the writable folders. The network is the one of the computer. Without bwrap,
-/// the program does not run.
-pub fn for_workers(cache: &Path, tree: &Path, writes: &[&Path], caches: &[PathBuf], program: &Path, args: &[&std::ffi::OsStr]) -> Result<ForWorkers> {
+/// What a program that scratchcrew runs for workers may reach besides the work tree.
+pub struct Reach<'a> {
+    /// Folders that it may write.
+    pub writes: &'a [&'a Path],
+    /// Folders of packages, read-only where they lie outside the writable folders.
+    pub caches: &'a [PathBuf],
+    /// It reads or writes the own caches of the build tools, so its room gets them.
+    pub own_caches: bool,
+}
+
+/// `program` with `args` in the sandbox of a worker that writes in `tree`, in a room of its own, with
+/// the folders of `reach`. The network is the one of the computer. Without bwrap, the program does
+/// not run. A failure leaves no room.
+pub fn for_workers(cache: &Path, tree: &Path, reach: &Reach, program: &Path, args: &[&std::ffi::OsStr]) -> Result<ForWorkers> {
     if !bwrap_works() {
         bail!("scratchcrew runs it for workers in bwrap, which does not work here. Install bubblewrap");
     }
     let (home, folders) = (crate::config::home()?, Folders::new(cache));
-    let room = Room::make(&folders, &home, tree)?;
+    let room = Room::for_call(&folders, &home, tree, reach.own_caches)?;
+    match in_room(cache, tree, reach, &room, (program, args)) {
+        Ok((command, view)) => Ok(ForWorkers { command, view, room, folders }),
+        Err(error) => {
+            let _ = Room::remove(&folders, &room.tmp);
+            Err(error)
+        }
+    }
+}
+
+/// The folders of packages that the sandbox shows read-only from the computer. A provider names
+/// its folders as its commands see them, so a folder at a place of the room, such as /tmp, is one
+/// of the room. A folder of the computer with the same path is another folder and stays hidden.
+fn shown_caches<'a>(caches: &'a [PathBuf], view: &View) -> Vec<&'a PathBuf> {
+    let of_room = |c: &Path| view.writable.iter().any(|w| w.place.as_ref().is_some_and(|place| c.starts_with(place)));
+    let written = |c: &Path| view.writable.iter().any(|w| w.place.is_none() && c.starts_with(&w.folder));
+    caches.iter().filter(|c| !of_room(c) && c.exists() && !written(c)).collect()
+}
+
+fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args): (&Path, &[&std::ffi::OsStr])) -> Result<(Command, View)> {
+    let (home, folders, writes) = (crate::config::home()?, Folders::new(cache), reach.writes);
     let variables = room.variables(&folders, &home, |name| std::env::var(name).ok());
     let writable = variables.iter().find(|(name, _)| name == "SCRATCHCREW_WRITABLE").map(|(_, v)| v.clone()).unwrap_or_default();
     let program_folder = program.parent().unwrap_or(Path::new("/"));
     let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &[program_folder], &room.tmp, &writable)?;
     let mut view = View::new(&inputs);
-    let shown: Vec<&PathBuf> = caches.iter().filter(|c| c.exists() && !view.writable.iter().any(|w| w.place.is_none() && c.starts_with(&w.folder))).collect();
+    let shown = shown_caches(reach.caches, &view);
     view.writable.retain(|w| w.place.as_ref().is_none_or(|p| !shown.iter().any(|c| c.starts_with(p) || p.starts_with(c))));
     view.readable.extend(shown.into_iter().cloned());
     let host = Host::from_env(&inputs)?;
@@ -480,7 +509,7 @@ pub fn for_workers(cache: &Path, tree: &Path, writes: &[&Path], caches: &[PathBu
     }
     let mut command = prepared(&view, &plan, None)?;
     command.envs(variables);
-    Ok(ForWorkers { command, view, room, folders })
+    Ok((command, view))
 }
 
 fn prepared(view: &View, plan: &Plan, net: Option<u32>) -> Result<Command> {
@@ -724,5 +753,26 @@ mod tests {
         let view = View { var_tmp: Some("/r/var-tmp".into()), ..view() };
         let plan = plan(&view, &host(), &args("--ro-bind / / --tmpfs /tmp --bind /w /w -- ls"));
         assert_eq!(refusal(&plan.args, |p| p.to_path_buf(), |_| false), None, "{:?}", plan.args);
+    }
+
+    #[test]
+    fn a_folder_of_packages_at_a_place_of_the_room_is_never_taken_from_the_computer() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-shown-{}", crate::config::random_hex(6)));
+        // The computer has folders with the paths that a provider names for its room: a build
+        // tool ran there once outside a sandbox. The sandbox must not show them over the room.
+        let (in_tmp, in_var, kotlin, of_user, written) =
+            (root.join("tmp/gradle-home/caches"), root.join("var-tmp/x"), root.join("kotlin/daemon"), root.join("m2"), root.join("state/jvm"));
+        for folder in [&in_tmp, &in_var, &kotlin, &of_user, &written] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let room = |name: &str, place: &str| Writable { folder: root.join("rooms/r").join(name), place: Some(root.join(place)) };
+        let view = View {
+            writable: vec![room("tmp", "tmp"), room("var-tmp", "var-tmp"), room("kotlin", "kotlin"), Writable { folder: root.join("state"), place: None }],
+            ..View::default()
+        };
+        let caches = vec![in_tmp, in_var, kotlin, of_user.clone(), written, root.join("missing")];
+        assert_eq!(shown_caches(&caches, &view), [&of_user], "only a folder of the computer that is no place of the room and that no command writes");
+        assert!(shown_caches(&caches, &View::default()).len() == 5, "without a room, each folder that exists is one of the computer");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -71,6 +71,13 @@ impl Seeds<'_> {
         Held::wait(file).with_context(|| format!("cannot take the lock of the {} snapshots", self.cache.name))
     }
 
+    /// The lock of a fill, which only reads the snapshot. Fills of several workers run at the same
+    /// time, and a new snapshot waits for them.
+    fn read_lock(&self) -> Result<Held> {
+        let file = flock::open(&self.root.join("lock"))?;
+        Held::wait_shared(file).with_context(|| format!("cannot take the lock of the {} snapshots", self.cache.name))
+    }
+
     /// Fills the cache `home` with the current snapshot, links each shared folder to the one in
     /// `shared`, and writes the files of the tool. Gives the number of the snapshot, or None without
     /// one.
@@ -86,7 +93,7 @@ impl Seeds<'_> {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
             std::os::unix::fs::symlink(&folder, home.join(name)).with_context(|| format!("cannot link {name} of {}", home.display()))?;
         }
-        let _held = self.lock()?;
+        let _held = self.read_lock()?;
         let Some(number) = self.current() else { return Ok(None) };
         copy(&self.snapshot(number), &home.join(self.cache.snapshot), self.cache.fixed)?;
         Ok(Some(number))

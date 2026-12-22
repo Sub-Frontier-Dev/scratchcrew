@@ -154,6 +154,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
         orchestrator,
         since,
         web_cache: web_cache.or_else(|| Some(config::state_dir().ok()?.join(scratchcrew::webcache::stats::FILE))),
+        quiet: scratchcrew::workers::quiet_after()?,
     });
     let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!("dashboard at http://{listen}/");

@@ -1,10 +1,11 @@
 //! The records of the session file of one agent, as crewhand writes them: its requests and tokens, its
-//! role, the helpers that it started and whether a turn is open. This module owns the reading of a
-//! session file. `Workers` in `workers.rs` builds the state of each worker from it.
+//! role, the helpers that it started, whether a turn is open, and what the agent does now (`Doing`).
+//! This module owns the reading of a session file. `Workers` in `workers.rs` builds the state of each worker from it.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::thinking::Thinking;
@@ -49,6 +50,81 @@ pub(crate) struct Session {
     pub in_turn: bool,
     /// The last turn ended with an error.
     pub failed: bool,
+    /// What its last records leave open.
+    pub doing: Doing,
+}
+
+/// The most characters of a call that a view shows.
+const CALL_SHOWN: usize = 160;
+
+/// What the agent of a session does, by the records that have no end yet.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Doing {
+    /// Calls of tools without a result, since `since`. crewhand records each call of an answer before
+    /// the first one runs, and their results after the last one, so the session cannot tell which of
+    /// them runs now.
+    Tools { since: f64, calls: Vec<Call> },
+    /// A request to the model, sent at `since`, without an answer yet.
+    Model { since: f64 },
+    /// Nothing is open since `since`. The worker works outside of its model, such as in the checks of
+    /// its task after a turn.
+    Nothing { since: f64 },
+}
+
+impl Default for Doing {
+    fn default() -> Doing {
+        Doing::Nothing { since: 0.0 }
+    }
+}
+
+/// A call of a tool: its name and a short form of its arguments, such as the first line of a command.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct Call {
+    pub id: String,
+    pub tool: String,
+    pub call: String,
+}
+
+impl Call {
+    fn of(data: &Value) -> Call {
+        let arguments = match &data["arguments"] {
+            Value::String(raw) => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone())),
+            other => other.clone(),
+        };
+        let command = crate::index::notes::command_of(&arguments);
+        let line = command.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        let mut call: String = line.chars().take(CALL_SHOWN).collect();
+        if line.chars().count() > CALL_SHOWN || command.trim().lines().count() > 1 {
+            call.push_str(" ...");
+        }
+        Call { id: string(&data["callId"]), tool: string(&data["name"]), call }
+    }
+}
+
+impl Doing {
+    /// The state after one record of the kind `kind`, written at `time`.
+    fn after(&mut self, kind: &str, data: &Value, time: f64) {
+        match kind {
+            // A compaction runs inside the request of a step, and the request goes on after it.
+            "step/start" | "compaction/start" | "compaction/summary" | "compaction/end" => *self = Doing::Model { since: time },
+            "assistant/message" | "turn/end" => *self = Doing::Nothing { since: time },
+            "tool/call" => match self {
+                Doing::Tools { calls, .. } => calls.push(Call::of(data)),
+                Doing::Model { .. } | Doing::Nothing { .. } => *self = Doing::Tools { since: time, calls: vec![Call::of(data)] },
+            },
+            "tool/result" => {
+                if let Doing::Tools { calls, .. } = self {
+                    let id = &data["message"]["toolCallId"];
+                    calls.retain(|c| id.as_str() != Some(c.id.as_str()));
+                    if calls.is_empty() {
+                        *self = Doing::Nothing { since: time };
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The start of a helper, as the session of its parent records it.
@@ -126,12 +202,14 @@ pub(crate) fn parse_session(text: &str) -> Session {
         if time > 0.0 {
             session.last = session.last.max(time);
         }
+        session.doing.after(kind, &data, time);
         match kind {
             "session" => {
                 session.id = record["id"].as_str().unwrap_or("").to_string();
                 session.cwd = record["cwd"].as_str().unwrap_or("").to_string();
                 session.created = seconds(&record["createdAt"]);
                 session.last = session.last.max(session.created);
+                session.doing = Doing::Nothing { since: session.created };
             }
             "system/message" if session.role.is_none() => {
                 session.role = role_in_prompt(&text_of(&data["message"]["content"]));
@@ -251,5 +329,58 @@ mod tests {
         assert_eq!((again.in_turn, again.failed), (true, false));
         // A record that is cut in the middle of a write names no helper.
         assert!(parse_session(&[head, &catalog[..catalog.len() - 40]].join("\n")).helpers.is_empty());
+    }
+
+    #[test]
+    fn a_session_tells_the_calls_and_the_request_that_have_no_end() {
+        let record = |kind: &str, seconds: u64, data: Value| serde_json::json!({"type": kind, "time": seconds * 1000, "data": data}).to_string();
+        let call = |seconds, id: &str, name: &str, arguments: &str| record("tool/call", seconds, serde_json::json!({"callId": id, "name": name, "arguments": arguments}));
+        let result = |seconds, id: &str| record("tool/result", seconds, serde_json::json!({"message": {"role": "tool", "toolCallId": id, "content": []}}));
+        let shown = |id: &str, tool: &str, call: &str| Call { id: id.into(), tool: tool.into(), call: call.into() };
+        let long = "x".repeat(200);
+        let head = r#"{"type":"session","id":"session-1","createdAt":1000000,"cwd":"/w/coder-AbC123"}"#.to_string();
+        let step = record("step/start", 1010, serde_json::json!({}));
+        let answer = record("assistant/message", 1020, serde_json::json!({"message": {"content": []}}));
+        let build = call(1021, "c1", "bash", r#"{"description": "test", "command": "  \n./gradlew test --info\necho done"}"#);
+        let read = call(1021, "c2", "read", r#"{"file_path": "/w/a.kt"}"#);
+        let cases: Vec<(&str, Vec<String>, Doing)> = vec![
+            ("only the head", vec![head.clone()], Doing::Nothing { since: 1000.0 }),
+            ("a request without an answer", vec![head.clone(), step.clone()], Doing::Model { since: 1010.0 }),
+            (
+                "two calls without results",
+                vec![head.clone(), step.clone(), answer.clone(), build.clone(), read.clone()],
+                Doing::Tools { since: 1021.0, calls: vec![shown("c1", "bash", "./gradlew test --info ..."), shown("c2", "read", r#"{"file_path":"/w/a.kt"}"#)] },
+            ),
+            (
+                "one of them has its result",
+                vec![head.clone(), step.clone(), answer.clone(), build.clone(), read.clone(), result(1300, "c2")],
+                Doing::Tools { since: 1021.0, calls: vec![shown("c1", "bash", "./gradlew test --info ...")] },
+            ),
+            ("all have their results", vec![head.clone(), step.clone(), answer.clone(), build.clone(), result(1300, "c1")], Doing::Nothing { since: 1300.0 }),
+            (
+                "a compaction inside the request of a step",
+                vec![head.clone(), step.clone(), record("compaction/start", 1011, serde_json::json!({})), record("compaction/end", 1015, serde_json::json!({"failed": false}))],
+                Doing::Model { since: 1015.0 },
+            ),
+            (
+                "the end of a turn",
+                vec![head.clone(), step.clone(), record("turn/end", 1400, serde_json::json!({"reason": {"kind": "completed"}}))],
+                Doing::Nothing { since: 1400.0 },
+            ),
+            (
+                "arguments that are no JSON, and a long command",
+                vec![
+                    head.clone(),
+                    step.clone(),
+                    answer.clone(),
+                    call(1021, "c3", "bash", r#"{"command": "ls -la /home/x"#),
+                    call(1021, "c4", "bash", &format!(r#"{{"command": "{long}"}}"#)),
+                ],
+                Doing::Tools { since: 1021.0, calls: vec![shown("c3", "bash", r#"{"command": "ls -la /home/x"#), shown("c4", "bash", &format!("{} ...", &long[..160]))] },
+            ),
+        ];
+        for (name, lines, doing) in cases {
+            assert_eq!(parse_session(&lines.join("\n")).doing, doing, "{name}");
+        }
     }
 }

@@ -106,8 +106,20 @@ stopped=0; wait $! || stopped=$?
 ! grep -q 'a command runs' <<<"$(env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" workers)" || fail "a command of the stopped worker still runs"
 [ -d "$(sed -n 's/^worktree: //p' "$dir/stop.out")" ] || fail "the work tree of the stopped worker is gone"
 
+# A worker in a long call is quiet and names the call. Only a worker whose processes are gone without an end is lost.
+printf '## Task\n\nPROBE-BASH: sleep 30\nPROBE-READ: %s\n' "$dir/hard.md" >"$dir/quiet.md"
+set -m
+run coder "$dir/quiet.md" TMPDIR="$dir/tmp" SCRATCHCREW_CACHE_DIR="$dir/cache" >/dev/null 2>"$dir/quiet.err" &
+quiet=$!
+set +m
+SCRATCHCREW_QUIET=1 workers_show "$dir/quiet.txt" '^w-[^ ]*  coder  .*  quiet [0-9]* min in a call of bash (sleep 30), ' || fail "a worker in a long call is not quiet: $(cat "$dir/quiet.txt")"
+id=$(grep '^w-.*  quiet .*sleep 30' "$dir/quiet.txt" | grep -o '^w-[^ ]*' | head -1)
+kill -KILL -- "-$quiet"
+{ wait "$quiet" || true; } 2>/dev/null
+SCRATCHCREW_QUIET=1 workers_show "$dir/lost.txt" "^$id  coder  .*  lost " || fail "a worker whose processes are gone is not lost: $(cat "$dir/lost.txt")"
+
 printf '## Task\n\nCONTEXT-NOTE: read a file.\n' >"$dir/context.md"
 out=$(run coder "$dir/context.md" 2>"$dir/err") || fail "the coder with a full context failed: $(tail -3 "$dir/err")"
 grep -q 'Context note: 60% of your context window is in use' <<<"$out" || fail "no context note: $out"
 grep -q '^scratchcrew-usage: role=coder requests=2 input=60010 ' "$dir/err" || fail "wrong token count: $(grep scratchcrew-usage "$dir/err")"
-echo "ok: the report gate, the resumes, the hard limit, the inspection, the notes, the nudge, the context note, the stop without the graph program, an update of scratchcrew during a run and the end at a signal work"
+echo "ok: the report gate, the resumes, the hard limit, the inspection, the notes, the nudge, the context note, the stop without the graph program, an update of scratchcrew during a run, the end at a signal, and the quiet and lost states work"

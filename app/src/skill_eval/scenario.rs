@@ -132,6 +132,21 @@ pub(crate) struct Escalated {
     pub worktree: Option<String>,
 }
 
+/// The state of a worker from its word, such as `running`. A state with more fields than its word is not one that a scenario file can name.
+fn state_of_word<'de, D: serde::Deserializer<'de>>(from: D) -> Result<crate::workers::WorkerState, D::Error> {
+    let word = String::deserialize(from)?;
+    crate::workers::WorkerState::deserialize(serde::de::value::MapDeserializer::<_, D::Error>::new(std::iter::once(("state", word))))
+}
+
+fn word_of_state<S: serde::Serializer>(state: &crate::workers::WorkerState, to: S) -> Result<S::Ok, S::Error> {
+    #[derive(Deserialize)]
+    struct Word {
+        state: String,
+    }
+    let word = serde_json::to_value(state).and_then(serde_json::from_value::<Word>).map_err(serde::ser::Error::custom)?;
+    to.serialize_str(&word.state)
+}
+
 /// A worker as `scratchcrew workers` shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +154,7 @@ pub(crate) struct View {
     pub id: String,
     pub role: String,
     pub task: u64,
+    #[serde(deserialize_with = "state_of_word", serialize_with = "word_of_state")]
     pub state: crate::workers::WorkerState,
     pub minutes: u64,
     pub last_answer_minutes: u64,

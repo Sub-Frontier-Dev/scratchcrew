@@ -12,7 +12,7 @@ Open `http://127.0.0.1:8899/`. The page listens on `127.0.0.1` only, because its
 
 The page shows:
 
-- A header with the time of the run, the workers that run now, the workers that wait for another worker, the tokens, and the tokens per second right now.
+- A header with the time of the run, the workers that run now and how many of them are quiet, the workers that wait for another worker, the tokens, and the tokens per second right now.
 - A timeline with one bar for each worker, colored by role. It shows at once how much runs in parallel and where a chain waits. The bar of a worker that waits now is pale.
 - A graph of which worker started which, and of the tasks of the plan with the state of each one.
 - A table of workers with role, model, task, status, time, requests, tokens and the share of the context window that the last request used.
@@ -28,11 +28,21 @@ The model server can name the model that answered and the provider that served i
 
 A worker can start another worker of its own and wait for it. A coder with `REVIEW=1` waits for the task-reviewer of its change, and a worker that asks the planner a question waits for the answer. The worker that it started names it as its parent in the event log. While that worker runs, and the model of the waiting worker gives no answer, the state of the waiting worker is `waiting` and not `running`. The table names the role that it waits for and the time of the wait. The detail of the worker links to that worker. In the JSON of `/api/run`, `waits_for` of such a worker holds the `id` and the `role` of the other worker and the time `since` of its start, and `waiting` counts the workers that wait. A long wait never makes a worker `lost`. When the other worker ends, the waiting worker is `running` again.
 
+A worker is `lost` only when its process is gone and it wrote no end. The start line of the event log records the process of the worker and the time at which that process started. So a new process that later gets the same number does not count as the worker. A worker that leads a process group runs as long as a process of its group runs. If the record cannot tell, for example in an event log without the start time, the worker counts as running. This is the safe answer, because the orchestrator starts a lost worker again, and a second start throws the work of a worker away.
+
+A worker can be silent for a long time and still work, for example while a build or a test suite runs, or while a slow model writes its answer. If its process runs, but its session has no new record for the quiet time, the state of the worker is `quiet`. The line then names what the session shows open:
+
+- the tool calls without a result, with the tool and the first line of the command, for example `quiet 40 min in a call of bash (./gradlew test)`,
+- `waits for the model` for a request without an answer,
+- `nothing open in its session` when the worker works outside of its model, for example on the checks of its task.
+
+The worker harness records all calls of one answer before the first one runs. With several open calls, the line names the first one and the count of the others. `scratchcrew worker ID` shows the command that runs now. A quiet worker needs no action. Silence alone never makes a worker `lost`. In the JSON, a quiet worker has `doing` beside `state`, with `kind` (`tools`, `model` or `nothing`), `since`, and for `tools` the `calls`, each with `tool` and `call`. `quiet` of `/api/run` counts the quiet workers, and `running` counts them too.
+
 A helper is a worker that another worker starts with a tool, for example a researcher that a reviewer asks. The orchestrator does not start it, so the event log does not name it. The page finds it in the session of the worker that started it, also when that worker ran in its own work tree, and also when it was itself a helper. All runs of one computer keep their sessions in one folder. A helper that no worker of this run started is a helper of another run, and the page leaves it out. The column `helpers` of a worker shows how many helpers it started and their output tokens. A click on the count opens the helpers below the worker, in the table and in the timeline. The button above the table opens all of them.
 
 Each start line of the event log has a field `setup` with the milliseconds of the steps before the first request of the worker: `model_ms` for the choice of the model and the work folder, `index_ms` for the code index, `sandbox_ms` for the sandbox, and `launch_ms` for the launch of the harness. If workers start slowly, these numbers name the step.
 
-The numbers in the row of a worker are its own, without its helpers. The totals of the run and the tables by role and by model count each helper as a worker of its role and model. The header shows the workers and the helpers apart, and says how many output tokens the helpers wrote. A helper runs while its parent waits for it, so the count of workers that run at once leaves the helpers out. In the JSON of `/api/run`, a helper is an entry of `workers` with `"helper": true` and the id of its parent in `parent`. `helpers` of a worker and of the run gives the count, the requests and tokens, and the count for each role and model. A helper has no exit status. It is `running` while its turn is open and its parent runs, `failed` if its last turn ended with an error, and `lost` if its turn is open but its parent ended.
+The numbers in the row of a worker are its own, without its helpers. The totals of the run and the tables by role and by model count each helper as a worker of its role and model. The header shows the workers and the helpers apart, and says how many output tokens the helpers wrote. A helper runs while its parent waits for it, so the count of workers that run at once leaves the helpers out. In the JSON of `/api/run`, a helper is an entry of `workers` with `"helper": true` and the id of its parent in `parent`. `helpers` of a worker and of the run gives the count, the requests and tokens, and the count for each role and model. A helper has no exit status. It is `running` while its turn is open and its parent runs, `quiet` if such a turn has no new record for the quiet time, `failed` if its last turn ended with an error, and `lost` if its turn is open but its parent ended.
 
 Useful options:
 
@@ -42,6 +52,7 @@ Useful options:
 | `--scheduler URL` | The address of [scratchcrew scheduler](scheduler.md), to show the state of each model |
 | `--since SECONDS` | Show only workers that started after this time, in seconds since 1970 |
 | `--events FILE`, `--sessions DIR` | Where the event log and the sessions are, if you moved them |
+| `SCRATCHCREW_QUIET=SECONDS` | The quiet time: a worker whose process runs and whose session has no new record for this long is `quiet`. Default 1800, that is 30 minutes. `scratchcrew workers` reads it too. |
 
 An agent can read the same numbers as JSON from `/api/run`, and from `/api/workers/ID` for one worker. With `?messages=1`, the second one also gives the messages of its session.
 
@@ -53,7 +64,7 @@ The orchestrator needs the same data as text.
 
 | Command | Result |
 |---|---|
-| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. A worker that waits for a worker that it started names it, for example `waiting 5 min for task-reviewer w-2, 60 min in all`. A worker that was lost, for example at a crash of the computer, stays in the list for an hour. `--all` lists the workers that ended and the ones that were lost earlier too. The list leaves out the helpers of a worker. The dashboard shows them. |
+| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. A worker that waits for a worker that it started names it, for example `waiting 5 min for task-reviewer w-2, 60 min in all`. A quiet worker names what it does, for example `quiet 40 min in a call of bash (./gradlew test), 60 min in all`. A worker that was lost, for example at a crash of the computer, stays in the list for an hour. `--all` lists the workers that ended and the ones that were lost earlier too. The list leaves out the helpers of a worker. The dashboard shows them. |
 | `scratchcrew worker ID` | The same line, and the last messages of the worker: its thinking, its tool calls and the results. `--messages N` sets how many. |
 
 The id of a worker comes from `scratchcrew workers`.

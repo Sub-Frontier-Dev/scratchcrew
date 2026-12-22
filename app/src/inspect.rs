@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::delegate::is_worker;
 use crate::procs;
-use crate::workers::{WorkerState, WorkerView, Workers, now, sessions_folder};
+use crate::workers::{Doing, WorkerState, WorkerView, Workers, now, quiet_after, sessions_folder};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Running {
@@ -19,7 +19,7 @@ pub(crate) struct Running {
 
 fn reader() -> Result<Workers> {
     let sessions = sessions_folder().context("no sessions folder: set HOME or SCRATCHCREW_WORKER_HOME")?;
-    Ok(Workers::new(crate::events::path(), sessions, None))
+    Ok(Workers::new(crate::events::path(), sessions, None, quiet_after()?))
 }
 
 /// True if the arguments start a command of a tool: a sandbox, a memory scope or a shell with -c.
@@ -104,11 +104,7 @@ pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections
         _ => "-".into(),
     };
     let last = worker.last_request.map_or("no answer yet".to_string(), |t| format!("last answer {} ago", minutes(at - t)));
-    let state = serde_json::to_value(worker.state).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-    let time = match &worker.waits_for {
-        Some(wait) => format!("{state} {} for {} {}, {} in all", minutes(at - wait.since), wait.role, wait.id, minutes(worker.seconds)),
-        None => format!("{state} {}", minutes(worker.seconds)),
-    };
+    let time = state_text(worker, at);
     // The configured model shows only with the names of its server, which a person cannot guess.
     let served = worker.served.as_ref().map_or(String::new(), |s| format!(", model {} {}", worker.model, s.text));
     let mut out = format!(
@@ -131,14 +127,37 @@ pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections
     out
 }
 
+/// The state of the worker and its time, with what it waits for or what keeps it quiet.
+fn state_text(worker: &WorkerView, at: f64) -> String {
+    let word = serde_json::to_value(&worker.state).ok().and_then(|v| v["state"].as_str().map(str::to_string)).unwrap_or_default();
+    let all = minutes(worker.seconds);
+    match (&worker.state, &worker.waits_for) {
+        (WorkerState::Waiting, Some(wait)) => format!("{word} {} for {} {}, {all} in all", minutes(at - wait.since), wait.role, wait.id),
+        (WorkerState::Quiet { doing }, _) => format!("{word} {}, {all} in all", doing_text(doing, at)),
+        (WorkerState::Running | WorkerState::Waiting | WorkerState::Lost | WorkerState::Done | WorkerState::Failed, _) => format!("{word} {all}"),
+    }
+}
+
+fn doing_text(doing: &Doing, at: f64) -> String {
+    match doing {
+        Doing::Tools { since, calls } => {
+            let first = calls.first().map_or(String::new(), |c| format!(" of {} ({})", c.tool, c.call));
+            let more = if calls.len() > 1 { format!(" and {} more", calls.len() - 1) } else { String::new() };
+            format!("{} in a call{first}{more}", minutes(at - since))
+        }
+        Doing::Model { since } => format!("{}, waits for the model", minutes(at - since)),
+        Doing::Nothing { since } => format!("{}, nothing open in its session", minutes(at - since)),
+    }
+}
+
 /// How long the list shows a lost worker after its last sign of life. Later it is history, and
 /// `--all` shows it.
 const LOST_SHOWN: f64 = 3600.0;
 
 /// A worker of the short list: one that runs or waits, or one that was lost a short time ago.
 fn listed(view: &WorkerView, at: f64) -> bool {
-    match view.state {
-        WorkerState::Running | WorkerState::Waiting => true,
+    match &view.state {
+        WorkerState::Running | WorkerState::Waiting | WorkerState::Quiet { .. } => true,
         WorkerState::Lost => at - view.last_request.unwrap_or(view.start) < LOST_SHOWN,
         WorkerState::Done | WorkerState::Failed => false,
     }
@@ -150,7 +169,7 @@ pub fn list(all: bool) -> Result<String> {
     let at = now();
     let children = procs::children();
     let mut out = String::new();
-    for view in Workers::views(&workers, &sessions, at) {
+    for view in Workers::views(&workers, &sessions, at, reader.quiet()) {
         // A helper is part of the work of its parent. The dashboard shows it.
         if !view.helper && (all || listed(&view, at)) {
             out += &describe(&view, at, &children);
@@ -223,7 +242,7 @@ pub(crate) fn noted(id: &str) -> String {
 mod tests {
     use super::*;
     use crate::thinking::Split;
-    use crate::workers::Wait;
+    use crate::workers::{Call, Wait};
 
     #[test]
     fn the_short_list_drops_a_lost_worker_an_hour_after_its_last_sign() {
@@ -231,6 +250,7 @@ mod tests {
         let at = 10_000.0;
         assert!(listed(&view(WorkerState::Running, 0.0, None), at), "a worker that runs is listed, however long");
         assert!(listed(&view(WorkerState::Waiting, 0.0, Some(0.0)), at), "a worker that waits is listed, however long ago its last answer came");
+        assert!(listed(&view(WorkerState::Quiet { doing: Doing::Model { since: 0.0 } }, 0.0, Some(0.0)), at), "a quiet worker lives");
         assert!(listed(&view(WorkerState::Lost, 0.0, Some(at - 3599.0)), at), "lost a short time ago");
         assert!(!listed(&view(WorkerState::Lost, 0.0, Some(at - 3600.0)), at), "lost long ago");
         assert!(listed(&view(WorkerState::Lost, at - 60.0, None), at), "lost before its first answer: the start counts");
@@ -293,6 +313,20 @@ mod tests {
         let waits_for = Some(Wait { id: "w-2".into(), role: "task-reviewer".into(), since: 1000.0 + 300.0 });
         let line = describe(&WorkerView { state: WorkerState::Waiting, waits_for, ..worker.clone() }, 1000.0 + 600.0, &std::collections::HashMap::new());
         assert_eq!(line, "w-1  coder  task 4  waiting 5 min for task-reviewer w-2, 60 min in all  last answer 10 min ago  40 requests, 9000 output tokens, context 42%\n");
+        let at = 1000.0 + 600.0;
+        let call = |id: &str, call: &str| Call { id: id.into(), tool: "bash".into(), call: call.into() };
+        let cases = [
+            (Doing::Tools { since: at - 2400.0, calls: vec![call("c1", "./gradlew test")] }, "quiet 40 min in a call of bash (./gradlew test), 60 min in all"),
+            (Doing::Tools { since: at - 2400.0, calls: vec![call("c1", "make"), call("c2", "ls")] }, "quiet 40 min in a call of bash (make) and 1 more, 60 min in all"),
+            (Doing::Model { since: at - 2400.0 }, "quiet 40 min, waits for the model, 60 min in all"),
+            (Doing::Nothing { since: at - 2400.0 }, "quiet 40 min, nothing open in its session, 60 min in all"),
+        ];
+        for (doing, text) in cases {
+            let line = describe(&WorkerView { state: WorkerState::Quiet { doing }, ..worker.clone() }, at, &std::collections::HashMap::new());
+            assert_eq!(line, format!("w-1  coder  task 4  {text}  last answer 10 min ago  40 requests, 9000 output tokens, context 42%\n"));
+        }
+        let line = describe(&WorkerView { state: WorkerState::Lost, ..worker.clone() }, at, &std::collections::HashMap::new());
+        assert!(line.starts_with("w-1  coder  task 4  lost 60 min  "), "{line}");
         let split = Split { thinking: 6000, thinking_estimated: 6000, output_split: 9000 };
         let line = describe(&WorkerView { split, ..worker }, 1000.0 + 600.0, &std::collections::HashMap::new());
         assert!(line.contains("40 requests, 9000 output tokens, of it thinking ~6000 (67%, estimated), context 42%"), "{line}");

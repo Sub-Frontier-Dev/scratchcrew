@@ -418,7 +418,7 @@ struct Plan {
     arrived: Vec<(String, String)>,
 }
 
-pub(super) fn command_of(arguments: &Value) -> String {
+pub(crate) fn command_of(arguments: &Value) -> String {
     match arguments {
         Value::String(text) => text.clone(),
         other => other["command"].as_str().map_or_else(|| other.to_string(), str::to_string),

@@ -35,6 +35,8 @@ pub struct Sources {
     pub orchestrator: Option<PathBuf>,
     pub since: Option<f64>,
     pub web_cache: Option<PathBuf>,
+    /// See [`crate::workers::quiet_after`].
+    pub quiet: Duration,
 }
 
 pub struct Dash {
@@ -45,14 +47,14 @@ pub struct Dash {
 
 impl Dash {
     pub fn new(sources: Sources) -> Arc<Dash> {
-        let workers = Workers::new(sources.events.clone(), sources.sessions.clone(), sources.since);
+        let workers = Workers::new(sources.events.clone(), sources.sessions.clone(), sources.since, sources.quiet);
         Arc::new(Dash { sources, workers, client: reqwest::Client::new() })
     }
 
     pub fn snapshot(&self) -> Value {
         let at = now();
         let (workers, sessions) = self.workers.workers();
-        let views = Workers::views(&workers, &sessions, at);
+        let views = Workers::views(&workers, &sessions, at, self.workers.quiet());
         // A helper works inside the time of its parent, so only the other workers count as running.
         let (peak, series) = at_once(views.iter().filter(|w| !w.helper));
         let (helpers, below) = Helpers::of(&views);
@@ -76,8 +78,7 @@ impl Dash {
         }
         let start = views.iter().map(|w| w.start).reduce(f64::min);
         let end = views.iter().map(|w| w.start + w.seconds).reduce(f64::max);
-        let count = |state: WorkerState| views.iter().filter(|w| !w.helper && w.state == state).count();
-        let (running, waiting) = (count(WorkerState::Running), count(WorkerState::Waiting));
+        let (running, quiet, waiting) = counts(&views);
         let plan = Self::plan(&workers, &views);
         let mut list: Vec<Value> = views.iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
         for (w, view) in list.iter_mut().zip(&views) {
@@ -89,6 +90,7 @@ impl Dash {
             "start": start,
             "end": end,
             "running": running,
+            "quiet": quiet,
             "waiting": waiting,
             "peak": peak,
             "output_per_second": recent as f64 / RECENT,
@@ -220,6 +222,21 @@ fn at_once<'a>(views: impl Iterator<Item = &'a WorkerView>) -> (i64, Vec<Value>)
     (peak, series)
 }
 
+/// The workers that run now, the quiet ones among them, and the ones that wait. A helper works inside
+/// the time of its parent, so it does not count.
+fn counts(views: &[WorkerView]) -> (usize, usize, usize) {
+    let (mut running, mut quiet, mut waiting) = (0, 0, 0);
+    for view in views.iter().filter(|w| !w.helper) {
+        match &view.state {
+            WorkerState::Running => running += 1,
+            WorkerState::Quiet { .. } => (running, quiet) = (running + 1, quiet + 1),
+            WorkerState::Waiting => waiting += 1,
+            WorkerState::Lost | WorkerState::Done | WorkerState::Failed => {}
+        }
+    }
+    (running, quiet, waiting)
+}
+
 /// The helpers of the run, or the ones below one worker at any depth: how many, on which roles and
 /// models, and their requests and tokens. The totals of the run hold these numbers too. The numbers
 /// of the worker above do not.
@@ -264,7 +281,7 @@ impl Helpers {
 
     fn add(&mut self, helper: &WorkerView) {
         self.count += 1;
-        self.running += u64::from(helper.state == WorkerState::Running);
+        self.running += u64::from(helper.state.lives());
         self.requests += helper.requests;
         self.input += helper.input;
         self.output += helper.output;
@@ -345,6 +362,7 @@ pub async fn serve(dash: Arc<Dash>, listener: tokio::net::TcpListener, cancel: C
 mod tests {
     use super::*;
     use crate::run::state::State;
+    use crate::workers::QUIET;
 
     #[test]
     fn a_task_of_the_plan_shows_the_state_that_scratchcrew_run_gave_it() {
@@ -368,8 +386,15 @@ mod tests {
             state.tasks.insert(n, crate::run::state::Task { state: task_state, ..crate::run::state::Task::new("coder") });
         }
         state.save(&crate::run::folder::RunFolder::of(&plan).state()).unwrap();
-        let dash =
-            Dash::new(Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None });
+        let dash = Dash::new(Sources {
+            events: Some(dir.join("events.jsonl")),
+            sessions: dir.join("sessions"),
+            scheduler: None,
+            orchestrator: None,
+            since: Some(0.0),
+            web_cache: None,
+            quiet: QUIET,
+        });
         let run = dash.snapshot();
         let shown: Vec<(u64, String)> =
             run["plan"]["tasks"].as_array().unwrap().iter().map(|t| (t["number"].as_u64().unwrap(), t["state"].as_str().unwrap().to_string())).collect();
@@ -409,6 +434,7 @@ mod tests {
             orchestrator: None,
             since: Some(0.0),
             web_cache: Some(dir.join("web-cache.json")),
+            quiet: QUIET,
         });
         std::fs::write(dir.join("web-cache.json"), r#"{"total":{"hits":9},"workers":{"w-1":{"hits":2,"misses":1,"hit_bytes":10},"w-x":{"hits":7}},"entries":3}"#).unwrap();
         let run = dash.snapshot();
@@ -429,21 +455,39 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_that_waits_for_its_review_does_not_count_as_running() {
+    fn a_worker_that_waits_for_its_review_does_not_count_as_running_and_a_quiet_one_does() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", crate::config::random_hex(4)));
-        std::fs::create_dir_all(&dir).unwrap();
+        // The session of w-3 ends in a call of a build that has no result yet.
+        let quiet = dir.join("sessions/--w3--/session-3");
+        std::fs::create_dir_all(&quiet).unwrap();
+        let lines = [
+            r#"{"type":"session","id":"session-3","createdAt":1000000,"cwd":"/w/coder-AbC123"}"#,
+            r#"{"type":"tool/call","time":1001000,"data":{"callId":"c1","name":"bash","arguments":"{\"command\": \"make test\"}"}}"#,
+        ];
+        std::fs::write(quiet.join("session.v4.jsonl"), lines.join("\n")).unwrap();
         let events = [
             r#"{"time":1000,"event":"start","id":"w-1","role":"coder","model":"m"}"#,
             r#"{"time":1100,"event":"start","id":"w-2","role":"task-reviewer","model":"m","parent":"w-1"}"#,
+            r#"{"time":1000,"event":"start","id":"w-3","role":"coder","model":"m","session":"session-3"}"#,
         ];
         std::fs::write(dir.join("events.jsonl"), events.join("\n") + "\n").unwrap();
-        let sources = Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None };
+        let sources = Sources {
+            events: Some(dir.join("events.jsonl")),
+            sessions: dir.join("sessions"),
+            scheduler: None,
+            orchestrator: None,
+            since: Some(0.0),
+            web_cache: None,
+            quiet: QUIET,
+        };
         let run = Dash::new(sources).snapshot();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!((&run["running"], &run["waiting"]), (&json!(1), &json!(1)));
-        let (coder, reviewer) = (&run["workers"][0], &run["workers"][1]);
+        assert_eq!((&run["running"], &run["quiet"], &run["waiting"]), (&json!(2), &json!(1), &json!(1)));
+        let worker = |id: &str| run["workers"].as_array().unwrap().iter().find(|w| w["id"] == id).unwrap().clone();
+        let (coder, reviewer, quiet) = (worker("w-1"), worker("w-2"), worker("w-3"));
         assert_eq!((&coder["state"], &coder["waits_for"]), (&json!("waiting"), &json!({"id": "w-2", "role": "task-reviewer", "since": 1100.0})));
         assert_eq!((&reviewer["state"], &reviewer["waits_for"]), (&json!("running"), &Value::Null));
+        assert_eq!((&quiet["state"], &quiet["doing"]), (&json!("quiet"), &json!({"kind": "tools", "since": 1001.0, "calls": [{"id": "c1", "tool": "bash", "call": "make test"}]})));
     }
 
     fn write_session(dir: &std::path::Path, n: u32, role: &str, content: &str, usage: &str) {
@@ -487,6 +531,7 @@ mod tests {
             orchestrator: Some(dir.join("claude.jsonl")),
             since: Some(0.0),
             web_cache: None,
+            quiet: QUIET,
         });
         let run = dash.snapshot();
         let detail = dash.detail("w-2", false).unwrap();
@@ -548,7 +593,15 @@ mod tests {
             events.push_str(&format!("{{\"time\":{end},\"event\":\"end\",\"id\":\"{id}\",\"status\":0}}\n"));
         }
         std::fs::write(dir.join("events.jsonl"), events).unwrap();
-        Dash::new(Sources { events: Some(dir.join("events.jsonl")), sessions: dir.join("sessions"), scheduler: None, orchestrator: None, since: Some(0.0), web_cache: None })
+        Dash::new(Sources {
+            events: Some(dir.join("events.jsonl")),
+            sessions: dir.join("sessions"),
+            scheduler: None,
+            orchestrator: None,
+            since: Some(0.0),
+            web_cache: None,
+            quiet: QUIET,
+        })
     }
 
     #[test]

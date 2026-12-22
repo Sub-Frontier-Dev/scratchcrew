@@ -38,7 +38,7 @@ fn view(v: &View) -> WorkerView {
         id: v.id.clone(),
         role: v.role.clone(),
         task_no: Some(v.task),
-        state: v.state,
+        state: v.state.clone(),
         seconds: v.minutes as f64 * 60.0,
         last_request: Some(AT - v.last_answer_minutes as f64 * 60.0),
         requests: v.requests,

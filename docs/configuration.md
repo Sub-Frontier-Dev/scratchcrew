@@ -313,6 +313,7 @@ The sandbox of the commands of workers. [Isolation](isolation.md) explains what 
 | `memory_max_mb` | `0` | The most memory of each command, in MB. `0` means no limit. |
 | `host_network` | `[]` | Roles whose commands share the network of the computer. Other roles get a network of their own. |
 | `host_ports` | `[]` | TCP ports on the loopback of the computer that the commands of every role reach |
+| `containers_keep_user` | `true` | On a Podman service without root, your user has the same id inside each container that a worker makes, as with Docker. `false` leaves the users as Podman maps them. See [isolation](isolation.md). |
 
 These variables do the same for one call. A variable wins over a setting. Separate the entries of a list with `:`.
 

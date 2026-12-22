@@ -15,6 +15,9 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
                 "/containers/theirs/json" => ("200 OK", r#"{"Config":{"Labels":{"scratchcrew.owner":"room-b"}}}"#),
                 "/containers/old/json" => ("200 OK", r#"{"Config":{"Labels":null}}"#),
                 "/containers/gone/json" => ("404 Not Found", r#"{"message":"no such container"}"#),
+                "/images/sonarr:4/json" => ("200 OK", r#"{"Config":{"User":""}}"#),
+                "/images/db/json" => ("200 OK", r#"{"Config":{"User":"postgres"}}"#),
+                "/images/unknown/json" => ("404 Not Found", r#"{"message":"no such image"}"#),
                 t if t.starts_with("/containers/json?all=1&filters=") => {
                     ("200 OK", r#"[{"Id":"c1","Labels":{"scratchcrew.room":"room-a.1"}},{"Id":"c2","Labels":{"scratchcrew.room":"gone.2"}}]"#)
                 }
@@ -46,7 +49,16 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
     let calls = Arc::new(Mutex::new(Vec::new()));
     tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
-    let ctx = Socket { upstream: upstream.clone(), owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None };
+    let ctx = Socket {
+        upstream: upstream.clone(),
+        owner: "room-a".into(),
+        room: "room-a.1".into(),
+        folder: dir.clone(),
+        tmp: dir.join("tmp"),
+        own: own.clone(),
+        net: None,
+        keep_user: false,
+    };
     let serving = tokio::spawn(serve(UnixListener::bind(&own).unwrap(), ctx));
     let record = calls.clone();
 
@@ -130,7 +142,7 @@ async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_wai
         }
     });
     let own = dir.join("c.sock");
-    let ctx = Socket { upstream, owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None };
+    let ctx = Socket { upstream, owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None, keep_user: false };
     let serving = tokio::spawn(serve_room(ctx));
     let mut seen = false;
     for _ in 0..20 {
@@ -143,4 +155,55 @@ async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_wai
     serving.abort();
     std::fs::remove_dir_all(&base).unwrap();
     assert!(seen, "the socket was not there within a second");
+}
+
+#[tokio::test]
+async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::config::random_hex(6)));
+    let dir = base.join("room-a.1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
+    let ctx = Socket {
+        upstream: upstream.clone(),
+        owner: "room-a".into(),
+        room: "room-a.1".into(),
+        folder: dir.clone(),
+        tmp: dir.join("tmp"),
+        own: own.clone(),
+        net: None,
+        keep_user: true,
+    };
+    let serving = tokio::spawn(serve(UnixListener::bind(&own).unwrap(), ctx));
+    let create = |path: &str, body: &str| format!("POST {path} HTTP/1.1\r\nHost: d\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    let sent = |body: &str| {
+        let calls = calls.lock().unwrap();
+        let line = calls.iter().rev().find(|call| call.contains("/containers/create") && call.contains(body)).cloned();
+        serde_json::from_str::<Value>(line.unwrap_or_else(|| panic!("no call with {body} in {calls:?}")).split_once(" {").map(|(_, rest)| format!("{{{rest}")).unwrap().as_str())
+            .unwrap()
+    };
+    // An image without a user starts as root, and the user of the service keeps its id.
+    assert!(call(&own, &create("/v1.41/containers/create", r#"{"Image":"sonarr:4","Env":["PUID=1000"]}"#)).await.starts_with("HTTP/1.1 200"));
+    let made = sent("PUID=1000");
+    assert_eq!((&made["User"], &made["HostConfig"]["UsernsMode"]), (&serde_json::json!("0:0"), &serde_json::json!("keep-id")));
+    // An image with a user starts as that user.
+    assert!(call(&own, &create("/v1.41/containers/create", r#"{"Image":"db","Env":["A=1"]}"#)).await.starts_with("HTTP/1.1 200"));
+    assert_eq!(sent("A=1")["User"], "postgres");
+    // The Podman API has its own names.
+    assert!(call(&own, &create("/v5.0.0/libpod/containers/create", r#"{"image":"db","env":{"B":"2"}}"#)).await.starts_with("HTTP/1.1 200"));
+    let made = sent(r#""B":"2""#);
+    assert_eq!((&made["user"], &made["userns"]["nsmode"]), (&serde_json::json!("postgres"), &serde_json::json!("keep-id")));
+    // A body with its own namespace, and an image that the service does not know, pass as they are.
+    assert!(call(&own, &create("/v1.41/containers/create", r#"{"Image":"db","Env":["C=3"],"HostConfig":{"UsernsMode":"host"}}"#)).await.starts_with("HTTP/1.1 200"));
+    let made = sent("C=3");
+    assert_eq!((&made["User"], &made["HostConfig"]["UsernsMode"]), (&Value::Null, &serde_json::json!("host")));
+    assert!(call(&own, &create("/v1.41/containers/create", r#"{"Image":"unknown","Env":["D=4"]}"#)).await.starts_with("HTTP/1.1 200"));
+    let made = sent("D=4");
+    assert_eq!((&made["User"], &made["HostConfig"]), (&Value::Null, &Value::Null));
+    // A pod is no container: its body has no image.
+    assert!(call(&own, &create("/v5.0.0/libpod/pods/create", r#"{"name":"p1"}"#)).await.starts_with("HTTP/1.1 200"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(10), serving).await;
+    let _ = std::fs::remove_dir_all(base);
 }

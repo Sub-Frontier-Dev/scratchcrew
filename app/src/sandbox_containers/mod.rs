@@ -10,6 +10,7 @@
 pub mod clean;
 pub mod forward;
 pub mod policy;
+pub mod users;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -177,6 +178,8 @@ pub struct Socket {
     pub tmp: PathBuf,
     pub own: PathBuf,
     pub net: Option<u32>,
+    /// The service is a Podman without root, and the setting `containers_keep_user` is on.
+    pub keep_user: bool,
 }
 
 impl Socket {
@@ -200,6 +203,27 @@ fn made_id(answer: &[u8]) -> Option<String> {
     let body = if head.header("Transfer-Encoding").is_some() { dechunk(rest).ok()?? } else { rest.to_vec() };
     let value: Value = serde_json::from_slice(&body).ok()?;
     value.get("Id").or_else(|| value.get("id")).and_then(Value::as_str).map(String::from)
+}
+
+/// The body `given` of a call that makes a container, with the users of `users.rs` if the body
+/// leaves them open. A body that is no JSON object, and an image that the service does not know,
+/// stay as they are: the service then answers the call with its own error.
+async fn with_kept_user(given: Vec<u8>, libpod: bool, ctx: &Socket) -> Vec<u8> {
+    let Ok(Value::Object(mut object)) = serde_json::from_slice(&given) else { return given };
+    let start = match users::asked(libpod, &object) {
+        users::Asked::Leave => return given,
+        users::Asked::User => None,
+        users::Asked::Neither { image } => {
+            if !users::plain_name(&image) {
+                return given;
+            }
+            let Ok((200, answer)) = request(&ctx.upstream, "GET", &format!("/images/{image}/json")).await else { return given };
+            let Ok(image) = serde_json::from_slice(&answer) else { return given };
+            Some(users::start_user(&image))
+        }
+    };
+    users::keep(libpod, &mut object, start.as_deref());
+    serde_json::to_vec(&object).unwrap_or(given)
 }
 
 /// Passes a call that makes a container or a pod with fixed ports, and starts their forwarders.
@@ -267,6 +291,7 @@ async fn connection(mut client: UnixStream, ctx: Socket) -> Result<()> {
         },
         Route::Create { kind, libpod } => {
             let given = read_body(&mut client, &head, body).await?;
+            let given = if ctx.keep_user && kind == Kind::Container { with_kept_user(given, libpod, &ctx).await } else { given };
             (body, fixed) = match policy::prepared(kind, libpod, &given, &ctx.made()) {
                 Ok(prepared) => prepared,
                 Err(why) => return refuse(&mut client, &why).await,
@@ -365,6 +390,15 @@ async fn serve_room(ctx: Socket) -> Result<()> {
     Ok(())
 }
 
+/// Podman answers a call of its own API only with a version in the path.
+const INFO: &str = "/v4.0.0/libpod/info";
+
+/// True if the service is a Podman without root. Another service, or one that does not answer, is none.
+async fn without_root(upstream: &Path) -> Result<bool> {
+    let Ok((200, answer)) = request(upstream, "GET", INFO).await else { return Ok(false) };
+    Ok(serde_json::from_slice(&answer).is_ok_and(|info| users::without_root(&info)))
+}
+
 /// Runs `served` to its end. The command line of scratchcrew runs in a runtime already, so this joins it, and else it makes one.
 pub(crate) fn block_on<T>(served: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     match tokio::runtime::Handle::try_current() {
@@ -379,6 +413,8 @@ pub fn run(tmp: &Path) -> Result<()> {
     let room = Room::of(tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))?;
     let upstream = upstream().context("DOCKER_HOST names no socket of a container service")?;
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
+    let wanted = crate::sandbox::Inputs::from_env()?.settings_file.containers_keep_user.unwrap_or(true);
+    let keep_user = wanted && block_on(without_root(&upstream))?;
     let ctx = Socket {
         upstream,
         owner: room.owner(),
@@ -387,6 +423,7 @@ pub fn run(tmp: &Path) -> Result<()> {
         tmp: room.tmp.clone(),
         own: room.containers_socket(),
         net,
+        keep_user,
     };
     let served = serve_room(ctx);
     block_on(served)

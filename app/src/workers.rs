@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod served;
 mod wait;
 
+pub use served::Served;
 pub use wait::Wait;
 
 use crate::events::{self, Event, Line};
@@ -47,6 +49,9 @@ pub(crate) struct Request {
     pub thinking: Thinking,
     pub tools: Vec<String>,
     pub compaction: bool,
+    /// The names that the server gave in its answer. See [`Served`].
+    pub served_model: Option<String>,
+    pub served_provider: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,6 +128,8 @@ fn request(data: &Value, sent: f64, done: f64, model: &str, compaction: bool) ->
         thinking: Thinking::of_record(data, output),
         tools,
         compaction,
+        served_model: data["servedModel"].as_str().map(str::to_string),
+        served_provider: data["servedProvider"].as_str().map(str::to_string),
     }
 }
 
@@ -277,6 +284,8 @@ pub struct WorkerView {
     pub helper: bool,
     pub role: String,
     pub model: String,
+    /// The model and the provider that the server named, when they add to `model`.
+    pub served: Option<Served>,
     pub task: String,
     pub task_no: Option<u64>,
     pub worktree: String,
@@ -672,6 +681,7 @@ impl Workers {
             (count, input, output, cached) = (n, i, o, c);
         }
         let last = requests.last();
+        let named = requests.iter().rev().find(|r| r.served_model.is_some() || r.served_provider.is_some());
         let context = session.and_then(|s| s.context_window);
         let (state, end) = state_of(worker, session.map(|s| s.last), at, wait.is_some());
         WorkerView {
@@ -680,6 +690,7 @@ impl Workers {
             helper: worker.helper,
             role: worker.role.clone(),
             model: worker.model.clone(),
+            served: named.and_then(|r| Served::shown(&worker.model, r.served_model.as_deref(), r.served_provider.as_deref())),
             task: worker.task.clone(),
             task_no: worker.task_no,
             worktree: worker.worktree.clone(),

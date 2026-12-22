@@ -125,6 +125,8 @@ const fmt = n => n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(2) + "G" : n >= 
 const dur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`; };
 const clock = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "-";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+// The names that the server of the model gave, next to the configured model.
+const modelOf = w => esc(w.model) + (w.served ? ` <span class="muted">${esc(w.served.text)}</span>` : "");
 let selected = null, lastRun = null, showMessages = false, openAll = false;
 const open = new Set();
 // "2 code-researcher on m1, 1 scout on m2" for the helpers of a worker or of the run.
@@ -256,7 +258,7 @@ function workersTable(run) {
   const head = `<tr><th class="left">role</th><th class="left">model</th><th class="left">task</th><th class="left">state</th><th class="left" title="the helpers that this worker started, and the helpers of those. Their numbers are not part of this row. Click to show them">helpers</th><th>start</th><th>time</th><th>requests</th><th>in</th><th>out</th><th title="the part of out that is thinking. ~ marks an estimate">thinking</th><th>cached</th><th>out/s</th><th>context</th><th>compactions</th><th>web hits / misses</th><th title="lookups in the code index / reads of libraries by hand">index / by hand</th><th title="notes of the code index after which the next call used the index">notes followed</th><th class="left">reviews</th></tr>`;
   const rows = shown(run, true).map(({w, depth}) => `<tr class="click ${w.id === selected ? "sel" : ""}" data-id="${esc(w.id)}">
     <td>${depth ? `<span style="padding-left:${depth * 18 - 14}px">↳ </span>` : ""}<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)}${w.retry ? " <span class=muted>retry</span>" : ""}</td>
-    <td class="left">${esc(w.model)}</td><td class="left">${w.task_no ? "T" + w.task_no + " " : ""}<span class="muted">${esc(w.task)}</span></td>
+    <td class="left">${modelOf(w)}</td><td class="left">${w.task_no ? "T" + w.task_no + " " : ""}<span class="muted">${esc(w.task)}</span></td>
     <td class="left state-${w.state}">${stateText(w, run.now)}${w.report ? ` <span class="muted">${esc(w.report)}</span>` : ""}</td>
     <td class="left">${w.helpers ? `<button class="fold" data-fold="${esc(w.id)}" title="${esc(helperText(w.helpers))}">${openAll || open.has(w.id) ? "▾" : "▸"} ${w.helpers.count}</button> <span class="muted">output ${fmt(w.helpers.output)}</span>` : ""}</td>
     <td>${clock(w.start)}</td><td>${dur(w.seconds)}</td><td>${w.requests}</td><td>${fmt(w.input)}</td><td>${fmt(w.output)}</td><td>${splitOf(w).think}</td><td>${fmt(w.cached)}</td>
@@ -332,7 +334,7 @@ async function detail() {
   if (!r.ok) return;
   const w = await r.json();
   $("detail").classList.add("open");
-  $("d-title").innerHTML = `<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)} ${w.task_no ? "task " + w.task_no : ""} <span class="muted">${esc(w.model)} · ${esc(w.worktree)} · ${esc(w.session || "")}</span> <button id="close">close</button> <button id="msgs">${showMessages ? "hide messages" : "show messages"}</button>`;
+  $("d-title").innerHTML = `<i class="dot" style="background:${color(w.role)}"></i>${esc(w.role)} ${w.task_no ? "task " + w.task_no : ""} <span class="muted">${modelOf(w)} · ${esc(w.worktree)} · ${esc(w.session || "")}</span> <button id="close">close</button> <button id="msgs">${showMessages ? "hide messages" : "show messages"}</button>`;
   $("close").onclick = () => { selected = null; $("detail").classList.remove("open"); if (lastRun) { timeline(lastRun); workersTable(lastRun); } };
   $("msgs").onclick = () => { showMessages = !showMessages; detail(); };
   const head = `<tr><th class="left">sent</th><th>time</th><th>in</th><th>out</th><th>thinking</th><th>cached</th><th>out/s</th><th class="left">tools</th></tr>`;

@@ -72,6 +72,7 @@ The files of `worker/prompts` reach these roles:
 | `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
 | `code-index.md` | Every role that plans, researches or reviews. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
+| `helper-facts.md` | The scout, the researcher and the code researcher. A helper reports facts with their sources, and the worker that asked decides. |
 
 Put a rule into the one file that reaches exactly the roles that need it. Search `worker/prompts`, `worker/skills` and `skills/orchestrate` for the rule first. Two texts of one rule drift apart.
 

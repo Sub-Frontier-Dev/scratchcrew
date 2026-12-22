@@ -10,20 +10,20 @@
 # helper_use: what a role with helpers gives to a helper of this role.
 
 [scout]
-prompt = ["scout.md", "shared.md", "code-index-small.md"]
+prompt = ["scout.md", "helper-facts.md", "shared.md", "code-index-small.md"]
 skills = []
 code = "short"
-helper_use = "one narrow search: for a text in the files, such as an error message or a setting, or on the web. It is the smallest model, so give it no question about how code or a library works."
+helper_use = "one narrow search: for a text in the files, such as an error message or a setting, or on the web. It is the smallest model, so give it no question about how code or a library works, and no question of judgment."
 
 [researcher]
-prompt = ["researcher.md", "skill:researching", "shared.md", "code-index.md"]
+prompt = ["researcher.md", "helper-facts.md", "skill:researching", "shared.md", "code-index.md"]
 skills = []
-helper_use = "a question about a framework, a tool, a server or a service: their features, settings and API in one version. It reads their source through the code index first, then the web."
+helper_use = "a question of fact that a source outside the repository answers: a framework, a tool or a service in one version, a standard, a manual, a formula or a specification. It reads the source of software through the code index first, then the web. No question of judgment."
 
 [code-researcher]
-prompt = ["code-researcher.md", "skill:researching", "shared.md", "code-index.md"]
+prompt = ["code-researcher.md", "helper-facts.md", "skill:researching", "shared.md", "code-index.md"]
 skills = []
-helper_use = "every question about code or a library, such as where something is defined, who calls it, or how a library call works in the version of the repository. It can search the web too."
+helper_use = "a question of fact about code or a library, such as where something is defined, who calls it, or how a library call works in the version of the repository. It can search the web too. No question of judgment."
 
 [planner]
 prompt = ["planner.md", "standards.md", "standards-plan.md", "skill:planning", "shared.md", "code-index.md"]

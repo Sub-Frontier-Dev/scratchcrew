@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # Shared setup of the test scripts in this folder. A script sources it, after it sets
 # set -euo pipefail. It gives the test folder, fail, and with start_model a repository, settings and
-# the fake model server, and run for one worker.
+# the fake model server, run for one worker, and workers_show to wait for a line of scratchcrew workers.
 here=$(dirname "$(realpath "${BASH_SOURCE[1]}")")
 checks=$here/../checks
 scratchcrew=${SCRATCHCREW_BIN:-$here/../../app/target/release/scratchcrew}
@@ -23,6 +23,16 @@ start_model() {
   git -C "$dir/repo" init -q
   git -C "$dir/repo" add .
   git -C "$dir/repo" -c user.name=test -c user.email=test@localhost commit -qm start
+}
+
+# Lists the workers into the file until a line matches the pattern. Fails after a minute.
+workers_show() { # file of the list, pattern
+  for _ in $(seq 1 60); do
+    env SCRATCHCREW_EVENTS="$dir/events.jsonl" "$scratchcrew" workers >"$1" 2>&1 || true
+    grep -q "$2" "$1" && return 0
+    sleep 1
+  done
+  return 1
 }
 
 run() { # role, task file, more settings

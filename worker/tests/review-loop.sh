@@ -65,6 +65,14 @@ printf '## Task\n\nREVIEW-LOOP NO-VERDICT: add a count.\n' >"$dir/no-verdict.md"
 out=$(run coder "$dir/no-verdict.md" REVIEW=1 2>"$dir/err") || fail "a review without a verdict line ended the worker with an error: $(tail -3 "$dir/err")"
 grep -q '^Review 1 of the task-reviewer: ship' <<<"$out" || fail "a review without findings is no ship: $out"
 grep -q '^scratchcrew-usage: role=coder ' "$dir/err" || fail "no token count after a review without a verdict line"
+# While the review runs, the coder waits for its reviewer, and the reviewer works.
+printf '## Task\n\nREVIEW-LOOP NO-VERDICT REVIEW-WAIT: add a count.\n' >"$dir/wait.md"
+run coder "$dir/wait.md" REVIEW=1 >"$dir/wait.out" 2>"$dir/wait.err" &
+waited=$!
+workers_show "$dir/workers.txt" '  coder  .*  waiting [0-9]* min for task-reviewer w-' || fail "the coder does not wait for its review: $(cat "$dir/workers.txt")"
+reviewer=$(grep -o 'waiting [0-9]* min for task-reviewer [^,]*' "$dir/workers.txt" | cut -d' ' -f6)
+grep -q "^$reviewer  task-reviewer  .*  running " "$dir/workers.txt" || fail "the reviewer $reviewer does not run: $(cat "$dir/workers.txt")"
+wait "$waited" || fail "the coder that waited for its review failed: $(tail -3 "$dir/wait.err")"
 # A join task gets a review of the change of its whole group, from the start of the group.
 printf '## Task 1: count\n\nREVIEW-LOOP: add a count.\n\n## Task 2: join\n\nREVIEW-LOOP: join the count.\nJoins: Task 1\nDepends on: Task 1\n' >"$dir/plan.md"
 out=$(run coder "$dir/plan.md" TASK_NO=1 REVIEW=1 2>"$dir/err") || fail "task 1 of the plan failed: $(tail -3 "$dir/err")"
@@ -94,4 +102,4 @@ run reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review wit
 grep -q '## Run the product' <<<"$(seen)" || fail "a reviewer does not hear that it runs the product"
 run plan-reviewer "$dir/iteration.md" >/dev/null 2>"$dir/err" || fail "the review of a plan failed: $(tail -3 "$dir/err")"
 ! grep -q '## The change under review' <<<"$(seen)" || fail "a reviewer of a plan gets the instructions of another review"
-echo "ok: the review loop, the kept change, the event log, the join review and the kinds of review work"
+echo "ok: the review loop, the kept change, the event log, the wait for a review, the join review and the kinds of review work"

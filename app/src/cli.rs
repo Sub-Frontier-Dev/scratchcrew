@@ -153,7 +153,8 @@ pub(crate) enum Task {
     },
     /// List the workers that run now
     ///
-    /// Shows the role, task, time, last answer, requests and each command that runs. Use it before
+    /// Shows the role, task, time, last answer, requests and each command that runs. A worker that
+    /// waits for a worker that it started, such as its task-reviewer, names that worker. Use it before
     /// you judge a worker that runs long.
     Workers {
         /// All workers of the event log, also those that ended

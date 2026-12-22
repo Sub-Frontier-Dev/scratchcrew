@@ -240,6 +240,10 @@ def reply(body):
             return {"content": "Status: done\n\nRepeated report.\n\nNot done: none\nNot checked: none"}, tools
         return {"content": "The helper agrees with my change."}, tools
     if "You are a reviewer" in system and "# Review of one task" in users:
+        if "REVIEW-WAIT" in users and not any(m.get("role") == "tool" for m in messages):
+            # A review that takes a while, so that a test sees the worker wait for it.
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 8"})}}]}, tools
         if ("REVIEW-STUCK" in users or "## Findings of the earlier review" not in users) and "NO-VERDICT" not in users:
             return {"content": "Status: done\n\nWhat the change does: it adds a count.\n\nFindings:\n"
                                "1. `must fix` REVIEW-FINDING-1: the count is wrong.\n\nVerdict: `fix first: 1`"}, tools

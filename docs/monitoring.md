@@ -12,8 +12,8 @@ Open `http://127.0.0.1:8899/`. The page listens on `127.0.0.1` only, because its
 
 The page shows:
 
-- A header with the time of the run, the workers that run now, the tokens, and the tokens per second right now.
-- A timeline with one bar for each worker, colored by role. It shows at once how much runs in parallel and where a chain waits.
+- A header with the time of the run, the workers that run now, the workers that wait for another worker, the tokens, and the tokens per second right now.
+- A timeline with one bar for each worker, colored by role. It shows at once how much runs in parallel and where a chain waits. The bar of a worker that waits now is pale.
 - A graph of which worker started which, and of the tasks of the plan with the state of each one.
 - A table of workers with role, model, task, status, time, requests, tokens and the share of the context window that the last request used.
 - The helpers of each worker, folded below it. A table of all helpers shows how many ran on each role and model, and which roles started them.
@@ -23,6 +23,8 @@ The page shows:
 Every output count comes with its split into thinking and the rest. The header shows how many output tokens were thinking and how many were answer and tool calls, each with its share. The tables of workers, roles and models, the requests of one worker and the orchestrator in the header show the thinking beside the output, for example `1.16M (73%)`. The output count itself stays the whole number, thinking included, because the model servers count and price that number.
 
 The split comes from the count that the model server reports, if the worker harness records it. Without a count, the page estimates the thinking from the length of the thinking text against the length of the other parts of each answer. A number that holds an estimate has a `~` before it and the word `estimated` or `partly estimated` after it. An answer without thinking text and without a count counts as no thinking. The orchestrator's own session has no count, so its thinking is always an estimate. The JSON of `/api/run` and `/api/workers/ID` has `thinking`, `thinking_estimated` and `output_split` beside `output`. `output_split` is the part of the output that has a split, and the percent is of that part. The commands `scratchcrew workers` and `scratchcrew worker ID` show the same split in the line of each worker.
+
+A worker can start another worker of its own and wait for it. A coder with `REVIEW=1` waits for the task-reviewer of its change, and a worker that asks the planner a question waits for the answer. The worker that it started names it as its parent in the event log. While that worker runs, and the model of the waiting worker gives no answer, the state of the waiting worker is `waiting` and not `running`. The table names the role that it waits for and the time of the wait. The detail of the worker links to that worker. In the JSON of `/api/run`, `waits_for` of such a worker holds the `id` and the `role` of the other worker and the time `since` of its start, and `waiting` counts the workers that wait. A long wait never makes a worker `lost`. When the other worker ends, the waiting worker is `running` again.
 
 A helper is a worker that another worker starts with a tool, for example a researcher that a reviewer asks. The orchestrator does not start it, so the event log does not name it. The page finds it in the session of the worker that started it, also when that worker ran in its own work tree, and also when it was itself a helper. All runs of one computer keep their sessions in one folder. A helper that no worker of this run started is a helper of another run, and the page leaves it out. The column `helpers` of a worker shows how many helpers it started and their output tokens. A click on the count opens the helpers below the worker, in the table and in the timeline. The button above the table opens all of them.
 
@@ -49,7 +51,7 @@ The orchestrator needs the same data as text.
 
 | Command | Result |
 |---|---|
-| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. A worker that was lost, for example at a crash of the computer, stays in the list for an hour. `--all` lists the workers that ended and the ones that were lost earlier too. The list leaves out the helpers of a worker. The dashboard shows them. |
+| `scratchcrew workers` | The workers that run now: role, task, time, the time since the last answer of the model, requests, tokens, and each command that runs. A worker that waits for a worker that it started names it, for example `waiting 5 min for task-reviewer w-2, 60 min in all`. A worker that was lost, for example at a crash of the computer, stays in the list for an hour. `--all` lists the workers that ended and the ones that were lost earlier too. The list leaves out the helpers of a worker. The dashboard shows them. |
 | `scratchcrew worker ID` | The same line, and the last messages of the worker: its thinking, its tool calls and the results. `--messages N` sets how many. |
 
 The id of a worker comes from `scratchcrew workers`.

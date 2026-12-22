@@ -42,6 +42,42 @@ Watch out for:
 - Its own work needs a review too. More than half of its tasks got at least one demand for a fix, and it had the hardest tasks.
 - Its highest level of effort costs about half again as many thinking tokens, and we saw no better reviews.
 
+## Mistral 5 Flash
+
+**Usable as planner with a review, and good as reviewer of plans and of a whole change. Two runs.**
+
+We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
+
+It does well:
+
+- It plans fast. In the full run its first plan of 22 tasks stood sooner than the plans of DeepSeek V4.1 Flash in our earlier runs.
+- Its plans are short. For the same change it wrote about two thirds of the text that DeepSeek V4.1 Flash wrote, with the same tasks.
+- It gives reading to helpers when the prompt asks for it.
+- Its final review of the full run found real faults in the code, with the case that shows each one.
+
+Watch out for:
+
+- Its plan for the full run held checks that could not pass before other tasks were merged. The lead agent had to change them during the run.
+- As reviewer of a plan it asks to split many tasks. One review asked to split four of seven.
+- It quotes with typographic quotes, where other models use code marks.
+- Its server refuses the request field `store` and a message field `reasoning_content`. Set `send_store = false` for its endpoint. crewhand reads its thinking parts and sends them back by itself.
+- We did not measure its cost. It sent about a hundred million input tokens in the full run, most of them from the cache.
+
+## Mistral 5 Nano
+
+**Usable as senior and as reviewer of single tasks, but slow in our runs. Two runs. We did not check its size.**
+
+It does well:
+
+- As senior it finished its tasks in both runs, also a first build setup, and no task used up its tries.
+- As reviewer of single tasks it works with helpers and asks the same helper again when an answer leaves a question open.
+
+Watch out for:
+
+- It needs many requests. In the small run its senior tasks took about five times the requests of DeepSeek V4.1 Flash for a change of the same kind, and two tasks ran for more than a hundred minutes. That run did not send its thinking back, which a later version of crewhand does.
+- As reviewer of single tasks it started more than a hundred helpers in the full run and still did much of their reading again itself. Reviews were the second largest cost of that run. `helper_roles = []` for the role `task-reviewer` takes its helpers away.
+- Both runs had other faults that cost time, so we cannot say how much of the slowness is the model.
+
 ## Qwen3.8-Flash
 
 **The best researcher that we tested, and the best coder on our fixed tickets. Usable as senior, good as reviewer of single tasks.**

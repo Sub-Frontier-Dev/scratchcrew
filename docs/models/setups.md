@@ -27,6 +27,7 @@ So the lead and the planner can be hosted for little money, because they send fe
 - **Planner and plan reviewer: DeepSeek V4.1 Flash**, for example through a subscription such as OpenCode Go. *Our runs used this.*
 - **A second plan reviewer of another family**, such as GLM-5.3-Flash. *Our runs used this.*
 - **Senior and task reviewer: DeepSeek V4.1 Flash.** *Our runs used this.*
+- **Another planner and reviewer: Mistral 5 Flash**, with Mistral 5 Nano as senior and task reviewer. *Two runs used this.* It works, but the runs were not faster than with DeepSeek V4.1 Flash, and we cannot compare them fairly yet. See [Mistral 5 Flash](large.md#mistral-5-flash).
 - **Lead agent: Claude Code.** *Our runs used this.* A strong hosted model such as GLM 5.4 Max or Kimi 3.1 Pro in an agent that can load a skill is *an idea*.
 - **Coders, researchers and scouts: Qwen4-35B-A3B.** *Our runs used this*, from a hosted service. On your own cards it is the same model, so the result depends on the number of bits and on your server.
 
@@ -61,4 +62,4 @@ We believe that a machine of used parts for about 1,000 to 1,500 USD, with this 
 
 ## What comes next
 
-We want to test Muse Glimmer 1.5 30B and Mistral 5 Nano in the worker roles. This page changes when we have.
+We want to test Muse Glimmer 1.5 30B as a coder and NVIDIA Cascade-3 30B-A3B as researcher. We also want a fair run of Mistral 5 Flash against DeepSeek V4.1 Flash as planner, on the same build and an idle machine. This page changes when we have.

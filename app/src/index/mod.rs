@@ -150,7 +150,7 @@ pub fn git_home(path: &Path) -> Result<PathBuf> {
 }
 
 /// The folders of packages that each provider names, by the name of the provider.
-pub type ProviderCaches = Vec<(String, Vec<PathBuf>)>;
+pub type ProviderCaches = Vec<(String, Option<Vec<PathBuf>>)>;
 
 #[derive(Debug, Clone)]
 pub struct Indexer {
@@ -423,8 +423,10 @@ impl Indexer {
     pub(crate) async fn call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
         let named = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
         // Only the provider that names an own cache of a room among its folders opens it.
-        let own_caches = named.iter().any(|(name, found)| *name == provider.name() && found.iter().any(|c| crate::room::in_own_cache(c)));
-        let caches = named.into_iter().flat_map(|(_, found)| found).collect();
+        // A provider that gave no answer could open one, so it gets them all.
+        let opens = |found: &Option<Vec<PathBuf>>| found.as_ref().is_none_or(|folders| folders.iter().any(|c| crate::room::in_own_cache(c)));
+        let own_caches = named.iter().any(|(name, found)| *name == provider.name() && opens(found));
+        let caches = named.into_iter().flat_map(|(_, found)| found.unwrap_or_default()).collect();
         Call { caches, own_caches, ..self.plain_call(provider, tree, build_in) }
     }
 
@@ -444,8 +446,11 @@ impl Indexer {
             for program in self.providers.find() {
                 let call = self.plain_call(&program, tree, None);
                 match provider::caches(&program, &call).await {
-                    Ok(found) => caches.push((program.name(), found)),
-                    Err(e) => tracing::debug!("provider {} names no folders of packages: {e:#}", program.name()),
+                    Ok(found) => caches.push((program.name(), Some(found))),
+                    Err(e) => {
+                        tracing::debug!("provider {} names no folders of packages: {e:#}", program.name());
+                        caches.push((program.name(), None));
+                    }
                 }
             }
             caches
@@ -732,7 +737,7 @@ impl Indexer {
     }
 
     pub(crate) async fn reach_for(&self, tree: &Path) -> Result<copy::Reach> {
-        let caches: Vec<PathBuf> = self.caches(tree).await.into_iter().flat_map(|(_, found)| found).collect();
+        let caches: Vec<PathBuf> = self.caches(tree).await.into_iter().flat_map(|(_, found)| found.unwrap_or_default()).collect();
         let inputs = crate::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref())?;
         let view = crate::sandbox::View::new(&inputs);
         let covered: Vec<PathBuf> = crate::sandbox::COVERED.iter().map(PathBuf::from).collect();

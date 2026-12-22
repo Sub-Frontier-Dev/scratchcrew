@@ -285,7 +285,10 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
     setup.sandbox_ms = millis(step.elapsed());
     let answers_before = worker.answers().and_then(|f| std::fs::read_to_string(f).ok()).map_or(0, |text| crate::ask::count(&text));
-    crate::plan_change::start(&worker.run, answers_before)?;
+    // Without the count, the worker starts to count at its first tool call.
+    if let Err(error) = crate::plan_change::start(&worker.run, answers_before) {
+        eprintln!("warning: the count of the answers of the planner is not written: {error:#}");
+    }
     note_start(&worker)?;
     let sessions = crate::workers::sessions_of(&worker.work)?;
     // Several workers can run in one folder at once. A mark in the input finds the session of this

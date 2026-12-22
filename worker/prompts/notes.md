@@ -42,7 +42,11 @@ Note of the harness: the planner answered another worker while you worked, and i
 
 {TEXT}
 <!-- part plan-change-merged -->
-An answer of the planner changes Task {TASK}, which is merged already, so no worker of it reads the change. Decide: `scratchcrew run {PLAN} --resume --retry {TASK}` gives the task one more worker with the answers, or leave it if a later task covers the change. The answer: {TEXT}
+An answer of the planner changes Task {TASK}, which is merged already, so no worker of it reads the change. Decide: `scratchcrew run {PLAN} --resume --retry {TASK}` opens the task again for one more worker, which gets the answers. Or leave it if a later task covers the change. The answer: {TEXT}
+<!-- part task-reopened -->
+Note of the harness: this task was merged and reviewed. It is open again, because the plan changed for it after its merge. The answers of the planner in front of your ticket hold the change. You start from the merged work, in a work tree of your own. Make only that change, keep the names and signatures that other tasks build on, and run the check of the task. Then write your full report, in the form of your role, with the Status line first.
+
+{TEXT}
 <!-- part planner-questions -->
 ## Questions to the planner
 

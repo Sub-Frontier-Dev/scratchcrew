@@ -287,7 +287,7 @@ If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew
 
 A note that a task ran more than twice its timebox shows a plan that is cut too coarse. Note it in the progress file, and ask for smaller tasks in the next plan.
 
-Then read the lines `Plan change` in the file of the answers beside the plan, such as `plan-v2.answers.md`. If a change touches a task that is already merged, give that line to the planner with the next review report.
+An answer of the planner can change a task that is merged already. `scratchcrew wait` then shows a line that names the task and the answer. Open the task again with `--resume --retry N` if the change must reach it, or leave it if a later task covers the change. With the setting `fix_merged_after_plan_change`, the run opens the task itself.
 
 ### 5. Review each iteration
 

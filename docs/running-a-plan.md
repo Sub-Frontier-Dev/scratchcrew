@@ -238,6 +238,7 @@ Give a decision with `--resume`:
 ```bash
 scratchcrew run plan.md --resume --retry 3            # one more worker, with the reason of the failure
 scratchcrew run plan.md --resume --retry 3:senior     # one more worker of another role
+scratchcrew run plan.md --resume --retry 5            # for a merged task: open it again after a plan change
 scratchcrew run plan.md --resume --note 3=answer.md   # text for the next worker of task 3
 scratchcrew run plan.md --resume --done 3             # accept task 3 as it is
 scratchcrew run plan.md --resume --set-check '3=make test'   # a new check for task 3

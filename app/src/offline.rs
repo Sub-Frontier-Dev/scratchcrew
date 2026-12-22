@@ -231,9 +231,9 @@ fn hook(action: &HookAction) -> Result<i32> {
             }
             Ok(0)
         }
-        HookAction::Answers { worker_dir, run, answers, task } => {
+        HookAction::Answers { worker_dir, run, answers, task, role } => {
             let run = scratchcrew::run_dir::RunDir(run.clone());
-            if let Some(answer) = scratchcrew::plan_change::after_tool(&run, worker_dir, answers, *task)? {
+            if let Some(answer) = scratchcrew::plan_change::after_tool(&run, worker_dir, answers, (*task, role))? {
                 println!("{}", serde_json::to_string(&answer)?);
             }
             Ok(0)

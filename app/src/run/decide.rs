@@ -242,6 +242,19 @@ impl Runner<'_> {
         self.accept_done(decisions)
     }
 
+    /// A merged task gets one more worker, after a plan change that reached it too late.
+    fn reopen(&mut self, n: u64, role: Option<&str>, note: Option<&str>) -> Result<()> {
+        let text = crate::prompts::note(&self.config.worker_dir, "task-reopened", note.unwrap_or_default())?;
+        let task = self.task(n);
+        task.reopen(text);
+        if let Some(role) = role {
+            task.role = role.into();
+        }
+        self.event(crate::events::Event::State { id: None, task_no: n, state: state::State::Fix.name() });
+        self.log(&format!("task {n}: the orchestrator opens the merged task again for one more worker"));
+        Ok(())
+    }
+
     fn give_notes_and_retries(&mut self, decisions: &Decisions) -> Result<()> {
         let mut notes: HashMap<u64, String> = HashMap::new();
         for note in &decisions.notes {
@@ -250,9 +263,13 @@ impl Runner<'_> {
         }
         for Retry { task: n, role } in decisions.retry.clone() {
             self.task_exists(n)?;
+            if self.task(n).state == state::State::Merged {
+                self.reopen(n, role.as_deref(), notes.remove(&n).as_deref())?;
+                continue;
+            }
             let task = self.task(n);
             if !task.state.escalated() {
-                bail!("--retry {n}: task {n} is {}, and only a failed or blocked task gets a retry", task.state.name());
+                bail!("--retry {n}: task {n} is {}, and only a failed, blocked or merged task gets a retry", task.state.name());
             }
             task.retry(role.as_deref(), notes.remove(&n).as_deref());
             self.log(&format!("task {n}: the orchestrator gives it one more try"));

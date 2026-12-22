@@ -55,8 +55,9 @@ pub struct RoleSettings {
     /// At the end of a turn, a worker of this role compacts a history of more tokens, while the server
     /// still holds its prompt cache. Only a worker whose session goes on after a pause does it.
     pub compact_at_end_tokens: Option<u32>,
-    /// The role that takes over a task that a worker of this role cannot finish. An empty text
-    /// means none. Without it, the coder and the frontend worker hand over to the senior.
+    /// The role that takes over a task that a worker of this role cannot finish: a role that a
+    /// plan can name. An empty text or another word means none. Without it, the coder and the
+    /// frontend worker hand over to the senior.
     pub hand_over_to: Option<String>,
 }
 
@@ -65,7 +66,7 @@ pub struct RoleSettings {
 pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
     let usual = matches!(role, "coder" | "frontend").then(|| "senior".to_string());
     let set = config.roles.get(role).and_then(|r| r.hand_over_to.clone());
-    set.or(usual).filter(|to| !to.is_empty() && to != role)
+    set.or(usual).filter(|to| to != role && crate::plan::ROLES.contains(&to.as_str()))
 }
 
 /// Whether the history of a request holds the reasoning of the earlier answers. Some model APIs ask
@@ -284,5 +285,9 @@ mod tests {
         assert_eq!(hand_over_to(&config, "frontend").as_deref(), Some("coder"));
         config.roles.entry("senior".into()).or_default().hand_over_to = Some("senior".into());
         assert_eq!(hand_over_to(&config, "senior"), None, "a role does not hand over to itself");
+        for no_worker_of_a_plan in ["reviewer", "planner", "seniour"] {
+            config.roles.entry("coder".into()).or_default().hand_over_to = Some(no_worker_of_a_plan.into());
+            assert_eq!(hand_over_to(&config, "coder"), None, "{no_worker_of_a_plan} cannot do a task of a plan");
+        }
     }
 }

@@ -619,7 +619,9 @@ fn hooks(s: &Setup, worker_dir: &Path, run: &RunDir) -> Result<Vec<Hook>> {
     // it works. Its helpers do not work on the task.
     if let (Some(answers), Some(task)) = (s.worker.answers.as_ref().filter(|_| s.worker.plan.is_some()), s.worker.task_no.as_deref().filter(|n| n.parse::<u64>().is_ok())) {
         let (worker_dir, run, answers) = (worker_dir.display().to_string(), run.0.display().to_string(), answers.display().to_string());
-        let command = [scratchcrew.as_str(), "hook", "answers", "--worker-dir", &worker_dir, "--run", &run, "--answers", &answers, "--task", task].map(String::from).to_vec();
+        let command = [scratchcrew.as_str(), "hook", "answers", "--worker-dir", &worker_dir, "--run", &run, "--answers", &answers, "--task", task, "--role", &s.worker.role]
+            .map(String::from)
+            .to_vec();
         hooks.push(Hook { event: HookEvent::AfterTool, command, tools: Vec::new(), timeout_secs: LOOKUP_SECONDS, helpers: false });
     }
     // The note after a run of lookups is for the main agent alone, as lookups are the job of its

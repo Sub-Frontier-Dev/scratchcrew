@@ -99,7 +99,7 @@ fn news(state: Option<&RunState>, shown: &Shown, plan: &str) -> String {
     }
     let looks = state.and_then(|s| s.looks.get(shown.looks..)).unwrap_or_default();
     if !looks.is_empty() {
-        lines.push(format!("scratchcrew run of {plan} still runs, and these workers have worked long:"));
+        lines.push(format!("scratchcrew run of {plan} still runs, and it asks you to look into this:"));
         lines.extend(looks.iter().map(|l| format!("- {l}")));
     }
     let escalated: Vec<String> = state.into_iter().flat_map(|s| &s.tasks).filter(|(_, t)| t.state.escalated()).map(|(n, t)| t.escalation_line(*n)).collect();
@@ -228,7 +228,7 @@ mod tests {
         assert!(fresh(&state, &Shown::default()), "a new look wakes the wait while no task waits for a decision");
         assert!(!fresh(&state, &Shown { looks: 1, ..Shown::default() }), "a wait showed it already");
         let text = news(Some(&state), &Shown::default(), "plan.md");
-        assert!(text.contains("these workers have worked long:\n- Task 25 (coder)") && text.contains("scratchcrew worker w-9-r1"), "{text}");
+        assert!(text.contains("it asks you to look into this:\n- Task 25 (coder)") && text.contains("scratchcrew worker w-9-r1"), "{text}");
         assert!(text.contains("No task waits for your decision. Wait again with: scratchcrew wait plan.md"), "{text}");
     }
 

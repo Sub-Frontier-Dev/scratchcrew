@@ -330,11 +330,11 @@ impl Runner<'_> {
                 self.index_due = false;
                 self.refresh_index().await;
             }
+            self.look_at_plan_changes();
             self.promote();
             let started = self.start_jobs().await?;
             self.milestones();
             self.look_at_long_sessions();
-            self.look_at_plan_changes();
             self.state.save(&self.state_file())?;
             let busy = self.state.tasks.values().any(|t| t.job.is_some());
             if !busy && started == 0 && !self.service.waits(now()) {

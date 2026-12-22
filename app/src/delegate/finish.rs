@@ -56,7 +56,7 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, 
         session: settings.session.clone(),
         retry: settings.retry.into(),
         review: settings.review.into(),
-        setup: Some(setup),
+        setup: Some(Box::new(setup)),
     })
 }
 

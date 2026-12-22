@@ -461,3 +461,21 @@ fn a_must_fix_after_the_last_review_goes_to_the_role_of_the_handover_once() {
     should.review_ended(Some(true), "1. should fix: a name (a.kt:3)", false, Some(&to_senior()));
     assert_eq!((should.role.as_str(), should.settled), ("coder", true));
 }
+
+#[test]
+fn a_merged_task_that_a_plan_change_reaches_gets_one_more_worker_and_one_review() {
+    let mut task = Task { state: State::Merged, ever_merged: true, reviews: REVIEWS, tries: WORKERS, settled: true, merged: Some("c1".into()), ..with_session("coder") };
+    task.reopen("The planner changed your task.".into());
+    assert_eq!((task.state, task.tries, task.reviews, task.settled), (State::Fix, 0, REVIEWS - 1, false));
+    assert_eq!(
+        (task.worktree.clone(), task.session.clone(), task.merged.clone(), task.in_session),
+        (None, None, None, false),
+        "a new worker in a new work tree from the merged work"
+    );
+    assert_eq!(task.note.as_deref(), Some("The planner changed your task."));
+    assert!(task.ever_merged, "its first change stays merged");
+    // Its change merges, and a review with a must fix is then the last one.
+    assert_eq!(task.worker_ended(&done(), false, None), Effect::Merge);
+    assert_eq!(task.merge_ended(Ok("c2".into()), true), Effect::Wait);
+    assert_eq!(task.review_ended(Some(true), "1. must fix: x (a.kt:1)", false, None), Effect::Escalate);
+}

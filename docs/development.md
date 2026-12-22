@@ -72,6 +72,7 @@ The files of `worker/prompts` reach these roles:
 | `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
 | `code-index.md` | Every role that plans, researches or reviews. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
+| `handover.md` | The coder and the frontend worker: when and how to hand a task over to a stronger role. |
 | `helper-facts.md` | The scout, the researcher and the code researcher. A helper reports facts with their sources, and the worker that asked decides. |
 
 Put a rule into the one file that reaches exactly the roles that need it. Search `worker/prompts`, `worker/skills` and `skills/orchestrate` for the rule first. Two texts of one rule drift apart.
@@ -97,6 +98,7 @@ Some rules need no model. They know no language or framework.
 | `before_tool` hook `scratchcrew hook before-tool` | Refuses the first read of a library by hand once, names the way through the code index, and brings the library into the index |
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
+| `after_tool` hook `scratchcrew hook answers` | Gives a worker of a task the answers of the planner that change its task and that came while it worked |
 | Command tool `scratchcrew ask` | Gives a worker the tool `ask_planner` |
 | The code tools of `scratchcrew serve` | Add a note to an answer that depends on a file that the graph program could parse only in part, with the lines to read |
 | The run hook of the user, `run` of `[hooks]` | A program that hears of each escalation, each merged task and the end of a run. It runs beside the run with a time limit, and a failure is a warning. |

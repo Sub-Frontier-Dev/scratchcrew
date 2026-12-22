@@ -819,7 +819,14 @@ mod tests {
     #[test]
     fn a_status_that_starts_with_a_handover_is_one_whatever_else_its_line_says() {
         // A line that also holds "done" or "blocked" went to the check and the merge, or to the orchestrator.
-        for line in ["Status: handover", "Status: handover (done: steps 1-2)", "Status: handover, blocked by the store", "**Status:** hand over", "- status: Hand-over, the check fails", "status: `handover`"] {
+        for line in [
+            "Status: handover",
+            "Status: handover (done: steps 1-2)",
+            "Status: handover, blocked by the store",
+            "**Status:** hand over",
+            "- status: Hand-over, the check fails",
+            "status: `handover`",
+        ] {
             assert_eq!(report_status(line), Some(Status::Handover), "{line}");
             assert!(!report_done(line) && !report_blocked(line), "{line}");
         }

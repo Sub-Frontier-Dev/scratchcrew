@@ -212,6 +212,11 @@ pub struct RunSettings {
     /// seconds in which some processes waited for memory, or a third of it for all of them.
     /// Without the setting, 30. 0 turns the brake off.
     pub max_memory_pressure: Option<f64>,
+    /// An answer of the planner changes a task that is merged already: `scratchcrew run` gives that
+    /// task one more worker by itself, and merges and reviews its change again. Off, the
+    /// orchestrator decides. It is off by default, because each such change is a whole new round
+    /// of work for a task that was done.
+    pub fix_merged_after_plan_change: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

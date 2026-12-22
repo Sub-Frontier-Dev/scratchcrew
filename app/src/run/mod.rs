@@ -4,13 +4,14 @@
 //! and the decisions that are left.
 
 mod admission;
-mod handover;
 pub mod decide;
 pub mod folder;
+mod handover;
 mod jobs;
 mod long;
 mod memory;
 pub mod notify;
+mod plan_changes;
 mod process;
 mod service;
 pub mod state;
@@ -333,6 +334,7 @@ impl Runner<'_> {
             let started = self.start_jobs().await?;
             self.milestones();
             self.look_at_long_sessions();
+            self.look_at_plan_changes();
             self.state.save(&self.state_file())?;
             let busy = self.state.tasks.values().any(|t| t.job.is_some());
             if !busy && started == 0 && !self.service.waits(now()) {
@@ -406,25 +408,9 @@ impl Runner<'_> {
             return;
         }
         let outcome = outcome.unwrap_or_default();
-        let report = report_text(&job.out);
         let exit = code.or(outcome.exit).unwrap_or(-1);
-        let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
-        let status = outcome.status.or_else(|| report::report_status(&report));
-        let blocked = status == Some(report::Status::Blocked);
-        let asks_handover = (status == Some(report::Status::Handover)).then(|| report.clone());
-        let why = if exit != 0 {
-            format!("the worker ended with status {exit}: {}", failure(&job.err))
-        } else if !done {
-            match report::status_word(&report) {
-                w if w.is_empty() => "its report has no Status line".to_string(),
-                w => format!("its report says {w}"),
-            }
-        } else {
-            String::new()
-        };
-        let has_check = !self.checks_of(n).is_empty();
-        let check_wrong = outcome.check_wrong.clone().or_else(|| report::check_wrong(&report));
-        let waits_for = self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() });
+        let end = self.ended(n, job, &outcome, exit);
+        let (done, why, has_check) = (end.done, end.why.clone(), !self.checks_of(n).is_empty());
         let task = self.task(n);
         task.seconds += now() - job.started;
         task.report = Some(job.out.clone());
@@ -434,9 +420,7 @@ impl Runner<'_> {
         if let Some(tree) = outcome.worktree.filter(|w| !w.is_empty()).map(PathBuf::from) {
             task.worktree = Some(tree);
         }
-        let no_service = exit == crate::delegate::NO_SERVICE;
         let (before, role) = (task.state, task.role.clone());
-        let end = Ended { ok: exit == 0, done, blocked, handover: asks_handover, why: why.clone(), check_wrong, at_limit: exit == state::AT_LIMIT, no_service, new_worker: job.new_worker, waits_for };
         let texts = self.handover(n);
         let task = self.task(n);
         let effect = task.worker_ended(&end, has_check, texts.as_ref().map(handover::Texts::handover).as_ref());
@@ -451,6 +435,35 @@ impl Runner<'_> {
             self.log(&format!("task {n}: waits for the merge of tasks {tasks}, then its check runs on their code"));
         }
         self.after(n, before, effect);
+    }
+
+    /// What the end of a worker of task `n` says: its result file first, then its report.
+    fn ended(&self, n: u64, job: &Job, outcome: &Outcome, exit: i32) -> Ended {
+        let report = report_text(&job.out);
+        let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
+        let status = outcome.status.or_else(|| report::report_status(&report));
+        let why = if exit != 0 {
+            format!("the worker ended with status {exit}: {}", failure(&job.err))
+        } else if !done {
+            match report::status_word(&report) {
+                w if w.is_empty() => "its report has no Status line".to_string(),
+                w => format!("its report says {w}"),
+            }
+        } else {
+            String::new()
+        };
+        Ended {
+            ok: exit == 0,
+            done,
+            blocked: status == Some(report::Status::Blocked),
+            handover: (status == Some(report::Status::Handover)).then(|| report.clone()),
+            why,
+            check_wrong: outcome.check_wrong.clone().or_else(|| report::check_wrong(&report)),
+            at_limit: exit == state::AT_LIMIT,
+            no_service: exit == crate::delegate::NO_SERVICE,
+            new_worker: job.new_worker,
+            waits_for: self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }),
+        }
     }
 
     /// The tasks that a worker of task `n` says it waits for, without those that do not exist and

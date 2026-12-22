@@ -149,6 +149,9 @@ pub fn git_home(path: &Path) -> Result<PathBuf> {
     folder.canonicalize().with_context(|| format!("no git folder {}", folder.display()))
 }
 
+/// The folders of packages that each provider names, by the name of the provider.
+pub type ProviderCaches = Vec<(String, Vec<PathBuf>)>;
+
 #[derive(Debug, Clone)]
 pub struct Indexer {
     pub tool: PathBuf,
@@ -169,7 +172,7 @@ pub struct Indexer {
     /// The folder where scratchcrew makes the work trees of workers (`git::worktrees_folder`). A build for
     /// workers runs only in a work tree there. None: in none.
     pub worktrees: Option<PathBuf>,
-    pub caches: Arc<tokio::sync::OnceCell<Vec<(String, Vec<PathBuf>)>>>,
+    pub caches: Arc<tokio::sync::OnceCell<ProviderCaches>>,
     /// The variables that a provider does not get when it runs for workers, as it can run project files.
     pub secrets: Vec<String>,
     /// The providers run for workers, outside their sandbox, in a sandbox that writes only the folders
@@ -435,7 +438,7 @@ impl Indexer {
 
     /// The folders of packages that each provider names, asked once. For workers the call runs in their
     /// sandbox too, with no folder of packages shown yet.
-    async fn caches(&self, tree: &Path) -> Vec<(String, Vec<PathBuf>)> {
+    async fn caches(&self, tree: &Path) -> ProviderCaches {
         let ask = || async {
             let mut caches = Vec::new();
             for program in self.providers.find() {

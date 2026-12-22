@@ -31,6 +31,7 @@ pub mod label;
 pub mod lookups;
 pub mod own_cache;
 pub mod plan;
+pub mod plan_change;
 pub mod plan_check;
 pub mod plan_facts;
 pub mod plan_fix;

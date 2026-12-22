@@ -83,7 +83,7 @@ pub struct Start {
     pub review: u32,
     /// How long each step before the first request of the worker took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup: Option<Setup>,
+    pub setup: Option<Box<Setup>>,
 }
 
 /// The steps of `scratchcrew delegate` between its start and the start of the harness, in
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_start_names_the_time_of_its_steps_and_an_old_line_has_none() {
         let setup = Setup { model_ms: 12, index_ms: 3400, sandbox_ms: 80, launch_ms: 150 };
-        let line = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), setup: Some(setup), ..Start::default() })).unwrap();
+        let line = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), setup: Some(Box::new(setup)), ..Start::default() })).unwrap();
         assert!(line.contains(r#""setup":{"model_ms":12,"index_ms":3400,"sandbox_ms":80,"launch_ms":150}"#), "{line}");
         let without = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), ..Start::default() })).unwrap();
         assert!(!without.contains("setup"), "{without}");

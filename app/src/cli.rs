@@ -436,6 +436,21 @@ pub(crate) enum HookAction {
         #[arg(long)]
         runner: Option<PathBuf>,
     },
+    /// The note with the answers of the planner that change the task of the worker: {"note": ...}, or nothing
+    Answers {
+        /// The folder of the harness files of scratchcrew, for the text of the note
+        #[arg(long)]
+        worker_dir: PathBuf,
+        /// The run folder of the worker, which holds the count of the answers that it saw
+        #[arg(long)]
+        run: PathBuf,
+        /// The file with the answers of the planner to the workers of the plan
+        #[arg(long)]
+        answers: PathBuf,
+        /// The number of the task of the worker
+        #[arg(long)]
+        task: u64,
+    },
     /// The note after a run of lookups of the main agent: {"note": ...}, or nothing
     Lookups {
         /// The folder of the harness files of scratchcrew, for the text of the note

@@ -4,13 +4,13 @@ use super::*;
 fn a_worker_at_the_hard_limit_goes_on_in_its_session_once() {
     let mut task = Task { session: Some("s".into()), worktree: Some("/w".into()), ..Task::new("coder") };
     let stopped = Ended { at_limit: true, why: "the hard limit".into(), ..Ended::default() };
-    assert_eq!(task.worker_ended(&stopped, true), Effect::Wait);
+    assert_eq!(task.worker_ended(&stopped, true, None), Effect::Wait);
     assert_eq!((task.state, task.in_session, task.tries), (State::Fix, true, 0), "the same session, no new worker");
     assert!(task.note.as_deref().is_some_and(|n| n.contains("Go on with your task") && !n.contains("hurry")));
-    assert_eq!(task.worker_ended(&stopped, true), Effect::Wait);
+    assert_eq!(task.worker_ended(&stopped, true, None), Effect::Wait);
     assert_eq!((task.state, task.in_session), (State::Running, false));
     let mut without = Task::new("coder");
-    without.worker_ended(&stopped, true);
+    without.worker_ended(&stopped, true, None);
     assert!(!without.in_session, "without a session, a new worker");
 }
 
@@ -19,20 +19,20 @@ fn a_worker_without_a_model_server_repeats_its_step_and_does_not_count() {
     let gone = |new_worker| Ended { no_service: true, new_worker, why: "the worker ended with status 4".into(), ..Ended::default() };
     // A new worker that never got an answer: a new worker again, and the try is given back.
     let mut fresh = Task { tries: 1, ..Task::new("coder") };
-    assert_eq!(fresh.worker_ended(&gone(true), true), Effect::Wait);
+    assert_eq!(fresh.worker_ended(&gone(true), true, None), Effect::Wait);
     assert_eq!((fresh.state, fresh.in_session, fresh.tries, fresh.note.clone()), (State::Running, false, 0, None));
     // A worker with a session goes on in it.
     let mut worked = Task { session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("coder") };
-    assert_eq!(worked.worker_ended(&gone(true), true), Effect::Wait);
+    assert_eq!(worked.worker_ended(&gone(true), true, None), Effect::Wait);
     assert_eq!((worked.state, worked.in_session, worked.tries), (State::Fix, true, 0));
     assert!(worked.note.as_deref().is_some_and(|n| n.contains("The model server gave no answer")));
     // A fix in the session of the worker was no new worker, so no try is given back.
     worked.tries = 1;
-    assert_eq!(worked.worker_ended(&gone(false), true), Effect::Wait);
+    assert_eq!(worked.worker_ended(&gone(false), true, None), Effect::Wait);
     assert_eq!((worked.state, worked.tries, worked.service_waits), (State::Fix, 1, 2));
     // After the most such ends, the next one counts like any other failure.
     let mut long = Task { tries: WORKERS, service_waits: SERVICE_WAITS, ..Task::new("coder") };
-    assert_eq!(long.worker_ended(&gone(true), true), Effect::Escalate);
+    assert_eq!(long.worker_ended(&gone(true), true, None), Effect::Escalate);
     assert_eq!(long.state, State::Failed);
 }
 
@@ -41,7 +41,7 @@ fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
     let waits = || Ended { ok: true, blocked: true, why: "its report says blocked".into(), waits_for: vec![4], ..Ended::default() };
     let worked = || Task { session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("coder") };
     let mut task = worked();
-    assert_eq!(task.worker_ended(&waits(), true), Effect::Wait);
+    assert_eq!(task.worker_ended(&waits(), true, None), Effect::Wait);
     assert_eq!((task.state, task.waits_for.clone(), task.base_moved), (State::Waiting, vec![4], Some(4)));
     let plan = crate::plan::parse_plan("## Task 1: Base\n\nDepends on: none\n\n## Task 4: Four\n\nDepends on: 1\n\n## Task 7: Seven\n\nDepends on: 1\n");
     let mut tasks = BTreeMap::from([(1, Task { ever_merged: true, ..Task::default() }), (4, Task::default()), (7, task.clone())]);
@@ -49,47 +49,47 @@ fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
     tasks.get_mut(&4).unwrap().ever_merged = true;
     assert!(ready(&plan[2], &tasks));
     task.state = State::Checking;
-    assert_eq!(task.worker_ended(&waits(), true), Effect::Escalate);
+    assert_eq!(task.worker_ended(&waits(), true, None), Effect::Escalate);
     assert_eq!(task.cause, Some(Cause::Blocked));
     for (mut task, has_check, wrong) in [(Task::new("coder"), true, None), (worked(), false, None), (worked(), true, Some("the check reads a file of no task".to_string()))] {
-        assert_eq!(task.worker_ended(&Ended { check_wrong: wrong, ..waits() }, has_check), Effect::Escalate);
+        assert_eq!(task.worker_ended(&Ended { check_wrong: wrong, ..waits() }, has_check, None), Effect::Escalate);
     }
 }
 
 #[test]
 fn each_escalation_names_its_cause() {
     let mut blocked = Task::new("coder");
-    blocked.worker_ended(&Ended { ok: true, blocked: true, why: "no schema".into(), ..Ended::default() }, true);
+    blocked.worker_ended(&Ended { ok: true, blocked: true, why: "no schema".into(), ..Ended::default() }, true, None);
     assert_eq!(blocked.cause, Some(Cause::Blocked));
     let mut wrong = Task::new("coder");
-    wrong.worker_ended(&Ended { ok: true, blocked: true, check_wrong: Some("the spec asks for it".into()), ..Ended::default() }, true);
+    wrong.worker_ended(&Ended { ok: true, blocked: true, check_wrong: Some("the spec asks for it".into()), ..Ended::default() }, true, None);
     assert_eq!(wrong.cause, Some(Cause::CheckWrong));
     let mut unfinished = Task { tries: WORKERS, ..Task::new("coder") };
-    unfinished.worker_ended(&Ended { ok: true, done: false, why: "no report".into(), ..Ended::default() }, true);
+    unfinished.worker_ended(&Ended { ok: true, done: false, why: "no report".into(), ..Ended::default() }, true, None);
     assert_eq!(unfinished.cause, Some(Cause::Unfinished));
     let mut failing = Task { tries: WORKERS, check_fixes: CHECK_FIXES, session: Some("s".into()), ..Task::new("coder") };
     failing.check_ended(false, None, "make test", "1 failed");
     assert_eq!(failing.cause, Some(Cause::CheckFailed));
     let mut reviewed = Task { reviews: REVIEWS - 1, ..Task::new("coder") };
-    reviewed.review_ended(Some(true), "must fix: x", false);
+    reviewed.review_ended(Some(true), "must fix: x", false, None);
     assert_eq!(reviewed.cause, Some(Cause::Reviews));
     let mut conflict = Task::new("coder");
     conflict.merge_ended(Err("a.kt".into()), true);
     assert_eq!(conflict.cause, Some(Cause::Merge));
     assert!(Cause::CheckFailed.at_check() && Cause::CheckWrong.at_check());
     assert!(!Cause::Blocked.at_check() && !Cause::Unfinished.at_check() && !Cause::Reviews.at_check());
-    reviewed.review_ended(Some(false), "", false);
+    reviewed.review_ended(Some(false), "", false, None);
     assert_eq!((reviewed.cause, reviewed.reason.clone()), (None, None), "a task that ships has no cause");
 }
 
 #[test]
 fn a_failed_check_on_the_merged_work_tells_the_worker_to_fit_its_change_to_it() {
     let mut alone = Task { session: Some("s".into()), ..Task::new("coder") };
-    alone.worker_ended(&done(), true);
+    alone.worker_ended(&done(), true, None);
     alone.check_ended(false, None, "make test", "1 failed");
     assert!(!alone.note.as_deref().unwrap_or_default().contains("merged while you worked"), "{:?}", alone.note);
     let mut together = Task { session: Some("s".into()), merged_work: true, ..Task::new("coder") };
-    together.worker_ended(&done(), true);
+    together.worker_ended(&done(), true, None);
     assert_eq!(together.check_ended(false, None, "make test", "PollingService.kt: unresolved reference"), Effect::Wait);
     let note = together.note.clone().unwrap_or_default();
     assert!(note.contains("merged while you worked") && note.contains("change yours, not theirs") && note.contains("unresolved reference"), "{note}");
@@ -101,13 +101,13 @@ fn a_check_that_the_harness_stopped_tells_the_worker_that_it_ran_too_long() {
     // says nothing of the wait. The worker of the fix, a new worker and the escalation each
     // learn that the time ran out.
     let mut fix = Task { session: Some("s".into()), ..Task::new("coder") };
-    fix.worker_ended(&done(), true);
+    fix.worker_ended(&done(), true, None);
     assert_eq!(fix.check_ended(false, Some(30), "./gradlew prepareDev", "> Task :prepareDev"), Effect::Wait);
     let note = fix.note.clone().unwrap_or_default();
     assert!(note.contains("ran longer than 30 minutes") && note.contains("waits") && note.contains("> Task :prepareDev"), "{note}");
     assert!(!note.contains("did not end with exit status 0"), "{note}");
     let mut retry = Task { check_fixes: CHECK_FIXES, session: Some("s".into()), ..Task::new("coder") };
-    retry.worker_ended(&done(), true);
+    retry.worker_ended(&done(), true, None);
     retry.check_ended(false, Some(30), "make e2e", "waiting for port 8080");
     assert!(retry.note.as_deref().is_some_and(|n| n.contains("ran longer than 30 minutes")), "{:?}", retry.note);
     let mut last = Task { tries: WORKERS, check_fixes: CHECK_FIXES, session: Some("s".into()), ..Task::new("coder") };
@@ -119,18 +119,18 @@ fn a_check_that_the_harness_stopped_tells_the_worker_that_it_ran_too_long() {
 fn a_check_that_the_worker_calls_wrong_goes_to_the_orchestrator_at_once() {
     let mut task = Task { session: Some("s".into()), ..Task::new("coder") };
     let says = Ended { ok: true, done: true, check_wrong: Some("it forbids a default that the spec asks for".into()), ..Ended::default() };
-    assert_eq!(task.worker_ended(&says, true), Effect::Wait);
+    assert_eq!(task.worker_ended(&says, true, None), Effect::Wait);
     assert_eq!(task.check_ended(false, None, "! grep -r X src", "src/a.kt: X"), Effect::Escalate);
     assert_eq!(task.state, State::Blocked);
     assert!(task.reason.as_deref().is_some_and(|r| r.contains("says that the check is wrong") && r.contains("! grep -r X src")));
     let mut plain = Task { session: Some("s".into()), ..Task::new("coder") };
-    plain.worker_ended(&done(), true);
+    plain.worker_ended(&done(), true, None);
     assert_eq!(plain.check_ended(false, None, "make test", "1 failed"), Effect::Wait);
     assert_eq!(plain.state, State::Fix);
     assert!(plain.note.as_deref().is_some_and(|n| n.contains("did not end with exit status 0")), "{:?}", plain.note);
     let mut blocked = Task::new("coder");
     let stops = Ended { ok: true, blocked: true, why: "its report says blocked".into(), check_wrong: Some("the spec asks for the word".into()), ..Ended::default() };
-    assert_eq!(blocked.worker_ended(&stops, true), Effect::Escalate);
+    assert_eq!(blocked.worker_ended(&stops, true, None), Effect::Escalate);
     assert!(blocked.reason.as_deref().is_some_and(|r| r.contains("the check is wrong: the spec asks for the word")), "{:?}", blocked.reason);
 }
 
@@ -166,26 +166,26 @@ fn a_task_goes_from_its_worker_to_the_merge_and_the_review() {
     let mut task = Task::new("coder");
     task.state = State::Running;
     task.tries = 1;
-    assert_eq!(task.worker_ended(&done(), true), Effect::Wait);
+    assert_eq!(task.worker_ended(&done(), true, None), Effect::Wait);
     assert_eq!(task.state, State::Checking);
     assert_eq!(task.check_ended(true, None, "make test", ""), Effect::Merge);
     assert_eq!(task.merge_ended(Ok("c1".into()), true), Effect::Wait);
     assert_eq!((task.state, task.ever_merged, task.merged.as_deref()), (State::Reviewing, true, Some("c1")));
-    assert_eq!(task.review_ended(Some(false), "", false), Effect::Final);
+    assert_eq!(task.review_ended(Some(false), "", false, None), Effect::Final);
     assert_eq!(task.state, State::Merged);
     let mut plain = Task::new("coder");
-    assert_eq!(plain.worker_ended(&done(), false), Effect::Merge, "a task without a check merges at once");
+    assert_eq!(plain.worker_ended(&done(), false, None), Effect::Merge, "a task without a check merges at once");
 }
 
 #[test]
 fn a_review_with_findings_goes_back_to_the_session_then_escalates() {
     let mut task = Task { state: State::Reviewing, ever_merged: true, session: Some("s".into()), tries: 1, ..Task::new("coder") };
-    assert_eq!(task.review_ended(Some(true), "1. must fix: the count is wrong.", false), Effect::Wait);
+    assert_eq!(task.review_ended(Some(true), "1. must fix: the count is wrong.", false, None), Effect::Wait);
     assert_eq!((task.state, task.in_session), (State::Fix, true));
     assert!(task.note.as_deref().unwrap().contains("the count is wrong"));
-    assert_eq!(task.worker_ended(&done(), false), Effect::Merge);
+    assert_eq!(task.worker_ended(&done(), false, None), Effect::Merge);
     assert_eq!(task.merge_ended(Ok("c2".into()), true), Effect::Wait);
-    assert_eq!(task.review_ended(Some(true), "1. must fix: still wrong.", false), Effect::Escalate);
+    assert_eq!(task.review_ended(Some(true), "1. must fix: still wrong.", false, None), Effect::Escalate);
     assert_eq!(task.state, State::Failed);
     assert!(task.reason.as_deref().unwrap().contains("a must fix remains after 2 reviews"));
 }
@@ -193,12 +193,12 @@ fn a_review_with_findings_goes_back_to_the_session_then_escalates() {
 #[test]
 fn after_the_last_review_only_a_must_fix_escalates() {
     let mut task = Task { state: State::Reviewing, ever_merged: true, session: Some("s".into()), tries: 1, ..Task::new("coder") };
-    task.review_ended(Some(true), "1. `should fix` - the copy is not explained.", false);
+    task.review_ended(Some(true), "1. `should fix` - the copy is not explained.", false, None);
     task.merge_ended(Ok("c1".into()), true);
     assert_eq!(task.state, State::Reviewing, "the first fix gets its second review");
-    assert_eq!(task.review_ended(Some(true), "1. `should fix` - an assertion passes when the key is absent.", false), Effect::Wait);
+    assert_eq!(task.review_ended(Some(true), "1. `should fix` - an assertion passes when the key is absent.", false, None), Effect::Wait);
     assert_eq!((task.state, task.settled), (State::Fix, true), "the worker fixes it in its session");
-    assert_eq!(task.worker_ended(&done(), false), Effect::Merge);
+    assert_eq!(task.worker_ended(&done(), false, None), Effect::Merge);
     assert_eq!(task.merge_ended(Ok("c2".into()), true), Effect::Final, "its fix merges without a third review");
     assert_eq!(task.state, State::Merged);
 }
@@ -208,15 +208,15 @@ fn a_review_of_work_that_the_orchestrator_accepted_goes_back_to_it_and_a_retry_s
     let accepted = || Task { state: State::Reviewing, ever_merged: true, accepted: true, session: Some("s".into()), tries: 2, ..Task::new("coder") };
     for findings in ["1. `must fix` - the compose file breaks the tests.", "1. `should fix` - a name."] {
         let mut task = accepted();
-        assert_eq!(task.review_ended(Some(true), findings, false), Effect::Escalate, "{findings}");
+        assert_eq!(task.review_ended(Some(true), findings, false, None), Effect::Escalate, "{findings}");
         assert_eq!((task.state, task.cause), (State::Failed, Some(Cause::Reviews)));
         assert!(task.reason.as_deref().is_some_and(|r| r.contains("the work that the orchestrator accepted") && r.contains(findings)), "{:?}", task.reason);
     }
     let mut shipped = accepted();
-    assert_eq!(shipped.review_ended(Some(false), "Verdict: ship", false), Effect::Final);
+    assert_eq!(shipped.review_ended(Some(false), "Verdict: ship", false, None), Effect::Final);
     assert_eq!(shipped.state, State::Merged);
     let mut retried = accepted();
-    retried.review_ended(Some(true), "must fix: x", false);
+    retried.review_ended(Some(true), "must fix: x", false, None);
     retried.retry(None, None);
     assert!(!retried.accepted, "a new worker's change goes through the reviews and their fixes again");
 }
@@ -224,24 +224,24 @@ fn a_review_of_work_that_the_orchestrator_accepted_goes_back_to_it_and_a_retry_s
 #[test]
 fn without_a_session_a_new_worker_fixes_with_retry() {
     let mut task = Task { state: State::Reviewing, ever_merged: true, tries: 1, ..Task::new("coder") };
-    task.review_ended(Some(true), "must fix: x", false);
+    task.review_ended(Some(true), "must fix: x", false, None);
     assert_eq!((task.state, task.in_session, task.raise), (State::Fix, false, true));
     let mut last = Task { state: State::Reviewing, ever_merged: true, tries: 2, ..Task::new("coder") };
-    assert_eq!(last.review_ended(Some(true), "must fix: x", false), Effect::Escalate);
+    assert_eq!(last.review_ended(Some(true), "must fix: x", false, None), Effect::Escalate);
 }
 
 #[test]
 fn a_failed_worker_gets_one_retry_and_then_escalates() {
     let mut task = Task { state: State::Running, tries: 1, ..Task::new("coder") };
-    assert_eq!(task.worker_ended(&failed("status 124"), true), Effect::Wait);
+    assert_eq!(task.worker_ended(&failed("status 124"), true, None), Effect::Wait);
     assert_eq!((task.state, task.raise), (State::Running, true));
     assert!(task.note.as_deref().unwrap().contains("status 124"));
     task.tries = 2;
-    assert_eq!(task.worker_ended(&failed("status 1"), true), Effect::Escalate);
+    assert_eq!(task.worker_ended(&failed("status 1"), true, None), Effect::Escalate);
     assert!(task.reason.as_deref().unwrap().contains("2 workers did not finish it"));
     let mut blocked = Task::new("coder");
     let end = Ended { ok: true, blocked: true, why: "no schema".into(), ..Ended::default() };
-    assert_eq!(blocked.worker_ended(&end, true), Effect::Escalate);
+    assert_eq!(blocked.worker_ended(&end, true, None), Effect::Escalate);
     assert_eq!(blocked.state, State::Blocked);
 }
 
@@ -273,9 +273,9 @@ fn a_conflict_escalates_and_a_retry_starts_from_the_merged_work() {
 #[test]
 fn a_review_without_a_report_runs_once_more() {
     let mut task = Task { state: State::Reviewing, ever_merged: true, ..Task::new("coder") };
-    assert_eq!(task.review_ended(None, "", false), Effect::Wait);
+    assert_eq!(task.review_ended(None, "", false, None), Effect::Wait);
     assert_eq!(task.state, State::Reviewing);
-    assert_eq!(task.review_ended(None, "", false), Effect::Escalate);
+    assert_eq!(task.review_ended(None, "", false, None), Effect::Escalate);
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn without_task_reviews_a_task_is_done_when_its_merge_works() {
     let mut task = Task::new("coder");
     task.state = State::Running;
     task.tries = 1;
-    assert_eq!(task.worker_ended(&done(), true), Effect::Wait);
+    assert_eq!(task.worker_ended(&done(), true, None), Effect::Wait);
     assert_eq!(task.check_ended(true, None, "make test", ""), Effect::Merge);
     assert_eq!(task.merge_ended(Ok("c1".into()), false), Effect::Final, "no review follows");
     assert_eq!((task.state, task.merged.as_deref()), (State::Merged, Some("c1")));
@@ -328,16 +328,16 @@ fn a_fixed_base_goes_into_the_work_of_a_task_and_wins_a_conflict() {
 fn a_chain_task_gets_a_second_review_only_for_a_must_fix() {
     let reviewed = || Task { state: State::Reviewing, ever_merged: true, session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("senior") };
     let mut settled = reviewed();
-    assert_eq!(settled.review_ended(Some(true), "1. `should fix` - a name is unclear.", true), Effect::Wait);
+    assert_eq!(settled.review_ended(Some(true), "1. `should fix` - a name is unclear.", true, None), Effect::Wait);
     assert!(settled.settled && settled.in_session, "the worker fixes it in its session");
     assert_eq!(settled.merge_ended(Ok("c".into()), true), Effect::Final, "its fix merges without another review");
     assert_eq!(settled.state, State::Merged);
     let mut must = reviewed();
-    must.review_ended(Some(true), "1. **must fix** - the build breaks.", true);
+    must.review_ended(Some(true), "1. **must fix** - the build breaks.", true, None);
     assert_eq!(must.merge_ended(Ok("c".into()), true), Effect::Wait);
     assert_eq!(must.state, State::Reviewing, "a must fix gets its second review");
     let mut part = reviewed();
-    part.review_ended(Some(true), "1. `should fix` - a name is unclear.", false);
+    part.review_ended(Some(true), "1. `should fix` - a name is unclear.", false, None);
     part.merge_ended(Ok("c".into()), true);
     assert_eq!(part.state, State::Reviewing, "a task outside the chain keeps its second review");
 }
@@ -378,4 +378,86 @@ fn a_saved_state_resumes_and_lost_jobs_start_again() {
     assert!(t[&4].job.is_none(), "a check runs again");
     assert!(t[&5].job.is_some(), "a review that still runs is watched again");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn to_senior() -> Handover<'static> {
+    Handover { to: "senior", by_worker: "The {ROLE} gave up:\n{TEXT}", by_reviews: "The {ROLE} left findings:\n{TEXT}", too_early: "Not yet. A {ROLE} takes over later." }
+}
+
+fn asks() -> Ended {
+    Ended { ok: true, handover: Some("Status: handover\n- Needs: the store".into()), why: "its report says handover".into(), ..Ended::default() }
+}
+
+fn with_session(role: &str) -> Task {
+    Task { state: State::Running, tries: 1, session: Some("session-a".into()), worktree: Some("/w/t".into()), ..Task::new(role) }
+}
+
+#[test]
+fn a_worker_hands_its_task_over_only_after_the_harness_saw_it_fail() {
+    // The harness saw a failed check, a review with findings, or a worker that did not finish.
+    let seen: [fn(&mut Task); 3] = [|t| t.check_fixes = 1, |t| t.reviews = 1, |t| t.tries = 2];
+    for set in seen {
+        let mut task = with_session("coder");
+        set(&mut task);
+        assert_eq!(task.worker_ended(&asks(), true, Some(&to_senior())), Effect::Wait);
+        assert_eq!((task.role.as_str(), task.state, task.handed_over, task.in_session), ("senior", State::Running, true, false));
+        assert_eq!(task.note.as_deref(), Some("The coder gave up:\nStatus: handover\n- Needs: the store"));
+        assert_eq!((task.tries, task.check_fixes, task.reviews), (0, 0, REVIEWS - 1), "one new worker, and one review of its change");
+    }
+    // A first worker that asks at once goes on in its session, and its second request counts.
+    let mut early = with_session("coder");
+    assert_eq!(early.worker_ended(&asks(), true, Some(&to_senior())), Effect::Wait);
+    assert_eq!((early.role.as_str(), early.state, early.in_session, early.handed_over), ("coder", State::Fix, true, false));
+    assert_eq!(early.note.as_deref(), Some("Not yet. A senior takes over later."));
+    assert_eq!(early.worker_ended(&asks(), true, Some(&to_senior())), Effect::Wait);
+    assert_eq!((early.role.as_str(), early.handed_over), ("senior", true));
+    // A merged task goes on as a fix in its work tree.
+    let mut merged = Task { ever_merged: true, reviews: 1, ..with_session("frontend") };
+    merged.worker_ended(&asks(), true, Some(&to_senior()));
+    assert_eq!((merged.role.as_str(), merged.state), ("senior", State::Fix));
+}
+
+#[test]
+fn a_handover_that_no_role_can_take_goes_to_the_orchestrator() {
+    let ask = |mut task: Task, handover: Option<&Handover>| {
+        task.check_fixes = 1;
+        let effect = task.worker_ended(&asks(), true, handover);
+        (effect, task.state, task.cause, task.role)
+    };
+    let blocked = |role: &str| (Effect::Escalate, State::Blocked, Some(Cause::Blocked), role.to_string());
+    assert_eq!(ask(with_session("coder"), None), blocked("coder"), "no role is set");
+    assert_eq!(ask(with_session("senior"), Some(&to_senior())), blocked("senior"), "the task has the role already");
+    assert_eq!(ask(Task { handed_over: true, ..with_session("coder") }, Some(&to_senior())), blocked("coder"), "a task is handed over once");
+    let nobody = Handover { to: "", ..to_senior() };
+    assert_eq!(ask(with_session("coder"), Some(&nobody)), blocked("coder"), "an empty role");
+    // A worker that failed to end is not asked what its report says.
+    let mut crashed = Task { check_fixes: 1, ..with_session("coder") };
+    crashed.worker_ended(&Ended { ok: false, ..asks() }, true, Some(&to_senior()));
+    assert_eq!((crashed.role.as_str(), crashed.handed_over), ("coder", false));
+}
+
+#[test]
+fn a_must_fix_after_the_last_review_goes_to_the_role_of_the_handover_once() {
+    let findings = "1. must fix: the key ignores the episode (a.kt:3)";
+    let reviewed = || Task { state: State::Reviewing, ever_merged: true, reviews: REVIEWS - 1, ..with_session("coder") };
+    let mut task = reviewed();
+    assert_eq!(task.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Wait);
+    assert_eq!((task.role.as_str(), task.state, task.in_session, task.handed_over), ("senior", State::Fix, false, true));
+    assert_eq!(task.note.as_deref(), Some("The coder left findings:\n1. must fix: the key ignores the episode (a.kt:3)"));
+    // The change of the new worker gets one review. A must fix after it is an escalation.
+    task.state = State::Reviewing;
+    assert_eq!(task.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Escalate);
+    assert_eq!((task.state, task.cause, task.role.as_str()), (State::Failed, Some(Cause::Reviews), "senior"));
+    // Without a role for it, and for a task of that role, the orchestrator decides as before.
+    let mut alone = reviewed();
+    assert_eq!(alone.review_ended(Some(true), findings, false, None), Effect::Escalate);
+    let mut senior = Task { role: "senior".into(), ..reviewed() };
+    assert_eq!(senior.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Escalate);
+    // An earlier round, and a last round with only should fix, stay with the worker.
+    let mut first = Task { reviews: 0, ..reviewed() };
+    first.review_ended(Some(true), findings, false, Some(&to_senior()));
+    assert_eq!((first.role.as_str(), first.in_session), ("coder", true));
+    let mut should = reviewed();
+    should.review_ended(Some(true), "1. should fix: a name (a.kt:3)", false, Some(&to_senior()));
+    assert_eq!((should.role.as_str(), should.settled), ("coder", true));
 }

@@ -135,6 +135,12 @@ pub struct Task {
     /// problems goes back to the orchestrator, as no worker of the task is left to fix them.
     #[serde(default)]
     pub accepted: bool,
+    /// The task went to the role of `Handover::to` once. A task is handed over at most once.
+    #[serde(default)]
+    pub handed_over: bool,
+    /// A worker asked for a handover before the harness saw its work fail, and was sent back.
+    #[serde(default)]
+    pub handover_asked: bool,
     /// Tasks whose code the change of this task needs, by the report of its worker. The plan
     /// named no edge to them. The task waits for their merge once, then its check runs.
     #[serde(default)]
@@ -178,11 +184,27 @@ pub enum Effect {
     Final,
 }
 
+/// The role that takes a task over from a worker that cannot finish it, and the notes of the
+/// harness for it. `{ROLE}` in a note is the role that gives the task away, and `{TEXT}` its report
+/// or the findings of the reviews.
+#[derive(Debug, Clone, Copy)]
+pub struct Handover<'a> {
+    pub to: &'a str,
+    /// The note for the new worker after a worker asked for the handover.
+    pub by_worker: &'a str,
+    /// The note for the new worker after the reviews left a must fix.
+    pub by_reviews: &'a str,
+    /// The note for a worker that asks before the harness saw its work fail.
+    pub too_early: &'a str,
+}
+
 #[derive(Debug, Default)]
 pub struct Ended {
     pub ok: bool,
     pub done: bool,
     pub blocked: bool,
+    /// The report asks to give the task to a stronger role: its text.
+    pub handover: Option<String>,
     pub why: String,
     pub check_wrong: Option<String>,
     pub at_limit: bool,
@@ -231,9 +253,50 @@ impl Task {
         Effect::Wait
     }
 
-    pub fn worker_ended(&mut self, end: &Ended, has_check: bool) -> Effect {
+    /// Gives the task to the role of `handover` with `note`, once. False if no such role is set,
+    /// the task has it already, or the task was handed over before. The new worker starts a
+    /// session of its own in the work tree, and its change gets one review.
+    fn hand_over(&mut self, handover: Option<&Handover>, note: &str, text: &str) -> bool {
+        let Some(handover) = handover.filter(|h| !self.handed_over && !h.to.is_empty() && h.to != self.role) else { return false };
+        self.note = Some(note.replace("{ROLE}", &self.role).replace("{TEXT}", text.trim()));
+        self.role = handover.to.into();
+        self.handed_over = true;
+        (self.tries, self.check_fixes, self.review_failures) = (0, 0, 0);
+        self.reviews = REVIEWS.saturating_sub(1);
+        (self.in_session, self.raise, self.settled, self.accepted) = (false, false, false, false);
+        (self.reason, self.cause) = (None, None);
+        self.state = if self.ever_merged { State::Fix } else { State::Running };
+        true
+    }
+
+    /// A worker asks to give its task away. The harness must have seen the work fail first: a
+    /// failed check, a review with findings or an earlier worker that did not finish. Without
+    /// that, the worker goes on once in its session, and a second request counts.
+    fn asked_handover(&mut self, text: &str, handover: Option<&Handover>) -> Option<Effect> {
+        let handover = handover.filter(|h| !self.handed_over && !h.to.is_empty() && h.to != self.role)?;
+        let seen_failing = self.check_fixes > 0 || self.reviews > 0 || self.tries > 1 || self.handover_asked;
+        if !seen_failing && self.session.is_some() && self.worktree.is_some() {
+            self.handover_asked = true;
+            self.state = State::Fix;
+            self.in_session = true;
+            self.note = Some(handover.too_early.replace("{ROLE}", handover.to));
+            return Some(Effect::Wait);
+        }
+        self.hand_over(Some(handover), handover.by_worker, text).then_some(Effect::Wait)
+    }
+
+    pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>) -> Effect {
         self.job = None;
         self.check_wrong = end.check_wrong.clone();
+        if let Some(effect) = end.handover.as_deref().filter(|_| end.ok).and_then(|text| self.asked_handover(text, handover)) {
+            return effect;
+        }
+        // A request that cannot be met needs a decision, as a blocked task does.
+        if end.handover.is_some() && end.ok {
+            self.state = State::Blocked;
+            (self.cause, self.reason) = (Some(Cause::Blocked), Some("the worker asks to hand the task over, and no other role is left for it".to_string()));
+            return Effect::Escalate;
+        }
         // A complete change that builds only with the code of other tasks waits for their merge,
         // once. Then their code comes into its work tree, and its check runs. See `ready`.
         if end.blocked && end.check_wrong.is_none() && !end.waits_for.is_empty() && self.waits_for.is_empty() && has_check && self.worktree.is_some() {
@@ -421,7 +484,7 @@ impl Task {
     /// A chain task, which others or the end of the run wait for, gets a second review only for a must
     /// fix. After the last review, only a must fix is an escalation: the worker fixes the other
     /// findings, and its check decides.
-    pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool) -> Effect {
+    pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool, handover: Option<&Handover>) -> Effect {
         self.job = None;
         match needs_fix {
             None => {
@@ -446,6 +509,10 @@ impl Task {
                 let must = crate::report::has_must_fix(findings);
                 let last = self.reviews >= REVIEWS;
                 if last && must {
+                    // The role could not fix the findings in its rounds, so a stronger one gets them.
+                    if handover.is_some_and(|h| self.hand_over(Some(h), h.by_reviews, findings)) {
+                        return Effect::Wait;
+                    }
                     return self.fail(Cause::Reviews, format!("a must fix remains after {REVIEWS} reviews"));
                 }
                 self.settled = (chain || last) && !must;

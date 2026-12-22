@@ -4,6 +4,7 @@
 //! and the decisions that are left.
 
 mod admission;
+mod handover;
 pub mod decide;
 pub mod folder;
 mod jobs;
@@ -408,7 +409,9 @@ impl Runner<'_> {
         let report = report_text(&job.out);
         let exit = code.or(outcome.exit).unwrap_or(-1);
         let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
-        let blocked = outcome.status.map(|s| s == report::Status::Blocked).unwrap_or_else(|| report::report_blocked(&report));
+        let status = outcome.status.or_else(|| report::report_status(&report));
+        let blocked = status == Some(report::Status::Blocked);
+        let asks_handover = (status == Some(report::Status::Handover)).then(|| report.clone());
         let why = if exit != 0 {
             format!("the worker ended with status {exit}: {}", failure(&job.err))
         } else if !done {
@@ -432,14 +435,18 @@ impl Runner<'_> {
             task.worktree = Some(tree);
         }
         let no_service = exit == crate::delegate::NO_SERVICE;
-        let before = task.state;
-        let effect = task.worker_ended(
-            &Ended { ok: exit == 0, done, blocked, why: why.clone(), check_wrong, at_limit: exit == state::AT_LIMIT, no_service, new_worker: job.new_worker, waits_for },
-            has_check,
-        );
+        let (before, role) = (task.state, task.role.clone());
+        let end = Ended { ok: exit == 0, done, blocked, handover: asks_handover, why: why.clone(), check_wrong, at_limit: exit == state::AT_LIMIT, no_service, new_worker: job.new_worker, waits_for };
+        let texts = self.handover(n);
+        let task = self.task(n);
+        let effect = task.worker_ended(&end, has_check, texts.as_ref().map(handover::Texts::handover).as_ref());
+        let now_role = task.role.clone();
         let waiting = (task.state == State::Waiting).then(|| task.waits_for.iter().map(u64::to_string).collect::<Vec<_>>().join(", "));
         self.log(&format!("task {n}: the worker ended with status {exit}, done {done}{}", if why.is_empty() { String::new() } else { format!(", {why}") }));
         self.heard_of_service(exit);
+        if now_role != role {
+            self.log(&format!("task {n}: its {role} worker asked for a handover, so a {now_role} worker takes the task over"));
+        }
         if let Some(tasks) = waiting {
             self.log(&format!("task {n}: waits for the merge of tasks {tasks}, then its check runs on their code"));
         }
@@ -512,14 +519,15 @@ impl Runner<'_> {
             Some(v) => v == report::Verdict::FixFirst,
             None => report::needs_fix(&review),
         });
-        let chain = self.chain(n);
+        let (chain, texts) = (self.chain(n), self.handover(n));
         let task = self.task(n);
         let round = task.reviews + 1;
         if gave {
             task.review = Some(job.out.clone());
         }
-        let before = task.state;
-        let effect = task.review_ended(verdict, &review, chain);
+        let (before, role) = (task.state, task.role.clone());
+        let effect = task.review_ended(verdict, &review, chain, texts.as_ref().map(handover::Texts::handover).as_ref());
+        let now_role = task.role.clone();
         let worker = task.worker.clone();
         let said = match verdict {
             Some(true) => report::Verdict::FixFirst.name(),
@@ -528,6 +536,9 @@ impl Runner<'_> {
         };
         self.event(Event::Review { id: worker, task_no: Some(n), round, verdict: Some(said.into()), reviewer: job.worker.clone() });
         self.log(&format!("task {n}: review {round}: {said}"));
+        if now_role != role {
+            self.log(&format!("task {n}: a must fix remains after its reviews, so a {now_role} worker takes the task over from the {role}"));
+        }
         self.after(n, before, effect);
     }
 

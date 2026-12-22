@@ -30,13 +30,22 @@ pub enum Status {
     Partial,
     Blocked,
     Failed,
+    /// The worker asks to give its task to a stronger role.
+    Handover,
     Other,
 }
 
+/// The one reading of the words after `Status:`, with or without that label. A status that
+/// starts with a handover is one, whatever the line says after it about what is done or what
+/// blocks. A handover that a line only mentions later is none. Then the words that mean not done win
+/// over "done".
 impl From<String> for Status {
     fn from(word: String) -> Status {
         let word = word.to_lowercase();
-        if word.contains("blocked") {
+        let first = crate::label::value(&word, "status").unwrap_or(&word).trim_start_matches(['*', '`', '_', ' ']);
+        if ["handover", "hand over", "hand-over"].iter().any(|start| first.starts_with(start)) {
+            Status::Handover
+        } else if word.contains("blocked") {
             Status::Blocked
         } else if word.contains("partial") || word.contains("not done") || word.contains("n't done") {
             Status::Partial
@@ -57,6 +66,7 @@ impl From<Status> for String {
             Status::Partial => "partial",
             Status::Blocked => "blocked",
             Status::Failed => "failed",
+            Status::Handover => "handover",
             Status::Other => "other",
         }
         .to_string()
@@ -440,15 +450,18 @@ fn status_line(text: &str) -> Option<&str> {
     text.lines().find(|l| after_status(l, false).is_some())
 }
 
-/// The report says done, and not "not done", "partial", "blocked" or "failed".
+/// The status of the report, by its Status line.
+pub fn report_status(text: &str) -> Option<Status> {
+    status_line(text).map(|line| Status::from(line.to_string()))
+}
+
+/// The report says done, and not "not done", "partial", "blocked", "failed" or a handover.
 pub fn report_done(text: &str) -> bool {
-    let Some(line) = status_line(text) else { return false };
-    let line = line.to_lowercase();
-    line.contains("done") && !["not done", "n't done", "partial", "blocked", "fail"].iter().any(|w| line.contains(w))
+    report_status(text) == Some(Status::Done)
 }
 
 pub fn report_blocked(text: &str) -> bool {
-    status_line(text).is_some_and(|l| l.to_lowercase().contains("blocked"))
+    report_status(text) == Some(Status::Blocked)
 }
 
 pub fn status_word(text: &str) -> String {
@@ -801,5 +814,27 @@ mod tests {
         assert_eq!((review.verdict, review.done, review.session), (Some(Verdict::Ship), Some(true), None));
         assert_eq!(of("final-reviewer", "Verdict: fix first: 1").verdict, Some(Verdict::FixFirst));
         assert_eq!((of("task-reviewer", " \n").verdict, of("coder", "Verdict: ship").verdict), (None, None));
+    }
+
+    #[test]
+    fn a_status_that_starts_with_a_handover_is_one_whatever_else_its_line_says() {
+        // A line that also holds "done" or "blocked" went to the check and the merge, or to the orchestrator.
+        for line in ["Status: handover", "Status: handover (done: steps 1-2)", "Status: handover, blocked by the store", "**Status:** hand over", "- status: Hand-over, the check fails", "status: `handover`"] {
+            assert_eq!(report_status(line), Some(Status::Handover), "{line}");
+            assert!(!report_done(line) && !report_blocked(line), "{line}");
+        }
+        // A word of the status alone, as the result file of a worker keeps it.
+        assert_eq!(Status::from("handover (done: 1)".to_string()), Status::Handover);
+        assert_eq!(String::from(Status::Handover), "handover");
+        // A line that only mentions a handover later keeps its own status.
+        for (line, status) in [
+            ("Status: done. The handover notes are below", Status::Done),
+            ("Status: blocked, a handover would not help", Status::Blocked),
+            ("Status: partial (no handover)", Status::Partial),
+            ("Status: done", Status::Done),
+        ] {
+            assert_eq!(report_status(line), Some(status), "{line}");
+        }
+        assert_eq!(report_status("no such line, only a handover"), None);
     }
 }

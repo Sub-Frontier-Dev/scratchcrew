@@ -109,8 +109,10 @@ fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u
         Some(wait) => format!("{state} {} for {} {}, {} in all", minutes(at - wait.since), wait.role, wait.id, minutes(worker.seconds)),
         None => format!("{state} {}", minutes(worker.seconds)),
     };
+    // The configured model shows only with the names of its server, which a person cannot guess.
+    let served = worker.served.as_ref().map_or(String::new(), |s| format!(", model {} {}", worker.model, s.text));
     let mut out = format!(
-        "{}  {}  {}  {}  {}  {} requests, {} output tokens{}, context {:.0}%\n",
+        "{}  {}  {}  {}  {}  {} requests, {} output tokens{}, context {:.0}%{served}\n",
         worker.id,
         worker.role,
         task,
@@ -281,5 +283,14 @@ mod tests {
         let split = Split { thinking: 6000, thinking_estimated: 6000, output_split: 9000 };
         let line = describe(&WorkerView { split, ..worker }, 1000.0 + 600.0, &std::collections::HashMap::new());
         assert!(line.contains("40 requests, 9000 output tokens, of it thinking ~6000 (67%, estimated), context 42%"), "{line}");
+    }
+
+    #[test]
+    fn a_line_names_the_model_only_with_the_names_that_its_server_gave() {
+        let worker = WorkerView { id: "w-1".into(), role: "coder".into(), model: "deepseek/deepseek-chat".into(), state: WorkerState::Running, ..WorkerView::default() };
+        let line = |served| describe(&WorkerView { served, ..worker.clone() }, 0.0, &std::collections::HashMap::new());
+        assert!(line(None).ends_with("context 0%\n"), "{}", line(None));
+        let routed = crate::workers::Served::shown(&worker.model, Some("deepseek/deepseek-chat-v3"), Some("DeepInfra"));
+        assert!(line(routed).ends_with("context 0%, model deepseek/deepseek-chat served as deepseek/deepseek-chat-v3 by DeepInfra\n"));
     }
 }

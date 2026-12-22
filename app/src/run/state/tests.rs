@@ -444,10 +444,14 @@ fn a_must_fix_after_the_last_review_goes_to_the_role_of_the_handover_once() {
     assert_eq!(task.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Wait);
     assert_eq!((task.role.as_str(), task.state, task.in_session, task.handed_over), ("senior", State::Fix, false, true));
     assert_eq!(task.note.as_deref(), Some("The coder left findings:\n1. must fix: the key ignores the episode (a.kt:3)"));
-    // The change of the new worker gets one review. A must fix after it is an escalation.
+    // The change of the new worker gets one review. It fixes what that review found, also a must
+    // fix, in its session, and then its check decides without another review.
     task.state = State::Reviewing;
-    assert_eq!(task.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Escalate);
-    assert_eq!((task.state, task.cause, task.role.as_str()), (State::Failed, Some(Cause::Reviews), "senior"));
+    task.session = Some("session-senior".into());
+    assert_eq!(task.review_ended(Some(true), findings, false, Some(&to_senior())), Effect::Wait);
+    assert_eq!((task.state, task.role.as_str(), task.in_session, task.settled), (State::Fix, "senior", true, true));
+    assert_eq!(task.worker_ended(&done(), false, None), Effect::Merge);
+    assert_eq!((task.merge_ended(Ok("c2".into()), true), task.state), (Effect::Final, State::Merged));
     // Without a role for it, and for a task of that role, the orchestrator decides as before.
     let mut alone = reviewed();
     assert_eq!(alone.review_ended(Some(true), findings, false, None), Effect::Escalate);

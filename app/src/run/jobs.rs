@@ -196,6 +196,11 @@ impl Runner<'_> {
             report: task.report.as_deref().map(report_text).unwrap_or_default(),
             check: task.passed_check.as_deref().map(|out| review_task::Check::new(self.check_line(n), &tail(out, CHECK_LINES))),
         };
-        Ok(review_task::text(&review_task::template(&self.config.worker_dir)?, &parts))
+        let text = review_task::text(&review_task::template(&self.config.worker_dir)?, &parts);
+        if !task.handed_over {
+            return Ok(text);
+        }
+        // The ticket still names its first role, so the reviewer must hear who did the work.
+        Ok(format!("{text}\n\n{}\n", crate::prompts::note(&self.config.worker_dir, "handover-review", &task.role)?))
     }
 }

@@ -32,6 +32,8 @@ The report of the {ROLE} worker:
 Note of the harness: the reviews of this task left findings that the {ROLE} worker did not fix in its rounds, so the task is yours now. You do not have its session. The change is merged already, and other tasks may build on it, so keep the names and signatures that the plan fixes. Read the change first. Fix each `must fix` and `should fix` finding below. If you think that a finding is wrong, say why in your report. Run the checks of the task again. Your change gets one review. Then write your full report, in the form of your role, with the Status line first.
 
 {TEXT}
+<!-- part handover-review -->
+Note of the harness: a {TEXT} worker took this task over from the role that the ticket names, because a worker of that role could not finish it. Judge the change against the goal, the acceptance criteria and the check of the ticket. A limit that the ticket or the project sets for its first role alone, such as a file that only a stronger role may change, does not bind the worker that took over. Each other rule of the ticket and of the project binds as before.
 <!-- part handover-too-early -->
 Note of the harness: you asked for a handover, but the harness has not seen your work fail yet. A handover is the last resort. Go on once more: finish as much of the ticket as you can and run its check. If you still cannot finish it, report `Status: handover` again, with the parts Needs, Tried, Fails and State. A {ROLE} worker then takes the task over.
 <!-- part handover-files -->

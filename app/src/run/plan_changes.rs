@@ -54,7 +54,8 @@ impl Runner<'_> {
         }
         let plan = self.plan_file.display().to_string();
         let line = notes.get("plan-change-merged", &[("TASK", &n.to_string()), ("PLAN", &plan), ("TEXT", &format!("{head}: {change}"))]);
+        // The run prints the line too: it can end before a wait shows it.
+        self.say(&format!("plan change: {}", line.trim()));
         self.state.looks.push(line.trim().to_string());
-        self.log(&format!("task {n}: {head} changes it after its merge, so scratchcrew wait asks the orchestrator to decide"));
     }
 }

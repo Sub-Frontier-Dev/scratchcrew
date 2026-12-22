@@ -16,3 +16,4 @@ These rules go on from the standards of the code.
    - Restart: a restart in the middle, with the state that was saved before it.
    - Existing data: data that exists before the change, such as a database that already holds tables of other programs when the product starts on it for the first time, or a file of an older version.
    - Shipped configuration: the configuration as it ships, without the values that only a test sets.
+13. An interface that one task implements while another task uses it has one contract test. The task that defines the interface writes that test against the interface alone, so that any implementation can stand under it. The real implementation passes it, and so does each fake that a test of another task puts in its place. A fake that only its own tests use can differ from the real code, and then no check shows that the two tasks do not fit.

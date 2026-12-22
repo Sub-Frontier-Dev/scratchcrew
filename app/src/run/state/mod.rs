@@ -498,8 +498,9 @@ impl Task {
 
     /// The end of a review. `needs_fix` is `None` if it gave no report, else whether it needs a fix.
     /// A chain task, which others or the end of the run wait for, gets a second review only for a must
-    /// fix. After the last review, only a must fix is an escalation: the worker fixes the other
-    /// findings, and its check decides.
+    /// fix. After the last review, a must fix hands the task over to the role of `handover`, or is an
+    /// escalation without one. The worker fixes the other findings, and its check decides. A task
+    /// that was handed over has one review, whose findings its new worker fixes.
     pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool, handover: Option<&Handover>) -> Effect {
         self.job = None;
         match needs_fix {
@@ -524,15 +525,16 @@ impl Task {
                 self.reviews += 1;
                 let must = crate::report::has_must_fix(findings);
                 let last = self.reviews >= REVIEWS;
-                if last && must {
+                if last && must && !self.handed_over {
                     // The role could not fix the findings in its rounds, so a stronger one gets them.
                     if handover.is_some_and(|h| self.hand_over(Some(h), h.by_reviews, findings)) {
                         return Effect::Wait;
                     }
-                    let after = if self.handed_over { "the review of the work of the role that took the task over".to_string() } else { format!("{REVIEWS} reviews") };
-                    return self.fail(Cause::Reviews, format!("a must fix remains after {after}"));
+                    return self.fail(Cause::Reviews, format!("a must fix remains after {REVIEWS} reviews"));
                 }
-                self.settled = (chain || last) && !must;
+                // The work of the role that took a task over gets one review. That role fixes what the
+                // review found, also a must fix, and its check decides: it had no round to fix yet.
+                self.settled = (chain || last) && (!must || self.handed_over);
                 let note = format!(
                     "A task-reviewer checked the change of this task and found the problems below. The change is merged already, and other tasks may build on it. So keep the names and signatures that the plan fixes. Fix each `must fix` and `should fix` finding. If you think that a finding is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.\n\n{findings}"
                 );

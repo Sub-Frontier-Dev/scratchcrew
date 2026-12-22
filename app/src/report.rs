@@ -43,7 +43,7 @@ impl From<String> for Status {
     fn from(word: String) -> Status {
         let word = word.to_lowercase();
         let first = crate::label::value(&word, "status").unwrap_or(&word).trim_start_matches(['*', '`', '_', ' ']);
-        if ["handover", "hand over", "hand-over"].iter().any(|start| first.starts_with(start)) {
+        if ["handover", "hand over", "hand-over", "handoff", "hand off", "hand-off"].iter().any(|start| first.starts_with(start)) {
             Status::Handover
         } else if word.contains("blocked") {
             Status::Blocked
@@ -826,6 +826,7 @@ mod tests {
             "**Status:** hand over",
             "- status: Hand-over, the check fails",
             "status: `handover`",
+            "Status: handoff to the senior",
         ] {
             assert_eq!(report_status(line), Some(Status::Handover), "{line}");
             assert!(!report_done(line) && !report_blocked(line), "{line}");

@@ -185,8 +185,9 @@ pub enum Effect {
 }
 
 /// The role that takes a task over from a worker that cannot finish it, and the notes of the
-/// harness for it. `{ROLE}` in a note is the role that gives the task away, and `{TEXT}` its report
-/// or the findings of the reviews.
+/// harness. In the notes for the new worker, `{ROLE}` is the role that gives the task away and
+/// `{TEXT}` its report or the findings of the reviews. In `too_early`, `{ROLE}` is the role
+/// that would take the task.
 #[derive(Debug, Clone, Copy)]
 pub struct Handover<'a> {
     pub to: &'a str,
@@ -261,7 +262,7 @@ impl Task {
         self.note = Some(note.replace("{ROLE}", &self.role).replace("{TEXT}", text.trim()));
         self.role = handover.to.into();
         self.handed_over = true;
-        (self.tries, self.check_fixes, self.review_failures) = (0, 0, 0);
+        (self.tries, self.check_fixes, self.merge_fixes, self.limit_resumes, self.review_failures) = (0, 0, 0, 0, 0);
         self.reviews = REVIEWS.saturating_sub(1);
         (self.in_session, self.raise, self.settled, self.accepted) = (false, false, false, false);
         (self.reason, self.cause) = (None, None);
@@ -528,7 +529,8 @@ impl Task {
                     if handover.is_some_and(|h| self.hand_over(Some(h), h.by_reviews, findings)) {
                         return Effect::Wait;
                     }
-                    return self.fail(Cause::Reviews, format!("a must fix remains after {REVIEWS} reviews"));
+                    let after = if self.handed_over { "the review of the work of the role that took the task over".to_string() } else { format!("{REVIEWS} reviews") };
+                    return self.fail(Cause::Reviews, format!("a must fix remains after {after}"));
                 }
                 self.settled = (chain || last) && !must;
                 let note = format!(
@@ -652,16 +654,20 @@ pub struct RunState {
     /// The answers of the run to the decisions that `scratchcrew run --resume` handed over, oldest first.
     /// `scratchcrew wait` returns when a new one comes.
     pub answers: Vec<String>,
-    /// The work sessions that ran past twice the timebox of their task, oldest first, each as the line
-    /// that asks the orchestrator to look into it. `scratchcrew wait` returns when a new one comes.
+    /// The lines that ask the orchestrator to look into something, oldest first: a work session that
+    /// ran past twice the timebox of its task, or an answer of the planner that changes a merged
+    /// task. `scratchcrew wait` returns when a new one comes.
     pub looks: Vec<String>,
     /// The workers that have their line in `looks`, so that each gets one.
     pub looked: BTreeSet<String>,
     /// The check of the whole project that runs after the check of each task, from --project-check.
     pub project_check: Option<String>,
-    /// How many answers of the planner the run has looked at for changes of merged tasks. None
-    /// before its first look, which starts at the answers that are there.
+    /// How many answers of the planner the run has looked at for changes of tasks. None before
+    /// its first look, which starts at the answers that are there.
     pub plan_answers_seen: Option<usize>,
+    /// The plan changes that no worker has read yet: the task and the number of the answer. A
+    /// change waits here while its task is checked or reviewed, as no worker of it runs then.
+    pub plan_changes_pending: Vec<(u64, u64)>,
 }
 
 impl RunState {

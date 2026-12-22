@@ -189,7 +189,12 @@ fn entries(text: &str) -> Vec<(u64, Option<u64>, &str)> {
 
 /// The entries of the answers file after the first `seen` ones, each with its heading.
 pub fn bodies_after(text: &str, seen: usize) -> Vec<&str> {
-    entries(text).into_iter().filter(|(number, _, _)| usize::try_from(*number).is_ok_and(|n| n > seen)).map(|(_, _, body)| body).collect()
+    numbered_after(text, seen).into_iter().map(|(_, body)| body).collect()
+}
+
+/// The entries of the answers file after the first `seen` ones, each with its number.
+pub fn numbered_after(text: &str, seen: usize) -> Vec<(u64, &str)> {
+    entries(text).into_iter().filter(|(number, _, _)| usize::try_from(*number).is_ok_and(|n| n > seen)).map(|(number, _, body)| (number, body)).collect()
 }
 
 /// One line for each entry of the answers file: the line where it starts, its number, who asked and
@@ -211,17 +216,14 @@ pub fn count(text: &str) -> usize {
     ANSWER.find_iter(text).count()
 }
 
-/// The lines that name a change of the plan, in the answers after the first `seen` ones.
-pub fn plan_changes(text: &str, seen: usize) -> Vec<&str> {
-    let mut number = 0;
-    let mut found = Vec::new();
-    for line in text.lines() {
-        number += count(line);
-        if number > seen && line.contains("Plan change") && !line.contains("none") && !line.contains("None") {
-            found.push(line);
-        }
-    }
-    found
+/// The plan changes of the answers after the first `seen` ones, each as one line with the heading
+/// of its answer. `plan_change` owns the reading of the part.
+pub fn plan_changes(text: &str, seen: usize) -> Vec<String> {
+    let line = |entry: &str| {
+        let head = entry.trim_start().lines().next().unwrap_or_default().trim_start_matches(['#', ' ']);
+        crate::plan_change::change_of(entry).map(|change| format!("{head}: Plan change: {}", change.split_whitespace().collect::<Vec<_>>().join(" ")))
+    };
+    bodies_after(text, seen).into_iter().filter_map(line).collect()
 }
 
 struct Ran {
@@ -385,8 +387,6 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
         .open(&setup.answers)
         .and_then(|mut f| f.write_all(line.as_bytes()))
         .with_context(|| format!("cannot write the answers {}", setup.answers.display()))?;
-    // The worker reads this answer now, so no note brings it again.
-    crate::plan_change::saw_own(&setup.run, count(&before) + 1)?;
     Ok(answer)
 }
 

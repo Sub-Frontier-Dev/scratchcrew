@@ -450,6 +450,9 @@ pub(crate) enum HookAction {
         /// The number of the task of the worker
         #[arg(long)]
         task: u64,
+        /// The role of the worker, which gets the answers to its own questions as tool results
+        #[arg(long)]
+        role: String,
     },
     /// The note after a run of lookups of the main agent: {"note": ...}, or nothing
     Lookups {

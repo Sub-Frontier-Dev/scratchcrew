@@ -471,12 +471,11 @@ pub fn for_workers(cache: &Path, tree: &Path, reach: &Reach, program: &Path, arg
 }
 
 /// The folders of packages that the sandbox shows read-only from the computer. A provider names
-/// its folders as its commands see them, so a folder at a place of the room, such as /tmp, is one
-/// of the room. A folder of the computer with the same path is another folder and stays hidden.
+/// its folders as its commands see them, so a folder below /tmp or /var/tmp is one of the room. A
+/// folder of the computer with the same path is another folder and stays hidden.
 fn shown_caches<'a>(caches: &'a [PathBuf], view: &View) -> Vec<&'a PathBuf> {
-    let of_room = |c: &Path| view.writable.iter().any(|w| w.place.as_ref().is_some_and(|place| c.starts_with(place)));
     let written = |c: &Path| view.writable.iter().any(|w| w.place.is_none() && c.starts_with(&w.folder));
-    caches.iter().filter(|c| !of_room(c) && c.exists() && !written(c)).collect()
+    caches.iter().filter(|c| view.in_room(c).is_none() && c.exists() && !written(c)).collect()
 }
 
 fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args): (&Path, &[&std::ffi::OsStr])) -> Result<(Command, View)> {
@@ -756,23 +755,28 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_of_packages_at_a_place_of_the_room_is_never_taken_from_the_computer() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-shown-{}", crate::config::random_hex(6)));
-        // The computer has folders with the paths that a provider names for its room: a build
-        // tool ran there once outside a sandbox. The sandbox must not show them over the room.
-        let (in_tmp, in_var, kotlin, of_user, written) =
-            (root.join("tmp/gradle-home/caches"), root.join("var-tmp/x"), root.join("kotlin/daemon"), root.join("m2"), root.join("state/jvm"));
-        for folder in [&in_tmp, &in_var, &kotlin, &of_user, &written] {
+    fn a_folder_of_packages_in_the_room_is_never_taken_from_the_computer() {
+        // The computer has folders with the paths that a provider names for its room, because a
+        // build tool ran there once outside a sandbox. /tmp is the temporary folder of the tests.
+        let root = PathBuf::from(format!("/tmp/scratchcrew-shown-{}", crate::config::random_hex(6)));
+        let var = PathBuf::from(format!("/var/tmp/scratchcrew-shown-{}", crate::config::random_hex(6)));
+        let (in_tmp, tree, of_user) = (root.join("gradle-home/caches"), root.join("w/tree/libs"), root.join("m2"));
+        for folder in [&in_tmp, &tree, &of_user] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        let room = |name: &str, place: &str| Writable { folder: root.join("rooms/r").join(name), place: Some(root.join(place)) };
-        let view = View {
-            writable: vec![room("tmp", "tmp"), room("var-tmp", "var-tmp"), room("kotlin", "kotlin"), Writable { folder: root.join("state"), place: None }],
-            ..View::default()
-        };
-        let caches = vec![in_tmp, in_var, kotlin, of_user.clone(), written, root.join("missing")];
-        assert_eq!(shown_caches(&caches, &view), [&of_user], "only a folder of the computer that is no place of the room and that no command writes");
-        assert!(shown_caches(&caches, &View::default()).len() == 5, "without a room, each folder that exists is one of the computer");
+        let in_var = std::fs::create_dir_all(&var).is_ok().then(|| var.clone());
+        let caches: Vec<PathBuf> = [in_tmp.clone(), tree.clone(), of_user.clone(), root.join("missing")].into_iter().chain(in_var.clone()).collect();
+        // The view of a worker with a room, as `View::new` makes it: the room is its /tmp and /var/tmp.
+        let room = Room::of(&root.join("rooms/r/tmp")).unwrap();
+        let with_room = View { own_tmp: vec![room.tmp.clone(), room.var_tmp.clone()], readable: vec![root.join("w/tree")], ..View::default() };
+        assert_eq!(shown_caches(&caches, &with_room), [&tree], "only the folder that the sandbox shows at its own place");
+        // Without a room, each folder that exists is one of the computer.
+        let shown = shown_caches(&caches, &View::default());
+        assert!(shown.contains(&&in_tmp) && shown.contains(&&of_user) && !shown.contains(&&root.join("missing")), "{shown:?}");
+        // A folder that the commands write is in view through that.
+        let written = View { writable: vec![Writable { folder: root.join("m2"), place: None }], ..View::default() };
+        assert!(!shown_caches(&caches, &written).contains(&&of_user));
         std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(var);
     }
 }

@@ -449,15 +449,16 @@ impl View {
                 return entry.folder.join(rest);
             }
         }
+        self.in_room(path).unwrap_or_else(|| path.to_path_buf())
+    }
+
+    /// The place in the room of the view of a path that a command sees below /tmp or /var/tmp. None
+    /// for a path elsewhere, for a view without a room, and for a folder that the sandbox shows at
+    /// its own place there, such as a work tree below /tmp.
+    pub fn in_room(&self, path: &Path) -> Option<PathBuf> {
         let at_own_place = self.readable.iter().any(|f| path.starts_with(f)) || self.writable.iter().any(|w| w.place.is_none() && path.starts_with(&w.folder));
-        for (place, folder) in ["/tmp", "/var/tmp"].iter().zip(&self.own_tmp) {
-            if let Ok(rest) = path.strip_prefix(place)
-                && !at_own_place
-            {
-                return folder.join(rest);
-            }
-        }
-        path.to_path_buf()
+        let places = ["/tmp", "/var/tmp"].iter().zip(&self.own_tmp);
+        places.filter(|_| !at_own_place).find_map(|(place, folder)| path.strip_prefix(place).ok().map(|rest| folder.join(rest)))
     }
 
     pub fn copy_project(&self, path: &Path) -> Option<String> {

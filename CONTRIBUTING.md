@@ -16,6 +16,8 @@ cargo test
 
 The code is formatted with rustfmt, and CI checks it. Clippy must show no warning.
 
+A change of the dependencies must also pass `cargo deny check`, from [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). The file `app/deny.toml` holds its rules: the licenses that fit the AGPL-3.0, the security advisories, and crates.io as the only source.
+
 The shell scripts need `shellcheck` with no warning. The scripts in `worker/tests` run real workers against a fake model server, so they need no real model. They need `crewhand`, the worker harness from [crewhand](https://github.com/Sub-Frontier-Dev/crewhand). Name it with `CREWHAND_BIN` and the built `scratchcrew` with `SCRATCHCREW_BIN`. The page [development](docs/development.md#tests) says which script covers which part.
 
 ## The layout

@@ -92,6 +92,13 @@ jobs:
           ref: ${{ steps.crewhand.outputs.ref }}
           path: crewhand
           ssh-key: ${{ secrets.CREW_HAND_KEY }}
+      - name: Check that the Rust skill is the same as in crewhand
+        # The two repositories share the file. A change of it goes into both in the same form.
+        run: |
+          cmp .agents/skills/rust/SKILL.md crewhand/.agents/skills/rust/SKILL.md || {
+            echo "::error::.agents/skills/rust/SKILL.md differs from the file of crewhand at the commit of crewhand.ref. Make the same change in both repositories, and move crewhand.ref to the commit of crewhand that has it."
+            exit 1
+          }
       - name: Install what the scripts need
         run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
       - name: Allow unprivileged user namespaces

@@ -1,0 +1,58 @@
+# The Rust rules in scratchcrew
+
+`SKILL.md` in this folder holds the rules. It is shared with the repository crewhand. This file names what belongs to scratchcrew alone: the crate, the home of each rule and one example of each form.
+
+## The crate
+
+`scratchcrew` is one crate in edition 2024, in the folder `app`. It has a library (`src/lib.rs`) and a binary (`src/main.rs`) with `clap` derive. It uses tokio, axum, rmcp, reqwest, serde, serde_json, toml and anyhow. Read `app/Cargo.toml` before you add a crate. The lint table is `[lints.clippy]` in `app/Cargo.toml`, and `app/clippy.toml` holds what tests may do. The settings of rustfmt are in `app/rustfmt.toml`.
+
+## Homes
+
+| Question | Home |
+|---|---|
+| A value of `/proc`, a signal to a process group, whether a job runs | `procs.rs` |
+| A call of git | `git.rs` |
+| A file lock | `app/src/flock.rs`: `flock::open`, `flock::Held` and `flock::held_elsewhere` |
+| The layout of a folder that `scratchcrew` keeps | `index::cache::Layout`, `run_dir::RunDir` and `events::path` |
+| A labeled line of model text, such as `Status:` or `Check wrong:` | `label.rs`. Do not write another reader of `Label: value`. |
+| A script that a test writes and runs, and the folder of a test | `testing::script` and `testing::Folder`. A name of a folder comes from `config::random_hex`. |
+| A text that a model reads | a file in `worker/prompts` with placeholders. `plan_make::prompt` and `review_task.rs` read such files. |
+
+## Examples of each form
+
+- An error message that names the next step: the messages in `app/src/index/source.rs`.
+- An invariant in an `expect`: `expect("each task of the plan has a state")`.
+- A byte index that cannot panic: `plan.rs` uses `rest.get(..name.len())`.
+- A poisoned lock that does not stop the program: `browser.rs`.
+- Enums in place of strings: a role, a verdict, the status of a report and the state of a task. `State` in `run/state` and `Code` in `prompts.rs` show the form.
+- A reason as an enum: `Cause` in `run/state`.
+- A typed struct in place of a JSON value: `WorkerView` in `workers.rs` and `Event` in `events.rs`.
+- An own file format with `deny_unknown_fields`: `Recipe` in `prompts.rs`.
+- A module doc that names its rule: `sandbox.rs` and `plan.rs`.
+- Named constants: `plan::FIELDS` and `exit::NO`.
+- A pure decision with a table test: `run/admission.rs` and `inspect::own_tree`.
+- A format that code reads back from a model: `skeleton::COLUMNS` fills `{COLUMNS}`.
+- A pid with its start time: the start event in `events.rs`.
+- A test that makes and removes its folder: the tests of `run/state`.
+
+## What holds for scratchcrew alone
+
+- The crate has no `thiserror` yet. Add it for an enum of the kinds of a failure, and say why in the commit.
+- Side work whose failure is harmless is, for example, one line of the event log.
+- `pub` is for items that `main.rs` or the tests in `app/tests` use.
+- The only shell line is the `Check` command of a task, because the plan gives it as a shell line.
+- A walk of the process tree of a worker stops at a nested worker, which has its own `scratchcrew delegate`.
+- A rule that guards safety follows `.agents/skills/harness-change/SKILL.md`.
+- Text that `scratchcrew` adds for a model, such as a finding, follows `.agents/skills/worker-prompts/SKILL.md`.
+- Tests of a whole command or server go into `app/tests`, with the fake servers that those files use.
+- The doc of a command describes the struct that it prints for shell scripts and hooks.
+
+## More searches on a diff
+
+Run them on `git diff -U0 -- app`.
+
+| Search the added lines for | It can mean |
+|---|---|
+| `"lock"`, `".done"`, a file or folder name in quotes | a layout name outside its owner |
+| `.lock()`, `try_lock` on a `File` outside `flock.rs` | a lock that only a close frees |
+| `Command::new("git")`, `/proc`, `kill` | a second wrapper beside `git.rs` and `procs.rs` |

@@ -401,17 +401,74 @@ pub fn bound_where_commands_write(args: &[String], real: impl Fn(&Path) -> PathB
     None
 }
 
+/// What `systemd-run` does to the arguments of the command that it starts. Newer versions expand
+/// `${NAME}` and turn `$$` into `$` before the command sees them, also for a scope, so a command of
+/// a worker would run with other text than the worker wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expansion {
+    /// It has the option that turns the expansion off.
+    Option,
+    /// It expands and has no such option. A `$$` reaches the command as `$`, so each `$` is doubled.
+    Doubled,
+    /// It passes the arguments on as they are.
+    None,
+}
+
+/// The option of `systemd-run` that keeps the arguments as they are.
+const KEEP_ARGUMENTS: &str = "--expand-environment=no";
+
+impl Expansion {
+    /// From two answers of `systemd-run` on this computer: whether it takes the option, and whether a
+    /// command without the option still gets its `$$`.
+    fn of(takes_option: bool, keeps_text: impl FnOnce() -> bool) -> Expansion {
+        if takes_option {
+            Expansion::Option
+        } else if keeps_text() {
+            Expansion::None
+        } else {
+            Expansion::Doubled
+        }
+    }
+
+    /// What the `systemd-run` of this computer does. Asked once in a process, and only for a command
+    /// with a memory limit.
+    fn probed() -> Expansion {
+        static FOUND: std::sync::OnceLock<Expansion> = std::sync::OnceLock::new();
+        *FOUND.get_or_init(|| {
+            let scope = |more: &[&str]| {
+                let mut probe = Command::new("systemd-run");
+                probe.args(["--user", "--scope", "--quiet", "--collect"]).args(more);
+                probe.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                probe.status().is_ok_and(|status| status.success())
+            };
+            // With the expansion, the test compares `$` with `$` and fails.
+            Expansion::of(scope(&[KEEP_ARGUMENTS, "--", "true"]), || scope(&["--", "sh", "-c", r#"test "$$" != '$'"#]))
+        })
+    }
+}
+
+/// The command line of `plan`, in the memory scope and the network of the worker.
 pub fn line(view: &View, plan: &Plan, net: Option<u32>) -> Vec<String> {
-    let mut line: Vec<String> = Vec::new();
-    if let Some(mb) = view.memory_mb {
-        line.extend(["systemd-run", "--user", "--scope", "--quiet", "--collect"].map(String::from));
-        line.extend(["-p".into(), format!("MemoryMax={mb}M"), "-p".into(), format!("MemorySwapMax={mb}M"), "--".into()]);
-    }
+    let expansion = if view.memory_mb.is_some() { Expansion::probed() } else { Expansion::None };
+    line_with(view, plan, net, expansion)
+}
+
+fn line_with(view: &View, plan: &Plan, net: Option<u32>, expansion: Expansion) -> Vec<String> {
+    let mut command: Vec<String> = Vec::new();
     if let Some(net) = net {
-        line.extend(["nsenter", "--target", &net.to_string(), "--user", "--net", "--preserve-credentials", "--"].map(String::from));
+        command.extend(["nsenter", "--target", &net.to_string(), "--user", "--net", "--preserve-credentials", "--"].map(String::from));
     }
-    line.push("bwrap".into());
-    line.extend(plan.args.iter().cloned());
+    command.push("bwrap".into());
+    command.extend(plan.args.iter().cloned());
+    let Some(mb) = view.memory_mb else { return command };
+    let mut line: Vec<String> = ["systemd-run", "--user", "--scope", "--quiet", "--collect"].map(String::from).to_vec();
+    match expansion {
+        Expansion::Option => line.push(KEEP_ARGUMENTS.into()),
+        Expansion::Doubled => command.iter_mut().for_each(|argument| *argument = argument.replace('$', "$$")),
+        Expansion::None => {}
+    }
+    line.extend(["-p".into(), format!("MemoryMax={mb}M"), "-p".into(), format!("MemorySwapMax={mb}M"), "--".into()]);
+    line.extend(command);
     line
 }
 
@@ -664,11 +721,36 @@ mod tests {
         assert_eq!(line(&View::default(), &plan, None).join(" "), "bwrap --tmpfs /tmp -- ls");
         assert_eq!(line(&View::default(), &plan, Some(42)).join(" "), "nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls");
         assert_eq!(
-            line(&limited, &plan, Some(42)).join(" "),
+            line_with(&limited, &plan, Some(42), Expansion::None).join(" "),
             "systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- \
              nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls"
         );
-        assert!(line(&limited, &plan, None).join(" ").starts_with("systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- bwrap "));
+        assert!(
+            line_with(&limited, &plan, None, Expansion::None)
+                .join(" ")
+                .starts_with("systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- bwrap ")
+        );
+    }
+
+    #[test]
+    fn the_memory_scope_passes_the_command_on_as_the_worker_wrote_it() {
+        let command = ["--", "bash", "-c", "echo ${HOME} $$ $x; price='5$'"].map(String::from).to_vec();
+        let plan = Plan { args: command.clone(), ..Plan::default() };
+        let limited = View { memory_mb: Some(512), ..View::default() };
+        let scope = "systemd-run --user --scope --quiet --collect";
+        let limits = "-p MemoryMax=512M -p MemorySwapMax=512M -- bwrap";
+        let kept = line_with(&limited, &plan, None, Expansion::Option);
+        assert_eq!(kept[..12].join(" "), format!("{scope} --expand-environment=no {limits}"));
+        assert_eq!(kept[12..], command);
+        let doubled = line_with(&limited, &plan, None, Expansion::Doubled);
+        assert_eq!(doubled[..11].join(" "), format!("{scope} {limits}"));
+        assert_eq!(doubled[11..], ["--", "bash", "-c", "echo $${HOME} $$$$ $$x; price='5$$'"]);
+        assert_eq!(line_with(&limited, &plan, None, Expansion::None)[11..], command);
+        // Without a memory limit no systemd-run starts, so nothing is changed.
+        assert_eq!(line_with(&View::default(), &plan, None, Expansion::Doubled)[1..], command);
+        assert_eq!(Expansion::of(true, || panic!("not asked")), Expansion::Option);
+        assert_eq!(Expansion::of(false, || true), Expansion::None);
+        assert_eq!(Expansion::of(false, || false), Expansion::Doubled);
     }
 
     #[test]

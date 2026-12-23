@@ -160,7 +160,7 @@ mod tests {
     const ROW_2: &str = "| 2 | Task 5, step 5 | `MovieIdExtractorTest.emptyId` |\n";
 
     fn task_7() -> String {
-        let section = &PLAN[PLAN.find("## Task 7").unwrap()..PLAN.find("## Open questions").unwrap()];
+        let section = PLAN.get(PLAN.find("## Task 7").unwrap()..PLAN.find("## Open questions").unwrap()).unwrap();
         section.replace("completed records are never reopened", "a completed record stays closed, and a later poll of it adds no row")
     }
 
@@ -237,8 +237,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-cases-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
-        let first_task = PLAN.find("## Task ").unwrap();
-        std::fs::write(&plan, format!("{}{}{}\n{SESSION}\n", &PLAN[..first_task], model(latch), &PLAN[first_task..])).unwrap();
+        let (head, tasks) = PLAN.split_at(PLAN.find("## Task ").unwrap());
+        std::fs::write(&plan, format!("{head}{}{tasks}\n{SESSION}\n", model(latch))).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let mut texts = Vec::new();
@@ -337,8 +337,9 @@ mod tests {
 
     fn section_of(text: &str, heading: &str) -> String {
         let start = text.find(heading).unwrap();
-        let end = text[start + 1..].find("\n## ").map_or(text.len(), |e| start + 1 + e + 1);
-        text[start..end].to_string()
+        let from = text.get(start..).unwrap();
+        let end = from.get(1..).unwrap().find("\n## ").map_or(from.len(), |e| e + 2);
+        from.get(..end).unwrap().to_string()
     }
 
     #[test]

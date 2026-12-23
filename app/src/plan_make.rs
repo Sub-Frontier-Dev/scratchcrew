@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn a_correction_asks_only_for_the_tickets_with_errors_and_keeps_the_others() {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");
-        let fixed = PLAN[PLAN.find("## Task 2").unwrap()..].to_string();
+        let fixed = PLAN.split_at(PLAN.find("## Task 2").unwrap()).1.to_string();
         let table = format!(
             "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn a_plan_of_one_part_with_an_error_is_corrected_in_its_session() {
         let broken = format!("Status: done\n\n{}\n{SESSION}\n", ONE.replace("Steps:\n1. Write.\n", ""));
-        let fixed = format!("Status: done\n\n{}", &ONE[ONE.find("## Task 1").unwrap()..]);
+        let fixed = format!("Status: done\n\n{}", ONE.split_at(ONE.find("## Task 1").unwrap()).1);
         let (out, steps, _) = run_in(TWO, None, &|step| if step == "one-part" { broken.clone() } else { fixed.clone() });
         assert_eq!(names(&steps), ["one-part", "corrections-1"]);
         assert_eq!(steps[1].1.as_deref(), Some("session-t"));

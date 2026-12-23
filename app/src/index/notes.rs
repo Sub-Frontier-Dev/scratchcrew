@@ -20,7 +20,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::later::{self, Coming, Started};
+use super::bring::{bring_libraries, library_note};
+use super::later::{self, Coming};
 use crate::run_dir::RunDir;
 
 /// Compiler messages that name something unknown. The group is the name.
@@ -65,11 +66,9 @@ const AT_ONCE: usize = 5;
 /// A name that stays unknown is looked up again at each `EVERY`th time.
 const EVERY: u32 = 4;
 /// The most new libraries of one command that come into the index.
-const ARCHIVES: usize = 2;
+pub(super) const ARCHIVES: usize = 2;
 const LOOKUP_LIMIT: Duration = Duration::from_secs(90);
 const INDEX_LIMIT: Duration = Duration::from_secs(600);
-/// How long a call waits for a library that comes into the index. A library that is there already answers within it.
-const BRING_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub fn reads_by_hand(command: &str) -> bool {
     BY_HAND.iter().any(|p| p.is_match(command))
@@ -274,7 +273,7 @@ pub struct Counts {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct State {
+pub(super) struct State {
     built: Option<String>,
     /// The patterns of the build files of the work folder, from the providers of the index, as
     /// The start of the worker found them (`Indexer::build_file_patterns`).
@@ -282,7 +281,7 @@ struct State {
     build_files: Vec<String>,
     /// For each agent, how often each unknown name came.
     seen: BTreeMap<String, BTreeMap<String, u32>>,
-    tried: BTreeSet<String>,
+    pub(super) tried: BTreeSet<String>,
     looked: BTreeSet<String>,
     /// The agents whose next call shows whether they followed a note.
     waiting: BTreeSet<String>,
@@ -292,10 +291,10 @@ struct State {
     reported: BTreeMap<String, String>,
     /// The libraries whose way into the index runs on after the call that started it.
     #[serde(default)]
-    coming: Vec<Coming>,
+    pub(super) coming: Vec<Coming>,
     /// For each agent, the libraries whose first read by hand was refused. An empty name stands for a command that names none.
     #[serde(default)]
-    refused: BTreeMap<String, BTreeSet<String>>,
+    pub(super) refused: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The input of an `after_tool` hook, as crewhand writes it (`docs/hooks.md` of crewhand).
@@ -551,50 +550,6 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     texts.get("rebuilt", &[("LINES", &lines.join("\n")), ("HOW", &texts.how())])
 }
 
-/// The note for a library whose program gave `made`, or None if it brought no project.
-fn library_note(library: &str, made: &str, texts: &Texts) -> Option<String> {
-    static MADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^Library "[^"\n]*": (lib-[^\s,]+)"#).expect("a valid pattern"));
-    MADE.captures(made).map(|project| texts.get("library", &[("PROJECT", &project[1]), ("LIBRARY", library), ("HOW", &texts.how())]))
-}
-
-/// Claims the first read by hand of `session` for the first of `libraries`, or for a command that
-/// names none. None if that read was refused before, so the command runs. Otherwise the
-/// libraries that no call brought into the index yet.
-pub(super) fn first_hand_read(setup: &Setup, session: &str, libraries: Vec<(&'static str, String)>) -> Result<Option<Vec<(&'static str, String)>>> {
-    let key = libraries.first().map(|(_, name)| name.clone()).unwrap_or_default();
-    with_state(setup, |state| {
-        if !state.refused.entry(session.to_string()).or_default().insert(key) {
-            return None;
-        }
-        Some(libraries.into_iter().filter(|(_, name)| state.tried.insert(name.clone())).take(ARCHIVES).collect())
-    })
-}
-
-/// Brings the libraries into the index and gives their notes. One that needs longer than
-/// `BRING_WAIT` runs on, and a later call of the agent `session` notes it.
-pub(super) fn bring_libraries(libraries: &[(&'static str, String)], session: &str, setup: &Setup, texts: &Texts) -> Result<String> {
-    let mut notes: Vec<String> = Vec::new();
-    let mut coming = Vec::new();
-    for (provider, library) in libraries {
-        let args = for_worker("index", &[setup.folder.display().to_string(), "--library".into(), library.clone(), "--provider".into(), provider.to_string()]);
-        let mut command = Command::new(&setup.scratchcrew);
-        command.args(&args).current_dir(&setup.folder).env_remove("SCRATCHCREW_NO_GRAPH");
-        let output = setup.run.index_later(&crate::config::random_hex(6));
-        match later::start(&mut command, &output, library, session, BRING_WAIT) {
-            Some(Started::Done(made)) => notes.extend(library_note(library, &made, texts)),
-            Some(Started::Later(later)) => {
-                notes.push(texts.get("library-coming", &[("LIBRARY", library), ("HOW", &texts.how())]));
-                coming.push(later);
-            }
-            None => {}
-        }
-    }
-    if !coming.is_empty() {
-        with_state(setup, |state| state.coming.extend(coming))?;
-    }
-    Ok(notes.join("\n"))
-}
-
 /// The notes for a command that read a library by hand: its libraries, and the name that it searched.
 fn bring(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<String> {
     static FOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Code lookup .*definitions? in").expect("a valid pattern"));
@@ -611,7 +566,7 @@ fn bring(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<Str
 
 /// The state of a worker under its lock: `change` changes it, and the state and the counts are
 /// written before the lock is free again.
-fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T) -> Result<T> {
+pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T) -> Result<T> {
     let _held = crate::flock::Held::wait(crate::flock::open(&setup.run.index_state_lock())?).context("cannot take the lock of the code index notes")?;
     let path = setup.run.index_state();
     let mut state: State = match std::fs::read_to_string(&path) {

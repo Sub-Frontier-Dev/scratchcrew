@@ -9,6 +9,7 @@
 
 use anyhow::Result;
 
+use super::bring;
 use super::notes::{self, Input, Setup};
 use crate::before_tool::Decision;
 
@@ -22,10 +23,10 @@ pub fn before_tool(setup: &Setup, input: &Input) -> Result<Decision> {
         return Ok(Decision::allow());
     }
     let libraries = notes::archives(&command);
-    let Some(fresh) = notes::first_hand_read(setup, &input.session_id, libraries)? else {
+    let Some(fresh) = bring::first_hand_read(setup, &input.session_id, libraries)? else {
         return Ok(Decision::allow());
     };
     let texts = notes::Texts::load(&setup.worker_dir)?;
-    let found = notes::bring_libraries(&fresh, &input.session_id, setup, &texts)?;
+    let found = bring::bring_libraries(&fresh, &input.session_id, setup, &texts)?;
     Ok(Decision::deny(texts.get("hand-first", &[("NOTES", &found), ("HOW", &texts.how())])))
 }

@@ -381,7 +381,7 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_TIMEOUT` | A hard time limit for one worker, as the program `timeout` takes it, such as `90m` |
 | `SCRATCHCREW_ASK=0` | Take the tool `ask_planner` away from the workers of a plan |
 | `SCRATCHCREW_ASK_SECONDS` | The time limit of one answer of the planner to `ask_planner`. Default 900. |
-| `SCRATCHCREW_QUICK_END` | A worker that ends within this many seconds without a report starts again, up to three times. Default 120. |
+| `SCRATCHCREW_QUICK_END` | A worker that ends within this many seconds without a report starts again. A worker starts at most three times in all, so it gets two more tries. Default 120. |
 | `SCRATCHCREW_GRAPH_BIN` | The graph program of the [code index](code-index.md) |
 | `SCRATCHCREW_INDEX=0` | Build no code index |
 | `SCRATCHCREW_BUILD=0` | Never let a provider run a build tool |

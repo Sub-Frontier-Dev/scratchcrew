@@ -94,7 +94,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 
 | Tool or program | Counts for the rule | Obeys the rule |
 |---|---|---|
-| `web_fetch` | Yes | Yes. Calls go out one at a time after a failure, so a burst of calls stops at the rule. |
+| `web_fetch` | Yes | Yes |
 | `web_search` | Yes, for the search server | Yes |
 | `code_index` of a web address | Yes: after git fails, the server asks the same address once over HTTP, and that answer counts | Yes |
 | `code_index` of a library, and the code index at the start of a worker | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. A hint to download, such as a command of the build tool, is left out. |

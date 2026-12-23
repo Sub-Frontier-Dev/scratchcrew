@@ -121,16 +121,17 @@ fn numbers(text: &str) -> Vec<u64> {
 /// `Task` column is no skeleton.
 pub fn parse(text: &str) -> Vec<Row> {
     let lines: Vec<&str> = text.lines().filter(|l| l.trim_start().starts_with('|')).collect();
-    let Some(head_at) = lines.iter().position(|l| cells(l).iter().any(|c| c.eq_ignore_ascii_case(COLUMNS[0]))) else { return Vec::new() };
-    let head = cells(lines[head_at]);
+    let [first_column, ..] = COLUMNS;
+    let heads = lines.iter().map(|l| cells(l)).enumerate();
+    let Some((head_at, head)) = heads.into_iter().find(|(_, cells)| cells.iter().any(|c| c.eq_ignore_ascii_case(first_column))) else { return Vec::new() };
     let column = |name: &str| head.iter().position(|c| c.to_lowercase().starts_with(&name.to_lowercase()));
     // A column is found by the first word of its name, so "Files" also finds "Files it changes".
     let at: Vec<Option<usize>> = COLUMNS.iter().map(|n| column(n.split(' ').next().unwrap_or(n))).collect();
     fn cell<'a>(row: &'a [String], at: &[Option<usize>], which: usize) -> &'a str {
-        at[which].and_then(|i| row.get(i)).map(String::as_str).unwrap_or_default()
+        at.get(which).copied().flatten().and_then(|i| row.get(i)).map(String::as_str).unwrap_or_default()
     }
     let mut rows = Vec::new();
-    for line in &lines[head_at + 1..] {
+    for line in lines.iter().skip(head_at + 1) {
         let row = cells(line);
         let Ok(number) = cell(&row, &at, 0).trim_start_matches('T').parse::<u64>() else { continue };
         let files_cell = cell(&row, &at, 4);
@@ -378,8 +379,9 @@ pub(crate) fn is_parts_line(line: &str) -> bool {
 pub fn parts(text: &str) -> Option<Parts> {
     let lines: Vec<&str> = text.lines().collect();
     let (at, value) = lines.iter().enumerate().find_map(|(i, l)| Some((i, parts_value(l)?)))?;
-    let items: Vec<(String, BTreeSet<String>)> = lines[at + 1..]
+    let items: Vec<(String, BTreeSet<String>)> = lines
         .iter()
+        .skip(at + 1)
         .filter(|l| !l.trim().is_empty())
         .map_while(|l| list_item(l))
         .map(|item| (item.split([':', '`']).next().unwrap_or_default().trim().trim_matches('*').to_string(), code_marks::spans(item).into_iter().map(String::from).collect()))
@@ -398,11 +400,11 @@ pub fn parts(text: &str) -> Option<Parts> {
     // The group of each part: parts that share a file get the group of the first of them.
     let mut group: Vec<usize> = (0..items.len()).collect();
     let mut joined = Vec::new();
-    for b in 1..items.len() {
-        for a in 0..b {
-            let Some(file) = items[a].1.intersection(&items[b].1).next() else { continue };
-            joined.push(format!("{} and {} share `{file}`", items[a].0, items[b].0));
-            let (from, to) = (group[b], group[a]);
+    for (b, (later, later_files)) in items.iter().enumerate().skip(1) {
+        for (a, (earlier, earlier_files)) in items.iter().enumerate().take(b) {
+            let Some(file) = earlier_files.intersection(later_files).next() else { continue };
+            joined.push(format!("{earlier} and {later} share `{file}`"));
+            let (Some(&from), Some(&to)) = (group.get(b), group.get(a)) else { continue };
             group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
         }
     }

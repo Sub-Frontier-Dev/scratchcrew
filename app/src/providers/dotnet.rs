@@ -188,13 +188,37 @@ fn saved(at: &Place) -> PathBuf {
 
 /// The newest target framework of the projects, such as `8.0`, and whether one of them is a web project.
 fn frameworks(tree: &Path, projects: &[PathBuf]) -> Result<(Option<String>, bool)> {
-    static TARGETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<TargetFrameworks?>([^<]+)<").expect("the pattern is valid"));
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^net(?:coreapp)?(\d+\.\d+)(?:-.*)?$").expect("the pattern is valid"));
     let props = files::find(tree, &SKIP, DEPTH, &|n| n == "Directory.Build.props")?;
     let texts = projects.iter().chain(&props).map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
-    let names = texts.iter().flat_map(|t| TARGETS.captures_iter(t)).flat_map(|c| c[1].split(';').map(|n| n.trim().to_string()).collect::<Vec<_>>());
-    let newest = names.filter_map(|n| NAME.captures(&n).map(|c| c[1].to_string())).max_by_key(|v| numbers(v));
-    Ok((newest, texts.iter().any(|t| t.contains("Microsoft.NET.Sdk.Web") || t.contains("Microsoft.AspNetCore.App"))))
+    let files: Vec<_> = texts.iter().filter_map(|t| xml::parse(t)).collect();
+    let newest = files.iter().flat_map(targets).max_by_key(|v| numbers(v));
+    Ok((newest, files.iter().any(is_web)))
+}
+
+/// The .NET versions that an MSBuild file names as its targets, such as `8.0`. A target of the old
+/// .NET Framework, such as `net48`, is none.
+fn targets(file: &roxmltree::Document) -> Vec<String> {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^net(?:coreapp)?(\d+\.\d+)(?:-.*)?$").expect("the pattern is valid"));
+    let named = xml::named(file.root_element(), &["TargetFramework", "TargetFrameworks"]);
+    named.iter().flat_map(|n| n.text().unwrap_or_default().split(';')).filter_map(|n| NAME.captures(n.trim()).map(|c| c[1].to_string())).collect()
+}
+
+/// Whether an MSBuild file uses the web SDK or refers to the web framework, in an attribute such as
+/// `Sdk="Microsoft.NET.Sdk.Web"` or `Include="Microsoft.AspNetCore.App"`. An SDK can have a version behind a slash.
+fn is_web(file: &roxmltree::Document) -> bool {
+    let web = |value: &str| matches!(value.split('/').next().map(str::trim), Some("Microsoft.NET.Sdk.Web" | "Microsoft.AspNetCore.App"));
+    file.descendants().any(|n| n.attributes().any(|a| web(a.value())))
+}
+
+/// The package references of an MSBuild file: the name and the version of each `PackageReference`
+/// and `PackageVersion`. The version is an attribute or an element below the reference, and it is
+/// empty if the file names none.
+fn references(file: &roxmltree::Document) -> Vec<(String, String)> {
+    let of = |node: &roxmltree::Node| {
+        let version = node.attribute("Version").map_or_else(|| xml::text(*node, "Version"), |v| v.trim().to_string());
+        node.attribute("Include").map(|name| (name.trim().to_string(), version))
+    };
+    xml::named(file.root_element(), &["PackageReference", "PackageVersion"]).iter().filter_map(of).collect()
 }
 
 /// The compiled reference libraries of one framework, with their exact version.
@@ -272,18 +296,11 @@ fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
 
 /// The version that a project file or `Directory.Packages.props` names.
 fn pinned(tree: &Path, name: &str) -> Result<Option<String>> {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<Package(?:Reference|Version)\b[^>]*>").expect("the pattern is valid"));
-    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\w+)\s*=\s*"([^"]*)""#).expect("the pattern is valid"));
     for path in files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))? {
         let text = files::text(&path)?;
-        for tag in TAG.find_iter(&text) {
-            let fields: BTreeMap<String, String> = FIELD.captures_iter(tag.as_str()).map(|c| (c[1].to_string(), c[2].to_string())).collect();
-            if let (Some(include), Some(version)) = (fields.get("Include"), fields.get("Version"))
-                && include.eq_ignore_ascii_case(name)
-                && safe(version)
-            {
-                return Ok(Some(version.clone()));
-            }
+        let Some(file) = xml::parse(&text) else { continue };
+        if let Some((_, version)) = references(&file).into_iter().find(|(include, version)| include.eq_ignore_ascii_case(name) && safe(version)) {
+            return Ok(Some(version));
         }
     }
     Ok(None)
@@ -384,7 +401,7 @@ impl Provider for Dotnet {
             }
         }
         let packages = packages(at)?;
-        if packages.is_empty() && projects.iter().any(|p| files::text(p).is_ok_and(|t| t.contains("<PackageReference"))) {
+        if packages.is_empty() && projects.iter().any(|p| files::text(p).is_ok_and(|t| xml::parse(&t).is_some_and(|file| !references(&file).is_empty()))) {
             let (why, download) = match failure {
                 Some(f) => (format!("dotnet restore failed: {f}"), None),
                 None => ("the packages are not restored".to_string(), Some("run once in the repository: scratchcrew index --build".to_string())),
@@ -514,6 +531,43 @@ mod tests {
         assert_eq!(best(&["net10.0", "netstandard2.0", "netstandard2.1"], &[8, 0]), "netstandard2.1");
         assert_eq!(best(&["net48", "net10.0"], &[8, 0]), "net10.0");
         assert_eq!(best(&["netcoreapp3.1", "netstandard2.0"], &[8, 0]), "netcoreapp3.1");
+    }
+
+    #[test]
+    fn a_project_file_is_read_as_xml_and_not_as_text() {
+        let text = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<Project Sdk=\"Microsoft.NET.Sdk\">
+  <!-- <TargetFramework>net10.0</TargetFramework> <PackageReference Include=\"Old.Lib\" Version=\"0.1\" /> Microsoft.NET.Sdk.Web -->
+  <PropertyGroup>
+    <TargetFrameworks> net8.0 ; net9.0-windows;net48;netstandard2.0 </TargetFrameworks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include=\"Json.Lib\" Version=\"13.0.1\" />
+    <PackageReference Include='Quoted.Lib' Version='2.0.0'/>
+    <PackageReference
+        Include=\"Lines.Lib\"
+        Version=\"3.1.0\">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include=\"Child.Lib\"><Version>4.5.6</Version></PackageReference>
+    <PackageReference Include=\"Central.Lib\" />
+    <PackageVersion Include=\"Central.Lib\" Version=\"7.0.0\" />
+    <PackageReference Update=\"Other.Lib\" Version=\"9.9.9\" />
+  </ItemGroup>
+</Project>";
+        let file = xml::parse(text).expect("a project file with a byte order mark is XML");
+        assert_eq!(targets(&file), ["8.0", "9.0"], "no target of a comment, of the old framework or of the standard");
+        assert!(!is_web(&file), "the web SDK is only named in a comment");
+        let pairs: Vec<(String, String)> =
+            [("Json.Lib", "13.0.1"), ("Quoted.Lib", "2.0.0"), ("Lines.Lib", "3.1.0"), ("Child.Lib", "4.5.6"), ("Central.Lib", ""), ("Central.Lib", "7.0.0")]
+                .map(|(name, version)| (name.to_string(), version.to_string()))
+                .to_vec();
+        assert_eq!(references(&file), pairs);
+        for web in ["<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>", "<Project Sdk=\"Microsoft.NET.Sdk.Web/8.0.100\"/>", "<Project><Sdk Name=\"Microsoft.NET.Sdk.Web\"/></Project>"] {
+            assert!(is_web(&xml::parse(web).unwrap()), "{web}");
+        }
+        assert!(is_web(&xml::parse("<Project><ItemGroup><FrameworkReference Include=\"Microsoft.AspNetCore.App\"/></ItemGroup></Project>").unwrap()));
+        assert!(!is_web(&xml::parse("<Project Sdk=\"Microsoft.NET.Sdk.WebAssembly\"/>").unwrap()));
     }
 
     #[test]

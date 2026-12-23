@@ -17,8 +17,7 @@ pub struct Config {
     /// Address of the MCP server. Keep it on 127.0.0.1.
     pub listen: String,
     pub searxng_url: String,
-    /// "auto", "amd", "intel" or a render node such as "/dev/dri/renderD128".
-    pub gpu: String,
+    pub gpu: GpuChoice,
     /// Report a fixed Intel GPU to web pages.
     pub spoof_webgl: bool,
     /// Keep the sandbox of Chromium. Switching it off removes a safety wall.
@@ -433,6 +432,43 @@ pub struct BrowserSlot {
     pub viewer: String,
 }
 
+/// The graphics card of the browsers, as the setting `gpu` names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum GpuChoice {
+    /// An AMD card first, then an Intel card.
+    Auto,
+    Amd,
+    Intel,
+    /// A render node, such as `/dev/dri/renderD128` or a stable name below `/dev/dri/by-path`.
+    Node(PathBuf),
+}
+
+impl TryFrom<String> for GpuChoice {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<GpuChoice, String> {
+        match word.as_str() {
+            "auto" => Ok(GpuChoice::Auto),
+            "amd" => Ok(GpuChoice::Amd),
+            "intel" => Ok(GpuChoice::Intel),
+            path if path.starts_with('/') => Ok(GpuChoice::Node(PathBuf::from(path))),
+            other => Err(format!("unknown gpu setting \"{other}\", use auto, amd, intel or a /dev/dri path")),
+        }
+    }
+}
+
+impl std::fmt::Display for GpuChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GpuChoice::Auto => f.write_str("auto"),
+            GpuChoice::Amd => f.write_str("amd"),
+            GpuChoice::Intel => f.write_str("intel"),
+            GpuChoice::Node(node) => write!(f, "{}", node.display()),
+        }
+    }
+}
+
 impl Llm {
     const DEFAULT_SCHEDULER_WAIT_SECS: u64 = 900;
 }
@@ -455,7 +491,7 @@ impl Default for Config {
         Config {
             listen: Config::DEFAULT_LISTEN.into(),
             searxng_url: Config::DEFAULT_SEARXNG_URL.into(),
-            gpu: "auto".into(),
+            gpu: GpuChoice::Auto,
             spoof_webgl: false,
             browser_sandbox: true,
             site_isolation: true,
@@ -646,7 +682,13 @@ mod tests {
             assert!(read.is_ok(), "{}: {:?}", file.display(), read.err());
         }
         let config: Config = toml::from_str("gpu = \"intel\"").unwrap();
-        assert_eq!(config.gpu, "intel");
+        assert_eq!(config.gpu, GpuChoice::Intel);
+        assert_eq!(toml::from_str::<Config>("gpu = \"/dev/dri/renderD128\"").unwrap().gpu, GpuChoice::Node("/dev/dri/renderD128".into()));
+        assert_eq!(Config::default().gpu, GpuChoice::Auto);
+        for unknown in ["fast", "", "AMD", "renderD128"] {
+            let error = toml::from_str::<Config>(&format!("gpu = \"{unknown}\"")).unwrap_err().to_string();
+            assert!(error.contains("use auto, amd, intel or a /dev/dri path"), "{unknown}: {error}");
+        }
         assert_eq!(config.browsers.len(), 2);
         assert!(!config.web_cache.enabled);
         let config: Config = toml::from_str("[web_cache]\nenabled = true\nmax_age_hours = 2").unwrap();

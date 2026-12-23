@@ -28,7 +28,7 @@ fn calls(kind: Kind, filters: &str, id: &str) -> (String, String) {
 fn listed(kind: Kind, answer: &Value) -> Vec<(String, String)> {
     let items = match kind {
         Kind::Volume => answer.get("Volumes").and_then(Value::as_array),
-        _ => answer.as_array(),
+        Kind::Container | Kind::Pod | Kind::Network => answer.as_array(),
     };
     let field = |item: &Value, names: &[&str]| names.iter().find_map(|n| item.get(n).and_then(Value::as_str)).map(String::from);
     items

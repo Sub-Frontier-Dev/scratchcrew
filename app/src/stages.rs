@@ -200,7 +200,16 @@ pub fn line(summary: &Summary) -> String {
             let (name, time, part) = (s.stage.name().replace('-', " "), minutes(s.seconds), share(s.seconds, summary.seconds));
             match s.stage {
                 Stage::Checks => format!("{name} {time} ({part})"),
-                _ => format!("{name} {time} ({part}, {} output tokens)", s.output),
+                Stage::Research
+                | Stage::Planning
+                | Stage::PlanReview
+                | Stage::Revision
+                | Stage::Coding
+                | Stage::CodeReview
+                | Stage::Answers
+                | Stage::IterationReview
+                | Stage::FinalReview
+                | Stage::Other => format!("{name} {time} ({part}, {} output tokens)", s.output),
             }
         })
         .chain([format!("no worker {} ({})", minutes(summary.idle), share(summary.idle, summary.seconds))])

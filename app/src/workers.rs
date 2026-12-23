@@ -150,7 +150,7 @@ fn from_events(events: Vec<Line>) -> Vec<Worker> {
                     ended(&mut workers[i], time, &end);
                 }
             }
-            _ => {}
+            Event::State { .. } | Event::Index { .. } | Event::Review { .. } | Event::Merge { .. } => {}
         }
     }
     for worker in &mut workers {

@@ -170,7 +170,7 @@ fn change_note(worker: &Worker) -> &'static str {
     match worker.place.tree {
         Tree::Copy if subject().is_ok_and(|subject| subject == crate::git::STAGED) => "change-staged",
         Tree::Copy => "change-range",
-        _ => "change-tree",
+        Tree::Own | Tree::Given(_) | Tree::Checkout => "change-tree",
     }
 }
 

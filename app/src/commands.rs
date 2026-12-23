@@ -178,7 +178,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
         graph.require()?;
         match index::memory::ensure_daemon(&graph.tool, &graph.layout().state()) {
             index::memory::Daemon::Limited(_) => tracing::info!("the graph program runs with a memory limit"),
-            daemon => {
+            daemon @ (index::memory::Daemon::Outside(_) | index::memory::Daemon::Unlimited | index::memory::Daemon::NoScope | index::memory::Daemon::Unlocked(_)) => {
                 if let Some(warning) = index::memory::warning(&daemon) {
                     tracing::warn!("{warning}");
                 }
@@ -273,7 +273,8 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
                 }
             }
         }
-        _ => unreachable!("without_settings runs the other plan commands"),
+        #[expect(clippy::unreachable, reason = "main gives only the plan commands that need the settings to this function")]
+        PlanAction::Check { .. } | PlanAction::Brief { .. } => unreachable!("without_settings runs the other plan commands"),
     }
     Ok(())
 }

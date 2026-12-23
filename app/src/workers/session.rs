@@ -90,7 +90,7 @@ impl Call {
     fn of(data: &Value) -> Call {
         let arguments = match &data["arguments"] {
             Value::String(raw) => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone())),
-            other => other.clone(),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => other.clone(),
         };
         let command = crate::index::notes::command_of(&arguments);
         let line = command.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
@@ -143,7 +143,7 @@ pub(super) fn text_of(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
-        _ => String::new(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => String::new(),
     }
 }
 

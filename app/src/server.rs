@@ -563,7 +563,7 @@ fn parse<T: serde::de::DeserializeOwned>(worker_dir: &std::path::Path, arguments
 fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
     let schema = match schema {
         Value::Object(map) => map,
-        _ => JsonObject::new(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => JsonObject::new(),
     };
     Tool::new(name, description, Arc::new(schema))
 }
@@ -808,7 +808,7 @@ mod tests {
     fn a_call_whose_arguments_do_not_fit_hears_what_is_wrong_and_what_it_gave() {
         // A call of a code tool without its parameter name must say which parameters exist, not only "missing field".
         #[derive(Debug, serde::Deserialize)]
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "the test only parses into the struct")]
         struct Input {
             project: String,
             #[serde(alias = "text")]

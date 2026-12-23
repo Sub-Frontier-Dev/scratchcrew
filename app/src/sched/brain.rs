@@ -137,7 +137,7 @@ impl Brain {
                     context_window: place.context_window.or(model.context_window),
                     max_wait: secs(model.max_wait_secs.unwrap_or(match model.swap {
                         Class::Heavy => config.rules.heavy_max_wait_secs,
-                        _ => config.rules.max_wait_secs,
+                        Class::Hot | Class::Normal => config.rules.max_wait_secs,
                     })),
                     state: if always { State::Ready } else { State::Off },
                     since: now,
@@ -265,7 +265,7 @@ impl Brain {
             .map(|(_, s)| {
                 let eta = match s.state {
                     State::Loading => (s.load_secs - now.saturating_duration_since(s.since).as_secs_f64()).max(0.0),
-                    _ => 0.0,
+                    State::Off | State::Ready | State::Unloading => 0.0,
                 };
                 let ahead = planned.max(s.in_flight + self.queued(model));
                 eta + ((jobs + ahead) as f64 / s.parallel as f64).ceil() * s.job_secs
@@ -535,7 +535,7 @@ impl Brain {
                     s.since = now;
                     s.used = false;
                 }
-                _ => {}
+                State::Off | State::Loading | State::Ready | State::Unloading => {}
             }
         }
     }

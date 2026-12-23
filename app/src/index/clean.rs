@@ -262,7 +262,7 @@ impl Indexer {
         let copy = match kind {
             Kind::Library => Some(Copy::Library),
             Kind::Source => Some(Copy::Source),
-            _ => None,
+            Kind::Repository | Kind::Other => None,
         };
         let _lock = match copy {
             Some(c) => match Held::try_take(flock::open(&layout.lock(c, &project.name))?)? {

@@ -38,13 +38,13 @@ async fn main() -> Result<()> {
         std::process::exit(done?);
     }
     // A step holds its lock until the process ends, so that `scratchcrew wait` sees its end.
-    let _step = match &cli.command {
-        Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } } => scratchcrew::steps::begin(&step_name()).unwrap_or_else(|e| {
+    let is_step = matches!(&cli.command, Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } });
+    let _step = is_step.then(|| scratchcrew::steps::begin(&step_name())).and_then(|begun| {
+        begun.unwrap_or_else(|e| {
             eprintln!("scratchcrew: `scratchcrew wait` will not see this step: {e:#}");
             None
-        }),
-        _ => None,
-    };
+        })
+    });
     with_settings(cli.command).await
 }
 
@@ -98,6 +98,7 @@ async fn with_settings(task: Task) -> Result<()> {
         Task::Serve => commands::serve(&config, &dir).await,
         Task::Plan { action: action @ (PlanAction::Make { .. } | PlanAction::Revise { .. } | PlanAction::Fixes { .. }) } => commands::plan(&config, action),
         // `main` and without_settings run these before the settings load.
+        #[expect(clippy::unreachable, reason = "main asks without_settings first, and it runs each of these commands")]
         Task::Doctor
         | Task::Wait { .. }
         | Task::Plan { .. }
@@ -106,8 +107,6 @@ async fn with_settings(task: Task) -> Result<()> {
         | Task::Ask(_)
         | Task::Change { .. }
         | Task::Provider { .. }
-        | Task::FetchHint { .. } => {
-            unreachable!("without_settings runs the commands that need no settings")
-        }
+        | Task::FetchHint { .. } => unreachable!("without_settings runs the commands that need no settings"),
     }
 }

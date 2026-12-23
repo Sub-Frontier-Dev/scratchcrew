@@ -30,18 +30,19 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the Rust toolchain
+        working-directory: app
+        run: rustup toolchain install --profile minimal --no-self-update
+      # The dependency crewhand-protocol in app/Cargo.toml names the state of crewhand.
       - name: Read the wanted state of the worker harness
         id: crewhand
-        run: echo "ref=$(cat crewhand.ref)" >>"$GITHUB_OUTPUT"
+        run: echo "ref=$(deploy/crewhand-ref.sh)" >>"$GITHUB_OUTPUT"
       - name: Get the worker harness
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Sub-Frontier-Dev/crewhand
           ref: ${{ steps.crewhand.outputs.ref }}
           path: crewhand
-      - name: Install the Rust toolchain
-        working-directory: app
-        run: rustup toolchain install --profile minimal --no-self-update
       - name: Read the version
         id: version
         working-directory: app
@@ -74,11 +75,13 @@ jobs:
       - name: Pack the program
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CREWHAND_REF: ${{ steps.crewhand.outputs.ref }}
         # The program reads its prompts, scripts and container files from folders beside it, so they go into the same file.
         run: |
           name="scratchcrew-$VERSION-$TARGET"
           mkdir -p "dist/$name"
-          cp "app/target/$TARGET/release/scratchcrew" LICENSE README.md crewhand.ref "dist/$name/"
+          cp "app/target/$TARGET/release/scratchcrew" LICENSE README.md "dist/$name/"
+          echo "$CREWHAND_REF" >"dist/$name/crewhand.ref"
           git archive --format=tar HEAD worker skills deploy examples | tar -x -C "dist/$name"
           [ "$("dist/$name/scratchcrew" --version)" = "scratchcrew $VERSION" ]
           tar -C dist -czf "dist/$name.tar.gz" "$name"

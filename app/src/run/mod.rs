@@ -4,6 +4,7 @@
 //! and the decisions that are left.
 
 mod admission;
+pub mod check_end;
 pub mod decide;
 mod ends;
 pub mod folder;
@@ -41,6 +42,7 @@ use crate::plan::{self, PlanTask};
 use crate::report::{self, Outcome};
 use crate::review_task;
 use crate::roles::Role;
+use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
 use state::{Effect, Ended, Job, Kind, RunState, State, Task};

@@ -40,7 +40,7 @@ A run survives a crash of the computer, a full memory and a network that was gon
 3. Go on with `scratchcrew run plan.md --resume`. A worker that was lost goes on in its own session, if its session and its work tree are left. Else its step starts again with a new worker. A worker that got no answer of the model server ends, and the run starts no new worker on that endpoint for a while: one minute first, then longer, up to 15 minutes, or as long as the server asked. The task goes on after the pause, and this does not count as a try. Only after six such ends is the task an escalation, which you retry with `--retry N`. The log of the run names the cause of each failure.
 4. The lead agent may have ended too, as it also needs the network. Continue its session, for Claude Code with `claude --resume`, and tell it what happened. It reads the rest from `scratchcrew wait`.
 
-If the memory was full: the tests and builds of the workers use it, not scratchcrew. `scratchcrew run` starts fewer jobs when little memory is free, but a test process can still grow after its start. Swap on a disk gives the room for such a peak.
+If the memory was full: the tests and builds of the workers use it, not scratchcrew. `scratchcrew run` starts fewer jobs when little memory is free, but a test process can still grow after its start. Swap on a disk gives the room for such a peak. A check that the kernel stopped runs once more without a worker, and a second stop in a row is an escalation. See [when the machine stops a check](running-a-plan.md#when-the-machine-stops-a-check).
 
 ## Other problems
 

@@ -342,7 +342,7 @@ impl Runner<'_> {
             let checked_again = task.state.escalated() && task.cause.is_some_and(state::Cause::at_check) && task.worktree.is_some() && !runs(task.job.as_ref());
             if checked_again {
                 (task.job, task.reason, task.cause, task.check_wrong) = (None, None, None, None);
-                task.check_fixes = 0;
+                (task.check_fixes, task.check_kills) = (0, 0);
                 task.tries = task.tries.min(state::WORKERS - 1);
             }
             self.log(&format!("task {n}: the orchestrator sets the check {}", code_marks::wrap(&command)));

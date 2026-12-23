@@ -158,6 +158,22 @@ Then `scratchcrew run` holds the jobs of each role on that endpoint, and the rol
 
 The pause ends only with your decision `--endpoint-ok NAME`. Give it after you fixed the key, the credit or the plan. The tasks of the endpoint then go on, in the session of their worker if they have one. If the server refuses again, a new escalation comes. A refusal with a `Retry-After` header is a wait, not a refusal: the worker waits and tries again, as for a server that gives no answer.
 
+### When the machine stops a check
+
+A check can end without a verdict on the code. When the memory of the computer is full, the kernel stops a build. The memory limit `memory_max_mb` of the sandbox also stops a command that uses more memory. A person or a service can stop a process with a signal. `scratchcrew run` knows such an end by the exit status of the check:
+
+- A signal ended the process of the check itself, and the run did not stop it for the time limit.
+- The check ended with 128 plus the number of the signal HUP, INT, KILL or TERM: 129, 130, 137 or 143. A shell gives this status for a command that such a signal stopped, and so does the sandbox.
+
+Then no worker gets the check. When the free memory and the setting `--checks` let it start, the same check runs once more on the same work. This does not count as a try. If a signal stops it again, the task is an escalation that names the signal. A check that ends in another way starts the count again.
+
+The run cannot tell every end apart:
+
+- A program that ends with such a status by itself, such as a script that ends with `exit 143`, counts as stopped from outside.
+- A build tool that reports a stopped child as its own failure, for example with exit status 1, gives a failure. The worker gets it.
+
+A signal that a program brings on itself by a fault, such as SEGV, ABRT or PIPE, is a failure of the code. A check that runs longer than `--check-minutes` is a failure too, and the worker learns that it ran too long. The log of the run names how each check ended.
+
 ### Why a change merges before its review
 
 The check of a task decides the merge, and the review comes after it. So no worker waits for a reviewer, and the tasks that depend on a change start as soon as its check passes. The cost is that your repository can hold a change for some minutes that a review still corrects. The fix comes on top as a new change of the same task, and the tasks that started meanwhile get it merged into their work tree before their own check.
@@ -242,6 +258,7 @@ When a `must fix` remains after the second review of a task of a coder or a fron
 | A merge conflict that cannot be solved | Give the task one more try on the merged work |
 | A review gave no report twice | Accept the change, or try again |
 | The worker writes `Check wrong: REASON` | Set a new check, accept the task, or give it one more try |
+| The machine stopped the check twice in a row | When fewer jobs run, run it again with `--set-check` and the same command. Or accept the task. |
 | An endpoint refused a worker for reasons of the account | Fix the key, the credit or the plan of the endpoint, then allow it again with `--endpoint-ok NAME` |
 
 A worker that has run for more than twice the planned time of its task is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID` and step in only if it goes in circles.

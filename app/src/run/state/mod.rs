@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::plan::PlanTask;
+use crate::run::check_end::{self, CheckEnd};
 
 /// Workers for one task. The second one gets `RETRY=1`.
 pub const WORKERS: u32 = 2;
@@ -17,6 +18,8 @@ pub const REVIEWS: u32 = 2;
 pub const CHECK_FIXES: u32 = 2;
 /// Rounds in which the session of a worker resolves a conflict with the work of other tasks.
 pub const MERGE_FIXES: u32 = 2;
+/// Ends of the check of one task in a row by a signal from outside. The last one is an escalation.
+pub const CHECK_KILLS: u32 = 2;
 /// Reviews without a report before it is an escalation.
 pub const REVIEW_FAILURES: u32 = 2;
 /// Workers and reviews of one task that may end without a model server before such an end counts as
@@ -67,6 +70,8 @@ pub enum Cause {
     /// The check failed after the rounds and the workers of the task.
     CheckFailed,
     CheckWrong,
+    /// A signal from outside stopped the check `CHECK_KILLS` times in a row, for example when the memory was full.
+    CheckKilled,
     Blocked,
     Unfinished,
     /// Findings remain after the reviews.
@@ -79,7 +84,7 @@ pub enum Cause {
 
 impl Cause {
     pub fn at_check(self) -> bool {
-        matches!(self, Cause::CheckFailed | Cause::CheckWrong)
+        matches!(self, Cause::CheckFailed | Cause::CheckWrong | Cause::CheckKilled)
     }
 }
 
@@ -108,6 +113,9 @@ pub struct Task {
     pub role: String,
     pub tries: u32,
     pub check_fixes: u32,
+    /// The checks in a row that a signal from outside stopped. See `CHECK_KILLS`.
+    #[serde(default)]
+    pub check_kills: u32,
     /// Sessions that went on after the hard limit of the user stopped them.
     #[serde(default)]
     pub limit_resumes: u32,
@@ -379,14 +387,25 @@ impl Task {
         }
     }
 
-    /// The check of the task ended. `stopped` holds the minutes after which the harness stopped it.
-    pub fn check_ended(&mut self, passed: bool, stopped: Option<u64>, command: &str, output: &str) -> Effect {
+    /// The check of the task ended so.
+    pub fn check_ended(&mut self, end: CheckEnd, command: &str, output: &str) -> Effect {
         self.job = None;
-        if passed {
-            self.check_wrong = None;
-            return Effect::Merge;
-        }
         let marked = crate::code_marks::wrap(command);
+        let (ending, reason) = match end {
+            CheckEnd::Passed => {
+                (self.check_kills, self.check_wrong) = (0, None);
+                return Effect::Merge;
+            }
+            CheckEnd::Killed { signal } => return self.check_killed(signal, &marked),
+            CheckEnd::Failed { .. } => ("it did not end with exit status 0".to_string(), format!("the check {marked} fails after {WORKERS} workers")),
+            CheckEnd::TimedOut { minutes } => (
+                format!(
+                    "it ran longer than {minutes} minutes, so the harness stopped it. A command that waits for a thing that never comes keeps a check from ending: a server, a container, input, or a tool that repeats a call that is refused"
+                ),
+                format!("the check {marked} ran longer than {minutes} minutes after {WORKERS} workers"),
+            ),
+        };
+        self.check_kills = 0;
         // A worker that explains why the check is wrong gets no more rounds against it. The
         // orchestrator decides, for example with a new check (--set-check) or with --done.
         if let Some(why) = self.check_wrong.take() {
@@ -399,24 +418,30 @@ impl Task {
         } else {
             ""
         };
-        let ending = match stopped {
-            Some(minutes) => format!(
-                "it ran longer than {minutes} minutes, so the harness stopped it. A command that waits for a thing that never comes keeps a check from ending: a server, a container, input, or a tool that repeats a call that is refused"
-            ),
-            None => "it did not end with exit status 0".to_string(),
-        };
         let note = format!(
             "The check of your task failed. The harness ran {marked} in your work tree, and {ending}.{merged} Its last lines:\n\n```text\n{output}\n```\n\nFix the cause. Run the check again. Then write your full report again, in the form of your role, and start it with the Status line."
         );
-        let reason = match stopped {
-            Some(minutes) => format!("the check {marked} ran longer than {minutes} minutes after {WORKERS} workers"),
-            None => format!("the check {marked} fails after {WORKERS} workers"),
-        };
         if self.session.is_some() && self.check_fixes < CHECK_FIXES {
             self.check_fixes += 1;
             return self.fix(note, Cause::CheckFailed, reason);
         }
         self.new_worker(note, Cause::CheckFailed, reason)
+    }
+
+    /// A signal from outside stopped the check, so it says nothing about the code, and no worker gets
+    /// it. The same check runs again on the same work when the run has room for it, and that counts
+    /// no try. After `CHECK_KILLS` such ends in a row, the orchestrator decides.
+    fn check_killed(&mut self, signal: i32, marked: &str) -> Effect {
+        self.check_kills += 1;
+        if self.check_kills < CHECK_KILLS {
+            self.state = State::Checking;
+            return Effect::Wait;
+        }
+        let reason = format!(
+            "the machine stopped the check {marked} {CHECK_KILLS} times in a row with the signal {}, for example when its memory was full, so the check says nothing about the code. Run it again on the same work with --set-check and the same command, or accept the task with --done",
+            check_end::signal_name(signal)
+        );
+        self.fail(Cause::CheckKilled, reason)
     }
 
     pub fn can_resolve(&self) -> bool {
@@ -596,7 +621,7 @@ impl Task {
     /// change, in a new work tree from the merged work, and its change gets one review.
     pub fn reopen(&mut self, note: String) {
         (self.worktree, self.start, self.merged, self.session) = (None, None, None, None);
-        (self.tries, self.check_fixes, self.merge_fixes, self.review_failures) = (0, 0, 0, 0);
+        (self.tries, self.check_fixes, self.check_kills, self.merge_fixes, self.review_failures) = (0, 0, 0, 0, 0);
         self.reviews = REVIEWS.saturating_sub(1);
         (self.in_session, self.raise, self.settled, self.accepted, self.new_tree) = (false, false, false, false, false);
         (self.reason, self.cause) = (None, None);
@@ -636,7 +661,7 @@ impl Task {
             None => self.raise = true,
         }
         self.tries = 0;
-        self.check_fixes = 0;
+        (self.check_fixes, self.check_kills) = (0, 0);
         self.accepted = false;
         self.reviews = 0;
         self.review_failures = 0;

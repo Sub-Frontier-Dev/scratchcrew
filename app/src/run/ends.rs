@@ -8,11 +8,12 @@ impl Runner<'_> {
         let numbers: Vec<u64> = self.state.tasks.keys().copied().collect();
         for n in numbers {
             let Some(job) = self.state.tasks[&n].job.clone() else { continue };
-            let code = match self.children.get_mut(&n) {
-                Some(child) => child.try_wait()?.map(|status| status.code()),
+            // None: the job runs. Some(None): its process is gone, and it was no child of this run.
+            let ended = match self.children.get_mut(&n) {
+                Some(child) => child.try_wait()?.map(Some),
                 None => (!job_runs(&job)).then_some(None),
             };
-            let Some(code) = code else {
+            let Some(status) = ended else {
                 if job.kind == Kind::Check && now() - job.started > self.options.check_minutes as f64 * 60.0 {
                     kill_group(job.pid);
                     if let Some(running) = self.task(n).job.as_mut() {
@@ -23,9 +24,10 @@ impl Runner<'_> {
                 continue;
             };
             self.children.remove(&n);
+            let code = status.and_then(|s| s.code());
             match job.kind {
                 Kind::Work | Kind::Fix => self.worker_ended(n, &job, code),
-                Kind::Check => self.check_ended(n, &job, code),
+                Kind::Check => self.check_ended(n, &job, status),
                 Kind::Review => self.review_ended(n, &job, code),
             }
         }
@@ -105,16 +107,22 @@ impl Runner<'_> {
         named.into_iter().filter(|w| *w != n && self.tasks.contains_key(w) && !graph.ancestors(*w).contains(&n)).collect()
     }
 
-    fn check_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
+    fn check_ended(&mut self, n: u64, job: &Job, status: Option<std::process::ExitStatus>) {
+        let Some(status) = status else {
+            // Only the run that started a check gets its exit status, as `state::lost` says.
+            self.task(n).recover(false);
+            self.log(&format!("task {n}: the check ended without its exit status, so it runs again"));
+            return;
+        };
+        let end = CheckEnd::of(status, job.stopped.then_some(self.options.check_minutes));
         let command = self.check_line(n);
-        let passed = code == Some(0);
         let output = tail(&job.out, CHECK_LINES);
-        let stopped = job.stopped.then_some(self.options.check_minutes);
         let task = self.task(n);
-        task.passed_check = passed.then(|| job.out.clone());
+        task.passed_check = (end == CheckEnd::Passed).then(|| job.out.clone());
         let before = task.state;
-        let effect = task.check_ended(passed, stopped, &command, &output);
-        self.log(&format!("task {n}: the check {}", if passed { "passed" } else { "failed" }));
+        let effect = task.check_ended(end, &command, &output);
+        let again = if matches!((end, &effect), (CheckEnd::Killed { .. }, Effect::Wait)) { ", which says nothing about the code, so it runs again on the same work" } else { "" };
+        self.log(&format!("task {n}: the check {end}{again}"));
         self.after(n, before, effect);
     }
 

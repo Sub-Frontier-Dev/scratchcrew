@@ -41,7 +41,8 @@ printf '[sandbox]\ncontainers = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/docker.sock"
 out=$(DOCKER_HOST="unix://$dir/docker.sock" scratchcrew_in_repo plan make "$dir/skeleton-goal.md" --checklist "$dir/checklist.md" 2>"$dir/make.err") \
   || fail "scratchcrew plan make failed: $(tail -5 "$dir/make.err")"
-! grep -q 'The fact `the container service answers` does not hold' "$dir/log.jsonl" || fail "a fact of a task of the coder ran without the container service of the coder"
+why=$(grep -o 'The fact `the container service answers` does not hold.\{0,600\}' "$dir/log.jsonl" | head -1) || true
+[ -z "$why" ] || fail "a fact of a task of the coder ran without the container service of the coder: $why. The end of the log of plan make: $(tail -5 "$dir/make.err")"
 grep -q 'the skeleton misses its targets, round 1 of 2' "$dir/make.err" || fail "the skeleton did not go back: $(tail -5 "$dir/make.err")"
 grep -q 'not met: coder tasks with more than 3 files: 2' "$dir/make.err" || fail "the numbers of the skeleton are missing: $(cat "$dir/make.err")"
 ! grep -q 'round 2 of 2' "$dir/make.err" || fail "a corrected skeleton went back again"

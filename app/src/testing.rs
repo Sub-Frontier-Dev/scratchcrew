@@ -1,5 +1,5 @@
 //! Helpers that the tests of the crate and of `app/tests` share. It owns the rule for a script
-//! that a test writes and then runs, and the folder of a test.
+//! that a test writes and then runs, the folder of a test, and the port that a test needs closed.
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -54,6 +54,16 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A port on 127.0.0.1 that is bound but not listening, so each connection is refused while the
+/// socket lives. A test that needs a closed port holds it this way. A port that a test frees is
+/// not closed: the kernel can give it to the next listener of any other test or program.
+pub fn closed_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket of a test");
+    socket.bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0))).expect("a port of a test");
+    let port = socket.local_addr().expect("the address of a bound socket").port();
+    (socket, port)
 }
 
 #[cfg(test)]

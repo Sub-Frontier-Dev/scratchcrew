@@ -118,10 +118,16 @@ fn archive_ref(file: &str) -> Option<&str> {
     file.strip_suffix(".tar.gz").or_else(|| file.strip_suffix(".zip"))
 }
 
+/// What a download address stands for: a package of a registry, or a source repository at a ref.
 pub fn classify(url: &str) -> Option<Fetch> {
     let (host, path, query) = parts(url)?;
-    let path = path.as_slice();
-    match host.as_str() {
+    let (host, path, query) = (host.as_str(), path.as_slice(), query);
+    package(host, path).or_else(|| github(host, path, query)).or_else(|| forge(host, path)).or_else(|| mirror(host, path, query))
+}
+
+/// A file of a package registry.
+fn package(host: &str, path: &[&str]) -> Option<Fetch> {
+    match host {
         "repo1.maven.org" | "repo.maven.apache.org" => maven(path.strip_prefix(&["maven2"])?),
         "plugins.gradle.org" => maven(path.strip_prefix(&["m2"])?),
         "registry.npmjs.org" | "registry.yarnpkg.com" => npm(path),
@@ -146,6 +152,13 @@ pub fn classify(url: &str) -> Option<Fetch> {
             ["v3-flatcontainer", id, version, file] if file.ends_with(".nupkg") => Some(Fetch::Package { library: format!("{id}@{version}") }),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// A file, an archive or an API answer of GitHub.
+fn github(host: &str, path: &[&str], query: &str) -> Option<Fetch> {
+    match host {
         "raw.githubusercontent.com" => match path {
             [owner, repo, rest @ ..] if rest.len() >= 2 => Some(source("github.com", owner, repo, reference(rest))),
             _ => None,
@@ -173,6 +186,13 @@ pub fn classify(url: &str) -> Option<Fetch> {
             ["repos", owner, repo, "tarball" | "zipball", rest @ ..] => Some(source("github.com", owner, repo, reference(rest))),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// A file or an archive of a forge that marks them in the path.
+fn forge(host: &str, path: &[&str]) -> Option<Fetch> {
+    match host {
         "gitlab.com" | "codeberg.org" => {
             let at = path.iter().position(|s| *s == "-" || *s == "raw" || *s == "src")?;
             let (owner_repo, rest) = path.split_at(at);
@@ -184,11 +204,18 @@ pub fn classify(url: &str) -> Option<Fetch> {
                         ["branch" | "tag" | "commit", more @ ..] => more,
                         other => other,
                     };
-                    Some(source(&host, owner, repo, kind.first().copied()))
+                    Some(source(host, owner, repo, kind.first().copied()))
                 }
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// A site that shows the code of a repository of GitHub.
+fn mirror(host: &str, path: &[&str], query: &str) -> Option<Fetch> {
+    match host {
         // A wiki of a repository, made from its source.
         "deepwiki.com" => match path {
             [owner, repo, ..] => Some(source("github.com", owner, repo, None)),

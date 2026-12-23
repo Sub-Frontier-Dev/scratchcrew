@@ -39,7 +39,7 @@ pub(super) struct End<'a> {
 pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, setup: events::Setup) -> Event {
     let (settings, text) = (worker.settings, |path: &Path| Some(path.display().to_string()));
     let pid = std::process::id();
-    Event::Start(events::Start {
+    Event::Start(Box::new(events::Start {
         id: worker.id.clone(),
         pid: Some(pid),
         ticks: crate::procs::start_ticks(pid),
@@ -57,7 +57,7 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, 
         retry: settings.retry.into(),
         review: settings.review.into(),
         setup: Some(Box::new(setup)),
-    })
+    }))
 }
 
 /// Prints and records the result, and gives the exit status of the worker.

@@ -1,7 +1,7 @@
 //! The programs that a provider starts: compilers, build tools and decompilers.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -27,23 +27,33 @@ pub fn ask(program: &Path, arguments: &[&str], variables: &[(&str, &str)]) -> St
 
 /// Run a program to its end, with a time limit, and give its output.
 pub fn run(command: &mut Command) -> Result<Output> {
+    run_within(command, LONGEST)
+}
+
+/// Run a program to its end, but not longer than `limit`, and give its output.
+pub fn run_within(command: &mut Command, limit: Duration) -> Result<Output> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("cannot run {name}"))?;
     let (out, errors) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let status = wait_within(&mut child, &name, limit)?;
+    Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: errors.join().unwrap_or_default() })
+}
+
+/// Wait for a child, but not longer than `limit`. After that it is killed and reaped, and the wait fails.
+pub(super) fn wait_within(child: &mut Child, name: &str, limit: Duration) -> Result<ExitStatus> {
     let start = Instant::now();
-    let status = loop {
+    loop {
         if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {name}"))? {
-            break status;
+            return Ok(status);
         }
-        if start.elapsed() > LONGEST {
+        if start.elapsed() > limit {
             // It can have ended between the two calls.
             let _ = child.kill();
             child.wait().with_context(|| format!("cannot wait for {name}"))?;
-            bail!("{name} took longer than {} minutes", LONGEST.as_secs() / 60);
+            bail!("{name} took longer than {limit:?}");
         }
         std::thread::sleep(Duration::from_millis(20));
-    };
-    Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: errors.join().unwrap_or_default() })
+    }
 }
 
 /// Both streams must be read while the program runs, else it stops at a full pipe.

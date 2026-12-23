@@ -23,17 +23,17 @@ printf '%s' '{"packages":[
   {"name":"fromgit","version":"0.2.0","source":"git+https://example.invalid/g?rev=abcdef1234567#abcdef1234567","manifest_path":"/scratchcrew-test-image/git/abcdef1/fromgit/Cargo.toml"}]}'
 "#;
 
-/// A container program over two images. Only the image `sha256:build` has files, in the folder `$IMAGE`.
+/// A container program over two images. Only the image `sha256:b01dface` has files, in the folder `$IMAGE`.
 /// It knows only the calls that read an image. Any other call fails.
 const PODMAN: &str = r#"#!/bin/sh
 echo "$*" >> "$LOG/podman"
 case "$1" in
-  images) printf 'sha256:other\n%s\n' "$IMAGES" ;;
+  images) printf 'sha256:0badc0de\n%s\n' "$IMAGES" ;;
   create) echo "container-${4#sha256:}" ;;
   cp)
     container=${2%%:*}
     place=${2#*:}
-    [ "$container" = container-build ] || exit 125
+    [ "$container" = container-b01dface ] || exit 125
     tar -C "$IMAGE$(dirname "$place")" -cf - "$(basename "$place")" ;;
   rm) ;;
   *) exit 2 ;;
@@ -118,10 +118,10 @@ impl Setup {
 #[test]
 fn a_crate_that_only_the_image_of_the_build_has_is_read_out_of_the_image() {
     let setup = Setup::new();
-    let real = setup.list(true, "sha256:build");
+    let real = setup.list(true, "sha256:b01dface");
     assert!(real["missing"].is_null() && real["source"].is_null(), "{real}");
     let key: Value = serde_json::from_str(real["fetch"].as_str().unwrap()).unwrap();
-    assert_eq!((key["image"].as_str(), key["folder"].as_str()), (Some("sha256:build"), Some(IN_IMAGE)), "{key}");
+    assert_eq!((key["image"].as_str(), key["folder"].as_str()), (Some("sha256:b01dface"), Some(IN_IMAGE)), "{key}");
     assert_eq!(setup.calls("cargo"), ["metadata --format-version 1 --locked --offline"]);
 
     // A crate from git has its folder in the image too, and its manifest takes its version from a workspace.
@@ -170,7 +170,7 @@ fn a_crate_that_no_image_has_gets_a_note_and_no_sources() {
     let before = made(&setup);
     setup.list(true, "");
     assert_eq!(made(&setup), before);
-    let found = setup.list(true, "sha256:build");
+    let found = setup.list(true, "sha256:b01dface");
     assert!(found["fetch"].is_string() && made(&setup) > before, "{found}");
 
     // No container program at all.
@@ -196,7 +196,7 @@ fn a_crate_without_a_report_of_the_build_tool_is_not_downloaded_as_before() {
     let setup = Setup::new();
     // The build command fails, so nothing is known about the folders.
     setup.bin.program("cargo", "#!/bin/sh\necho 'no network' >&2\nexit 101\n");
-    let real = setup.list(true, "sha256:build");
+    let real = setup.list(true, "sha256:b01dface");
     assert_eq!(real["missing"], "not downloaded");
     assert_eq!(real["download"], "run: cargo fetch");
     assert!(real["fetch"].is_null());
@@ -205,7 +205,7 @@ fn a_crate_without_a_report_of_the_build_tool_is_not_downloaded_as_before() {
 #[test]
 fn a_folder_of_the_image_counts_only_for_the_crate_that_the_key_names() {
     let setup = Setup::new();
-    let real = setup.list(true, "sha256:build");
+    let real = setup.list(true, "sha256:b01dface");
     // The image changed: the folder now holds another crate.
     std::fs::write(setup.image.0.join(IN_IMAGE.trim_start_matches('/')).join("Cargo.toml"), "[package]\nname = \"other\"\nversion = \"1.2.3\"\n").unwrap();
     let target = setup.project.0.join("made");
@@ -217,9 +217,15 @@ fn a_folder_of_the_image_counts_only_for_the_crate_that_the_key_names() {
     // A key that names a place outside the folders of an image is refused before a container is made.
     let before = setup.calls("podman").len();
     for place in ["/", "/etc", "relative/place", "/a/../etc/x"] {
-        let key = format!(r#"{{"image":"sha256:build","folder":"{place}","name":"real","version":"1.2.3"}}"#);
+        let key = format!(r#"{{"image":"sha256:b01dface","folder":"{place}","name":"real","version":"1.2.3"}}"#);
         let output = setup.provider("fetch", &[Path::new(&key), &setup.project.0.join("made")], false, "");
         assert!(!output.status.success(), "{place}");
+    }
+    // A text that is no id of an image, such as an option, never reaches the container program.
+    for image in ["--volume=/:/x", "localhost/app:latest", ""] {
+        let key = format!(r#"{{"image":"{image}","folder":"{IN_IMAGE}","name":"real","version":"1.2.3"}}"#);
+        let output = setup.provider("fetch", &[Path::new(&key), &setup.project.0.join("made")], false, "");
+        assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("is no id of an image"), "{image}");
     }
     assert_eq!(setup.calls("podman").len(), before);
 }
@@ -232,7 +238,7 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
     providers.program(
         "rust",
         &format!(
-            "#!/bin/sh\nPATH='{path}' CARGO_HOME='{}' RUSTUP_HOME='{}' LOG='{}' IMAGE='{}' IMAGES=sha256:build exec '{}' provider rust \"$@\"\n",
+            "#!/bin/sh\nPATH='{path}' CARGO_HOME='{}' RUSTUP_HOME='{}' LOG='{}' IMAGE='{}' IMAGES=sha256:b01dface exec '{}' provider rust \"$@\"\n",
             setup.cargo_home.0.display(),
             setup.cargo_home.0.display(),
             setup.log.0.display(),

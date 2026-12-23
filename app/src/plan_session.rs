@@ -21,7 +21,7 @@ pub fn without_line(text: &str) -> String {
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         if line.starts_with(START) && line.trim_end_matches('\n').ends_with("-->") && line.ends_with('\n') {
-            return format!("{}{}", &text[..at], &text[at + line.len()..]);
+            return format!("{}{}", text.get(..at).unwrap_or_default(), text.get(at + line.len()..).unwrap_or_default());
         }
         at += line.len();
     }

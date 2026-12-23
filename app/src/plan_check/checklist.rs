@@ -81,7 +81,7 @@ pub fn entries(checklist: &str) -> Vec<Entry> {
         }
         rest = rest.trim_start_matches('*');
         if let Some(first) = checklist_names(rest).into_iter().next().filter(|name| rest.starts_with(name.as_str())) {
-            let number = first[1..].parse::<u64>().unwrap_or(0);
+            let number = first.trim_start_matches('C').parse::<u64>().unwrap_or(0);
             found.entry((number, first.clone())).or_insert_with(|| Entry { name: first, line: line.to_string() });
         }
     }

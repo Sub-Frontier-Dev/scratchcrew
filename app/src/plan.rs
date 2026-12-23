@@ -138,7 +138,7 @@ fn changed_path(line: &str) -> Option<&str> {
         line
     } else {
         let digits = line.chars().take_while(char::is_ascii_digit).count();
-        let after = if digits > 0 { line[digits..].strip_prefix(['.', ')']) } else { line.strip_prefix(['-', '*']) }?;
+        let after = if digits > 0 { line.get(digits..).and_then(|rest| rest.strip_prefix(['.', ')'])) } else { line.strip_prefix(['-', '*']) }?;
         if !after.starts_with(char::is_whitespace) {
             return None;
         }
@@ -146,7 +146,7 @@ fn changed_path(line: &str) -> Option<&str> {
     };
     let code = code_marks::spans(rest).into_iter().next()?;
     let chars: Vec<char> = code.chars().collect();
-    let path = !code.starts_with('-') && !chars.iter().any(|c| c.is_whitespace()) && chars.len() >= 3 && chars[1..chars.len() - 1].iter().any(|c| *c == '/' || *c == '.');
+    let path = !code.starts_with('-') && !chars.iter().any(|c| c.is_whitespace()) && chars.len() >= 3 && chars.iter().skip(1).take(chars.len() - 2).any(|c| *c == '/' || *c == '.');
     path.then_some(code)
 }
 
@@ -186,7 +186,7 @@ fn timebox(value: &str) -> Option<u32> {
     let (_, rest) = lower.split_once("about ")?;
     let rest = rest.trim_start();
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    rest[digits.len()..].trim_start().starts_with("min").then(|| digits.parse().ok()).flatten()
+    rest.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().starts_with("min").then(|| digits.parse().ok()).flatten()
 }
 
 /// The checklist names in a line: a `C` and digits, as a word of its own.
@@ -194,10 +194,10 @@ pub fn checklist_names(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut found = Vec::new();
     for (i, c) in chars.iter().enumerate() {
-        if *c != 'C' || (i > 0 && chars[i - 1].is_alphanumeric()) {
+        if *c != 'C' || i.checked_sub(1).and_then(|before| chars.get(before)).is_some_and(|c| c.is_alphanumeric()) {
             continue;
         }
-        let digits: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = chars.iter().skip(i + 1).take_while(|c| c.is_ascii_digit()).collect();
         let after = chars.get(i + 1 + digits.len());
         if !digits.is_empty() && after.is_none_or(|c| !c.is_alphanumeric()) {
             found.push(format!("C{digits}"));
@@ -225,11 +225,11 @@ pub(crate) struct Section<'a> {
 }
 
 fn heading_of(line: &str) -> Option<Heading<'_>> {
-    if let Some(rest) = line.strip_prefix("## Task ") {
-        let digits = number_len(rest);
-        if let Ok(number) = rest[..digits].parse() {
-            return Some(Heading::Task(number, rest[digits..].trim_start_matches([':', ' ', '-'])));
-        }
+    if let Some(rest) = line.strip_prefix("## Task ")
+        && let Some((digits, title)) = rest.split_at_checked(number_len(rest))
+        && let Ok(number) = digits.parse()
+    {
+        return Some(Heading::Task(number, title.trim_start_matches([':', ' ', '-'])));
     }
     line.strip_prefix("## ").map(|rest| Heading::Other(rest.trim()))
 }
@@ -244,15 +244,15 @@ pub(crate) fn sections(text: &str) -> Vec<Section<'_>> {
         if bare.trim_start().starts_with("```") {
             fenced = !fenced;
         } else if let Some(next) = heading_of(bare).filter(|_| !fenced) {
-            if at > start {
-                out.push(Section { heading, text: &text[start..at] });
+            if let Some(text) = text.get(start..at).filter(|part| !part.is_empty()) {
+                out.push(Section { heading, text });
             }
             (heading, start) = (next, at);
         }
         at += line.len();
     }
-    if at > start {
-        out.push(Section { heading, text: &text[start..at] });
+    if let Some(text) = text.get(start..at).filter(|part| !part.is_empty()) {
+        out.push(Section { heading, text });
     }
     out
 }
@@ -349,12 +349,14 @@ fn field_parts(line: &str) -> Vec<&str> {
         return vec![line];
     }
     let mut parts = Vec::new();
+    let mut rest = line;
     let mut start = 0;
     for at in crate::label::inner_labels(line, &SHORT_FIELDS) {
-        parts.push(line[start..at].trim_end());
-        start = at;
+        let Some((part, behind)) = rest.split_at_checked(at - start) else { break };
+        parts.push(part.trim_end());
+        (rest, start) = (behind, at);
     }
-    parts.push(&line[start..]);
+    parts.push(rest);
     parts
 }
 
@@ -401,8 +403,8 @@ fn sections_with(text: &str, keep: impl Fn(&str) -> bool) -> String {
 /// The text that a worker of task `number` gets: its section and the sections of `SHARED`.
 pub fn section(text: &str, number: u64) -> String {
     sections_with(text, |heading| {
-        let task = heading.strip_prefix("Task ").filter(|r| r.starts_with(&number.to_string()));
-        task.is_some_and(|r| r[number.to_string().len()..].chars().next().is_none_or(|c| !c.is_ascii_digit()))
+        let behind = heading.strip_prefix("Task ").and_then(|r| r.strip_prefix(&number.to_string()));
+        behind.is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_ascii_digit()))
     })
 }
 

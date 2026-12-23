@@ -34,11 +34,8 @@ impl Check {
     const MOST_OUTPUT: usize = 4000;
 
     pub fn new(command: String, output: &str) -> Check {
-        let mut start = output.len().saturating_sub(Self::MOST_OUTPUT);
-        while !output.is_char_boundary(start) {
-            start += 1;
-        }
-        Check { command, output: output[start..].to_string() }
+        let start = output.ceil_char_boundary(output.len().saturating_sub(Self::MOST_OUTPUT));
+        Check { command, output: output.get(start..).unwrap_or_default().to_string() }
     }
 }
 

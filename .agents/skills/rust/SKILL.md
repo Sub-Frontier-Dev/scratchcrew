@@ -43,7 +43,7 @@ These rules take the parts of the [Microsoft Pragmatic Rust Guidelines](https://
 
 - One module has one job. Its first `//!` comment names the job, the rule that it owns and the users of that rule [M-MODULE-DOCS]. `sandbox.rs` and `plan.rs` show the form.
 - `main.rs` parses the arguments and calls one function of the library. Logic lives in the library, where tests reach it.
-- Split a file over 1000 lines or a function over 60 lines by job before you add to it. Do the split in a commit of its own.
+- Split a file over 1000 lines or a function over 60 lines by job before you add to it. Do the split in a commit of its own. clippy refuses a function over 60 lines outside tests, and CI refuses a file over 1000 lines.
 - Make an item `pub` only if another module uses it. Before you write `pub`, search for the name outside its file. Only other modules of the library use it: `pub(crate)`. Only its own file uses it: private. `pub` is for items that `main.rs` or `app/tests` use.
 - A limit, a field name or an exit status is a rule. It exists once, as a `pub const` of the module that owns it. `plan::FIELDS` and `exit::NO` show the form. A module doc names the constant, not its value.
 - One question has one function. Before you write a predicate or a helper, search for one that answers the same question: whether a job runs, the time now, the home folder, a value of `/proc`, a signal to a process group, a call of git. `procs.rs` owns `/proc` and the signals. `git.rs` owns git. A second helper that differs in one detail splits the class, and a later fix reaches only one half.

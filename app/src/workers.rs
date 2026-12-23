@@ -130,7 +130,7 @@ fn from_events(events: Vec<Line>) -> Vec<Worker> {
         match event {
             Event::Start(start) => {
                 index.insert(start.id.clone(), workers.len());
-                workers.push(started(time, start));
+                workers.push(started(time, *start));
             }
             Event::Task { id, task_no, plan, .. } => {
                 linked.insert(id, (Some(task_no), Some(plan)));
@@ -595,7 +595,7 @@ mod tests {
         let ticks = procs::start_ticks(me);
         for (id, pid, ticks) in [("alive", Some(me), ticks), ("reused", Some(me), ticks.map(|t| t + 1)), ("old", Some(me), None)] {
             let start = events::Start { id: id.into(), pid, ticks, role: "coder".into(), ..events::Start::default() };
-            events::append(&log, Event::Start(start)).unwrap();
+            events::append(&log, Event::Start(Box::new(start))).unwrap();
         }
         let reader = Workers::new(Some(log), dir.join("sessions"), Some(0.0), state::QUIET);
         let (workers, _) = reader.workers();

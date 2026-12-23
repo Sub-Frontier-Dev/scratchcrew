@@ -149,6 +149,8 @@ struct Seen {
     image: Option<String>,
     /// Why there is no image, when a folder lies outside this computer.
     why: Option<String>,
+    /// The images that had no such folder, so that the next build looks only at new ones.
+    missed: Option<image::Miss>,
 }
 
 /// The key of a library that `fetch` copies out of an image.
@@ -194,12 +196,17 @@ impl Seen {
         folders.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
         folders.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
         let seen = match folders.iter().find(|p| !p.folder.is_dir()) {
-            None => Seen { folders, image: None, why: None },
-            Some(outside) => match image::Service::find().and_then(|service| service.holding(&outside.folder.join("Cargo.toml"), saved.image.as_deref())) {
-                Ok(Some(image)) => Seen { folders, image: Some(image), why: None },
-                Ok(None) => Seen { why: Some(format!("no image of the container service has {}", outside.folder.display())), folders, image: None },
-                Err(e) => Seen { why: Some(format!("{e:#}")), folders, image: None },
-            },
+            None => Seen { folders, ..Seen::default() },
+            Some(outside) => {
+                let search = image::Service::find().and_then(|service| service.holding(&outside.folder.join("Cargo.toml"), saved.image.as_deref(), saved.missed.as_ref()));
+                match search {
+                    Ok(image::Search::Found(image)) => Seen { image: Some(image), folders, ..Seen::default() },
+                    Ok(image::Search::Missed(miss)) => {
+                        Seen { why: Some(format!("no image of the container service has {}", outside.folder.display())), missed: Some(miss), folders, image: None }
+                    }
+                    Err(e) => Seen { why: Some(format!("{e:#}")), folders, ..Seen::default() },
+                }
+            }
         };
         write_json(&Seen::file(at), &seen)?;
         Ok(seen)

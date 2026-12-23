@@ -165,6 +165,14 @@ fn a_crate_that_no_image_has_gets_a_note_and_no_sources() {
     assert!(note.starts_with("in the image of the build, could not be read: no image of the container service has /scratchcrew-test-image/"), "{note}");
     assert!(!note.contains("not downloaded"), "{note}");
 
+    // The next build does not go through the same images again. A new image is looked at.
+    let made = |setup: &Setup| setup.calls("podman").iter().filter(|c| c.starts_with("create ")).count();
+    let before = made(&setup);
+    setup.list(true, "");
+    assert_eq!(made(&setup), before);
+    let found = setup.list(true, "sha256:build");
+    assert!(found["fetch"].is_string() && made(&setup) > before, "{found}");
+
     // No container program at all.
     std::fs::remove_file(setup.bin.0.join("podman")).unwrap();
     let path = format!("{}:{}", setup.bin.0.display(), "/scratchcrew-no-such-folder");

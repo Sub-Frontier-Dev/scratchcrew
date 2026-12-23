@@ -113,8 +113,7 @@ mod tests {
 
     fn program(dir: &Path, name: &str, body: &str) -> Vec<String> {
         let file = dir.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::testing::script(&file, &format!("#!/bin/sh\n{body}\n")).unwrap();
         vec![file.display().to_string()]
     }
 

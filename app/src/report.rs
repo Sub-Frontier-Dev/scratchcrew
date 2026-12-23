@@ -188,13 +188,14 @@ const MARKS: &str = "#*->`[_+";
 /// whether it is a must fix. `nit` counts only as a word of its own, or as `nits`.
 fn severity(lower: &str) -> Option<(usize, usize, bool)> {
     let bytes = lower.as_bytes();
-    (0..lower.len()).filter(|&i| lower.is_char_boundary(i) && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())).find_map(|i| {
-        let rest = &lower[i..];
+    let starts_a_word = |i: usize| i.checked_sub(1).and_then(|before| bytes.get(before)).is_none_or(|b| !b.is_ascii_alphanumeric());
+    lower.char_indices().map(|(i, _)| i).filter(|&i| starts_a_word(i)).find_map(|i| {
+        let rest = lower.get(i..)?;
         if let Some(word) = MUST_FIX.iter().find(|w| rest.starts_with(*w)) {
             return Some((i, i + word.len(), true));
         }
         let word = LESSER.iter().find(|w| rest.starts_with(*w))?;
-        let after = rest[word.len()..].trim_start_matches(|c| *word == "nit" && c == 's');
+        let after = rest.strip_prefix(*word)?.trim_start_matches(|c| *word == "nit" && c == 's');
         let whole = *word != "nit" || !after.starts_with(|c: char| c.is_ascii_alphanumeric());
         whole.then_some((i, i + word.len(), false))
     })
@@ -204,7 +205,7 @@ fn severity(lower: &str) -> Option<(usize, usize, bool)> {
 /// another finding, as in `finding 1 (must fix)`. Gives the end of the word too.
 fn own_severity(lower: &str) -> Option<(usize, bool)> {
     let (start, end, must) = severity(lower)?;
-    (!lower[..start].contains("finding")).then_some((end, must))
+    (!lower.get(..start)?.contains("finding")).then_some((end, must))
 }
 
 /// The first word of a text after marks, dashes, colons and one note in brackets, in lowercase.
@@ -226,18 +227,18 @@ fn titled_fixed(item: &str) -> bool {
     // Without a bold title, the first sentence is the title, as in "`must fix` the header \u{2014} **fixed**. It now ...".
     let sentence = || item.split_once(". ").map_or(item, |(first, _)| first);
     let title = item.strip_prefix("**").and_then(|t| t.split_once("**")).map_or_else(sentence, |(title, _)| title);
-    let end = |t: &str| t.trim_end_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ".)]".contains(c)).len();
-    let title = &title[..end(title)];
-    let Some(before) = title.len().checked_sub("fixed".len()).filter(|&at| title.is_char_boundary(at)) else { return false };
-    let rest = &title[..before];
-    title[before..].eq_ignore_ascii_case("fixed") && rest[..end(rest)].ends_with([':', '(', '-', '\u{2014}', '\u{2013}'])
+    fn bare(text: &str) -> &str {
+        text.trim_end_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ".)]".contains(c))
+    }
+    let title = bare(title);
+    let Some((rest, word)) = title.len().checked_sub("fixed".len()).and_then(|at| title.split_at_checked(at)) else { return false };
+    word.eq_ignore_ascii_case("fixed") && bare(rest).ends_with([':', '(', '-', '\u{2014}', '\u{2013}'])
 }
 
 fn numbered_item(stripped: &str) -> Option<(u64, &str)> {
     let rest = ["Finding ", "finding "].iter().find_map(|p| stripped.strip_prefix(p)).unwrap_or(stripped);
-    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let number = rest[..digits].parse().ok()?;
-    let after = &rest[digits..];
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = rest.strip_suffix(after)?.parse().ok()?;
     let item = after.strip_prefix(['.', ')', ':'])?;
     (!item.starts_with(|c: char| c.is_ascii_digit())).then_some((number, item))
 }
@@ -266,7 +267,7 @@ fn heading(trimmed: &str, bullet: bool) -> bool {
 fn table_row(line: &str) -> Option<String> {
     let cells: Vec<&str> = line.trim().strip_prefix('|')?.trim_end_matches('|').split('|').map(str::trim).collect();
     let number: u64 = cells.first()?.trim_matches(|c: char| MARKS.contains(c)).parse().ok()?;
-    Some(format!("{number}. {}", cells[1..].join(" \u{2014} ")))
+    Some(format!("{number}. {}", cells.get(1..).unwrap_or_default().join(" \u{2014} ")))
 }
 
 fn named_finding(text: &str) -> Option<u64> {
@@ -342,11 +343,11 @@ impl Reading {
         let lower = stripped.to_ascii_lowercase();
         let starts = severity(&lower).filter(|(start, _, _)| *start == 0);
         if let Some((_, end, must)) = starts {
-            if section_title(trimmed, &lower[end..]) {
+            if section_title(trimmed, lower.get(end..).unwrap_or_default()) {
                 self.end_section();
                 (self.section, self.graded) = (Some(must), true);
             } else {
-                let rest = stripped[end..].trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ":\u{2014}\u{2013}".contains(c));
+                let rest = stripped.get(end..).unwrap_or_default().trim_start_matches(|c: char| c.is_whitespace() || MARKS.contains(c) || ":\u{2014}\u{2013}".contains(c));
                 self.finding(must, &first_word(rest), named_finding(rest), trimmed);
             }
             return;
@@ -510,14 +511,14 @@ fn settled(line: &str) -> bool {
 }
 
 fn fixed(item: &str) -> bool {
-    titled_fixed(item) || own_severity(&item.to_ascii_lowercase()).is_some_and(|(end, _)| first_word(&item[end..]) == "fixed")
+    titled_fixed(item) || own_severity(&item.to_ascii_lowercase()).is_some_and(|(end, _)| item.get(end..).is_some_and(|rest| first_word(rest) == "fixed"))
 }
 
 fn verdict(lower: &str) -> Option<bool> {
     let lines: Vec<&str> = lower.lines().collect();
     let at = lines.iter().rposition(|l| l.contains("verdict"))?;
-    let below = lines[at + 1..].iter().find(|l| !l.trim().is_empty());
-    decision_in(lines[at]).or_else(|| below.and_then(|l| decision_at_start(l)))
+    let below = lines.iter().skip(at + 1).find(|l| !l.trim().is_empty());
+    decision_in(lines.get(at)?).or_else(|| below.and_then(|l| decision_at_start(l)))
 }
 
 /// A report without the line `worktree: PATH` that `scratchcrew delegate` prints first for a worker that writes.

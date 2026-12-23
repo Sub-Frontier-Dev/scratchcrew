@@ -38,6 +38,16 @@ out=$(cd "$fake/check" && env -u CONTAINER_HOST HOME="$fake" PATH="$dir/old-past
   "$scratchcrew" check --role coder "$fake/work" "$fake/check" 'touch unchecked' 2>&1) || status=$?
 [ "$status" = 126 ] && [ ! -e "$fake/check/unchecked" ] || fail "a check whose sandbox cannot be set up ran or failed as a check (status $status): $out"
 grep -q '^scratchcrew-sandbox: .*so the check does not run' <<<"$out" && grep -q 'Update the package passt' <<<"$out" || fail "a check that cannot start does not say why: $out"
+# A cache folder so deep that the container socket of a room cannot be bound: a check of a role with
+# containers does not run without the service and says why. A check of another role runs.
+deep=$dir/$(printf 'c%.0s' {1..90})
+check_in_deep() { # role
+  (cd "$fake/check" && env -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" DOCKER_HOST="unix://$socket" SCRATCHCREW_CONFIG_DIR="$dir/cfg" \
+    SCRATCHCREW_CACHE_DIR="$deep" "$scratchcrew" check --role "$1" "$fake/work" "$fake/check" 'echo check-ran' 2>&1) || echo "status $?"
+}
+out=$(check_in_deep coder)
+grep -q 'status 126' <<<"$out" && ! grep -q check-ran <<<"$out" && grep -q 'container socket of .* ended before it served' <<<"$out" || fail "a check without its container socket ran or does not say why: $out"
+grep -q check-ran <<<"$(check_in_deep reviewer)" || fail "a check of a role without containers needs the container socket: $(check_in_deep reviewer)"
 # Without a working bwrap, a check does not run at all.
 mkdir "$dir/broken" && printf '#!/bin/sh\nexit 1\n' >"$dir/broken/bwrap" && chmod +x "$dir/broken/bwrap"
 status=0

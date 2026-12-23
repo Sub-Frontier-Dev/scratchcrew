@@ -112,13 +112,18 @@ fn room(action: &RoomAction) -> Result<i32> {
     let (folders, home) = (Folders::new(&scratchcrew::config::cache_dir()?), scratchcrew::config::home()?);
     match action {
         RoomAction::Make { work, containers_only } => {
-            printed(if *containers_only { Room::for_containers(&folders, work) } else { Room::make(&folders, &home, work) }.map(|room| {
-                // Without its socket, the sandbox gives the commands of the room no container service.
-                if let Err(e) = scratchcrew::sandbox_containers::start(&room) {
-                    eprintln!("scratchcrew: {e:#}");
+            let room = if *containers_only { Room::for_containers(&folders, work) } else { Room::make(&folders, &home, work) }?;
+            // Without its socket, the sandbox gives the commands of the room no container service. A
+            // role that has the service gets no room then, so that its commands do not run without it.
+            if let Err(error) = scratchcrew::sandbox_containers::start(&room) {
+                let wanted = scratchcrew::sandbox::Inputs::from_env().map(|inputs| scratchcrew::sandbox::View::new(&inputs).containers);
+                if !matches!(wanted, Ok(false)) {
+                    Room::remove(&folders, &room.tmp)?;
+                    return Err(error);
                 }
-                format!("{}\n", room.tmp.display())
-            }))
+                eprintln!("scratchcrew: {error:#}");
+            }
+            printed(Ok(format!("{}\n", room.tmp.display())))
         }
         RoomAction::Env { tmp, command } => {
             use std::os::unix::process::CommandExt;

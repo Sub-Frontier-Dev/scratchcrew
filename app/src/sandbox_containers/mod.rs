@@ -369,14 +369,15 @@ pub fn upstream() -> Option<PathBuf> {
 }
 
 /// Starts the container socket of `room` in a process of its own, which ends with the room. Gives
-/// false without a container service. Its errors go to `c.log` in the room.
+/// false without a container service. Its errors go to the log of the room, and a socket that does
+/// not start gives the end of that log as its error.
 pub fn start(room: &Room) -> Result<bool> {
     use std::os::unix::process::CommandExt;
     if upstream().is_none() {
         return Ok(false);
     }
-    let log = std::fs::File::create(room.folder().join("c.log")).context("cannot make the log of the container socket")?;
-    std::process::Command::new(crate::procs::own_program()?)
+    let log = std::fs::File::create(room.containers_log()).context("cannot make the log of the container socket")?;
+    let mut server = std::process::Command::new(crate::procs::own_program()?)
         .args(["sandbox", "room", "containers"])
         .arg(&room.tmp)
         .stdin(std::process::Stdio::null())
@@ -385,13 +386,28 @@ pub fn start(room: &Room) -> Result<bool> {
         .process_group(0)
         .spawn()
         .context("cannot start the container socket")?;
+    let why = wait_for_socket(room, &mut server);
+    let log = std::fs::read_to_string(room.containers_log()).unwrap_or_default();
+    let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("its log is empty");
+    match why {
+        None => Ok(true),
+        Some(why) => bail!("the container socket of {} {why}: {}", room.folder().display(), last.trim()),
+    }
+}
+
+/// Waits for the socket of the room. None when it is there, else why it is not.
+fn wait_for_socket(room: &Room, server: &mut std::process::Child) -> Option<&'static str> {
     for _ in 0..100 {
         if room.containers_socket().exists() {
-            return Ok(true);
+            return None;
+        }
+        // A server that ended will make no socket, and its log says why.
+        if let Ok(Some(_)) = server.try_wait() {
+            return Some("ended before it served");
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    bail!("the container socket of {} did not start, see c.log there", room.folder().display())
+    Some("did not start within 5 seconds")
 }
 
 /// Binds the socket of the room, removes what gone rooms left beside it, and serves the socket until

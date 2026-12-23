@@ -94,6 +94,9 @@ fn kotlin_of_user(home: &Path) -> PathBuf {
     home.join(".local/share/kotlin")
 }
 
+/// The most characters of the name of a work tree in the name of its room.
+const NAME_CHARS: usize = 16;
+
 /// The room of a worker that writes: a folder of its own that no command can reach. Its folder
 /// `tmp` is the /tmp of the commands for the whole run (SCRATCHCREW_TMP). The home folder, the /var/tmp and
 /// the folder of podman lie beside it and not in it, as a command could swap a folder in its /tmp
@@ -162,7 +165,9 @@ impl Room {
             let libpod = PathBuf::from(runtime).join("libpod");
             std::fs::create_dir_all(&libpod).with_context(|| format!("cannot make {}", libpod.display()))?;
         }
-        let name = work.file_name().map_or("work".into(), |n| n.to_string_lossy().into_owned());
+        // The path of the container socket of a room has at most 107 bytes, so a long name of a work
+        // tree gives only its start to the name of the room.
+        let name: String = work.file_name().map_or("work".into(), |n| n.to_string_lossy().into_owned()).chars().take(NAME_CHARS).collect();
         let folder = loop {
             let folder = folders.rooms().join(format!("{name}.{}", crate::config::random_hex(6)));
             match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
@@ -200,6 +205,11 @@ impl Room {
     /// writes. A short name, as the path of a socket has at most 107 bytes.
     pub fn containers_socket(&self) -> PathBuf {
         self.folder().join("c.sock")
+    }
+
+    /// The error output of the container socket of the room.
+    pub(crate) fn containers_log(&self) -> PathBuf {
+        self.folder().join("c.log")
     }
 
     fn seed_file(&self, cache: &OwnCache) -> PathBuf {
@@ -262,6 +272,21 @@ pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_long_name_of_a_work_tree_keeps_the_container_socket_of_its_room_short() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", crate::config::random_hex(6)));
+        let folders = Folders::new(&root.join("cache"));
+        for (work, start) in [("a-very-long-name-of-a-checkout-of-a-service", "a-very-long-name"), ("ünïcödé-ünïcödé-ünïcödé", "ünïcödé-ünïcödé-"), ("coder-x", "coder-x")]
+        {
+            let room = Room::for_containers(&folders, &Path::new("/w").join(work)).unwrap();
+            let name = room.folder().file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(name.split_once('.').map(|(head, _)| head), Some(start), "{work}");
+            let beyond_cache = room.containers_socket().as_os_str().len() - folders.rooms().as_os_str().len();
+            assert!(beyond_cache <= 1 + 16 * 2 + 1 + 12 + "/c.sock".len(), "{work}: {}", room.containers_socket().display());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_room_is_made_with_its_variables_and_removed_only_in_its_place() {

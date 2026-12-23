@@ -286,37 +286,7 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
     for section in sections(text) {
         let Heading::Task(number, title) = section.heading else { continue };
         let mut task = PlanTask { number, title: title.to_string(), ..PlanTask::default() };
-        let (mut fenced, mut current): (bool, Option<&'static str>) = (false, None);
-        for line in section.text.lines().skip(1) {
-            let fence = line.trim_start().starts_with("```");
-            if fence {
-                fenced = !fenced;
-            }
-            if fence || fenced {
-                if let Some(name) = current {
-                    push_line(task.fields.entry(name.to_string()).or_default(), line);
-                }
-                continue;
-            }
-            for name in checklist_names(line) {
-                if !task.lines.contains(&name) {
-                    task.lines.push(name);
-                }
-            }
-            for part in field_parts(line) {
-                match field_line(part) {
-                    Some((name, value)) => {
-                        current = Some(name);
-                        push_line(task.fields.entry(name.to_string()).or_default(), value);
-                    }
-                    None => {
-                        if let Some(name) = current {
-                            push_line(task.fields.entry(name.to_string()).or_default(), part);
-                        }
-                    }
-                }
-            }
-        }
+        read_fields(&mut task, section.text);
         tasks.push(task);
     }
     for task in &mut tasks {
@@ -335,6 +305,41 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
         task.documents = yes("User documentation");
     }
     tasks
+}
+
+/// The fields and the checklist lines of the text of one task section, after its heading.
+fn read_fields(task: &mut PlanTask, text: &str) {
+    let (mut fenced, mut current): (bool, Option<&'static str>) = (false, None);
+    for line in text.lines().skip(1) {
+        let fence = line.trim_start().starts_with("```");
+        if fence {
+            fenced = !fenced;
+        }
+        if fence || fenced {
+            if let Some(name) = current {
+                push_line(task.fields.entry(name.to_string()).or_default(), line);
+            }
+            continue;
+        }
+        for name in checklist_names(line) {
+            if !task.lines.contains(&name) {
+                task.lines.push(name);
+            }
+        }
+        for part in field_parts(line) {
+            match field_line(part) {
+                Some((name, value)) => {
+                    current = Some(name);
+                    push_line(task.fields.entry(name.to_string()).or_default(), value);
+                }
+                None => {
+                    if let Some(name) = current {
+                        push_line(task.fields.entry(name.to_string()).or_default(), part);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The fields whose value is a few words, so that a model may write several on one line, as in

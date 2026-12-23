@@ -87,26 +87,27 @@ pub fn inner_labels(line: &str, names: &[&'static str]) -> Vec<usize> {
 /// wrong: the reason". A label in code marks or after another word, as in "I wrote no `Check
 /// wrong:` line" or "No check wrong: ...", does not count. The value needs `words` words or more.
 pub fn inside<'a>(line: &'a str, name: &str, words: usize) -> Option<&'a str> {
-    let lower = line.to_lowercase();
-    let needle = name.to_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(&needle) {
-        let at = from + found;
-        from = at + needle.len();
-        if !after_sentence(line, at) {
-            continue;
-        }
-        let Some(value) = value_after(&line[at..], name.len()) else { continue };
-        if value.split_whitespace().count() >= words {
-            return Some(value);
-        }
-    }
-    None
+    // The search runs on the line itself. A copy in small letters can have other byte places.
+    let starts = |rest: &str| rest.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name));
+    let places = line.char_indices().filter_map(|(at, _)| Some((at, line.get(at..)?))).filter(|(_, rest)| starts(rest));
+    places.filter(|(at, _)| after_sentence(line, *at)).filter_map(|(_, rest)| value_after(rest, name.len())).find(|value| value.split_whitespace().count() >= words)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_inside_a_line_is_found_at_its_own_place_also_after_letters_whose_small_form_has_another_length() {
+        // The small form of the Kelvin sign is two bytes shorter, and that of the dotted capital I one byte longer.
+        for space in [" ", "\u{2003}"] {
+            let shorter = format!("300 \u{212a} is cold.{space}Check wrong: the unit is not the reason");
+            assert_eq!(inside(&shorter, "Check wrong", 3), Some("the unit is not the reason"), "{space:?}");
+        }
+        let longer = "\u{130}stanbul passes. Check wrong: the city is not the reason";
+        assert_eq!(inside(longer, "Check wrong", 3), Some("the city is not the reason"));
+        assert_eq!(inside("It passes. CHECK WRONG: the case of the label", "Check wrong", 3), Some("the case of the label"));
+    }
 
     #[test]
     fn a_label_is_read_in_the_forms_that_models_write() {

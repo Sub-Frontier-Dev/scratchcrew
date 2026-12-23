@@ -216,7 +216,7 @@ fn hook(action: &HookAction) -> Result<i32> {
             // This hook only steers. A fault of its own must not stop the command of the worker.
             let decision = scratchcrew::index::hand_first::before_tool(&setup, &input).unwrap_or_else(|e| {
                 eprintln!("scratchcrew: the code index does not judge this call: {e:#}");
-                scratchcrew::before_tool::Decision::allow()
+                scratchcrew::before_tool::allow()
             });
             println!("{}", serde_json::to_string(&decision)?);
             Ok(0)
@@ -265,17 +265,11 @@ fn hook(action: &HookAction) -> Result<i32> {
 /// Whether a tool call of a worker may run: the call as JSON on standard input. The answer is
 /// the exit status and the reason, or with `hook` the answer of a `before_tool` hook of crewhand.
 fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox::Inputs, worker_dir: Option<&Path>) -> Result<i32> {
-    #[derive(serde::Deserialize)]
-    struct Call {
-        tool: String,
-        #[serde(default)]
-        arguments: serde_json::Value,
-        cwd: PathBuf,
-    }
-    let call: Call = serde_json::from_reader(std::io::stdin()).context("a tool call as JSON on standard input")?;
-    let refusal = scratchcrew::fence::refusal(&call.tool, &call.arguments, &call.cwd, &inputs.home, |p| view.visible(p))
-        .map(|reason| other_copy(view, &call.tool, &call.arguments, &call.cwd, &inputs.home, worker_dir).unwrap_or(reason));
-    println!("{}", serde_json::to_string(&scratchcrew::before_tool::Decision::of(refusal))?);
+    let call: crewhand_protocol::hooks::Heard = serde_json::from_reader(std::io::stdin()).context("a tool call as JSON on standard input")?;
+    let (tool, arguments, cwd) = (call.tool.context("the tool call names no tool")?, call.arguments.unwrap_or_default(), call.cwd);
+    let refusal = scratchcrew::fence::refusal(&tool, &arguments, &cwd, &inputs.home, |p| view.visible(p))
+        .map(|reason| other_copy(view, &tool, &arguments, &cwd, &inputs.home, worker_dir).unwrap_or(reason));
+    println!("{}", serde_json::to_string(&scratchcrew::before_tool::of(refusal))?);
     Ok(0)
 }
 

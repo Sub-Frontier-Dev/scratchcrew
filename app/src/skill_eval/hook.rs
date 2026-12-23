@@ -35,13 +35,6 @@ pub(crate) struct ToolRecord {
     pub allowed: bool,
 }
 
-#[derive(Serialize)]
-struct Output {
-    decision: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'static str>,
-}
-
 /// A failure denies the call, as crewhand does for a hook that fails.
 pub(crate) fn main() -> i32 {
     match run() {
@@ -62,7 +55,7 @@ fn run() -> Result<()> {
     let file = std::env::var(TOOLS_VAR).with_context(|| format!("{TOOLS_VAR} is not set"))?;
     let line = serde_json::to_string(&record)? + "\n";
     std::fs::OpenOptions::new().create(true).append(true).open(&file)?.write_all(line.as_bytes()).with_context(|| format!("cannot write {file}"))?;
-    let output = if allowed { Output { decision: "allow", reason: None } } else { Output { decision: "deny", reason: Some(DENIED) } };
+    let output = crate::before_tool::of((!allowed).then(|| DENIED.to_string()));
     println!("{}", serde_json::to_string(&output)?);
     Ok(())
 }

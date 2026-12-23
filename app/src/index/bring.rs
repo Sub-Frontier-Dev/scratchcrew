@@ -145,13 +145,13 @@ mod tests {
     fn a_read_by_hand_runs_when_the_index_cannot_hold_its_library() {
         let (root, setup) = worker();
         let read = call("bash", json!({"command": "ls ~/.cargo/registry/src/*/gone-syntect-5.3.0/src/highlighting"}), "", "a");
-        assert_eq!(before_tool(&setup, &read).unwrap().reason(), None, "the library cannot come into the index, so the command runs");
+        assert_eq!(before_tool(&setup, &read).unwrap().reason.as_deref(), None, "the library cannot come into the index, so the command runs");
         let note = after_tool(&setup, &read).unwrap().map(|answer| answer.note).unwrap_or_default();
         assert!(!note.contains("Code index first"), "no note sends the agent to the index: {note}");
         let helper = call("bash", json!({"command": "tar -tzf gone-syntect-5.3.0.crate"}), "", "b");
-        assert_eq!(before_tool(&setup, &helper).unwrap().reason(), None, "another agent of the worker reads it at once too");
+        assert_eq!(before_tool(&setup, &helper).unwrap().reason.as_deref(), None, "another agent of the worker reads it at once too");
         let decompile = call("bash", json!({"command": "javap -cp gone-client-2.1.jar org.example.Client"}), "", "a");
-        assert_eq!(before_tool(&setup, &decompile).unwrap().reason(), None, "a library of another kind");
+        assert_eq!(before_tool(&setup, &decompile).unwrap().reason.as_deref(), None, "a library of another kind");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -160,12 +160,12 @@ mod tests {
         let (root, setup) = worker();
         let read = call("bash", json!({"command": "unzip -l slowgone-lib-1.0.jar"}), "", "a");
         let refused = before_tool(&setup, &read).unwrap();
-        assert!(refused.reason().is_some_and(|r| r.contains("Code index: the library slowgone-lib comes into the index now.")), "{refused:?}");
+        assert!(refused.reason.as_deref().is_some_and(|r| r.contains("Code index: the library slowgone-lib comes into the index now.")), "{refused:?}");
         std::thread::sleep(Duration::from_millis(3200));
         let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
         assert_eq!(later, "Code index: the library slowgone-lib did not come into the index, so the index cannot answer for it. Read its files by hand.");
         let helper = call("bash", json!({"command": "unzip -p slowgone-lib-1.0.jar META-INF/MANIFEST.MF"}), "", "b");
-        assert_eq!(before_tool(&setup, &helper).unwrap().reason(), None, "another agent of the worker reads it at once");
+        assert_eq!(before_tool(&setup, &helper).unwrap().reason.as_deref(), None, "another agent of the worker reads it at once");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -194,7 +194,7 @@ mod tests {
             (Some(vec![standard.clone(), held.clone()]), true, "a library of the project has a project"),
         ] {
             let (root, setup) = with_catalog(libraries);
-            assert_eq!(before_tool(&setup, &list).unwrap().reason().is_some(), refused, "{case}");
+            assert_eq!(before_tool(&setup, &list).unwrap().reason.as_deref().is_some(), refused, "{case}");
             if !refused {
                 let note = after_tool(&setup, &list).unwrap().map(|answer| answer.note).unwrap_or_default();
                 assert!(!note.contains("Code index first"), "{case}: {note}");

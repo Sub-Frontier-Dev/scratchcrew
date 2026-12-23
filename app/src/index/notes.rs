@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use crewhand_protocol::hooks::Heard;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -303,25 +304,35 @@ pub(super) struct State {
     pub(super) catalog: Option<PathBuf>,
 }
 
-/// The input of an `after_tool` hook, as crewhand writes it (`docs/hooks.md` of crewhand).
+/// What a hook of a tool call needs from its input. It is read with the type of crewhand
+/// (`crewhand_protocol::hooks::Heard`), so the names of the fields are those of crewhand.
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "Heard")]
 pub struct Input {
     pub session_id: String,
     pub tool: String,
-    #[serde(default)]
     pub arguments: Value,
-    #[serde(default)]
     pub result: String,
-    #[serde(default)]
     pub is_error: bool,
     /// False for a call that a hook or the harness refused before it ran.
-    #[serde(default = "ran_default")]
     pub ran: bool,
 }
 
-/// An input without `ran` comes from a call that ran.
-fn ran_default() -> bool {
-    true
+impl TryFrom<Heard> for Input {
+    type Error = String;
+
+    fn try_from(heard: Heard) -> Result<Input, String> {
+        let tool = heard.tool.ok_or("the input of the hook names no tool")?;
+        Ok(Input {
+            session_id: heard.session_id,
+            tool,
+            arguments: heard.arguments.unwrap_or_default(),
+            result: heard.result.unwrap_or_default(),
+            is_error: heard.is_error.unwrap_or_default(),
+            // An input without `ran` comes from a call that ran.
+            ran: heard.ran.unwrap_or(true),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -827,7 +838,7 @@ pub(super) mod tests {
         let (root, setup) = worker();
         let unzip = call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "", "a");
         let refused = before_tool(&setup, &unzip).unwrap();
-        let reason = refused.reason().expect("the first read by hand is refused");
+        let reason = refused.reason.as_deref().expect("the first read by hand is refused");
         assert!(
             reason.starts_with(
                 "Code index first. This command reads a library by hand, so it did not run. Code index: use the project lib-quarkus-arc for the library quarkus-arc, not the files."
@@ -835,20 +846,20 @@ pub(super) mod tests {
             "{reason}"
         );
         assert!(reason.ends_with("If the index cannot answer your question, send the same command again: it runs then."), "{reason}");
-        assert_eq!(before_tool(&setup, &unzip).unwrap().reason(), None, "the same command runs the second time");
+        assert_eq!(before_tool(&setup, &unzip).unwrap().reason.as_deref(), None, "the same command runs the second time");
         let again = call("bash", json!({"command": "unzip -p quarkus-arc-3.40.2.jar META-INF/services/x"}), "", "a");
-        assert_eq!(before_tool(&setup, &again).unwrap().reason(), None, "another command for the same library runs too");
+        assert_eq!(before_tool(&setup, &again).unwrap().reason.as_deref(), None, "another command for the same library runs too");
         let other = before_tool(&setup, &call("bash", json!({"command": "unzip -l jboss-logging-3.6.3.jar"}), "", "a")).unwrap();
-        assert!(other.reason().is_some_and(|r| r.contains("lib-jboss-logging")), "another library is refused once: {other:?}");
+        assert!(other.reason.as_deref().is_some_and(|r| r.contains("lib-jboss-logging")), "another library is refused once: {other:?}");
         let helper =
             before_tool(&setup, &unzip).map(|_| ()).and_then(|()| before_tool(&setup, &call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "", "b"))).unwrap();
-        let reason = helper.reason().expect("each agent gets its own first refusal");
+        let reason = helper.reason.as_deref().expect("each agent gets its own first refusal");
         assert!(!reason.contains("lib-quarkus-arc"), "a library that is in the index already is not brought again: {reason}");
         let no_name = call("bash", json!({"command": "javap -c Foo.class"}), "", "a");
-        assert!(before_tool(&setup, &no_name).unwrap().reason().is_some(), "a command that names no library is refused once");
-        assert_eq!(before_tool(&setup, &call("bash", json!({"command": "javap -p Bar.class"}), "", "a")).unwrap().reason(), None);
+        assert!(before_tool(&setup, &no_name).unwrap().reason.as_deref().is_some(), "a command that names no library is refused once");
+        assert_eq!(before_tool(&setup, &call("bash", json!({"command": "javap -p Bar.class"}), "", "a")).unwrap().reason.as_deref(), None);
         for (tool, arguments) in [("bash", json!({"command": "./gradlew test"})), ("read", json!({"path": "quarkus-arc-3.40.2.jar"}))] {
-            assert_eq!(before_tool(&setup, &call(tool, arguments, "", "c")).unwrap().reason(), None, "{tool} is no read by hand");
+            assert_eq!(before_tool(&setup, &call(tool, arguments, "", "c")).unwrap().reason.as_deref(), None, "{tool} is no read by hand");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

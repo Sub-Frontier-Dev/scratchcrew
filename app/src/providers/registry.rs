@@ -142,6 +142,12 @@ fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()>
         return Ok(());
     }
     let reader: Box<dyn Read> = if start == [0x1f, 0x8b] { Box::new(flate2::read::MultiGzDecoder::new(file)) } else { Box::new(file) };
+    unpack_tar(reader, folder, strip, largest)
+}
+
+/// Write the plain files of a tar stream below `folder`, without the first `strip` parts of each
+/// path. Links, special files and files over `largest` bytes stay out.
+pub(super) fn unpack_tar(reader: impl Read, folder: &Path, strip: usize, largest: u64) -> Result<()> {
     for entry in tar::Archive::new(reader).entries()? {
         let mut entry = entry?;
         if entry.header().entry_type().is_file() {

@@ -141,7 +141,7 @@ pub(crate) enum Task {
     #[command(after_long_help = DELEGATE_VARIABLES)]
     Delegate(scratchcrew::delegate::Call),
     /// Run one check command in the work tree WORK of the repository REPO, in the sandbox of a worker
-    /// that writes. `scratchcrew run` calls it
+    /// of the role ROLE that writes. `scratchcrew run` and the facts of `scratchcrew plan make` call it
     #[command(hide = true)]
     Check(scratchcrew::delegate::shell::Check),
     /// Bring the changes of a worker into this repository

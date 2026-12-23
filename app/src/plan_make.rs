@@ -68,7 +68,7 @@ pub fn make(config: &Config, goal: &Path, checklist_file: &Path) -> Result<Strin
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
         planner(task, &env)
     };
-    with_proofs(|proofs| make_with(config, goal, checklist_file, proofs, &mut ask))
+    with_proofs(&config.sandbox, |proofs| make_with(config, goal, checklist_file, proofs, &mut ask))
 }
 
 fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proofs, ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>) -> Result<String> {
@@ -146,7 +146,7 @@ mod tests {
     }
 
     fn no_proofs() -> Proofs<'static> {
-        Proofs::new(&|_| anyhow::bail!("no command runs in this test"))
+        Proofs::new(Default::default(), &|_, _| anyhow::bail!("no command runs in this test"))
     }
 
     type Steps = Vec<(String, Option<String>)>;

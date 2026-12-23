@@ -136,16 +136,13 @@ impl Runner<'_> {
         }
         let (_, out, _, _) = self.files(n, "check");
         let log = File::create(&out)?;
-        // The [sandbox] settings of the role of the task, such as the container socket that
-        // integration tests need, hold for its check too.
-        let settings = self.dir.join(format!("task-{n}-check-sandbox.json"));
-        std::fs::write(&settings, self.config.sandbox.json(&self.state.tasks[&n].role))?;
         let child = Command::new(&self.exe)
             .arg("check")
+            .arg("--role")
+            .arg(&self.state.tasks[&n].role)
             .args([&self.repo, &tree])
             .arg("--")
             .args(&commands)
-            .env(crate::sandbox::SETTINGS, &settings)
             .current_dir(&tree)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)

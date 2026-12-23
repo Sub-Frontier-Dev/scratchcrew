@@ -1,6 +1,7 @@
 //! `scratchcrew check`: the check commands of `scratchcrew run` in the work tree of a task, in the same sandbox as
-//! the commands of a worker that writes: the `Check` of the task, then the check of the project. A
-//! command comes from a plan that a model wrote, so without a working bwrap none runs.
+//! the commands of a worker of the role of the task that writes: the `Check` of the task, then the check
+//! of the project. The facts of a plan run here too. A command comes from a plan that a model wrote, so
+//! without a working bwrap none runs.
 
 use std::path::Path;
 use std::process::Command;
@@ -10,10 +11,14 @@ use anyhow::{Context, Result};
 use super::sandbox;
 use super::stop::{Guard, Leftovers};
 use crate::config::Config;
+use crate::run_dir::RunDir;
 use crate::vars::Vars;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct Check {
+    /// The role whose sandbox the commands get, with its settings of [sandbox], such as containers
+    #[arg(long)]
+    pub role: String,
     /// The repository of the work tree
     pub repo: std::path::PathBuf,
     /// The work tree, where the command runs
@@ -36,6 +41,10 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
     let (repo, work, worker_dir) = (find(&check.repo)?, find(&check.work)?, find(&config.worker_dir)?);
     let scratchcrew = crate::procs::own_program()?;
     let mut vars = Vars::default();
+    let run = RunDir::make()?;
+    left.run(&run.0);
+    // Before the room: its container socket reads the settings too.
+    sandbox::of_role(&mut vars, &run, &config.sandbox, &check.role)?;
     sandbox::show(&mut vars, &work, &repo, &worker_dir, &scratchcrew)?;
     sandbox::hide_variables(&mut vars, &config.secret_variables());
     // One network for the whole check, where the container socket of its room serves the fixed

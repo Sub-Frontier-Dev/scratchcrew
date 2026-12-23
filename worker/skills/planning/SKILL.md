@@ -129,7 +129,7 @@ Examples are the version of an installed tool, a library that the build must fin
 |---|---|---|---|
 | The image tool can write AVIF files | Task 1, 4 | `convert -list format \| grep AVIF` | `rw` |
 
-A script runs each command before any worker starts. It runs in a copy of the repository, with the tools and the network of a coder, for at most two minutes. The fact holds if the command ends with the exit status 0 and its output holds the text in code marks under `Expected`. A fact that does not hold comes back to you.
+A script runs each command before any worker starts. It runs in a copy of the repository, with the tools and the network of the workers of the tasks under `Needed for`, for at most two minutes. The fact holds if the command ends with the exit status 0 and its output holds the text in code marks under `Expected`. A fact that does not hold comes back to you.
 
 Choose a command that fails when the fact is false. `echo` proves nothing. If only new code can prove a fact, do not list it. Make it the first step of the base, or a spike.
 

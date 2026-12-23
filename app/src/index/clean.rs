@@ -193,26 +193,10 @@ impl Indexer {
         let links = self.all_links();
         let uses = Uses::of(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()).with_links(&links.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>());
         let sources = self.sources();
-        let mut out = String::new();
         if !wanted.removes() {
-            let mut rows: Vec<(Kind, &Project)> = projects.iter().map(|p| (kind_of(p, &self.cache, &uses), p)).filter(|(k, _)| *k != Kind::Other).collect();
-            rows.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
-            for (kind, project) in rows {
-                let folder = if kind == Kind::Repository { 0 } else { super::copy::folder_bytes(&project.root) };
-                let users = match sources.iter().find(|s| s.project == project.name).map(|s| (s.place.clone(), s.reference.clone())) {
-                    Some(key) if uses.sources.contains(&key) => "recorded by a repository".to_string(),
-                    Some(key) if uses.recorded.contains(&key) => "recorded only by repositories that are gone".to_string(),
-                    Some(_) => "shared".to_string(),
-                    None => format!("used by {} repositories", uses.by.get(&project.name).map_or(0, BTreeSet::len)),
-                };
-                writeln!(out, "{kind:?}\t{}\t{}\t{users}", project.name, megabytes(project.bytes + folder))?;
-            }
-            for doc in self.docs_on_disk(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()) {
-                writeln!(out, "Documentation\t{}\t{}\t{}", doc.id, megabytes(doc.bytes), if doc.is_used { "used" } else { "unused" })?;
-            }
-            out += "Remove with --unused, --library NAME[@VERSION] or --source URL[@REF]. Add --dry-run to see what would go.\n";
-            return Ok(out);
+            return self.listing(&projects, &catalogs, &uses, &sources);
         }
+        let mut out = String::new();
         let (mut freed, mut removed) = (0, 0);
         for project in &projects {
             let kind = kind_of(project, &self.cache, &uses);
@@ -250,6 +234,28 @@ impl Indexer {
         if wanted.unused {
             out += "Sources that no repository recorded stay, because every repository can use them. Remove them with --source.\n";
         }
+        Ok(out)
+    }
+
+    /// The projects of the index and the documentation on the disk, each with its size and its users.
+    fn listing(&self, projects: &[Project], catalogs: &[(PathBuf, Catalog)], uses: &Uses, sources: &[Indexed]) -> Result<String> {
+        let mut out = String::new();
+        let mut rows: Vec<(Kind, &Project)> = projects.iter().map(|p| (kind_of(p, &self.cache, uses), p)).filter(|(k, _)| *k != Kind::Other).collect();
+        rows.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
+        for (kind, project) in rows {
+            let folder = if kind == Kind::Repository { 0 } else { super::copy::folder_bytes(&project.root) };
+            let users = match sources.iter().find(|s| s.project == project.name).map(|s| (s.place.clone(), s.reference.clone())) {
+                Some(key) if uses.sources.contains(&key) => "recorded by a repository".to_string(),
+                Some(key) if uses.recorded.contains(&key) => "recorded only by repositories that are gone".to_string(),
+                Some(_) => "shared".to_string(),
+                None => format!("used by {} repositories", uses.by.get(&project.name).map_or(0, BTreeSet::len)),
+            };
+            writeln!(out, "{kind:?}\t{}\t{}\t{users}", project.name, megabytes(project.bytes + folder))?;
+        }
+        for doc in self.docs_on_disk(&catalogs.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()) {
+            writeln!(out, "Documentation\t{}\t{}\t{}", doc.id, megabytes(doc.bytes), if doc.is_used { "used" } else { "unused" })?;
+        }
+        out += "Remove with --unused, --library NAME[@VERSION] or --source URL[@REF]. Add --dry-run to see what would go.\n";
         Ok(out)
     }
 

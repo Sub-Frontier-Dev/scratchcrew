@@ -1,0 +1,96 @@
+name: Release
+
+# A tag v1.2.3 builds the program and the container image of version 1.2.3 and publishes both.
+# A run by hand builds the same and publishes nothing, to try the workflow before a tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  release:
+    name: Program and container image
+    needs: checks
+    # A fixed image, because its C library is the oldest that the released program runs with.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the wanted state of the worker harness
+        id: crewhand
+        run: echo "ref=$(cat crewhand.ref)" >>"$GITHUB_OUTPUT"
+      - name: Get the worker harness
+        uses: actions/checkout@v4
+        with:
+          repository: Sub-Frontier-Dev/crewhand
+          ref: ${{ steps.crewhand.outputs.ref }}
+          path: crewhand
+          ssh-key: ${{ secrets.CREW_HAND_KEY }}
+      - name: Install the Rust toolchain
+        working-directory: app
+        run: rustup toolchain install --profile minimal --no-self-update
+      - name: Read the version
+        id: version
+        working-directory: app
+        # The tag and Cargo.toml must name the same version, or the program would report another version than its release.
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "scratchcrew") | .version')
+          echo "Cargo.toml has version $version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but app/Cargo.toml has version $version. The tag must be v$version."
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 blocks them through AppArmor, and the build of the image without root needs them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the container image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # Before the build of the program, so that its build folder is no part of what the image build reads.
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          podman build --file deploy/box/Containerfile --build-context crewhand=crewhand --tag "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          [ "$(podman run --rm "$image" scratchcrew --version)" = "scratchcrew $VERSION" ]
+          podman run --rm "$image" crewhand --version
+          echo "image=$image" >>"$GITHUB_ENV"
+      - name: Build the program
+        working-directory: app
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Pack the program
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # The program reads its prompts, scripts and container files from folders beside it, so they go into the same file.
+        run: |
+          name="scratchcrew-$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          cp "app/target/$TARGET/release/scratchcrew" LICENSE README.md crewhand.ref "dist/$name/"
+          git archive --format=tar HEAD worker skills deploy examples | tar -x -C "dist/$name"
+          [ "$("dist/$name/scratchcrew" --version)" = "scratchcrew $VERSION" ]
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*.tar.gz dist/*.tar.gz.sha256
+      - name: Push the container image
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          podman push "$image"

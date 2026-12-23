@@ -44,6 +44,21 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 - The core knows no language, framework or build tool. Such knowledge lives only in data that names it, such as the providers.
 - It has no personal names, host names, addresses, local paths or secrets.
 
+## The version of crewhand
+
+The file `crewhand.ref` names the state of crewhand that scratchcrew needs: the tag of a release, such as `v0.1.0`, or a commit while no release has what is needed. CI and the release workflow build crewhand at that state, and the setup guides check it out. A change that needs a newer crewhand moves the file in the same pull request.
+
+## Releases
+
+A release is a tag `vX.Y.Z` on `main`. The workflow `.github/workflows/release.yml` runs the checks of CI at that tag, builds the program and the container image, and publishes both. To make one:
+
+1. Set `version` in `app/Cargo.toml` to `X.Y.Z`, run `cargo build` in `app` so that `Cargo.lock` follows, and merge that change.
+2. Tag the merged commit with `vX.Y.Z` and push the tag.
+
+The workflow refuses a tag that differs from the version in `app/Cargo.toml`. A start of the workflow by hand, without a tag, builds everything and publishes nothing.
+
+The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program looks for `worker` and `deploy` where it was built, so a user of the file sets `worker_dir` and `deploy_dir` in the settings.
+
 ## Add a language
 
 A new language provider is the easiest first contribution. A provider tells scratchcrew which libraries a repository uses and where their sources are. The [provider contract](docs/providers.md) lists the calls that it answers. You can start with a small program of your own in any language. To add it to this repository, write it in Rust next to the others in `app/src/providers`, and test it on a small project of your language.

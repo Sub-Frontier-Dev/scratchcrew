@@ -46,6 +46,7 @@ If you take the container, do the steps of [that page](container.md) now. Then g
    ```bash
    git clone https://github.com/Sub-Frontier-Dev/scratchcrew
    git clone https://github.com/Sub-Frontier-Dev/crewhand
+   git -C crewhand checkout "$(cat scratchcrew/crewhand.ref)"
    cargo install --locked --path crewhand
    cargo build --release --locked --manifest-path scratchcrew/app/Cargo.toml
    mkdir -p ~/.local/bin

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these checks before it builds.
+  workflow_call:
 
 permissions:
   contents: read
@@ -74,10 +76,15 @@ jobs:
       - uses: actions/checkout@v4
       # The key is only needed while crewhand is private. A run without the secret, such as one of a fork,
       # downloads it without a key.
+      # crewhand.ref names the state of crewhand that this commit is tested with: a tag or a commit.
+      - name: Read the wanted state of the worker harness
+        id: crewhand
+        run: echo "ref=$(cat crewhand.ref)" >>"$GITHUB_OUTPUT"
       - name: Get the worker harness
         uses: actions/checkout@v4
         with:
           repository: Sub-Frontier-Dev/crewhand
+          ref: ${{ steps.crewhand.outputs.ref }}
           path: crewhand
           ssh-key: ${{ secrets.CREW_HAND_KEY }}
       - name: Install what the scripts need

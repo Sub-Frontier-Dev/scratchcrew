@@ -344,7 +344,8 @@ impl Indexer {
         answer["project"].as_str().map(String::from).with_context(|| format!("indexing {} failed: {answer}", folder.display()))
     }
 
-    fn list_file(&self, tree: &Path) -> PathBuf {
+    /// The file of the catalog of a work tree.
+    pub(crate) fn list_file(&self, tree: &Path) -> PathBuf {
         self.layout().repos().join(format!("{:016x}.json", hash(tree.as_os_str().as_encoded_bytes())))
     }
 

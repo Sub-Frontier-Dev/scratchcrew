@@ -2,7 +2,8 @@
 //! `before_tool` hook `scratchcrew hook before-tool`. It owns one rule. The first such command of an
 //! agent for a library is refused once, with the way through the code index, and the library comes
 //! into the index meanwhile. The same command runs when the agent sends it again, because the
-//! index cannot answer every question, such as one about a file of a library that is no code.
+//! index cannot answer every question, such as one about a file of a library that is no code. A
+//! command runs at once when the index cannot answer for it (`bring::index_answers`).
 //!
 //! The notes after a command (`notes`) say the same too late for the first read: the model has
 //! the output by then and goes on by hand.
@@ -23,10 +24,18 @@ pub fn before_tool(setup: &Setup, input: &Input) -> Result<Decision> {
         return Ok(Decision::allow());
     }
     let libraries = notes::archives(&command);
+    let named: Vec<String> = libraries.iter().map(|(_, name)| name.clone()).collect();
+    if !bring::index_answers(setup, &named)? {
+        return Ok(Decision::allow());
+    }
     let Some(fresh) = bring::first_hand_read(setup, &input.session_id, libraries)? else {
         return Ok(Decision::allow());
     };
     let texts = notes::Texts::load(&setup.worker_dir)?;
     let found = bring::bring_libraries(&fresh, &input.session_id, setup, &texts)?;
+    // The way of this call into the index can have shown that the index cannot hold them.
+    if !bring::index_answers(setup, &named)? {
+        return Ok(Decision::allow());
+    }
     Ok(Decision::deny(texts.get("hand-first", &[("NOTES", &found), ("HOW", &texts.how())])))
 }

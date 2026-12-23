@@ -16,3 +16,5 @@ Code index first. This command reads a library by hand, so it did not run. {NOTE
 Code index: the library {LIBRARY} comes into the index now. A later note names its project. Do not read its files by hand until then. {HOW}
 <!-- part library -->
 Code index: use the project {PROJECT} for the library {LIBRARY}, not the files. {HOW}
+<!-- part library-unheld -->
+Code index: the library {LIBRARY} did not come into the index, so the index cannot answer for it. Read its files by hand.

@@ -95,7 +95,7 @@ Some rules need no model. They know no language or framework.
 |---|---|
 | Notes of crewhand | Ask the model to go on when an answer reached the length limit, and tell it when its planned time passed and how full its context window is |
 | `before_tool` hook `scratchcrew sandbox call` | Gives the file tools the view of the sandbox, and refuses graph projects of other repositories |
-| `before_tool` hook `scratchcrew hook before-tool` | Refuses the first read of a library by hand once, names the way through the code index, and brings the library into the index |
+| `before_tool` hook `scratchcrew hook before-tool` | Refuses the first read of a library by hand once, names the way through the code index, and brings the library into the index. A read that the index cannot answer runs at once. |
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
 | `after_tool` hook `scratchcrew hook answers` | Gives a worker of a task the answers of the planner that change its task and that came while it worked |

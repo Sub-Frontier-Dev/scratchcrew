@@ -70,5 +70,6 @@ pub mod testing;
 pub mod thinking;
 pub mod user_hooks;
 pub mod vars;
+pub mod web_note;
 pub mod webcache;
 pub mod workers;

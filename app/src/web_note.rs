@@ -1,0 +1,90 @@
+//! The note after a command of a worker that failed on the way to the web: the `after_tool` hook
+//! `scratchcrew hook web`. It owns one rule: while the scratchcrew server counts the way to the web
+//! as closed (`reach`), the output of a command with a sign of a failed request gets the note that
+//! every download of a site that no call reached fails the same way. The signs are data, in
+//! `worker/web-signs.toml`. The note only adds text: a server that does not answer gives none.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use crate::index::notes::{Answer, Input, command_of};
+
+/// The file of the signs, in the folder of the harness files.
+const SIGNS: &str = "web-signs.toml";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Signs {
+    signs: Vec<String>,
+}
+
+fn signs(worker_dir: &Path) -> Result<Vec<String>> {
+    let file = worker_dir.join(SIGNS);
+    let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+    Ok(toml::from_str::<Signs>(&text).with_context(|| format!("{} is no list of signs", file.display()))?.signs)
+}
+
+/// Whether the output of a command shows a request that failed on the way. A sign counts only in
+/// the output, not in the command itself, which can name such a text.
+fn failed_on_the_way(output: &str, command: &str, signs: &[String]) -> bool {
+    signs.iter().any(|sign| !sign.is_empty() && output.contains(sign.as_str()) && !command.contains(sign.as_str()))
+}
+
+/// The note for one tool call, or None. `report` asks the scratchcrew server, and only when the output shows a sign.
+pub fn after_tool(worker_dir: &Path, input: &Input, report: impl FnOnce() -> Option<crate::reach::Report>) -> Result<Option<Answer>> {
+    if !input.ran || !matches!(input.tool.as_str(), "bash" | "job_output") {
+        return Ok(None);
+    }
+    if !failed_on_the_way(&input.result, &command_of(&input.arguments), &signs(worker_dir)?) {
+        return Ok(None);
+    }
+    let Some(closed) = report().and_then(|report| report.web) else { return Ok(None) };
+    Ok(Some(Answer { note: crate::reach::Texts::load(worker_dir)?.command_closed(&closed) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_request_on_the_way_is_found_in_the_output_only() {
+        let signs = signs(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+        for (output, command, found) in [
+            ("curl: (6) Could not resolve host: example.org", "curl -sSf https://example.org/a.tar.gz", true),
+            ("fatal: unable to access 'https://example.org/r/': The requested URL returned error: 403", "git clone https://example.org/r", true),
+            ("HTTP/1.1 403 Forbidden\ncontent-type: text/plain", "curl -sSI https://example.org/", true),
+            ("curl: (7) Failed to connect to example.org port 443 after 3 ms: Connection refused", "curl https://example.org/", true),
+            ("error: test failed, to rerun pass `--lib`", "make test", false),
+            ("Connection refused", "grep -rn 'Connection refused' src", false),
+            ("", "true", false),
+        ] {
+            assert_eq!(failed_on_the_way(output, command, &signs), found, "{command}: {output}");
+        }
+    }
+
+    #[test]
+    fn no_note_without_a_closed_web_or_for_other_tools() {
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let input = |tool: &str, result: &str| Input {
+            session_id: "a".into(),
+            tool: tool.into(),
+            arguments: serde_json::json!({"command": "curl https://example.org/"}),
+            result: result.into(),
+            is_error: true,
+            ran: true,
+        };
+        let closed = || {
+            let web = crate::reach::Closed { cause: crate::reach::Cause::NoName, calls: 3, keys: 3, reached: vec![] };
+            Some(crate::reach::Report { web: Some(web), search: None })
+        };
+        let failed = input("bash", "curl: (6) Could not resolve host: example.org");
+        let note = after_tool(&worker_dir, &failed, closed).unwrap().expect("a note while the web is closed").note;
+        assert!(note.starts_with("This command failed on the way to the web, and the way is closed here: the last 3 calls of web_fetch"), "{note}");
+        assert!(after_tool(&worker_dir, &failed, || Some(crate::reach::Report::default())).unwrap().is_none(), "the web is open");
+        assert!(after_tool(&worker_dir, &failed, || None).unwrap().is_none(), "the server does not answer");
+        assert!(after_tool(&worker_dir, &input("read", "Could not resolve host"), closed).unwrap().is_none(), "no command");
+        assert!(after_tool(&worker_dir, &input("bash", "ok"), || panic!("no question to the server without a sign")).unwrap().is_none());
+    }
+}

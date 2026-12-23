@@ -252,6 +252,13 @@ fn hook(action: &HookAction) -> Result<i32> {
             }
             Ok(0)
         }
+        HookAction::Web { worker_dir } => {
+            let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
+            if let Some(answer) = scratchcrew::web_note::after_tool(worker_dir, &input, scratchcrew::reach::report_of_worker)? {
+                println!("{}", serde_json::to_string(&answer)?);
+            }
+            Ok(0)
+        }
     }
 }
 

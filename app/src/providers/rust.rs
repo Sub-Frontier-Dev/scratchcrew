@@ -162,7 +162,11 @@ struct InImage {
     version: String,
 }
 
-const IMAGE_UNREADABLE: &str = "in the image of the build, could not be read";
+/// The note of a library whose sources lie in the image of the build and cannot be read. The index shows
+/// it for a crate that has no image to read from and for a read that fails.
+fn unreadable(reason: &str) -> String {
+    format!("in the image of the build, could not be read: {reason}")
+}
 
 impl Seen {
     fn file(at: &Place) -> PathBuf {
@@ -202,7 +206,7 @@ impl Seen {
                 match search {
                     Ok(image::Search::Found(image)) => Seen { image: Some(image), folders, ..Seen::default() },
                     Ok(image::Search::Missed(miss)) => {
-                        Seen { why: Some(format!("no image of the container service has {}", outside.folder.display())), missed: Some(miss), folders, image: None }
+                        Seen { why: Some("no image of the container service has the folder of this crate".into()), missed: Some(miss), folders, image: None }
                     }
                     Err(e) => Seen { why: Some(format!("{e:#}")), folders, ..Seen::default() },
                 }
@@ -221,7 +225,7 @@ impl Seen {
                 let key = InImage { image: image.clone(), folder: placed.folder.clone(), name: package.name.clone(), version: package.version.clone() };
                 library.fetch = Some(serde_json::to_string(&key).context("cannot write the key of a crate in an image")?);
             }
-            (Some(_), None) => library.missing = Some(format!("{IMAGE_UNREADABLE}: {}", self.why.as_deref().unwrap_or("no image was found"))),
+            (Some(_), None) => library.missing = Some(unreadable(self.why.as_deref().unwrap_or("no image was found"))),
             (None, _) => {
                 library.missing = Some("not downloaded".into());
                 library.download = Some("run: cargo fetch".into());
@@ -229,6 +233,19 @@ impl Seen {
         }
         Ok(())
     }
+}
+
+fn copy_from_image(key: &str, target: &Path) -> Result<()> {
+    let InImage { image, folder, name, version } = serde_json::from_str(key).context("the key of a crate in an image cannot be read")?;
+    image::Service::find()?.copy(&image, &folder, target)?;
+    let manifest = files::toml(&target.join("Cargo.toml"));
+    let field = |field: &str| manifest.get("package").and_then(|p| p.get(field)).and_then(Value::as_str);
+    // A version that a workspace sets is no text, so only a text can differ.
+    if field("name") != Some(name.as_str()) || field("version").is_some_and(|v| v != version) {
+        std::fs::remove_dir_all(target).with_context(|| format!("cannot remove the copy in {}", target.display()))?;
+        bail!("the folder {} of the image {image} is not the crate {name} {version}", folder.display());
+    }
+    Ok(())
 }
 
 /// One package of the answer of `cargo metadata`.
@@ -453,16 +470,8 @@ impl Provider for Rust {
 
     /// Copy the folder of a crate out of the image of the build, if it is the crate that the key names.
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {
-        let InImage { image, folder, name, version } = serde_json::from_str(key).context("the key of a crate in an image cannot be read")?;
-        image::Service::find()?.copy(&image, &folder, target)?;
-        let manifest = files::toml(&target.join("Cargo.toml"));
-        let field = |field: &str| manifest.get("package").and_then(|p| p.get(field)).and_then(Value::as_str);
-        // A version that a workspace sets is no text, so only a text can differ.
-        if field("name") != Some(name.as_str()) || field("version").is_some_and(|v| v != version) {
-            std::fs::remove_dir_all(target).with_context(|| format!("cannot remove the copy in {}", target.display()))?;
-            bail!("the folder {} of the image {image} is not the crate {name} {version}", folder.display());
-        }
-        Ok(())
+        // The index shows this error as the note of the library, so it has the form of the other note.
+        copy_from_image(key, target).map_err(|e| anyhow::anyhow!(unreadable(&e.to_string())))
     }
 
     fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {

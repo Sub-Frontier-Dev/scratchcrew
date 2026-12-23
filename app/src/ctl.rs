@@ -7,7 +7,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Config, random_hex};
+use crate::config::{Config, GpuChoice, random_hex};
 
 #[derive(Debug, PartialEq)]
 pub struct Gpu {
@@ -49,20 +49,18 @@ pub fn render_nodes(sys: &Path, dev: &Path) -> Vec<Gpu> {
 }
 
 /// Pick the card for the browsers. The image has the drivers for AMD and Intel.
-pub fn pick_gpu(choice: &str, mut nodes: Vec<Gpu>) -> Result<Gpu> {
+pub fn pick_gpu(choice: &GpuChoice, mut nodes: Vec<Gpu>) -> Result<Gpu> {
     let list = nodes.iter().map(|g| format!("{} ({})", g.node.display(), g.vendor)).collect::<Vec<_>>().join(", ");
-    let found = if choice.starts_with('/') {
-        // A fixed path, which can be a stable name under /dev/dri/by-path.
-        let real = std::fs::canonicalize(choice).unwrap_or_else(|_| PathBuf::from(choice));
-        nodes.iter().position(|g| g.node == real)
-    } else {
-        let order: &[&str] = match choice {
-            "auto" => &["amd", "intel"],
-            "amd" => &["amd"],
-            "intel" => &["intel"],
-            other => bail!("unknown gpu setting \"{other}\", use auto, amd, intel or a /dev/dri path"),
-        };
-        order.iter().find_map(|v| nodes.iter().position(|g| g.vendor == *v))
+    let first_of = |order: &[&str]| order.iter().find_map(|v| nodes.iter().position(|g| g.vendor == *v));
+    let found = match choice {
+        GpuChoice::Auto => first_of(&["amd", "intel"]),
+        GpuChoice::Amd => first_of(&["amd"]),
+        GpuChoice::Intel => first_of(&["intel"]),
+        GpuChoice::Node(node) => {
+            // A fixed path can be a stable name under /dev/dri/by-path.
+            let real = std::fs::canonicalize(node).unwrap_or_else(|_| node.clone());
+            nodes.iter().position(|g| g.node == real)
+        }
     };
     match found {
         Some(i) if matches!(nodes[i].vendor, "amd" | "intel") => Ok(nodes.swap_remove(i)),
@@ -417,19 +415,19 @@ mod tests {
     #[test]
     fn auto_works_with_amd_intel_or_both() {
         let both = [("/dev/dri/renderD128", "intel"), ("/dev/dri/renderD129", "amd")];
-        assert_eq!(pick_gpu("auto", cards(&both)).unwrap().vendor, "amd");
-        assert_eq!(pick_gpu("intel", cards(&both)).unwrap().vendor, "intel");
-        assert_eq!(pick_gpu("auto", cards(&both[..1])).unwrap().vendor, "intel");
-        assert_eq!(pick_gpu("/dev/dri/renderD128", cards(&both)).unwrap().vendor, "intel");
+        assert_eq!(pick_gpu(&GpuChoice::Auto, cards(&both)).unwrap().vendor, "amd");
+        assert_eq!(pick_gpu(&GpuChoice::Intel, cards(&both)).unwrap().vendor, "intel");
+        assert_eq!(pick_gpu(&GpuChoice::Auto, cards(&both[..1])).unwrap().vendor, "intel");
+        assert_eq!(pick_gpu(&GpuChoice::Node("/dev/dri/renderD128".into()), cards(&both)).unwrap().vendor, "intel");
     }
 
     #[test]
     fn missing_or_unsupported_cards_give_a_clear_error() {
         let nvidia = [("/dev/dri/renderD128", "nvidia")];
-        let error = pick_gpu("auto", cards(&nvidia)).unwrap_err().to_string();
+        let error = pick_gpu(&GpuChoice::Auto, cards(&nvidia)).unwrap_err().to_string();
         assert!(error.contains("nvidia"), "{error}");
-        assert!(pick_gpu("amd", cards(&[])).is_err());
-        assert!(pick_gpu("fast", cards(&nvidia)).is_err());
+        assert!(pick_gpu(&GpuChoice::Amd, cards(&[])).is_err());
+        assert!(pick_gpu(&GpuChoice::Node("/dev/dri/renderD129".into()), cards(&nvidia)).is_err());
     }
 
     fn fake_computer(cards: &[(&str, &str)], nodes_in_dev: &[&str]) -> (PathBuf, PathBuf) {
@@ -466,7 +464,7 @@ mod tests {
             let found = render_nodes(&sys, &dev);
             assert_eq!(found.len(), expect);
             assert!(found.iter().all(|g| g.node.exists()));
-            assert_eq!(pick_gpu("auto", found).is_ok(), expect > 0);
+            assert_eq!(pick_gpu(&GpuChoice::Auto, found).is_ok(), expect > 0);
             std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
         }
     }

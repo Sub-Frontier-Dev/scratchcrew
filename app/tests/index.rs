@@ -936,3 +936,37 @@ async fn the_build_code_of_a_worker_sees_no_home_folder_in_the_sandbox_of_the_pr
         assert!(!seen.lines().any(|l| l == name), "the build code saw {name} of the home folder");
     }
 }
+
+#[test]
+fn a_provider_for_workers_gets_the_container_service_only_from_the_settings_of_the_role() {
+    if !bwrap_works() {
+        eprintln!("no working bwrap here, so the test does not run");
+        return;
+    }
+    let (repo, cfg, cache, graph) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
+    assert!(Command::new("git").arg("-C").arg(&repo.0).args(["init", "-q"]).status().unwrap().success());
+    // A provider whose build tool starts a container needs the socket of DOCKER_HOST.
+    std::fs::create_dir(cfg.0.join("providers")).unwrap();
+    cfg.program("providers/x", "#!/bin/sh\n[ \"$1\" = list ] || exit 0\n[ -S \"${DOCKER_HOST#unix://}\" ] && echo service-seen >&2 || echo no-service >&2\nexit 0\n");
+    // A socket that answers no call stands in for the container service.
+    let socket = cache.0.join("docker.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let containers = cfg.file("containers.json", r#"{"containers":true}"#);
+    let none = cfg.file("none.json", r#"{"containers":false}"#);
+    for (settings, seen) in [(Some(&containers), "x: service-seen"), (Some(&none), "x: no-service"), (None, "x: no-service")] {
+        let mut index = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+        index.args(["index", "--for-worker"]).arg(&repo.0).current_dir(&repo.0);
+        // No background job of the index, whose rooms would outlive the command.
+        index.env("SCRATCHCREW_INDEX_RELATED", "0").env("SCRATCHCREW_INDEX_DOCS", "0");
+        index.env("SCRATCHCREW_CONFIG_DIR", &cfg.0).env("SCRATCHCREW_CACHE_DIR", &cache.0).env("SCRATCHCREW_GRAPH_BIN", graph.program("graph", GRAPH));
+        index.env("DOCKER_HOST", format!("unix://{}", socket.display())).env_remove("CONTAINER_HOST").env_remove("SCRATCHCREW_SANDBOX_CONTAINERS");
+        match settings {
+            Some(file) => index.env("SCRATCHCREW_SANDBOX_SETTINGS", file),
+            None => index.env_remove("SCRATCHCREW_SANDBOX_SETTINGS"),
+        };
+        let out = index.output().unwrap();
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(errors.lines().any(|l| l == seen), "settings {settings:?}: {errors}");
+    }
+    assert_eq!(std::fs::read_dir(cache.0.join("rooms")).map(|r| r.count()).unwrap_or(0), 0, "a room of a call stays");
+}

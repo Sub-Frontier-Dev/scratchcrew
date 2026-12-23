@@ -20,11 +20,11 @@ fn after_marks(line: &str) -> &str {
 
 /// The value after a label at the start of `text`, which starts with the label itself.
 fn value_after(text: &str, name_len: usize) -> Option<&str> {
-    let after = text[name_len..].trim_start_matches(['*', '`', '_']);
+    let after = text.get(name_len..)?.trim_start_matches(['*', '`', '_']);
     if let Some(note) = after.trim_start().strip_prefix('(').filter(|_| after.starts_with(char::is_whitespace) || after.starts_with('(')) {
         // A note in brackets between the label and its colon, as in "Role (why): coder".
-        let close = note.find(')')?;
-        let value = note[close + 1..].trim_start_matches(['*', '`', '_']).strip_prefix(':')?;
+        let (_, closed) = note.split_once(')')?;
+        let value = closed.trim_start_matches(['*', '`', '_']).strip_prefix(':')?;
         return Some(value.trim_start_matches(|c: char| c.is_whitespace() || c == '*'));
     }
     let value = if let Some(value) = after.strip_prefix(':') {
@@ -65,7 +65,8 @@ pub fn written(line: &str, len: usize) -> Option<&str> {
 /// Whether the text at byte `at` of a line stands after the end of a sentence and outside code
 /// marks, where a label inside a line may stand.
 fn after_sentence(line: &str, at: usize) -> bool {
-    let before = line[..at].trim_end_matches(['*', '_']);
+    let Some(before) = line.get(..at) else { return false };
+    let before = before.trim_end_matches(['*', '_']);
     let ends_sentence = before.trim_end().ends_with(['.', ';', '\u{2014}', '\u{2013}', '!', '?']) && before.ends_with(char::is_whitespace);
     ends_sentence && !crate::code_marks::inside(line, at)
 }
@@ -78,8 +79,8 @@ pub fn inner_labels(line: &str, names: &[&'static str]) -> Vec<usize> {
     line.char_indices()
         .skip(1)
         .map(|(at, _)| at)
-        .filter(|&at| line[..at].ends_with(char::is_whitespace) && !line[at..].starts_with('`') && after_sentence(line, at))
-        .filter(|&at| labeled(&line[at..], names).is_some())
+        .filter(|&at| line.split_at_checked(at).is_some_and(|(before, rest)| before.ends_with(char::is_whitespace) && !rest.starts_with('`') && labeled(rest, names).is_some()))
+        .filter(|&at| after_sentence(line, at))
         .collect()
 }
 

@@ -36,10 +36,10 @@ struct Line {
 impl Line {
     fn of(line: &str) -> Line {
         let bytes = line.as_bytes();
-        let run = |at: usize| bytes[at..].iter().take_while(|b| **b == b'`').count();
+        let run = |at: usize| bytes.iter().skip(at).take_while(|b| **b == b'`').count();
         let closer = |mut at: usize, len: usize| {
-            while at < bytes.len() {
-                match bytes[at] {
+            while let Some(byte) = bytes.get(at) {
+                match byte {
                     b'`' if run(at) == len => return Some(at),
                     b'`' => at += run(at),
                     _ => at += 1,
@@ -48,8 +48,8 @@ impl Line {
             None
         };
         let (mut spans, mut strays, mut at) = (Vec::new(), Vec::new(), 0);
-        while at < bytes.len() {
-            match bytes[at] {
+        while let Some(byte) = bytes.get(at) {
+            match byte {
                 // A backslash outside a span escapes the next character, so `\`` is no mark.
                 b'\\' => at += 2,
                 b'`' => {
@@ -73,7 +73,7 @@ impl Line {
 
     /// The text of each span without its marks and the spaces around it, if it is not empty.
     fn texts<'a>(&self, line: &'a str) -> impl Iterator<Item = &'a str> {
-        self.spans.iter().map(move |span| line[span.clone()].trim_matches('`').trim()).filter(|text| !text.is_empty())
+        self.spans.iter().filter_map(move |span| line.get(span.clone())).map(|text| text.trim_matches('`').trim()).filter(|text| !text.is_empty())
     }
 }
 

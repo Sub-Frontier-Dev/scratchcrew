@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use crewhand_protocol::config::{Permission, Runner, RunnerName};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::config::Config;
@@ -57,7 +58,7 @@ pub struct Part {
     #[serde(skip_serializing_if = "Option::is_none")]
     prompts: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    permission: Option<&'static str>,
+    permission: Option<Permission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp: Option<Vec<Mcp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -200,7 +201,7 @@ struct Mcp {
 
 #[derive(Debug, Serialize)]
 struct Sandbox {
-    runner: Value,
+    runner: Runner,
     failure_signatures: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tmp_dir: Option<PathBuf>,
@@ -255,18 +256,8 @@ fn command_wait_ms(secs: Option<u32>) -> Result<Option<u64>> {
     }
 }
 
-/// The points of the loop of crewhand where a hook runs. `docs/hooks.md` of crewhand describes each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HookEvent {
-    BeforeTool,
-    AfterTool,
-    AfterAnswer,
-    RunStart,
-    RunEnd,
-    BeforeCompact,
-    AfterCompact,
-}
+/// The points of the loop of crewhand where a hook runs, with the words of crewhand.
+pub use crewhand_protocol::hooks::Event as HookEvent;
 
 #[derive(Debug, Serialize)]
 struct Hook {
@@ -580,7 +571,12 @@ fn sandbox(s: &Setup, worker_dir: &Path) -> Result<Sandbox> {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make {}", folder.display()))?;
     }
     // Without the wrapper, bwrap does not work here, and `auto` runs no command.
-    let runner = if w.sandboxed { json!([crate::harness::sandbox_wrapper(worker_dir)]) } else { json!("auto") };
+    let runner = if w.sandboxed {
+        let wrapper = crate::harness::sandbox_wrapper(worker_dir);
+        Runner::Command(vec![wrapper.to_str().with_context(|| format!("the path {} of the sandbox wrapper is not UTF-8", wrapper.display()))?.to_string()])
+    } else {
+        Runner::Named(RunnerName::Auto)
+    };
     let hidden = s.view.map(|view| view.hidden.clone()).unwrap_or_default();
     // The copies of the code index grow during a run, so the file tools get the folders that hold
     // them, and the before_tool hook decides each copy with the view of that call.
@@ -679,7 +675,7 @@ pub fn worker(s: &Setup) -> Result<Part> {
     };
     let tools: Vec<Tool> = ask_tool(s, &worker_dir)?.into_iter().collect();
     Ok(Part {
-        permission: Some(w.mode.word()),
+        permission: Some(w.mode.permission()),
         mcp: Some(vec![mcp]),
         sandbox: Some(sandbox(s, &worker_dir)?),
         skills: Some(Skills { project: vec![".scratchcrew/skills".into(), ".agents/skills".into()], global: vec![home.join("skills"), "~/.agents/skills".into()] }),

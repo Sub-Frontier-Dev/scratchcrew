@@ -39,7 +39,7 @@ If you take the container, do the steps of [that page](container.md) now. Then g
    | git, zstd, Python 3.11 or newer | Work trees, session files and helper scripts |
    | Podman with podman-compose | The search service and the browsers. Without them, workers have no web search. |
 
-2. Install [Rust](https://rustup.rs), if `cargo --version` does not answer. The build needs Rust 1.92 or newer, so an older package of your system is not enough.
+2. Install [Rust](https://rustup.rs), if `cargo --version` does not answer. The build needs Rust 1.100.1 or newer, so an older package of your system is not enough.
 
 3. Get and build both programs:
 

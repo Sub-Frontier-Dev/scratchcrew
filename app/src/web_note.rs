@@ -1,8 +1,9 @@
 //! The note after a command of a worker that failed on the way to the web: the `after_tool` hook
 //! `scratchcrew hook web`. It owns one rule: while the scratchcrew server counts the way to the web
 //! as closed (`reach`), the output of a command with a sign of a failed request gets the note that
-//! every download of a site that no call reached fails the same way. The signs are data, in
-//! `worker/web-signs.toml`. The note only adds text: a server that does not answer gives none.
+//! every download of a site that no call reached fails the same way. A sign is a text of
+//! `worker/web-signs.toml`, or the status of the closed way in the output of a command that names a
+//! web address. The note only adds text: a server that does not answer gives none.
 
 use std::path::Path;
 
@@ -32,15 +33,28 @@ fn failed_on_the_way(output: &str, command: &str, signs: &[String]) -> bool {
     signs.iter().any(|sign| !sign.is_empty() && output.contains(sign.as_str()) && !command.contains(sign.as_str()))
 }
 
-/// The note for one tool call, or None. `report` asks the scratchcrew server, and only when the output shows a sign.
+/// Whether the output holds the status of an answer of the closed way as a word of its own, such as
+/// the bare status that a download prints.
+fn shows_status(output: &str, cause: crate::reach::Cause) -> bool {
+    let crate::reach::Cause::Answer { status, .. } = cause else { return false };
+    output.split(|c: char| !c.is_ascii_digit()).any(|word| word == status.to_string())
+}
+
+/// The note for one tool call, or None. `report` asks the scratchcrew server, only for an output
+/// with a sign or a command that names a web address.
 pub fn after_tool(worker_dir: &Path, input: &Input, report: impl FnOnce() -> Option<crate::reach::Report>) -> Result<Option<Answer>> {
     if !input.ran || !matches!(input.tool.as_str(), "bash" | "job_output") {
         return Ok(None);
     }
-    if !failed_on_the_way(&input.result, &command_of(&input.arguments), &signs(worker_dir)?) {
+    let command = command_of(&input.arguments);
+    let signed = failed_on_the_way(&input.result, &command, &signs(worker_dir)?);
+    if !signed && !command.contains("://") {
         return Ok(None);
     }
     let Some(closed) = report().and_then(|report| report.web) else { return Ok(None) };
+    if !signed && !shows_status(&input.result, closed.cause) {
+        return Ok(None);
+    }
     Ok(Some(Answer { note: crate::reach::Texts::load(worker_dir)?.command_closed(&closed) }))
 }
 
@@ -85,6 +99,18 @@ mod tests {
         assert!(after_tool(&worker_dir, &failed, || Some(crate::reach::Report::default())).unwrap().is_none(), "the web is open");
         assert!(after_tool(&worker_dir, &failed, || None).unwrap().is_none(), "the server does not answer");
         assert!(after_tool(&worker_dir, &input("read", "Could not resolve host"), closed).unwrap().is_none(), "no command");
-        assert!(after_tool(&worker_dir, &input("bash", "ok"), || panic!("no question to the server without a sign")).unwrap().is_none());
+        let ask = |command: &str, result: &str| Input { arguments: serde_json::json!({"command": command}), ..input("bash", result) };
+        assert!(after_tool(&worker_dir, &ask("ls", "ok"), || panic!("no question to the server without a sign or an address")).unwrap().is_none());
+        let blocked = || {
+            let web = crate::reach::Closed { cause: crate::reach::Cause::Answer { status: 403, page: 1 }, calls: 3, keys: 3, reached: vec![] };
+            Some(crate::reach::Report { web: Some(web), search: None })
+        };
+        let bare = ask("curl -s -o x.tar.gz -w '%{http_code}' https://example.org/x.tar.gz", "403\nexit=0");
+        assert!(after_tool(&worker_dir, &bare, blocked).unwrap().is_some(), "the bare status of the closed way");
+        let other = ask("curl -s -w '%{http_code}' https://example.org/x", "404");
+        assert!(after_tool(&worker_dir, &other, blocked).unwrap().is_none(), "another status");
+        let longer = ask("curl -s https://example.org/x", "size 14032");
+        assert!(after_tool(&worker_dir, &longer, blocked).unwrap().is_none(), "the status inside a longer number");
+        assert!(after_tool(&worker_dir, &bare, closed).unwrap().is_none(), "a way closed by names has no status");
     }
 }

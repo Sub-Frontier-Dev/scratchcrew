@@ -90,8 +90,8 @@ impl App {
             Ok(_) => Some(reach::Outcome::Reached),
             Err(unread) => unread.reach,
         };
-        if let (Some(site), Some(outcome)) = (site, outcome) {
-            self.web.record(&site, outcome);
+        if let Some(outcome) = outcome {
+            self.web.record_address(url, outcome);
         }
         read.map_err(|unread| unread.text)
     }
@@ -112,6 +112,20 @@ impl App {
         let url = arguments.get("url").and_then(Value::as_str)?;
         let closed = self.web.refuses(reach::site(url.trim()).as_deref())?;
         Some(self.closed_text(|texts| texts.web_closed(tool, &closed)))
+    }
+
+    /// Asks the last address that failed once more when the time of a closed way runs out, so that
+    /// its state stays true without a call of a worker. The address is one that a worker asked for.
+    async fn recheck_web(&self) {
+        let Some(url) = self.web.take_recheck() else { return };
+        let outcome = match self.fetcher.read(&url).await {
+            Ok(Outcome::Page(_)) => Some(reach::Outcome::Reached),
+            Ok(Outcome::NeedsBrowser { reach, .. }) => Some(reach),
+            Err(unread) => unread.reach,
+        };
+        if let Some(outcome) = outcome {
+            self.web.record_address(&url, outcome);
+        }
     }
 
     /// The tools that are closed now, for the page `/reach`.
@@ -757,7 +771,10 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, cancel: Can
             loop {
                 tokio::select! {
                     () = cancel.cancelled() => break,
-                    () = tokio::time::sleep(Duration::from_secs(30)) => app.pool.sweep().await,
+                    () = tokio::time::sleep(Duration::from_secs(30)) => {
+                        app.pool.sweep().await;
+                        app.recheck_web().await;
+                    }
                 }
             }
         })

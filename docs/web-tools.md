@@ -87,6 +87,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 - While a tool counts as closed, it answers at once. The answer names the cause and the sources on this computer. `code_index` of a web address answers at once too.
 - A filter can close some sites and let others through. So a site that answered before, while `scratchcrew serve` runs, still gets its calls while the tool counts as closed. The answer of the tool names such sites. A site that then fails with the same cause loses this right.
 - A few minutes after the last failure, one call tries again. A call that reaches a new site ends the closed state at once.
+- Shortly before that time runs out, `scratchcrew serve` asks the last address that failed once more. That is an address that a worker asked for, not a fixed site. If it fails in the same way, the way stays closed for the next few minutes, also when no worker tries. If it answers, the way is open again at once.
 - The limit: an allowed site that no call reached yet waits until that call, so up to a few minutes.
 - A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. Each of its helpers reads the same section at the start of its instructions. The check of the search server at the start of each worker counts too.
 - The other ways to the web obey the same rule. Each of them asks nothing while the way is closed for its site:
@@ -99,7 +100,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 | `code_index` of a library, and the code index at the start of a worker | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. A hint to download, such as a command of the build tool, is left out. |
 | `docs_search`, with its downloads of documentation and its questions to context7 | No | Yes |
 | `browser_navigate` and other browser tools that open an address | No | Yes |
-| A command in the shell, such as a download | No | It is not stopped. While the way is closed, a command whose output shows a failed request gets a note that says why, and that names the sources on this computer. The signs of such a failure are in `worker/web-signs.toml`. |
+| A command in the shell, such as a download | No | It is not stopped. While the way is closed, a command whose output shows a failed request gets a note that says why, and that names the sources on this computer. A sign is a text of `worker/web-signs.toml`, or the status of the closed way in the output of a command that names a web address. |
 
 Only `web_fetch` and `web_search` count, because only they see the typed cause of a failure and the site of each call. The others fail in their own words, such as the output of git or of a registry.
 

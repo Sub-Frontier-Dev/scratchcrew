@@ -16,7 +16,7 @@ mod wait;
 
 pub use served::Served;
 pub use session::{Call, Doing};
-pub(crate) use session::{Request, Session, Started, parse_session, read_session_file, session_file, string};
+pub(crate) use session::{Request, Session, Started, parse_session, read_session_file, session_file};
 #[cfg(test)]
 pub(crate) use state::QUIET;
 pub use state::{WorkerState, quiet_after};
@@ -26,6 +26,7 @@ use crate::events::{self, Event, Line};
 use crate::procs::{self, Life};
 use crate::thinking::Split;
 use anyhow::{Context, Result};
+use crewhand_protocol::session::{Part, Record};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use session::{is_main, seconds, text_of};
@@ -271,6 +272,15 @@ fn add_helpers(workers: &mut Vec<Worker>, by_id: &mut HashMap<String, Arc<Sessio
             workers.push(helper(started, &parent, own.map(Arc::as_ref)));
             by_id.extend(own.map(|own| (helper_id(&started.child), own.clone())));
         }
+    }
+}
+
+/// One part of an answer, as the list of the messages of a worker shows it.
+fn shown(part: &Part) -> String {
+    match part {
+        Part::ToolCall { name, arguments, .. } => format!("[tool {name}] {arguments}"),
+        Part::Reasoning { text } => format!("[thinking] {text}"),
+        Part::Text { text } => text.clone(),
     }
 }
 
@@ -550,29 +560,30 @@ impl Workers {
         let end = worker.end.unwrap_or(f64::MAX) + 1.0;
         let mut list = Vec::new();
         for line in text.lines() {
-            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
-            let time = seconds(&record["time"]);
+            let Ok(line) = serde_json::from_str::<crewhand_protocol::session::Line>(line) else { continue };
+            let time = seconds(line.time);
             if time < worker.start - 1.0 || time > end {
                 continue;
             }
-            let data = &record["data"];
-            let (who, body) = match record["type"].as_str().unwrap_or("") {
-                "user/message" => ("user", text_of(&data["content"])),
-                "assistant/message" => {
-                    let parts = data["message"]["content"].as_array().cloned().unwrap_or_default();
-                    let body = parts
-                        .iter()
-                        .map(|p| match p["type"].as_str() {
-                            Some("tool-call") => format!("[tool {}] {}", string(&p["name"]), string(&p["arguments"])),
-                            Some("reasoning") => format!("[thinking] {}", string(&p["text"])),
-                            _ => string(&p["text"]),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    ("assistant", body)
-                }
-                "tool/result" => ("tool", text_of(&data["message"]["content"])),
-                _ => continue,
+            let (who, body) = match line.record {
+                Record::UserMessage(user) => ("user", text_of(&user.content)),
+                Record::AssistantMessage(answer) => ("assistant", answer.message.content.iter().filter_map(|part| part.0.as_ref()).map(shown).collect::<Vec<_>>().join("\n")),
+                Record::ToolResult(result) => ("tool", text_of(&result.message.content)),
+                Record::SystemMessage(_)
+                | Record::TurnStart { .. }
+                | Record::TurnEnd { .. }
+                | Record::StepStart { .. }
+                | Record::StepEnd { .. }
+                | Record::RequestHeader { .. }
+                | Record::RequestContext(_)
+                | Record::ToolCall(_)
+                | Record::CompactionPrune(_)
+                | Record::CompactionStart(_)
+                | Record::CompactionEnd(_)
+                | Record::CompactionSummary(_)
+                | Record::TodoWrite { .. }
+                | Record::AgentCwd { .. }
+                | Record::SubagentCatalog(_) => continue,
             };
             let short: String = body.chars().take(LONGEST).collect();
             let cut = body.chars().count() > LONGEST;

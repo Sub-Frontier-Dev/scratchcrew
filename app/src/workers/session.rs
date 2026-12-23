@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use crewhand_protocol::session::{Assistant, Called, Content, Head, Line, Part, Reason, Record, Summary, Tokens};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -87,42 +88,47 @@ pub struct Call {
 }
 
 impl Call {
-    fn of(data: &Value) -> Call {
-        let arguments = match &data["arguments"] {
-            Value::String(raw) => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone())),
-            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => other.clone(),
-        };
+    fn of(called: &Called) -> Call {
+        let arguments = serde_json::from_str(&called.arguments).unwrap_or_else(|_no_json| Value::String(called.arguments.clone()));
         let command = crate::index::notes::command_of(&arguments);
         let line = command.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
         let mut call: String = line.chars().take(CALL_SHOWN).collect();
         if line.chars().count() > CALL_SHOWN || command.trim().lines().count() > 1 {
             call.push_str(" ...");
         }
-        Call { id: string(&data["callId"]), tool: string(&data["name"]), call }
+        Call { id: called.call_id.clone(), tool: called.name.clone(), call }
     }
 }
 
 impl Doing {
-    /// The state after one record of the kind `kind`, written at `time`.
-    fn after(&mut self, kind: &str, data: &Value, time: f64) {
-        match kind {
+    /// The state after one record, written at `time`.
+    fn after(&mut self, record: &Record, time: f64) {
+        match record {
             // A compaction runs inside the request of a step, and the request goes on after it.
-            "step/start" | "compaction/start" | "compaction/summary" | "compaction/end" => *self = Doing::Model { since: time },
-            "assistant/message" | "turn/end" => *self = Doing::Nothing { since: time },
-            "tool/call" => match self {
-                Doing::Tools { calls, .. } => calls.push(Call::of(data)),
-                Doing::Model { .. } | Doing::Nothing { .. } => *self = Doing::Tools { since: time, calls: vec![Call::of(data)] },
+            Record::StepStart { .. } | Record::CompactionStart(_) | Record::CompactionSummary(_) | Record::CompactionEnd(_) => *self = Doing::Model { since: time },
+            Record::AssistantMessage(_) | Record::TurnEnd { .. } => *self = Doing::Nothing { since: time },
+            Record::ToolCall(called) => match self {
+                Doing::Tools { calls, .. } => calls.push(Call::of(called)),
+                Doing::Model { .. } | Doing::Nothing { .. } => *self = Doing::Tools { since: time, calls: vec![Call::of(called)] },
             },
-            "tool/result" => {
+            Record::ToolResult(result) => {
                 if let Doing::Tools { calls, .. } = self {
-                    let id = &data["message"]["toolCallId"];
-                    calls.retain(|c| id.as_str() != Some(c.id.as_str()));
+                    calls.retain(|c| c.id != result.message.tool_call_id);
                     if calls.is_empty() {
                         *self = Doing::Nothing { since: time };
                     }
                 }
             }
-            _ => {}
+            Record::SystemMessage(_)
+            | Record::UserMessage(_)
+            | Record::TurnStart { .. }
+            | Record::StepEnd { .. }
+            | Record::RequestHeader { .. }
+            | Record::RequestContext(_)
+            | Record::CompactionPrune(_)
+            | Record::TodoWrite { .. }
+            | Record::AgentCwd { .. }
+            | Record::SubagentCatalog(_) => {}
         }
     }
 }
@@ -135,115 +141,103 @@ pub(crate) struct Started {
     pub tool: String,
 }
 
-pub(super) fn seconds(ms: &Value) -> f64 {
-    ms.as_f64().unwrap_or(0.0) / 1000.0
+/// A time of a record, which counts milliseconds, in seconds.
+pub(super) fn seconds(ms: u64) -> f64 {
+    ms as f64 / 1000.0
 }
 
-pub(super) fn text_of(content: &Value) -> String {
+/// The text parts of a message, one below the other.
+pub(super) fn text_of(content: &Content) -> String {
     match content {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => String::new(),
+        Content::Plain(text) => text.clone(),
+        Content::Parts(parts) => parts.iter().filter(|part| part.kind == "text").map(|part| part.text.as_str()).collect::<Vec<_>>().join("\n"),
     }
 }
 
-/// The role from the system prompt: the first "You are a X" that names a role. A longer name is
-/// tried first, so that "code-researcher" is not taken for "researcher".
-fn role_in_prompt(text: &str) -> Option<String> {
-    let mut roles = crate::roles::BUILT_IN;
-    roles.sort_by_key(|r| std::cmp::Reverse(r.len()));
-    text.split("You are a").skip(1).find_map(|rest| {
-        let rest = rest.strip_prefix('n').unwrap_or(rest).trim_start().replace(' ', "-");
-        roles.iter().find(|role| rest.starts_with(*role)).map(|role| role.to_string())
-    })
-}
-
-/// The role from the name of a work tree that scratchcrew made, such as `coder-AbC123`.
-pub(crate) fn role_in_folder(cwd: &str) -> Option<String> {
-    let name = Path::new(cwd).file_name()?.to_str()?;
-    let (role, tail) = name.rsplit_once('-')?;
-    (tail.len() == 6 && tail.chars().all(|c| c.is_ascii_alphanumeric())).then(|| role.to_string())
-}
-
-/// One request from the record of its answer. `sent` is the time of its step.
-fn request(data: &Value, sent: f64, done: f64, model: &str, compaction: bool) -> Request {
-    let usage = &data["usage"];
-    let tools = data["message"]["content"]
-        .as_array()
-        .map(|parts| parts.iter().filter(|p| p["type"] == "tool-call").filter_map(|p| p["name"].as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    let output = usage["outputTokens"].as_u64().unwrap_or(0);
+/// One request from the usage and the parts of its answer. `sent` is the time of its step.
+fn request(usage: &Tokens, answer: Option<&Assistant>, sent: f64, done: f64, model: &str) -> Request {
+    let parts = answer.map_or(&[][..], |answer| answer.message.content.as_slice());
+    let tools = parts.iter().filter_map(|part| if let Some(Part::ToolCall { name, .. }) = &part.0 { Some(name.clone()) } else { None }).collect();
     Request {
         sent,
         done,
         model: model.to_string(),
-        input: usage["inputTokens"].as_u64().unwrap_or(0),
-        output,
-        cached: usage["cacheReadTokens"].as_u64().unwrap_or(0),
-        thinking: Thinking::of_record(data, output),
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cached: usage.cache_read_tokens,
+        thinking: Thinking::of_record(usage, parts, usage.output_tokens),
         tools,
-        compaction,
-        served_model: data["servedModel"].as_str().map(str::to_string),
-        served_provider: data["servedProvider"].as_str().map(str::to_string),
+        compaction: answer.is_none(),
+        served_model: answer.and_then(|answer| answer.served_model.clone()),
+        served_provider: answer.and_then(|answer| answer.served_provider.clone()),
     }
 }
 
-/// Read the records of one session. A file that is still written can end in the middle of
-/// a line, so a line that does not parse is skipped.
-pub(crate) fn parse_session(text: &str) -> Session {
-    let mut session = Session::default();
-    // A request starts with its step. The header with the model comes only with some of them.
-    let (mut step, mut model) = (None::<f64>, String::new());
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
-        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
-        let data = record.get("data").cloned().unwrap_or(Value::Null);
-        let time = seconds(&record["time"]);
+/// What the reader keeps between the records of one session.
+#[derive(Default)]
+struct Reader {
+    session: Session,
+    /// A request starts with its step.
+    step: Option<f64>,
+    /// The header with the model comes only with some of the requests.
+    model: String,
+}
+
+impl Reader {
+    fn head(&mut self, head: Head) {
+        let session = &mut self.session;
+        session.created = seconds(head.created_at);
+        session.last = session.last.max(session.created);
+        session.doing = Doing::Nothing { since: session.created };
+        session.role = head.labels.get(crate::crewhand::ROLE_LABEL).cloned();
+        (session.id, session.cwd) = (head.id, head.cwd);
+    }
+
+    fn record(&mut self, line: Line) {
+        let (session, time) = (&mut self.session, seconds(line.time));
         if time > 0.0 {
             session.last = session.last.max(time);
         }
-        session.doing.after(kind, &data, time);
-        match kind {
-            "session" => {
-                session.id = record["id"].as_str().unwrap_or("").to_string();
-                session.cwd = record["cwd"].as_str().unwrap_or("").to_string();
-                session.created = seconds(&record["createdAt"]);
-                session.last = session.last.max(session.created);
-                session.doing = Doing::Nothing { since: session.created };
-            }
-            "system/message" if session.role.is_none() => {
-                session.role = role_in_prompt(&text_of(&data["message"]["content"]));
-            }
-            "user/message" if session.first_input.is_empty() => {
-                session.first_input = text_of(&data["content"]).chars().take(400).collect();
-            }
-            "step/start" => step = Some(time),
-            "turn/start" => (session.in_turn, session.failed) = (true, false),
-            "turn/end" => (session.in_turn, session.failed) = (false, data["reason"]["kind"] == "error"),
-            "subagent/catalog" => {
-                if let Some(child) = data["childId"].as_str() {
-                    session.helpers.push(Started { child: child.to_string(), time, tool: string(&data["tool"]) });
-                }
-            }
-            "request/header" => {
-                if let Some(name) = data["header"]["config"]["model"].as_str() {
-                    model = name.to_string();
-                }
-            }
-            "request/context" => {
-                session.context_window = data["contextWindow"].as_u64().or(session.context_window);
-            }
-            "assistant/message" | "compaction/summary" => {
-                session.requests.push(request(&data, step.take().unwrap_or(time), time, &model, kind == "compaction/summary"));
-            }
-            _ => {}
+        session.doing.after(&line.record, time);
+        match line.record {
+            Record::UserMessage(user) if session.first_input.is_empty() => session.first_input = text_of(&user.content).chars().take(400).collect(),
+            Record::StepStart { .. } => self.step = Some(time),
+            Record::TurnStart { .. } => (session.in_turn, session.failed) = (true, false),
+            Record::TurnEnd { reason, .. } => (session.in_turn, session.failed) = (false, matches!(reason, Reason::Error { .. })),
+            Record::SubagentCatalog(helper) if !helper.child_id.is_empty() => session.helpers.push(Started { child: helper.child_id, time, tool: helper.tool }),
+            Record::RequestHeader { header } => self.model = header.config.model,
+            Record::RequestContext(context) => session.context_window = Some(context.context_window),
+            Record::AssistantMessage(answer) => session.requests.push(request(&answer.usage, Some(&answer), self.step.take().unwrap_or(time), time, &self.model)),
+            Record::CompactionSummary(Summary { usage, .. }) => session.requests.push(request(&usage, None, self.step.take().unwrap_or(time), time, &self.model)),
+            Record::SystemMessage(_)
+            | Record::UserMessage(_)
+            | Record::StepEnd { .. }
+            | Record::ToolCall(_)
+            | Record::ToolResult(_)
+            | Record::CompactionPrune(_)
+            | Record::CompactionStart(_)
+            | Record::CompactionEnd(_)
+            | Record::TodoWrite { .. }
+            | Record::AgentCwd { .. }
+            | Record::SubagentCatalog(_) => {}
         }
     }
-    if session.role.is_none() || session.role.as_deref() == Some("reviewer") {
-        // The task-reviewer and the final-reviewer share the prompt of the reviewer.
-        session.role = role_in_folder(&session.cwd).or(session.role.take());
+}
+
+/// Read the records of one session, with the types of crewhand. A file that is still written can end
+/// in the middle of a line, and a newer crewhand can write a kind that these types do not know, so a
+/// line that does not parse is skipped. The role is the label that scratchcrew gave to the session. A
+/// session without that label has no role.
+pub(crate) fn parse_session(text: &str) -> Session {
+    let mut reader = Reader::default();
+    for line in text.lines() {
+        if let Ok(line) = serde_json::from_str::<Line>(line) {
+            reader.record(line);
+        } else if let Ok(head) = serde_json::from_str::<Head>(line) {
+            reader.head(head);
+        }
     }
-    session
+    reader.session
 }
 
 pub(crate) fn read_session_file(file: &Path) -> Result<String> {
@@ -268,78 +262,98 @@ pub(crate) fn session_file(folder: &Path) -> Option<PathBuf> {
     files.into_iter().next()
 }
 
-pub(crate) fn string(value: &Value) -> String {
-    value.as_str().unwrap_or("").to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The head of a session file, with the label of the role if the session has one.
+    fn head(role: Option<&str>) -> String {
+        let labels = role.map_or(serde_json::json!({}), |role| serde_json::json!({ "role": role }));
+        serde_json::json!({"type": "session", "version": 4, "id": "session-1", "createdAt": 1_000_000, "cwd": "/w/coder-AbC123", "isSeeded": false, "delegationDepth": 0, "labels": labels}).to_string()
+    }
+
+    fn record(kind: &str, ms: u64, data: Value) -> String {
+        serde_json::json!({"seq": 1, "time": ms, "type": kind, "data": data}).to_string()
+    }
+
     #[test]
-    fn roles_come_from_the_prompt_and_the_folder() {
-        assert_eq!(role_in_prompt("You are an AI agent.\n\nYou are a planner. You turn"), Some("planner".into()));
-        assert_eq!(role_in_prompt("You are a task-reviewer."), Some("task-reviewer".into()));
-        assert_eq!(role_in_folder("/x/scratchcrew-worktrees/task-reviewer-wro0pq"), Some("task-reviewer".into()));
-        assert_eq!(role_in_folder("/x/work/viewing-history"), None);
-        assert_eq!(role_in_prompt("You are a code researcher. You"), Some("code-researcher".into()));
+    fn the_role_is_the_label_of_the_session_and_nothing_else() {
+        let prompt = record("system/message", 1_000_001, serde_json::json!({"message": {"role": "system", "content": [{"type": "text", "text": "You are a planner."}]}}));
+        assert_eq!(parse_session(&[head(Some("task-reviewer")), prompt.clone()].join("\n")).role.as_deref(), Some("task-reviewer"));
+        let without = parse_session(&[head(None), prompt].join("\n"));
+        assert_eq!((without.role, without.cwd.as_str()), (None, "/w/coder-AbC123"), "a session without the label has no role: no prompt and no folder name gives one");
+        let old = r#"{"type":"session","version":4,"id":"session-1","createdAt":1000000,"cwd":"/w/coder-AbC123","isSeeded":false,"delegationDepth":0}"#;
+        assert_eq!(parse_session(old).role, None, "a head from before the labels");
     }
 
     #[test]
     fn a_session_gives_each_request_with_its_time_and_tokens() {
+        let step = |ms| record("step/start", ms, serde_json::json!({"turn": 1, "step": 1}));
         let lines = [
-            r#"{"type":"session","id":"session-1","createdAt":1000000,"cwd":"/w/coder-AbC123"}"#,
-            r#"{"type":"system/message","time":1000001,"data":{"message":{"content":[{"type":"text","text":"You are an AI agent.\n\nYou are a coder."}]}}}"#,
-            r#"{"type":"user/message","time":1000002,"data":{"content":[{"type":"text","text":"<!-- scratchcrew run tmp.x -->\n## Task"}]}}"#,
-            r#"{"type":"step/start","time":1000003,"data":{}}"#,
-            r#"{"type":"request/header","time":1000003,"data":{"header":{"config":{"model":"small"}}}}"#,
-            r#"{"type":"request/context","time":1000003,"data":{"contextWindow":100000}}"#,
-            r#"{"type":"assistant/message","time":1004003,"data":{"usage":{"inputTokens":500,"outputTokens":200,"cacheReadTokens":100},"message":{"content":[{"type":"tool-call","name":"bash"}]}}}"#,
-            r#"{"type":"step/start","time":1005000,"data":{}}"#,
-            r#"{"type":"assistant/message","time":1007000,"data":{"usage":{"inputTokens":50,"outputTokens":100},"message":{"content":[]}}}"#,
-            r#"{"type":"assistant/mess"#,
+            head(Some("coder")),
+            record("user/message", 1_000_002, serde_json::json!({"role": "user", "content": [{"type": "text", "text": "<!-- scratchcrew run tmp.x -->\n## Task"}]})),
+            step(1_000_003),
+            record("request/header", 1_000_003, serde_json::json!({"header": {"config": {"provider": "p", "model": "small"}, "tools": []}})),
+            record("request/context", 1_000_003, serde_json::json!({"provider": "p", "model": "small", "contextWindow": 100_000})),
+            record(
+                "assistant/message",
+                1_004_003,
+                serde_json::json!({"usage": {"inputTokens": 500, "outputTokens": 200, "cacheReadTokens": 100}, "message": {"role": "assistant", "content": [{"type": "tool-call", "id": "c1", "name": "bash", "arguments": "{}"}, {"type": "new-kind"}]}}),
+            ),
+            step(1_005_000),
+            record("assistant/message", 1_007_000, serde_json::json!({"usage": {"inputTokens": 50, "outputTokens": 100}, "message": {"content": []}})),
+            record("new/kind", 1_008_000, serde_json::json!({"x": 1})),
+            r#"{"seq":9,"type":"assistant/mess"#.to_string(),
         ];
         let session = parse_session(&lines.join("\n"));
         assert_eq!(session.role.as_deref(), Some("coder"));
-        assert_eq!(session.context_window, Some(100000));
+        assert_eq!(session.context_window, Some(100_000));
         assert!(session.first_input.contains("scratchcrew run tmp.x"));
-        assert_eq!(session.requests.len(), 2);
-        let first = &session.requests[0];
+        assert_eq!(session.requests.len(), 2, "a record of an unknown kind and a line that is cut are left out");
+        let [first, second] = session.requests.as_slice() else { panic!("{:?}", session.requests) };
         assert_eq!((first.sent, first.done, first.output, first.cached), (1000.003, 1004.003, 200, 100));
-        assert_eq!(first.tools, vec!["bash".to_string()]);
-        assert_eq!((session.requests[1].sent, session.requests[1].model.as_str()), (1005.0, "small"));
+        assert_eq!(first.tools, vec!["bash".to_string()], "a part of an unknown kind is left out, and the others stay");
+        assert_eq!((second.sent, second.model.as_str()), (1005.0, "small"));
     }
 
     #[test]
     fn a_session_names_its_helpers_and_tells_if_a_turn_is_open() {
-        let head = r#"{"type":"session","id":"session-1","createdAt":1000000,"cwd":"/w/senior-AbC123","delegationDepth":0}"#;
-        let catalog = r#"{"type":"subagent/catalog","time":1004000,"data":{"childId":"0254306d","cwd":"/w/senior-AbC123","label":"Map it","mode":"continuable","name":"map","tool":"start_code_researcher","version":3}}"#;
-        let start = r#"{"type":"turn/start","time":1001000,"data":{"turn":1}}"#;
-        let completed = r#"{"type":"turn/end","time":1009000,"data":{"reason":{"kind":"completed"},"turn":1}}"#;
-        let error = r#"{"type":"turn/end","time":1009000,"data":{"reason":{"kind":"error","error":{"message":"no answer","code":"x"}},"turn":1}}"#;
-        let open = parse_session(&[head, start, catalog].join("\n"));
+        let head = head(Some("senior"));
+        let catalog = record(
+            "subagent/catalog",
+            1_004_000,
+            serde_json::json!({"childId": "0254306d", "cwd": "/w/senior-AbC123", "label": "Map it", "mode": "continuable", "name": "map", "tool": "start_code_researcher", "version": 3}),
+        );
+        let start = record("turn/start", 1_001_000, serde_json::json!({"turn": 1}));
+        let completed = record("turn/end", 1_009_000, serde_json::json!({"reason": {"kind": "completed"}, "turn": 1}));
+        let error = record("turn/end", 1_009_000, serde_json::json!({"reason": {"kind": "error", "error": {"message": "no answer", "code": "MALFORMED_RESPONSE"}}, "turn": 1}));
+        let parse = |lines: &[&String]| parse_session(&lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n"));
+        let open = parse(&[&head, &start, &catalog]);
         assert_eq!(open.helpers, [Started { child: "0254306d".into(), time: 1004.0, tool: "start_code_researcher".into() }]);
         assert_eq!((open.in_turn, open.failed), (true, false));
-        let done = parse_session(&[head, start, catalog, completed].join("\n"));
+        let done = parse(&[&head, &start, &catalog, &completed]);
         assert_eq!((done.in_turn, done.failed, done.helpers.len()), (false, false, 1));
-        let failed = parse_session(&[head, start, error].join("\n"));
+        let failed = parse(&[&head, &start, &error]);
         assert_eq!((failed.in_turn, failed.failed), (false, true));
         // A session that a second turn continues works again, and its old error is over.
-        let again = parse_session(&[head, start, error, start].join("\n"));
+        let again = parse(&[&head, &start, &error, &start]);
         assert_eq!((again.in_turn, again.failed), (true, false));
         // A record that is cut in the middle of a write names no helper.
-        assert!(parse_session(&[head, catalog.get(..catalog.len() - 40).unwrap()].join("\n")).helpers.is_empty());
+        let cut: String = catalog.chars().take(catalog.chars().count() - 40).collect();
+        assert!(parse(&[&head, &cut]).helpers.is_empty());
     }
 
     #[test]
     fn a_session_tells_the_calls_and_the_request_that_have_no_end() {
-        let record = |kind: &str, seconds: u64, data: Value| serde_json::json!({"type": kind, "time": seconds * 1000, "data": data}).to_string();
-        let call = |seconds, id: &str, name: &str, arguments: &str| record("tool/call", seconds, serde_json::json!({"callId": id, "name": name, "arguments": arguments}));
+        let record = |kind: &str, seconds: u64, data: Value| record(kind, seconds * 1000, data);
+        let call = |seconds, id: &str, name: &str, arguments: &str| {
+            record("tool/call", seconds, serde_json::json!({"turn": 1, "step": 1, "callId": id, "name": name, "arguments": arguments}))
+        };
         let result = |seconds, id: &str| record("tool/result", seconds, serde_json::json!({"message": {"role": "tool", "toolCallId": id, "content": []}}));
         let shown = |id: &str, tool: &str, call: &str| Call { id: id.into(), tool: tool.into(), call: call.into() };
         let long = "x".repeat(200);
-        let head = r#"{"type":"session","id":"session-1","createdAt":1000000,"cwd":"/w/coder-AbC123"}"#.to_string();
-        let step = record("step/start", 1010, serde_json::json!({}));
+        let head = head(Some("coder"));
+        let step = record("step/start", 1010, serde_json::json!({"turn": 1, "step": 1}));
         let answer = record("assistant/message", 1020, serde_json::json!({"message": {"content": []}}));
         let build = call(1021, "c1", "bash", r#"{"description": "test", "command": "  \n./gradlew test --info\necho done"}"#);
         let read = call(1021, "c2", "read", r#"{"file_path": "/w/a.kt"}"#);
@@ -359,12 +373,17 @@ mod tests {
             ("all have their results", vec![head.clone(), step.clone(), answer.clone(), build.clone(), result(1300, "c1")], Doing::Nothing { since: 1300.0 }),
             (
                 "a compaction inside the request of a step",
-                vec![head.clone(), step.clone(), record("compaction/start", 1011, serde_json::json!({})), record("compaction/end", 1015, serde_json::json!({"failed": false}))],
+                vec![
+                    head.clone(),
+                    step.clone(),
+                    record("compaction/start", 1011, serde_json::json!({"compactionId": "k", "turn": 1})),
+                    record("compaction/end", 1015, serde_json::json!({"compactionId": "k", "turn": 1, "failed": false})),
+                ],
                 Doing::Model { since: 1015.0 },
             ),
             (
                 "the end of a turn",
-                vec![head.clone(), step.clone(), record("turn/end", 1400, serde_json::json!({"reason": {"kind": "completed"}}))],
+                vec![head.clone(), step.clone(), record("turn/end", 1400, serde_json::json!({"turn": 1, "reason": {"kind": "completed"}}))],
                 Doing::Nothing { since: 1400.0 },
             ),
             (
@@ -376,10 +395,7 @@ mod tests {
                     call(1021, "c3", "bash", r#"{"command": "ls -la /home/x"#),
                     call(1021, "c4", "bash", &format!(r#"{{"command": "{long}"}}"#)),
                 ],
-                Doing::Tools {
-                    since: 1021.0,
-                    calls: vec![shown("c3", "bash", r#"{"command": "ls -la /home/x"#), shown("c4", "bash", &format!("{} ...", long.get(..160).unwrap()))],
-                },
+                Doing::Tools { since: 1021.0, calls: vec![shown("c3", "bash", r#"{"command": "ls -la /home/x"#), shown("c4", "bash", &format!("{} ...", "x".repeat(160)))] },
             ),
         ];
         for (name, lines, doing) in cases {

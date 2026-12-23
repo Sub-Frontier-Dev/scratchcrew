@@ -2,6 +2,8 @@
 //! the count that the model server reported, else an estimate from the lengths of the parts of
 //! the answer. See docs/monitoring.md.
 
+use crewhand_protocol::Lenient;
+use crewhand_protocol::session::{Part, Tokens};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,15 +37,22 @@ impl Thinking {
         Thinking { tokens: (output as f64 * lengths.reasoning as f64 / whole as f64).round() as u64, estimated: true }
     }
 
-    /// The thinking of an `assistant/message` or `compaction/summary` record of crewhand. An older
-    /// crewhand writes no `reasoningTokens`, so such a record gets the estimate.
-    pub fn of_record(data: &Value, output: u64) -> Thinking {
-        let usage = Usage::deserialize(&data["usage"]).unwrap_or_default();
-        if let Some(tokens) = usage.reasoning {
+    /// The thinking of an `assistant/message` or `compaction/summary` record of crewhand, from its
+    /// usage and the parts of its message. An older crewhand writes no `reasoningTokens`, so such a
+    /// record gets the estimate.
+    pub fn of_record(usage: &Tokens, parts: &[Lenient<Part>], output: u64) -> Thinking {
+        if let Some(tokens) = usage.reasoning_tokens {
             return Thinking::reported(tokens, output);
         }
-        let parts = Vec::<Part>::deserialize(&data["message"]["content"]).unwrap_or_default();
-        Thinking::estimate(output, parts.iter().fold(Lengths::default(), |sum, part| part.add_to(sum)))
+        let lengths = parts.iter().filter_map(|part| part.0.as_ref()).fold(Lengths::default(), |mut sum, part| {
+            match part {
+                Part::Reasoning { text } => sum.reasoning += text.chars().count(),
+                Part::Text { text } => sum.other += text.chars().count(),
+                Part::ToolCall { name, arguments, .. } => sum.other += name.chars().count() + arguments.chars().count(),
+            }
+            sum
+        });
+        Thinking::estimate(output, lengths)
     }
 }
 
@@ -86,46 +95,7 @@ enum Block {
     Other,
 }
 
-#[derive(Deserialize, Default)]
-struct Usage {
-    #[serde(rename = "reasoningTokens")]
-    reasoning: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-enum Part {
-    Reasoning {
-        #[serde(default)]
-        text: String,
-    },
-    Text {
-        #[serde(default)]
-        text: String,
-    },
-    ToolCall {
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        arguments: Value,
-    },
-    #[serde(other)]
-    Other,
-}
-
-impl Part {
-    fn add_to(&self, mut sum: Lengths) -> Lengths {
-        match self {
-            Part::Reasoning { text } => sum.reasoning += text.chars().count(),
-            Part::Text { text } => sum.other += text.chars().count(),
-            Part::ToolCall { name, arguments } => sum.other += name.chars().count() + json_len(arguments),
-            Part::Other => {}
-        }
-        sum
-    }
-}
-
-/// The length of the arguments of a call: crewhand writes them as the text that the model sent.
+/// The length of the input of a call, as the text that holds it.
 pub(crate) fn json_len(value: &Value) -> usize {
     match value {
         Value::Null => 0,
@@ -174,6 +144,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn of(data: &Value, output: u64) -> Thinking {
+        let usage = Tokens::deserialize(&data["usage"]).unwrap_or_default();
+        let parts = Vec::<Lenient<Part>>::deserialize(&data["message"]["content"]).unwrap_or_default();
+        Thinking::of_record(&usage, &parts, output)
+    }
+
     fn answer(usage: Value, content: Value) -> Value {
         json!({"usage": usage, "message": {"content": content}})
     }
@@ -181,11 +157,11 @@ mod tests {
     #[test]
     fn a_count_of_the_server_is_used_as_it_is_and_never_exceeds_the_output() {
         let data = answer(json!({"outputTokens": 100, "reasoningTokens": 73}), json!([{"type": "reasoning", "text": "ab"}, {"type": "text", "text": "abcdefgh"}]));
-        assert_eq!(Thinking::of_record(&data, 100), Thinking { tokens: 73, estimated: false });
+        assert_eq!(of(&data, 100), Thinking { tokens: 73, estimated: false });
         let zero = answer(json!({"outputTokens": 100, "reasoningTokens": 0}), json!([{"type": "reasoning", "text": "long thinking"}]));
-        assert_eq!(Thinking::of_record(&zero, 100), Thinking { tokens: 0, estimated: false }, "a count of zero beats the length of the text");
+        assert_eq!(of(&zero, 100), Thinking { tokens: 0, estimated: false }, "a count of zero beats the length of the text");
         let more = answer(json!({"outputTokens": 10, "reasoningTokens": 40}), json!([]));
-        assert_eq!(Thinking::of_record(&more, 10).tokens, 10);
+        assert_eq!(of(&more, 10).tokens, 10);
     }
 
     #[test]
@@ -196,15 +172,15 @@ mod tests {
             {"type": "tool-call", "id": "c", "name": "write", "arguments": "z".repeat(36)},
         ]);
         let data = answer(json!({"outputTokens": 100}), content);
-        assert_eq!(Thinking::of_record(&data, 100), Thinking { tokens: 75, estimated: true });
+        assert_eq!(of(&data, 100), Thinking { tokens: 75, estimated: true });
     }
 
     #[test]
     fn an_answer_without_thinking_has_none_and_is_no_estimate() {
         let data = answer(json!({"outputTokens": 50}), json!([{"type": "text", "text": "done"}, {"type": "tool-call", "name": "bash", "arguments": "{}"}]));
-        assert_eq!(Thinking::of_record(&data, 50), Thinking::default());
-        assert_eq!(Thinking::of_record(&answer(json!({"outputTokens": 50}), json!([])), 50), Thinking::default());
-        assert_eq!(Thinking::of_record(&json!({}), 0), Thinking::default());
+        assert_eq!(of(&data, 50), Thinking::default());
+        assert_eq!(of(&answer(json!({"outputTokens": 50}), json!([])), 50), Thinking::default());
+        assert_eq!(of(&json!({}), 0), Thinking::default());
     }
 
     #[test]
@@ -213,9 +189,9 @@ mod tests {
             json!({"inputTokens": 5, "outputTokens": 40, "cacheReadTokens": 1}),
             json!([{"type": "reasoning", "text": "abc"}, {"type": "future-part", "x": 1}, {"type": "text", "text": "abc"}]),
         );
-        assert_eq!(Thinking::of_record(&old, 40), Thinking { tokens: 20, estimated: true });
+        assert_eq!(of(&old, 40), Thinking { tokens: 20, estimated: true });
         let odd = json!({"usage": {"outputTokens": 40}, "message": {"content": "plain text"}});
-        assert_eq!(Thinking::of_record(&odd, 40), Thinking::default());
+        assert_eq!(of(&odd, 40), Thinking::default());
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub(super) fn usage(sessions: &Path, id: &str, skip: usize) -> Result<Usage> {
 mod tests {
     use super::*;
 
-    const ANSWER: &str = r#"{"type":"assistant/message","time":2,"data":{"usage":{"inputTokens":500,"outputTokens":20,"cacheReadTokens":100},"message":{"content":[]}}}"#;
+    const ANSWER: &str = r#"{"seq":1,"type":"assistant/message","time":2,"data":{"usage":{"inputTokens":500,"outputTokens":20,"cacheReadTokens":100},"message":{"content":[]}}}"#;
 
     #[test]
     fn a_worker_finds_its_session_by_its_mark_and_counts_only_its_own_records() {
@@ -75,7 +75,7 @@ mod tests {
         for (id, mark) in [("session-a", "<!-- scratchcrew run one -->"), ("session-b", "<!-- scratchcrew run two -->")] {
             std::fs::create_dir_all(sessions.join(id)).unwrap();
             let summary = ANSWER.replace("assistant/message", "compaction/summary");
-            let text = format!("{{\"type\":\"user/message\",\"data\":{{\"content\":\"{mark}\"}}}}\n{ANSWER}\n{summary}\nno json\n{ANSWER}\n");
+            let text = format!("{{\"seq\":1,\"type\":\"user/message\",\"data\":{{\"content\":\"{mark}\"}}}}\n{ANSWER}\n{summary}\nno json\n{ANSWER}\n");
             std::fs::write(sessions.join(id).join("session.jsonl"), text).unwrap();
         }
         std::fs::create_dir_all(sessions.join("session-empty")).unwrap();

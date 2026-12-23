@@ -50,10 +50,14 @@ mod tests {
 
     #[test]
     fn the_names_come_from_each_answer_of_the_session() {
-        let answer = |names: &str| format!(r#"{{"type":"assistant/message","time":2,"data":{{"usage":{{"outputTokens":3}},"message":{{"content":[]}}{names}}}}}"#);
+        let answer = |names: &str| format!(r#"{{"seq":1,"type":"assistant/message","time":2,"data":{{"usage":{{"outputTokens":3}},"message":{{"content":[]}}{names}}}}}"#);
         let text = [answer(r#","servedModel":"m-2026","servedProvider":"DeepInfra""#), answer(r#","servedModel":"m-2026""#), answer(""), answer(r#","servedModel":7"#)].join("\n");
         let names: Vec<(Option<String>, Option<String>)> = crate::workers::parse_session(&text).requests.into_iter().map(|r| (r.served_model, r.served_provider)).collect();
         let some = |s: &str| Some(s.to_string());
-        assert_eq!(names, [(some("m-2026"), some("DeepInfra")), (some("m-2026"), None), (None, None), (None, None)], "an older crewhand and a value of another shape name nothing");
+        assert_eq!(
+            names,
+            [(some("m-2026"), some("DeepInfra")), (some("m-2026"), None), (None, None)],
+            "an older crewhand names nothing, and a record with a value of another shape is left out"
+        );
     }
 }

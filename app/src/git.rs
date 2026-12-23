@@ -462,7 +462,6 @@ mod tests {
         let plain = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
         let name = plain.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("coder-") && name.len() == "coder-".len() + 6, "{name}");
-        assert_eq!(crate::workers::session::role_in_folder(&plain.to_string_lossy()), Some("coder".into()));
         assert_eq!(branch_of(&plain), format!("{WORKER_BRANCH}{name}"));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&plain).unwrap().permissions().mode() & 0o777, 0o700, "only the user reads a work tree");

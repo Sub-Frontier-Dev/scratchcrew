@@ -29,10 +29,10 @@ Put both repositories next to each other:
 ```bash
 git clone https://github.com/Sub-Frontier-Dev/scratchcrew
 git clone https://github.com/Sub-Frontier-Dev/crewhand
-git -C crewhand checkout "$(cat scratchcrew/crewhand.ref)"
+git -C crewhand checkout "$(scratchcrew/deploy/crewhand-ref.sh)"
 ```
 
-The file `crewhand.ref` names the state of crewhand that this state of scratchcrew is tested with.
+The script prints the state of crewhand that this state of scratchcrew is built and tested with. It reads it from `app/Cargo.toml`, and it needs `cargo` and `jq`. A release of scratchcrew has the same word in its file `crewhand.ref`.
 
 ## 3. Build the image
 

@@ -52,7 +52,7 @@ Fork the repository and open a pull request against `main`. CI runs on it withou
 
 ## The version of crewhand
 
-The file `crewhand.ref` names the state of crewhand that scratchcrew needs: the tag of a release, such as `v0.1.0`, or a commit while no release has what is needed. CI and the release workflow build crewhand at that state, and the setup guides check it out. A change that needs a newer crewhand moves the file in the same pull request.
+One line names the state of crewhand that scratchcrew needs: the dependency `crewhand-protocol` in `app/Cargo.toml`, with a `rev` for a commit, or a `tag` once a release has what is needed. scratchcrew compiles against the types of crewhand at that state. `deploy/crewhand-ref.sh` prints it. CI and the release workflow build the program crewhand at the same state, and the setup guides check it out. A change that needs a newer crewhand moves the `rev` and runs `cargo build` in `app`, so that `Cargo.lock` follows, in the same pull request.
 
 ## Releases
 

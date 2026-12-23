@@ -8,6 +8,7 @@ COPY app /opt/scratchcrew/app
 COPY worker /opt/scratchcrew/worker
 COPY --from=crewhand Cargo.toml Cargo.lock /opt/crewhand/
 COPY --from=crewhand src /opt/crewhand/src
+COPY --from=crewhand crewhand-protocol /opt/crewhand/crewhand-protocol
 COPY --from=crewhand prompts /opt/crewhand/prompts
 RUN cargo build --release --locked --manifest-path /opt/scratchcrew/app/Cargo.toml && \
     cargo install --locked --path /opt/crewhand --root /opt/crewhand/out

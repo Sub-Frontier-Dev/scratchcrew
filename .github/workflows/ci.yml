@@ -81,10 +81,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # crewhand.ref names the state of crewhand that this commit is tested with: a tag or a commit.
+      # Each project names its version in its rust-toolchain.toml.
+      - name: Install the Rust toolchain of scratchcrew
+        run: cd app && rustup toolchain install --profile minimal --no-self-update
+      # The dependency crewhand-protocol in app/Cargo.toml names the state of crewhand that this
+      # commit is built with: a commit or a tag. The program of the workers is built at the same state.
       - name: Read the wanted state of the worker harness
         id: crewhand
-        run: echo "ref=$(cat crewhand.ref)" >>"$GITHUB_OUTPUT"
+        run: echo "ref=$(deploy/crewhand-ref.sh)" >>"$GITHUB_OUTPUT"
       - name: Get the worker harness
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -95,18 +99,15 @@ jobs:
         # The two repositories share the file. A change of it goes into both in the same form.
         run: |
           cmp .agents/skills/rust/SKILL.md crewhand/.agents/skills/rust/SKILL.md || {
-            echo "::error::.agents/skills/rust/SKILL.md differs from the file of crewhand at the commit of crewhand.ref. Make the same change in both repositories, and move crewhand.ref to the commit of crewhand that has it."
+            echo "::error::.agents/skills/rust/SKILL.md differs from the file of crewhand at the commit that app/Cargo.toml names for crewhand-protocol. Make the same change in both repositories, and move that rev to the commit of crewhand that has it."
             exit 1
           }
       - name: Install what the scripts need
         run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # Each project names its version in its rust-toolchain.toml.
-      - name: Install the Rust toolchains
-        run: |
-          (cd app && rustup toolchain install --profile minimal --no-self-update)
-          (cd crewhand && rustup toolchain install --profile minimal --no-self-update)
+      - name: Install the Rust toolchain of crewhand
+        run: cd crewhand && rustup toolchain install --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |

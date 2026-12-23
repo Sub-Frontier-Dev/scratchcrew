@@ -26,7 +26,7 @@
 - A poisoned lock that does not stop the program: `browser.rs`.
 - Enums in place of strings: a role, a verdict, the status of a report and the state of a task. `State` in `run/state` and `Code` in `prompts.rs` show the form.
 - A reason as an enum: `Cause` in `run/state`.
-- A typed struct in place of a JSON value: `WorkerView` in `workers.rs` and `Event` in `events.rs`.
+- A typed struct in place of a JSON value: `WorkerView` in `workers.rs` and `Event` in `events.rs`. For the data of crewhand, the types of the crate `crewhand-protocol`: `workers/session.rs` reads each line of a session file into its `Line` and `Head`.
 - An own file format with `deny_unknown_fields`: `Recipe` in `prompts.rs`.
 - A module doc that names its rule: `sandbox.rs` and `plan.rs`.
 - Named constants: `plan::FIELDS` and `exit::NO`.

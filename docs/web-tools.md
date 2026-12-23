@@ -99,6 +99,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 | `code_index` of a library, and the code index at the start of a worker | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. A hint to download, such as a command of the build tool, is left out. |
 | `docs_search`, with its downloads of documentation and its questions to context7 | No | Yes |
 | `browser_navigate` and other browser tools that open an address | No | Yes |
+| A command in the shell, such as a download | No | It is not stopped. While the way is closed, a command whose output shows a failed request gets a note that says why, and that names the sources on this computer. The signs of such a failure are in `worker/web-signs.toml`. |
 
 Only `web_fetch` and `web_search` count, because only they see the typed cause of a failure and the site of each call. The others fail in their own words, such as the output of git or of a registry.
 

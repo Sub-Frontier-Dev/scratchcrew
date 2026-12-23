@@ -6,7 +6,7 @@
 //! close some sites and let others through. A call that reaches a new key opens it again. While
 //! the last calls failed, calls go out one at a time, so that a burst of calls stops at the rule.
 //! Users: the tools of `server.rs`, and through the page `/reach` of the server the start of a worker
-//! (`delegate`) and the hooks of the code index. Other processes of scratchcrew that go to
+//! (`delegate`) and the note after a command (`web_note`). Other processes of scratchcrew that go to
 //! the web, such as a provider of the code index, learn it from `CLOSED_VAR` (`refusal_for`). The
 //! texts are in `worker/prompts/web.md`.
 
@@ -330,6 +330,13 @@ impl Texts {
         let values = [("TOOL", tool), ("EVIDENCE", &self.evidence("evidence-web", closed)), ("REACHED", &self.reached(closed)), ("INSTEAD", &self.0.get("instead", &[]))];
         // An empty REACHED leaves two spaces.
         self.0.get("web-closed", &values).replace("  ", " ")
+    }
+
+    /// The note after a command that failed on the closed way to the web.
+    pub fn command_closed(&self, closed: &Closed) -> String {
+        let (evidence, reached, instead) = (self.evidence("evidence-web", closed), self.reached(closed), self.0.get("instead", &[]));
+        // An empty REACHED leaves two spaces.
+        self.0.get("command-closed", &[("EVIDENCE", &evidence), ("REACHED", &reached), ("INSTEAD", &instead)]).replace("  ", " ")
     }
 
     /// The answer of web_search in place of a call of the closed search server.

@@ -349,11 +349,13 @@ mod tests {
     fn hooks_and_tools_follow_the_switches_the_role_and_the_room() {
         let run = run_dir("none\n");
         let both = |w: &Worker, s: &Switches| parts(w, s).unwrap();
-        // The last after_tool hook of a worker of a task brings the plan changes of the planner.
+        // The fence, and the note after a command that failed on the closed web. The last after_tool
+        // hook of a worker of a task brings the plan changes of the planner.
         let fence = || vec!["before_tool".to_string(), "after_tool".into()];
-        assert_eq!(both(&worker(&run, "coder"), &switches()), (fence(), vec!["ask_planner".into()]), "no code tools, no index notes");
+        let with_answers = || fence().into_iter().chain(["after_tool".to_string()]).collect::<Vec<_>>();
+        assert_eq!(both(&worker(&run, "coder"), &switches()), (with_answers(), vec!["ask_planner".into()]), "no code tools, no index notes");
         std::fs::write(run.join("code-tools"), "short").unwrap();
-        let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into()];
+        let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into(), "after_tool".into()];
         let with_changes: Vec<String> = notes.iter().cloned().chain(["after_tool".to_string()]).collect();
         assert_eq!(both(&worker(&run, "reviewer"), &switches()), (with_changes, vec![]), "a role that only reads asks no planner, and hears of its answers");
         let no_plan = Worker { plan: None, ..worker(&run, "senior") };
@@ -361,7 +363,7 @@ mod tests {
         let no_task = Worker { task_no: None, ..worker(&run, "senior") };
         assert_eq!(both(&no_task, &switches()).0, notes, "a worker without a task has no task that an answer can change");
         let off = Switches { index: false, ask: false, ..switches() };
-        assert_eq!(both(&Worker { sandboxed: false, ..worker(&run, "coder") }, &off), (fence(), vec![]));
+        assert_eq!(both(&Worker { sandboxed: false, ..worker(&run, "coder") }, &off), (with_answers(), vec![]));
         let hook = |w: &Worker| index_hook(w, &switches(), Path::new("/bin/scratchcrew"), &shipped());
         let no_room = hook(&Worker { tmp: None, ..worker(&run, "coder") });
         assert!(!no_room.iter().any(|a| a == "--runner"), "without a room the build tool does not run: {no_room:?}");

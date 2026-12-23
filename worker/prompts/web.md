@@ -4,6 +4,8 @@ Each part starts with a comment line that names it, and takes the values in brac
 app/src/reach.rs. -->
 <!-- part web-closed -->
 {TOOL} did not try this address: {EVIDENCE}. So a filter or the network closes the web here, at least for sites that no call reached before. Such an address fails the same way, and so does a command that downloads from it. Do not try new addresses. {REACHED} {INSTEAD}
+<!-- part command-closed -->
+This command failed on the way to the web, and the way is closed here: {EVIDENCE}. A download from a site that no call reached before fails the same way, in each command and tool. Do not try other addresses or mirrors. {REACHED} {INSTEAD}
 <!-- part search-closed -->
 web_search did not ask the search server: {EVIDENCE}. So another search fails the same way. {INSTEAD}
 <!-- part start -->

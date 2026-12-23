@@ -415,7 +415,7 @@ impl Default for Llm {
             model: None,
             scheduler: String::new(),
             scheduler_token_env: String::new(),
-            scheduler_wait_secs: 900,
+            scheduler_wait_secs: Llm::DEFAULT_SCHEDULER_WAIT_SECS,
             thinking_budgets: None,
             headers: BTreeMap::new(),
             extra_body: serde_json::Map::new(),
@@ -433,23 +433,39 @@ pub struct BrowserSlot {
     pub viewer: String,
 }
 
+impl Llm {
+    const DEFAULT_SCHEDULER_WAIT_SECS: u64 = 900;
+}
+
+impl Config {
+    const DEFAULT_LISTEN: &str = "127.0.0.1:8890";
+    const DEFAULT_SEARXNG_URL: &str = "http://127.0.0.1:8888";
+    /// The ports of the MCP server and of the viewer of each browser that `scratchcrew up` starts.
+    const DEFAULT_BROWSER_PORTS: [(u16, u16); 2] = [(8941, 6081), (8942, 6082)];
+    const DEFAULT_LEASE_IDLE_SECS: u64 = 300;
+    const DEFAULT_LEASE_WAIT_SECS: u64 = 90;
+    const DEFAULT_CHALLENGE_HOLD_SECS: u64 = 900;
+    const DEFAULT_CHALLENGE_SETTLE_SECS: u64 = 8;
+    const DEFAULT_SEARCH_MIN_INTERVAL_MS: u64 = 1500;
+}
+
 impl Default for Config {
     fn default() -> Self {
         let slot = |mcp: u16, viewer: u16| BrowserSlot { mcp: format!("http://127.0.0.1:{mcp}/mcp"), viewer: format!("http://127.0.0.1:{viewer}") };
         Config {
-            listen: "127.0.0.1:8890".into(),
-            searxng_url: "http://127.0.0.1:8888".into(),
+            listen: Config::DEFAULT_LISTEN.into(),
+            searxng_url: Config::DEFAULT_SEARXNG_URL.into(),
             gpu: "auto".into(),
             spoof_webgl: false,
             browser_sandbox: true,
             site_isolation: true,
             allow_hosts: Vec::new(),
-            browsers: vec![slot(8941, 6081), slot(8942, 6082)],
-            lease_idle_secs: 300,
-            lease_wait_secs: 90,
-            challenge_hold_secs: 900,
-            challenge_settle_secs: 8,
-            search_min_interval_ms: 1500,
+            browsers: Config::DEFAULT_BROWSER_PORTS.map(|(mcp, viewer)| slot(mcp, viewer)).to_vec(),
+            lease_idle_secs: Config::DEFAULT_LEASE_IDLE_SECS,
+            lease_wait_secs: Config::DEFAULT_LEASE_WAIT_SECS,
+            challenge_hold_secs: Config::DEFAULT_CHALLENGE_HOLD_SECS,
+            challenge_settle_secs: Config::DEFAULT_CHALLENGE_SETTLE_SECS,
+            search_min_interval_ms: Config::DEFAULT_SEARCH_MIN_INTERVAL_MS,
             notify: true,
             deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../deploy"),
             worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"),

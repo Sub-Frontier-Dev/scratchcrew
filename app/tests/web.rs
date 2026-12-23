@@ -379,6 +379,8 @@ async fn a_web_that_gives_the_same_refusal_for_each_site_is_not_asked_again() {
     assert_eq!(sites.iter().map(|(_, count)| count.load(Ordering::SeqCst)).collect::<Vec<_>>(), [2, 1, 1, 0], "the fourth site gets no request");
     let (ok, text) = call(&a, "code_index", json!({"source": "https://example.com/o/r"})).await;
     assert!(!ok && text.starts_with("code_index did not try this address:"), "{text}");
+    let (ok, text) = call(&a, "browser_navigate", json!({"url": format!("http://{}/z", names[3])})).await;
+    assert!(!ok && text.starts_with("browser_navigate did not try this address:"), "{text}");
     let (status, report) = reach(&address, TOKEN).await;
     assert_eq!(status, 200);
     let web = &report["web"];
@@ -484,4 +486,21 @@ async fn a_site_that_answered_still_goes_out_while_a_filter_closes_others() {
     assert!(!ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites"), "{text}");
     assert!(text.contains(&format!("These sites answered before, and their calls still go out: {docs}.")), "{text}");
     assert_eq!(blocked[3].1.load(Ordering::SeqCst), 0, "a new site is answered at once");
+}
+
+#[tokio::test]
+async fn calls_at_once_go_out_one_by_one_after_a_failure_and_stop_at_the_rule() {
+    let mut sites = Vec::new();
+    for _ in 0..5 {
+        sites.push(counted_site(403, "blocked by the filter\n".into()).await);
+    }
+    let names: Vec<String> = sites.iter().map(|(site, _)| site.clone()).collect();
+    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+    let (ok, _) = call(&a, "web_fetch", json!({"url": format!("http://{}/first", names[0])})).await;
+    assert!(!ok);
+    let calls = names[1..].iter().map(|name| call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})));
+    let answers = futures_util::future::join_all(calls).await;
+    let at_once = answers.iter().filter(|(_, text)| text.starts_with("web_fetch did not try this address")).count();
+    let asked: usize = sites[1..].iter().map(|(_, count)| count.load(Ordering::SeqCst)).sum();
+    assert_eq!((asked, at_once), (2, 2), "two more sites close the way, and the other calls of the burst stop there: {answers:?}");
 }

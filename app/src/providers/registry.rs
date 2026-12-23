@@ -48,6 +48,9 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
             Err(e) => return Err(e).with_context(|| url.to_string()),
         };
     } else {
+        if crate::reach::refusal_for(url).is_some() {
+            bail!("{url} was not asked, as the way to the web is closed");
+        }
         let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;
         let answer = client.get(url).send().with_context(|| format!("cannot get {url}"))?;
         if matches!(answer.status().as_u16(), 404 | 410) {

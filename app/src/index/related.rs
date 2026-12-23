@@ -116,6 +116,9 @@ impl Indexer {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(errors);
+        if let Some(closed) = crate::reach::for_child() {
+            command.env(crate::reach::CLOSED_VAR, closed);
+        }
         // The job outlives the worker that started it.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command.spawn().inspect_err(|e| tracing::debug!("cannot start scratchcrew index {}: {e}", job.join(" "))).ok()

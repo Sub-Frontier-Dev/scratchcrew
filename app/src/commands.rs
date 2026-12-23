@@ -166,6 +166,8 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
 pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     let token = config::load_or_create_token(dir)?;
     let app = server::App::new(config, token)?;
+    // The downloads of this process, such as those of the documentation, obey the same way to the web.
+    scratchcrew::reach::serve(app.web.clone());
     let listener = tokio::net::TcpListener::bind(&config.listen).await.with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!("MCP server at http://{}/mcp", config.listen);
     // The daemon of the graph program starts now in the scope with the memory limit, before

@@ -220,6 +220,9 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     if let Some(folder) = call.build_in {
         command.env("SCRATCHCREW_BUILD_IN", folder);
     }
+    if let Some(closed) = crate::reach::for_child() {
+        command.env(crate::reach::CLOSED_VAR, closed);
+    }
     if call.for_workers.is_some() {
         for name in &call.secrets {
             command.env_remove(name);

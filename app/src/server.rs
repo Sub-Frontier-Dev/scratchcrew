@@ -36,7 +36,7 @@ pub struct App {
     pub pool: Pool,
     worker_dir: std::path::PathBuf,
     /// What the calls of web_fetch found out about the way to the web.
-    web: Reach,
+    pub web: Arc<Reach>,
 }
 
 impl App {
@@ -52,7 +52,7 @@ impl App {
             fetcher: Fetcher::new(guard.clone())?,
             pool: Pool::new(config, guard),
             worker_dir: config.worker_dir.clone(),
-            web: Reach::default(),
+            web: Arc::default(),
             index: Arc::new(Indexer { answer_within: Some(std::time::Duration::from_secs(index::source::FILL_SECONDS)), ..index }),
         }))
     }
@@ -79,10 +79,12 @@ impl App {
         if let Some(page) = self.fetcher.cache.get(url).await {
             return Ok(page);
         }
-        let site = site(url);
-        if let Some(closed) = self.web.refuses(site.as_deref()) {
-            return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed)));
-        }
+        let site = reach::site(url);
+        // The turn lasts until the outcome is counted.
+        let _turn = match self.web.turn(site.as_deref()).await {
+            reach::Turn::Refused(closed) => return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed))),
+            reach::Turn::Go(turn) => turn,
+        };
         let read = self.page(url).await;
         let outcome = match &read {
             Ok(_) => Some(reach::Outcome::Reached),
@@ -101,8 +103,15 @@ impl App {
     /// The answer of code_index in place of a call that would go over the closed way to the web.
     fn index_over_closed_web(&self, arguments: &JsonObject) -> Option<String> {
         let source = arguments.get("source").and_then(Value::as_str).filter(|s| !s.trim().is_empty())?;
-        let closed = self.web.refuses(site(source.trim()).as_deref())?;
+        let closed = self.web.refuses(reach::site(source.trim()).as_deref())?;
         Some(self.closed_text(|texts| texts.web_closed("code_index", &closed)))
+    }
+
+    /// The answer of a browser tool in place of a call that would open an address over the closed way to the web.
+    fn browse_over_closed_web(&self, tool: &str, arguments: &JsonObject) -> Option<String> {
+        let url = arguments.get("url").and_then(Value::as_str)?;
+        let closed = self.web.refuses(reach::site(url.trim()).as_deref())?;
+        Some(self.closed_text(|texts| texts.web_closed(tool, &closed)))
     }
 
     /// The tools that are closed now, for the page `/reach`.
@@ -342,16 +351,13 @@ impl App {
             "code_lookup" => self.code_lookup(caller, arguments).await.map(success),
             "docs_search" => self.docs_search(caller, code, arguments).await.map(success),
             _ if GRAPH_TOOLS.contains(&name) => self.graph(caller, name, arguments).await.map(success),
-            _ => self.pool.agent_call(owner, name, arguments).await,
+            _ => match self.browse_over_closed_web(name, &arguments) {
+                Some(text) => Err(text),
+                None => self.pool.agent_call(owner, name, arguments).await,
+            },
         };
         result.unwrap_or_else(|e| CallToolResult::error(vec![ContentBlock::text(e)]))
     }
-}
-
-/// The site of an address, as the way to the web counts it: its host and port.
-fn site(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?))
 }
 
 fn failed_text(worker_dir: &std::path::Path, caller: &Caller, error: anyhow::Error) -> String {

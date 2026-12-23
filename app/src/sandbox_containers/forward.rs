@@ -254,12 +254,13 @@ mod tests {
 
     #[test]
     fn the_wait_for_ports_ends_when_each_accepts_or_names_those_that_did_not() {
-        let late = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let late_port = late.local_addr().unwrap().port();
-        drop(late);
+        // The late port is held all the time, so no other listener can get it before it opens.
+        let (held, late_port) = crate::testing::closed_port();
         let opener = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(400));
-            std::net::TcpListener::bind(("127.0.0.1", late_port)).unwrap()
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();
+            let listener = runtime.block_on(async { held.listen(16) }).unwrap();
+            (listener, runtime)
         });
         let open = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let open_port = open.local_addr().unwrap().port();

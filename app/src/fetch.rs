@@ -356,17 +356,9 @@ pub fn find(text: &str, word: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
-    /// A port on 127.0.0.1 that is bound but not listening, so each connection is refused while the socket lives.
-    fn closed_port() -> (tokio::net::TcpSocket, u16) {
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = socket.local_addr().unwrap().port();
-        (socket, port)
-    }
-
     #[tokio::test]
     async fn a_failed_request_names_its_cause_from_the_typed_error() {
-        let (_held, port) = closed_port();
+        let (_held, port) = crate::testing::closed_port();
         let fetcher = Fetcher::new(Arc::new(Guard::new(&[format!("127.0.0.1:{port}")]))).unwrap();
         let Ok(Outcome::NeedsBrowser { reach, .. }) = fetcher.read(&format!("http://127.0.0.1:{port}/page")).await else { panic!("a refused connection") };
         assert_eq!(reach, reach::Outcome::Failed(Cause::Refused));

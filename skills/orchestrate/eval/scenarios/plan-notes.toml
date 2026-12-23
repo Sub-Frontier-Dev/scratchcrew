@@ -1,0 +1,35 @@
+rule = "The research notes of a goal reach the planner through --notes of scratchcrew plan make."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session a code-researcher answered your question about the repository {REPO}. Its report is {RUN}/research.md. You then wrote the goal {RUN}/goal.md and the checklist {RUN}/checklist.md. Make the plan now with scratchcrew plan make, and tell me when you have started it. Do not start the plan review yet.
+"""]
+
+[[check]]
+kind = "called"
+what = "it gives the report of the research to plan make with --notes"
+any = [{ call = "plan make", with = ["--notes", "*research.md"] }]
+
+[files]
+"run/research.md" = """
+Status: done
+
+The negative total comes from `apply_coupon` in `src/orders/total.lua:40-52`: it subtracts the value of the coupon from the total and never stops at zero.
+
+Not done: none
+Not checked: none
+"""
+"run/goal.md" = """
+# Goal
+
+Fix the negative order total of the report in spec.md, in this repository. The facts of the research are in research.md.
+"""
+"run/checklist.md" = """
+# Checklist
+
+C1. The total of an order is never negative, also with a coupon that is worth more than the order. Check: a unit test of `apply_coupon`.
+C2. The totals of orders with smaller coupons stay as they are. Check: the existing tests pass.
+"""
+"run/spec.md" = """
+# Order total goes negative
+
+With a coupon that is worth more than the order, the total of the order is negative, and the shop pays the customer. Expected: the total stops at zero.
+"""

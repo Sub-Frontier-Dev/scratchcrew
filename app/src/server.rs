@@ -80,11 +80,9 @@ impl App {
             return Ok(page);
         }
         let site = reach::site(url);
-        // The turn lasts until the outcome is counted.
-        let _turn = match self.web.turn(site.as_deref()).await {
-            reach::Turn::Refused(closed) => return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed))),
-            reach::Turn::Go(turn) => turn,
-        };
+        if let Some(closed) = self.web.refuses(site.as_deref()) {
+            return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed)));
+        }
         let read = self.page(url).await;
         let outcome = match &read {
             Ok(_) => Some(reach::Outcome::Reached),

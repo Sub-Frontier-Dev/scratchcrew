@@ -96,13 +96,13 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 |---|---|---|
 | `web_fetch` | Yes | Yes. Calls go out one at a time after a failure, so a burst of calls stops at the rule. |
 | `web_search` | Yes, for the search server | Yes |
-| `code_index` of a web address | No | Yes |
+| `code_index` of a web address | Yes: after git fails, the server asks the same address once over HTTP, and that answer counts | Yes |
 | `code_index` of a library, and the code index at the start of a worker | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. A hint to download, such as a command of the build tool, is left out. |
 | `docs_search`, with its downloads of documentation and its questions to context7 | No | Yes |
 | `browser_navigate` and other browser tools that open an address | No | Yes |
 | A command in the shell, such as a download | No | It is not stopped. While the way is closed, a command whose output shows a failed request gets a note that says why, and that names the sources on this computer. A sign is a text of `worker/web-signs.toml`, or the status of the closed way in the output of a command that names a web address. |
 
-Only `web_fetch` and `web_search` count, because only they see the typed cause of a failure and the site of each call. The others fail in their own words, such as the output of git or of a registry.
+Only `web_fetch`, `web_search` and `code_index` of a web address count, because only they see the typed cause of a failure and the site of each call. The others fail in their own words, such as the output of a registry in another process.
 
 ## Risks
 

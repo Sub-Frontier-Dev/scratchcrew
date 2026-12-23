@@ -117,14 +117,22 @@ impl App {
     /// Asks the last address that failed once more when the time of a closed way runs out, so that
     /// its state stays true without a call of a worker. The address is one that a worker asked for.
     async fn recheck_web(&self) {
-        let Some(url) = self.web.take_recheck() else { return };
-        let outcome = match self.fetcher.read(&url).await {
+        if let Some(url) = self.web.take_recheck() {
+            self.learn_way(&url).await;
+        }
+    }
+
+    /// Asks a web address once over HTTP after another program failed on it, such as git for the
+    /// source of code_index, whose failure names no typed cause. The answer counts for the way to the
+    /// web as a call of web_fetch. It is one request for each failed call, and none on success.
+    async fn learn_way(&self, address: &str) {
+        let outcome = match self.fetcher.read(address).await {
             Ok(Outcome::Page(_)) => Some(reach::Outcome::Reached),
             Ok(Outcome::NeedsBrowser { reach, .. }) => Some(reach),
             Err(unread) => unread.reach,
         };
         if let Some(outcome) = outcome {
-            self.web.record_address(&url, outcome);
+            self.web.record_address(address, outcome);
         }
     }
 
@@ -358,7 +366,14 @@ impl App {
             "web_fetch" => self.web_fetch(arguments).await.map(success),
             "code_index" => match self.index_over_closed_web(&arguments) {
                 Some(text) => Err(text),
-                None => self.code(caller, true, arguments).await.map(success),
+                None => {
+                    let source = arguments.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                    let indexed = self.code(caller, true, arguments).await;
+                    if let (Err(_), Some(source)) = (&indexed, source) {
+                        self.learn_way(&source).await;
+                    }
+                    indexed.map(success)
+                }
             },
             "code_libraries" => self.code(caller, false, arguments).await.map(success),
             "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, name, arguments).await.map(success),

@@ -740,6 +740,11 @@ impl Refusal {
 }
 
 impl RunState {
+    /// The state of task `n`. The run makes a state for each task of the plan before it starts a job.
+    pub fn of(&self, n: u64) -> &Task {
+        self.tasks.get(&n).expect("each task of the plan has a state, made in prepare")
+    }
+
     /// A line for each refused endpoint, for the lists of escalations.
     pub fn refusal_lines(&self) -> Vec<String> {
         self.refused.iter().map(|(endpoint, refusal)| format!("- The {}", refusal.text(endpoint))).collect()

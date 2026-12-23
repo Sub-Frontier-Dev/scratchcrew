@@ -88,7 +88,7 @@ impl Runner<'_> {
     /// note of the stop, as the stop can have come before the session read it.
     pub(super) fn recover_lost(&mut self, n: u64, job: &Job) {
         let worker = job.worker.clone().unwrap_or_default();
-        let earlier = self.state.tasks[&n].note.clone().filter(|_| job.kind == Kind::Fix);
+        let earlier = self.state.of(n).note.clone().filter(|_| job.kind == Kind::Fix);
         let note = |dir: &Path| -> anyhow::Result<String> {
             let note = crate::prompts::note(dir, "lost-worker", "")?;
             Ok(match &earlier {

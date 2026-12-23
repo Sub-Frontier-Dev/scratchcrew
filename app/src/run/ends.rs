@@ -7,7 +7,7 @@ impl Runner<'_> {
     pub(super) fn reap(&mut self) -> Result<()> {
         let numbers: Vec<u64> = self.state.tasks.keys().copied().collect();
         for n in numbers {
-            let Some(job) = self.state.tasks[&n].job.clone() else { continue };
+            let Some(job) = self.state.of(n).job.clone() else { continue };
             // None: the job runs. Some(None): its process is gone, and it was no child of this run.
             let ended = match self.children.get_mut(&n) {
                 Some(child) => child.try_wait()?.map(Some),

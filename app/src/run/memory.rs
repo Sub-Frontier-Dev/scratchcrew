@@ -45,7 +45,7 @@ impl Runner<'_> {
     pub(super) fn memory_role(&self, n: u64, kind: Kind) -> String {
         match kind {
             Kind::Review => REVIEW_ROLE.to_string(),
-            Kind::Check | Kind::Work | Kind::Fix => self.state.tasks[&n].role.clone(),
+            Kind::Check | Kind::Work | Kind::Fix => self.state.of(n).role.clone(),
         }
     }
 

@@ -25,7 +25,7 @@ impl Runner<'_> {
             self.state.plan_changes_pending.extend(named.map(|task| (task, *number)));
         }
         for (task, number) in std::mem::take(&mut self.state.plan_changes_pending) {
-            match self.state.tasks[&task].state {
+            match self.state.of(task).state {
                 State::Merged => {
                     if let Some((_, entry)) = entries.iter().find(|(n, _)| *n == number) {
                         self.plan_change_of_merged(task, entry.trim());

@@ -30,9 +30,14 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# The dependency on crewhand-protocol comes from git by a commit and has no version.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = []
+
+[sources.allow-org]
+github = ["Sub-Frontier-Dev"]

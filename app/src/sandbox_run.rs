@@ -401,10 +401,36 @@ pub fn bound_where_commands_write(args: &[String], real: impl Fn(&Path) -> PathB
     None
 }
 
+/// The option of `systemd-run` that passes the arguments of the command on as they are. Without it, a
+/// newer `systemd-run` expands `${NAME}` and turns `$$` into `$` before the command sees them, also
+/// for a scope, so a command of a worker would run with other text than the worker wrote. The option
+/// is older than that expansion: a version without it changes nothing, and refuses the option.
+const KEEP_ARGUMENTS: &str = "--expand-environment=no";
+
+/// Whether the `systemd-run` of this computer takes [`KEEP_ARGUMENTS`]. Asked once in a process, and
+/// only for a command with a memory limit.
+fn takes_keep_arguments() -> bool {
+    static TAKES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TAKES.get_or_init(|| {
+        let mut probe = Command::new("systemd-run");
+        probe.args(["--user", "--scope", "--quiet", "--collect", KEEP_ARGUMENTS, "--", "true"]);
+        probe.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        probe.status().is_ok_and(|status| status.success())
+    })
+}
+
+/// The command line of `plan`, in the memory scope and the network of the worker.
 pub fn line(view: &View, plan: &Plan, net: Option<u32>) -> Vec<String> {
+    line_with(view, plan, net, view.memory_mb.is_some() && takes_keep_arguments())
+}
+
+fn line_with(view: &View, plan: &Plan, net: Option<u32>, keep_arguments: bool) -> Vec<String> {
     let mut line: Vec<String> = Vec::new();
     if let Some(mb) = view.memory_mb {
         line.extend(["systemd-run", "--user", "--scope", "--quiet", "--collect"].map(String::from));
+        if keep_arguments {
+            line.push(KEEP_ARGUMENTS.into());
+        }
         line.extend(["-p".into(), format!("MemoryMax={mb}M"), "-p".into(), format!("MemorySwapMax={mb}M"), "--".into()]);
     }
     if let Some(net) = net {
@@ -664,11 +690,30 @@ mod tests {
         assert_eq!(line(&View::default(), &plan, None).join(" "), "bwrap --tmpfs /tmp -- ls");
         assert_eq!(line(&View::default(), &plan, Some(42)).join(" "), "nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls");
         assert_eq!(
-            line(&limited, &plan, Some(42)).join(" "),
+            line_with(&limited, &plan, Some(42), false).join(" "),
             "systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- \
              nsenter --target 42 --user --net --preserve-credentials -- bwrap --tmpfs /tmp -- ls"
         );
-        assert!(line(&limited, &plan, None).join(" ").starts_with("systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- bwrap "));
+        assert!(line_with(&limited, &plan, None, false).join(" ").starts_with("systemd-run --user --scope --quiet --collect -p MemoryMax=512M -p MemorySwapMax=512M -- bwrap "));
+    }
+
+    #[test]
+    fn the_memory_scope_passes_the_command_on_as_the_worker_wrote_it() {
+        let command = ["--", "bash", "-c", "echo ${HOME} $$ $x; price='5$'"].map(String::from).to_vec();
+        let plan = Plan { args: command.clone(), ..Plan::default() };
+        let limited = View { memory_mb: Some(512), ..View::default() };
+        let scope = "systemd-run --user --scope --quiet --collect";
+        let limits = "-p MemoryMax=512M -p MemorySwapMax=512M -- bwrap";
+        let kept = line_with(&limited, &plan, None, true);
+        assert_eq!(kept[..12].join(" "), format!("{scope} --expand-environment=no {limits}"));
+        assert_eq!(kept[12..], command);
+        // An older systemd-run refuses the option and changes nothing, so the line stays as it was.
+        let older = line_with(&limited, &plan, None, false);
+        assert_eq!(older[..11].join(" "), format!("{scope} {limits}"));
+        assert_eq!(older[11..], command);
+        // Without a memory limit no systemd-run starts, and the option has no place.
+        assert_eq!(line_with(&View::default(), &plan, None, true)[1..], command);
+        assert_eq!(line(&View::default(), &plan, None)[1..], command);
     }
 
     #[test]

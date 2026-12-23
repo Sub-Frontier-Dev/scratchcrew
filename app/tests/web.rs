@@ -504,3 +504,22 @@ async fn calls_at_once_go_out_one_by_one_after_a_failure_and_stop_at_the_rule() 
     let asked: usize = sites[1..].iter().map(|(_, count)| count.load(Ordering::SeqCst)).sum();
     assert_eq!((asked, at_once), (2, 2), "two more sites close the way, and the other calls of the burst stop there: {answers:?}");
 }
+
+#[tokio::test]
+async fn a_failed_source_of_the_code_index_counts_for_the_way_to_the_web() {
+    let mut sites = Vec::new();
+    for _ in 0..4 {
+        sites.push(counted_site(403, "blocked by the filter\n".into()).await);
+    }
+    let names: Vec<String> = sites.iter().map(|(site, _)| site.clone()).collect();
+    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+    for name in &names[..2] {
+        let (ok, _) = call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})).await;
+        assert!(!ok);
+    }
+    let (ok, text) = call(&a, "code_index", json!({"source": format!("http://{}/owner/repo", names[2])})).await;
+    assert!(!ok && !text.contains("did not try"), "{text}");
+    assert!(sites[2].1.load(Ordering::SeqCst) >= 1, "the address of the source was asked once over HTTP");
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/page", names[3])})).await;
+    assert!(!ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites"), "{text}");
+}

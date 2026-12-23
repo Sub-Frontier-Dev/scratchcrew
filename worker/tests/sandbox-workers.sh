@@ -121,3 +121,17 @@ grep -q 'class A' <<<"$out" || fail "the worker cannot read the main checkout: $
 grep -q 'outside the folders of this task' <<<"$out" || fail "the file tool read a file that git ignores: $out"
 [ ! -e "$fake/repo/w.txt" ] || fail "the main checkout is writable"
 echo "ok: a worker sees the main checkout read-only and true, without the files that git ignores"
+
+# The index at the start of a worker runs its providers in the sandbox of the role of the worker, so
+# with the container service where the settings give it, as the commands of the worker get it.
+printf 'containers = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
+mkdir -p "$dir/cfg/providers" && cp "$here/../../app/tests/data/graph.py" "$dir/graph" && chmod +x "$dir/graph"
+printf '#!/bin/sh\n[ "$1" = list ] || exit 0\n[ -S "${DOCKER_HOST#unix://}" ] && echo service-seen >&2 || echo no-service >&2\n' >"$dir/cfg/providers/x"
+chmod +x "$dir/cfg/providers/x"
+printf '## Task\n\nPROBE-BASH: test -S "${DOCKER_HOST#unix://}" && echo command-service-seen\nPROBE-READ: %s\n' "$fake/repo/src/A.kt" >"$dir/probe.md"
+out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
+  SCRATCHCREW_INDEX=1 SCRATCHCREW_INDEX_RELATED=0 SCRATCHCREW_INDEX_DOCS=0 SCRATCHCREW_GRAPH_BIN="$dir/graph" DOCKER_HOST="unix://$socket" XDG_RUNTIME_DIR="$dir/run" \
+  SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate coder "$dir/probe.md" 2>"$dir/err") || fail "the coder failed: $(tail -3 "$dir/err")"
+grep -q '^x: service-seen' "$dir/err" || fail "the index at the start of a coder runs its provider without the container service: $(grep '^x: ' "$dir/err")"
+grep -q command-service-seen <<<"$out" || fail "a command of the coder gets no container service: $out"
+echo "ok: the index at the start of a worker and its commands get the container service of its role"

@@ -518,6 +518,13 @@ fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args
     let shown = shown_caches(reach.caches, &view);
     view.writable.retain(|w| w.place.as_ref().is_none_or(|p| !shown.iter().any(|c| c.starts_with(p) || p.starts_with(c))));
     view.readable.extend(shown.into_iter().cloned());
+    // The room of a worker gets its container socket when it is made, the room of a call only here.
+    // Without the socket, the command of a room gets no container service.
+    if view.containers
+        && let Err(error) = crate::sandbox_containers::start(room)
+    {
+        eprintln!("scratchcrew: {error:#}");
+    }
     let host = Host::from_env(&inputs)?;
     let mut given: Vec<String> = PROFILE.map(String::from).to_vec();
     // The work tree and the program come back after the /tmp of the room, also from below /tmp. One

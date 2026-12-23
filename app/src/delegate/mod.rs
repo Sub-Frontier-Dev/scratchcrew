@@ -266,6 +266,8 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
         say(&format!("worktree: {}\n", work.display()))?;
     }
     vars.set("SCRATCHCREW_CODE", harness::code_tools(&run)?);
+    // Each step that runs a command for the worker has the settings of its role, also the index at its start.
+    sandbox::of_role(&mut vars, &run, &config.sandbox, &call.role)?;
     let (task, plan) = (settings.task_part(&task_file, &run)?, settings.asked_plan(&task_file));
     let worker = Worker { call, settings: &settings, place, worker_dir, scratchcrew, repo, work, id, run, vars, task_file, task, plan, left };
     live(config, worker, &chosen, started).await
@@ -282,7 +284,6 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let index = input::index(&worker)?;
     setup.index_ms = millis(step.elapsed());
     let step = Instant::now();
-    sandbox::of_role(&mut worker.vars, &worker.run, &config.sandbox, &worker.call.role)?;
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
     setup.sandbox_ms = millis(step.elapsed());
     let answers_before = worker.answers().and_then(|f| std::fs::read_to_string(f).ok()).map_or(0, |text| crate::ask::count(&text));

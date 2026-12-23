@@ -123,7 +123,7 @@ The commands of a worker run in a sandbox without your container socket. A role 
 containers = ["coder"]
 ```
 
-The setting holds for each command that runs in the sandbox of the role: the commands of its workers, the check of its tasks, and the commands of `## Facts to prove` for its tasks.
+The setting holds for each command that runs in the sandbox of the role: the commands of its workers, the build tool that the code index runs when one of its workers starts, the check of its tasks, and the commands of `## Facts to prove` for its tasks.
 
 A container can read and change every file of your user. Give this setting only to the roles that need it. See [isolation](isolation.md).
 

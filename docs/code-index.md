@@ -196,7 +196,7 @@ A worker sees the code index of its own repository only.
 - Private package registries do not work, unless a variable names one.
 - A repository that moved to a new address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.
-- For a worker, the build tool runs in the sandbox of that worker. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
+- For a worker, the build tool runs in the sandbox of that worker, with the settings of its role, such as the container service. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
 - The `go` and `dotnet` providers ran only on small sample projects.
 

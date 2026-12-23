@@ -23,6 +23,9 @@ const CALL_LIMIT: Duration = Duration::from_secs(60);
 /// The longest that the copy of one folder may take.
 const COPY_LIMIT: Duration = Duration::from_secs(600);
 
+/// The most characters of what a failed program said, in a reason that a note shows.
+const MOST_REASON: usize = 120;
+
 /// A container needs a command to be made, and this one never runs.
 const NEVER_STARTED: &str = "/scratchcrew-never-started";
 
@@ -124,7 +127,7 @@ impl Service {
         unpacked.with_context(|| format!("cannot read the folder {} of the image {image}, or it is larger than {} bytes", folder.display(), registry::LARGEST))?;
         if !status.success() {
             let errors = String::from_utf8_lossy(&errors.join().unwrap_or_default()).trim().to_string();
-            bail!("cannot copy the folder {} out of the image {image}: {errors}", folder.display());
+            bail!("cannot copy the folder {} out of the image {}: {}", folder.display(), shown(image), first_line(&errors));
         }
         Ok(())
     }
@@ -138,7 +141,7 @@ impl Service {
         };
         let listed = tool::run_within(Command::new(&self.program).arg("images").args(["--no-trunc", "--format", "{{.ID}}"]).args(sorted).stdin(Stdio::null()), self.call_limit)?;
         if !listed.status.success() {
-            bail!("cannot list the images: {}", tool::lines(&listed).join(" "));
+            bail!("cannot list the images: {}", first_line(&tool::lines(&listed).join("\n")));
         }
         Ok(ids(&String::from_utf8_lossy(&listed.stdout)))
     }
@@ -156,7 +159,7 @@ impl Service {
         let made = tool::run_within(Command::new(&self.program).args(["create", "--pull=never", "--network=none", image, NEVER_STARTED]).stdin(Stdio::null()), self.call_limit)?;
         let id = String::from_utf8_lossy(&made.stdout).lines().next().unwrap_or_default().trim().to_string();
         if !made.status.success() || id.is_empty() {
-            bail!("cannot make a container of the image {image}: {}", tool::lines(&made).join(" "));
+            bail!("cannot make a container of the image {}: {}", shown(image), first_line(&tool::lines(&made).join("\n")));
         }
         Ok(Container { service: self, id })
     }
@@ -171,6 +174,17 @@ fn image_id(image: &str) -> Result<&str> {
         bail!("{image:?} is no id of an image");
     }
     Ok(image)
+}
+
+/// The first line of what a program said, without its `Error: ` mark and cut short.
+fn first_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    line.trim_start_matches("Error: ").chars().take(MOST_REASON).collect()
+}
+
+/// The start of an image id, as `images` prints it without `--no-trunc`.
+fn shown(image: &str) -> String {
+    image.strip_prefix("sha256:").unwrap_or(image).chars().take(12).collect()
 }
 
 fn ids(listing: &str) -> Vec<String> {
@@ -220,6 +234,14 @@ mod tests {
         ] {
             assert_eq!(plain(Path::new(path)).is_ok(), good, "{path}");
         }
+    }
+
+    #[test]
+    fn a_reason_is_one_short_line_without_the_mark_of_the_program() {
+        assert_eq!(first_line("Error: sha256:abc: image not known\nmore"), "sha256:abc: image not known");
+        assert_eq!(first_line("\n  \nsecond\n"), "second");
+        assert_eq!(first_line(&"x".repeat(500)).len(), MOST_REASON);
+        assert_eq!(shown("sha256:0123456789abcdef0123"), "0123456789ab");
     }
 
     #[test]

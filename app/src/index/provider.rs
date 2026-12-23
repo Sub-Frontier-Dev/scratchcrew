@@ -237,7 +237,9 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     if !output.status.success() {
         let mut last: Vec<&str> = errors.lines().rev().filter(|l| !l.trim().is_empty()).take(8).collect();
         last.reverse();
-        bail!("{}", last.join("\n"));
+        // The program of a provider that comes with scratchcrew marks its last error with "Error: ", as any Rust program does.
+        let shown: Vec<&str> = last.iter().map(|l| l.strip_prefix("Error: ").unwrap_or(l)).collect();
+        bail!("{}", shown.join("\n"));
     }
     for line in errors.lines() {
         eprintln!("{}: {line}", provider.name());

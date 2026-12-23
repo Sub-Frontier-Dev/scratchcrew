@@ -29,7 +29,10 @@ const PODMAN: &str = r#"#!/bin/sh
 echo "$*" >> "$LOG/podman"
 case "$1" in
   images) printf 'sha256:0badc0de\n%s\n' "$IMAGES" ;;
-  create) echo "container-${4#sha256:}" ;;
+  create)
+    # A marker file in the image folder stands for an image that is gone.
+    [ ! -e "$IMAGE/gone" ] || { echo "Error: $4: image not known" >&2; exit 125; }
+    echo "container-${4#sha256:}" ;;
   cp)
     container=${2%%:*}
     place=${2#*:}
@@ -161,9 +164,10 @@ fn a_crate_that_no_image_has_gets_a_note_and_no_sources() {
     // No image holds the folder.
     let real = setup.list(true, "");
     assert!(real["fetch"].is_null() && real["source"].is_null(), "{real}");
-    let note = real["missing"].as_str().unwrap();
-    assert!(note.starts_with("in the image of the build, could not be read: no image of the container service has /scratchcrew-test-image/"), "{note}");
-    assert!(!note.contains("not downloaded"), "{note}");
+    let note = "in the image of the build, could not be read: no image of the container service has the folder of this crate";
+    // Each crate names its own reason, and none names the folder of another crate.
+    assert_eq!(real["missing"], note);
+    assert_eq!(setup.list_of("fromgit", true, "")["missing"], note);
 
     // The next build does not go through the same images again. A new image is looked at.
     let made = |setup: &Setup| setup.calls("podman").iter().filter(|c| c.starts_with("create ")).count();
@@ -268,4 +272,46 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
     let copy: PathBuf = cache.0.join("lib/lib-rust-real-1.2.3");
     assert_eq!(std::fs::read_to_string(copy.join("src/lib.rs")).unwrap(), "pub fn only_in_the_image() {}\n");
     assert!(!copy.join("src/link.rs").exists());
+}
+
+#[tokio::test]
+async fn a_read_that_fails_gives_the_same_note_as_a_crate_without_an_image() {
+    let setup = Setup::new();
+    let (graph, providers, cache) = (Folder::new("scratchcrew-image"), Folder::new("scratchcrew-image"), Folder::new("scratchcrew-image"));
+    let path = format!("{}:{}", setup.bin.0.display(), std::env::var("PATH").unwrap_or_default());
+    providers.program(
+        "rust",
+        &format!(
+            "#!/bin/sh\nPATH='{path}' CARGO_HOME='{}' RUSTUP_HOME='{}' LOG='{}' IMAGE='{}' IMAGES=sha256:b01dface exec '{}' provider rust \"$@\"\n",
+            setup.cargo_home.0.display(),
+            setup.cargo_home.0.display(),
+            setup.log.0.display(),
+            setup.image.0.display(),
+            env!("CARGO_BIN_EXE_scratchcrew")
+        ),
+    );
+    std::fs::create_dir(setup.project.0.join(".git")).unwrap();
+    let indexer = Arc::new(Indexer {
+        tool: graph.program("graph", include_str!("data/graph.py")),
+        cache: cache.0.clone(),
+        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
+        background: None,
+        answer_within: None,
+        graph: Default::default(),
+        providers_for_workers: false,
+        sandbox: None,
+        worktrees: None,
+        caches: Default::default(),
+        secrets: Vec::new(),
+        online: Default::default(),
+    });
+    indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
+    // The image is gone, and the build learned its folders before: the read fails.
+    std::fs::write(setup.image.0.join("gone"), "").unwrap();
+    std::fs::remove_dir_all(cache.0.join("lib")).unwrap();
+    let text = indexer.build(&setup.project.0, &[], None).await.unwrap().text();
+    let line = text.lines().find(|l| l.starts_with("Not indexed: real ")).unwrap_or_else(|| panic!("{text}"));
+    let reason = line.strip_prefix("Not indexed: real 1.2.3 (in the image of the build, could not be read: ").and_then(|r| r.strip_suffix(')'));
+    let reason = reason.unwrap_or_else(|| panic!("{line}"));
+    assert!(reason.contains("image not known") && !reason.contains("Error:") && reason.len() < 200, "{reason}");
 }

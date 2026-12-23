@@ -375,10 +375,10 @@ async fn a_web_that_gives_the_same_refusal_for_each_site_is_not_asked_again() {
         assert!(!ok && text.contains("the site answered 403"), "{text}");
     }
     let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/z", names[3])})).await;
-    assert!(!ok && text.starts_with("web_fetch did not try the web: the last 4 calls of web_fetch, to 3 different sites, failed the same way, with the answer 403"), "{text}");
+    assert!(!ok && text.starts_with("web_fetch did not try this address: the last 4 calls of web_fetch, to 3 different sites, failed the same way, with the answer 403"), "{text}");
     assert_eq!(sites.iter().map(|(_, count)| count.load(Ordering::SeqCst)).collect::<Vec<_>>(), [2, 1, 1, 0], "the fourth site gets no request");
     let (ok, text) = call(&a, "code_index", json!({"source": "https://example.com/o/r"})).await;
-    assert!(!ok && text.starts_with("code_index did not try the web:"), "{text}");
+    assert!(!ok && text.starts_with("code_index did not try this address:"), "{text}");
     let (status, report) = reach(&address, TOKEN).await;
     assert_eq!(status, 200);
     let web = &report["web"];
@@ -421,7 +421,7 @@ async fn a_web_that_refuses_each_connection_is_not_asked_again() {
     }
     let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/page", names[3])})).await;
     assert!(
-        !ok && text.starts_with("web_fetch did not try the web: the last 3 calls of web_fetch, to 3 different sites, failed the same way, because the connection is refused."),
+        !ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites, failed the same way, because the connection is refused."),
         "{text}"
     );
 }
@@ -459,4 +459,29 @@ async fn the_start_of_a_worker_reads_the_closed_tools_of_the_server() {
     assert!(section.contains("- web_search: the last 3 searches failed the same way, with the answer 503"), "{section}");
     assert!(!section.contains("web_fetch"), "{section}");
     assert!(scratchcrew::reach::report(&mcp, "wrong").await.is_err(), "the report needs the token");
+}
+
+#[tokio::test]
+async fn a_site_that_answered_still_goes_out_while_a_filter_closes_others() {
+    let (docs, docs_count) = counted_site(200, "<html><head><title>Docs</title></head><body><p>The manual of the library.</p></body></html>".into()).await;
+    let mut blocked = Vec::new();
+    for _ in 0..4 {
+        blocked.push(counted_site(403, "blocked by the filter\n".into()).await);
+    }
+    let mut names = vec![docs.clone()];
+    names.extend(blocked.iter().map(|(site, _)| site.clone()));
+    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{docs}/first")})).await;
+    assert!(ok && text.contains("The manual of the library."), "{text}");
+    for (site, _) in &blocked[..3] {
+        let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{site}/page")})).await;
+        assert!(!ok && text.contains("the site answered 403"), "{text}");
+    }
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{docs}/second")})).await;
+    assert!(ok && text.contains("The manual of the library."), "the site that answered before still goes out: {text}");
+    assert_eq!(docs_count.load(Ordering::SeqCst), 2);
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/page", blocked[3].0)})).await;
+    assert!(!ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites"), "{text}");
+    assert!(text.contains(&format!("These sites answered before, and their calls still go out: {docs}.")), "{text}");
+    assert_eq!(blocked[3].1.load(Ordering::SeqCst), 0, "a new site is answered at once");
 }

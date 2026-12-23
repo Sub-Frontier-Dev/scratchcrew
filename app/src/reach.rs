@@ -2,7 +2,8 @@
 //! arguments of a call: a closed way to the web, or a search server that does not answer. It owns
 //! the rule. After `SAME_FAILURES` failures in a row, for as many different keys and with one cause,
 //! the tool counts as closed: for `RECHECK` after the last failure it does not try again, and it
-//! answers at once with the cause. A call that reaches the other side opens it again. Users: the
+//! answers at once with the cause. A key that answered before still goes out, because a filter can
+//! close some sites and let others through. A call that reaches a new key opens it again. Users: the
 //! tools web_fetch, web_search and code_index in `server.rs`, and the first message of a worker
 //! (`delegate`), through the page `/reach` of the server. The texts are in `worker/prompts/web.md`.
 
@@ -23,6 +24,10 @@ pub const SAME_FAILURES: usize = 3;
 pub const RECHECK: Duration = Duration::from_secs(300);
 /// The most keys that a run of failures remembers.
 const MOST_KEYS: usize = 64;
+/// The most keys that answered which the memory keeps. The oldest goes first.
+const MOST_REACHED: usize = 256;
+/// The most keys that answered which a text names.
+const MOST_SHOWN: usize = 10;
 /// The page `/reach` of the server.
 pub const PAGE: &str = "reach";
 
@@ -95,6 +100,9 @@ pub struct Closed {
     pub calls: usize,
     /// The different keys among them: sites or searches.
     pub keys: usize,
+    /// Keys that answered before, the latest first: their calls still go out. At most `MOST_SHOWN`.
+    #[serde(default)]
+    pub reached: Vec<String>,
 }
 
 /// The run of failures with one cause since the last call that reached the other side.
@@ -106,12 +114,33 @@ struct Run {
     last: Option<Instant>,
 }
 
-fn record(run: &mut Run, key: &str, outcome: Outcome, now: Instant) {
+/// What a tool knows: the run of failures, and the keys that answered during this process.
+#[derive(Debug, Default)]
+struct Memory {
+    run: Run,
+    /// The oldest first.
+    reached: Vec<String>,
+}
+
+fn record(memory: &mut Memory, key: &str, outcome: Outcome, now: Instant) {
+    let Memory { run, reached } = memory;
     let Outcome::Failed(cause) = outcome else {
-        *run = Run::default();
+        // A key that answered before goes out while the tool is closed, and its answer shows
+        // nothing about the other keys.
+        let let_through = closed(run, now).is_some() && reached.iter().any(|k| k == key);
+        if !let_through {
+            *run = Run::default();
+        }
+        reached.retain(|k| k != key);
+        if reached.len() >= MOST_REACHED {
+            reached.remove(0);
+        }
+        reached.push(key.to_string());
         return;
     };
-    if run.cause != Some(cause) {
+    if run.cause == Some(cause) {
+        reached.retain(|k| k != key);
+    } else {
         *run = Run { cause: Some(cause), ..Run::default() };
     }
     if !run.keys.iter().any(|k| k == key) && run.keys.len() < MOST_KEYS {
@@ -123,17 +152,28 @@ fn record(run: &mut Run, key: &str, outcome: Outcome, now: Instant) {
 
 fn closed(run: &Run, now: Instant) -> Option<Closed> {
     let (cause, last) = (run.cause?, run.last?);
-    (run.keys.len() >= SAME_FAILURES && now.duration_since(last) < RECHECK).then_some(Closed { cause, calls: run.calls, keys: run.keys.len() })
+    (run.keys.len() >= SAME_FAILURES && now.duration_since(last) < RECHECK).then_some(Closed { cause, calls: run.calls, keys: run.keys.len(), reached: Vec::new() })
+}
+
+/// The evidence if a call for `key` is answered at once. None: the call goes out. A call whose key
+/// is unknown is answered at once while the tool is closed.
+fn refuses(memory: &Memory, key: Option<&str>, now: Instant) -> Option<Closed> {
+    let closed = closed(&memory.run, now)?;
+    if key.is_some_and(|key| memory.reached.iter().any(|k| k == key)) {
+        return None;
+    }
+    Some(Closed { reached: memory.reached.iter().rev().take(MOST_SHOWN).cloned().collect(), ..closed })
 }
 
 /// The memory of one tool, or of the tools that share one way.
 #[derive(Debug, Default)]
-pub struct Reach(Mutex<Run>);
+pub struct Reach(Mutex<Memory>);
 
 impl Reach {
-    /// The evidence if the tool is closed now. None: the next call goes out.
-    pub fn closed(&self) -> Option<Closed> {
-        closed(&self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), Instant::now())
+    /// The evidence if a call for `key` is answered at once. None: the call goes out. Without a key,
+    /// whether the tool is closed for a key that never answered.
+    pub fn refuses(&self, key: Option<&str>) -> Option<Closed> {
+        refuses(&self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, Instant::now())
     }
 
     /// Counts what a call for `key` found.
@@ -183,9 +223,19 @@ impl Texts {
         self.0.get(part, &[("CALLS", &closed.calls.to_string()), ("KEYS", &closed.keys.to_string()), ("CAUSE", &self.cause(closed.cause))])
     }
 
+    /// The sentence that names the sites that answered before, or nothing.
+    fn reached(&self, closed: &Closed) -> String {
+        if closed.reached.is_empty() {
+            return String::new();
+        }
+        self.0.get("reached", &[("SITES", &closed.reached.join(", "))])
+    }
+
     /// The answer of `tool` in place of a call over the closed way to the web.
     pub fn web_closed(&self, tool: &str, closed: &Closed) -> String {
-        self.0.get("web-closed", &[("TOOL", tool), ("EVIDENCE", &self.evidence("evidence-web", closed)), ("INSTEAD", &self.0.get("instead", &[]))])
+        let values = [("TOOL", tool), ("EVIDENCE", &self.evidence("evidence-web", closed)), ("REACHED", &self.reached(closed)), ("INSTEAD", &self.0.get("instead", &[]))];
+        // An empty REACHED leaves two spaces.
+        self.0.get("web-closed", &values).replace("  ", " ")
     }
 
     /// The answer of web_search in place of a call of the closed search server.
@@ -198,7 +248,7 @@ impl Texts {
     pub fn start(&self, report: &Report, search_answered: bool) -> Option<String> {
         let mut lines = Vec::new();
         if let Some(web) = &report.web {
-            lines.push(self.0.get("start-web", &[("EVIDENCE", &self.evidence("evidence-web", web))]));
+            lines.push(self.0.get("start-web", &[("EVIDENCE", &self.evidence("evidence-web", web)), ("REACHED", &self.reached(web))]).trim_end().to_string());
         }
         match (&report.search, search_answered) {
             (Some(search), _) => lines.push(self.0.get("start-search", &[("EVIDENCE", &self.evidence("evidence-search", search))])),
@@ -215,22 +265,26 @@ mod tests {
 
     const BLOCKED: Cause = Cause::Answer { status: 403, page: 1 };
 
+    fn shut(memory: &Memory, now: Instant) -> Option<Closed> {
+        refuses(memory, None, now)
+    }
+
     #[test]
     fn the_same_failure_from_different_keys_closes_a_tool_for_a_while() {
         let start = Instant::now();
-        let mut run = Run::default();
-        record(&mut run, "a:443", Outcome::Failed(BLOCKED), start);
-        record(&mut run, "a:443", Outcome::Failed(BLOCKED), start);
-        record(&mut run, "b:443", Outcome::Failed(BLOCKED), start);
-        assert_eq!(closed(&run, start), None, "three calls, but to two sites");
-        record(&mut run, "c:443", Outcome::Failed(BLOCKED), start);
-        assert_eq!(closed(&run, start), Some(Closed { cause: BLOCKED, calls: 4, keys: 3 }));
-        assert!(closed(&run, start + RECHECK - Duration::from_secs(1)).is_some());
-        assert_eq!(closed(&run, start + RECHECK), None, "after a while one call goes out");
-        record(&mut run, "d:443", Outcome::Failed(BLOCKED), start + RECHECK);
-        assert!(closed(&run, start + RECHECK).is_some(), "the same failure closes it again at once");
-        record(&mut run, "e:443", Outcome::Reached, start + RECHECK);
-        assert_eq!(closed(&run, start + RECHECK), None, "a call that reached its site opens it");
+        let mut memory = Memory::default();
+        record(&mut memory, "a:443", Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "a:443", Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "b:443", Outcome::Failed(BLOCKED), start);
+        assert_eq!(shut(&memory, start), None, "three calls, but to two sites");
+        record(&mut memory, "c:443", Outcome::Failed(BLOCKED), start);
+        assert_eq!(shut(&memory, start), Some(Closed { cause: BLOCKED, calls: 4, keys: 3, reached: vec![] }));
+        assert!(shut(&memory, start + RECHECK - Duration::from_secs(1)).is_some());
+        assert_eq!(shut(&memory, start + RECHECK), None, "after a while one call goes out");
+        record(&mut memory, "d:443", Outcome::Failed(BLOCKED), start + RECHECK);
+        assert!(shut(&memory, start + RECHECK).is_some(), "the same failure closes it again at once");
+        record(&mut memory, "e:443", Outcome::Reached, start + RECHECK);
+        assert_eq!(shut(&memory, start + RECHECK), None, "a call that reached a new site opens it");
     }
 
     #[test]
@@ -241,17 +295,58 @@ mod tests {
             vec![("a", Outcome::Failed(BLOCKED)), ("b", Outcome::Failed(BLOCKED)), ("c", Outcome::Reached), ("d", Outcome::Failed(BLOCKED))],
             vec![("a", Outcome::Failed(Cause::NoName)), ("b", Outcome::Failed(Cause::Timeout)), ("c", Outcome::Failed(Cause::NoName))],
         ] {
-            let mut run = Run::default();
+            let mut memory = Memory::default();
             for (key, outcome) in &outcomes {
-                record(&mut run, key, *outcome, now);
+                record(&mut memory, key, *outcome, now);
             }
-            assert_eq!(closed(&run, now), None, "{outcomes:?}");
+            assert_eq!(shut(&memory, now), None, "{outcomes:?}");
         }
-        let mut run = Run::default();
+        let mut memory = Memory::default();
         for key in ["a", "b", "c"] {
-            record(&mut run, key, Outcome::Failed(Cause::NoName), now);
+            record(&mut memory, key, Outcome::Failed(Cause::NoName), now);
         }
-        assert_eq!(closed(&run, now), Some(Closed { cause: Cause::NoName, calls: 3, keys: 3 }), "no name resolves for three sites");
+        assert_eq!(shut(&memory, now), Some(Closed { cause: Cause::NoName, calls: 3, keys: 3, reached: vec![] }), "no name resolves for three sites");
+    }
+
+    #[test]
+    fn a_site_that_answered_still_goes_out_while_a_filter_closes_others() {
+        let now = Instant::now();
+        let reached = Outcome::Reached;
+        let blocked = Outcome::Failed(BLOCKED);
+        // Each case: the calls before, then the key asked and whether it is answered at once.
+        type Case<'a> = (Vec<(&'a str, Outcome)>, &'a str, bool, &'a str);
+        let cases: Vec<Case> = vec![
+            (vec![("docs", reached), ("b", blocked), ("c", blocked), ("d", blocked)], "docs", false, "a site that answered goes out"),
+            (vec![("docs", reached), ("b", blocked), ("c", blocked), ("d", blocked)], "e", true, "a new site is answered at once"),
+            (vec![("docs", reached), ("b", blocked), ("c", blocked), ("d", blocked), ("docs", reached)], "e", true, "its answer does not open the tool for others"),
+            (
+                vec![("docs", reached), ("b", blocked), ("c", blocked), ("d", blocked), ("docs", blocked)],
+                "docs",
+                true,
+                "a site that fails with the cause of the run leaves the set",
+            ),
+            (vec![("docs", reached), ("b", blocked), ("c", blocked), ("d", blocked), ("docs", Outcome::Failed(Cause::Timeout))], "e", false, "another cause starts a new run"),
+            (vec![("b", blocked), ("c", blocked), ("d", blocked)], "b", true, "a site that only failed is answered at once"),
+        ];
+        for (calls, asked, at_once, case) in cases {
+            let mut memory = Memory::default();
+            for (key, outcome) in calls {
+                record(&mut memory, key, outcome, now);
+            }
+            assert_eq!(refuses(&memory, Some(asked), now).is_some(), at_once, "{case}");
+        }
+        let mut memory = Memory::default();
+        for key in (0..MOST_REACHED + 1).map(|n| format!("site-{n}")) {
+            record(&mut memory, &key, reached, now);
+        }
+        for key in ["b", "c", "d"] {
+            record(&mut memory, key, blocked, now);
+        }
+        assert!(refuses(&memory, Some("site-0"), now).is_some(), "the oldest site left the bounded set");
+        assert!(refuses(&memory, Some("site-1"), now).is_none());
+        let shown = refuses(&memory, None, now).unwrap().reached;
+        assert_eq!(shown.len(), MOST_SHOWN);
+        assert_eq!(shown[0], format!("site-{MOST_REACHED}"), "the latest first");
     }
 
     #[test]
@@ -266,17 +361,29 @@ mod tests {
     #[test]
     fn the_texts_name_the_cause_and_the_way_instead() {
         let texts = Texts::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
-        let closed = Closed { cause: Cause::Answer { status: 403, page: 7 }, calls: 5, keys: 3 };
+        let closed = Closed { cause: Cause::Answer { status: 403, page: 7 }, calls: 5, keys: 3, reached: vec![] };
         let answer = texts.web_closed("web_fetch", &closed);
-        assert!(answer.starts_with("web_fetch did not try the web: the last 5 calls of web_fetch, to 3 different sites, failed the same way, with the answer 403"), "{answer}");
-        assert!(answer.contains("code_index with a folder on this computer"), "{answer}");
-        let search = texts.search_closed(&Closed { cause: Cause::Refused, calls: 3, keys: 3 });
+        assert_eq!(
+            answer,
+            "web_fetch did not try this address: the last 5 calls of web_fetch, to 3 different sites, failed the same way, with the answer 403 and the same page each time. \
+             So a filter or the network closes the web here, at least for sites that no call reached before. Such an address fails the same way, and so does a command \
+             that downloads from it. Do not try new addresses. Use the sources on this computer: the files of the repository, the libraries that the code index lists, \
+             and code_index with a folder on this computer."
+        );
+        let partly = Closed { reached: vec!["docs.example:443".into(), "api.example:443".into()], ..closed.clone() };
+        let answer = texts.web_closed("code_index", &partly);
+        assert!(
+            answer.contains("Do not try new addresses. These sites answered before, and their calls still go out: docs.example:443, api.example:443. Use the sources"),
+            "{answer}"
+        );
+        let search = texts.search_closed(&Closed { cause: Cause::Refused, calls: 3, keys: 3, reached: vec![] });
         assert!(search.starts_with("web_search did not ask the search server: the last 3 searches failed the same way, because the connection is refused."), "{search}");
         assert_eq!(texts.start(&Report::default(), true), None, "all tools work");
         let start = texts.start(&Report { web: Some(closed), search: None }, false).unwrap();
         assert!(start.starts_with("## The web\n\n"), "{start}");
         assert!(start.contains("- the web: the last 5 calls of web_fetch"), "{start}");
-        assert!(start.contains("commands that download from the web fail the same way."), "{start}");
-        assert!(start.contains("- web_search: the search server did not answer at the start of this worker."), "{start}");
+        assert!(start.contains("in commands that download from the web.\n- web_search: the search server did not answer at the start of this worker."), "{start}");
+        let start = texts.start(&Report { web: Some(partly), search: None }, true).unwrap();
+        assert!(start.contains("from the web. These sites answered before, and their calls still go out: docs.example:443, api.example:443.\n"), "{start}");
     }
 }

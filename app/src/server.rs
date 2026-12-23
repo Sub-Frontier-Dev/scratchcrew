@@ -79,7 +79,8 @@ impl App {
         if let Some(page) = self.fetcher.cache.get(url).await {
             return Ok(page);
         }
-        if let Some(closed) = self.web.closed() {
+        let site = site(url);
+        if let Some(closed) = self.web.refuses(site.as_deref()) {
             return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed)));
         }
         let read = self.page(url).await;
@@ -87,7 +88,7 @@ impl App {
             Ok(_) => Some(reach::Outcome::Reached),
             Err(unread) => unread.reach,
         };
-        if let (Some(site), Some(outcome)) = (site(url), outcome) {
+        if let (Some(site), Some(outcome)) = (site, outcome) {
             self.web.record(&site, outcome);
         }
         read.map_err(|unread| unread.text)
@@ -99,14 +100,14 @@ impl App {
 
     /// The answer of code_index in place of a call that would go over the closed way to the web.
     fn index_over_closed_web(&self, arguments: &JsonObject) -> Option<String> {
-        let source = arguments.get("source").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
-        let closed = self.web.closed().filter(|_| source)?;
+        let source = arguments.get("source").and_then(Value::as_str).filter(|s| !s.trim().is_empty())?;
+        let closed = self.web.refuses(site(source.trim()).as_deref())?;
         Some(self.closed_text(|texts| texts.web_closed("code_index", &closed)))
     }
 
     /// The tools that are closed now, for the page `/reach`.
     fn reach(&self) -> reach::Report {
-        reach::Report { web: self.web.closed(), search: self.search.reach.closed() }
+        reach::Report { web: self.web.refuses(None), search: self.search.reach.refuses(None) }
     }
 
     async fn web_fetch(&self, arguments: JsonObject) -> Result<String, String> {

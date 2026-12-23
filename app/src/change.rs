@@ -85,8 +85,9 @@ fn new_side(header: &str) -> Option<Lines> {
 fn output_folders(paths: &[String], old: &BTreeSet<String>) -> Vec<String> {
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
     for path in paths {
-        if let Some((slash, _)) = path.match_indices('/').find(|(slash, _)| !old.contains(&path[..*slash])) {
-            *count.entry(format!("{}/", &path[..slash])).or_default() += 1;
+        let folders = path.match_indices('/').filter_map(|(slash, _)| path.get(..slash));
+        if let Some(folder) = folders.into_iter().find(|folder| !old.contains(*folder)) {
+            *count.entry(format!("{folder}/")).or_default() += 1;
         }
     }
     count.into_iter().filter(|(_, n)| *n > OUTPUT_FILES).map(|(folder, _)| folder).collect()

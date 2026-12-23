@@ -169,9 +169,9 @@ impl Dash {
             let id = record["message"]["id"].as_str().unwrap_or("").to_string();
             let lengths = Lengths::of_claude(&record["message"]["content"]);
             if !id.is_empty()
-                && let Some(&at) = by_id.get(&id)
+                && let Some(answer) = by_id.get(&id).and_then(|&at| answers.get_mut(at))
             {
-                answers[at].1 = answers[at].1.plus(lengths);
+                answer.1 = answer.1.plus(lengths);
                 continue;
             }
             let usage = &record["message"]["usage"];

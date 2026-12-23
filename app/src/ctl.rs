@@ -63,7 +63,7 @@ pub fn pick_gpu(choice: &GpuChoice, mut nodes: Vec<Gpu>) -> Result<Gpu> {
         }
     };
     match found {
-        Some(i) if matches!(nodes[i].vendor, "amd" | "intel") => Ok(nodes.swap_remove(i)),
+        Some(i) if nodes.get(i).is_some_and(|node| matches!(node.vendor, "amd" | "intel")) => Ok(nodes.swap_remove(i)),
         _ => bail!(
             "no usable AMD or Intel card for gpu = \"{choice}\". Found: {}. If scratchcrew runs in a container, that one needs the option --device with the render node of the card (docs/container.md)",
             if list.is_empty() { "none" } else { &list }

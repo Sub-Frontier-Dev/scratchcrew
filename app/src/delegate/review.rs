@@ -91,7 +91,7 @@ fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> R
             "the reviewer ended with {} and {}:\n{}",
             done.status,
             if review.trim().is_empty() { "no report" } else { "a report" },
-            lines[lines.len().saturating_sub(5)..].join("\n")
+            lines.get(lines.len().saturating_sub(5)..).unwrap_or_default().join("\n")
         );
     }
     Ok(review)

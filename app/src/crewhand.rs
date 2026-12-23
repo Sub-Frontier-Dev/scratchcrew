@@ -537,13 +537,8 @@ pub fn persona_text(worker_dir: &Path, main: &Persona, helpers: &[(Persona, Opti
 /// seconds. None for 0, which means no limit to `timeout`.
 pub fn timeout_secs(text: &str) -> Result<Option<u64>> {
     let text = text.trim();
-    let (number, factor) = match text.char_indices().last() {
-        Some((at, 's')) => (&text[..at], 1.0),
-        Some((at, 'm')) => (&text[..at], 60.0),
-        Some((at, 'h')) => (&text[..at], 3600.0),
-        Some((at, 'd')) => (&text[..at], 86_400.0),
-        _ => (text, 1.0),
-    };
+    let units = [('s', 1.0), ('m', 60.0), ('h', 3600.0), ('d', 86_400.0)];
+    let (number, factor) = units.iter().find_map(|(unit, factor)| Some((text.strip_suffix(*unit)?, *factor))).unwrap_or((text, 1.0));
     let value: f64 = number.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0).with_context(|| format!("the hard limit {text} is no duration of timeout"))?;
     Ok((value > 0.0).then(|| (value * factor).ceil() as u64))
 }

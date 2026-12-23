@@ -42,8 +42,8 @@ fn command_text(root: u32, children: &std::collections::HashMap<u32, Vec<u32>>) 
 fn own_tree(top: u32, children: &std::collections::HashMap<u32, Vec<u32>>, is_worker: &dyn Fn(u32) -> bool) -> Vec<u32> {
     let mut all = vec![top];
     let mut at = 0;
-    while at < all.len() {
-        let next: Vec<u32> = children.get(&all[at]).into_iter().flatten().copied().filter(|c| !is_worker(*c)).collect();
+    while let Some(parent) = all.get(at) {
+        let next: Vec<u32> = children.get(parent).into_iter().flatten().copied().filter(|c| !is_worker(*c)).collect();
         all.extend(next);
         at += 1;
     }

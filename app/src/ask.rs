@@ -182,7 +182,7 @@ fn entries(text: &str) -> Vec<(u64, Option<u64>, &str)> {
         let end = heads.get(i + 1).and_then(|h| h.get(0)).map_or(text.len(), |m| m.start());
         let number = head[1].parse().unwrap_or(0);
         let asker = head[2].strip_prefix("task ").and_then(|rest| rest.split(',').next()).and_then(|n| n.trim().parse().ok());
-        out.push((number, asker, &text[start..end]));
+        out.push((number, asker, text.get(start..end).unwrap_or_default()));
     }
     out
 }
@@ -204,7 +204,7 @@ pub fn outline(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (at, line) in lines.iter().enumerate() {
         let Some(head) = ANSWER_HEAD.captures(line) else { continue };
-        let rest = lines[at + 1..].iter().take_while(|l| !ANSWER_HEAD.is_match(l));
+        let rest = lines.iter().skip(at + 1).take_while(|l| !ANSWER_HEAD.is_match(l));
         let question: String = rest.filter_map(|l| l.strip_prefix("> ")).next().unwrap_or_default().chars().take(140).collect();
         out.push(format!("- line {}: Answer {} ({}): {question}", at + 1, &head[1], &head[2]));
     }
@@ -372,7 +372,7 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
     let (ran, answer) = result.context("the planner did not run")?;
     if ran.status != Some(0) || answer.is_empty() {
         let lines: Vec<&str> = ran.err.trim().lines().collect();
-        let why = lines[lines.len().saturating_sub(3)..].join(" ");
+        let why = lines.get(lines.len().saturating_sub(3)..).unwrap_or_default().join(" ");
         let status = ran.status.map_or("none".to_string(), |s| s.to_string());
         return Ok(texts.get("no-answer", &[("STATUS", &status), ("WHY", &why)]));
     }

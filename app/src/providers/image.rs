@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
 use super::{registry, tool};
 
@@ -21,6 +22,19 @@ const NEVER_STARTED: &str = "/scratchcrew-never-started";
 enum Client {
     Podman,
     Docker,
+}
+
+/// The images that a search for a file went through in vain. The next search for the same file looks
+/// only at the images that are new.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Miss {
+    file: PathBuf,
+    images: Vec<String>,
+}
+
+pub enum Search {
+    Found(String),
+    Missed(Miss),
 }
 
 /// The program that talks to the container service: the one of `PATH`, which uses the socket that
@@ -59,12 +73,16 @@ impl Service {
         Ok(Service { program, client })
     }
 
-    /// The image that has `file`, the saved one first. None if no image of the service has it.
-    pub fn holding(&self, file: &Path, saved: Option<&str>) -> Result<Option<String>> {
+    /// The image that has `file`, the saved one first. Images that an earlier miss for the same file went through stay out.
+    pub fn holding(&self, file: &Path, saved: Option<&str>, missed: Option<&Miss>) -> Result<Search> {
         let file = plain(file)?;
         let images = self.images()?;
-        let order = saved.map(String::from).into_iter().chain(images.into_iter().filter(|i| Some(i.as_str()) != saved));
-        Ok(order.into_iter().find(|image| self.has(image, file)))
+        let seen: &[String] = missed.filter(|m| m.file == file).map_or(&[], |m| &m.images);
+        let order = saved.map(String::from).into_iter().chain(images.iter().filter(|i| Some(i.as_str()) != saved).cloned());
+        match order.filter(|image| !seen.contains(image)).find(|image| self.has(image, file)) {
+            Some(image) => Ok(Search::Found(image)),
+            None => Ok(Search::Missed(Miss { file: file.to_path_buf(), images })),
+        }
     }
 
     /// Copy the plain files of `folder` of an image into `target`, without the folder itself. Links,

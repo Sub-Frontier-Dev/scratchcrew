@@ -86,6 +86,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 - `web_search` counts in the same way for its search server, by different searches.
 - While a tool counts as closed, it answers at once. The answer names the cause and the sources on this computer. `code_index` of a web address answers at once too.
 - A few minutes after the last failure, one call tries again. A call that reaches its site ends the closed state at once.
+- A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. The check of the search server at the start of each worker counts too.
 
 ## Risks
 

@@ -82,6 +82,9 @@ pub struct Start {
     pub retry: u32,
     #[serde(default)]
     pub review: u32,
+    /// Missing in the lines of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<crate::stages::Stage>,
     /// How long each step before the first request of the worker took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<Box<Setup>>,

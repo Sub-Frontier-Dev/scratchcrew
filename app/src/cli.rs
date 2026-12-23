@@ -27,8 +27,8 @@ Variables that a person may set:
                                  every later task of the plan.
   SCRATCHCREW_ASK_SECONDS=N      The time limit of one answer of the planner to ask_planner (900).
   SCRATCHCREW_EVENTS=FILE        The event log for \"scratchcrew dash\". \"none\" writes no log.
-  SCRATCHCREW_QUICK_END=N        A worker that ends within N seconds (120) without a report starts again, up to
-                                 three times. One that ends later without a report goes on in its session.
+  SCRATCHCREW_QUICK_END=N        A worker that ends within N seconds (120) without a report starts again, with
+                                 three starts in all. One that ends later without a report goes on in its session.
   SCRATCHCREW_TIMEOUT=TIME       A hard limit for the worker, such as 45m. Else the role decides.
   SCRATCHCREW_WORKTREES=DIR      The folder of the new work trees (~/.cache/scratchcrew-worktrees).
   CREWHAND_BIN, SCRATCHCREW_URL  The program crewhand, and the address of the scratchcrew server.

@@ -82,7 +82,7 @@ pub enum Route {
 pub fn route(method: &str, target: &str) -> Route {
     let path = target.split('?').next().unwrap_or_default();
     let mut segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if segments.first().is_some_and(|s| s.starts_with('v') && s[1..].chars().all(|c| c.is_ascii_digit() || c == '.')) {
+    if segments.first().and_then(|s| s.strip_prefix('v')).is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.')) {
         segments.remove(0);
     }
     let libpod = segments.first() == Some(&"libpod");

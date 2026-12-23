@@ -564,17 +564,15 @@ pub fn named_paths(text: &str, home: &Path) -> Vec<PathBuf> {
     let chars: Vec<char> = text.chars().collect();
     let mut found = BTreeSet::new();
     let mut i = 0;
-    while i < chars.len() {
-        let starts = (chars[i] == '/' || chars[i] == '~') && (i == 0 || chars[i - 1].is_whitespace() || "`\"'(".contains(chars[i - 1]));
+    while let Some(&first) = chars.get(i) {
+        let before = i.checked_sub(1).and_then(|before| chars.get(before));
+        let starts = (first == '/' || first == '~') && before.is_none_or(|c| c.is_whitespace() || "`\"'(".contains(*c));
         if !starts {
             i += 1;
             continue;
         }
-        let mut end = i + 1;
-        while end < chars.len() && part(chars[end]) {
-            end += 1;
-        }
-        let word: String = chars[i..end].iter().collect();
+        let end = i + 1 + chars.iter().skip(i + 1).take_while(|c| part(**c)).count();
+        let word: String = chars.iter().take(end).skip(i).collect();
         i = end;
         let word = word.trim_end_matches(['.', ',', ')']);
         if word.len() < 2 {

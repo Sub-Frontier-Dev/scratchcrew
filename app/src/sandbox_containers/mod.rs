@@ -83,7 +83,7 @@ async fn read_head(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<(Vec<
         if n == 0 {
             return if buffer.is_empty() { Ok(None) } else { bail!("the call ended inside its head") };
         }
-        buffer.extend_from_slice(&chunk[..n]);
+        buffer.extend_from_slice(chunk.get(..n).unwrap_or_default());
     }
 }
 
@@ -92,7 +92,7 @@ async fn read_body(stream: &mut (impl AsyncRead + Unpin), head: &Head, mut rest:
     let length: usize = if chunked { 0 } else { head.header("Content-Length").map_or(Ok(0), str::parse).context("a wrong Content-Length")? };
     let mut chunk = [0u8; 8192];
     loop {
-        let done = if chunked { dechunk(&rest)? } else { (rest.len() >= length).then(|| rest[..length].to_vec()) };
+        let done = if chunked { dechunk(&rest)? } else { rest.get(..length).map(<[u8]>::to_vec) };
         if let Some(body) = done {
             return Ok(body);
         }
@@ -103,7 +103,7 @@ async fn read_body(stream: &mut (impl AsyncRead + Unpin), head: &Head, mut rest:
         if n == 0 {
             bail!("the call ended inside its body");
         }
-        rest.extend_from_slice(&chunk[..n]);
+        rest.extend_from_slice(chunk.get(..n).unwrap_or_default());
     }
 }
 
@@ -196,12 +196,14 @@ fn succeeded(answer: &[u8]) -> bool {
 }
 
 fn made_id(answer: &[u8]) -> Option<String> {
-    let end = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = Head::parse(&answer[..end]).ok()?;
+    const HEAD_END: &[u8] = b"\r\n\r\n";
+    let end = answer.windows(HEAD_END.len()).position(|w| w == HEAD_END)?;
+    let (head, rest) = answer.split_at(end);
+    let head = Head::parse(head).ok()?;
     if !succeeded(answer) {
         return None;
     }
-    let rest = &answer[end + 4..];
+    let rest = rest.get(HEAD_END.len()..)?;
     let body = if head.header("Transfer-Encoding").is_some() { dechunk(rest).ok()?? } else { rest.to_vec() };
     let value: Value = serde_json::from_slice(&body).ok()?;
     value.get("Id").or_else(|| value.get("id")).and_then(Value::as_str).map(String::from)

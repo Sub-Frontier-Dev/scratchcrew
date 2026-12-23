@@ -18,6 +18,7 @@ fn bwrap_args(args: &[String]) -> Result<Vec<String>> {
     let own = args.iter().take_while(|a| a.starts_with(HIDE) || a.starts_with(SHOW) || a.starts_with(SHOW_READ_ONLY)).count();
     let (options, rest) = args.split_at(own);
     let Some(end) = rest.iter().position(|a| a == "--") else { bail!("the arguments of bwrap have no `--` before the command") };
+    let (profile, command) = rest.split_at(end);
     let mut mounts = Vec::new();
     for (prefix, mount) in [(HIDE, "--tmpfs"), (SHOW, "--bind"), (SHOW_READ_ONLY, "--ro-bind")] {
         for path in options.iter().filter_map(|o| o.strip_prefix(prefix)) {
@@ -28,7 +29,7 @@ fn bwrap_args(args: &[String]) -> Result<Vec<String>> {
             }
         }
     }
-    Ok([&rest[..end], &mounts, &rest[end..]].concat())
+    Ok([profile, &mounts, command].concat())
 }
 
 pub(crate) fn main(args: &[String]) -> i32 {

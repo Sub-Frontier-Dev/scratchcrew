@@ -3,7 +3,7 @@
 //! of the project. The facts of a plan run here too. A command comes from a plan that a model wrote, so
 //! without a working bwrap none runs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result};
@@ -29,7 +29,8 @@ pub struct Check {
     pub commands: Vec<String>,
 }
 
-/// Runs the commands and gives the exit status of the first that fails, or 0.
+/// Runs the commands and gives the exit status of the first that fails, or 0. A sandbox that cannot be
+/// set up as the role demands runs no command, and says why, as a command that cannot start.
 pub fn run(config: &Config, check: &Check) -> Result<i32> {
     if !crate::sandbox_run::bwrap_works() {
         eprintln!("{}bwrap does not work here, so the check does not run. scratchcrew doctor says how to fix it", crate::sandbox_run::FAILURE);
@@ -37,6 +38,36 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
     }
     let left = Leftovers::watch();
     let _guard = Guard(left.clone());
+    let sandbox = match set_up(config, check, &left) {
+        Ok(sandbox) => sandbox,
+        Err(error) => {
+            eprintln!("{}{error:#}, so the check does not run", crate::sandbox_run::FAILURE);
+            return Ok(crate::sandbox_run::CANNOT_START);
+        }
+    };
+    let mut status = 0;
+    for line in &check.commands {
+        let mut command = Command::new(&sandbox.wrapper);
+        sandbox.vars.give(&mut command);
+        command.args(crate::sandbox_run::PROFILE).arg("--bind").args([&sandbox.work, &sandbox.work]).arg("--chdir").arg(&sandbox.work);
+        command.args(["--", "bash", "-o", "errexit", "-o", "pipefail", "-c", line]).current_dir(&sandbox.work);
+        status = super::turns::status_of(command.status().with_context(|| format!("cannot run {}", sandbox.wrapper.display()))?);
+        if status != 0 {
+            break;
+        }
+    }
+    left.hold();
+    Ok(status)
+}
+
+/// The sandbox of the commands of a check: its runner, its work tree and the variables of its room.
+struct Sandbox {
+    wrapper: PathBuf,
+    work: PathBuf,
+    vars: Vars,
+}
+
+fn set_up(config: &Config, check: &Check, left: &Leftovers) -> Result<Sandbox> {
     let find = |path: &Path| path.canonicalize().with_context(|| format!("cannot find {}", path.display()));
     let (repo, work, worker_dir) = (find(&check.repo)?, find(&check.work)?, find(&config.worker_dir)?);
     let scratchcrew = crate::procs::own_program()?;
@@ -50,20 +81,6 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
     // One network for the whole check, where the container socket of its room serves the fixed
     // ports of its containers.
     sandbox::network(&mut vars, &scratchcrew)?;
-    let room = sandbox::writing_room(&vars, &scratchcrew, &work, &left)?;
-    let wrapper = crate::harness::sandbox_wrapper(&worker_dir);
-    let in_room = sandbox::in_room(&vars, &room)?;
-    let mut status = 0;
-    for line in &check.commands {
-        let mut command = Command::new(&wrapper);
-        in_room.give(&mut command);
-        command.args(crate::sandbox_run::PROFILE).arg("--bind").args([&work, &work]).arg("--chdir").arg(&work);
-        command.args(["--", "bash", "-o", "errexit", "-o", "pipefail", "-c", line]).current_dir(&work);
-        status = super::turns::status_of(command.status().with_context(|| format!("cannot run {}", wrapper.display()))?);
-        if status != 0 {
-            break;
-        }
-    }
-    left.hold();
-    Ok(status)
+    let room = sandbox::writing_room(&vars, &scratchcrew, &work, left)?;
+    Ok(Sandbox { wrapper: crate::harness::sandbox_wrapper(&worker_dir), vars: sandbox::in_room(&vars, &room)?, work })
 }

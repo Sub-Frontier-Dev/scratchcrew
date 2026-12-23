@@ -29,6 +29,15 @@ service() { # role
 }
 grep -q service-seen <<<"$(service coder)" || fail "the check of a role with containers gets no container service: $(service coder)"
 grep -q no-service <<<"$(service reviewer)" || fail "the check of a role without containers gets the container service: $(service reviewer)"
+# A check whose sandbox cannot be set up as its role demands, here with a pasta that refuses "auto",
+# runs nothing and says why, as a command that cannot start.
+mkdir "$dir/old-pasta" && printf '#!/bin/sh\ncase "$*" in *auto*) echo "Invalid port specifier: auto" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(command -v pasta)" >"$dir/old-pasta/pasta"
+chmod +x "$dir/old-pasta/pasta" && mkdir "$dir/cfg-own" && printf '[sandbox]\ncontainers = ["coder"]\n' >"$dir/cfg-own/scratchcrew.toml"
+status=0
+out=$(cd "$fake/check" && env -u CONTAINER_HOST HOME="$fake" PATH="$dir/old-pasta:$PATH" DOCKER_HOST="unix://$socket" SCRATCHCREW_CONFIG_DIR="$dir/cfg-own" \
+  "$scratchcrew" check --role coder "$fake/work" "$fake/check" 'touch unchecked' 2>&1) || status=$?
+[ "$status" = 126 ] && [ ! -e "$fake/check/unchecked" ] || fail "a check whose sandbox cannot be set up ran or failed as a check (status $status): $out"
+grep -q '^scratchcrew-sandbox: .*so the check does not run' <<<"$out" && grep -q 'Update the package passt' <<<"$out" || fail "a check that cannot start does not say why: $out"
 # Without a working bwrap, a check does not run at all.
 mkdir "$dir/broken" && printf '#!/bin/sh\nexit 1\n' >"$dir/broken/bwrap" && chmod +x "$dir/broken/bwrap"
 status=0

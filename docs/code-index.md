@@ -33,6 +33,8 @@ The command prints the project names of the libraries. With `--build`, a provide
 
 Build the index again after a change of a build file. scratchcrew does this before each worker starts. A worker does it after a command that changed a build file. `scratchcrew run` and `scratchcrew take` do it when a change that they merge holds a build file.
 
+A project can build in a container image of its own, so that the libraries lie in the image and not on your computer. For such a project, a provider can read the libraries out of the image. See [Libraries in the image of a build](providers.md#libraries-in-the-image-of-a-build).
+
 ## Look something up
 
 | Command | Result |

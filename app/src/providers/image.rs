@@ -120,7 +120,14 @@ impl Service {
         let stream = child.stdout.take().context("the copy has no output")?;
         let into = target.to_path_buf();
         // The stream ends at the limit, so a folder that is too big fails and never fills the disk.
-        let unpacker = std::thread::spawn(move || registry::unpack_tar(stream.take(registry::LARGEST), &into, 1, registry::LARGEST_SOURCE));
+        let unpacker = std::thread::spawn(move || {
+            let mut stream = stream.take(registry::LARGEST);
+            let unpacked = registry::unpack_tar(&mut stream, &into, 1, registry::LARGEST_SOURCE);
+            // An archive ends at a mark, and its writer can write on behind it, as tar does to fill its
+            // last record. A pipe that closes at the mark would end that writer with a signal.
+            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            unpacked
+        });
         // After a timeout the thread is not joined: a program that left a helper with the stream would hold the join past the limit.
         let status = tool::wait_within(&mut child, "the copy out of the image", self.copy_limit)?;
         let unpacked = unpacker.join().map_err(|_| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
@@ -283,5 +290,25 @@ mod tests {
         let (_folder, service) = hanging("create");
         assert!(service.container("sha256:b01dface").is_err());
         assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
+    }
+
+    #[test]
+    fn a_copy_reads_what_the_program_writes_behind_the_end_of_the_archive() {
+        let folder = Folder::new("scratchcrew-image-unit");
+        folder.file("image/crate/src/lib.rs", "pub fn f() {}\n");
+        let image = folder.0.join("image");
+        // Three writers of one archive: tar as it is, tar with a last record that is larger than a
+        // pipe holds, and a program that writes more zero bytes a moment after the end.
+        let cp = format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  create*) echo c1 ;;\n  'cp c1:/a/plain') tar -C '{0}' -cf - crate ;;\n  'cp c1:/a/padded') tar -b 4096 -C '{0}' -cf - crate ;;\n  'cp c1:/a/late') tar -C '{0}' -cf - crate; sleep 0.3; head -c 65536 /dev/zero ;;\nesac\n",
+            image.display()
+        );
+        let service = Service { program: folder.program("podman", &cp), client: Client::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) };
+        for writer in ["plain", "padded", "late"] {
+            let target = folder.0.join(writer);
+            let copied = service.copy("sha256:b01dface", &Path::new("/a").join(writer), &target);
+            assert!(copied.is_ok(), "{writer}: {:#}", copied.unwrap_err());
+            assert_eq!(std::fs::read_to_string(target.join("src/lib.rs")).unwrap(), "pub fn f() {}\n", "{writer}");
+        }
     }
 }

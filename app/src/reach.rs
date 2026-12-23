@@ -233,7 +233,7 @@ static SERVER: OnceLock<Arc<Reach>> = OnceLock::new();
 
 /// Makes `reach` the way to the web of this process, once.
 pub fn serve(reach: Arc<Reach>) {
-    // A second server in one process, as in tests, keeps the first.
+    #[expect(clippy::let_underscore_must_use, reason = "a second server in one process, as in tests, keeps the first")]
     let _ = SERVER.set(reach);
 }
 

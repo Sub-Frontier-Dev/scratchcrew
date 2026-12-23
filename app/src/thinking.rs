@@ -34,7 +34,7 @@ impl Thinking {
         if output == 0 || lengths.reasoning == 0 {
             return Thinking::default();
         }
-        Thinking { tokens: (output as f64 * lengths.reasoning as f64 / whole as f64).round() as u64, estimated: true }
+        Thinking { tokens: crate::whole((output as f64 * lengths.reasoning as f64 / whole as f64).round()), estimated: true }
     }
 
     /// The thinking of an `assistant/message` or `compaction/summary` record of crewhand, from its

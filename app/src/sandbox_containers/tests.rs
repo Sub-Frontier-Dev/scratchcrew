@@ -29,6 +29,7 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
                 _ => ("200 OK", r#"{"done":true}"#),
             };
             let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            #[expect(clippy::let_underscore_must_use, reason = "a client that closed the connection first is no error")]
             let _ = stream.write_all(reply.as_bytes()).await;
         });
     }
@@ -213,6 +214,8 @@ async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
     assert!(call(&own, &create("/v5.0.0/libpod/containers/create", r#"{"image":"sonarr:4","pod":"plain","env":{"F":"6"}}"#)).await.starts_with("HTTP/1.1 200"));
     assert_eq!(sent(r#""F":"6""#)["user"], Value::Null, "a pod without the label keeps its users");
     std::fs::remove_dir_all(&dir).unwrap();
+    #[expect(clippy::let_underscore_must_use, reason = "the test is over, and the server only gets time to end")]
     let _ = tokio::time::timeout(Duration::from_secs(10), serving).await;
+    #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
     let _ = std::fs::remove_dir_all(base);
 }

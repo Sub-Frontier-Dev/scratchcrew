@@ -14,7 +14,7 @@ const LONG: f64 = 2.0;
 /// of `timebox` minutes. A check or a review is no work session.
 fn long_minutes(job: &Job, at: f64, timebox: u32) -> Option<u64> {
     let minutes = (at - job.started) / 60.0;
-    (matches!(job.kind, Kind::Work | Kind::Fix) && minutes > LONG * f64::from(timebox)).then_some(minutes as u64)
+    (matches!(job.kind, Kind::Work | Kind::Fix) && minutes > LONG * f64::from(timebox)).then_some(crate::whole(minutes))
 }
 
 /// The line that asks the orchestrator to look into the worker `worker` of task `n`.

@@ -265,7 +265,7 @@ impl Runner<'_> {
 
     fn log_to(&self, file: &Path, line: &str) {
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(file) {
-            // A lost line of the log costs only the log, and the run goes on.
+            #[expect(clippy::let_underscore_must_use, reason = "a lost line of the log costs only the log, and the run goes on")]
             let _ = writeln!(f, "{line}");
         }
     }

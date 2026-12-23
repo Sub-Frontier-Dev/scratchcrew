@@ -47,7 +47,7 @@ pub(super) fn wait_within(child: &mut Child, name: &str, limit: Duration) -> Res
             return Ok(status);
         }
         if start.elapsed() > limit {
-            // It can have ended between the two calls.
+            #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
             let _ = child.kill();
             child.wait().with_context(|| format!("cannot wait for {name}"))?;
             bail!("{name} took longer than {limit:?}");
@@ -61,7 +61,7 @@ pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std
     std::thread::spawn(move || {
         let mut text = Vec::new();
         if let Some(mut stream) = stream {
-            // What was read before an error is still the output.
+            #[expect(clippy::let_underscore_must_use, reason = "what was read before an error is still the output")]
             let _ = stream.read_to_end(&mut text);
         }
         text

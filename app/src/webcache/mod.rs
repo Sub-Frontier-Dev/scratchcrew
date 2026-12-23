@@ -326,6 +326,7 @@ async fn keep(shared: Arc<Shared>, worker: Option<String>, mut meta: Meta, mut p
             }
         }
     }
+    #[expect(clippy::let_underscore_must_use, reason = "a part that stays is removed when the store opens")]
     let _ = tokio::fs::remove_file(&part).await;
 }
 
@@ -341,6 +342,7 @@ struct Tee {
 impl Tee {
     fn finish(&mut self) {
         if let Some(sink) = self.sink.take() {
+            #[expect(clippy::let_underscore_must_use, reason = "a keeper that ended does not store the answer, and the client still gets it")]
             let _ = sink.send(Piece::End(self.seen));
         }
     }
@@ -360,6 +362,7 @@ impl HttpBody for Tee {
                     if this.seen > this.limit {
                         this.sink = None;
                     } else if let Some(sink) = &this.sink {
+                        #[expect(clippy::let_underscore_must_use, reason = "a keeper that ended does not store the answer, and the client still gets it")]
                         let _ = sink.send(Piece::Data(data.clone()));
                     }
                 }
@@ -441,6 +444,7 @@ pub async fn serve(options: Options, listener: tokio::net::TcpListener, cancel: 
                 };
                 let usage = shared.store.usage();
                 let flush = shared.clone();
+                #[expect(clippy::let_underscore_must_use, reason = "a flush that failed loses only numbers of the statistics")]
                 let _ = tokio::task::spawn_blocking(move || flush.stats.flush(usage)).await;
                 if stop {
                     break;
@@ -450,6 +454,7 @@ pub async fn serve(options: Options, listener: tokio::net::TcpListener, cancel: 
     };
     let result = proxy.start().await.context("the web cache proxy stopped");
     cancel.cancel();
+    #[expect(clippy::let_underscore_must_use, reason = "the result of the proxy is the result, and the flusher only has to end")]
     let _ = flusher.await;
     result
 }

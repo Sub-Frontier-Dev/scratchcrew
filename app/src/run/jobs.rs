@@ -36,7 +36,7 @@ impl Runner<'_> {
 
     pub(super) fn start_worker(&mut self, n: u64, kind: Kind, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, if kind == Kind::Fix { "fix" } else { "work" });
-        let id = format!("w-{}-r{k}", now() as u64);
+        let id = format!("w-{}-r{k}", crate::clock::now_secs());
         let task = self.state.of(n).clone();
         // A check and a review follow the worker, and their findings go back into its session.
         let mut env: Vec<(&str, String)> = vec![("RESULT", result.display().to_string()), ("SCRATCHCREW_WORKER_ID", id.clone()), ("RESUME_LATER", "1".into())];
@@ -158,7 +158,7 @@ impl Runner<'_> {
 
     pub(super) fn start_review(&mut self, n: u64, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, "review");
-        let id = format!("w-{}-r{k}", now() as u64);
+        let id = format!("w-{}-r{k}", crate::clock::now_secs());
         let task = self.state.of(n).clone();
         let commit = task.merged.clone().context("the task has no merged change")?;
         // The merged change is one commit on the start of the task, which the merge recorded.

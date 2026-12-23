@@ -364,7 +364,7 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
     // The output is read while the program runs, so that a full pipe cannot stop it.
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
-        // A broken pipe only ends the text early.
+        #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
         let _ = stdout.read_to_string(&mut text);
         text
     });
@@ -375,7 +375,7 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
             Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
             _ => {
                 crate::procs::signal(&crate::procs::tree(child.id(), &crate::procs::children()), "KILL");
-                // The program is stopped. The wait only collects its exit.
+                #[expect(clippy::let_underscore_must_use, reason = "the program is stopped, and the wait only collects its exit")]
                 let _ = child.wait();
                 break None;
             }

@@ -73,7 +73,7 @@ fn running(folder: &Path) -> Result<Vec<(PathBuf, Step)>> {
         let path = entry.with_context(|| format!("cannot read {}", folder.display()))?.path();
         let Ok(file) = File::open(&path) else { continue };
         if !flock::held_elsewhere(&file).with_context(|| format!("cannot test the lock of {}", path.display()))? {
-            // Another reader can have removed it in the same moment.
+            #[expect(clippy::let_underscore_must_use, reason = "another reader can have removed it in the same moment")]
             let _ = std::fs::remove_file(&path);
             continue;
         }

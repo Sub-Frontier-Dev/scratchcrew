@@ -240,7 +240,7 @@ fn wait_in_stream(ticket: Ticket, path: String, body: Value) -> Response {
                     slot = &mut waiting => break slot?,
                     _ = tokio::time::sleep(KEEPALIVE) => {
                         let line = Bytes::from_static(b": waiting for the model\n\n");
-                        out.send(Ok(line)).await.map_err(|_| String::new())?;
+                        out.send(Ok(line)).await.map_err(|_closed| String::new())?;
                     }
                 }
             };
@@ -252,7 +252,7 @@ fn wait_in_stream(ticket: Ticket, path: String, body: Value) -> Response {
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(|e| format!("the answer broke off: {e}"))?;
-                out.send(Ok(chunk)).await.map_err(|_| String::new())?;
+                out.send(Ok(chunk)).await.map_err(|_closed| String::new())?;
             }
             Ok::<(), String>(())
         };
@@ -261,6 +261,7 @@ fn wait_in_stream(ticket: Ticket, path: String, body: Value) -> Response {
             result = work => {
                 if let Err(reason) = result && !reason.is_empty() {
                     let event = json!({"error": {"message": reason, "type": "scheduler_error"}});
+                    #[expect(clippy::let_underscore_must_use, reason = "a client that left does not read the error")]
                     let _ = out.send(Ok(Bytes::from(format!("data: {event}\n\n")))).await;
                 }
             }

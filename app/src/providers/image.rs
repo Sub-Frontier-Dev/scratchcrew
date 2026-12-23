@@ -68,6 +68,7 @@ impl Drop for Container<'_> {
         // A container that stays is removed with the room of the role, so a failure here is harmless.
         let removed = Command::new(&self.service.program).args(["rm", "--force", &self.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         if let Ok(mut child) = removed {
+            #[expect(clippy::let_underscore_must_use, reason = "a drop cannot give an error")]
             let _ = tool::wait_within(&mut child, "the removal of a container", self.service.call_limit);
         }
     }
@@ -125,12 +126,13 @@ impl Service {
             let unpacked = registry::unpack_tar(&mut stream, &into, 1, registry::LARGEST_SOURCE);
             // An archive ends at a mark, and its writer can write on behind it, as tar does to fill its
             // last record. A pipe that closes at the mark would end that writer with a signal.
+            #[expect(clippy::let_underscore_must_use, reason = "the archive is whole at its end mark, and what follows is only the fill of the writer")]
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
             unpacked
         });
         // After a timeout the thread is not joined: a program that left a helper with the stream would hold the join past the limit.
         let status = tool::wait_within(&mut child, "the copy out of the image", self.copy_limit)?;
-        let unpacked = unpacker.join().map_err(|_| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
+        let unpacked = unpacker.join().map_err(|_panic| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
         unpacked.with_context(|| format!("cannot read the folder {} of the image {image}, or it is larger than {} bytes", folder.display(), registry::LARGEST))?;
         if !status.success() {
             let errors = String::from_utf8_lossy(&errors.join().unwrap_or_default()).trim().to_string();

@@ -264,7 +264,7 @@ fn run_planner(setup: &Setup, file: &Path, session: Option<&PlanSession>, deadli
     let read = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut text = String::new();
-            // A broken pipe only ends the text early.
+            #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
             let _ = pipe.read_to_string(&mut text);
             text
         })
@@ -288,7 +288,7 @@ fn run_planner(setup: &Setup, file: &Path, session: Option<&PlanSession>, deadli
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
             _ => {
                 stop_tree(pid);
-                // The planner is stopped. The wait only collects its exit.
+                #[expect(clippy::let_underscore_must_use, reason = "the planner is stopped, and the wait only collects its exit")]
                 let _ = child.wait();
                 break None;
             }
@@ -330,7 +330,7 @@ impl TempFolder {
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
-        // The folder holds only the small task files: a failed removal is no error of the tool.
+        #[expect(clippy::let_underscore_must_use, reason = "the folder holds only the small task files, and a failed removal is no error of the tool")]
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

@@ -211,6 +211,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     };
     let served = server::serve(app, listener, cancel).await;
     if let Some(proxy) = proxy {
+        #[expect(clippy::let_underscore_must_use, reason = "the result of the server is the result of the command, and the proxy only has to end")]
         let _ = proxy.await;
     }
     served

@@ -145,7 +145,7 @@ impl Service {
                 log.lock().unwrap().push(format!("{path} {key}").trim().to_string());
                 let (status, body) = answer(&path, &home);
                 let kind = if path.ends_with(".html") { "text/html" } else { "text/plain" };
-                // A client can leave before the end.
+                #[expect(clippy::let_underscore_must_use, reason = "a client can leave before the end")]
                 let _ = write!(stream, "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             }
         });

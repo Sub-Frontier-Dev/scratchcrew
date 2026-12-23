@@ -96,7 +96,7 @@ const DECISION: &str = "json";
 pub fn log_line(log: &Path, line: &str) {
     let time = crate::clock::utc_time(crate::clock::now_secs());
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-        // A lost line of the log costs only the log, and the run goes on.
+        #[expect(clippy::let_underscore_must_use, reason = "a lost line of the log costs only the log, and the run goes on")]
         let _ = writeln!(file, "{time}: {line}");
     }
 }

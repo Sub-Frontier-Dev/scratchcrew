@@ -464,6 +464,7 @@ pub struct ForWorkers {
 
 impl Drop for ForWorkers {
     fn drop(&mut self) {
+        #[expect(clippy::let_underscore_must_use, reason = "a drop cannot give an error")]
         let _ = Room::remove(&self.folders, &self.room.tmp);
     }
 }
@@ -490,6 +491,7 @@ pub fn for_workers(cache: &Path, tree: &Path, reach: &Reach, program: &Path, arg
     match in_room(cache, tree, reach, &room, (program, args)) {
         Ok((command, view)) => Ok(ForWorkers { command, view, room, folders }),
         Err(error) => {
+            #[expect(clippy::let_underscore_must_use, reason = "the error of the setup is the answer")]
             let _ = Room::remove(&folders, &room.tmp);
             Err(error)
         }
@@ -831,6 +833,7 @@ mod tests {
         let written = View { writable: vec![Writable { folder: root.join("m2"), place: None }], ..View::default() };
         assert!(!shown_caches(&caches, &written).contains(&&of_user));
         std::fs::remove_dir_all(root).unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(var);
     }
 }

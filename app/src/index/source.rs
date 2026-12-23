@@ -332,6 +332,7 @@ impl Indexer {
     /// lock of the project, which this holds until the copy is done.
     async fn make_copy(&self, source: &Source, remote: &Remote, name: &str, label: &str, done_file: &Path, lock: crate::flock::Held) -> Result<String> {
         let layout = self.layout();
+        #[expect(clippy::let_underscore_must_use, reason = "a mark that is not there is the usual case before the first copy")]
         let _ = std::fs::remove_file(done_file);
         // The clone of the whole repository stays, for the folders that a lookup indexes later.
         // All folders of one source share it, so it has a lock of its own.
@@ -344,17 +345,21 @@ impl Indexer {
         // Only a source that is indexed one folder at a time needs its clone for later folders. Its
         // lock holds until the clone is gone, so that no folder job copies from it meanwhile.
         if source.path.is_none() && made.is_ok() {
+            #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
             let _ = std::fs::remove_dir_all(&clone);
+            #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
             let _ = std::fs::remove_file(layout.clone_id(&base));
         }
         drop(clone_lock);
         if made.is_err() {
+            #[expect(clippy::let_underscore_must_use, reason = "the error of the copy is the answer")]
             let _ = std::fs::remove_dir_all(&target);
         }
         let (commit, files) = made?;
         let place = source.path.as_ref().map_or(source.place.clone(), |p| format!("{} folder {p}", source.place));
         if let Some(limit) = super::memory::max_source_files().filter(|limit| files > *limit) {
             let folders = folder_sizes(&target);
+            #[expect(clippy::let_underscore_must_use, reason = "the error below is the answer")]
             let _ = std::fs::remove_dir_all(&target);
             bail!("{}", super::memory::too_many_files(&place, files, limit, &folders));
         }
@@ -498,13 +503,16 @@ impl Indexer {
         // The file of the commit, as the layout names it: `<base>.clone-id` next to `<base>.clone`.
         let fetched = clone.with_extension("clone-id");
         if std::fs::read_to_string(&fetched).ok().as_deref() != Some(remote.id.as_str()) || !clone.join(".git").is_dir() {
+            #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
             let _ = std::fs::remove_file(&fetched);
+            #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
             let _ = std::fs::remove_dir_all(clone);
             std::fs::create_dir_all(clone)?;
             git(source, home, None, &["-C", &at, "init", "--quiet"]).await?;
             let fetch = ["-C", &at, "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", &source.url, &remote.fetch];
             let fetched_now = git(source, home, Some(clone), &fetch).await;
             if let Err(e) = fetched_now {
+                #[expect(clippy::let_underscore_must_use, reason = "the error of the fetch is the answer, and the next download starts the clone anew")]
                 let _ = std::fs::remove_dir_all(clone);
                 return Err(e);
             }

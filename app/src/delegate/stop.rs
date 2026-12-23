@@ -99,7 +99,7 @@ async fn end_at(mut signal: Signal, number: i32, left: Arc<Leftovers>) {
         stop_below();
         left.remove();
     });
-    // The process ends either way, with the status of the signal.
+    #[expect(clippy::let_underscore_must_use, reason = "the process ends either way, with the status of the signal")]
     let _ = ended.await;
     std::process::exit(128 + number);
 }

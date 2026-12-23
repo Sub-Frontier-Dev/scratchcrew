@@ -165,9 +165,11 @@ impl Pool {
     pub async fn shutdown(&self) {
         for i in 0..self.slots.len() {
             if self.table()[i].is_some() {
+                #[expect(clippy::let_underscore_must_use, reason = "the connection ends next, with or without a closed page")]
                 let _ = self.call(i, "browser_close", JsonObject::new()).await;
             }
             if let Some(connection) = self.slots[i].connection.lock().await.take() {
+                #[expect(clippy::let_underscore_must_use, reason = "a connection that is gone already needs no end")]
                 let _ = connection.cancel().await;
             }
         }
@@ -267,6 +269,7 @@ impl Pool {
         let slot = ticket.slot;
         let _operation = self.slots[slot].operation.lock().await;
         if ticket.reset {
+            #[expect(clippy::let_underscore_must_use, reason = "a slot without an open page has nothing to close")]
             let _ = self.call(slot, "browser_close", JsonObject::new()).await;
         }
         if matches!(name, "browser_click" | "browser_type" | "browser_press_key") {
@@ -281,6 +284,7 @@ impl Pool {
             && page.starts_with("http")
             && let Err(e) = self.guard.check(&page).await
         {
+            #[expect(clippy::let_underscore_must_use, reason = "the call is refused either way, and the error of the guard is its answer")]
             let _ = self.call(slot, "browser_navigate", object(json!({"url": "about:blank"}))).await;
             return Err(format!("the page moved to an address that is not allowed. {e}"));
         }
@@ -347,6 +351,7 @@ impl Pool {
         let outcome = {
             let _operation = self.slots[slot].operation.lock().await;
             if ticket.reset {
+                #[expect(clippy::let_underscore_must_use, reason = "a slot without an open page has nothing to close")]
                 let _ = self.call(slot, "browser_close", JsonObject::new()).await;
             }
             self.read_in(slot, url.as_str()).await

@@ -490,10 +490,12 @@ impl Indexer {
         if !again && same && (known.contains(&name) || self.projects().await?.contains(&name)) {
             return Ok(name);
         }
+        #[expect(clippy::let_underscore_must_use, reason = "a mark that is not there is the usual case before the first index")]
         let _ = std::fs::remove_file(&done);
         let made = layout.made(&name);
         let mut from = library.clone();
         if let Some(key) = &library.fetch {
+            #[expect(clippy::let_underscore_must_use, reason = "the folder is usually not there, and create_dir_all below fails if it cannot be used")]
             let _ = std::fs::remove_dir_all(&made);
             std::fs::create_dir_all(&made)?;
             let provider = library.provider.as_ref().with_context(|| format!("no provider reported {}", library.name))?;
@@ -504,6 +506,7 @@ impl Indexer {
         // The sources that the provider fetched lie in the folder of the copies, which no worker sees.
         let reach = if library.fetch.is_some() { reach.with(&made) } else { reach.clone() };
         let files = tokio::task::spawn_blocking(move || copy(&from, &target, &reach)).await??;
+        #[expect(clippy::let_underscore_must_use, reason = "a fetched folder that stays is removed before the next fetch")]
         let _ = std::fs::remove_dir_all(&made);
         if files == 0 {
             bail!("no source files");
@@ -522,6 +525,7 @@ impl Indexer {
                 if let Err(e) = self.graph("delete_project", json!({"project": old.project})).await {
                     tracing::debug!("cannot remove {}: {e:#}", old.project);
                 }
+                #[expect(clippy::let_underscore_must_use, reason = "a note that stays is read again by the next run of this function")]
                 let _ = std::fs::remove_file(entry.path());
             }
         }

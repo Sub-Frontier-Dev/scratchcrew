@@ -189,7 +189,9 @@ pub fn snapshot(tree: &Tree, parent: &str) -> Result<String> {
         let made = step(&["write-tree"])?;
         git(At::Tree(tree), &["commit-tree", &made, "-p", parent, "-m", "scratchcrew: change of a worker"])
     })();
+    #[expect(clippy::let_underscore_must_use, reason = "a temporary file that stays does not change the snapshot")]
     let _ = std::fs::remove_file(&index);
+    #[expect(clippy::let_underscore_must_use, reason = "a temporary file that stays does not change the snapshot")]
     let _ = std::fs::remove_file(&excluded);
     made
 }
@@ -401,10 +403,13 @@ pub fn remove_worktree(repo: &Path, worktree: &Path) {
         if let Err(e) = crate::shared_files::remove_tree(&tree.work) {
             eprintln!("scratchcrew: cannot remove the work tree {}: {e}", tree.work.display());
         }
+        #[expect(clippy::let_underscore_must_use, reason = "the prune only tidies the list of work trees")]
         let _ = git(At::Repo(repo), &["worktree", "prune"]);
     }
     if branch.starts_with(WORKER_BRANCH) {
+        #[expect(clippy::let_underscore_must_use, reason = "a branch without a base has no such setting")]
         let _ = git(At::Repo(repo), &["config", "--unset", &format!("branch.{branch}.crewbase")]);
+        #[expect(clippy::let_underscore_must_use, reason = "the work tree is gone, and a branch that stays costs only its name")]
         let _ = git(At::Repo(repo), &["branch", "-D", &branch]);
     }
 }
@@ -414,8 +419,10 @@ pub fn remove_worktree(repo: &Path, worktree: &Path) {
 fn restore_git_file(tree: &Tree) {
     let file = tree.work.join(".git");
     if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_dir()) {
+        #[expect(clippy::let_underscore_must_use, reason = "the write below fails too if the folder stays")]
         let _ = std::fs::remove_dir_all(&file);
     }
+    #[expect(clippy::let_underscore_must_use, reason = "the removal of the work tree below fails and says so if the file could not be written")]
     let _ = crate::shared_files::write_whole(&file, format!("gitdir: {}\n", tree.git_dir.display()).as_bytes());
 }
 
@@ -683,10 +690,13 @@ mod tests {
         // scratchcrew finds the git folder from the repository, and its steps run nothing of the other one.
         let found = Tree::of(&repo, &tree).unwrap();
         snapshot(&found, &start).unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = crate::change::of(&repo, &tree, None);
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = crate::take::changed_files(&repo, &tree);
         assert!(!marker.exists(), "a filter of the git folder of the worker ran outside the sandbox");
         std::fs::write(tree.join("a.txt"), "changed again\n").unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = Command::new("git").arg("-C").arg(&tree).args(["add", "-A"]).output();
         assert!(marker.exists(), "the test does not reach the filter");
         std::fs::remove_file(&marker).unwrap();
@@ -713,10 +723,13 @@ mod tests {
         // A merge of a snapshot puts the nested repository into the index of the work tree as a gitlink.
         git(At::Tree(&found), &["add", "sub"]).unwrap();
         std::fs::write(nested.join("f"), "y\n").unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = run(At::Tree(&found), &["status", "--porcelain"], None);
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = run(At::Tree(&found), &["diff", "--stat"], None);
         assert!(!marker.exists(), "git ran a program of a repository in the work tree");
         // Without the settings of At, git enters it.
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = Command::new("git").arg("-C").arg(&tree).args(["status", "--porcelain"]).output();
         assert!(marker.exists(), "the test does not reach the nested repository");
         std::fs::remove_dir_all(root).unwrap();

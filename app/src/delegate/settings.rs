@@ -47,8 +47,8 @@ impl Settings {
     fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings> {
         let text = |name: &str| get(name).filter(|v| !v.is_empty());
         let on = |name: &str| text(name).is_some_and(|v| v != "0");
-        let number = |name: &str| text(name).map(|v| v.trim().parse::<u64>().map_err(|_| Refused(format!("{name} is not a number: {v}")))).transpose();
-        let file = |name: &str| text(name).map(|v| Path::new(&v).canonicalize().map_err(|_| Refused(format!("{name} is not a file: {v}")))).transpose();
+        let number = |name: &str| text(name).map(|v| v.trim().parse::<u64>().map_err(|_no_number| Refused(format!("{name} is not a number: {v}")))).transpose();
+        let file = |name: &str| text(name).map(|v| Path::new(&v).canonicalize().map_err(|_no_file| Refused(format!("{name} is not a file: {v}")))).transpose();
         Ok(Settings {
             worktree: text("WORKTREE").map(PathBuf::from),
             plan: file("PLAN")?,
@@ -57,7 +57,7 @@ impl Settings {
             review: on("REVIEW"),
             session: text("SESSION_ID"),
             retry: on("RETRY"),
-            jobs: number("JOBS")?.map_or(Ok(1), u32::try_from).map_err(|_| Refused("JOBS is too large".into()))?,
+            jobs: number("JOBS")?.map_or(Ok(1), u32::try_from).map_err(|_too_large| Refused("JOBS is too large".into()))?,
             can_wait: on("CAN_WAIT"),
             hard_limit: text("SCRATCHCREW_TIMEOUT"),
             quick_end: number("SCRATCHCREW_QUICK_END")?.map_or(QUICK_END, Duration::from_secs),

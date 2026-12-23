@@ -69,7 +69,9 @@ fn check_with(tool: &Path, first: &[&std::ffi::OsStr]) -> Found {
             Ok(Some(_)) => break,
             Ok(None) if started.elapsed() < VERSION_LIMIT => std::thread::sleep(Duration::from_millis(20)),
             _ => {
+                #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
                 let _ = child.kill();
+                #[expect(clippy::let_underscore_must_use, reason = "the answer is that the program did not end in time, whatever its exit says")]
                 let _ = child.wait();
                 return Found::Broken(format!("its --version did not end within {} s", VERSION_LIMIT.as_secs()));
             }
@@ -148,6 +150,7 @@ pub async fn install(version: &str, dir: &Path, work: &Path, home: &Path) -> Res
         bail!("the SHA-256 of {asset} is {got}, but the release names {want}. Nothing is installed");
     }
     let result = unpack_and_place(&archive, &asset, dir, work);
+    #[expect(clippy::let_underscore_must_use, reason = "a work folder that stays does not change the result of the install")]
     let _ = std::fs::remove_dir_all(work);
     let program = result?;
     let mut out = match check(&program) {

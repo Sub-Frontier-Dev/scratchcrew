@@ -265,7 +265,7 @@ impl Client {
     fn clean(&self) {
         let old = |file: &std::path::Path| file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() > KEPT));
         for file in std::fs::read_dir(&self.cache).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| old(f)) {
-            // A file that stays costs only its space.
+            #[expect(clippy::let_underscore_must_use, reason = "a file that stays costs only its space")]
             let _ = std::fs::remove_file(file);
         }
     }

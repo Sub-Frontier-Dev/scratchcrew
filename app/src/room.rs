@@ -131,6 +131,7 @@ impl Room {
         };
         if let Err(error) = OWN_CACHES.iter().try_for_each(fill) {
             // A room that is half filled has no owner that would remove it later.
+            #[expect(clippy::let_underscore_must_use, reason = "the error of the fill is the answer")]
             let _ = crate::shared_files::remove_tree(room.folder());
             return Err(error);
         }

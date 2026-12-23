@@ -56,7 +56,7 @@ pub(super) fn start(command: &mut Command, output: &Path, library: &str, session
 
 fn read(output: &Path) -> String {
     let text = std::fs::read_to_string(output).unwrap_or_default();
-    // The file is only the way of the output from the program to the hook.
+    #[expect(clippy::let_underscore_must_use, reason = "the file is only the way of the output from the program to the hook")]
     let _ = std::fs::remove_file(output);
     text
 }

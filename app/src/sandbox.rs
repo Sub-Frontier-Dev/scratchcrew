@@ -674,6 +674,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("scratchcrew-sandbox-{name}-{}", std::process::id()));
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()

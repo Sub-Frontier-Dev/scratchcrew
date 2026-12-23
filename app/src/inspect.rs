@@ -94,7 +94,7 @@ pub(crate) fn end_commands(delegate: u32) -> Vec<Running> {
 }
 
 fn minutes(seconds: f64) -> String {
-    format!("{} min", (seconds / 60.0).round() as u64)
+    format!("{} min", crate::whole((seconds / 60.0).round()))
 }
 
 pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {

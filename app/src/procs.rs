@@ -186,7 +186,7 @@ pub(crate) fn group_alive(pgid: u32) -> bool {
 }
 
 pub(crate) fn signal_group(pgid: u32, name: &str) {
-    // A group that is gone already is no error: the signal had nothing to stop.
+    #[expect(clippy::let_underscore_must_use, reason = "a group that is gone already is no error: the signal had nothing to stop")]
     let _ = Command::new("kill").arg(format!("-{name}")).args(["--", &format!("-{pgid}")]).stderr(Stdio::null()).status();
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn signal(pids: &[u32], name: &str) {
     if pids.is_empty() {
         return;
     }
-    // A process that ended meanwhile is no error: the signal had nothing to stop.
+    #[expect(clippy::let_underscore_must_use, reason = "a process that ended meanwhile is no error: the signal had nothing to stop")]
     let _ = Command::new("kill").arg(format!("-{name}")).arg("--").args(pids.iter().map(u32::to_string)).stderr(Stdio::null()).status();
 }
 

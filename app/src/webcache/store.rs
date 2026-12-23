@@ -87,6 +87,7 @@ impl Store {
                 }
                 // A body without a description, or one that was still written when scratchcrew stopped.
                 "body" | "part" if !dir.join(format!("{id}.json")).exists() => {
+                    #[expect(clippy::let_underscore_must_use, reason = "a file that stays is removed when the store opens next")]
                     let _ = std::fs::remove_file(&path);
                 }
                 _ => {}
@@ -120,7 +121,9 @@ impl Store {
     }
 
     fn delete_files(&self, id: &str) {
+        #[expect(clippy::let_underscore_must_use, reason = "the entry is gone from the table, and a file that stays costs only its space")]
         let _ = std::fs::remove_file(self.dir.join(format!("{id}.json")));
+        #[expect(clippy::let_underscore_must_use, reason = "the entry is gone from the table, and a file that stays costs only its space")]
         let _ = std::fs::remove_file(self.body(id));
     }
 
@@ -158,6 +161,7 @@ impl Store {
     pub fn commit(&self, id: &str, meta: Meta, now: u64) -> Result<()> {
         let part = self.dir.join(format!("{id}.part"));
         if meta.size > self.limits.max_entry {
+            #[expect(clippy::let_underscore_must_use, reason = "a part that stays is removed when the store opens next")]
             let _ = std::fs::remove_file(&part);
             return Ok(());
         }
@@ -165,6 +169,7 @@ impl Store {
         let json = self.dir.join(format!("{id}.json"));
         let temp = self.dir.join(format!("{id}.json.part"));
         std::fs::write(&temp, serde_json::to_vec(&meta)?).and_then(|()| std::fs::rename(&temp, &json)).inspect_err(|_| {
+            #[expect(clippy::let_underscore_must_use, reason = "the error of the write is the answer")]
             let _ = std::fs::remove_file(&temp);
             self.delete_files(id);
         })?;
@@ -229,7 +234,7 @@ mod tests {
 
     fn put(store: &Store, meta: Meta, now: u64) -> String {
         let (id, part) = store.begin();
-        std::fs::write(&part, vec![b'x'; meta.size as usize]).unwrap();
+        std::fs::write(&part, vec![b'x'; usize::try_from(meta.size).unwrap()]).unwrap();
         store.commit(&id, meta, now).unwrap();
         id
     }

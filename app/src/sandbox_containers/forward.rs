@@ -49,6 +49,7 @@ pub async fn start(ctx: &Socket, kind: Kind, id: &str, fixed: &[Fixed]) -> Resul
         let mut lines = tokio::io::BufReader::new(child.stdout.take().context("the forwarder has no output")?).lines();
         let first = tokio::time::timeout(READY, lines.next_line()).await.ok().and_then(|l| l.ok()).flatten().unwrap_or_default();
         if first != LISTENS {
+            #[expect(clippy::let_underscore_must_use, reason = "the forwarder can have ended by itself, and the error below is the answer")]
             let _ = child.kill().await;
             let why = if first.is_empty() { "the forwarder did not start, see c.log of the room".to_string() } else { first };
             bail!("cannot publish port {} of the {}: {why}", one.port, kind.name());
@@ -56,6 +57,7 @@ pub async fn start(ctx: &Socket, kind: Kind, id: &str, fixed: &[Fixed]) -> Resul
         // The forwarder ends with the room or with its container. Its end is waited for, so that no
         // process stays behind as a zombie.
         tokio::spawn(async move {
+            #[expect(clippy::let_underscore_must_use, reason = "the wait only collects the exit, so that no zombie stays")]
             let _ = child.wait().await;
         });
     }
@@ -183,6 +185,7 @@ where
                         if let Some(port) = target().await
                             && let Ok(mut service) = TcpStream::connect(("127.0.0.1", port)).await
                         {
+                            #[expect(clippy::let_underscore_must_use, reason = "a side that closes the connection ends the copy, which is no error of the forwarder")]
                             let _ = tokio::io::copy_bidirectional(&mut client, &mut service).await;
                             return;
                         }

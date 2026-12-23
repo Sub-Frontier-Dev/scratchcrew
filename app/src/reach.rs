@@ -25,6 +25,10 @@ use crate::prompts::Parts;
 pub const SAME_FAILURES: usize = 3;
 /// How long a closed tool answers at once before one call tries again.
 pub const RECHECK: Duration = Duration::from_secs(300);
+/// How long before the end of `RECHECK` the server asks the last address that failed once more
+/// (`Reach::take_recheck`), so that a way that stays closed stays known as closed, and a way that
+/// opened again is known at once, without a call of a worker.
+pub const RECHECK_AHEAD: Duration = Duration::from_secs(60);
 /// The most keys that a run of failures remembers.
 const MOST_KEYS: usize = 64;
 /// The most keys that answered which the memory keeps. The oldest goes first.
@@ -118,6 +122,10 @@ struct Run {
     keys: Vec<String>,
     calls: usize,
     last: Option<Instant>,
+    /// The address of the last failed call, which the recheck asks again.
+    address: Option<String>,
+    /// When the recheck took the address last.
+    rechecked: Option<Instant>,
 }
 
 /// What a tool knows: the run of failures, and the keys that answered during this process.
@@ -128,7 +136,7 @@ struct Memory {
     reached: Vec<String>,
 }
 
-fn record(memory: &mut Memory, key: &str, outcome: Outcome, now: Instant) {
+fn record(memory: &mut Memory, key: &str, address: Option<&str>, outcome: Outcome, now: Instant) {
     let Memory { run, reached } = memory;
     let Outcome::Failed(cause) = outcome else {
         // A key that answered before goes out while the tool is closed, and its answer shows
@@ -154,6 +162,20 @@ fn record(memory: &mut Memory, key: &str, outcome: Outcome, now: Instant) {
     }
     run.calls += 1;
     run.last = Some(now);
+    run.address = address.map(String::from).or(run.address.take());
+}
+
+/// The address that the server asks again now, if the tool is closed and its time runs out soon.
+/// It is taken once for each run of the time.
+fn take_recheck(memory: &mut Memory, now: Instant) -> Option<String> {
+    let run = &mut memory.run;
+    let last = run.last?;
+    let due = run.keys.len() >= SAME_FAILURES && now.duration_since(last) + RECHECK_AHEAD >= RECHECK;
+    if !due || run.rechecked.is_some_and(|taken| taken >= last) {
+        return None;
+    }
+    run.rechecked = Some(now);
+    run.address.clone()
 }
 
 fn closed(run: &Run, now: Instant) -> Option<Closed> {
@@ -216,7 +238,18 @@ impl Reach {
 
     /// Counts what a call for `key` found.
     pub fn record(&self, key: &str, outcome: Outcome) {
-        record(&mut self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, outcome, Instant::now());
+        record(&mut self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, None, outcome, Instant::now());
+    }
+
+    /// Counts what a call to the web address `address` found, by its site.
+    pub fn record_address(&self, address: &str, outcome: Outcome) {
+        let Some(key) = site(address) else { return };
+        record(&mut self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), &key, Some(address), outcome, Instant::now());
+    }
+
+    /// The address to ask again now, if any (`RECHECK_AHEAD`).
+    pub fn take_recheck(&self) -> Option<String> {
+        take_recheck(&mut self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), Instant::now())
     }
 }
 
@@ -374,17 +407,17 @@ mod tests {
     fn the_same_failure_from_different_keys_closes_a_tool_for_a_while() {
         let start = Instant::now();
         let mut memory = Memory::default();
-        record(&mut memory, "a:443", Outcome::Failed(BLOCKED), start);
-        record(&mut memory, "a:443", Outcome::Failed(BLOCKED), start);
-        record(&mut memory, "b:443", Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "a:443", None, Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "a:443", None, Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "b:443", None, Outcome::Failed(BLOCKED), start);
         assert_eq!(shut(&memory, start), None, "three calls, but to two sites");
-        record(&mut memory, "c:443", Outcome::Failed(BLOCKED), start);
+        record(&mut memory, "c:443", None, Outcome::Failed(BLOCKED), start);
         assert_eq!(shut(&memory, start), Some(Closed { cause: BLOCKED, calls: 4, keys: 3, reached: vec![] }));
         assert!(shut(&memory, start + RECHECK - Duration::from_secs(1)).is_some());
         assert_eq!(shut(&memory, start + RECHECK), None, "after a while one call goes out");
-        record(&mut memory, "d:443", Outcome::Failed(BLOCKED), start + RECHECK);
+        record(&mut memory, "d:443", None, Outcome::Failed(BLOCKED), start + RECHECK);
         assert!(shut(&memory, start + RECHECK).is_some(), "the same failure closes it again at once");
-        record(&mut memory, "e:443", Outcome::Reached, start + RECHECK);
+        record(&mut memory, "e:443", None, Outcome::Reached, start + RECHECK);
         assert_eq!(shut(&memory, start + RECHECK), None, "a call that reached a new site opens it");
     }
 
@@ -398,13 +431,13 @@ mod tests {
         ] {
             let mut memory = Memory::default();
             for (key, outcome) in &outcomes {
-                record(&mut memory, key, *outcome, now);
+                record(&mut memory, key, None, *outcome, now);
             }
             assert_eq!(shut(&memory, now), None, "{outcomes:?}");
         }
         let mut memory = Memory::default();
         for key in ["a", "b", "c"] {
-            record(&mut memory, key, Outcome::Failed(Cause::NoName), now);
+            record(&mut memory, key, None, Outcome::Failed(Cause::NoName), now);
         }
         assert_eq!(shut(&memory, now), Some(Closed { cause: Cause::NoName, calls: 3, keys: 3, reached: vec![] }), "no name resolves for three sites");
     }
@@ -432,16 +465,16 @@ mod tests {
         for (calls, asked, at_once, case) in cases {
             let mut memory = Memory::default();
             for (key, outcome) in calls {
-                record(&mut memory, key, outcome, now);
+                record(&mut memory, key, None, outcome, now);
             }
             assert_eq!(refuses(&memory, Some(asked), now).is_some(), at_once, "{case}");
         }
         let mut memory = Memory::default();
         for key in (0..MOST_REACHED + 1).map(|n| format!("site-{n}")) {
-            record(&mut memory, &key, reached, now);
+            record(&mut memory, &key, None, reached, now);
         }
         for key in ["b", "c", "d"] {
-            record(&mut memory, key, blocked, now);
+            record(&mut memory, key, None, blocked, now);
         }
         assert!(refuses(&memory, Some("site-0"), now).is_some(), "the oldest site left the bounded set");
         assert!(refuses(&memory, Some("site-1"), now).is_none());
@@ -459,6 +492,27 @@ mod tests {
         assert!(refusal_in("not json", Some("docs.example:443")).is_some(), "a value that does not parse closes each site");
         assert_eq!(site("https://docs.example/a?b"), Some("docs.example:443".into()));
         assert_eq!(site("http://127.0.0.1:8080/"), Some("127.0.0.1:8080".into()));
+    }
+
+    #[test]
+    fn the_server_asks_the_last_failed_address_again_before_the_time_runs_out() {
+        let start = Instant::now();
+        let mut memory = Memory::default();
+        for (key, address) in [("a:443", "https://a/x"), ("b:443", "https://b/y")] {
+            record(&mut memory, key, Some(address), Outcome::Failed(BLOCKED), start);
+        }
+        let soon = start + RECHECK - RECHECK_AHEAD;
+        assert_eq!(take_recheck(&mut memory, soon), None, "two sites close nothing");
+        record(&mut memory, "c:443", Some("https://c/z"), Outcome::Failed(BLOCKED), start);
+        assert_eq!(take_recheck(&mut memory, soon - Duration::from_secs(1)), None, "not yet");
+        assert_eq!(take_recheck(&mut memory, soon).as_deref(), Some("https://c/z"));
+        assert_eq!(take_recheck(&mut memory, soon + Duration::from_secs(30)), None, "once for each run of the time");
+        record(&mut memory, "c:443", Some("https://c/z"), Outcome::Failed(BLOCKED), soon + Duration::from_secs(1));
+        assert!(shut(&memory, start + RECHECK + Duration::from_secs(10)).is_some(), "the failure of the recheck keeps the tool closed");
+        assert_eq!(take_recheck(&mut memory, soon + RECHECK).as_deref(), Some("https://c/z"), "and the next recheck comes");
+        record(&mut memory, "c:443", Some("https://c/z"), Outcome::Reached, soon + RECHECK);
+        assert_eq!(shut(&memory, soon + RECHECK), None, "a recheck that reached its site opens the tool");
+        assert_eq!(take_recheck(&mut memory, soon + RECHECK + RECHECK), None);
     }
 
     #[test]

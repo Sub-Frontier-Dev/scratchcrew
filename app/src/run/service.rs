@@ -70,7 +70,7 @@ impl Runner<'_> {
     /// pause and no refusal.
     pub(super) fn hold_unserved(&self, queue: &mut Vec<Queued>) {
         let at = now();
-        queue.retain(|job| job.kind == Kind::Check || self.endpoint_of(&job.role).is_none_or(|e| !self.service.waits(&e, at) && !self.state.refused.contains_key(&e)));
+        queue.retain(|job| job.role.as_ref().and_then(|role| self.endpoint_of(role)).is_none_or(|e| !self.service.waits(&e, at) && !self.state.refused.contains_key(&e)));
     }
 
     /// What the end of a job of task `n` in `role` with `exit` says about its endpoint: an end that
@@ -157,7 +157,7 @@ mod tests {
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: senior\n").unwrap();
         let config: crate::config::Config = toml::from_str("[endpoints.paid]\nbase_url = \"http://127.0.0.1:1/v1\"\n\n[roles.senior]\nendpoint = \"paid\"\n").unwrap();
         let mut run = decide::tests::runner(&config, &plan, RunState::default());
-        let job = |task, kind, role: &str| Queued { task, kind, role: role.into(), class: 0, since: 0.0, mb: 0 };
+        let job = |task, kind, role: &str| Queued { task, kind, role: (kind != Kind::Check).then(|| role.to_string()), class: 0, since: 0.0, mb: 0 };
         let all = vec![job(1, Kind::Work, "coder"), job(2, Kind::Work, "senior"), job(3, Kind::Check, "senior"), job(4, Kind::Review, REVIEW_ROLE), job(5, Kind::Fix, "senior")];
         let started = |run: &Runner| {
             let mut queue = all.clone();

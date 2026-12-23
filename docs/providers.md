@@ -18,8 +18,19 @@ If a project asks for a version that this computer does not have, the provider s
 ## What the providers need
 
 - `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set, it installs a missing JDK (Temurin) or build tool. It does not change your default version.
+- `rust`: `cargo`, if the project builds in a container image. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
+
+## Libraries in the image of a build
+
+Some projects build only in a container image. The image holds the toolchain and the downloaded libraries. On your computer, the build command, such as `cargo`, is a small program that runs the real tool in the image. The cache folder of the build tool on your computer is then empty.
+
+The `rust` provider handles this. In a build of the index, it asks the build command where each library lies: `cargo metadata --locked --offline`. It saves the answer. A folder that the answer names and that your computer does not have lies in an image. The provider then asks the container service for the images, newest first, and takes the first one that has that folder. It gives each such library the field `fetch`. The call `fetch` makes a container of the image that never starts, copies the folder out, checks that its `Cargo.toml` names the same crate and version, and removes the container. Only the plain files of the copy count, and the index keeps only the files that the provider names in `include`.
+
+This works for a role that has the container service (see [Roles that need containers](configuration.md#roles-that-need-containers)), and for a build that you start by hand. No program of the image runs, and no image is pulled. If the build command fails, if no image has the folder or if the copy fails, the library has no sources, and the first message of a worker says `in the image of the build, could not be read` with the reason.
+
+The code that reads an image is in `app/src/providers/image.rs`. It knows no build tool, so a provider of another language can use it with its own question to its build tool.
 
 ## Add a language
 

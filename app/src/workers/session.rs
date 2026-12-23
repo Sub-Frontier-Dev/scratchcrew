@@ -338,6 +338,16 @@ mod tests {
         // A session that a second turn continues works again, and its old error is over.
         let again = parse(&[&head, &start, &error, &start]);
         assert_eq!((again.in_turn, again.failed), (true, false));
+        // A newer crewhand can name a code or a kind of reason that this version does not know. The turn still ends.
+        for (reason, fails) in [
+            (serde_json::json!({"kind": "error", "error": {"message": "no", "code": "NEW_CODE"}}), true),
+            (serde_json::json!({"kind": "error", "error": {"message": "no", "code": 7}}), true),
+            (serde_json::json!({"kind": "paused", "until": 3}), false),
+        ] {
+            let end = record("turn/end", 1_009_000, serde_json::json!({"turn": 1, "reason": reason}));
+            let ended = parse(&[&head, &start, &end]);
+            assert_eq!((ended.in_turn, ended.failed), (false, fails), "{end}");
+        }
         // A record that is cut in the middle of a write names no helper.
         let cut: String = catalog.chars().take(catalog.chars().count() - 40).collect();
         assert!(parse(&[&head, &cut]).helpers.is_empty());

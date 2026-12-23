@@ -410,89 +410,122 @@ pub fn parts(text: &str) -> Option<Parts> {
 }
 
 pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Measure> {
-    let mut out = Vec::new();
-    let mut add = |met: bool, what: String, target: String| out.push(Measure { met, what, target });
     if rows.is_empty() {
-        add(false, "no table of tasks".into(), "one row for each task".into());
-        return out;
+        return vec![measured(false, "no table of tasks".into(), "one row for each task".into())];
     }
     let graph = graph_of(rows);
-    let (path, path_minutes) = graph.longest_path();
-    let levels: Vec<String> = graph.widths().values().map(usize::to_string).collect();
-    let clashes: Vec<String> = graph.clashes().into_iter().take(5).map(|(a, b, f)| format!("tasks {a} and {b}: {f}")).collect();
-    let coders: Vec<&Row> = rows.iter().filter(|r| !r.senior()).collect();
-    let seniors = rows.len() - coders.len();
     let all_lines: BTreeSet<String> = checklist_names(checklist).into_iter().collect();
-    let covered: BTreeSet<String> = rows.iter().flat_map(|r| r.lines.iter().cloned()).collect();
-    let uncovered: Vec<&str> = all_lines.difference(&covered).take(12).map(String::as_str).collect();
     let by_lines = all_lines.len().div_ceil(MOST_LINES).max(1);
     // A change has only so many parts that can be built apart, however many lines its checklist has.
     let want_width_of = parts.map_or(by_lines, |p| by_lines.min(p.count));
-    let want_coders = if rows.len() <= SMALL_PLAN_TASKS { 0 } else { want_width_of };
-    let want_width = want_width_of.min(rows.len().saturating_sub(2).max(1));
-    let most_seniors = (rows.len() / 5).max(3);
+    let (_, path_minutes) = graph.longest_path();
     let busy = f64::from(graph.work()) / f64::from(path_minutes.max(1));
     let want_busy = BUSY.min(want_width_of as f64 / 2.0).max(1.0);
-    let numbers_of = |keep: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| keep(r)).map(|r| r.number).collect::<Vec<u64>>();
+    let mut out = rows_and_roots(rows);
+    out.extend(shape(rows, &graph, want_width_of));
+    out.extend(limits(rows, &graph, &all_lines));
+    out.push(measured(busy >= want_busy, format!("sum of all minutes: {} min, so {busy:.1} workers are busy on average", graph.work()), format!("at least {want_busy:.1}")));
+    out.extend(parts.map(|parts| count_of_tasks(rows.len(), parts)));
+    out
+}
+
+fn measured(met: bool, what: String, target: String) -> Measure {
+    Measure { met, what, target }
+}
+
+fn numbers_of(rows: &[Row], keep: impl Fn(&Row) -> bool) -> Vec<u64> {
+    rows.iter().filter(|r| keep(r)).map(|r| r.number).collect()
+}
+
+/// Each row has its minutes and its role, and one task is the base.
+fn rows_and_roots(rows: &[Row]) -> Vec<Measure> {
     // One base; other tasks without a dependency must be spikes, short senior tasks.
-    let roots = numbers_of(&|r| r.depends.is_empty());
+    let roots = numbers_of(rows, |r| r.depends.is_empty());
     let not_spikes: Vec<u64> = rows
         .iter()
         .filter(|r| r.depends.is_empty() && Some(r.number) != roots.first().copied())
         .filter(|r| !(r.senior() && r.minutes.is_some_and(|m| m <= plan::SPIKE_MINUTES)))
         .map(|r| r.number)
         .collect();
-    let no_minutes = numbers_of(&|r| r.minutes.is_none());
-    let no_role = numbers_of(&|r| r.role.is_none());
-    let big = numbers_of(&|r| !r.senior() && r.files.len() > plan::MOST_CODER_FILES);
-    let heavy = numbers_of(&|r| !r.senior() && r.lines.len() > MOST_LINES);
-    let long = numbers_of(&|r| r.minutes.zip(r.role).is_some_and(|(m, role)| m > role.minutes()));
+    let no_minutes = numbers_of(rows, |r| r.minutes.is_none());
+    let no_role = numbers_of(rows, |r| r.role.is_none());
+    vec![
+        measured(
+            no_minutes.is_empty() && no_role.is_empty(),
+            format!("rows without a number of minutes: {}; rows without a role: {}", list(&no_minutes), list(&no_role)),
+            "none".into(),
+        ),
+        measured(
+            !roots.is_empty() && not_spikes.is_empty(),
+            format!("tasks without a dependency: {}", list(&roots)),
+            format!("one base, and besides it only spikes of a senior of at most {} min", plan::SPIKE_MINUTES),
+        ),
+    ]
+}
+
+/// The longest path, the widest level and the share of coder tasks.
+fn shape(rows: &[Row], graph: &Graph, want_width_of: usize) -> Vec<Measure> {
+    let (path, path_minutes) = graph.longest_path();
+    let levels: Vec<String> = graph.widths().values().map(usize::to_string).collect();
+    let coders = rows.iter().filter(|r| !r.senior()).count();
+    let seniors = rows.len() - coders;
+    let want_coders = if rows.len() <= SMALL_PLAN_TASKS { 0 } else { want_width_of };
+    let want_width = want_width_of.min(rows.len().saturating_sub(2).max(1));
+    let most_seniors = (rows.len() / 5).max(3);
+    vec![
+        measured(path_minutes <= MOST_PATH_MINUTES, format!("longest path by your minutes: {path_minutes} min, tasks {}", list(&path)), format!("at most {MOST_PATH_MINUTES} min")),
+        measured(
+            graph.width() >= want_width,
+            format!("widest level: {} tasks (levels {})", graph.width(), levels.join(", ")),
+            format!("at least {want_width}, one coder task for every {MOST_LINES} checklist lines"),
+        ),
+        measured(
+            coders >= want_coders && seniors <= most_seniors,
+            format!("coder tasks: {coders}, senior tasks: {seniors}"),
+            format!("at least {want_coders} coder tasks, at most {most_seniors} senior tasks"),
+        ),
+    ]
+}
+
+/// What one task may hold, and what all tasks together must hold.
+fn limits(rows: &[Row], graph: &Graph, all_lines: &BTreeSet<String>) -> Vec<Measure> {
+    let clashes: Vec<String> = graph.clashes().into_iter().take(5).map(|(a, b, f)| format!("tasks {a} and {b}: {f}")).collect();
+    let covered: BTreeSet<String> = rows.iter().flat_map(|r| r.lines.iter().cloned()).collect();
+    let uncovered: Vec<&str> = all_lines.difference(&covered).take(12).map(String::as_str).collect();
+    let big = numbers_of(rows, |r| !r.senior() && r.files.len() > plan::MOST_CODER_FILES);
+    let heavy = numbers_of(rows, |r| !r.senior() && r.lines.len() > MOST_LINES);
+    let long = numbers_of(rows, |r| r.minutes.zip(r.role).is_some_and(|(m, role)| m > role.minutes()));
     let none_or = |items: &[String]| if items.is_empty() { "none".to_string() } else { items.join("; ") };
-    add(no_minutes.is_empty() && no_role.is_empty(), format!("rows without a number of minutes: {}; rows without a role: {}", list(&no_minutes), list(&no_role)), "none".into());
-    add(
-        !roots.is_empty() && not_spikes.is_empty(),
-        format!("tasks without a dependency: {}", list(&roots)),
-        format!("one base, and besides it only spikes of a senior of at most {} min", plan::SPIKE_MINUTES),
-    );
-    add(path_minutes <= MOST_PATH_MINUTES, format!("longest path by your minutes: {path_minutes} min, tasks {}", list(&path)), format!("at most {MOST_PATH_MINUTES} min"));
-    add(
-        graph.width() >= want_width,
-        format!("widest level: {} tasks (levels {})", graph.width(), levels.join(", ")),
-        format!("at least {want_width}, one coder task for every {MOST_LINES} checklist lines"),
-    );
-    add(
-        coders.len() >= want_coders && seniors <= most_seniors,
-        format!("coder tasks: {}, senior tasks: {seniors}", coders.len()),
-        format!("at least {want_coders} coder tasks, at most {most_seniors} senior tasks"),
-    );
-    add(big.is_empty(), format!("coder tasks with more than {} files: {}", plan::MOST_CODER_FILES, list(&big)), "none".into());
-    add(heavy.is_empty(), format!("coder tasks with more than {MOST_LINES} checklist lines: {}", list(&heavy)), "none".into());
-    add(clashes.is_empty(), format!("tasks that can run at the same time and change the same file: {}", none_or(&clashes)), "none".into());
-    add(uncovered.is_empty(), format!("checklist lines in no task: {}", if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") }), "none".into());
-    add(
-        long.is_empty(),
-        format!("tasks longer than the timebox of their role: {}", list(&long)),
-        format!("none: a senior task has at most {} min, another task at most {}", plan::SENIOR_MINUTES, plan::CODER_MINUTES),
-    );
-    add(busy >= want_busy, format!("sum of all minutes: {} min, so {busy:.1} workers are busy on average", graph.work()), format!("at least {want_busy:.1}"));
-    if let Some(parts) = parts {
-        let count = parts.count;
-        let shared = most_shared_tasks(count);
-        let most = count + shared + parts.splits;
-        let split = if parts.splits == 0 { String::new() } else { format!(", and {} more for the tasks that a review asked to split", parts.splits) };
-        let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
-        let proofs = if parts.proofs.is_empty() {
-            String::new()
-        } else {
-            format!(" ({} hold only tests or documents, which belong to the part that they prove, so they count as none)", parts.proofs.join(", "))
-        };
-        add(
-            rows.len() <= most,
-            format!("tasks: {}, for {count} independent parts{joined}{proofs}", rows.len()),
-            format!("at most {most}: one task for each part, and at most {shared} that serve all parts{split}"),
-        );
-    }
-    out
+    vec![
+        measured(big.is_empty(), format!("coder tasks with more than {} files: {}", plan::MOST_CODER_FILES, list(&big)), "none".into()),
+        measured(heavy.is_empty(), format!("coder tasks with more than {MOST_LINES} checklist lines: {}", list(&heavy)), "none".into()),
+        measured(clashes.is_empty(), format!("tasks that can run at the same time and change the same file: {}", none_or(&clashes)), "none".into()),
+        measured(uncovered.is_empty(), format!("checklist lines in no task: {}", if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") }), "none".into()),
+        measured(
+            long.is_empty(),
+            format!("tasks longer than the timebox of their role: {}", list(&long)),
+            format!("none: a senior task has at most {} min, another task at most {}", plan::SENIOR_MINUTES, plan::CODER_MINUTES),
+        ),
+    ]
+}
+
+/// The most tasks for the independent parts of the change.
+fn count_of_tasks(tasks: usize, parts: &Parts) -> Measure {
+    let count = parts.count;
+    let shared = most_shared_tasks(count);
+    let most = count + shared + parts.splits;
+    let split = if parts.splits == 0 { String::new() } else { format!(", and {} more for the tasks that a review asked to split", parts.splits) };
+    let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
+    let proofs = if parts.proofs.is_empty() {
+        String::new()
+    } else {
+        format!(" ({} hold only tests or documents, which belong to the part that they prove, so they count as none)", parts.proofs.join(", "))
+    };
+    measured(
+        tasks <= most,
+        format!("tasks: {tasks}, for {count} independent parts{joined}{proofs}"),
+        format!("at most {most}: one task for each part, and at most {shared} that serve all parts{split}"),
+    )
 }
 
 pub fn report(measures: &[Measure]) -> String {

@@ -408,6 +408,44 @@ impl Brain {
             spot.draining = false;
         }
 
+        let candidates = self.candidates(now);
+
+        let mut swaps = Vec::new();
+        let mut blocked = BTreeSet::new();
+        for (model, queued, wait, patient) in candidates {
+            let urgent = queued > 0;
+            let places: Vec<usize> = self.of(&model).filter(|(_, s)| s.state == State::Off && s.failed.is_none() && !blocked.contains(&s.node)).map(|(i, _)| i).collect();
+            // A free place needs no unload. Announced work may use it before requests arrive.
+            if let Some(&i) = places.iter().find(|&&i| self.fits(i, &[])) {
+                swaps.push(self.start(Swap { unload: Vec::new(), load: i }, now));
+                continue;
+            }
+            if !urgent {
+                continue;
+            }
+            let plan = places.iter().find_map(|&i| self.swap_into(i, wait, patient, now));
+            if let Some(swap) = plan {
+                swaps.push(self.start(swap, now));
+            } else {
+                // A request waited too long. Close the door of one node, so that its busy
+                // models run empty.
+                let overdue = |i: usize| {
+                    let victims = self.victims(i).into_iter().filter(|&v| wait >= self.patience(i, v, patient));
+                    self.room(i, &victims.collect::<Vec<_>>())
+                };
+                if let Some((i, victims)) = places.iter().find_map(|&i| Some((i, overdue(i)?))) {
+                    for v in victims {
+                        self.spots[v].draining = true;
+                    }
+                    blocked.insert(self.spots[i].node.clone());
+                }
+            }
+        }
+        swaps
+    }
+
+    /// The models that wait for a place and have none that is ready or loads, the most pressing first.
+    fn candidates(&self, now: Instant) -> Vec<(String, u32, Duration, bool)> {
         let names: BTreeSet<String> = self.waiting.values().map(|w| w.model.clone()).chain(self.announced.keys().cloned()).collect();
         let mut candidates: Vec<(String, u32, Duration, bool)> = names
             .into_iter()
@@ -429,59 +467,30 @@ impl Brain {
             };
             key(b).cmp(&key(a))
         });
+        candidates
+    }
 
-        let mut swaps = Vec::new();
-        let mut blocked = BTreeSet::new();
-        for (model, queued, wait, patient) in candidates {
-            let urgent = queued > 0;
-            let places: Vec<usize> = self.of(&model).filter(|(_, s)| s.state == State::Off && s.failed.is_none() && !blocked.contains(&s.node)).map(|(i, _)| i).collect();
-            // A free place needs no unload. Announced work may use it before requests arrive.
-            if let Some(&i) = places.iter().find(|&&i| self.fits(i, &[])) {
-                swaps.push(self.start(Swap { unload: Vec::new(), load: i }, now));
-                continue;
-            }
-            if !urgent {
-                continue;
-            }
-            let plan = places.iter().find_map(|&i| {
-                let allowed: Vec<usize> = self
-                    .victims(i)
-                    .into_iter()
-                    .filter(|&v| {
-                        let s = &self.spots[v];
-                        if s.in_flight > 0 {
-                            return false;
-                        }
-                        if wait >= self.patience(i, v, patient) {
-                            return true;
-                        }
-                        let rested = now.saturating_duration_since(s.last_used) >= secs(self.rules.idle_grace_secs)
-                            && now.saturating_duration_since(s.since) >= secs(self.rules.min_stay_secs);
-                        let heavy = self.spots[i].class.max(s.class) == Class::Heavy;
-                        let wanted = self.queued(&s.model) > 0 || ((patient || heavy) && self.announced.contains_key(&s.model));
-                        rested && !wanted
-                    })
-                    .collect();
-                self.room(i, &allowed).map(|unload| Swap { unload, load: i })
-            });
-            if let Some(swap) = plan {
-                swaps.push(self.start(swap, now));
-            } else {
-                // A request waited too long. Close the door of one node, so that its busy
-                // models run empty.
-                let overdue = |i: usize| {
-                    let victims = self.victims(i).into_iter().filter(|&v| wait >= self.patience(i, v, patient));
-                    self.room(i, &victims.collect::<Vec<_>>())
-                };
-                if let Some((i, victims)) = places.iter().find_map(|&i| Some((i, overdue(i)?))) {
-                    for v in victims {
-                        self.spots[v].draining = true;
-                    }
-                    blocked.insert(self.spots[i].node.clone());
+    /// The swap that loads the model of place `i`, with the models that may leave their places for it now.
+    fn swap_into(&self, i: usize, wait: Duration, patient: bool, now: Instant) -> Option<Swap> {
+        let allowed: Vec<usize> = self
+            .victims(i)
+            .into_iter()
+            .filter(|&v| {
+                let s = &self.spots[v];
+                if s.in_flight > 0 {
+                    return false;
                 }
-            }
-        }
-        swaps
+                if wait >= self.patience(i, v, patient) {
+                    return true;
+                }
+                let rested =
+                    now.saturating_duration_since(s.last_used) >= secs(self.rules.idle_grace_secs) && now.saturating_duration_since(s.since) >= secs(self.rules.min_stay_secs);
+                let heavy = self.spots[i].class.max(s.class) == Class::Heavy;
+                let wanted = self.queued(&s.model) > 0 || ((patient || heavy) && self.announced.contains_key(&s.model));
+                rested && !wanted
+            })
+            .collect();
+        self.room(i, &allowed).map(|unload| Swap { unload, load: i })
     }
 
     fn start(&mut self, swap: Swap, now: Instant) -> Swap {

@@ -17,10 +17,12 @@ Read the skill before the work that it names. The skills are in `.agents/skills`
 | Before you | Read |
 |---|---|
 | change the start of a worker (`app/src/delegate`), `worker/` (sandbox, checks), the config of crewhand that `scratchcrew` writes, or add a `scratchcrew` command for them | `.agents/skills/harness-change/SKILL.md` |
-| write or review Rust in `app` | `.agents/skills/rust/SKILL.md` |
+| write or review Rust in `app` | `.agents/skills/rust/SKILL.md`, then `PROJECT.md` beside it |
 | fix a bug from a test, a review or a run | `.agents/skills/fixing-bugs/SKILL.md` |
 | change a prompt, a role, a worker skill, `skills/orchestrate`, or which files a role gets | `.agents/skills/worker-prompts/SKILL.md` |
 | monitor or judge a run | `.agents/skills/analyzing-runs/SKILL.md` |
+
+The file `.agents/skills/rust/SKILL.md` is the same, byte for byte, in the repositories scratchcrew and crewhand, and CI compares the two. A change of it goes into both repositories in the same form. What holds for this repository alone goes into `.agents/skills/rust/PROJECT.md`.
 
 ## Where code goes
 

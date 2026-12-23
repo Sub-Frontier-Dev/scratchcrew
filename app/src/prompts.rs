@@ -259,6 +259,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_plan_reviewer_reads_and_asks_for_a_fact_while_the_reviewers_of_code_run_the_code() {
+        const RULE: &str = "You review by reading and reasoning";
+        for name in ["plan-reviewer", "reviewer-alternative"] {
+            let text = load(&shipped(), name).unwrap().text;
+            assert!(text.contains(RULE) && text.contains("ask for a row in `## Facts to prove`"), "{name}");
+        }
+        for name in ["task-reviewer", "reviewer", "final-reviewer"] {
+            assert!(!load(&shipped(), name).unwrap().text.contains(RULE), "{name} runs the change that it reviews");
+        }
+    }
+
     /// A small model loses the rule in a long sentence, and a reader of a change does too. The test
     /// reads each prompt as its role gets it.
     #[test]

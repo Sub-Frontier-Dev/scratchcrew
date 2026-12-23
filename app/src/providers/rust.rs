@@ -1,16 +1,20 @@
 //! Rust: the standard library of the toolchain that the project names, and the crates of
-//! `Cargo.lock`. `list` only reads files, and asks the installed compiler for its version.
+//! `Cargo.lock`. `list` reads files and asks the installed compiler for its version. In a build it
+//! also asks `cargo metadata` through the build command of the project where each crate lies, and
+//! keeps the answer. A crate that lies in the image of a build, and not on this computer, is read
+//! from that image (`image.rs`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use super::registry::{self, Checksum};
-use super::{Place, Provider, at_version, files, is_word, origin, set, strings, tool};
+use super::{Place, Provider, at_version, files, image, is_word, origin, set, strings, tool};
 use crate::index::provider::{Library, Origin};
+use crate::index::{read_json, write_json};
 
 pub struct Rust;
 
@@ -112,7 +116,7 @@ fn downloaded(cargo_home: &Path, kind: &str, name: &str) -> Option<PathBuf> {
     files::entries(&cargo_home.join("registry").join(kind), |_| true).iter().map(|r| r.join(name)).find(|p| p.exists())
 }
 
-fn library_of(package: &Package, direct: bool, near: Option<&str>) -> Result<Library> {
+fn library_of(package: &Package, direct: bool, near: Option<&str>, seen: &Seen) -> Result<Library> {
     let (cargo_home, mut version) = (cargo_home()?, package.version.clone());
     let source = if package.source.starts_with("git+") {
         let commit: String = package.source.rsplit('#').next().unwrap_or_default().chars().take(7).collect();
@@ -121,11 +125,134 @@ fn library_of(package: &Package, direct: bool, near: Option<&str>) -> Result<Lib
     } else {
         downloaded(&cargo_home, "src", &format!("{}-{version}", package.name))
     };
-    let (missing, download) = match source {
-        None => (Some("not downloaded".to_string()), Some("run: cargo fetch".to_string())),
-        Some(_) => (None, None),
-    };
-    Ok(Library { direct, source, missing, download, near: near.map(String::from), ..library(&package.name, &version) })
+    let mut library = Library { direct, source, near: near.map(String::from), ..library(&package.name, &version) };
+    if library.source.is_none() {
+        seen.reach(package, &mut library)?;
+    }
+    Ok(library)
+}
+
+/// Where the build tool says that a crate lies.
+#[derive(Serialize, Deserialize)]
+struct Placed {
+    name: String,
+    version: String,
+    folder: PathBuf,
+}
+
+/// What the last build learned about the folders of the crates. The folders are those of the build
+/// tool, so they can lie in the image that the build runs in.
+#[derive(Serialize, Deserialize, Default)]
+struct Seen {
+    folders: Vec<Placed>,
+    /// The image of the container service that has the folders that this computer does not have.
+    image: Option<String>,
+    /// Why there is no image, when a folder lies outside this computer.
+    why: Option<String>,
+}
+
+/// The key of a library that `fetch` copies out of an image.
+#[derive(Serialize, Deserialize)]
+struct InImage {
+    image: String,
+    folder: PathBuf,
+    name: String,
+    version: String,
+}
+
+const IMAGE_UNREADABLE: &str = "in the image of the build, could not be read";
+
+impl Seen {
+    fn file(at: &Place) -> PathBuf {
+        at.state.join("cargo-folders.json")
+    }
+
+    /// A file that cannot be read counts as no answer, and the next build writes it again.
+    fn saved(at: &Place) -> Seen {
+        read_json(&Seen::file(at)).unwrap_or_default()
+    }
+
+    /// The answer of the build tool, saved for the calls that run without a build. Without an answer,
+    /// the saved one stays.
+    fn of(at: &Place) -> Result<Seen> {
+        let Some(build) = &at.build_in else { return Ok(Seen::saved(at)) };
+        let saved = Seen::saved(at);
+        let mut folders: Vec<Placed> = Vec::new();
+        let mut answered = false;
+        for lock in files::find(build, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
+            match ask_cargo(lock.parent().unwrap_or(build)) {
+                Ok(found) => {
+                    answered = true;
+                    folders.extend(found);
+                }
+                Err(e) => eprintln!("{e:#}"),
+            }
+        }
+        if !answered {
+            return Ok(saved);
+        }
+        folders.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+        folders.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
+        let seen = match folders.iter().find(|p| !p.folder.is_dir()) {
+            None => Seen { folders, image: None, why: None },
+            Some(outside) => match image::Service::find().and_then(|service| service.holding(&outside.folder.join("Cargo.toml"), saved.image.as_deref())) {
+                Ok(Some(image)) => Seen { folders, image: Some(image), why: None },
+                Ok(None) => Seen { why: Some(format!("no image of the container service has {}", outside.folder.display())), folders, image: None },
+                Err(e) => Seen { why: Some(format!("{e:#}")), folders, image: None },
+            },
+        };
+        write_json(&Seen::file(at), &seen)?;
+        Ok(seen)
+    }
+
+    /// Where the sources of a crate lie that Cargo has not downloaded on this computer: in the image of
+    /// the build, which `fetch` reads, or nowhere that scratchcrew can read.
+    fn reach(&self, package: &Package, library: &mut Library) -> Result<()> {
+        let outside = self.folders.iter().find(|p| p.name == package.name && p.version == package.version && !p.folder.is_dir());
+        match (outside, &self.image) {
+            (Some(placed), Some(image)) => {
+                let key = InImage { image: image.clone(), folder: placed.folder.clone(), name: package.name.clone(), version: package.version.clone() };
+                library.fetch = Some(serde_json::to_string(&key).context("cannot write the key of a crate in an image")?);
+            }
+            (Some(_), None) => library.missing = Some(format!("{IMAGE_UNREADABLE}: {}", self.why.as_deref().unwrap_or("no image was found"))),
+            (None, _) => {
+                library.missing = Some("not downloaded".into());
+                library.download = Some("run: cargo fetch".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One package of the answer of `cargo metadata`.
+#[derive(Deserialize)]
+struct Reported {
+    name: String,
+    version: String,
+    source: Option<String>,
+    manifest_path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<Reported>,
+}
+
+/// The folders of the crates of a registry or of git, as the build command of the project says. With
+/// `--locked` and `--offline` it writes no lock file and downloads nothing.
+fn ask_cargo(folder: &Path) -> Result<Vec<Placed>> {
+    let mut command = std::process::Command::new("cargo");
+    command.args(["metadata", "--format-version", "1", "--locked", "--offline"]).current_dir(folder).stdin(std::process::Stdio::null());
+    let done = tool::run(&mut command).with_context(|| format!("cargo metadata: the build command does not run in {}", folder.display()))?;
+    if !done.status.success() {
+        bail!("cargo metadata failed in {}: {}", folder.display(), tool::lines(&done).join(" "));
+    }
+    let Metadata { packages } = serde_json::from_slice(&done.stdout).with_context(|| format!("cargo metadata in {} gave no answer that scratchcrew can read", folder.display()))?;
+    Ok(packages
+        .into_iter()
+        .filter(|p| p.source.is_some())
+        .filter_map(|p| Some(Placed { folder: p.manifest_path.parent()?.to_path_buf(), name: p.name, version: p.version }))
+        .collect())
 }
 
 /// The toolchain that the project asks for. Only a plain name counts: a "path" entry could name
@@ -289,9 +416,10 @@ impl Provider for Rust {
             return Ok(Vec::new());
         }
         let (named, own) = named(&manifests);
+        let seen = Seen::of(at)?;
         let mut found = vec![standard_library(&at.tree)?];
         for package in locked(&at.tree)?.iter().filter(|p| !own.contains(&p.name)) {
-            found.push(library_of(package, named.contains(&package.name), None)?);
+            found.push(library_of(package, named.contains(&package.name), None, &seen)?);
         }
         Ok(found)
     }
@@ -299,7 +427,7 @@ impl Provider for Rust {
     /// The crates that the direct crates use: one level, from the lock files.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
         let (named, own) = named(&manifests(&at.tree)?);
-        let packages = locked(&at.tree)?;
+        let (packages, seen) = (locked(&at.tree)?, Seen::saved(at));
         let mut told: BTreeSet<&str> = named.iter().chain(&own).map(String::as_str).collect();
         let mut found = Vec::new();
         for package in packages.iter().filter(|p| named.contains(&p.name)) {
@@ -309,11 +437,25 @@ impl Provider for Rust {
                 if let Some(used) = packages.iter().find(|p| p.name == name && (version.is_empty() || p.version == version))
                     && told.insert(&used.name)
                 {
-                    found.push(library_of(used, false, Some(&package.name))?);
+                    found.push(library_of(used, false, Some(&package.name), &seen)?);
                 }
             }
         }
         Ok(found)
+    }
+
+    /// Copy the folder of a crate out of the image of the build, if it is the crate that the key names.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        let InImage { image, folder, name, version } = serde_json::from_str(key).context("the key of a crate in an image cannot be read")?;
+        image::Service::find()?.copy(&image, &folder, target)?;
+        let manifest = files::toml(&target.join("Cargo.toml"));
+        let field = |field: &str| manifest.get("package").and_then(|p| p.get(field)).and_then(Value::as_str);
+        // A version that a workspace sets is no text, so only a text can differ.
+        if field("name") != Some(name.as_str()) || field("version").is_some_and(|v| v != version) {
+            std::fs::remove_dir_all(target).with_context(|| format!("cannot remove the copy in {}", target.display()))?;
+            bail!("the folder {} of the image {image} is not the crate {name} {version}", folder.display());
+        }
+        Ok(())
     }
 
     fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {

@@ -264,7 +264,9 @@ pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path
             );
         }
         let notes = crate::index::notes::Setup { scratchcrew, worker_dir: PathBuf::new(), repo: worker.repo.clone(), folder: work.to_path_buf(), run, runner: None };
-        crate::index::notes::baseline(&notes, patterns)?;
+        // Without a work tree of git the catalog is unknown, and the rule "code index first" stays as it is.
+        let catalog = crate::index::work_tree(work).ok().map(|tree| indexer.list_file(&tree));
+        crate::index::notes::baseline(&notes, patterns, catalog)?;
     }
     Ok(launch)
 }

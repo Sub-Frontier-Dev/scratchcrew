@@ -1,8 +1,11 @@
 //! A library that an agent reads by hand comes into the code index: the program `scratchcrew index
-//! --library` for it, and the notes that name its project. Users: the refusal of the first read by
+//! --library` for it, and the notes that name its project. It owns the rule that the code index is
+//! named as the way only while it can answer (`answers`). Users: the refusal of the first read by
 //! hand (`hand_first`) and the notes after a command (`notes`). The state of the agent is the one of
 //! the notes, under their lock.
 
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::process::Command;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -10,6 +13,7 @@ use std::time::Duration;
 use anyhow::Result;
 use regex::Regex;
 
+use super::catalog::Catalog;
 use super::later::{self, Started};
 use super::notes::{ARCHIVES, Setup, Texts, for_worker, with_state};
 
@@ -36,26 +40,162 @@ pub(super) fn first_hand_read(setup: &Setup, session: &str, libraries: Vec<(&'st
 }
 
 /// Brings the libraries into the index and gives their notes. One that needs longer than
-/// `BRING_WAIT` runs on, and a later call of the agent `session` notes it.
+/// `BRING_WAIT` runs on, and a later call of the agent `session` notes it. A library that the index
+/// cannot hold counts as unheld.
 pub(super) fn bring_libraries(libraries: &[(&'static str, String)], session: &str, setup: &Setup, texts: &Texts) -> Result<String> {
     let mut notes: Vec<String> = Vec::new();
     let mut coming = Vec::new();
+    let mut unheld = Vec::new();
     for (provider, library) in libraries {
         let args = for_worker("index", &[setup.folder.display().to_string(), "--library".into(), library.clone(), "--provider".into(), provider.to_string()]);
         let mut command = Command::new(&setup.scratchcrew);
         command.args(&args).current_dir(&setup.folder).env_remove("SCRATCHCREW_NO_GRAPH");
         let output = setup.run.index_later(&crate::config::random_hex(6));
         match later::start(&mut command, &output, library, session, BRING_WAIT) {
-            Some(Started::Done(made)) => notes.extend(library_note(library, &made, texts)),
+            Some(Started::Done(made)) => match library_note(library, &made, texts) {
+                Some(note) => notes.push(note),
+                None => unheld.push(library.clone()),
+            },
             Some(Started::Later(later)) => {
                 notes.push(texts.get("library-coming", &[("LIBRARY", library), ("HOW", &texts.how())]));
                 coming.push(later);
             }
-            None => {}
+            None => unheld.push(library.clone()),
         }
     }
-    if !coming.is_empty() {
-        with_state(setup, |state| state.coming.extend(coming))?;
+    if !coming.is_empty() || !unheld.is_empty() {
+        with_state(setup, |state| {
+            state.coming.extend(coming);
+            state.unheld.extend(unheld);
+        })?;
     }
     Ok(notes.join("\n"))
+}
+
+/// The note for a library whose way into the index ended after the call that started it. A library
+/// without a project counts as unheld, and its note frees the agent from the wait that the earlier
+/// note asked for.
+pub(super) fn arrival_note(library: &str, made: &str, setup: &Setup, texts: &Texts) -> Result<String> {
+    if let Some(note) = library_note(library, made, texts) {
+        return Ok(note);
+    }
+    with_state(setup, |state| state.unheld.insert(library.to_string()))?;
+    Ok(texts.get("library-unheld", &[("LIBRARY", library)]))
+}
+
+/// Whether the code index can answer for a command that reads the libraries `named` by hand.
+pub(super) fn index_answers(setup: &Setup, named: &[String]) -> Result<bool> {
+    with_state(setup, |state| answers(named, &state.unheld, holds_libraries(state.catalog.as_deref())))
+}
+
+/// The rule: a library that the command names can answer unless its way into the index failed. A
+/// command that names none can only be answered from the libraries that the index holds for the
+/// work folder. If that is unknown, the index counts as one that answers.
+fn answers(named: &[String], unheld: &BTreeSet<String>, holds: Option<bool>) -> bool {
+    if named.is_empty() {
+        return holds.unwrap_or(true);
+    }
+    named.iter().any(|name| !unheld.contains(name))
+}
+
+/// Whether the catalog of the work folder lists a library with a project, other than a standard
+/// library. A catalog that does not exist holds none. None: no catalog was named, or it does not parse.
+fn holds_libraries(catalog: Option<&Path>) -> Option<bool> {
+    let file = catalog?;
+    if !file.exists() {
+        return Some(false);
+    }
+    let catalog: Catalog = super::read_json(file)?;
+    Some(catalog.libraries.iter().any(|entry| entry.project.is_some() && !entry.standard))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::index::catalog::Entry;
+    use crate::index::hand_first::before_tool;
+    use crate::index::notes::tests::{call, worker};
+    use crate::index::notes::{after_tool, baseline};
+
+    #[test]
+    fn the_index_is_the_way_only_while_it_can_answer() {
+        let unheld: BTreeSet<String> = ["gone@1.0".to_string()].into();
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for (named, holds, expected) in [
+            (names(&["gone@1.0"]), Some(true), false),
+            (names(&["gone@1.0", "serde@1.0"]), Some(false), true),
+            (names(&["serde@1.0"]), Some(false), true),
+            (names(&[]), Some(false), false),
+            (names(&[]), Some(true), true),
+            (names(&[]), None, true),
+        ] {
+            assert_eq!(answers(&named, &unheld, holds), expected, "{named:?} {holds:?}");
+        }
+    }
+
+    #[test]
+    fn a_read_by_hand_runs_when_the_index_cannot_hold_its_library() {
+        let (root, setup) = worker();
+        let read = call("bash", json!({"command": "ls ~/.cargo/registry/src/*/gone-syntect-5.3.0/src/highlighting"}), "", "a");
+        assert_eq!(before_tool(&setup, &read).unwrap().reason(), None, "the library cannot come into the index, so the command runs");
+        let note = after_tool(&setup, &read).unwrap().map(|answer| answer.note).unwrap_or_default();
+        assert!(!note.contains("Code index first"), "no note sends the agent to the index: {note}");
+        let helper = call("bash", json!({"command": "tar -tzf gone-syntect-5.3.0.crate"}), "", "b");
+        assert_eq!(before_tool(&setup, &helper).unwrap().reason(), None, "another agent of the worker reads it at once too");
+        let decompile = call("bash", json!({"command": "javap -cp gone-client-2.1.jar org.example.Client"}), "", "a");
+        assert_eq!(before_tool(&setup, &decompile).unwrap().reason(), None, "a library of another kind");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_library_that_fails_later_frees_the_agent_from_the_wait() {
+        let (root, setup) = worker();
+        let read = call("bash", json!({"command": "unzip -l slowgone-lib-1.0.jar"}), "", "a");
+        let refused = before_tool(&setup, &read).unwrap();
+        assert!(refused.reason().is_some_and(|r| r.contains("Code index: the library slowgone-lib comes into the index now.")), "{refused:?}");
+        std::thread::sleep(Duration::from_millis(3200));
+        let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
+        assert_eq!(later, "Code index: the library slowgone-lib did not come into the index, so the index cannot answer for it. Read its files by hand.");
+        let helper = call("bash", json!({"command": "unzip -p slowgone-lib-1.0.jar META-INF/MANIFEST.MF"}), "", "b");
+        assert_eq!(before_tool(&setup, &helper).unwrap().reason(), None, "another agent of the worker reads it at once");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A worker whose catalog of the work folder lists `libraries`, or names a catalog that was never written.
+    fn with_catalog(libraries: Option<Vec<Entry>>) -> (std::path::PathBuf, Setup) {
+        let (root, setup) = worker();
+        let file = root.join("catalog.json");
+        if let Some(libraries) = libraries {
+            let catalog = Catalog { root: setup.folder.clone(), project: "own".into(), libraries, ..Default::default() };
+            std::fs::write(&file, serde_json::to_string(&catalog).unwrap()).unwrap();
+        }
+        baseline(&setup, Vec::new(), Some(file)).unwrap();
+        (root, setup)
+    }
+
+    #[test]
+    fn a_read_by_hand_that_names_no_library_is_refused_only_while_the_index_holds_libraries() {
+        let standard = Entry { ecosystem: "rust".into(), name: "std".into(), standard: true, project: Some("lib-std-1".into()), ..Default::default() };
+        let missing = Entry { ecosystem: "rust".into(), name: "serde".into(), version: "1.0.0".into(), direct: true, note: Some("not downloaded".into()), ..Default::default() };
+        let held = Entry { project: Some("lib-serde-1.0.0".into()), note: None, ..missing.clone() };
+        let list = call("bash", json!({"command": "ls ~/.cargo/registry/src/"}), "", "a");
+        for (libraries, refused, case) in [
+            (Some(vec![standard.clone(), missing.clone()]), false, "only a standard library has a project"),
+            (None, false, "the index of the work folder was never built"),
+            (Some(vec![]), false, "an empty catalog"),
+            (Some(vec![standard.clone(), held.clone()]), true, "a library of the project has a project"),
+        ] {
+            let (root, setup) = with_catalog(libraries);
+            assert_eq!(before_tool(&setup, &list).unwrap().reason().is_some(), refused, "{case}");
+            if !refused {
+                let note = after_tool(&setup, &list).unwrap().map(|answer| answer.note).unwrap_or_default();
+                assert!(!note.contains("Code index first"), "{case}: {note}");
+            }
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 }

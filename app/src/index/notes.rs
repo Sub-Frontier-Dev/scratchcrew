@@ -20,7 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bring::{bring_libraries, library_note};
+use super::bring::{arrival_note, bring_libraries, index_answers};
 use super::later::{self, Coming};
 use crate::run_dir::RunDir;
 
@@ -295,6 +295,12 @@ pub(super) struct State {
     /// For each agent, the libraries whose first read by hand was refused. An empty name stands for a command that names none.
     #[serde(default)]
     pub(super) refused: BTreeMap<String, BTreeSet<String>>,
+    /// The libraries that could not come into the index, for all agents of the worker.
+    #[serde(default)]
+    pub(super) unheld: BTreeSet<String>,
+    /// The catalog of the work folder in the index (`Indexer::list_file`), as the start of the worker names it.
+    #[serde(default)]
+    pub(super) catalog: Option<PathBuf>,
 }
 
 /// The input of an `after_tool` hook, as crewhand writes it (`docs/hooks.md` of crewhand).
@@ -487,10 +493,15 @@ fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<(
         args.extend(plan.find.iter().cloned());
         notes.push(scratchcrew(&args, LOOKUP_LIMIT).unwrap_or_default());
     }
-    notes.extend(plan.arrived.iter().filter_map(|(library, made)| library_note(library, made, texts)));
+    for (library, made) in &plan.arrived {
+        notes.push(arrival_note(library, made, setup, texts)?);
+    }
     if plan.order {
         notes.push(bring(plan, input, setup, texts)?);
-        notes.push(texts.get("order", &[]));
+        let named: Vec<String> = archives(&command_of(&input.arguments)).into_iter().map(|(_, name)| name).collect();
+        if index_answers(setup, &named)? {
+            notes.push(texts.get("order", &[]));
+        }
     }
     let mut fetched = false;
     if plan.fetch_hint
@@ -583,12 +594,14 @@ pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T)
 /// The build stamp of the work folder at the start of a worker, which a later change of a build
 /// file is compared with, and the patterns of its build files. The start of the worker records them
 /// for a worker of crewhand. A work tree that an earlier worker changed gets an empty stamp, so that its
-/// first command builds the index again.
-pub fn baseline(setup: &Setup, patterns: Vec<String>) -> Result<()> {
+/// first command builds the index again. `catalog` is the file of the catalog of the work folder in
+/// the index, if it is known.
+pub fn baseline(setup: &Setup, patterns: Vec<String>, catalog: Option<PathBuf>) -> Result<()> {
     let stamp = if changed_before(&setup.repo, &setup.folder, &patterns) { String::new() } else { build_stamp(&setup.folder, 4, &patterns) };
     with_state(setup, |state| {
         state.built = Some(stamp);
         state.build_files = patterns;
+        state.catalog = catalog;
     })
 }
 
@@ -630,7 +643,7 @@ pub fn after_tool(setup: &Setup, input: &Input) -> Result<Option<Answer>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -773,14 +786,14 @@ mod tests {
         assert_eq!(providers("ls node_modules/react ~/go/pkg/mod/a/b@v1.0.0 ~/.nuget/packages/x/1.0.0"), ["node", "go", "dotnet"]);
     }
 
-    fn worker() -> (PathBuf, Setup) {
+    pub(crate) fn worker() -> (PathBuf, Setup) {
         let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", crate::config::random_hex(8)));
         std::fs::create_dir_all(root.join("work")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         let scratchcrew = root.join("scratchcrew");
         std::fs::write(
             &scratchcrew,
-            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && { case \"$3\" in slow*) sleep 3 ;; esac; echo \"Library \\\"$3\\\": lib-$3, made\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
+            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) echo \"Library \\\"$3\\\": not found\" ;; *) echo \"Library \\\"$3\\\": lib-$3, made\" ;; esac; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
         std::fs::set_permissions(&scratchcrew, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -837,7 +850,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn call(tool: &str, arguments: Value, result: &str, session: &str) -> Input {
+    pub(crate) fn call(tool: &str, arguments: Value, result: &str, session: &str) -> Input {
         Input { session_id: session.into(), tool: tool.into(), arguments, result: result.into(), is_error: false, ran: true }
     }
 
@@ -890,7 +903,7 @@ mod tests {
             let (root, mut setup) = worker();
             std::fs::write(setup.folder.join("Cargo.toml"), "[package]\n").unwrap();
             if with_baseline {
-                baseline(&setup, vec!["Cargo.toml".into()]).unwrap();
+                baseline(&setup, vec!["Cargo.toml".into()], None).unwrap();
             }
             let runner = root.join("runner");
             std::fs::write(&runner, format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();

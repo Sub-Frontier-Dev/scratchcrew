@@ -179,6 +179,29 @@ pub fn scopes(catalogs: &[Catalog]) -> Vec<Scope> {
     list
 }
 
+/// What the look into a source that was indexed for the name gave.
+enum Filled {
+    /// The whole answer of the lookup.
+    Answer(String),
+    /// A line for the answer, and the project that the text search reads too.
+    Note(String, Option<Box<Scope>>),
+}
+
+/// The answer of a lookup that found definitions: the closest ones, and how many there are.
+fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], projects: usize, indexed_note: Option<&str>) -> String {
+    let with_hits: std::collections::BTreeSet<&str> = hits.iter().map(|h| h.2.project.as_str()).collect();
+    let note = indexed_note.map(|n| format!(" Code index: {n}")).unwrap_or_default();
+    let mut out = format!("Code lookup \"{name}\": {} definitions in {} of {projects} projects, the closest first.{note}\n", hits.len(), with_hits.len());
+    for (_, _, scope, row) in hits.iter().take(MOST_HITS) {
+        out += &describe(scope, row);
+    }
+    if hits.len() > MOST_HITS {
+        out += &format!("  {} more. Give a longer name to see fewer.\n", hits.len() - MOST_HITS);
+    }
+    out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
+    out
+}
+
 pub fn describe(scope: &Scope, row: &Row) -> String {
     let mut text = format!("  {} ({}) in {}: {}\n", row.qualified, row.kind, scope.project, row.file);
     if is_type(&row.kind) {
@@ -261,45 +284,16 @@ impl Indexer {
             }
         }
         let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().map(|(q, at, row)| (q, at, &scopes[at], row)).collect();
-        let mut out = String::new();
         if !hits.is_empty() {
-            let projects: std::collections::BTreeSet<&str> = hits.iter().map(|h| h.2.project.as_str()).collect();
-            let note = indexed_note.as_deref().map(|n| format!(" Code index: {n}")).unwrap_or_default();
-            out += &format!("Code lookup \"{name}\": {} definitions in {} of {} projects, the closest first.{note}\n", hits.len(), projects.len(), scopes.len());
-            for (_, _, scope, row) in hits.iter().take(MOST_HITS) {
-                out += &describe(scope, row);
-            }
-            if hits.len() > MOST_HITS {
-                out += &format!("  {} more. Give a longer name to see fewer.\n", hits.len() - MOST_HITS);
-            }
-            out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
-            return Ok(out);
+            return Ok(definitions_found(&name, &hits, scopes.len(), indexed_note.as_deref()));
         }
-        // A partly indexed source can hold the name in a folder that is not indexed yet. Index
-        // that folder first, then answer from the index.
-        let lower = name.to_lowercase();
-        let mut filled = String::new();
-        match self.fill(&name, &sources).await {
-            Some(Ok((note, project))) => {
-                let scope = Scope { project, rank: 4, entry: None };
-                let found: Vec<Row> = self.rows_of(std::slice::from_ref(&scope), &any_case(&name)).await.into_iter().flat_map(|(_, rows)| rows).collect();
-                let exact: Vec<&Row> = found.iter().filter(|r| r.name.to_lowercase().contains(&lower)).collect();
-                if !exact.is_empty() {
-                    let mut out = format!("Code lookup \"{name}\": {note}\n{} definitions in {}.\n", exact.len(), scope.project);
-                    for row in exact.iter().take(MOST_HITS) {
-                        out += &describe(&scope, row);
-                    }
-                    out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
-                    return Ok(out);
-                }
-                filled = format!("{note}\n");
-                scopes.push(scope);
+        let filled = match self.from_a_filled_source(&name, &sources, indexed_note).await {
+            Filled::Answer(answer) => return Ok(answer),
+            Filled::Note(note, scope) => {
+                scopes.extend(scope.map(|scope| *scope));
+                note
             }
-            // The folder is not indexed now. The files that hold the text still help.
-            Some(Err(note)) => filled = format!("no definition in the indexed projects. {note}\n"),
-            None if indexed_note.is_some() => filled = format!("no definition in the indexed projects. {}\n", indexed_note.unwrap_or_default()),
-            None => {}
-        }
+        };
         let text = self.text_search(&scopes, &name).await;
         if text.is_empty() {
             return Ok(format!(
@@ -308,6 +302,31 @@ impl Indexer {
             ));
         }
         Ok(format!("Code lookup \"{name}\": {filled}no definition has this name. These files hold the text:\n{text}{notes}"))
+    }
+
+    /// A partly indexed source can hold the name in a folder that is not indexed yet. Index that
+    /// folder first, then answer from the index.
+    async fn from_a_filled_source(self: &Arc<Self>, name: &str, sources: &[super::source::Indexed], indexed_note: Option<String>) -> Filled {
+        let lower = name.to_lowercase();
+        match self.fill(name, sources).await {
+            Some(Ok((note, project))) => {
+                let scope = Scope { project, rank: 4, entry: None };
+                let found: Vec<Row> = self.rows_of(std::slice::from_ref(&scope), &any_case(name)).await.into_iter().flat_map(|(_, rows)| rows).collect();
+                let exact: Vec<&Row> = found.iter().filter(|r| r.name.to_lowercase().contains(&lower)).collect();
+                if exact.is_empty() {
+                    return Filled::Note(format!("{note}\n"), Some(Box::new(scope)));
+                }
+                let mut out = format!("Code lookup \"{name}\": {note}\n{} definitions in {}.\n", exact.len(), scope.project);
+                for row in exact.iter().take(MOST_HITS) {
+                    out += &describe(&scope, row);
+                }
+                out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
+                Filled::Answer(out)
+            }
+            // The folder is not indexed now. The files that hold the text still help.
+            Some(Err(note)) => Filled::Note(format!("no definition in the indexed projects. {note}\n"), None),
+            None => Filled::Note(indexed_note.map(|note| format!("no definition in the indexed projects. {note}\n")).unwrap_or_default(), None),
+        }
     }
 
     async fn text_search(self: &Arc<Self>, scopes: &[Scope], name: &str) -> String {

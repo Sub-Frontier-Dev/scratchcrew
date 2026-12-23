@@ -5,6 +5,7 @@
 //! sources are. `scratchcrew` gives the graph tool a clean copy of each library and keeps a list of the
 //! project names for the agents. It knows no language.
 
+mod bring;
 pub mod cache;
 mod catalog;
 pub mod clean;

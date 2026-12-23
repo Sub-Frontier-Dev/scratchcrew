@@ -323,7 +323,7 @@ If the final review is off, the run ends after the review of its last iteration.
 
 ### 8. Report
 
-Tell the user what changed, what you checked and what is still open.
+Tell the user what changed, what you checked and what is still open. Add the line of `scratchcrew workers --stages <run-folder>`: the time of each stage of the work.
 
 ## A task file
 

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 
 use super::Refused;
 use crate::run_dir::RunDir;
+use crate::stages::{STAGE_VAR, Stage};
 
 /// A worker that ends within this time without a report starts again.
 const QUICK_END: Duration = Duration::from_secs(120);
@@ -35,6 +36,7 @@ pub(super) struct Settings {
     pub resume_later: bool,
     pub ask_plan: Option<PathBuf>,
     pub ask_task_no: Option<u64>,
+    pub stage: Option<Stage>,
 }
 
 impl Settings {
@@ -68,6 +70,7 @@ impl Settings {
             resume_later: on("RESUME_LATER"),
             ask_plan: file("ASK_PLAN")?,
             ask_task_no: number("ASK_TASK_NO")?,
+            stage: text(STAGE_VAR).map(|v| Stage::parse(&v).ok_or_else(|| Refused(format!("{STAGE_VAR} names no stage: {v}")))).transpose()?,
         })
     }
 
@@ -126,6 +129,7 @@ mod tests {
             ("PLAN", "/no/such/plan.md"),
             ("ASK_PLAN", "/no/such/plan.md"),
             ("CHECKLIST", "/none"),
+            ("SCRATCHCREW_STAGE", "plan review"),
         ] {
             let error = read(&[(name, value)]).unwrap_err();
             assert!(error.is::<Refused>() && error.to_string().contains(name), "{name}={value}: {error}");

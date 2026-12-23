@@ -241,6 +241,7 @@ fn planner_command(setup: &Setup, file: &Path, session: Option<&PlanSession>) ->
         command.env_remove(key);
     }
     command.env("SCRATCHCREW_BUILD", "0").env("SCRATCHCREW_TIMEOUT", format!("{}s", setup.seconds));
+    command.env(crate::stages::STAGE_VAR, crate::stages::Stage::Answers.name());
     // The next question comes minutes later, from another worker, when the prompt cache of the
     // server is gone, so a long session would read its whole history at the full price.
     command.env("RESUME_LATER", "1");
@@ -443,6 +444,7 @@ mod tests {
         }
         let set: Vec<(String, String)> = command.get_envs().filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned()))).collect();
         assert!(set.contains(&("PLAN".into(), setup.plan.display().to_string())) && set.contains(&("SCRATCHCREW_TIMEOUT".into(), "60s".into())), "{set:?}");
+        assert!(set.contains(&("SCRATCHCREW_STAGE".into(), "answers".into())), "the answer counts as its own stage, not as planning: {set:?}");
         let session = PlanSession { id: "s".into(), folder: "/w".into(), goal: "/t".into() };
         for command in [command, planner_command(&setup, &root.join("question.md"), Some(&session))] {
             let resume = command.get_envs().find(|(k, _)| *k == "RESUME_LATER").and_then(|(_, v)| v);

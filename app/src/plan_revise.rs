@@ -58,7 +58,7 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
             // sections that it writes as if they were a whole plan.
             None => env.push(("PLAN", plan.as_os_str())),
         }
-        planner(task, &env)
+        planner(crate::stages::Stage::Revision, task, &env)
     };
     with_proofs(&config.sandbox, |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }

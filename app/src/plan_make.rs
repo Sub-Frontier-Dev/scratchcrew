@@ -15,16 +15,17 @@ use crate::config::Config;
 use crate::plan::PlanRole;
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_session::PlanSession;
+use crate::stages::{STAGE_VAR, Stage};
 use crate::{plan_check, skeleton};
 
 const ROUNDS: usize = 2;
 
-/// One call of the planner, with the settings `env`, such as `SESSION_ID`. Gives
+/// One call of the planner in `stage`, with the settings `env`, such as `SESSION_ID`. Gives
 /// the report, and fails on an error status. The next step follows within seconds, while the server
 /// still holds the prompt cache, so no step sets `RESUME_LATER`: a compaction would save nothing and
 /// the planner would lose the reasoning behind the tickets.
-pub(crate) fn planner(task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
-    let mut command = planner_command(&crate::procs::own_program()?, task, env);
+pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
+    let mut command = planner_command(&crate::procs::own_program()?, stage, task, env);
     let out = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot start the planner")?;
     let report = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() {
@@ -33,9 +34,9 @@ pub(crate) fn planner(task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
     Ok(report)
 }
 
-fn planner_command(scratchcrew: &Path, task: &Path, env: &[(&str, &OsStr)]) -> Command {
+fn planner_command(scratchcrew: &Path, stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Command {
     let mut command = crate::delegate::command(scratchcrew, "planner", task);
-    command.envs(env.iter().copied()).env_remove("RESUME_LATER");
+    command.envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
     command
 }
 
@@ -66,7 +67,7 @@ pub fn make(config: &Config, goal: &Path, checklist_file: &Path) -> Result<Strin
     let mut ask = |task: &Path, session: Option<&str>| {
         let mut env = vec![("CHECKLIST", checklist_file.as_os_str())];
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
-        planner(task, &env)
+        planner(Stage::Planning, task, &env)
     };
     with_proofs(&config.sandbox, |proofs| make_with(config, goal, checklist_file, proofs, &mut ask))
 }
@@ -138,9 +139,10 @@ mod tests {
     #[test]
     fn no_step_of_a_plan_compacts_at_its_end_whatever_its_caller_sets() {
         for env in [vec![], vec![("SESSION_ID", OsStr::new("s"))], vec![("SESSION_ID", OsStr::new("s")), ("RESUME_LATER", OsStr::new("1"))]] {
-            let command = planner_command(Path::new("/bin/scratchcrew"), Path::new("/task.md"), &env);
+            let command = planner_command(Path::new("/bin/scratchcrew"), Stage::Revision, Path::new("/task.md"), &env);
             let set = |name: &str| command.get_envs().find(|(n, _)| *n == name).map(|(_, value)| value);
             assert_eq!(set("RESUME_LATER"), Some(None), "{env:?}");
+            assert_eq!(set(STAGE_VAR), Some(Some(OsStr::new("revision"))), "the step names the stage of its planner");
             assert_eq!(set("SESSION_ID").is_some(), !env.is_empty());
         }
     }

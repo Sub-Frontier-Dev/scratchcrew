@@ -64,7 +64,8 @@ async fn with_settings(task: Task) -> Result<()> {
             let wanted = index::clean::Wanted { unused, libraries: library, sources: source, force };
             out(commands::by_hand(&config)?.clean(&wanted, dry_run).await?)
         }
-        Task::Workers { all } => out(scratchcrew::inspect::list(all)?),
+        Task::Workers { all: _, stages: Some(folder) } => out(scratchcrew::stages::of_run_folder(&folder)?),
+        Task::Workers { all, stages: None } => out(scratchcrew::inspect::list(all)?),
         Task::Worker { id, messages, end_command, note } => out(match (end_command, note) {
             (true, _) => scratchcrew::inspect::end_command(&id)?,
             (false, Some(note)) => scratchcrew::inspect::note(&config.worker_dir, &id, &note)?,

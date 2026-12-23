@@ -553,6 +553,10 @@ fn answer(source: &Source, remote: &Remote, project: &str, done: &Done, again: b
 /// test address), no stored passwords, no redirects and the checked host addresses. If
 /// `watch` is given, stop when that folder grows past the download limit.
 pub(crate) async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: &[&str]) -> Result<String> {
+    let remote = arguments.first().is_some_and(|first| matches!(*first, "ls-remote" | "fetch"));
+    if remote && crate::reach::refusal_for(&source.url).is_some() {
+        bail!("{} was not asked, as the way to the web is closed", source.url);
+    }
     let scheme = source.url.split_once("://").map_or("https", |(s, _)| s);
     let mut command = tokio::process::Command::new("git");
     command

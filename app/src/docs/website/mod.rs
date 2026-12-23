@@ -73,6 +73,9 @@ impl Web {
     }
 
     async fn get(&self, url: &str) -> Result<Answer> {
+        if crate::reach::refusal_for(url).is_some() {
+            anyhow::bail!("{url} was not asked, as the way to the web is closed");
+        }
         let (url, response) = fetch::follow(&self.client, &self.guard, url, |request| request).await.map_err(|failure| match failure {
             Failure::Refused(why) | Failure::Unreachable(why, _) | Failure::NoAnswer(why, _) => anyhow::anyhow!("cannot read {url}: {why}"),
         })?;

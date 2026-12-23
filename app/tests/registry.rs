@@ -490,3 +490,36 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     let copy = cache.0.join("lib").join(project);
     assert!(copy.join("io/quarkus/smallrye/openapi/deployment/SmallRyeOpenApiProcessor.java").is_file());
 }
+
+#[test]
+fn a_provider_asks_no_registry_while_the_way_to_the_web_is_closed() {
+    let (tree, cache, cargo) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    // A registry that would hear each connection: its socket listens, and nobody accepts.
+    let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    registry.set_nonblocking(true).unwrap();
+    let site = registry.local_addr().unwrap().to_string();
+    let (address, cargo_home) = (format!("http://{site}"), cargo.0.to_str().unwrap().to_string());
+    let closed = |reached: &[&str]| serde_json::json!({"cause": {"kind": "answer", "status": 403, "page": 1}, "calls": 3, "keys": 3, "reached": reached}).to_string();
+    let shut = closed(&[]);
+    let environment = [("SCRATCHCREW_CRATES_INDEX", address.as_str()), ("CARGO_HOME", cargo_home.as_str()), ("SCRATCHCREW_WEB_CLOSED", shut.as_str())];
+    let answer = resolve("rust", &tree, &cache, &["demo"], &environment);
+    assert!(!answer.ok && answer.errors.contains("was not asked, as the way to the web is closed"), "{}", answer.errors);
+    assert!(registry.accept().is_err(), "the registry got no connection");
+    cargo.file("registry/src/index-1/demo-0.8.0/src/lib.rs", "// local");
+    assert_eq!(resolve("rust", &tree, &cache, &["demo@0.8.0"], &environment).read("src/lib.rs"), "// local", "a crate on this computer needs no web");
+    let open_for_it = closed(&[&site]);
+    let reached = [("SCRATCHCREW_CRATES_INDEX", address.as_str()), ("CARGO_HOME", cargo_home.as_str()), ("SCRATCHCREW_WEB_CLOSED", open_for_it.as_str())];
+    // The registry answered before, so it is asked, and the test drops the connection unanswered.
+    let asking = std::thread::spawn(move || {
+        for _ in 0..200 {
+            if let Ok((connection, _)) = registry.accept() {
+                drop(connection);
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        false
+    });
+    assert!(!resolve("rust", &tree, &cache, &["demo"], &reached).ok);
+    assert!(asking.join().unwrap(), "a registry that answered before is asked");
+}

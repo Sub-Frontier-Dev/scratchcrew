@@ -3,12 +3,15 @@
 //! the rule. After `SAME_FAILURES` failures in a row, for as many different keys and with one cause,
 //! the tool counts as closed: for `RECHECK` after the last failure it does not try again, and it
 //! answers at once with the cause. A key that answered before still goes out, because a filter can
-//! close some sites and let others through. A call that reaches a new key opens it again. Users: the
-//! tools web_fetch, web_search and code_index in `server.rs`, and the first message of a worker
-//! (`delegate`), through the page `/reach` of the server. The texts are in `worker/prompts/web.md`.
+//! close some sites and let others through. A call that reaches a new key opens it again. While
+//! the last calls failed, calls go out one at a time, so that a burst of calls stops at the rule.
+//! Users: the tools of `server.rs`, and through the page `/reach` of the server the start of a worker
+//! (`delegate`) and the hooks of the code index. Other processes of scratchcrew that go to
+//! the web, such as a provider of the code index, learn it from `CLOSED_VAR` (`refusal_for`). The
+//! texts are in `worker/prompts/web.md`.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -30,6 +33,9 @@ const MOST_REACHED: usize = 256;
 const MOST_SHOWN: usize = 10;
 /// The page `/reach` of the server.
 pub const PAGE: &str = "reach";
+/// The variable that a child process of scratchcrew gets while the way to the web is closed: the
+/// JSON of `Closed`. A download of the child then stops at once, unless its site answered before.
+pub const CLOSED_VAR: &str = "SCRATCHCREW_WEB_CLOSED";
 
 /// Why a call did not reach the other side, without anything of its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,21 +171,109 @@ fn refuses(memory: &Memory, key: Option<&str>, now: Instant) -> Option<Closed> {
     Some(Closed { reached: memory.reached.iter().rev().take(MOST_SHOWN).cloned().collect(), ..closed })
 }
 
+/// Whether a call for `key` waits for its turn: the last call failed, and the key did not answer before.
+fn waits(memory: &Memory, key: Option<&str>) -> bool {
+    memory.run.calls > 0 && !key.is_some_and(|key| memory.reached.iter().any(|k| k == key))
+}
+
+/// What a call may do now.
+pub enum Turn<'a> {
+    /// It does not go out: the tool is closed for its key.
+    Refused(Closed),
+    /// It goes out. While the guard lives, other calls that wait for their turn wait.
+    Go(Option<tokio::sync::MutexGuard<'a, ()>>),
+}
+
 /// The memory of one tool, or of the tools that share one way.
 #[derive(Debug, Default)]
-pub struct Reach(Mutex<Memory>);
+pub struct Reach {
+    memory: Mutex<Memory>,
+    turn: tokio::sync::Mutex<()>,
+}
 
 impl Reach {
+    /// Decides whether a call for `key` goes out, and waits for its turn while the last calls failed.
+    /// The caller records the outcome while it holds the turn.
+    pub async fn turn(&self, key: Option<&str>) -> Turn<'_> {
+        if let Some(closed) = self.refuses(key) {
+            return Turn::Refused(closed);
+        }
+        if !waits(&self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key) {
+            return Turn::Go(None);
+        }
+        let guard = self.turn.lock().await;
+        match self.refuses(key) {
+            Some(closed) => Turn::Refused(closed),
+            None => Turn::Go(Some(guard)),
+        }
+    }
+
     /// The evidence if a call for `key` is answered at once. None: the call goes out. Without a key,
     /// whether the tool is closed for a key that never answered.
     pub fn refuses(&self, key: Option<&str>) -> Option<Closed> {
-        refuses(&self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, Instant::now())
+        refuses(&self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, Instant::now())
     }
 
     /// Counts what a call for `key` found.
     pub fn record(&self, key: &str, outcome: Outcome) {
-        record(&mut self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, outcome, Instant::now());
+        record(&mut self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key, outcome, Instant::now());
     }
+}
+
+/// The site of an address, as the way to the web counts it: its host and port.
+pub fn site(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?))
+}
+
+/// The way to the web of `scratchcrew serve`, which this process is. Other processes have none.
+static SERVER: OnceLock<Arc<Reach>> = OnceLock::new();
+
+/// Makes `reach` the way to the web of this process, once.
+pub fn serve(reach: Arc<Reach>) {
+    // A second server in one process, as in tests, keeps the first.
+    let _ = SERVER.set(reach);
+}
+
+/// The evidence if a request of this process to `url` does not go out: the way to the web is closed
+/// for its site, as the server of this process or `CLOSED_VAR` says. A value of the variable that does
+/// not parse counts as closed for every site: it only stops downloads that would fail anyway.
+pub fn refusal_for(url: &str) -> Option<Closed> {
+    let site = site(url);
+    if let Some(reach) = SERVER.get() {
+        return reach.refuses(site.as_deref());
+    }
+    refusal_in(&std::env::var(CLOSED_VAR).ok()?, site.as_deref())
+}
+
+/// The evidence in a value of `CLOSED_VAR` if a request to `site` does not go out.
+fn refusal_in(value: &str, site: Option<&str>) -> Option<Closed> {
+    let closed: Closed = serde_json::from_str(value).unwrap_or(Closed { cause: Cause::NoConnection, calls: 0, keys: 0, reached: Vec::new() });
+    (!site.is_some_and(|site| closed.reached.iter().any(|r| r == site))).then_some(closed)
+}
+
+/// The value of `CLOSED_VAR` for a child process, or None while the way to the web is not closed.
+pub fn for_child() -> Option<String> {
+    let closed = match SERVER.get() {
+        Some(reach) => reach.refuses(None),
+        None => std::env::var(CLOSED_VAR).ok().and_then(|value| serde_json::from_str(&value).ok()),
+    }?;
+    serde_json::to_string(&closed).ok()
+}
+
+/// The report of the server of the worker that this process works for, as `scratchcrew delegate`
+/// names it in `SCRATCHCREW_URL` and `SCRATCHCREW_TOKEN`. For a hook, whose use of it only adds
+/// text or stops a download early: a server that does not answer gives None, and all stays as it is.
+pub fn report_of_worker() -> Option<Report> {
+    let (mcp, token) = (std::env::var("SCRATCHCREW_URL").ok()?, std::env::var("SCRATCHCREW_TOKEN").ok()?);
+    let url = url::Url::parse(&mcp).and_then(|u| u.join(PAGE)).ok()?;
+    let client = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().ok()?;
+    client.get(url).bearer_auth(token).send().ok()?.error_for_status().ok()?.json().ok()
+}
+
+/// The value of `CLOSED_VAR` from a report of the server.
+pub fn var_of(report: &Report) -> Option<String> {
+    report.web.as_ref().and_then(|closed| serde_json::to_string(closed).ok())
 }
 
 /// The page `/reach` of the server: the tools that are closed now.
@@ -347,6 +441,17 @@ mod tests {
         let shown = refuses(&memory, None, now).unwrap().reached;
         assert_eq!(shown.len(), MOST_SHOWN);
         assert_eq!(shown[0], format!("site-{MOST_REACHED}"), "the latest first");
+    }
+
+    #[test]
+    fn a_child_process_asks_only_the_sites_that_answered_while_the_web_is_closed() {
+        let value = serde_json::to_string(&Closed { cause: BLOCKED, calls: 3, keys: 3, reached: vec!["docs.example:443".into()] }).unwrap();
+        assert!(refusal_in(&value, Some("registry.example:443")).is_some(), "a site that never answered");
+        assert!(refusal_in(&value, None).is_some(), "an address without a site");
+        assert!(refusal_in(&value, Some("docs.example:443")).is_none(), "a site that answered before");
+        assert!(refusal_in("not json", Some("docs.example:443")).is_some(), "a value that does not parse closes each site");
+        assert_eq!(site("https://docs.example/a?b"), Some("docs.example:443".into()));
+        assert_eq!(site("http://127.0.0.1:8080/"), Some("127.0.0.1:8080".into()));
     }
 
     #[test]

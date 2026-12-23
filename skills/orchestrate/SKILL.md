@@ -135,9 +135,10 @@ Also write a checklist file.
 
 #### Make the plan
 
-Make the plan with `scratchcrew plan make`, in the repository, as a background command: `cd <repository> && scratchcrew plan make <goal-file> --checklist <checklist-file> > <run-folder>/plan.md`. Then wait for it with `scratchcrew wait`, never with a sleep.
+Make the plan with `scratchcrew plan make`, in the repository, as a background command: `cd <repository> && scratchcrew plan make <goal-file> --checklist <checklist-file> --notes <research-notes> > <run-folder>/plan.md`. Give each file of research notes with its own `--notes`. Then wait for it with `scratchcrew wait`, never with a sleep.
 
-- The planner first writes the skeleton of the plan, a table of its tasks, and `scratchcrew` measures it: one base, a short longest path, a wide level, small tickets, no file in two tasks that run at the same time, and every checklist line in a task.
+- `scratchcrew plan make` chooses the form of the plan by the size of the checklist, and the line `- form:` of the plan check says which form and why. A checklist that one coder task holds gets a plan of one task in one step.
+- In the form of several parts, the planner first writes the skeleton of the plan, a table of its tasks, and `scratchcrew` measures it: one base, a short longest path, a wide level, small tickets, no file in two tasks that run at the same time, and every checklist line in a task.
 - The planner gets the numbers back for at most two rounds, then writes the tickets for the skeleton in the same session.
 - If the tickets leave the skeleton, the planner learns for each task what moved: a line that it lost or took, a new file, a new dependency.
 
@@ -153,7 +154,7 @@ The planner gets one round to fix what the check finds, and a second one while e
 
 #### Read the plan yourself
 
-Read only these parts of the plan: the sections `## Specification`, `## Design`, `## Data model` and `## Chosen values`, the table `Services` of the conventions, and the line `- shape:` of the plan check. Look for gross errors, in the words of the specification.
+Read only these parts of the plan: the sections `## Specification`, `## Design`, `## Data model` and `## Chosen values`, the table `Services` of the conventions, and the lines `- shape:` and `- form:` of the plan check. Look for gross errors, in the words of the specification.
 
 Each of these is a `must fix`:
 

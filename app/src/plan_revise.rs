@@ -41,7 +41,7 @@ fn rounds_mark(rounds: u32) -> String {
 
 /// The plan without the section of its check, its session line and its mark of rounds: the part
 /// that the planner wrote.
-fn written(plan: &str) -> String {
+pub(crate) fn written(plan: &str) -> String {
     let kept: String = sections(plan).iter().filter(|s| !matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SECTION))).map(|s| s.text).collect();
     PlanSession::strip(&kept).split_inclusive('\n').filter(|l| !l.trim_start().starts_with(ROUNDS_MARK) && !Parts::is_mark(l)).collect()
 }
@@ -130,7 +130,7 @@ fn revise_with(
     let applied = splice::apply(&base, &PlanSession::strip(&answer));
     let (revised, refused) = (applied.plan.unwrap_or_else(|| base.clone()), applied.left_out);
     let check = |plan: &str| {
-        let mut found = plan_check::check_for(plan, checklist.as_deref(), plan_check::Purpose::Goal);
+        let mut found = plan_check::check_for(plan, checklist.as_deref(), plan_check::goal_purpose(plan, checklist.as_deref()));
         found.errors.extend(plan_check::check_review(plan, &review));
         let kept = plan_check::check_cases_kept(&base, plan);
         found.errors.extend(kept.errors);

@@ -6,6 +6,7 @@
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,13 @@ use super::{registry, tool};
 
 /// The most images that a search looks at, newest first. The image of a build is among the newest.
 const MOST_IMAGES: usize = 40;
+
+/// The longest that one call of the container program may take, when it prints a little: a list, a new
+/// container, a removal. A service that does not answer ends the call, and the search goes on without it.
+const CALL_LIMIT: Duration = Duration::from_secs(60);
+
+/// The longest that the copy of one folder may take.
+const COPY_LIMIT: Duration = Duration::from_secs(600);
 
 /// A container needs a command to be made, and this one never runs.
 const NEVER_STARTED: &str = "/scratchcrew-never-started";
@@ -42,6 +50,8 @@ pub enum Search {
 pub struct Service {
     program: PathBuf,
     client: Client,
+    call_limit: Duration,
+    copy_limit: Duration,
 }
 
 /// A container that was made and is not running. It goes when this is dropped.
@@ -53,7 +63,10 @@ struct Container<'a> {
 impl Drop for Container<'_> {
     fn drop(&mut self) {
         // A container that stays is removed with the room of the role, so a failure here is harmless.
-        let _ = Command::new(&self.service.program).args(["rm", "--force", &self.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let removed = Command::new(&self.service.program).args(["rm", "--force", &self.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if let Ok(mut child) = removed {
+            let _ = tool::wait_within(&mut child, "the removal of a container", self.service.call_limit);
+        }
     }
 }
 
@@ -70,12 +83,13 @@ impl Service {
             (None, Some(program)) => (program, Client::Docker),
             (None, None) => bail!("there is no container program, podman or docker, on PATH"),
         };
-        Ok(Service { program, client })
+        Ok(Service { program, client, call_limit: CALL_LIMIT, copy_limit: COPY_LIMIT })
     }
 
     /// The image that has `file`, the saved one first. Images that an earlier miss for the same file went through stay out.
     pub fn holding(&self, file: &Path, saved: Option<&str>, missed: Option<&Miss>) -> Result<Search> {
         let file = plain(file)?;
+        saved.map(image_id).transpose()?;
         let images = self.images()?;
         let seen: &[String] = missed.filter(|m| m.file == file).map_or(&[], |m| &m.images);
         let order = saved.map(String::from).into_iter().chain(images.iter().filter(|i| Some(i.as_str()) != saved).cloned());
@@ -101,9 +115,12 @@ impl Service {
             .with_context(|| format!("cannot run {}", self.program.display()))?;
         let errors = tool::reader(child.stderr.take());
         let stream = child.stdout.take().context("the copy has no output")?;
+        let into = target.to_path_buf();
         // The stream ends at the limit, so a folder that is too big fails and never fills the disk.
-        let unpacked = registry::unpack_tar(stream.take(registry::LARGEST), target, 1, registry::LARGEST_SOURCE);
-        let status = child.wait().context("cannot wait for the copy")?;
+        let unpacker = std::thread::spawn(move || registry::unpack_tar(stream.take(registry::LARGEST), &into, 1, registry::LARGEST_SOURCE));
+        // After a timeout the thread is not joined: a program that left a helper with the stream would hold the join past the limit.
+        let status = tool::wait_within(&mut child, "the copy out of the image", self.copy_limit)?;
+        let unpacked = unpacker.join().map_err(|_| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
         unpacked.with_context(|| format!("cannot read the folder {} of the image {image}, or it is larger than {} bytes", folder.display(), registry::LARGEST))?;
         if !status.success() {
             let errors = String::from_utf8_lossy(&errors.join().unwrap_or_default()).trim().to_string();
@@ -119,7 +136,7 @@ impl Service {
             // It lists the newest first.
             Client::Docker => &[],
         };
-        let listed = tool::run(Command::new(&self.program).arg("images").args(["--no-trunc", "--format", "{{.ID}}"]).args(sorted).stdin(Stdio::null()))?;
+        let listed = tool::run_within(Command::new(&self.program).arg("images").args(["--no-trunc", "--format", "{{.ID}}"]).args(sorted).stdin(Stdio::null()), self.call_limit)?;
         if !listed.status.success() {
             bail!("cannot list the images: {}", tool::lines(&listed).join(" "));
         }
@@ -129,18 +146,31 @@ impl Service {
     /// True if a container of the image has the file.
     fn has(&self, image: &str, file: &Path) -> bool {
         let Ok(container) = self.container(image) else { return false };
-        let found = Command::new(&self.program).arg("cp").arg(container.path(file)).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let started = Command::new(&self.program).arg("cp").arg(container.path(file)).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let found = started.map_err(anyhow::Error::from).and_then(|mut child| tool::wait_within(&mut child, "the search in an image", self.call_limit));
         found.is_ok_and(|s| s.success())
     }
 
     fn container(&self, image: &str) -> Result<Container<'_>> {
-        let made = tool::run(Command::new(&self.program).args(["create", "--pull=never", "--network=none", image, NEVER_STARTED]).stdin(Stdio::null()))?;
+        let image = image_id(image)?;
+        let made = tool::run_within(Command::new(&self.program).args(["create", "--pull=never", "--network=none", image, NEVER_STARTED]).stdin(Stdio::null()), self.call_limit)?;
         let id = String::from_utf8_lossy(&made.stdout).lines().next().unwrap_or_default().trim().to_string();
         if !made.status.success() || id.is_empty() {
             bail!("cannot make a container of the image {image}: {}", tool::lines(&made).join(" "));
         }
         Ok(Container { service: self, id })
     }
+}
+
+/// The image, if it is an id as `images` prints it: hexadecimal digits, with `sha256:` before them or
+/// not. An id can come from a file that a command wrote, and it reaches the container program as an
+/// argument, so a text that the program could read as an option or as a name is refused.
+fn image_id(image: &str) -> Result<&str> {
+    let digits = image.strip_prefix("sha256:").unwrap_or(image);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{image:?} is no id of an image");
+    }
+    Ok(image)
 }
 
 fn ids(listing: &str) -> Vec<String> {
@@ -166,6 +196,7 @@ fn plain(path: &Path) -> Result<&Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Folder;
 
     #[test]
     fn the_images_come_once_each_and_at_most_a_fixed_number() {
@@ -189,5 +220,46 @@ mod tests {
         ] {
             assert_eq!(plain(Path::new(path)).is_ok(), good, "{path}");
         }
+    }
+
+    #[test]
+    fn only_an_id_as_the_service_prints_it_reaches_the_container_program() {
+        for (image, good) in [
+            ("sha256:0123abcdef", true),
+            ("0123ABCDEF", true),
+            ("--volume=/:/x", false),
+            ("-v", false),
+            ("localhost/app:latest", false),
+            ("sha256:", false),
+            ("sha256:xyz", false),
+            ("", false),
+            ("abc def", false),
+        ] {
+            assert_eq!(image_id(image).is_ok(), good, "{image:?}");
+        }
+    }
+
+    /// A container program that hangs on one verb and answers the others.
+    fn hanging(on: &str) -> (Folder, Service) {
+        let folder = Folder::new("scratchcrew-image-unit");
+        let program =
+            folder.program("podman", &format!("#!/bin/sh\n[ \"$1\" != {on} ] || exec sleep 30\ncase \"$1\" in\n  create) echo c1 ;;\n  images) echo sha256:b01dface ;;\nesac\n"));
+        let service = Service { program, client: Client::Podman, call_limit: Duration::from_millis(300), copy_limit: Duration::from_millis(300) };
+        (folder, service)
+    }
+
+    #[test]
+    fn a_service_that_hangs_ends_each_call_at_its_limit() {
+        let begun = std::time::Instant::now();
+        let file = Path::new("/a/b/Cargo.toml");
+        let (folder, service) = hanging("cp");
+        assert!(matches!(service.holding(file, None, None).unwrap(), Search::Missed(_)), "a search goes on without an image that does not answer");
+        let error = service.copy("sha256:b01dface", Path::new("/a/b"), &folder.0.join("out")).unwrap_err();
+        assert!(format!("{error:#}").contains("took longer than"), "{error:#}");
+        let (_folder, service) = hanging("images");
+        assert!(format!("{:#}", service.holding(file, None, None).err().unwrap()).contains("took longer than"));
+        let (_folder, service) = hanging("create");
+        assert!(service.container("sha256:b01dface").is_err());
+        assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
     }
 }

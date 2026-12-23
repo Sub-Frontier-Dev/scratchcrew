@@ -27,6 +27,8 @@ pub enum Stage {
     PlanReview,
     Revision,
     Coding,
+    /// The check of a task that `scratchcrew run` runs after its worker, before the merge. No worker runs it.
+    Checks,
     CodeReview,
     /// A planner that answers the questions of a worker while the plan runs.
     Answers,
@@ -110,11 +112,12 @@ struct Span {
 }
 
 /// The workers of the run in `folder`: each one whose task file or plan lies in it, and each one that
-/// such a worker started. None if no worker belongs to it.
+/// such a worker started. The checks of their tasks count as a stage too. None if no worker belongs to it.
 pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
     let inside = |path: &Option<String>| path.as_deref().is_some_and(|p| Path::new(p).starts_with(folder));
     let mut ids: HashSet<String> = HashSet::new();
     let mut spans: BTreeMap<String, Span> = BTreeMap::new();
+    let mut checking: BTreeMap<String, f64> = BTreeMap::new();
     for Line { time, event } in lines {
         match event {
             Event::Start(start) => {
@@ -131,8 +134,21 @@ pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
                     span.output = end.count("output").unwrap_or(0);
                 }
             }
+            Event::State { id: Some(id), state, .. } if ids.contains(id) => {
+                // A check lasts from the state `checking` of its worker to the next state of that worker.
+                let key = format!("check {id}");
+                if let Some(open) = checking.remove(&key) {
+                    spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: Some(*time), output: 0 });
+                }
+                if *state == crate::run::state::State::Checking.name() {
+                    checking.insert(key, *time);
+                }
+            }
             Event::Session { .. } | Event::Task { .. } | Event::State { .. } | Event::Index { .. } | Event::Review { .. } | Event::Merge { .. } => {}
         }
+    }
+    for (key, open) in checking {
+        spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: None, output: 0 });
     }
     let first = spans.values().map(|s| s.start).reduce(f64::min)?;
     let interval = |s: &Span| (s.start, s.end.unwrap_or(now).max(s.start));
@@ -180,7 +196,13 @@ pub fn line(summary: &Summary) -> String {
     let parts: Vec<String> = summary
         .stages
         .iter()
-        .map(|s| format!("{} {} ({}, {} output tokens)", s.stage.name().replace('-', " "), minutes(s.seconds), share(s.seconds, summary.seconds), s.output))
+        .map(|s| {
+            let (name, time, part) = (s.stage.name().replace('-', " "), minutes(s.seconds), share(s.seconds, summary.seconds));
+            match s.stage {
+                Stage::Checks => format!("{name} {time} ({part})"),
+                _ => format!("{name} {time} ({part}, {} output tokens)", s.output),
+            }
+        })
         .chain([format!("no worker {} ({})", minutes(summary.idle), share(summary.idle, summary.seconds))])
         .collect();
     format!("Stages: {} in all. {}.", minutes(summary.seconds), parts.join(", "))
@@ -229,6 +251,10 @@ mod tests {
         Line { time, event: Event::Start(Box::new(start)) }
     }
 
+    fn state(time: f64, id: &str, state: &str) -> Line {
+        Line { time, event: Event::State { id: Some(id.into()), task_no: 1, state: state.into() } }
+    }
+
     fn end(time: f64, id: &str, output: u64) -> Line {
         let counts = serde_json::Map::from_iter([("output".to_string(), serde_json::Value::from(output))]);
         Line { time, event: Event::End(events::End { id: id.into(), counts, ..events::End::default() }) }
@@ -258,6 +284,10 @@ mod tests {
             start(1_560.0, "t", "task-reviewer", "/tmp/review-task.md", Some(Stage::CodeReview), Some("c")),
             end(1_620.0, "t", 300),
             end(1_680.0, "c", 200),
+            state(1_680.0, "c", "checking"),
+            state(1_710.0, "c", "reviewing"),
+            // A check of a worker of another folder is not one of this run.
+            state(1_720.0, "other", "checking"),
             start(1_740.0, "f", "final-reviewer", "/r/final-review-task.md", Some(Stage::FinalReview), None),
         ]
     }
@@ -274,17 +304,18 @@ mod tests {
                 (Stage::PlanReview, 600.0, 1_300, 2),
                 (Stage::Revision, 120.0, 500, 1),
                 (Stage::Coding, 180.0, 200, 1),
+                (Stage::Checks, 30.0, 0, 1),
                 (Stage::CodeReview, 60.0, 300, 1),
                 (Stage::FinalReview, 60.0, 0, 1),
             ]
         );
-        // From 0 to now at 1800, with no worker from 100 to 160, 700 to 720, 1440 to 1500 and 1680 to 1740.
-        assert_eq!((summary.seconds, summary.idle), (1_800.0, 200.0));
+        // From 0 to now at 1800, with no worker and no check from 100 to 160, 700 to 720, 1440 to 1500 and 1710 to 1740.
+        assert_eq!((summary.seconds, summary.idle), (1_800.0, 170.0));
         assert_eq!(
             line(&summary),
             "Stages: 30 min in all. research 2 min (6%, 1000 output tokens), planning 9 min (30%, 5000 output tokens), plan review 10 min (33%, 1300 output tokens), \
-             revision 2 min (7%, 500 output tokens), coding 3 min (10%, 200 output tokens), code review 1 min (3%, 300 output tokens), final review 1 min (3%, 0 output tokens), \
-             no worker 3 min (11%)."
+             revision 2 min (7%, 500 output tokens), coding 3 min (10%, 200 output tokens), checks under 1 min (2%), code review 1 min (3%, 300 output tokens), \
+             final review 1 min (3%, 0 output tokens), no worker 3 min (9%)."
         );
     }
 

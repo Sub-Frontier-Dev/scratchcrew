@@ -1,6 +1,7 @@
 # shellcheck shell=bash disable=SC2034 # server and port are for the script that sources this file
-# The fake model server and free ports of the tests. A script or a shared setup sources it. Tests
-# that run at the same time each get their own ports, so they never reach the server of another.
+# The fake model server, free ports and the probe of pasta of the tests. A script or a shared
+# setup sources it. Tests that run at the same time each get their own ports, so they never reach
+# the server of another.
 model_tests=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 
 # A TCP port on 127.0.0.1 that no program uses now, for a server that cannot pick its own.
@@ -17,4 +18,11 @@ start_model_server() {
   for _ in $(seq 100); do [ -s "$named" ] && break; sleep 0.1; done
   [ -s "$named" ] || { echo "FAIL: the fake model server did not start" >&2; exit 1; }
   port=$(<"$named")
+}
+
+# old_pasta SCRATCHCREW: true if this pasta cannot forward the published ports of containers, as on
+# some long-term releases. A role with the container socket then needs the network of the computer.
+old_pasta() {
+  grep -q 'Update the package passt' <<<"$(SCRATCHCREW_SANDBOX_BIN=$1 SCRATCHCREW_SANDBOX_CONTAINERS=1 "$model_tests/../sandbox/bwrap-keep-tmp" \
+    --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent --tmpfs /tmp -- true 2>&1)"
 }

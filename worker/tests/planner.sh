@@ -38,6 +38,8 @@ grep -q '^| 1 | Task 3, step 1 |' <<<"$out" || fail "the revised plan has no row
 # A fact of a task of the coder needs the container service, which the settings give the coder.
 printf '# Goal: users SKELETON-GOAL\n' >"$dir/skeleton-goal.md"
 printf '[sandbox]\ncontainers = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
+# An older pasta cannot give a role with containers a network of its own.
+! old_pasta "$scratchcrew" || printf 'host_network = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/docker.sock"
 out=$(DOCKER_HOST="unix://$dir/docker.sock" scratchcrew_in_repo plan make "$dir/skeleton-goal.md" --checklist "$dir/checklist.md" 2>"$dir/make.err") \
   || fail "scratchcrew plan make failed: $(tail -5 "$dir/make.err")"

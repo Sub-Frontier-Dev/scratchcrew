@@ -125,6 +125,8 @@ echo "ok: a worker sees the main checkout read-only and true, without the files 
 # The index at the start of a worker runs its providers in the sandbox of the role of the worker, so
 # with the container service where the settings give it, as the commands of the worker get it.
 printf 'containers = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
+# An older pasta cannot give a role with containers a network of its own.
+! old_pasta "$scratchcrew" || printf 'host_network = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
 mkdir -p "$dir/cfg/providers" && cp "$here/../../app/tests/data/graph.py" "$dir/graph" && chmod +x "$dir/graph"
 printf '#!/bin/sh\n[ "$1" = list ] || exit 0\n[ -S "${DOCKER_HOST#unix://}" ] && echo service-seen >&2 || echo no-service >&2\n' >"$dir/cfg/providers/x"
 chmod +x "$dir/cfg/providers/x"

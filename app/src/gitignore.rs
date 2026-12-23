@@ -93,7 +93,7 @@ mod tests {
         let (kotlin, gradle, vim) = (text.find("# --- Kotlin ---").unwrap(), text.find("# --- Gradle ---").unwrap(), text.find("# --- Global/Vim ---").unwrap());
         assert!(kotlin < gradle && gradle < vim, "the named templates come first, in their order");
         // The Gradle template takes back the wrapper jar that the Kotlin template ignores.
-        assert!(text[kotlin..gradle].contains("*.jar") && text[gradle..].contains("!gradle-wrapper.jar"));
+        assert!(text.get(kotlin..gradle).unwrap().contains("*.jar") && text.get(gradle..).unwrap().contains("!gradle-wrapper.jar"));
         assert!(text.contains(".kotlin/"));
         let plain = compose(&dir, &["Rust".into()], false).unwrap();
         assert!(!plain.contains("# --- Global/"), "{plain}");

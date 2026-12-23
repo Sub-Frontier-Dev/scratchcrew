@@ -56,8 +56,12 @@ pub fn parse(line: &str, format: Format) -> Option<Include> {
 }
 
 fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let at = line.match_indices(&format!("{name}=\"")).find(|(at, _)| *at == 0 || !line[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '-'))?.0;
-    line[at + name.len() + 2..].split('"').next()
+    let start = format!("{name}=\"");
+    let own = |at: usize| {
+        let (before, from) = line.split_at(at);
+        (!before.ends_with(|c: char| c.is_alphanumeric() || c == '-')).then_some(from)
+    };
+    line.match_indices(&start).find_map(|(at, _)| own(at))?.strip_prefix(&start)?.split('"').next()
 }
 
 /// `1-3,7` as its first and last lines.
@@ -183,7 +187,8 @@ fn joined(page: &str, path: &str) -> Option<String> {
 fn alike(page: &str, path: &str) -> usize {
     let plain = |path: &str| -> Vec<String> { path.trim_end_matches(".adoc").split('/').map(|p| p.replace(['-', '_'], "").to_lowercase()).collect() };
     let (page, path) = (plain(page), plain(path));
-    path[..path.len() - 1].iter().filter(|p| page.contains(p)).count() + path[..path.len() - 1].iter().filter(|p| page.last().is_some_and(|l| p.ends_with(l.as_str()))).count()
+    let folders = path.split_last().map_or(&[][..], |(_, folders)| folders);
+    folders.iter().filter(|p| page.contains(p)).count() + folders.iter().filter(|p| page.last().is_some_and(|l| p.ends_with(l.as_str()))).count()
 }
 
 #[cfg(test)]

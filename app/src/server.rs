@@ -452,7 +452,7 @@ fn nearest(allowed: &std::collections::BTreeSet<String>, asked: &str, note: &imp
     for word in named.iter().flat_map(|(words, _)| words.intersection(&asked)) {
         *users.entry(word.as_str()).or_default() += 1;
     }
-    let weight = |words: &std::collections::BTreeSet<String>| words.intersection(&asked).map(|w| 1.0 / users[w.as_str()] as f64).sum::<f64>();
+    let weight = |words: &std::collections::BTreeSet<String>| words.intersection(&asked).filter_map(|w| users.get(w.as_str())).map(|count| 1.0 / *count as f64).sum::<f64>();
     let mut ranked: Vec<(f64, &String)> = named.iter().map(|(words, p)| (weight(words), *p)).collect();
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut shown = Vec::new();
@@ -484,12 +484,12 @@ fn without_other_projects(text: &str) -> String {
     if !text.contains("available_projects") {
         return text.to_string();
     }
-    let start = text.find('{').unwrap_or(0);
-    match serde_json::from_str::<Value>(&text[start..]) {
+    let (before, json) = text.split_at(text.find('{').unwrap_or(0));
+    match serde_json::from_str::<Value>(json) {
         Ok(Value::Object(mut answer)) => {
             answer.remove("available_projects");
             answer.remove("count");
-            format!("{}{}", &text[..start], Value::Object(answer))
+            format!("{before}{}", Value::Object(answer))
         }
         _ => "The graph program does not know this project. It may not be indexed yet.".to_string(),
     }

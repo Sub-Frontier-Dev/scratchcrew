@@ -141,8 +141,9 @@ pub fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
         parts.pop();
         parts
     };
-    let english: BTreeSet<Vec<&str>> = all.iter().map(|p| folders_of(p)).filter_map(|f| f.iter().position(|n| *n == "en").map(|at| f[..at].to_vec())).collect();
-    let is_foreign = |folders: &[&str]| folders.iter().enumerate().any(|(at, name)| *name != "en" && is_language(name) && english.contains(&folders[..at]));
+    let english: BTreeSet<Vec<&str>> = all.iter().map(|p| folders_of(p)).filter_map(|f| f.iter().position(|n| *n == "en").map(|at| f.iter().take(at).copied().collect())).collect();
+    let is_foreign =
+        |folders: &[&str]| folders.iter().enumerate().any(|(at, name)| *name != "en" && is_language(name) && folders.get(..at).is_some_and(|above| english.contains(above)));
     let mut by_root: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for path in &all {
         let folders = folders_of(path);
@@ -150,7 +151,7 @@ pub fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
             continue;
         }
         if let Some(at) = folders.iter().position(|f| is_docs_folder(f)) {
-            by_root.entry(folders[..=at].join("/")).or_default().push(path);
+            by_root.entry(folders.get(..=at).unwrap_or_default().join("/")).or_default().push(path);
         }
     }
     // Small folders count only if there is no other: they are mostly the notes of one example.
@@ -193,7 +194,7 @@ fn page(path: &str, text: &str, format: Format, read: impl Fn(&Include) -> Optio
                 }
             }
             // A name that only the build of the documentation uses.
-            None if format == Format::AsciiDoc && line.starts_with(':') && line[1..].contains(':') => {}
+            None if format == Format::AsciiDoc && line.strip_prefix(':').is_some_and(|rest| rest.contains(':')) => {}
             None => {
                 full += line;
                 full.push('\n');
@@ -269,7 +270,7 @@ fn read_page(work: &Path, path: &str) -> Option<String> {
 async fn check_out(git: &impl AsyncFn(&[&str]) -> Result<String>, commit: &str, paths: &[&str]) -> Result<()> {
     // Folders with the endings of their files, as a list of all files can be longer than a command line.
     let pattern = |path: &&str| match path.rsplit_once('/') {
-        Some((folder, name)) => format!("/{}/*{}", escaped(folder), name.rfind('.').map_or("", |at| &name[at..])),
+        Some((folder, name)) => format!("/{}/*{}", escaped(folder), name.rfind('.').and_then(|at| name.get(at..)).unwrap_or_default()),
         None => format!("/{}", escaped(path)),
     };
     let patterns: BTreeSet<String> = paths.iter().map(pattern).collect();

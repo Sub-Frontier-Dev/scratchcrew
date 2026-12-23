@@ -99,8 +99,8 @@ fn owner(url: &Url) -> String {
     }
     let labels: Vec<&str> = host.split('.').collect();
     // Some countries have names such as example.co.uk.
-    let takes = if labels.len() > 2 && ["co", "com", "org", "net"].contains(&labels[labels.len() - 2]) && labels[labels.len() - 1].len() == 2 { 3 } else { 2 };
-    labels[labels.len().saturating_sub(takes)..].join(".")
+    let takes = if matches!(labels.as_slice(), [_, .., second, last] if ["co", "com", "org", "net"].contains(second) && last.len() == 2) { 3 } else { 2 };
+    labels.get(labels.len().saturating_sub(takes)..).unwrap_or_default().join(".")
 }
 
 /// The documentation that a home page links to, from its links with their texts.
@@ -139,7 +139,7 @@ pub fn scope(start: &Url) -> String {
     } else {
         all.len()
     };
-    all[..kept].iter().fold("/".to_string(), |path, part| path + part + "/")
+    all.iter().take(kept).fold("/".to_string(), |path, part| path + part + "/")
 }
 
 fn is_left_out(part: &str) -> bool {
@@ -197,7 +197,7 @@ fn without_translations(pages: BTreeMap<String, Url>) -> Vec<Url> {
     let is_translation = |path: &str| {
         let all: Vec<&str> = path.split('/').collect();
         all.iter().enumerate().any(|(at, part)| {
-            let with = |other: Option<&str>| all[..at].iter().copied().chain(other).chain(all[at + 1..].iter().copied()).collect::<Vec<_>>().join("/");
+            let with = |other: Option<&str>| all.iter().take(at).copied().chain(other).chain(all.iter().skip(at + 1).copied()).collect::<Vec<_>>().join("/");
             *part != "en" && repository::is_language(part) && (paths.contains(&with(None)) || paths.contains(&with(Some("en"))))
         })
     };

@@ -134,7 +134,7 @@ impl Store {
             let mut old = Vec::new();
             let mut hit = None;
             for id in ids {
-                let meta = &index.entries[&id];
+                let Some(meta) = index.entries.get(&id) else { continue };
                 if self.expired(meta, now) {
                     old.push(id);
                 } else if hit.is_none() && rules::vary_matches(&meta.vary, request) {
@@ -175,7 +175,8 @@ impl Store {
         })?;
         let gone = {
             let mut index = self.lock();
-            let same: Vec<String> = index.by_key.get(&meta.key).into_iter().flatten().filter(|other| index.entries[*other].vary == meta.vary).cloned().collect();
+            let same: Vec<String> =
+                index.by_key.get(&meta.key).into_iter().flatten().filter(|other| index.entries.get(*other).is_some_and(|entry| entry.vary == meta.vary)).cloned().collect();
             for other in &same {
                 index.remove(other);
             }

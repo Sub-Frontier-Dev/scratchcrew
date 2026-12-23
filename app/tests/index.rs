@@ -590,7 +590,7 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     assert!(cache.0.join("src/src-example.org-team-server-main/src/Later.cs").is_file());
     // A full commit hash, and a branch that moved since the last call.
     let said = indexer.index_source(&source(Some(&first))).await.unwrap();
-    assert!(said.contains(&format!("project `src-example.org-team-server-{}", &first[..12])), "{said}");
+    assert!(said.contains(&format!("project `src-example.org-team-server-{}", first.get(..12).unwrap())), "{said}");
     work.file("src/Third.cs", "class Third {}");
     git(&work.0, &["add", "--all"]);
     git(&work.0, &["commit", "--quiet", "-m", "three"]);

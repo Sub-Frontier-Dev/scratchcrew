@@ -57,7 +57,7 @@ impl Page {
     fn line(&mut self, line: &str) {
         match line.find(";base64,") {
             // A picture in the text of a page. Nobody reads it, and it is longer than the whole page.
-            Some(at) => self.text.push_str(&line[..at]),
+            Some(at) => self.text.push_str(line.split_at(at).0),
             None => self.text.push_str(line),
         }
         self.text.push('\n');
@@ -147,7 +147,7 @@ fn by_mark(text: &str, format: Format, page: &mut Page) {
             continue;
         }
         let level = line.chars().take_while(|c| *c == mark).count();
-        match line[level..].strip_prefix(' ').map(str::trim).filter(|t| (1..=6).contains(&level) && !t.is_empty()) {
+        match line.trim_start_matches(mark).strip_prefix(' ').map(str::trim).filter(|t| (1..=6).contains(&level) && !t.is_empty()) {
             Some(title) => page.heading(level, &plain_title(title)),
             None => page.line(line),
         }
@@ -156,8 +156,8 @@ fn by_mark(text: &str, format: Format, page: &mut Page) {
 
 /// A title without the anchor that some pages add, such as `{#name}` or `{id="name"}`, and without links.
 fn plain_title(title: &str) -> String {
-    let title = match title.rfind('{') {
-        Some(at) if title.ends_with('}') && (title[at..].starts_with("{#") || title[at..].starts_with("{id=")) => title[..at].trim_end(),
+    let title = match title.rsplit_once('{') {
+        Some((before, id)) if title.ends_with('}') && (id.starts_with('#') || id.starts_with("id=")) => before.trim_end(),
         _ => title.trim_end_matches('#').trim_end(),
     };
     let mut plain = String::new();

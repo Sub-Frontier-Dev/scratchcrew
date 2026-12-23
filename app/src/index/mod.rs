@@ -604,9 +604,40 @@ impl Indexer {
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let managed = managed(&libraries);
         let (fetched, notes) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
-        let fetched_any: BTreeSet<&String> = fetched.iter().flatten().collect();
         let old = self.catalog(tree).map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
+        let (mut entries, hits) = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
+        let asked = answers(notes, wanted, &hits, &fetched, &entries);
+        // Libraries from a registry stay in the list until the build uses them.
+        let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
+        entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
+        let fresh = self.fresh(tree, self.catalog(tree).map(|c| c.libraries).as_deref(), &entries);
+        let catalog = Catalog { root: tree.to_path_buf(), project, libraries: entries, problems, managed: managed.into_iter().collect(), asked, fresh, ..Default::default() };
+        write_json(&self.list_file(tree), &catalog)?;
+        let catalog = self.with_related(catalog);
+        self.start_related(&catalog);
+        self.start_docs(&catalog);
+        // The job above has the direct libraries only.
+        for (name, at) in wanted.iter().zip(&hits) {
+            if !at.iter().any(|at| catalog.libraries.get(*at).is_some_and(|e| e.direct)) {
+                self.start_asked(tree, name);
+            }
+        }
+        Ok(catalog)
+    }
+
+    /// Index the libraries of a build that count, several at once: the direct and the standard ones,
+    /// those that the last index had, and those that `wanted` names. Gives the entry of each library,
+    /// and for each wanted name the places of its libraries.
+    async fn index_libraries(
+        self: &Arc<Self>,
+        tree: &Path,
+        libraries: Vec<Library>,
+        wanted: &[String],
+        fetched: &[BTreeSet<String>],
+        before: &BTreeSet<String>,
+    ) -> Result<(Vec<Entry>, Vec<Vec<usize>>)> {
+        let fetched_any: BTreeSet<&String> = fetched.iter().flatten().collect();
         let known = Arc::new(self.projects().await?);
         let reach = Arc::new(self.reach_for(tree).await?);
         let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
@@ -644,23 +675,7 @@ impl Indexer {
                 Err(e) => entries[at].note = Some(short(&format!("{e:#}"))),
             }
         }
-        let asked = answers(notes, wanted, &hits, &fetched, &entries);
-        // Libraries from a registry stay in the list until the build uses them.
-        let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
-        entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
-        let fresh = self.fresh(tree, self.catalog(tree).map(|c| c.libraries).as_deref(), &entries);
-        let catalog = Catalog { root: tree.to_path_buf(), project, libraries: entries, problems, managed: managed.into_iter().collect(), asked, fresh, ..Default::default() };
-        write_json(&self.list_file(tree), &catalog)?;
-        let catalog = self.with_related(catalog);
-        self.start_related(&catalog);
-        self.start_docs(&catalog);
-        // The job above has the direct libraries only.
-        for (name, at) in wanted.iter().zip(&hits) {
-            if !at.iter().any(|at| catalog.libraries.get(*at).is_some_and(|e| e.direct)) {
-                self.start_asked(tree, name);
-            }
-        }
-        Ok(catalog)
+        Ok((entries, hits))
     }
 
     /// A library that the build does not use, or has without its sources, can come from its

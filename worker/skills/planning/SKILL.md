@@ -9,7 +9,7 @@ The workers who read your tasks are small models. They read well and follow shor
 
 ## Method
 
-1. Read the goal and the notes. Read the code that the goal touches. Check that each file, function and command that you name exists.
+1. Read the goal and the notes. Read the code that the goal touches. Check by reading that each file and function that you name exists. Do not build, run tests or try out a command of a ticket. What a ticket rests on about this computer, the build or a tool goes into `## Facts to prove`, as the part "Facts to prove" says.
 2. Find the check that proves the goal: an existing test, a new test, or a command with a clear pass or fail.
 3. Write the first sections of the plan, as the next part says. They come before the tasks, because every task builds on them. The section `## Design` comes before every choice of a file or a task.
 4. Decide the shape of the plan, as the part "The shape" says.
@@ -120,7 +120,7 @@ Write the section `## Chosen values`. It lists each value that the plan chooses 
 ### Facts to prove
 
 Write the section `## Facts to prove`. A ticket with a wrong fact costs a whole worker, but a command finds the error in seconds. List a fact if both are true:
-- It is about this computer, the build or a library, and you did not see it in a file or in the output of a command.
+- It is about this computer, the build, a tool or a library, and no file that you read shows it.
 - Tickets are wrong if it is false.
 
 Examples are the version of an installed tool, a library that the build must find, or an option that a program accepts. Write `none` if there is no such fact. Else write one row for each fact:
@@ -132,6 +132,13 @@ Examples are the version of an installed tool, a library that the build must fin
 A script runs each command before any worker starts. It runs in a copy of the repository, with the tools and the network of the workers of the tasks under `Needed for`, for at most two minutes. The fact holds if the command ends with the exit status 0 and its output holds the text in code marks under `Expected`. A fact that does not hold comes back to you.
 
 Choose a command that fails when the fact is false. `echo` proves nothing. If only new code can prove a fact, do not list it. Make it the first step of the base, or a spike.
+
+You lose nothing when you do not try a command yourself: the script tries it before any worker starts, and a fact that does not hold comes back to you as an error of the plan.
+
+The `Check` of each ticket rests on facts too: that its command runs here, and that it fails while the change is missing. So write one row for each `Check`, with its command on the code as it is now:
+- A check that runs a test that the ticket adds fails now. Write `! ` in front of the command, so that the fact holds when the check fails, and write a word of its output under `Expected`, such as the name of the missing test. A check that passes now, such as a filter that matches no test, then comes back to you.
+- A check that runs only tests or a build that exist already passes now. Write the command as it is.
+- A fact runs for at most two minutes. If the check takes longer, write the row for its narrow part, such as the one new test.
 
 ### Open questions
 

@@ -89,11 +89,8 @@ struct Setup {
 }
 
 fn fake_graph(folder: &std::path::Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let program = folder.join("graph");
-    std::fs::create_dir_all(folder).unwrap();
-    std::fs::write(&program, include_str!("data/graph.py")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    scratchcrew::testing::script(&program, include_str!("data/graph.py")).unwrap();
     program
 }
 

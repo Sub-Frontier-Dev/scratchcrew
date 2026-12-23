@@ -73,14 +73,8 @@ pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
     set.or(usual).filter(|to| to != role && crate::plan::ROLES.contains(&to.as_str()))
 }
 
-/// Whether the history of a request holds the reasoning of the earlier answers. Some model APIs ask
-/// for it back when a request has tools. The chat templates of other models drop it.
-#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum ReasoningHistory {
-    Keep,
-    Drop,
-}
+/// Whether the history of a request holds the reasoning of the earlier answers, with the words of crewhand.
+pub use crewhand_protocol::config::ReasoningHistory;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Role {

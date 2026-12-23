@@ -45,10 +45,11 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub fn word(self) -> &'static str {
+    /// The permission of crewhand for this mode.
+    pub fn permission(self) -> crewhand_protocol::config::Permission {
         match self {
-            Mode::ReadOnly => "read-only",
-            Mode::WorkspaceWrite => "workspace-write",
+            Mode::ReadOnly => crewhand_protocol::config::Permission::ReadOnly,
+            Mode::WorkspaceWrite => crewhand_protocol::config::Permission::WorkspaceWrite,
         }
     }
 }

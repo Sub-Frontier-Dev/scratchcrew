@@ -446,3 +446,134 @@ fn the_wait_of_a_command_reaches_crewhand_only_when_the_setting_names_it() {
     assert_eq!(config.worker.command_wait_secs, Some(180), "the table of scratchcrew.toml sets it");
     assert_eq!(crate::config::Config::default().worker.command_wait_secs, None);
 }
+
+/// The models part of a planner with two helpers.
+fn models_part() -> Part {
+    let mut config = Config::default();
+    config.llm.base_url = "http://m/v1/".into();
+    config.llm.api_key_env = "KEY".into();
+    config.roles.entry("scout".into()).or_default().efforts = [("low".to_string(), "low".to_string())].into();
+    let main = choice(&config, "planner");
+    let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
+    let persona = crate::prompts::load(&shipped(), "planner").unwrap();
+    let loaded: Vec<(Persona, Option<PathBuf>)> =
+        vec![(crate::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())), (crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    models(&Models {
+        config: &config,
+        main: &main,
+        helpers: &helpers,
+        most: 3,
+        persona: &persona,
+        main_skills: Some(Path::new("/run/skills")),
+        loaded: &loaded,
+        planned_minutes: 20,
+        worker_dir: &shipped(),
+        resume_later: true,
+        web: None,
+    })
+    .unwrap()
+}
+
+/// The worker part of a worker in `run`: one that writes in the sandbox, or one that only reads without it.
+fn worker_part(run: &Path, writes: bool) -> Part {
+    let view = crate::sandbox::View { hidden: vec!["/home/u".into()], readable: vec!["/home/u/.cargo/bin".into()], var_tmp: Some(run.join("tmp/.var-tmp")), ..Default::default() };
+    let w = if writes { worker(run, "coder") } else { Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(run, "reviewer") } };
+    let hook = crate::user_hooks::WorkerHook { event: HookEvent::AfterAnswer, command: vec!["/opt/log".into()], tools: Vec::new(), timeout_secs: 30, roles: Vec::new() };
+    let s = Setup {
+        worker: &w,
+        switches: &switches(),
+        scratchcrew: Path::new("/bin/scratchcrew"),
+        url: "http://o/mcp".into(),
+        view: writes.then_some(&view),
+        work: Path::new("/w/tree"),
+        own: "",
+        user_hooks: &[hook],
+        command_wait_secs: Some(120),
+    };
+    super::worker(&s).unwrap()
+}
+
+/// Two files of a config as one, as `merge` of crewhand joins them: a table goes into a table key by key, and any other value replaces.
+fn merged(into: &mut Value, from: Value) {
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => from.into_iter().for_each(|(key, value)| merged(into.entry(key).or_insert(Value::Null), value)),
+        (into, from) => *into = from,
+    }
+}
+
+fn settings_of(what: &str, part: &Value) -> crewhand_protocol::config::Config {
+    serde_json::from_value(part.clone()).unwrap_or_else(|error| panic!("crewhand refuses {what}: {error}"))
+}
+
+/// The settings in `written` that `known`, the same config as crewhand holds it, does not have.
+fn unknown_settings(written: &Value, known: &Value, at: &str, found: &mut Vec<String>) {
+    match (written, known) {
+        (Value::Object(written), Value::Object(known)) => {
+            for (name, value) in written {
+                let place = if at.is_empty() { name.clone() } else { format!("{at}.{name}") };
+                match known.get(name) {
+                    Some(known) => unknown_settings(value, known, &place, found),
+                    None => found.push(place),
+                }
+            }
+        }
+        (Value::Array(written), Value::Array(known)) => {
+            written.iter().zip(known).enumerate().for_each(|(n, (value, known))| unknown_settings(value, known, &format!("{at}[{n}]"), found))
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn each_part_reads_as_a_config_of_crewhand_alone_and_merged() {
+    let run = run_dir("manage");
+    let parts =
+        [("the models part", models_part()), ("the part of a worker that writes", worker_part(&run, true)), ("the part of a worker that only reads", worker_part(&run, false))];
+    let parts: Vec<(&str, Value)> = parts.into_iter().map(|(what, part)| (what, serde_json::to_value(part).unwrap())).collect();
+    let [(_, models), (_, writes), (_, reads)] = parts.as_slice() else { panic!("three parts") };
+    for (what, part) in &parts {
+        let config = settings_of(what, part);
+        let mut unknown = Vec::new();
+        unknown_settings(part, &serde_json::to_value(&config).unwrap(), "", &mut unknown);
+        assert!(unknown.is_empty(), "{what} writes settings that crewhand does not have: {unknown:?}");
+    }
+    for (what, worker) in [("a worker that writes", writes), ("a worker that only reads", reads)] {
+        let mut whole = models.clone();
+        merged(&mut whole, worker.clone());
+        let config = settings_of(&format!("the two parts of {what}, merged"), &whole);
+        assert_eq!(config.hooks.len(), worker["hooks"].as_array().unwrap().len(), "{what}");
+        assert!(!config.models.is_empty() && !config.mcp.is_empty(), "{what}: the merged config holds the models of one part and the tools of the other");
+    }
+    let wrong = serde_json::json!({"limits": {"turn_timeout_secs": 5, "no_such_setting": 1}, "sessions": {"dir": "/s"}});
+    let error = serde_json::from_value::<crewhand_protocol::config::Config>(wrong.clone()).unwrap_err().to_string();
+    assert!(error.contains("no_such_setting"), "the type of crewhand names a setting that it does not have: {error}");
+    let (mut unknown, known) = (Vec::new(), serde_json::json!({"limits": {"turn_timeout_secs": 5}, "sessions": {"dir": "/s"}}));
+    unknown_settings(&wrong, &known, "", &mut unknown);
+    assert_eq!(unknown, ["limits.no_such_setting"], "the guard names the section and the field");
+    std::fs::remove_dir_all(run).unwrap();
+}
+
+/// The text of the worker part with the folders of this computer and of this test taken out.
+fn neutral(part: &Part, run: &Path) -> String {
+    let home = crate::workers::worker_home().unwrap();
+    let text = serde_json::to_string_pretty(part).unwrap() + "\n";
+    // The name of the run folder is random, and the name of the agent holds it.
+    let run_name = PathBuf::from(run.file_name().unwrap());
+    [(shipped(), "/WORKER-FILES"), (run.to_path_buf(), "/RUN"), (home, "/WORKER-HOME"), (run_name, "RUN")]
+        .iter()
+        .fold(text, |text, (folder, name)| text.replace(&folder.display().to_string(), name))
+}
+
+/// The worker part must stay byte for byte. After a change on purpose, write the new text with
+/// `SCRATCHCREW_WRITE_EXPECTED=1 cargo test the_worker_part_is_written_as_the_stored_text` and read its diff.
+#[test]
+fn the_worker_part_is_written_as_the_stored_text() {
+    let run = run_dir("manage");
+    let text = neutral(&worker_part(&run, true), &run);
+    std::fs::remove_dir_all(&run).unwrap();
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/crewhand-worker-part.json");
+    if std::env::var_os("SCRATCHCREW_WRITE_EXPECTED").is_some() {
+        std::fs::write(&stored, &text).unwrap();
+    }
+    assert_eq!(text, std::fs::read_to_string(&stored).unwrap(), "the worker part differs from {}", stored.display());
+}

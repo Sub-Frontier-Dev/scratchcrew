@@ -1,0 +1,179 @@
+{
+  "permission": "workspace-write",
+  "mcp": [
+    {
+      "name": "web",
+      "url": "http://o/mcp",
+      "headers": {
+        "X-Scratchcrew-Agent": "crewhand-RUN",
+        "X-Scratchcrew-Code": "manage",
+        "X-Scratchcrew-Work": "/w/tree"
+      },
+      "bearer_env": "SCRATCHCREW_TOKEN",
+      "timeout_ms": 180000
+    }
+  ],
+  "sandbox": {
+    "runner": [
+      "/WORKER-FILES/sandbox/bwrap-keep-tmp"
+    ],
+    "failure_signatures": [
+      "bwrap: ",
+      "scratchcrew-sandbox: "
+    ],
+    "tmp_dir": "/RUN/tmp",
+    "var_tmp_dir": "/RUN/tmp/.var-tmp",
+    "own_places": [
+      "/home/u",
+      "/home/u/.cargo/bin"
+    ],
+    "hidden": [
+      "/home/u"
+    ],
+    "shown": [
+      "/home/u/.cargo/bin"
+    ]
+  },
+  "skills": {
+    "project": [
+      ".scratchcrew/skills",
+      ".agents/skills"
+    ],
+    "global": [
+      "/WORKER-HOME/skills",
+      "~/.agents/skills"
+    ]
+  },
+  "instructions": {
+    "global": [
+      "/WORKER-HOME/AGENTS.md",
+      "~/.agents/AGENTS.md"
+    ]
+  },
+  "sessions": {
+    "dir": "/h/.scratchcrew/sessions/--w--",
+    "labels": {
+      "role": "coder"
+    }
+  },
+  "limits": {
+    "turn_timeout_secs": 960,
+    "command_wait_ms": 120000
+  },
+  "hooks": [
+    {
+      "event": "after_answer",
+      "command": [
+        "/opt/log"
+      ],
+      "timeout_secs": 30,
+      "helpers": true
+    },
+    {
+      "event": "before_tool",
+      "command": [
+        "/bin/scratchcrew",
+        "sandbox",
+        "call",
+        "--worker-dir",
+        "/WORKER-FILES"
+      ],
+      "timeout_secs": 30,
+      "helpers": true
+    },
+    {
+      "event": "before_tool",
+      "command": [
+        "/bin/scratchcrew",
+        "hook",
+        "before-tool",
+        "--worker-dir",
+        "/WORKER-FILES",
+        "--run",
+        "/RUN",
+        "--repo",
+        "/r"
+      ],
+      "tools": [
+        "bash"
+      ],
+      "timeout_secs": 30,
+      "helpers": true
+    },
+    {
+      "event": "after_tool",
+      "command": [
+        "/bin/scratchcrew",
+        "hook",
+        "after-tool",
+        "--worker-dir",
+        "/WORKER-FILES",
+        "--run",
+        "/RUN",
+        "--repo",
+        "/r",
+        "--runner",
+        "/WORKER-FILES/sandbox/bwrap-keep-tmp"
+      ],
+      "timeout_secs": 1800,
+      "helpers": true
+    },
+    {
+      "event": "after_tool",
+      "command": [
+        "/bin/scratchcrew",
+        "hook",
+        "web",
+        "--worker-dir",
+        "/WORKER-FILES"
+      ],
+      "tools": [
+        "bash",
+        "job_output"
+      ],
+      "timeout_secs": 10,
+      "helpers": true
+    }
+  ],
+  "tools": [
+    {
+      "name": "ask_planner",
+      "description": "Ask the planner who wrote your plan one question, and wait for the answer. Use it in these cases: a file, name or signature of the plan is missing or different. Two rules of the task contradict each other. The task leaves a choice open that changes the result. Write the facts into the question: the file and line, what the plan says, what you found, and the choices that you see. The planner does not see your work, only your question, your task and the plan. An answer takes some minutes. Do not ask for facts that you can read in the code or the code index.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "description": "One question, with the facts that the planner needs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "command": [
+        "/bin/scratchcrew",
+        "ask",
+        "--worker-dir",
+        "/WORKER-FILES",
+        "--repo",
+        "/r",
+        "--plan",
+        "/p.md",
+        "--task",
+        "/t.md",
+        "--answers",
+        "/p.answers.md",
+        "--role",
+        "coder",
+        "--seconds",
+        "900",
+        "--run",
+        "/RUN"
+      ],
+      "timeout_secs": 6060,
+      "helpers": false
+    }
+  ]
+}

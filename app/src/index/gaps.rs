@@ -240,7 +240,7 @@ for line in sys.stdin:
         assert!(lines.ends_with("  and 3 more files"), "{lines}");
         let long = "1-2,".repeat(40);
         let Some(Note::Files(line)) = decide(&[("p".to_string(), gaps(&[("a.rs", &long)], 1))], "a.rs") else { panic!("no note") };
-        assert_eq!(line, format!("  a.rs, lines {} and more", &long[..60]));
+        assert_eq!(line, format!("  a.rs, lines {} and more", long.get(..60).unwrap()));
     }
 
     #[test]

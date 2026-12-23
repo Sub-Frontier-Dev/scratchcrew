@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(skill_text(&dir.join("SKILL.md")).unwrap(), "# Plain");
         std::fs::remove_dir_all(dir).unwrap();
         let real = skill_text(&eval_folder().join("../SKILL.md")).unwrap();
-        assert!(real.starts_with("# Orchestration mode") && !real.contains("disable-model-invocation"), "{}", &real[..80]);
+        assert!(real.starts_with("# Orchestration mode") && !real.contains("disable-model-invocation"), "{}", real.chars().take(80).collect::<String>());
     }
 
     #[test]

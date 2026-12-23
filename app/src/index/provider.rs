@@ -352,8 +352,8 @@ pub fn is_build_file(patterns: &[String], path: &str) -> bool {
 fn glob(pattern: &[u8], name: &[u8]) -> bool {
     match pattern.split_first() {
         None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|at| glob(rest, &name[at..])),
-        Some((first, rest)) => name.first() == Some(first) && glob(rest, &name[1..]),
+        Some((b'*', rest)) => (0..=name.len()).any(|at| name.get(at..).is_some_and(|tail| glob(rest, tail))),
+        Some((first, rest)) => name.split_first().is_some_and(|(byte, tail)| byte == first && glob(rest, tail)),
     }
 }
 

@@ -21,9 +21,10 @@ pub fn added(answer: String) -> String {
     let field = |name: &str| answer.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(": "));
     let found = field("file_path").zip(field("start_line").and_then(|l| l.parse().ok()));
     let Some(comment) = found.and_then(|(file, line)| read(file, line)) else { return answer };
-    let Some(at) = answer.find("\nsource: ") else { return answer };
+    const SOURCE: &str = "\nsource: ";
+    let Some((before, after)) = answer.split_once(SOURCE) else { return answer };
     let shown: String = comment.lines().map(|l| format!("\n  {l}")).collect();
-    format!("{}\ncomment: |{shown}{}", &answer[..at], &answer[at..])
+    format!("{before}\ncomment: |{shown}{SOURCE}{after}")
 }
 
 fn read(file: &str, start: u64) -> Option<String> {
@@ -46,23 +47,23 @@ fn above_definition(above: &[&str]) -> Option<String> {
         if is_comment(line) || line.ends_with("*/") {
             break;
         }
-        let first = above[..end].iter().rposition(|l| is_attribute(l.trim()))?;
+        let first = above.get(..end)?.iter().rposition(|l| is_attribute(l.trim()))?;
         // An attribute can have several lines. Then its first one leaves a bracket open.
         let is_open = |line: &str| line.matches(['(', '[', '{']).count() > line.matches([')', ']', '}']).count();
-        if end - first > 1 && !(is_open(above[first]) && line.ends_with([']', ')'])) {
+        if end - first > 1 && !(is_open(above.get(first)?) && line.ends_with([']', ')'])) {
             return None;
         }
         end = first;
     }
     let last = above.get(end.checked_sub(1)?)?.trim();
     let start = if last.ends_with("*/") {
-        above[..end].iter().rposition(|l| l.trim_start().starts_with("/*"))?
+        above.get(..end)?.iter().rposition(|l| l.trim_start().starts_with("/*"))?
     } else if is_comment(last) {
-        above[..end].iter().rposition(|l| !is_comment(l.trim())).map_or(0, |at| at + 1)
+        above.get(..end)?.iter().rposition(|l| !is_comment(l.trim())).map_or(0, |at| at + 1)
     } else {
         return None;
     };
-    Some(above[start..end].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n"))
+    Some(above.get(start..end)?.iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n"))
 }
 
 /// A line that is a comment as a whole, in one of the languages of the index.
@@ -80,7 +81,7 @@ fn shortened(comment: &str) -> String {
         return comment.to_string();
     }
     let end = (0..=MOST).rev().find(|at| comment.is_char_boundary(*at)).unwrap_or(0);
-    let start = &comment[..end];
+    let start = comment.get(..end).unwrap_or_default();
     let start = start.rsplit_once('\n').map_or(start, |(whole, _)| whole);
     format!("{start}\n(cut here, the file has the rest above this definition)")
 }

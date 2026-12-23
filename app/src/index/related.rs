@@ -156,12 +156,14 @@ impl Indexer {
         write_json(&file, &related)?;
         let reach = self.reach_for(tree).await?;
         for (at, library) in found.iter().enumerate() {
-            if related.entries[at].note.is_some() {
+            if related.entries.get(at).is_none_or(|entry| entry.note.is_some()) {
                 continue;
             }
-            match self.index_library(tree, library, &known, false, &reach).await {
-                Ok(project) => related.entries[at].project = Some(project),
-                Err(e) => related.entries[at].note = Some(short(&format!("{e:#}"))),
+            let indexed = self.index_library(tree, library, &known, false, &reach).await;
+            let Some(entry) = related.entries.get_mut(at) else { continue };
+            match indexed {
+                Ok(project) => entry.project = Some(project),
+                Err(e) => entry.note = Some(short(&format!("{e:#}"))),
             }
             write_json(&file, &related)?;
         }

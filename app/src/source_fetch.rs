@@ -146,7 +146,7 @@ fn package(host: &str, path: &[&str]) -> Option<Fetch> {
         "proxy.golang.org" => {
             let at = path.iter().position(|s| *s == "@v")?;
             let version = path.get(at + 1)?.strip_suffix(".zip")?;
-            Some(Fetch::Package { library: format!("{}@{version}", go_module(&path[..at].join("/"))) })
+            Some(Fetch::Package { library: format!("{}@{version}", go_module(&path.get(..at)?.join("/"))) })
         }
         "api.nuget.org" => match path {
             ["v3-flatcontainer", id, version, file] if file.ends_with(".nupkg") => Some(Fetch::Package { library: format!("{id}@{version}") }),
@@ -196,7 +196,7 @@ fn forge(host: &str, path: &[&str]) -> Option<Fetch> {
         "gitlab.com" | "codeberg.org" => {
             let at = path.iter().position(|s| *s == "-" || *s == "raw" || *s == "src")?;
             let (owner_repo, rest) = path.split_at(at);
-            let rest = if rest.first() == Some(&"-") { &rest[1..] } else { rest };
+            let rest = if let ["-", after @ ..] = rest { after } else { rest };
             match (owner_repo, rest) {
                 ([owner, repo], ["raw" | "blob" | "archive" | "src", kind @ ..]) if !kind.is_empty() => {
                     // Codeberg writes /src/branch/NAME and /raw/tag/NAME.
@@ -241,14 +241,16 @@ fn mirror(host: &str, path: &[&str], query: &str) -> Option<Fetch> {
 pub fn urls(command: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut rest = command;
-    while let Some(at) = rest.find("http") {
-        let tail = &rest[at..];
+    const START: &str = "http";
+    while let Some(at) = rest.find(START) {
+        let (_, tail) = rest.split_at(at);
         if tail.starts_with("http://") || tail.starts_with("https://") {
             let end = tail.find(|c: char| c.is_whitespace() || "'\"`;|&<>()".contains(c)).unwrap_or(tail.len());
-            found.push(tail[..end].trim_end_matches(['.', ',']));
-            rest = &tail[end..];
+            let (url, after) = tail.split_at(end);
+            found.push(url.trim_end_matches(['.', ',']));
+            rest = after;
         } else {
-            rest = &tail[4..];
+            rest = tail.strip_prefix(START).unwrap_or_default();
         }
     }
     found

@@ -72,7 +72,7 @@ fn exact(rest: &str) -> Option<&str> {
     let rest = rest.strip_prefix('[').and_then(|r| r.split_once(']')).map_or(rest, |(_, rest)| rest);
     let version = rest.trim_start().strip_prefix("==")?.trim_start();
     let end = version.find(|c: char| !c.is_ascii_alphanumeric() && !"._+!-".contains(c)).unwrap_or(version.len());
-    Some(&version[..end]).filter(|v| !v.is_empty())
+    version.get(..end).filter(|v| !v.is_empty())
 }
 
 fn is_requirements(name: &str) -> bool {

@@ -299,7 +299,7 @@ impl Provider for Jvm {
             return Ok(None);
         }
         let build = Build::saved(at)?;
-        let hits = known(at, build.as_ref(), &fields[..fields.len().min(2)].join(":"))?;
+        let hits = known(at, build.as_ref(), &fields.get(..fields.len().min(2)).unwrap_or_default().join(":"))?;
         let mut places = Repositories::of(at)?;
         let mut version = version.map(String::from);
         let (group, artifact) = match (&fields[..], hits.first()) {

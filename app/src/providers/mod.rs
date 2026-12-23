@@ -173,8 +173,8 @@ fn numbers(version: &str) -> Vec<u64> {
 
 /// `name@version` as its two parts. An `@` at the start belongs to the name.
 fn at_version(name: &str) -> (&str, Option<&str>) {
-    match name.rfind('@') {
-        Some(at) if at > 0 => (&name[..at], Some(&name[at + 1..]).filter(|v| !v.is_empty())),
+    match name.rsplit_once('@') {
+        Some((before, version)) if !before.is_empty() => (before, Some(version).filter(|v| !v.is_empty())),
         _ => (name, None),
     }
 }

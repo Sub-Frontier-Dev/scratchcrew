@@ -73,7 +73,7 @@ fn text_of(answer: &Value) -> &str {
 /// registry first, or why it is not indexed.
 fn answers(mut asked: Vec<String>, wanted: &[String], hits: &[Vec<usize>], fetched: &[BTreeSet<String>], entries: &[Entry]) -> Vec<String> {
     for ((name, found), got) in wanted.iter().zip(hits).zip(fetched) {
-        let found: Vec<&Entry> = found.iter().map(|at| &entries[*at]).collect();
+        let found: Vec<&Entry> = found.iter().filter_map(|at| entries.get(*at)).collect();
         // What came from the registry replaces signatures and missing libraries.
         let better = found.iter().any(|e| e.project.as_ref().is_some_and(|p| got.contains(p)));
         let ready: Vec<String> = found
@@ -108,7 +108,7 @@ pub fn project_name(raw: &str) -> String {
     }
     let clean = clean.trim_matches(['-', '.']);
     // Long file names fail.
-    if clean.len() <= 120 { clean.to_string() } else { format!("{}-{:016x}", &clean[..100], hash(clean.as_bytes())) }
+    if clean.len() <= 120 { clean.to_string() } else { format!("{}-{:016x}", clean.get(..100).unwrap_or(clean), hash(clean.as_bytes())) }
 }
 
 pub fn work_tree(path: &Path) -> Result<PathBuf> {
@@ -566,8 +566,9 @@ impl Indexer {
     async fn search(self: &Arc<Self>, scopes: &[lookup::Scope], name: &str) -> Vec<String> {
         let mut lines = Vec::new();
         for (at, found) in self.rows_of(scopes, &format!("^{name}$")).await {
+            let Some(scope) = scopes.get(at) else { continue };
             let rows = found.into_iter().filter(|r| r.name == name && lookup::is_type(&r.kind));
-            lines.extend(rows.take(2).map(|row| lookup::describe(&scopes[at], &row)));
+            lines.extend(rows.take(2).map(|row| lookup::describe(scope, &row)));
         }
         lines
     }
@@ -653,9 +654,9 @@ impl Indexer {
             let project = library.project();
             let from_registry = fetched_any.contains(&project);
             let mut asked = false;
-            for (wanted_at, name) in wanted.iter().enumerate() {
-                if library.matches(name) || fetched[wanted_at].contains(&project) {
-                    hits[wanted_at].push(at);
+            for ((name, fetched), hits) in wanted.iter().zip(fetched.iter()).zip(hits.iter_mut()) {
+                if library.matches(name) || fetched.contains(&project) {
+                    hits.push(at);
                     asked = true;
                 }
             }
@@ -674,9 +675,10 @@ impl Indexer {
         }
         while let Some(finished) = running.join_next().await {
             let (at, result) = finished?;
+            let Some(entry) = entries.get_mut(at) else { continue };
             match result {
-                Ok(project) => entries[at].project = Some(project),
-                Err(e) => entries[at].note = Some(short(&format!("{e:#}"))),
+                Ok(project) => entry.project = Some(project),
+                Err(e) => entry.note = Some(short(&format!("{e:#}"))),
             }
         }
         Ok((entries, hits))
@@ -695,7 +697,7 @@ impl Indexer {
     ) -> Result<(Vec<BTreeSet<String>>, Vec<String>)> {
         let mut fetched: Vec<BTreeSet<String>> = vec![BTreeSet::new(); wanted.len()];
         let mut notes = Vec::new();
-        for (at, name) in wanted.iter().enumerate() {
+        for (name, fetched) in wanted.iter().zip(&mut fetched) {
             let listed = libraries.iter().filter(|l| l.manages.is_empty() && l.matches(name)).count();
             if libraries.iter().any(|l| l.manages.is_empty() && l.matches(name) && has_sources(l)) {
                 continue;
@@ -703,7 +705,7 @@ impl Indexer {
             match self.ask_registries(tree, libraries, name, only).await {
                 Ok(found) => {
                     for library in found {
-                        fetched[at].insert(library.project());
+                        fetched.insert(library.project());
                         if !libraries.iter().any(|l| l.project() == library.project()) {
                             libraries.push(library);
                         }
@@ -940,7 +942,7 @@ fn matching(catalog: &Catalog, words: &[String]) -> String {
 pub(crate) fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(200) {
-        Some((cut, _)) => format!("{}...", &line[..cut]),
+        Some((cut, _)) => format!("{}...", line.get(..cut).unwrap_or(&line)),
         None => line,
     }
 }

@@ -127,9 +127,14 @@ pub fn parse(raw: &str) -> Result<Source> {
 /// (GitHub), `/group/repo/-/tree/v1` (GitLab) or `/owner/repo/src/tag/v1` (Gitea).
 fn split_page<'a>(parts: &[&'a str]) -> Result<(Vec<&'a str>, Option<String>)> {
     let (repo, tail) = match parts.iter().position(|p| *p == "-") {
-        Some(at) => (&parts[..at], &parts[at + 1..]),
-        None if parts.len() > 2 && matches!(parts[2], "tree" | "blob" | "commit" | "releases" | "src") => (&parts[..2], &parts[2..]),
-        None => (parts, &parts[parts.len()..]),
+        Some(at) => {
+            let (repo, tail) = parts.split_at(at);
+            (repo, tail.get(1..).unwrap_or_default())
+        }
+        None => match parts {
+            [_, _, third, ..] if matches!(*third, "tree" | "blob" | "commit" | "releases" | "src") => parts.split_at(2),
+            _ => (parts, &[][..]),
+        },
     };
     let reference = match tail {
         [] => None,
@@ -486,7 +491,7 @@ impl Indexer {
         }
         if is_commit(reference) && matches!(reference.len(), 40 | 64) {
             let commit = reference.to_ascii_lowercase();
-            return Ok(Remote { label: commit[..12].to_string(), kind: format!("commit {commit}"), fetch: commit.clone(), id: commit });
+            return Ok(Remote { label: commit.get(..12).unwrap_or(&commit).to_string(), kind: format!("commit {commit}"), fetch: commit.clone(), id: commit });
         }
         if is_commit(reference) {
             bail!("the repository has no tag or branch {reference}. For a commit, give the full hash");
@@ -541,7 +546,7 @@ impl Indexer {
 }
 
 fn label_of(reference: &str) -> String {
-    if is_commit(reference) && reference.len() >= 40 { reference[..12].to_ascii_lowercase() } else { reference.to_string() }
+    if is_commit(reference) && reference.len() >= 40 { reference.get(..12).unwrap_or(reference).to_ascii_lowercase() } else { reference.to_string() }
 }
 
 fn answer(source: &Source, remote: &Remote, project: &str, done: &Done, again: bool) -> String {

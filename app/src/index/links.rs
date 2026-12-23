@@ -110,13 +110,14 @@ pub fn searched(all: &[Indexed], links: Option<&Links>, libraries: &[Entry]) -> 
                 None
             }
             None => {
-                let versions = other_versions(place, refs[0], libraries);
+                let only = refs.first().copied().flatten();
+                let versions = other_versions(place, only, libraries);
                 if versions.is_empty() {
-                    Some(refs[0])
+                    Some(only)
                 } else {
                     notes.push(format!(
                         "{place} at {} is not searched, because the libraries of this repository have version {}. Index the source at the version of the repository to read it.",
-                        shown(refs[0]),
+                        shown(only),
                         versions.join(", ")
                     ));
                     None

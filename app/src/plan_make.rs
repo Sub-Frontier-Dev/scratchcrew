@@ -1,9 +1,10 @@
-//! `scratchcrew plan make`: a plan in steps, with the shape decided first. The planner writes the
-//! skeleton of the plan, a table of its tasks. `skeleton.rs` measures it, and the planner gets the
-//! numbers back, for at most two rounds. Then it writes the tickets for that skeleton in the same
-//! session, and the plan check runs with a round of corrections, and a second one while it finds
-//! errors. A correction asks only for the tickets with errors, and `plan::splice` puts them in
-//! place of the old ones. Each step is one call of `scratchcrew delegate planner`. The texts of the steps are prompt files in worker/prompts.
+//! `scratchcrew plan make`: a plan in steps, in the form that `skeleton::Form` gives for the size of
+//! the checklist. For a goal of one part, one step writes a plan of one task. If that task does not
+//! fit, the same session goes on with the form of several parts. There the planner writes the
+//! skeleton, a table of its tasks, `skeleton.rs` measures it, and the planner gets the numbers back
+//! for at most two rounds. Then it writes the tickets in the same session. In both forms the plan
+//! check runs with up to two rounds of corrections, which ask only for the tickets with errors. Each
+//! step is one call of `scratchcrew delegate planner`, with a text from a prompt file in worker/prompts.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use crate::config::Config;
 use crate::plan::PlanRole;
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_session::PlanSession;
+use crate::skeleton::{Choice, Form};
 use crate::stages::{STAGE_VAR, Stage};
 use crate::{plan_check, skeleton};
 
@@ -63,21 +65,90 @@ fn fields() -> String {
         .collect()
 }
 
-pub fn make(config: &Config, goal: &Path, checklist_file: &Path) -> Result<String> {
+/// `notes` are files of research. They go into the first step of the planner, after the goal.
+pub fn make(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBuf]) -> Result<String> {
     let mut ask = |task: &Path, session: Option<&str>| {
         let mut env = vec![("CHECKLIST", checklist_file.as_os_str())];
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
         planner(Stage::Planning, task, &env)
     };
-    with_proofs(&config.sandbox, |proofs| make_with(config, goal, checklist_file, proofs, &mut ask))
+    with_proofs(&config.sandbox, |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
 }
 
-fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proofs, ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>) -> Result<String> {
-    let goal_text = std::fs::read_to_string(goal).with_context(|| format!("cannot read {}", goal.display()))?;
-    let checklist = std::fs::read_to_string(checklist_file).with_context(|| format!("cannot read {}", checklist_file.display()))?;
+type Ask<'a> = dyn FnMut(&Path, Option<&str>) -> Result<String> + 'a;
+
+fn make_with(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBuf], proofs: &Proofs, ask: &mut Ask) -> Result<String> {
+    let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
+    let checklist = read(checklist_file)?;
     plan_check::checklist::refuse_escapes(&config.worker_dir, &checklist)?;
-    let first = step_file(goal, "skeleton", &format!("{}\n\n{goal_text}", skeleton_prompt(config)?))?;
-    several_parts(config, goal, &checklist, proofs, ask, &first, None)
+    let mut given = read(goal)?;
+    for file in notes {
+        given += &prompt(config, "plan-notes.md")?.replace("{FILE}", &file.display().to_string()).replace("{TEXT}", read(file)?.trim_end());
+    }
+    let choice = Choice::of(&checklist);
+    match choice.form {
+        Form::SeveralParts => {
+            let first = step_file(goal, "skeleton", &format!("{}\n\n{given}", skeleton_prompt(config)?))?;
+            Ok(several_parts(config, goal, &checklist, proofs, ask, &first, None)?.output(goal, &choice))
+        }
+        Form::OnePart => match one_part(config, goal, &checklist, &given, proofs, ask)? {
+            OnePart::Made(made) => Ok(made.output(goal, &choice)),
+            OnePart::Split { noted, why } => {
+                eprintln!("scratchcrew plan make: the plan of one task does not fit: {why}. The planner writes the skeleton now.");
+                let text = format!("{}\n\n{}", prompt(config, "plan-one-part-split.md")?.replace("{WHY}", &why), skeleton_prompt(config)?);
+                let first = step_file(goal, "skeleton", &text)?;
+                Ok(several_parts(config, goal, &checklist, proofs, ask, &first, Some(noted))?.output(goal, &choice.split(why)))
+            }
+        },
+    }
+}
+
+/// What the steps of a plan wrote: the plan, its check, the mark of its parts and its session.
+struct Made {
+    plan: String,
+    found: plan_check::Findings,
+    mark: String,
+    noted: PlanSession,
+}
+
+impl Made {
+    fn output(self, goal: &Path, choice: &Choice) -> String {
+        let mut found = self.found;
+        found.form = choice.line();
+        // A planner that answers ask_planner later starts from the goal, not from the first step.
+        format!("{}\n{}\n{}{}\n", self.plan.trim_end(), found.section(), self.mark, self.noted.with_goal(goal).line())
+    }
+}
+
+/// The plan of one part, or its session and the reason why its work needs more than one task.
+enum OnePart {
+    Made(Made),
+    Split { noted: PlanSession, why: String },
+}
+
+/// One step writes the plan of one task, and the corrections follow while the check finds errors.
+fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: &Proofs, ask: &mut Ask) -> Result<OnePart> {
+    let text = prompt(config, "plan-one-part.md")?
+        .replace("{LINES}", &Choice::of(checklist).lines.to_string())
+        .replace("{MOST_LINES}", &skeleton::MOST_LINES.to_string())
+        .replace("{FIELDS}", &fields())
+        .replace("{MOST_PLAN_LINES}", &crate::plan::MOST_PLAN_LINES.to_string())
+        .replace("{MOST_MINUTES}", &crate::plan::SENIOR_MINUTES.to_string());
+    let answer = ask(&step_file(goal, "one-part", &format!("{text}\n\n{given}"))?, None)?;
+    let noted = PlanSession::find(&answer).context("the planner named no session, so the steps cannot go on in it")?;
+    let plan = crate::plan_revise::written(&answer);
+    if let Some(why) = skeleton::split_needed(&crate::plan::parse_plan(&plan)) {
+        return Ok(OnePart::Split { noted, why });
+    }
+    let check = |plan: &str| {
+        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::OnePart);
+        proofs.check(plan, &mut found);
+        (found, Vec::new())
+    };
+    let session = noted.id.clone();
+    let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
+    let (plan, found, _) = crate::plan_fix::rounds(&config.worker_dir, plan, None, crate::plan_fix::Left::Skeleton, &check, &mut correct)?;
+    Ok(OnePart::Made(Made { plan, found, mark: String::new(), noted }))
 }
 
 fn skeleton_prompt(config: &Config) -> Result<String> {
@@ -88,15 +159,7 @@ fn skeleton_prompt(config: &Config) -> Result<String> {
 /// The plan of several parts: the skeleton and its rounds of measures, then the tickets and their
 /// corrections, all in one session. `first` is the step of the skeleton. `noted` is the session to
 /// go on in, or None for a new one, whose answer names it.
-fn several_parts(
-    config: &Config,
-    goal: &Path,
-    checklist: &str,
-    proofs: &Proofs,
-    ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>,
-    first: &Path,
-    noted: Option<PlanSession>,
-) -> Result<String> {
+fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs, ask: &mut Ask, first: &Path, noted: Option<PlanSession>) -> Result<Made> {
     let mut report = ask(first, noted.as_ref().map(|n| n.id.as_str()))?;
     let noted = match noted {
         Some(noted) => noted,
@@ -142,9 +205,8 @@ fn several_parts(
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }
     }
-    // A planner that answers ask_planner later starts from the goal, not from the step of the skeleton.
     let mark = parts.as_ref().map(skeleton::Parts::mark).unwrap_or_default();
-    Ok(format!("{}\n{}\n{mark}{}\n", plan.trim_end(), found.section(), noted.with_goal(goal).line()))
+    Ok(Made { plan, found, mark, noted })
 }
 
 #[cfg(test)]
@@ -155,7 +217,7 @@ mod tests {
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
         ## Task 2: Part\n\nRole: coder, about 20 minutes\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/a.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n\n\
-        ## Task 3: End\n\nRole: coder, about 20 minutes\nUser documentation: yes\nGoal: run all (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
+        ## Task 3: End\n\nRole: coder, about 20 minutes\nUser documentation: yes\nGoal: run all (C2, C3, C4, C5, C6).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/b.txt`: add a line\nSteps:\n1. Run.\nAcceptance criteria:\n1. All pass.\nCheck: `make test`\nDepends on: Task 2\n";
 
     #[test]
@@ -182,15 +244,24 @@ mod tests {
         (out, steps)
     }
 
+    /// A checklist of more lines than one coder task holds, so that the plan gets several parts.
+    const SEVERAL: &str = "- C1 the build\n- C2 a part\n- C3 a flag\n- C4 a file\n- C5 a test\n- C6 a log\n";
+
     fn run_with_texts(answer: &dyn Fn(&str) -> String) -> (String, Steps, Vec<String>) {
+        run_in(SEVERAL, None, answer)
+    }
+
+    /// Runs make for `checklist`, with a file of notes of the text `notes`.
+    fn run_in(checklist_text: &str, notes: Option<&str>, answer: &dyn Fn(&str) -> String) -> (String, Steps, Vec<String>) {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
-        let (goal, checklist) = (dir.join("goal.md"), dir.join("checklist.md"));
+        let (goal, checklist, notes_file) = (dir.join("goal.md"), dir.join("checklist.md"), dir.join("research.md"));
         std::fs::write(&goal, "Build it.").unwrap();
-        std::fs::write(&checklist, "- C1 the build\n- C2 a part\n").unwrap();
+        std::fs::write(&checklist, checklist_text).unwrap();
+        let notes: Vec<PathBuf> = notes.map(|text| std::fs::write(&notes_file, text).map(|_| notes_file.clone()).unwrap()).into_iter().collect();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let (mut steps, mut texts) = (Vec::new(), Vec::new());
-        let out = make_with(&config, &goal, &checklist, &no_proofs(), &mut |task, session| {
+        let out = make_with(&config, &goal, &checklist, &notes, &no_proofs(), &mut |task, session| {
             let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("goal.").trim_end_matches(".md").to_string();
             steps.push((step.clone(), session.map(String::from)));
             texts.push(std::fs::read_to_string(task).unwrap());
@@ -212,7 +283,7 @@ mod tests {
         std::fs::write(&checklist, "- C1 the build. Check: `make`\n- C2 old CPUs. Check: it runs on an emulated CPU if an emulator is installed here.\n").unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         let mut asked = 0;
-        let error = make_with(&config, &goal, &checklist, &no_proofs(), &mut |_, _| {
+        let error = make_with(&config, &goal, &checklist, &[], &no_proofs(), &mut |_, _| {
             asked += 1;
             Ok(String::new())
         })
@@ -225,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_skeleton_without_a_design_goes_back_and_the_design_stays_when_a_later_answer_leaves_it_out() {
-        let table = "| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | `a.kt` | C1, C2 | none |\n";
+        let table = "| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | `a.kt` | C1, C2, C3, C4, C5, C6 | none |\n";
         let design = "Design:\n- Precedent: `src/Old.kt`\n- Shape: as `src/Old.kt`.\n- New:\n  - `Router`: it is cleaner\n\n";
         let (_, steps, texts) = run_with_texts(&|step| match step {
             "skeleton" => format!("Status: done\n\n{table}\n{SESSION}\n"),
@@ -280,7 +351,7 @@ mod tests {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");
         let fixed = PLAN[PLAN.find("## Task 2").unwrap()..].to_string();
         let table = format!(
-            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2 | 2 |\n",
+            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
         );
         let (out, steps, texts) = run_with_texts(&|step| match step {
@@ -300,7 +371,7 @@ mod tests {
     #[test]
     fn a_plan_with_more_tasks_than_its_parts_allow_is_an_error_and_is_sent_back_twice() {
         let table = format!(
-            "Status: done\n\nIndependent parts:\n- the part: `src/a.txt`, `src/b.txt`\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2 | 2 |\n",
+            "Status: done\n\nIndependent parts:\n- the part: `src/a.txt`, `src/b.txt`\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
         );
         let more = "## Task 4: More\n\nRole: coder, about 20 minutes\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/c.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f c.txt`\nDepends on: Task 3\n";
@@ -329,6 +400,75 @@ mod tests {
         let (out, _) = run(&answers("never"));
         assert!(out.contains("- error: The plan left its skeleton: tasks: 4, for 1 independent parts"), "{out}");
         assert!(out.contains("- warning: The plan left its skeleton: task 4 is not in the skeleton"), "{out}");
+    }
+
+    /// The plan of one bug fix in the form of one part.
+    const ONE: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\n\
+        Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Fix\n\nRole: coder, about 25 minutes\n\
+        Goal: the fix (C1, C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/a.txt`: change a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\n\
+        Check: `make test`\nDepends on: none\n";
+    const TWO: &str = "- C1 the fix\n- C2 a test\n";
+
+    fn names(steps: &Steps) -> Vec<&str> {
+        steps.iter().map(|(s, _)| s.as_str()).collect()
+    }
+
+    #[test]
+    fn a_goal_whose_checklist_one_coder_task_holds_gets_a_plan_of_one_task_in_one_step() {
+        let answer = format!("Status: done\n\n{ONE}\n{SESSION}\n");
+        let (out, steps, texts) = run_in(TWO, Some("The cause is in `src/a.txt:3`."), &|_| answer.clone());
+        assert_eq!((names(&steps), steps[0].1.clone()), (vec!["one-part"], None));
+        let first = &texts[0];
+        assert!(first.contains("The checklist of this goal has 2 lines. One coder task holds up to 5 checklist lines") && !first.contains('{'), "{first}");
+        assert!(first.contains("Build it.") && first.contains("## Notes of the research: `") && first.contains("The cause is in `src/a.txt:3`."), "{first}");
+        assert!(out.contains("- form: one part: the checklist has 2 lines, and one coder task holds up to 5."), "{out}");
+        assert!(!out.contains("- error") && out.contains("## Task 1: Fix"), "{out}");
+        assert_eq!(out.matches("<!-- scratchcrew-session").count(), 1, "one session line, at the end: {out}");
+    }
+
+    #[test]
+    fn a_plan_of_one_part_with_an_error_is_corrected_in_its_session() {
+        let broken = format!("Status: done\n\n{}\n{SESSION}\n", ONE.replace("Steps:\n1. Write.\n", ""));
+        let fixed = format!("Status: done\n\n{}", &ONE[ONE.find("## Task 1").unwrap()..]);
+        let (out, steps, _) = run_in(TWO, None, &|step| if step == "one-part" { broken.clone() } else { fixed.clone() });
+        assert_eq!(names(&steps), ["one-part", "corrections-1"]);
+        assert_eq!(steps[1].1.as_deref(), Some("session-t"));
+        assert!(!out.contains("- error") && out.contains("Steps:\n1. Write."), "{out}");
+    }
+
+    #[test]
+    fn a_plan_of_one_part_that_needs_a_split_goes_on_with_the_skeleton_in_its_session() {
+        let table = format!(
+            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2 | 2 |\n",
+            skeleton::COLUMNS.join(" | ")
+        );
+        let long = ONE.replace("Role: coder, about 25 minutes", "Role: senior, about 90 minutes");
+        for (first, why) in [(PLAN, "it has 3 tasks"), (long.as_str(), "task 1 needs 90 minutes, more than the 45 of a senior task")] {
+            let answer = format!("Status: done\n\n{first}\n{SESSION}\n");
+            let (out, steps, texts) = run_in(TWO, None, &|step| match step {
+                "one-part" => answer.clone(),
+                "skeleton" => table.clone(),
+                _ => PLAN.to_string(),
+            });
+            assert_eq!(names(&steps)[..2], ["one-part", "skeleton"], "{why}");
+            assert!(names(&steps).contains(&"tickets"), "{why}: {steps:?}");
+            assert!(steps[1..].iter().all(|(_, s)| s.as_deref() == Some("session-t")), "{steps:?}");
+            assert!(texts[1].starts_with(&format!("Your plan does not fit one task: {why}.")) && texts[1].contains("# Step 1 of the plan: the skeleton"), "{}", texts[1]);
+            assert!(!texts[1].contains('{'), "{}", texts[1]);
+            let form = format!("- form: several parts: the checklist has 2 lines, which one coder task holds, but the plan of one task did not fit: {why}.");
+            assert!(out.contains(&form) && out.contains("Base: yes"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_goal_of_several_parts_starts_with_the_skeleton_and_says_why() {
+        let (out, steps, texts) = run_in(SEVERAL, Some("A note."), &|step| match step {
+            "skeleton" => format!("Status: done\n\n{SESSION}\n"),
+            _ => PLAN.to_string(),
+        });
+        assert_eq!(names(&steps)[0], "skeleton");
+        assert!(texts[0].starts_with("# Step 1 of the plan: the skeleton") && texts[0].contains("A note."), "{}", texts[0]);
+        assert!(out.contains("- form: several parts: the checklist has 6 lines, more than the 5 of one coder task."), "{out}");
     }
 
     #[test]

@@ -34,7 +34,8 @@ grep -q '^| 1 | Task 3, step 1 |' <<<"$out" || fail "the revised plan has no row
 ! grep -q '^- error' <<<"$out" || fail "the revised plan has errors: $out"
 [ "$(grep -c '^<!-- scratchcrew-session session-' <<<"$out")" = 1 ] || fail "the revised plan names its session once: $out"
 
-# scratchcrew plan make: the skeleton goes back with its numbers, then the tickets follow in the same session.
+# scratchcrew plan make: a plan of one part with three tasks goes on with the skeleton, the skeleton goes
+# back with its numbers, then the tickets follow in the same session.
 # A fact of a task of the coder needs the container service, which the settings give the coder.
 printf '# Goal: users SKELETON-GOAL\n' >"$dir/skeleton-goal.md"
 printf '[sandbox]\ncontainers = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
@@ -45,6 +46,9 @@ out=$(DOCKER_HOST="unix://$dir/docker.sock" scratchcrew_in_repo plan make "$dir/
   || fail "scratchcrew plan make failed: $(tail -5 "$dir/make.err")"
 why=$(grep -o 'The fact `the container service answers` does not hold.\{0,600\}' "$dir/log.jsonl" | head -1) || true
 [ -z "$why" ] || fail "a fact of a task of the coder ran without the container service of the coder: $why. The end of the log of plan make: $(tail -5 "$dir/make.err")"
+grep -q 'the plan of one task does not fit: it has 3 tasks' "$dir/make.err" || fail "the plan of one part did not go on with the skeleton: $(tail -5 "$dir/make.err")"
+grep -q '^- form: several parts: the checklist has 2 lines, which one coder task holds, but the plan of one task did not fit: it has 3 tasks' <<<"$out" \
+  || fail "the plan does not name its form: $out"
 grep -q 'the skeleton misses its targets, round 1 of 2' "$dir/make.err" || fail "the skeleton did not go back: $(tail -5 "$dir/make.err")"
 grep -q 'not met: coder tasks with more than 3 files: 2' "$dir/make.err" || fail "the numbers of the skeleton are missing: $(cat "$dir/make.err")"
 ! grep -q 'round 2 of 2' "$dir/make.err" || fail "a corrected skeleton went back again"
@@ -57,4 +61,14 @@ grep -q '^| the folder is a copy ' <<<"$out" && ! grep -q 'the tool is new' <<<"
 ! grep -q 'Nobody proved the fact' <<<"$out" || fail "the proof of a fact did not run: $out"
 [ -z "$(find "$dir" -name 'fact-made' -not -path '*/.git/*')" ] || fail "the command of a fact changed the repository, or its copy stayed"
 [ "$(grep -c 'SKELETON-GOAL' "$dir/log.jsonl")" -ge 3 ] || fail "the steps did not run in one session"
-echo "ok: a planner gets its plan check, scratchcrew plan revise splices the changed tickets, and scratchcrew plan make goes from the skeleton to the tickets in one session"
+
+# A goal of one part: one step writes the plan of one task, with the notes of the research in its first message.
+printf '# Goal: users ONE-PART-GOAL\n' >"$dir/one-part-goal.md"
+printf 'The cause is in RESEARCH-NOTE src/UserRepository.kt.\n' >"$dir/research.md"
+out=$(scratchcrew_in_repo plan make "$dir/one-part-goal.md" --checklist "$dir/checklist.md" --notes "$dir/research.md" 2>"$dir/one.err") \
+  || fail "scratchcrew plan make of one part failed: $(tail -5 "$dir/one.err")"
+grep -q '^- form: one part: the checklist has 2 lines' <<<"$out" || fail "the plan of one part names no form: $out"
+! grep -q '^- error' <<<"$out" || fail "the plan of one part has errors: $out"
+[ "$(grep -c '^## Task ' <<<"$out")" = 1 ] || fail "the plan of one part has more than one task: $out"
+grep -q 'RESEARCH-NOTE' "$dir/log.jsonl" || fail "the notes of the research did not reach the planner"
+echo "ok: a planner gets its plan check, scratchcrew plan revise splices the changed tickets, scratchcrew plan make goes from a plan of one task that does not fit to the skeleton and the tickets in one session, and writes a plan of one part in one step"

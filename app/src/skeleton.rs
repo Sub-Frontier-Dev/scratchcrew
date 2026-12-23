@@ -1,7 +1,8 @@
 //! The skeleton of a plan: one table row for each task, with its role, minutes, files, checklist
 //! lines and dependencies, before the planner writes any ticket. This module reads a skeleton and
 //! measures it against fixed targets. The targets come from the checklist and from the size of a
-//! ticket, never from a number of workers. The shape itself comes from `plan::graph`.
+//! ticket, never from a number of workers. The shape itself comes from `plan::graph`. The module
+//! also owns the form of a plan by the size of its checklist: one part, or several (`Form`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +23,68 @@ pub const FEWEST_SHARED_TASKS: usize = 2;
 /// A plan of at most this many tasks is small: each task writes the tests and the documents of its
 /// own change, so the plan needs no task for the acceptance tests or the user documentation alone.
 pub const SMALL_PLAN_TASKS: usize = 8;
+
+/// The form of a plan for a goal. A goal whose whole checklist fits one coder task (`MOST_LINES`)
+/// is one part: one step of the planner writes a plan of one task. A larger goal gets the skeleton
+/// first. `plan make` chooses the form, and `plan_check` checks a plan of one part by its own rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    OnePart,
+    SeveralParts,
+}
+
+/// The form that `plan make` chose, and why. The line of it goes below the plan, beside its shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub form: Form,
+    /// The lines of the checklist.
+    pub lines: usize,
+    /// Why a plan of one part did not fit, so that the planner wrote the skeleton after it.
+    pub split: Option<String>,
+}
+
+impl Choice {
+    pub fn of(checklist: &str) -> Choice {
+        let lines = checklist_names(checklist).into_iter().collect::<BTreeSet<String>>().len();
+        // A checklist without lines tells nothing of the size, so it gets the full form.
+        let form = if (1..=MOST_LINES).contains(&lines) { Form::OnePart } else { Form::SeveralParts };
+        Choice { form, lines, split: None }
+    }
+
+    /// The plan of one part did not fit for the reason `why`, so the plan has several parts.
+    pub fn split(self, why: String) -> Choice {
+        Choice { form: Form::SeveralParts, split: Some(why), ..self }
+    }
+
+    pub fn line(&self) -> String {
+        let (lines, most) = (self.lines, MOST_LINES);
+        match (self.form, &self.split) {
+            (Form::OnePart, _) => {
+                format!("one part: the checklist has {lines} lines, and one coder task holds up to {most}. One step of the planner wrote a plan of one task.")
+            }
+            (Form::SeveralParts, None) if lines == 0 => {
+                "several parts: the checklist names no line, so it does not show the size of the goal. The planner wrote the skeleton first.".into()
+            }
+            (Form::SeveralParts, None) => {
+                format!("several parts: the checklist has {lines} lines, more than the {most} of one coder task. The planner wrote the skeleton first.")
+            }
+            (Form::SeveralParts, Some(why)) => format!(
+                "several parts: the checklist has {lines} lines, which one coder task holds, but the plan of one task did not fit: {why}. The planner then wrote the skeleton."
+            ),
+        }
+    }
+}
+
+/// Why a plan written in the form of one part needs the form of several: it has more than one task,
+/// or its task needs more than the timebox of a senior. Only a split meets either. None for a plan
+/// that fits one task, also for a plan without a task, which the plan check sends back.
+pub fn split_needed(tasks: &[PlanTask]) -> Option<String> {
+    if tasks.len() > 1 {
+        return Some(format!("it has {} tasks", tasks.len()));
+    }
+    let task = tasks.first()?;
+    (task.timebox() > plan::SENIOR_MINUTES).then(|| format!("task {} needs {} minutes, more than the {} of a senior task", task.number, task.timebox(), plan::SENIOR_MINUTES))
+}
 
 /// The tasks that serve all parts, such as a base, acceptance tests, a join, an end and documents.
 /// A large plan needs more of them than a small one, so the bound grows with the parts.
@@ -441,6 +504,44 @@ mod tests {
     use super::*;
 
     const LIST: &str = "- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n";
+
+    #[test]
+    fn a_checklist_that_one_coder_task_holds_is_one_part_and_an_empty_or_a_longer_one_is_not() {
+        let choice = |text: &str| Choice::of(text);
+        for (text, form, lines) in [
+            ("- C1 a\n", Form::OnePart, 1),
+            ("- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n", Form::OnePart, 5),
+            // A line named twice, as in a check that names its own line, counts once.
+            ("- C1 a\n- C2 b, as C1 says\n", Form::OnePart, 2),
+            (LIST, Form::SeveralParts, 6),
+            ("", Form::SeveralParts, 0),
+            ("The goal has no numbered lines.\n", Form::SeveralParts, 0),
+        ] {
+            assert_eq!((choice(text).form, choice(text).lines), (form, lines), "{text:?}");
+        }
+        assert_eq!(choice("- C1 a\n- C2 b\n").line(), "one part: the checklist has 2 lines, and one coder task holds up to 5. One step of the planner wrote a plan of one task.");
+        assert_eq!(choice(LIST).line(), "several parts: the checklist has 6 lines, more than the 5 of one coder task. The planner wrote the skeleton first.");
+        assert!(choice("").line().contains("names no line"));
+        let split = choice("- C1 a\n").split("it has 3 tasks".into());
+        assert_eq!(split.form, Form::SeveralParts);
+        assert_eq!(
+            split.line(),
+            "several parts: the checklist has 1 lines, which one coder task holds, but the plan of one task did not fit: it has 3 tasks. The planner then wrote the skeleton."
+        );
+    }
+
+    #[test]
+    fn only_more_tasks_or_a_task_longer_than_a_senior_needs_the_form_of_several_parts() {
+        let plan = |tasks: &[&str]| {
+            let text: String = tasks.iter().enumerate().map(|(i, role)| format!("## Task {}: T\n\nRole: {role}\nGoal: g (C1).\nDepends on: none\n\n", i + 1)).collect();
+            crate::plan::parse_plan(&text)
+        };
+        assert_eq!(split_needed(&plan(&["coder, about 25 minutes"])), None);
+        assert_eq!(split_needed(&plan(&["senior, about 45 minutes"])), None);
+        assert_eq!(split_needed(&plan(&[])), None, "the plan check sends a plan without a task back");
+        assert_eq!(split_needed(&plan(&["coder, about 20 minutes", "coder, about 20 minutes"])).as_deref(), Some("it has 2 tasks"));
+        assert_eq!(split_needed(&plan(&["senior, about 90 minutes"])).as_deref(), Some("task 1 needs 90 minutes, more than the 45 of a senior task"));
+    }
 
     fn table(rows: &[&str]) -> String {
         let mut text = format!("Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n", COLUMNS.join(" | "));

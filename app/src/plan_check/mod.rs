@@ -34,6 +34,8 @@ pub struct Findings {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub shape: String,
+    /// The form of the plan that `scratchcrew plan make` chose, and why. Empty for another plan.
+    pub form: String,
     /// The tasks whose tickets have an error, so that a correction can ask only for them.
     pub tickets: BTreeSet<u64>,
 }
@@ -48,6 +50,9 @@ impl Findings {
             out.push_str(&format!("- warning: {line}\n"));
         }
         out.push_str(&format!("- shape: {}\n", self.shape));
+        if !self.form.is_empty() {
+            out.push_str(&format!("- form: {}\n", self.form));
+        }
         (out, if self.errors.is_empty() { 0 } else { ERRORS })
     }
 
@@ -92,6 +97,9 @@ const VALUES: &str = "Chosen values";
 pub enum Purpose {
     /// A plan for a goal and its checklist, as `scratchcrew plan make` and `scratchcrew plan revise` write it.
     Goal,
+    /// A plan for a goal of one part (`skeleton::Form`): the rules of a goal, but one task in place
+    /// of a base. The task is the whole change, so no other task shares what it writes.
+    OnePart,
     /// Any plan, such as the fix tasks of a review. It counts as a plan for a goal if it has a
     /// checklist and a task with the line `Base: yes`.
     Any,
@@ -99,6 +107,13 @@ pub enum Purpose {
 
 pub fn check(text: &str, checklist: Option<&str>) -> Findings {
     check_for(text, checklist, Purpose::Any)
+}
+
+/// The purpose of a plan of `scratchcrew plan make`: one part if its checklist fits one coder task
+/// and the plan has one task, else a goal of several parts.
+pub fn goal_purpose(text: &str, checklist: Option<&str>) -> Purpose {
+    let one_part = checklist.is_some_and(|c| crate::skeleton::Choice::of(c).form == crate::skeleton::Form::OnePart);
+    if one_part && parse_plan(text).len() == 1 { Purpose::OnePart } else { Purpose::Goal }
 }
 
 /// Checks the plan text for its purpose. The checks of a plan for a goal hang on what makes it
@@ -139,8 +154,11 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
     check_shape(&tasks, &mut found);
     check_goal(text, checklist, &mut found);
     // A plan of fixes has no base, and a check without a checklist judges no goal.
-    if checklist.is_some() && (purpose == Purpose::Goal || tasks.iter().any(|t| t.base)) {
-        check_base(&tasks, &mut found);
+    if checklist.is_some() && (purpose != Purpose::Any || tasks.iter().any(|t| t.base)) {
+        match purpose {
+            Purpose::OnePart => check_one_task(&tasks, &mut found),
+            Purpose::Goal | Purpose::Any => check_base(&tasks, &mut found),
+        }
         check_acceptance(&tasks, &mut found);
         check_documents(&tasks, &mut found);
         check_specification(text, &mut found);
@@ -172,6 +190,16 @@ fn check_base(tasks: &[PlanTask], found: &mut Findings) {
              line, as the planning method says."
                 .into(),
         );
+    }
+}
+
+/// The rule of a plan of one part in place of the base: the plan has one task.
+fn check_one_task(tasks: &[PlanTask], found: &mut Findings) {
+    if tasks.len() != 1 {
+        found.errors.push(format!(
+            "The plan has {} tasks, and a plan for a goal of one part has one task: the whole change with its tests and the documents that it changes.",
+            tasks.len()
+        ));
     }
 }
 

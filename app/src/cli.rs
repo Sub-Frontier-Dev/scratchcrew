@@ -327,14 +327,21 @@ pub(crate) enum PlanAction {
     },
     /// Make the plan for a goal in steps
     ///
-    /// The planner writes the skeleton of the plan, scratchcrew measures it and sends the numbers back,
-    /// then the planner writes the tickets. Run it in the repository. The output is the report of
-    /// the planner, as `scratchcrew delegate planner` gives it.
+    /// The size of the checklist sets the form of the plan. If one coder task holds all its lines,
+    /// the goal is one part, and one step of the planner writes a plan of one task. If that task does
+    /// not fit, the planner goes on with the form of several parts. In that form the planner writes
+    /// the skeleton of the plan, scratchcrew measures it and sends the numbers back, then the planner
+    /// writes the tickets. The line `- form:` below the plan names the form and why. Run it in the
+    /// repository. The output is the report of the planner, as `scratchcrew delegate planner` gives it.
     Make {
         goal: PathBuf,
         /// The checklist of the goal
         #[arg(long)]
         checklist: PathBuf,
+        /// A file of research notes. Its text goes into the first step of the planner, after the goal.
+        /// Give it once for each file
+        #[arg(long, value_name = "FILE")]
+        notes: Vec<PathBuf>,
     },
     /// Revise a plan after its plan review
     ///

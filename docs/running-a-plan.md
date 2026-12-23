@@ -94,10 +94,14 @@ A plan for a larger goal has more sections, such as `## Specification`, `## Conv
 ## Make the plan
 
 ```bash
-scratchcrew plan make goal.md --checklist checklist.md > plan.md
+scratchcrew plan make goal.md --checklist checklist.md --notes research.md > plan.md
 ```
 
-The planner first writes a table of its tasks, the skeleton. `scratchcrew` measures it: one base, a short longest chain, a wide level, small tickets, and every checklist line in a task. The planner gets the numbers back for up to two rounds. Then it writes the tickets, and a script checks their form again.
+`--notes` gives a file of research notes, such as the report of a `code-researcher` that names the cause of a bug. Its text goes into the first step of the planner, after the goal, so the planner starts from these facts. Give it once for each file.
+
+The size of the checklist decides the form of the plan. One coder task holds up to five checklist lines. If the checklist has at most that many, the goal is one part. Then one step of the planner writes a plan of one task: the change with its tests and the documents that it changes. This plan needs no `Base: yes` and no other task. If that one task does not fit, because the planner writes more tasks or the task needs more than the timebox of a senior task, the planner goes on in the same session with the form of several parts below. A larger checklist gets that form at once. The line `- form:` below the plan names the form, the count of the checklist lines and the reason.
+
+In the form of several parts, the planner first writes a table of its tasks, the skeleton. `scratchcrew` measures it: one base, a short longest chain, a wide level, small tickets, and every checklist line in a task. The planner gets the numbers back for up to two rounds. Then it writes the tickets, and a script checks their form again.
 
 Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A chain of more than four tasks that is also longer than a quarter of the tasks is an error, because many workers should run at the same time. Two tasks that run at the same time and change the same file are an error too.
 

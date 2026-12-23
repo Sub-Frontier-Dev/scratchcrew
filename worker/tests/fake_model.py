@@ -88,6 +88,8 @@ GOOD_PLAN = BAD_PLAN.replace("Read first: `src/UserRepository.kt`.\nChange: crea
     .replace("Role: coder. One method.\nGoal: `UserService.all()`", "Role: coder. One method.\nBase: yes\nGoal: `UserService.all()`") \
     .replace("Depends on: Task 4", "Depends on: Task 1, Task 2").replace("number of users.", "number of users (C2).") \
     .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n")
+# A plan of one task for a goal of one part: the first task of the good plan, which names both lines.
+ONE_PART_PLAN = GOOD_PLAN[:GOOD_PLAN.index("## Task 2")].replace("Base: yes\n", "").replace("the active users (C1)", "the active users (C1, C2)")
 
 
 def text_of(content):
@@ -206,8 +208,11 @@ def reply(body):
             return {"content": "Status: done\n\nGot the note: " + last.replace("\n", " ")[:300] + "\n\nNot done: none\nNot checked: none"}, tools
         return {"tool_calls": [{"id": "call_1", "type": "function",
                                 "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 120"})}}]}, tools
+    if "You are a planner" in system and "ONE-PART-GOAL" in users:
+        return {"content": ONE_PART_PLAN}, tools
     if "You are a planner" in system and "SKELETON-GOAL" in users:
-        # scratchcrew plan make: a skeleton that misses a target, a corrected one, then the tickets.
+        # scratchcrew plan make: a plan of three tasks for a goal of one part, then a skeleton that
+        # misses a target, a corrected one, then the tickets.
         head = "Status: done\n\nDesign:\nPrecedent: `src/UserRepository.kt`\nShape: one more query, as the repository has them.\nNew: none\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
         facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n"
         if "Step 2 of the plan: the tickets" in last:
@@ -216,6 +221,9 @@ def reply(body):
             return {"content": "Status: done\n\n" + facts}, tools
         if "Change the skeleton" in last:
             return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
+        # The first message of a new session ends with notes of the harness, so the step is in users.
+        if "# The plan: one task" in users and "Your plan does not fit one task" not in users:
+            return {"content": GOOD_PLAN}, tools
         return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n"
                            + "| 2 | All | coder | 30 | `a.kt`, `b.kt`, `c.kt`, `d.kt` | C2 | 1 |\n"}, tools
     if "You are a planner" in system and "BAD-PLAN" in users and "# Revision of the plan after its review" in last:

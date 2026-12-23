@@ -331,6 +331,37 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
     assert!(check_for(plan, None, Purpose::Goal).errors.iter().all(|e| !e.contains("Base: yes")), "no checklist, no goal");
 }
 
+/// The plan of one bug fix as a planner writes it in the form of one part: one task, no line
+/// `Base: yes` and no data model, because the fix stores no data.
+const ONE_PART: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\n\
+    Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Fix\n\nRole: coder, about 25 minutes\nGoal: the fix (C1, C2).\n\
+    Read first: `a.txt`\nUse: nothing\nChange:\n- `src/a.txt`: change a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `make test`\nDepends on: none\n";
+
+#[test]
+fn the_form_errors_of_a_small_fix_cannot_happen_in_a_plan_of_one_part_and_stay_for_several_parts() {
+    let checklist = Some("- C1 the fix\n- C2 a test\n");
+    let (base, identity, cases) = ("No task has the line `Base: yes`.", "has no line `Identity:`", "does not name the cases of rule 12");
+    assert_eq!(check_for(ONE_PART, checklist, Purpose::OnePart).errors, Vec::<String>::new());
+    assert_eq!(goal_purpose(ONE_PART, checklist), Purpose::OnePart);
+    // The same plan as a plan of several parts keeps the rule of the base.
+    let several = check_for(ONE_PART, checklist, Purpose::Goal).errors.join("\n");
+    assert!(several.contains(base), "{several}");
+    // A change that stores data keeps the rules of its data model in the form of one part too.
+    let with_model = ONE_PART.replace("## Chosen values", "## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT` |\n\n## Chosen values");
+    let errors = check_for(&with_model, checklist, Purpose::OnePart).errors.join("\n");
+    assert!(errors.contains(identity) && errors.contains(cases) && !errors.contains(base), "{errors}");
+    // A plan of two tasks is no plan of one part, and a longer checklist makes a goal of several parts.
+    let two = format!(
+        "{ONE_PART}\n## Task 2: More\n\nRole: coder, about 20 minutes\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/b.txt`: add a line\n\
+         Steps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `make test`\nDepends on: Task 1\n"
+    );
+    let errors = check_for(&two, checklist, Purpose::OnePart).errors.join("\n");
+    assert!(errors.contains("The plan has 2 tasks, and a plan for a goal of one part has one task"), "{errors}");
+    assert_eq!(goal_purpose(&two, checklist), Purpose::Goal);
+    assert_eq!(goal_purpose(ONE_PART, Some("- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n")), Purpose::Goal);
+    assert_eq!(goal_purpose(ONE_PART, None), Purpose::Goal);
+}
+
 #[test]
 fn a_plan_of_a_goal_keeps_its_base_and_its_longest_path_short() {
     let plan = |base: u32, part: u32| {

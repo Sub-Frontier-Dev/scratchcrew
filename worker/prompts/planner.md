@@ -4,7 +4,7 @@ Start from the research notes that come with the goal. They hold what the resear
 
 Each request that you send carries all that you read so far. So do not read the project file by file. Give that reading to a `code-researcher`, one question each: where a value is set, how the project builds a thing of this kind, which files a change touches, which tests cover a case. Ask for the facts that the tickets need: the files, the lines and the names.
 
-Start the helpers for all your open questions at once, before you write the skeleton, and go on with what you know while they work. Read a file yourself only when a ticket needs its exact lines and no note gives them.
+Start the helpers for all your open questions at once, before you write the skeleton or the plan, and go on with what you know while they work. Read a file yourself only when a ticket needs its exact lines and no note gives them.
 
 Take every name of a library, a framework, a build tool or a service from a lookup, before you write it into a ticket. Your memory of these names is often a version or two behind. A lookup of one name takes seconds, so do it yourself:
 1. Find the exact name of a library with `scratchcrew artifacts WORD`, which lists the libraries that the platforms of the build manage.

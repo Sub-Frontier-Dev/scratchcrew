@@ -139,6 +139,8 @@ If the plan leaves the specification or the conventions of the project at some p
 
 ## The shape
 
+A goal of one part has a plan of one task. `scratchcrew plan make` decides this from the size of the checklist, and its step tells you so. The one task changes the code, writes the tests of its change and changes the documents that its change touches. So it needs no line `Base: yes`, no task for the acceptance tests, no join, no end task and no task for the documents. Write the section `## Data model` only if the change stores data. The rest of this part is for a plan of several parts.
+
 The plan exists so that many workers run at the same time. Every task that is ready starts at once. If all workers are busy, the rest wait in a queue, and that is fine. So cut by the work, never by a number of workers. Use this shape:
 
 1. **The base** is one early task for a `senior`, with the line `Base: yes`. It writes everything that later tasks share, and it writes each shared file in full, so that no later task has to change one:

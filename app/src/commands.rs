@@ -253,7 +253,7 @@ pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Res
 /// ends with the status NO.
 pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
     match action {
-        PlanAction::Make { goal, checklist } => print!("{}", scratchcrew::plan_make::make(config, &goal, &checklist)?),
+        PlanAction::Make { goal, checklist, notes } => print!("{}", scratchcrew::plan_make::make(config, &goal, &checklist, &notes)?),
         PlanAction::Revise { plan, review, checklist } => {
             let revised = scratchcrew::plan_revise::revise(config, &plan, &review, checklist.as_deref())?;
             print!("{}", revised.text);

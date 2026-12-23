@@ -244,8 +244,7 @@ impl Plan {
 /// only reads gets none. The mounts go at the place of `--tmpfs /tmp`, so that what the harness
 /// binds after it stays in view.
 pub fn plan(view: &View, host: &Host, given: &[String]) -> Plan {
-    let end = given.iter().position(|a| a == "--").unwrap_or(given.len());
-    let mode = if given[..end].iter().any(|a| a == "--bind") { Mode::Write } else { Mode::Read };
+    let mode = if given.iter().take_while(|a| *a != "--").any(|a| a == "--bind") { Mode::Write } else { Mode::Read };
     plan_with(view, host, given, mode)
 }
 
@@ -254,18 +253,20 @@ fn plan_with(view: &View, host: &Host, given: &[String], mode: Mode) -> Plan {
     let (profile, command) = given.split_at(end);
     let mut plan = Plan::default();
     let mut done = false;
-    let mut at = 0;
-    while at < profile.len() {
-        if profile[at] == "--tmpfs" && profile.get(at + 1).is_some_and(|p| p == "/tmp") {
+    let mut left = profile;
+    while let [first, rest @ ..] = left {
+        if let ("--tmpfs", [place, after @ ..]) = (first.as_str(), rest)
+            && place == "/tmp"
+        {
             match mode {
                 Mode::Read => plan.reads(view, host),
                 Mode::Write => plan.writes(view, host),
             }
             done = true;
-            at += 2;
+            left = after;
         } else {
-            plan.args.push(profile[at].clone());
-            at += 1;
+            plan.args.push(first.clone());
+            left = rest;
         }
     }
     if !done {
@@ -332,15 +333,15 @@ type Given<'a> = (&'static str, &'a [String], Mount);
 /// OPTIONS or lacks its values.
 fn options(args: &[String]) -> Result<Vec<Given<'_>>, String> {
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let (mut left, _command) = args.split_at(end);
     let mut found = Vec::new();
-    let mut at = 0;
-    while at < end {
-        let Some((flag, count, mount)) = OPTIONS.iter().find(|(flag, ..)| args[at] == *flag) else {
-            return Err(format!("the profile holds {}, which the runner does not know", args[at]));
+    while let [first, rest @ ..] = left {
+        let Some((flag, count, mount)) = OPTIONS.iter().find(|(flag, ..)| first == flag) else {
+            return Err(format!("the profile holds {first}, which the runner does not know"));
         };
-        let values = args.get(at + 1..at + 1 + count).filter(|_| at + count < end).ok_or_else(|| format!("{flag} lacks its values"))?;
+        let (values, after) = rest.split_at_checked(*count).ok_or_else(|| format!("{flag} lacks its values"))?;
         found.push((*flag, values, *mount));
-        at += 1 + count;
+        left = after;
     }
     Ok(found)
 }
@@ -365,9 +366,11 @@ pub fn refusal(args: &[String], real: impl Fn(&Path) -> PathBuf, is_link: impl F
 pub fn placed_through_link(args: &[String], is_link: impl Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
     let mounts: Vec<(&[String], Mount)> = options(args).unwrap_or_default().into_iter().filter(|(_, _, m)| *m != Mount::Nothing).map(|(_, v, m)| (v, m)).collect();
     for (values, _) in &mounts {
-        let place = Path::new(&values[1]);
+        let [_, place, ..] = values else { continue };
+        let place = Path::new(place);
         for (writable, _) in mounts.iter().filter(|(_, m)| *m == Mount::Write) {
-            let (source, at) = (Path::new(&writable[0]), Path::new(&writable[1]));
+            let [source, at, ..] = writable else { continue };
+            let (source, at) = (Path::new(source), Path::new(at));
             let Ok(rest) = place.strip_prefix(at) else { continue };
             let mut way = source.to_path_buf();
             for part in rest.components() {
@@ -386,8 +389,12 @@ pub fn placed_through_link(args: &[String], is_link: impl Fn(&Path) -> bool) -> 
 /// place. A folder may be a writable folder itself, as no command can swap it while it is mounted.
 pub fn bound_where_commands_write(args: &[String], real: impl Fn(&Path) -> PathBuf) -> Option<(PathBuf, PathBuf)> {
     // Arguments that `options` refuses mount nothing here: `refusal` refuses them first.
-    let mounts: Vec<(PathBuf, bool)> =
-        options(args).unwrap_or_default().into_iter().filter(|(_, _, m)| *m != Mount::Nothing).map(|(_, v, m)| (PathBuf::from(&v[0]), m == Mount::Write)).collect();
+    let mounts: Vec<(PathBuf, bool)> = options(args)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, _, m)| *m != Mount::Nothing)
+        .filter_map(|(_, v, m)| Some((PathBuf::from(v.first()?), m == Mount::Write)))
+        .collect();
     let ways = |p: &Path| [crate::sandbox::absolute(p), real(p)];
     let writable: Vec<&PathBuf> = mounts.iter().filter(|(_, w)| *w).map(|(p, _)| p).collect();
     for (source, _) in &mounts {
@@ -553,8 +560,9 @@ fn prepared(view: &View, plan: &Plan, net: Option<u32>) -> Result<Command> {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
     }
     let line = line(view, plan, net);
-    let mut command = Command::new(&line[0]);
-    command.args(&line[1..]);
+    let [program, args @ ..] = line.as_slice() else { bail!("the command line of the runner is empty") };
+    let mut command = Command::new(program);
+    command.args(args);
     for name in &plan.unset {
         command.env_remove(name);
     }

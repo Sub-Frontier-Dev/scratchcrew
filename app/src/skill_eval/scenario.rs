@@ -224,8 +224,8 @@ fn glob(pattern: &str, text: &str) -> bool {
         if i + 1 == parts.len() {
             return rest.ends_with(part);
         }
-        match rest.find(part) {
-            Some(at) => rest = &rest[at + part.len()..],
+        match rest.split_once(part) {
+            Some((_, after)) => rest = after,
             None => return false,
         }
     }
@@ -239,7 +239,7 @@ impl Pattern {
         if words.len() < call.len() || words.iter().zip(&call).any(|(w, c)| w != c) {
             return false;
         }
-        let rest = &words[call.len()..];
+        let rest = words.get(call.len()..).unwrap_or_default();
         self.with.is_empty() || rest.windows(self.with.len()).any(|window| window.iter().zip(&self.with).all(|(w, p)| glob(p, w)))
     }
 }

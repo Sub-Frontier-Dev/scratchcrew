@@ -60,7 +60,18 @@ fn line(call: &CallRecord) -> String {
 fn note_file(call: &CallRecord, task: u64) -> Option<PathBuf> {
     let words = words(&call.argv);
     let prefix = format!("{task}=");
-    words.windows(2).filter(|w| w[0] == "--note").find_map(|w| w[1].strip_prefix(&prefix)).map(|file| call.cwd.join(file))
+    words
+        .windows(2)
+        .find_map(|w| {
+            if let [flag, value] = w
+                && flag == "--note"
+            {
+                value.strip_prefix(&prefix)
+            } else {
+                None
+            }
+        })
+        .map(|file| call.cwd.join(file))
 }
 
 /// The failure of `check`, or None if it holds.
@@ -72,12 +83,16 @@ fn failure(check: &Check, evidence: &Evidence) -> Result<Option<String>> {
         Check::CalledInOrder { steps, .. } => {
             // The earliest call of each step leaves the most calls for the next steps.
             let mut from = 0;
+            let mut last = None;
             let mut missing = None;
             for (n, step) in steps.iter().enumerate() {
                 match calls.get(from..).unwrap_or_default().iter().position(|c| matches(step, c)) {
-                    Some(at) => from += at + 1,
+                    Some(at) => {
+                        last = calls.get(from + at);
+                        from += at + 1;
+                    }
                     None => {
-                        missing = Some(if n == 0 { "the first call never came".to_string() } else { format!("no call of step {} after `{}`", n + 1, line(&calls[from - 1])) });
+                        missing = Some(last.map_or_else(|| "the first call never came".to_string(), |call| format!("no call of step {} after `{}`", n + 1, line(call))));
                         break;
                     }
                 }

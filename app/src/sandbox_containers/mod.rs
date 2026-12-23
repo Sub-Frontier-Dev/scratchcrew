@@ -107,21 +107,23 @@ async fn read_body(stream: &mut (impl AsyncRead + Unpin), head: &Head, mut rest:
     }
 }
 
+/// The body of a chunked call, or None while a chunk is not whole yet. The size of a chunk is a
+/// number of the client, so it is held to the limit of a body before any place is computed from it.
 fn dechunk(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let (mut body, mut at) = (Vec::new(), 0);
+    const LINE_END: &[u8] = b"\r\n";
+    let (mut body, mut left) = (Vec::new(), bytes);
     loop {
-        let Some(line_end) = bytes[at..].windows(2).position(|w| w == b"\r\n") else { return Ok(None) };
-        let size_text = std::str::from_utf8(&bytes[at..at + line_end])?;
-        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or_default().trim(), 16).context("a wrong chunk size")?;
-        at += line_end + 2;
+        let Some(line_end) = left.windows(LINE_END.len()).position(|w| w == LINE_END) else { return Ok(None) };
+        let (line, after) = left.split_at(line_end);
+        let size = usize::from_str_radix(std::str::from_utf8(line)?.split(';').next().unwrap_or_default().trim(), 16).context("a wrong chunk size")?;
+        anyhow::ensure!(size <= MOST_BODY, "a chunk of the call is longer than {MOST_BODY} bytes");
         if size == 0 {
             return Ok(Some(body));
         }
-        if bytes.len() < at + size + 2 {
-            return Ok(None);
-        }
-        body.extend_from_slice(&bytes[at..at + size]);
-        at += size + 2;
+        let Some((chunk, next)) = after.get(LINE_END.len()..).and_then(|data| data.split_at_checked(size)) else { return Ok(None) };
+        let Some(next) = next.get(LINE_END.len()..) else { return Ok(None) };
+        body.extend_from_slice(chunk);
+        left = next;
     }
 }
 

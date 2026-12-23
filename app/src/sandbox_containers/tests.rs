@@ -219,3 +219,19 @@ async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
     #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn a_chunk_size_that_no_body_can_have_is_an_error_of_the_call() {
+    // The size of a chunk is a number of the client. Each of these would pass the end of the memory.
+    for size in ["ffffffffffffffff", "fffffffffffffffe", "fffffffffffffffd"] {
+        let error = dechunk(format!("{size}\r\nabc").as_bytes()).unwrap_err().to_string();
+        assert!(error.contains("chunk"), "{size}: {error}");
+    }
+    // A chunk over the limit of a body is refused when its size is read, not after that many bytes.
+    let over = format!("{:x}\r\nabc", MOST_BODY + 1);
+    assert!(dechunk(over.as_bytes()).unwrap_err().to_string().contains("longer than"));
+    assert_eq!(dechunk(b"3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n").unwrap(), Some(b"abcde".to_vec()));
+    assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nd").unwrap(), None, "a chunk that is not whole yet");
+    assert_eq!(dechunk(b"3\r\nabc").unwrap(), None, "the end of a chunk line that is not there yet");
+    assert_eq!(dechunk(b"3").unwrap(), None);
+}

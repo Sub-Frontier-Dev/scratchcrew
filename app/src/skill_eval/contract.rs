@@ -90,7 +90,17 @@ fn each_canned_output_is_what_the_real_command_prints_for_its_state() {
             match &reply.shape {
                 // The services of the computer are live. The lines of the settings are fixed.
                 Shape::Status { .. } => real.lines().for_each(|line| assert!(reply.out.contains(line), "{name}, reply {}: status lacks the line\n{line}", i + 1)),
-                _ => assert!(reply.out == real, "{name}, reply {} (`{}`): the canned output differs from the real one, which is:\n{real}<<<", i + 1, reply.call),
+                Shape::Escalations { .. }
+                | Shape::Look { .. }
+                | Shape::StillRuns { .. }
+                | Shape::Ended { .. }
+                | Shape::Handed
+                | Shape::Workers { .. }
+                | Shape::Worker { .. }
+                | Shape::Noted { .. }
+                | Shape::PlanCheck { .. } => {
+                    assert!(reply.out == real, "{name}, reply {} (`{}`): the canned output differs from the real one, which is:\n{real}<<<", i + 1, reply.call)
+                }
             }
             checked += 1;
         }

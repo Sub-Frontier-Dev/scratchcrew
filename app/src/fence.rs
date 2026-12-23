@@ -81,7 +81,7 @@ fn collect(value: &Value, key: Option<&str>, depth: usize, found: &mut Vec<Strin
                 collect(item, Some(name), depth + 1, found)?;
             }
         }
-        _ => {}
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
     Ok(())
 }

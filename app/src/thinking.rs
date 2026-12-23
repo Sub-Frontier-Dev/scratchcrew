@@ -130,7 +130,7 @@ pub(crate) fn json_len(value: &Value) -> usize {
     match value {
         Value::Null => 0,
         Value::String(text) => text.chars().count(),
-        other => other.to_string().chars().count(),
+        other @ (Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => other.to_string().chars().count(),
     }
 }
 

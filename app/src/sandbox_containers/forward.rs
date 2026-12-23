@@ -139,7 +139,7 @@ async fn inspect(upstream: &Path, kind: Kind, id: &str) -> Result<Value> {
             let pod: Value = serde_json::from_slice(&body).context("the pod is no JSON")?;
             pod.get("InfraContainerID").and_then(Value::as_str).context("the pod has no infra container")?.to_string()
         }
-        _ => id.to_string(),
+        Kind::Container | Kind::Volume | Kind::Network => id.to_string(),
     };
     let (status, body) = request(upstream, "GET", &format!("/containers/{container_id}/json")).await?;
     if status == 404 {

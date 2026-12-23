@@ -426,7 +426,7 @@ fn offered(all: Vec<Tool>) -> Vec<Tool> {
 fn object(value: Value) -> JsonObject {
     match value {
         Value::Object(map) => map,
-        _ => JsonObject::new(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => JsonObject::new(),
     }
 }
 

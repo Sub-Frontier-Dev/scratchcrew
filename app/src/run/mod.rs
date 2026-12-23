@@ -625,7 +625,7 @@ impl Runner<'_> {
                 State::Fix => (1, Kind::Fix, Some(task.role.clone())),
                 State::Reviewing => (if blocks { 1 } else { 3 }, Kind::Review, Some(REVIEW_ROLE.to_string())),
                 State::Running => (2, Kind::Work, Some(task.role.clone())),
-                _ => continue,
+                State::Waiting | State::Merged | State::Failed | State::Blocked => continue,
             };
             queue.push(admission::Queued { task: *n, kind, role, class, since: 0.0, mb: 0 });
         }

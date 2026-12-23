@@ -152,7 +152,9 @@ pub async fn install(version: &str, dir: &Path, work: &Path, home: &Path) -> Res
     let program = result?;
     let mut out = match check(&program) {
         Found::Ready(found) => format!("Installed {NAME} {found} in {}.\n", program.display()),
-        other => bail!("{} after the install: {}", program.display(), problem(&program, &other).unwrap_or_default()),
+        other @ (Found::Missing | Found::Broken(_) | Found::Old(_)) => {
+            bail!("{} after the install: {}", program.display(), problem(&program, &other).unwrap_or_default())
+        }
     };
     let first = locate(home);
     if first != program {

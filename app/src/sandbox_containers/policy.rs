@@ -120,7 +120,7 @@ pub fn owned_prune(target: &str, owner: &str) -> Result<String, String> {
         *value = match value.take() {
             Value::Array(list) => Value::Array(list),
             Value::Object(map) => Value::Array(map.into_iter().filter(|(_, on)| on == &Value::Bool(true)).map(|(v, _)| Value::String(v)).collect()),
-            _ => return Err("a filter of the prune is no list".into()),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => return Err("a filter of the prune is no list".into()),
         };
     }
     let labels = filters.entry("label").or_insert_with(|| Value::Array(Vec::new()));

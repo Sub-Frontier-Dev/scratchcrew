@@ -426,7 +426,9 @@ struct Plan {
 pub(crate) fn command_of(arguments: &Value) -> String {
     match arguments {
         Value::String(text) => text.clone(),
-        other => other["command"].as_str().map_or_else(|| other.to_string(), str::to_string),
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
+            other["command"].as_str().map_or_else(|| other.to_string(), str::to_string)
+        }
     }
 }
 

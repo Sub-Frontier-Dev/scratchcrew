@@ -60,7 +60,7 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
         }
         planner(task, &env)
     };
-    with_proofs(|proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
+    with_proofs(&config.sandbox, |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {
@@ -169,7 +169,7 @@ mod tests {
     }
 
     fn no_proofs() -> Proofs<'static> {
-        Proofs::new(&|_| anyhow::bail!("no command runs in this test"))
+        Proofs::new(Default::default(), &|_, _| anyhow::bail!("no command runs in this test"))
     }
 
     type Steps = Vec<(String, Option<String>)>;

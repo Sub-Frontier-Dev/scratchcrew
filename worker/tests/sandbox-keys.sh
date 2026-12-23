@@ -33,6 +33,6 @@ grep -q 'probe-ran' "$dir/log.jsonl" || fail "the command of the coder did not r
 ! grep -o '[A-Z_]*=[a-z]*-value' "$dir/log.jsonl" || fail "a command of the worker reads a key"
 
 git -C "$dir/repo" worktree add -q "$dir/tree"
-out=$(env "${keys[@]}" SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo" "$dir/tree" 'env; echo check-ran' 2>&1) || fail "the check failed: $out"
+out=$(env "${keys[@]}" SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo" "$dir/tree" 'env; echo check-ran' 2>&1) || fail "the check failed: $out"
 grep -q '^check-ran$' <<<"$out" && ! grep -- '-value$' <<<"$out" || fail "a check command reads a key"
 echo "ok: a worker has the key of its server, and no command reads a key"

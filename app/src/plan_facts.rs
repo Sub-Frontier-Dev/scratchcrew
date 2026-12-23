@@ -1,7 +1,8 @@
 //! The section `## Facts to prove` of a plan: facts about the computer, the build and the libraries
 //! that the tickets rest on, each with a command that proves it. `scratchcrew plan make` and
 //! `scratchcrew plan revise` run the commands before any coder starts, in a copy of the repository and in
-//! the sandbox of a coder. A fact that does not hold goes back to the planner as an error of the plan.
+//! the sandbox of the role of each task that rests on the fact. A fact that does not hold goes back to
+//! the planner as an error of the plan.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -11,6 +12,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use crate::code_marks;
+use crate::config::Sandbox;
 use crate::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
 use crate::plan::{Heading, numbers, parse_plan, sections};
 use crate::plan_check::Findings;
@@ -128,44 +130,58 @@ fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
     Some(format!("{why}. The end of its output: {}", if last.is_empty() { "nothing" } else { &last }))
 }
 
-/// The proofs of one plan while its planner corrects it. A command runs once, however often the
-/// plan comes back with it.
+/// Runs a command in the sandbox of a role: `run(role, command)`.
+type Run<'a> = &'a dyn Fn(&str, &str) -> Result<Outcome>;
+
+/// The proofs of one plan while its planner corrects it. A command runs once in each sandbox, however
+/// often the plan comes back with it.
 pub struct Proofs<'a> {
-    run: &'a dyn Fn(&str) -> Result<Outcome>,
-    done: RefCell<HashMap<String, Outcome>>,
+    run: Run<'a>,
+    sandbox: Sandbox,
+    /// By the settings of the sandbox and the command: two roles with the same settings get the same answer.
+    done: RefCell<HashMap<(String, String), Outcome>>,
 }
 
 impl<'a> Proofs<'a> {
-    pub fn new(run: &'a dyn Fn(&str) -> Result<Outcome>) -> Proofs<'a> {
-        Proofs { run, done: RefCell::default() }
+    pub fn new(sandbox: Sandbox, run: Run<'a>) -> Proofs<'a> {
+        Proofs { run, sandbox, done: RefCell::default() }
     }
 
-    fn outcome(&self, command: &str) -> Result<Outcome> {
-        if let Some(known) = self.done.borrow().get(command) {
+    fn outcome(&self, role: &str, command: &str) -> Result<Outcome> {
+        let key = (self.sandbox.json(role), command.to_string());
+        if let Some(known) = self.done.borrow().get(&key) {
             return Ok(known.clone());
         }
-        let outcome = (self.run)(command)?;
-        self.done.borrow_mut().insert(command.to_string(), outcome.clone());
+        let outcome = (self.run)(role, command)?;
+        self.done.borrow_mut().insert(key, outcome.clone());
         Ok(outcome)
     }
 
-    /// Proves the facts of the plan, and adds what does not hold to its findings. A command that
-    /// cannot start says nothing about its fact, so it is a warning.
+    /// Proves the facts of the plan, and adds what does not hold to its findings. A fact holds for
+    /// each ticket that rests on it, so its command runs in the sandbox of the role of each of these
+    /// tickets. A fact that names no task of the plan is an error already and runs nowhere. A command
+    /// that cannot start says nothing about its fact, so it is a warning.
     pub fn check(&self, plan: &str, found: &mut Findings) {
         let (facts, errors) = parse(plan);
         found.errors.extend(errors);
+        let roles: HashMap<u64, String> = parse_plan(plan).into_iter().map(|task| (task.number, task.role)).collect();
         for fact in &facts {
-            match self.outcome(&fact.command) {
-                Err(error) => found.warnings.push(format!("Nobody proved the fact `{}`: {error:#}", fact.text)),
-                Ok(outcome) => {
-                    let Some(why) = disproved(fact, &outcome) else { continue };
-                    found.tickets.extend(&fact.tasks);
-                    found.errors.push(format!(
-                        "The fact `{}` does not hold here: `{}` {why}. If the fact is wrong, correct it and each ticket that rests on it. If only \
-                         the command is wrong, correct the command.",
-                        fact.text, fact.command
-                    ));
+            let of_tasks: BTreeSet<&str> = fact.tasks.iter().filter_map(|n| roles.get(n)).map(String::as_str).collect();
+            // The first role where the fact is not proven is enough for the planner.
+            for role in of_tasks {
+                match self.outcome(role, &fact.command) {
+                    Err(error) => found.warnings.push(format!("Nobody proved the fact `{}`: {error:#}", fact.text)),
+                    Ok(outcome) => {
+                        let Some(why) = disproved(fact, &outcome) else { continue };
+                        found.tickets.extend(&fact.tasks);
+                        found.errors.push(format!(
+                            "The fact `{}` does not hold here, in the sandbox of the role {role}: `{}` {why}. If the fact is wrong, correct it and \
+                             each ticket that rests on it. If only the command is wrong, correct the command.",
+                            fact.text, fact.command
+                        ));
+                    }
                 }
+                break;
             }
         }
     }
@@ -190,10 +206,11 @@ impl Copy {
         Ok(Copy { repo, work })
     }
 
-    /// Runs a command as `scratchcrew check` runs the check of a task.
-    pub fn run(&self, command: &str) -> Result<Outcome> {
+    /// Runs a command as `scratchcrew check` runs the check of a task of `role`.
+    pub fn run(&self, role: &str, command: &str) -> Result<Outcome> {
         let mut limited = Command::new("timeout");
-        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(crate::procs::own_program()?).arg("check").args([&self.repo, &self.work]).arg(command);
+        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(crate::procs::own_program()?).args(["check", "--role", role]);
+        limited.args([&self.repo, &self.work]).arg("--").arg(command);
         let out = limited.stdin(Stdio::null()).output().context("cannot run timeout")?;
         let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let status = crate::delegate::turns::status_of(out.status);
@@ -204,18 +221,18 @@ impl Copy {
     }
 }
 
-/// Runs `check` with the proofs of the repository in the current folder. Without a copy of the
-/// repository, each fact becomes a warning.
-pub fn with_proofs<T>(check: impl FnOnce(&Proofs) -> T) -> T {
+/// Runs `check` with the proofs of the repository in the current folder, in the sandboxes that
+/// `sandbox` gives the roles. Without a copy of the repository, each fact becomes a warning.
+pub fn with_proofs<T>(sandbox: &Sandbox, check: impl FnOnce(&Proofs) -> T) -> T {
     let copy = RefCell::new(None);
-    let run = |command: &str| {
+    let run = |role: &str, command: &str| {
         let mut copy = copy.borrow_mut();
         if copy.is_none() {
             *copy = Some(Copy::of(Path::new("."))?);
         }
-        copy.as_ref().map(|copy| copy.run(command)).context("no copy of the repository")?
+        copy.as_ref().map(|copy| copy.run(role, command)).context("no copy of the repository")?
     };
-    check(&Proofs::new(&run))
+    check(&Proofs::new(sandbox.clone(), &run))
 }
 
 #[cfg(test)]
@@ -261,7 +278,7 @@ mod tests {
     #[test]
     fn a_fact_that_does_not_hold_is_an_error_of_its_tickets_and_each_command_runs_once() {
         let runs = RefCell::new(Vec::new());
-        let run = |command: &str| {
+        let run = |_: &str, command: &str| {
             runs.borrow_mut().push(command.to_string());
             match command {
                 "old" => Ok(Outcome { status: 0, output: "tool 3\n".into() }),
@@ -271,7 +288,7 @@ mod tests {
                 _ => Ok(Outcome { status: 0, output: "tool 4\n".into() }),
             }
         };
-        let proofs = Proofs::new(&run);
+        let proofs = Proofs::new(Sandbox::default(), &run);
         let text = plan(&format!(
             "{HEAD}| new | 1 | `new` | `tool 4` |\n| old | 2 | `old` | `tool 4` |\n| missing | 2 | `missing` | status 0 |\n| slow | 2 | `slow` | status 0 |\n| broken | 1 | `broken` | x |\n"
         ));
@@ -284,5 +301,29 @@ mod tests {
         assert!(found.warnings[0].contains("Nobody proved the fact `broken`: no sandbox"), "{:?}", found.warnings);
         proofs.check(&text, &mut Findings::default());
         assert_eq!(runs.borrow().iter().filter(|c| *c == "old").count(), 1);
+    }
+
+    #[test]
+    fn a_fact_runs_in_the_sandbox_of_the_role_of_each_task_that_rests_on_it() {
+        // Task 1 is of the senior and task 2 of the coder. Only the coder gets the container service,
+        // and the commands need it.
+        let runs = RefCell::new(Vec::new());
+        let run = |role: &str, command: &str| {
+            runs.borrow_mut().push(format!("{role}: {command}"));
+            Ok(Outcome { status: if role == "coder" { 0 } else { 125 }, output: "Error: cannot set up namespace\n".into() })
+        };
+        let containers = Sandbox { containers: vec!["coder".into()], ..Sandbox::default() };
+        let text = plan(&format!("{HEAD}| a container starts | 2 | `run` | status 0 |\n| both start one | 1, 2 | `both` | status 0 |\n| no task | 7 | `nowhere` | status 0 |\n"));
+        let mut found = Findings::default();
+        Proofs::new(containers, &run).check(&text, &mut found);
+        assert_eq!(*runs.borrow(), ["coder: run", "coder: both", "senior: both"], "a fact of no task of the plan runs in no sandbox");
+        assert_eq!(found.errors.len(), 2, "{:?}", found.errors);
+        assert!(found.errors[0].contains("names no task"), "{:?}", found.errors);
+        assert!(found.errors[1].contains("`both start one` does not hold here, in the sandbox of the role senior: `both` ended with the exit status 125"), "{:?}", found.errors);
+        assert_eq!(found.tickets, BTreeSet::from([1, 2]));
+        // Two roles with the same settings have the same sandbox, so the command runs once.
+        runs.borrow_mut().clear();
+        Proofs::new(Sandbox::default(), &run).check(&text, &mut Findings::default());
+        assert_eq!(*runs.borrow(), ["coder: run", "coder: both"]);
     }
 }

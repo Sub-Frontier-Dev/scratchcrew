@@ -209,7 +209,8 @@ def reply(body):
     if "You are a planner" in system and "SKELETON-GOAL" in users:
         # scratchcrew plan make: a skeleton that misses a target, a corrected one, then the tickets.
         head = "Status: done\n\nDesign:\nPrecedent: `src/UserRepository.kt`\nShape: one more query, as the repository has them.\nNew: none\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
-        facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n"
+        facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n" \
+            + "| the container service answers | Task 3 | `test -S \"${DOCKER_HOST#unix://}\"` | exit status 0 |\n"
         if "Step 2 of the plan: the tickets" in last:
             return {"content": GOOD_PLAN.replace("## Facts to prove\n\nnone\n", facts + "| the tool is new | Task 3 | `echo tool 3` | `tool 4` |\n")}, tools
         if "The fact `the tool is new` does not hold here" in last:

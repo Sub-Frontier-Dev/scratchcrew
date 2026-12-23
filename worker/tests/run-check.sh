@@ -76,11 +76,11 @@ echo "ok: the findings of the review of accepted work go to the orchestrator, an
 new_repo "$dir/repo6"
 git -C "$dir/repo6" worktree add -q "$dir/work6"
 for command in 'false | cat' 'false; true' 'no-such-program-here | true'; do
-  ! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo6" "$dir/work6" "$command" >/dev/null 2>&1 || fail "the check \`$command\` passed"
+  ! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo6" "$dir/work6" "$command" >/dev/null 2>&1 || fail "the check \`$command\` passed"
 done
-SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo6" "$dir/work6" 'true | cat && printf x | grep -q x' >/dev/null 2>&1 || fail "a check that passes failed"
+SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo6" "$dir/work6" 'true | cat && printf x | grep -q x' >/dev/null 2>&1 || fail "a check that passes failed"
 # The check of a task and the check of the project run one after the other, until one fails.
-! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo6" "$dir/work6" 'true' 'false' >/dev/null 2>&1 || fail "a failed second command passed"
-! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo6" "$dir/work6" 'false' 'touch ran' >/dev/null 2>&1 && [ ! -e "$dir/work6/ran" ] || fail "a command ran after a failed one"
-SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check "$dir/repo6" "$dir/work6" 'true' 'touch ran' >/dev/null 2>&1 && [ -e "$dir/work6/ran" ] || fail "the second command of a check that passes did not run"
+! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo6" "$dir/work6" 'true' 'false' >/dev/null 2>&1 || fail "a failed second command passed"
+! SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo6" "$dir/work6" 'false' 'touch ran' >/dev/null 2>&1 && [ ! -e "$dir/work6/ran" ] || fail "a command ran after a failed one"
+SCRATCHCREW_CONFIG_DIR="$dir/cfg" "$scratchcrew" check --role coder "$dir/repo6" "$dir/work6" 'true' 'touch ran' >/dev/null 2>&1 && [ -e "$dir/work6/ran" ] || fail "the second command of a check that passes did not run"
 echo "ok: a check fails when a command of a pipe or a list fails, and its commands run in order"

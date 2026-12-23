@@ -12,17 +12,25 @@ set -euo pipefail
 git -C "$fake/work" init -q && git -C "$fake/work" -c user.name=t -c user.email=t@t commit -q --allow-empty -m start
 git -C "$fake/work" worktree add -q "$fake/check"
 out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
-  "$scratchcrew" check "$fake/work" "$fake/check" "$secrets || true; echo checked >checked.txt; cat checked.txt" 2>&1) || true
+  "$scratchcrew" check --role coder "$fake/work" "$fake/check" "$secrets || true; echo checked >checked.txt; cat checked.txt" 2>&1) || true
 ! grep -q SECRET <<<"$out" || fail "the check of scratchcrew run reads a secret: $out"
 grep -q '^checked$' <<<"$out" || fail "the check of scratchcrew run cannot write its work tree: $out"
 # A check has no terminal, so it cannot type into the shell that started scratchcrew.
 out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
-  script -qec "'$scratchcrew' check '$fake/work' '$fake/check' '(: </dev/tty) 2>/dev/null && echo has-terminal || echo no-terminal'" /dev/null 2>&1) || true
+  script -qec "'$scratchcrew' check --role coder '$fake/work' '$fake/check' '(: </dev/tty) 2>/dev/null && echo has-terminal || echo no-terminal'" /dev/null 2>&1) || true
 grep -q no-terminal <<<"$out" || fail "a check reaches the terminal of its caller: $out"
+# A check gets the container service if the settings give it to the role of the check, and else not.
+mkdir "$dir/cfg" && printf '[sandbox]\ncontainers = ["coder"]\n' >"$dir/cfg/scratchcrew.toml"
+service() { # role
+  (cd "$fake/check" && env -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" DOCKER_HOST="unix://$socket" SCRATCHCREW_CONFIG_DIR="$dir/cfg" \
+    "$scratchcrew" check --role "$1" "$fake/work" "$fake/check" 'test -S "${DOCKER_HOST#unix://}" && echo service-seen || echo no-service' 2>&1) || true
+}
+grep -q service-seen <<<"$(service coder)" || fail "the check of a role with containers gets no container service: $(service coder)"
+grep -q no-service <<<"$(service reviewer)" || fail "the check of a role without containers gets the container service: $(service reviewer)"
 # Without a working bwrap, a check does not run at all.
 mkdir "$dir/broken" && printf '#!/bin/sh\nexit 1\n' >"$dir/broken/bwrap" && chmod +x "$dir/broken/bwrap"
 status=0
-out=$(PATH="$dir/broken:$PATH" HOME="$fake" "$scratchcrew" check "$fake/work" "$fake/check" "touch unprotected" 2>&1) || status=$?
+out=$(PATH="$dir/broken:$PATH" HOME="$fake" "$scratchcrew" check --role coder "$fake/work" "$fake/check" "touch unprotected" 2>&1) || status=$?
 [ "$status" = 126 ] && [ ! -e "$fake/check/unprotected" ] || fail "a check runs without a sandbox (status $status): $out"
 # A worker points the file .git of its work tree at the git folder of another repository. The
 # sandbox shows the git folder of the repository all the same, and the other one stays hidden.
@@ -30,7 +38,7 @@ git init -q "$fake/other" && echo "OTHER-SECRET" >"$fake/other/.git/description"
 git init -q --bare "$fake/check/.evil" && echo "$fake/other/.git" >"$fake/check/.evil/commondir"
 printf 'gitdir: %s\n' "$fake/check/.evil" >"$fake/check/.git"
 out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" \
-  "$scratchcrew" check "$fake/work" "$fake/check" "cat $fake/other/.git/description" 2>&1) || true
+  "$scratchcrew" check --role coder "$fake/work" "$fake/check" "cat $fake/other/.git/description" 2>&1) || true
 ! grep -q OTHER-SECRET <<<"$out" || fail "a work tree that points .git elsewhere shows that git folder: $out"
 # A command left a link in the home folder of its room, on the way to the place where the next
 # command gets a toolchain. bwrap would follow it, so the next command does not run.

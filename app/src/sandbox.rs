@@ -97,7 +97,7 @@ pub enum Network {
 /// Without it, a command gets the default settings, and so no container service.
 pub const SETTINGS: &str = "SCRATCHCREW_SANDBOX_SETTINGS";
 
-/// The [sandbox] settings of one role, which `scratchcrew delegate` and `scratchcrew run` write as JSON for the
+/// The [sandbox] settings of one role, which `scratchcrew delegate` and `scratchcrew check` write as JSON for the
 /// sandbox of the commands (`SETTINGS`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]

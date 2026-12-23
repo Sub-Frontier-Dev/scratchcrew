@@ -280,6 +280,8 @@ impl Default for Sandbox {
 }
 
 impl Sandbox {
+    /// The settings of the commands of `role`, such as whether they get the container service. Each
+    /// place that runs a command in the sandbox of a role passes them on with `delegate::sandbox::of_role`.
     pub fn json(&self, role: &str) -> String {
         serde_json::to_string(&self.settings(role)).unwrap_or_default()
     }

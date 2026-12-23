@@ -1,4 +1,5 @@
-//! Read one web page as Markdown, over plain HTTP.
+//! Read one web page as Markdown, over plain HTTP. Each answer says what it found out about the way
+//! to the web (`reach::Outcome`), so that the server can tell a closed way from a site that refuses.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use futures_util::StreamExt;
 use reqwest::header;
 
 use crate::guard::{Guard, PublicResolver};
+use crate::reach::{self, Cause};
 
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
@@ -23,8 +25,25 @@ pub struct Page {
 #[derive(Debug)]
 pub enum Outcome {
     Page(Page),
-    NeedsBrowser(String),
+    NeedsBrowser { reason: String, reach: reach::Outcome },
 }
+
+/// A page that could not be read: the text for the agent, and what the call found out about the
+/// way to the web. None: the call did not go out, as an address rule refused it.
+#[derive(Debug, Clone)]
+pub struct Unread {
+    pub text: String,
+    pub reach: Option<reach::Outcome>,
+}
+
+impl Unread {
+    fn of_site(text: String) -> Unread {
+        Unread { text, reach: Some(reach::Outcome::Reached) }
+    }
+}
+
+/// The most bytes of the page of a refusal that its cause compares.
+const PAGE_START: usize = 2048;
 
 pub struct Fetcher {
     client: reqwest::Client,
@@ -52,7 +71,7 @@ impl Fetcher {
     }
 
     /// Read a page over HTTP.
-    pub async fn read(&self, address: &str) -> Result<Outcome, String> {
+    pub async fn read(&self, address: &str) -> Result<Outcome, Unread> {
         let ready = |request: reqwest::RequestBuilder| {
             request
                 .header(header::ACCEPT, "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.8")
@@ -60,17 +79,24 @@ impl Fetcher {
         };
         let (url, response) = match follow(&self.client, &self.guard, address, ready).await {
             Ok(found) => found,
-            Err(Failure::Refused(why)) => return Err(why),
-            Err(Failure::NoAnswer(why)) => return Ok(Outcome::NeedsBrowser(why)),
+            Err(Failure::Refused(why)) => return Err(Unread { text: why, reach: None }),
+            Err(Failure::Unreachable(why, cause)) => return Err(Unread { text: why, reach: Some(reach::Outcome::Failed(cause)) }),
+            Err(Failure::NoAnswer(why, cause)) => return Ok(Outcome::NeedsBrowser { reason: why, reach: reach::Outcome::Failed(cause) }),
         };
         let status = response.status();
         if matches!(status.as_u16(), 403 | 429 | 503) {
-            return Ok(Outcome::NeedsBrowser(format!("the site answered {status}")));
+            let cause = Cause::of_answer(status.as_u16(), &page_start(response).await);
+            return Ok(Outcome::NeedsBrowser { reason: format!("the site answered {status}"), reach: reach::Outcome::Failed(cause) });
         }
         if !status.is_success() {
-            return Err(format!("{url} answered {status}"));
+            let text = format!("{url} answered {status}");
+            if reach::refuses_client(status.as_u16()) {
+                let cause = Cause::of_answer(status.as_u16(), &page_start(response).await);
+                return Err(Unread { text, reach: Some(reach::Outcome::Failed(cause)) });
+            }
+            return Err(Unread::of_site(text));
         }
-        let (kind, body) = text_of(&url, response, MAX_BYTES).await?;
+        let (kind, body) = text_of(&url, response, MAX_BYTES).await.map_err(Unread::of_site)?;
         if !kind.contains("html") {
             return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http" }));
         }
@@ -81,13 +107,13 @@ impl Fetcher {
             (Page { url, title, text, via: "http" }, scripted)
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Unread::of_site(e.to_string()))?;
         let (page, scripted) = extracted;
         if let Some(marker) = challenge_marker(&page.title, &page.text) {
-            return Ok(Outcome::NeedsBrowser(format!("the page is a challenge ({marker})")));
+            return Ok(Outcome::NeedsBrowser { reason: format!("the page is a challenge ({marker})"), reach: reach::Outcome::Reached });
         }
         if scripted && page.text.trim().chars().count() < 200 {
-            return Ok(Outcome::NeedsBrowser("the page needs scripts to show its text".into()));
+            return Ok(Outcome::NeedsBrowser { reason: "the page needs scripts to show its text".into(), reach: reach::Outcome::Reached });
         }
         Ok(Outcome::Page(page))
     }
@@ -97,8 +123,10 @@ impl Fetcher {
 pub(crate) enum Failure {
     /// An address rule refuses it, or it does not exist.
     Refused(String),
+    /// The name of its host does not resolve.
+    Unreachable(String, Cause),
     /// The server did not answer as it should.
-    NoAnswer(String),
+    NoAnswer(String, Cause),
 }
 
 /// Ask an address, and follow its redirects. Each one passes the address rules again. `ready` adds the
@@ -113,12 +141,15 @@ pub(crate) async fn follow(
     for _ in 0..=MAX_REDIRECTS {
         let response = ready(client.get(url.clone())).send().await.map_err(|e| {
             let chain = error_chain(&e);
+            let cause = Cause::of_request(&e, &chain);
             if e.is_timeout() {
-                Failure::NoAnswer("the request timed out".into())
-            } else if chain.contains("refused:") || chain.contains("dns error") {
+                Failure::NoAnswer("the request timed out".into(), cause)
+            } else if chain.contains("refused:") {
                 Failure::Refused(chain)
+            } else if cause == Cause::NoName {
+                Failure::Unreachable(chain, cause)
             } else {
-                Failure::NoAnswer(format!("the request failed: {chain}"))
+                Failure::NoAnswer(format!("the request failed: {chain}"), cause)
             }
         })?;
         if !response.status().is_redirection() {
@@ -149,7 +180,20 @@ pub(crate) async fn text_of(url: &url::Url, response: reqwest::Response, most: u
     Ok((kind, String::from_utf8_lossy(&body).into_owned()))
 }
 
-fn error_chain(error: &dyn std::error::Error) -> String {
+/// The start of the page of an answer, or less if it breaks off.
+async fn page_start(response: reqwest::Response) -> Vec<u8> {
+    let mut start = Vec::new();
+    let mut stream = response.bytes_stream();
+    while start.len() < PAGE_START
+        && let Some(Ok(chunk)) = stream.next().await
+    {
+        start.extend_from_slice(&chunk);
+    }
+    start.truncate(PAGE_START);
+    start
+}
+
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(inner) = source {

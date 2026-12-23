@@ -21,11 +21,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::browser::{self, Pool};
 use crate::config::Config;
-use crate::fetch::{self, Fetcher, Outcome, Page};
+use crate::fetch::{self, Fetcher, Outcome, Page, Unread};
 use crate::guard::Guard;
 use crate::index::{self, Indexer};
+use crate::reach::{self, Reach};
 use crate::scope::{self, Caller};
-use crate::search::{Query, Search};
+use crate::search::{self, Query, Search};
 
 pub struct App {
     token: String,
@@ -34,6 +35,8 @@ pub struct App {
     index: Arc<Indexer>,
     pub pool: Pool,
     worker_dir: std::path::PathBuf,
+    /// What the calls of web_fetch found out about the way to the web.
+    web: Reach,
 }
 
 impl App {
@@ -49,24 +52,61 @@ impl App {
             fetcher: Fetcher::new(guard.clone())?,
             pool: Pool::new(config, guard),
             worker_dir: config.worker_dir.clone(),
+            web: Reach::default(),
             index: Arc::new(Indexer { answer_within: Some(std::time::Duration::from_secs(index::source::FILL_SECONDS)), ..index }),
         }))
     }
 
-    async fn page(&self, url: &str) -> Result<Arc<Page>, String> {
+    async fn page(&self, url: &str) -> Result<Arc<Page>, Unread> {
         self.fetcher
             .cache
             .try_get_with(url.to_string(), async {
                 match self.fetcher.read(url).await? {
                     Outcome::Page(page) => Ok(Arc::new(page)),
-                    Outcome::NeedsBrowser(reason) => match self.pool.read_page(url).await {
+                    Outcome::NeedsBrowser { reason, reach } => match self.pool.read_page(url).await {
                         Ok(page) => Ok(Arc::new(page)),
-                        Err(e) => Err(format!("{reason}, and the browser did not help: {e}")),
+                        Err(e) => Err(Unread { text: format!("{reason}, and the browser did not help: {e}"), reach: Some(reach) }),
                     },
                 }
             })
             .await
-            .map_err(|e: Arc<String>| e.as_ref().clone())
+            .map_err(|e: Arc<Unread>| e.as_ref().clone())
+    }
+
+    /// A page from the cache, or over the web while the way to the web is not closed. Each call that
+    /// goes out counts for the way, by the site of its address.
+    async fn read_page(&self, url: &str) -> Result<Arc<Page>, String> {
+        if let Some(page) = self.fetcher.cache.get(url).await {
+            return Ok(page);
+        }
+        if let Some(closed) = self.web.closed() {
+            return Err(self.closed_text(|texts| texts.web_closed("web_fetch", &closed)));
+        }
+        let read = self.page(url).await;
+        let outcome = match &read {
+            Ok(_) => Some(reach::Outcome::Reached),
+            Err(unread) => unread.reach,
+        };
+        if let (Some(site), Some(outcome)) = (site(url), outcome) {
+            self.web.record(&site, outcome);
+        }
+        read.map_err(|unread| unread.text)
+    }
+
+    fn closed_text(&self, text: impl Fn(&reach::Texts) -> String) -> String {
+        reach::Texts::load(&self.worker_dir).map_or_else(|e| format!("{e:#}"), |texts| text(&texts))
+    }
+
+    /// The answer of code_index in place of a call that would go over the closed way to the web.
+    fn index_over_closed_web(&self, arguments: &JsonObject) -> Option<String> {
+        let source = arguments.get("source").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+        let closed = self.web.closed().filter(|_| source)?;
+        Some(self.closed_text(|texts| texts.web_closed("code_index", &closed)))
+    }
+
+    /// The tools that are closed now, for the page `/reach`.
+    fn reach(&self) -> reach::Report {
+        reach::Report { web: self.web.closed(), search: self.search.reach.closed() }
     }
 
     async fn web_fetch(&self, arguments: JsonObject) -> Result<String, String> {
@@ -83,7 +123,7 @@ impl App {
         // The note names code_index, so none goes out while scratchcrew refuses index jobs.
         let hint =
             crate::source_fetch::classify(&input.url).filter(|_| !index::memory::refuses_jobs(&self.index.tool)).map_or(String::new(), |fetch| format!("\n\n{}", fetch.hint()));
-        let page = self.page(&input.url).await.map_err(|e| format!("{e}{hint}"))?;
+        let page = self.read_page(&input.url).await.map_err(|e| format!("{e}{hint}"))?;
         let max = input.max_chars.unwrap_or(12_000).clamp(500, 40_000);
         let (piece, next) = match input.find.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
             Some(word) => (fetch::find(&page.text, word, max), None),
@@ -284,11 +324,18 @@ impl App {
     async fn call(&self, owner: &str, caller: &Caller, code: Option<&str>, name: &str, arguments: JsonObject) -> CallToolResult {
         let result = match name {
             "web_search" => match parse::<Query>(&self.worker_dir, arguments) {
-                Ok(query) => self.search.search(&query).await.map(|t| success(browser::marked(&t))),
+                Ok(query) => match self.search.search(&query).await {
+                    Ok(text) => Ok(success(browser::marked(&text))),
+                    Err(search::Failure::Closed(closed)) => Err(self.closed_text(|texts| texts.search_closed(&closed))),
+                    Err(search::Failure::Failed(text)) => Err(text),
+                },
                 Err(e) => Err(e),
             },
             "web_fetch" => self.web_fetch(arguments).await.map(success),
-            "code_index" => self.code(caller, true, arguments).await.map(success),
+            "code_index" => match self.index_over_closed_web(&arguments) {
+                Some(text) => Err(text),
+                None => self.code(caller, true, arguments).await.map(success),
+            },
             "code_libraries" => self.code(caller, false, arguments).await.map(success),
             "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, name, arguments).await.map(success),
             "code_lookup" => self.code_lookup(caller, arguments).await.map(success),
@@ -298,6 +345,12 @@ impl App {
         };
         result.unwrap_or_else(|e| CallToolResult::error(vec![ContentBlock::text(e)]))
     }
+}
+
+/// The site of an address, as the way to the web counts it: its host and port.
+fn site(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?))
 }
 
 fn failed_text(worker_dir: &std::path::Path, caller: &Caller, error: anyhow::Error) -> String {
@@ -685,7 +738,9 @@ pub fn router(app: Arc<App>, cancel: CancellationToken) -> axum::Router {
     sessions.session_config.keep_alive = Some(Duration::from_secs(8 * 3600));
     let handler = app.clone();
     let service = StreamableHttpService::new(move || Ok(Handler(handler.clone())), Arc::new(sessions), StreamableHttpServerConfig::default().with_cancellation_token(cancel));
-    axum::Router::new().nest_service("/mcp", service).layer(middleware::from_fn_with_state(app, require_token)).route("/health", axum::routing::get(|| async { "ok" }))
+    let reach =
+        axum::Router::new().route(&format!("/{}", reach::PAGE), axum::routing::get(|State(app): State<Arc<App>>| async move { axum::Json(app.reach()) })).with_state(app.clone());
+    axum::Router::new().nest_service("/mcp", service).merge(reach).layer(middleware::from_fn_with_state(app, require_token)).route("/health", axum::routing::get(|| async { "ok" }))
 }
 
 pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, cancel: CancellationToken) -> anyhow::Result<()> {

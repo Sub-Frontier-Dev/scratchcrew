@@ -333,3 +333,108 @@ async fn a_worker_token_opens_only_its_own_repository() {
     assert_eq!(status, 401);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// A site that counts its requests and answers each with `status` and `page`.
+async fn counted_site(status: u16, page: String) -> (String, Arc<AtomicUsize>) {
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    let site = axum::Router::new().fallback(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        let page = page.clone();
+        async move { (axum::http::StatusCode::from_u16(status).unwrap(), page) }
+    });
+    (spawn(site).await, count)
+}
+
+/// A server without a browser that may reach `sites`, with the search server at `searxng`.
+async fn server_for(sites: &[String], searxng: &str) -> String {
+    let config = Config { searxng_url: format!("http://{searxng}"), allow_hosts: sites.to_vec(), search_min_interval_ms: 0, notify: false, ..Config::default() };
+    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::config::random_hex(8)));
+    let index =
+        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
+    spawn(server::router(server::App::with_index(&config, TOKEN.into(), index).unwrap(), CancellationToken::new())).await
+}
+
+async fn reach(address: &str, token: &str) -> (u16, Value) {
+    let answer = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("http://{address}/reach")).bearer_auth(token).send().await.unwrap();
+    let status = answer.status().as_u16();
+    (status, answer.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn a_web_that_gives_the_same_refusal_for_each_site_is_not_asked_again() {
+    let mut sites = Vec::new();
+    for _ in 0..4 {
+        sites.push(counted_site(403, "blocked by the filter\n".into()).await);
+    }
+    let names: Vec<String> = sites.iter().map(|(site, _)| site.clone()).collect();
+    let address = server_for(&names, "127.0.0.1:9").await;
+    let a = agent(&address, "a").await;
+    for (site, path) in [(0, "a"), (0, "b"), (1, "x"), (2, "y")] {
+        let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/{path}", names[site])})).await;
+        assert!(!ok && text.contains("the site answered 403"), "{text}");
+    }
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/z", names[3])})).await;
+    assert!(!ok && text.starts_with("web_fetch did not try the web: the last 4 calls of web_fetch, to 3 different sites, failed the same way, with the answer 403"), "{text}");
+    assert_eq!(sites.iter().map(|(_, count)| count.load(Ordering::SeqCst)).collect::<Vec<_>>(), [2, 1, 1, 0], "the fourth site gets no request");
+    let (ok, text) = call(&a, "code_index", json!({"source": "https://example.com/o/r"})).await;
+    assert!(!ok && text.starts_with("code_index did not try the web:"), "{text}");
+    let (status, report) = reach(&address, TOKEN).await;
+    assert_eq!(status, 200);
+    let web = &report["web"];
+    assert_eq!([&web["cause"]["kind"], &web["cause"]["status"], &web["calls"], &web["keys"]], [&json!("answer"), &json!(403), &json!(4), &json!(3)], "{report}");
+    assert!(web["cause"]["page"].is_u64() && report["search"].is_null(), "{report}");
+    assert_eq!(reach(&address, "wrong").await.0, 401, "the page needs the token");
+}
+
+#[tokio::test]
+async fn sites_that_refuse_each_in_their_own_way_stay_open() {
+    for pages in [["Ray ID 1", "Ray ID 2", "Ray ID 3", "Ray ID 4"].map(|p| (403, p)), ["Not Found"; 4].map(|p| (404, p))] {
+        let mut sites = Vec::new();
+        for (status, page) in pages {
+            sites.push(counted_site(status, page.into()).await);
+        }
+        let names: Vec<String> = sites.iter().map(|(site, _)| site.clone()).collect();
+        let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+        for name in &names {
+            let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})).await;
+            assert!(!ok && !text.contains("did not try"), "{pages:?}: {text}");
+        }
+        assert_eq!(sites[3].1.load(Ordering::SeqCst), 1, "{pages:?}: the fourth site is asked");
+    }
+}
+
+#[tokio::test]
+async fn a_web_that_refuses_each_connection_is_not_asked_again() {
+    let mut names = Vec::new();
+    for _ in 0..4 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        names.push(listener.local_addr().unwrap().to_string());
+    }
+    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+    for name in &names[..3] {
+        let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})).await;
+        assert!(!ok && !text.contains("did not try"), "{text}");
+    }
+    let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/page", names[3])})).await;
+    assert!(
+        !ok && text.starts_with("web_fetch did not try the web: the last 3 calls of web_fetch, to 3 different sites, failed the same way, because the connection is refused."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_search_server_that_refuses_each_search_is_not_asked_again() {
+    let (searxng, searches) = counted_site(403, "Forbidden".into()).await;
+    let address = server_for(&[], &searxng).await;
+    let a = agent(&address, "a").await;
+    for query in ["first", "second", "second", "third"] {
+        let (ok, text) = call(&a, "web_search", json!({"query": query})).await;
+        assert!(!ok && text.contains("SearXNG answered 403"), "{text}");
+    }
+    let (ok, text) = call(&a, "web_search", json!({"query": "fourth"})).await;
+    assert!(!ok && text.starts_with("web_search did not ask the search server: the last 4 searches failed the same way, with the answer 403"), "{text}");
+    assert_eq!(searches.load(Ordering::SeqCst), 4, "the fifth search does not go out");
+    let (_, report) = reach(&address, TOKEN).await;
+    assert_eq!((report["web"].clone(), report["search"]["keys"].clone()), (Value::Null, json!(3)));
+}

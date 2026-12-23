@@ -57,6 +57,18 @@ pub fn make_folders(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Removes a file whose presence says something, such as the mark of a finished copy. A file that
+/// is not there is the state that the caller wants. Each other failure is an error: a mark that
+/// stays would go on saying what is no longer true.
+pub fn remove_mark(path: impl AsRef<Path>) -> Result<()> {
+    let path = path.as_ref();
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("cannot remove {}", path.display())),
+    }
+}
+
 /// Removes `folder` with all that it holds. A command can leave folders that the user cannot write,
 /// as an unpacked file system, a Go module cache or `chmod -R a-w` do, and no file in such a folder
 /// can go. So after a failed try, each folder gets the permissions of its user, and the removal runs
@@ -93,6 +105,25 @@ pub fn open_up(folder: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_that_is_not_there_is_fine_and_one_that_cannot_go_is_an_error() {
+        let folder = crate::testing::Folder::new("mark");
+        let mark = folder.0.join("copy.done");
+        remove_mark(&mark).expect("a mark that is not there");
+        std::fs::write(&mark, "done").unwrap();
+        remove_mark(&mark).expect("a mark that is there");
+        assert!(!mark.exists());
+        // Each of these is in the way of the mark, and none of them is "not there".
+        std::fs::create_dir_all(mark.join("in-the-way")).unwrap();
+        let below_a_file = folder.0.join("file");
+        std::fs::write(&below_a_file, "x").unwrap();
+        for (what, path) in [("a folder with a file in place of the mark", mark.clone()), ("a mark below a file", below_a_file.join("copy.done"))] {
+            let error = format!("{:#}", remove_mark(&path).expect_err(what));
+            assert!(error.contains("cannot remove") && error.contains(&path.display().to_string()), "{what}: {error}");
+        }
+        assert!(mark.is_dir(), "what could not be removed stays");
+    }
 
     #[test]
     fn no_write_goes_through_a_link_that_a_command_put_there() {

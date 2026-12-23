@@ -619,6 +619,21 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     assert!(cache.0.join("src/src-example.org-team-server-main.done").exists());
     let said = indexer.clean(&clean(&["example.org/team/server"]), true).await.unwrap();
     assert!(said.contains("would remove src-example.org-team-server-main"), "without a ref, every ref: {said}");
+
+    // A mark that cannot be removed is an error of the clean, with its path. A mark that stays
+    // would go on saying that its copy is there.
+    use std::os::unix::fs::PermissionsExt;
+    let folder = cache.0.join("src");
+    let rights = |mode: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o555);
+    // A user that may write everywhere, such as root, removes the mark all the same. Then the test shows nothing.
+    let binds = std::fs::write(folder.join("probe"), "").is_err();
+    let cleaned = indexer.clean(&clean(&["example.org/team/server"]), false).await;
+    rights(0o755);
+    if binds {
+        let error = format!("{:#}", cleaned.unwrap_err());
+        assert!(error.contains("cannot remove") && error.contains(".done"), "{error}");
+    }
 }
 
 /// Run with: SCRATCHCREW_TEST_NETWORK=1 cargo test --test index

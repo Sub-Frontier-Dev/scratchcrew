@@ -490,8 +490,7 @@ impl Indexer {
         if !again && same && (known.contains(&name) || self.projects().await?.contains(&name)) {
             return Ok(name);
         }
-        #[expect(clippy::let_underscore_must_use, reason = "a mark that is not there is the usual case before the first index")]
-        let _ = std::fs::remove_file(&done);
+        crate::shared_files::remove_mark(&done)?;
         let made = layout.made(&name);
         let mut from = library.clone();
         if let Some(key) = &library.fetch {

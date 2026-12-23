@@ -333,6 +333,12 @@ fn read_fields(task: &mut PlanTask, text: &str) {
                     push_line(task.fields.entry(name.to_string()).or_default(), value);
                 }
                 None => {
+                    // A short field holds a few words, and at most a list below them. A line of
+                    // prose after it, such as the end of a report, is no part of it: its numbers
+                    // would read as tasks of `Depends on`.
+                    if current.is_some_and(|name| SHORT_FIELDS.contains(&name)) && !is_list_item(part) {
+                        current = None;
+                    }
                     if let Some(name) = current {
                         push_line(task.fields.entry(name.to_string()).or_default(), part);
                     }
@@ -363,6 +369,12 @@ fn field_parts(line: &str) -> Vec<&str> {
     }
     parts.push(rest);
     parts
+}
+
+/// A line of a Markdown list, such as `- Task 2`, or an empty line between the items.
+fn is_list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    line.is_empty() || line.starts_with("- ") || line.starts_with("* ")
 }
 
 fn push_line(value: &mut String, line: &str) {
@@ -532,6 +544,20 @@ mod tests {
         assert_eq!((tasks[1].role.as_str(), tasks[1].depends.clone(), tasks[1].check.clone()), ("coder", vec![1], Command::Missing));
         assert_eq!((tasks[2].depends.clone(), tasks[2].joins.clone()), (vec![1, 2], vec![1, 2]));
         assert_eq!((tasks[2].check.clone(), tasks[2].lines.clone()), (Command::Missing, vec!["C12".to_string()]));
+    }
+
+    #[test]
+    fn prose_after_a_short_field_is_no_part_of_it_and_names_no_task() {
+        // The last task of a plan, followed by the end of a report without a heading.
+        let plan = "## Task 1: Base\n\nRole: senior\nDepends on: none\n\n\
+                    ## Task 2: Part\n\nRole: coder, about 20 minutes\nDepends on: Task 1\nThe worker waits 15 minutes for 3 reviews.\n\n\
+                    ## Task 3: Join\n\nRole: coder\nJoins:\n- Task 1\n- Task 2\nDepends on:\n- Task 1\n- Task 2\n\n\
+                    ## Task 4: End\n\nRole: coder\nDepends on: none.</purpose>\n\nNot done: none, as of 2026-12-23.\nNot checked: the 405 tests of task 64.\n";
+        let tasks = parse_plan(plan);
+        assert_eq!(tasks[1].depends_named, vec![1], "a sentence after Depends on names no task");
+        assert_eq!((tasks[2].depends_named.clone(), tasks[2].joins.clone()), (vec![1, 2], vec![1, 2]), "a list below a short field belongs to it");
+        assert_eq!(tasks[3].depends_named, Vec::<u64>::new(), "the end of a report after the last task names no task");
+        assert_eq!(tasks[3].fields["Depends on"], "none.</purpose>");
     }
 
     #[test]

@@ -573,6 +573,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crewhand-protocol"
+version = "0.1.0"
+source = "git+https://github.com/Sub-Frontier-Dev/crewhand?rev=9c47d571061a7fbc6e46f195608e38f17dbed604#9c47d571061a7fbc6e46f195608e38f17dbed604"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2645,6 +2654,7 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "crewhand-protocol",
  "dom_smoothie",
  "flate2",
  "futures-util",

@@ -3,8 +3,7 @@
 //! the rule. After `SAME_FAILURES` failures in a row, for as many different keys and with one cause,
 //! the tool counts as closed: for `RECHECK` after the last failure it does not try again, and it
 //! answers at once with the cause. A key that answered before still goes out, because a filter can
-//! close some sites and let others through. A call that reaches a new key opens it again. While
-//! the last calls failed, calls go out one at a time, so that a burst of calls stops at the rule.
+//! close some sites and let others through. A call that reaches a new key opens it again.
 //! Users: the tools of `server.rs`, and through the page `/reach` of the server the start of a worker
 //! (`delegate`) and the note after a command (`web_note`). Other processes of scratchcrew that go to
 //! the web, such as a provider of the code index, learn it from `CLOSED_VAR` (`refusal_for`). The
@@ -193,43 +192,13 @@ fn refuses(memory: &Memory, key: Option<&str>, now: Instant) -> Option<Closed> {
     Some(Closed { reached: memory.reached.iter().rev().take(MOST_SHOWN).cloned().collect(), ..closed })
 }
 
-/// Whether a call for `key` waits for its turn: the last call failed, and the key did not answer before.
-fn waits(memory: &Memory, key: Option<&str>) -> bool {
-    memory.run.calls > 0 && !key.is_some_and(|key| memory.reached.iter().any(|k| k == key))
-}
-
-/// What a call may do now.
-pub enum Turn<'a> {
-    /// It does not go out: the tool is closed for its key.
-    Refused(Closed),
-    /// It goes out. While the guard lives, other calls that wait for their turn wait.
-    Go(Option<tokio::sync::MutexGuard<'a, ()>>),
-}
-
 /// The memory of one tool, or of the tools that share one way.
 #[derive(Debug, Default)]
 pub struct Reach {
     memory: Mutex<Memory>,
-    turn: tokio::sync::Mutex<()>,
 }
 
 impl Reach {
-    /// Decides whether a call for `key` goes out, and waits for its turn while the last calls failed.
-    /// The caller records the outcome while it holds the turn.
-    pub async fn turn(&self, key: Option<&str>) -> Turn<'_> {
-        if let Some(closed) = self.refuses(key) {
-            return Turn::Refused(closed);
-        }
-        if !waits(&self.memory.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), key) {
-            return Turn::Go(None);
-        }
-        let guard = self.turn.lock().await;
-        match self.refuses(key) {
-            Some(closed) => Turn::Refused(closed),
-            None => Turn::Go(Some(guard)),
-        }
-    }
-
     /// The evidence if a call for `key` is answered at once. None: the call goes out. Without a key,
     /// whether the tool is closed for a key that never answered.
     pub fn refuses(&self, key: Option<&str>) -> Option<Closed> {

@@ -489,23 +489,6 @@ async fn a_site_that_answered_still_goes_out_while_a_filter_closes_others() {
 }
 
 #[tokio::test]
-async fn calls_at_once_go_out_one_by_one_after_a_failure_and_stop_at_the_rule() {
-    let mut sites = Vec::new();
-    for _ in 0..5 {
-        sites.push(counted_site(403, "blocked by the filter\n".into()).await);
-    }
-    let names: Vec<String> = sites.iter().map(|(site, _)| site.clone()).collect();
-    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
-    let (ok, _) = call(&a, "web_fetch", json!({"url": format!("http://{}/first", names[0])})).await;
-    assert!(!ok);
-    let calls = names[1..].iter().map(|name| call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})));
-    let answers = futures_util::future::join_all(calls).await;
-    let at_once = answers.iter().filter(|(_, text)| text.starts_with("web_fetch did not try this address")).count();
-    let asked: usize = sites[1..].iter().map(|(_, count)| count.load(Ordering::SeqCst)).sum();
-    assert_eq!((asked, at_once), (2, 2), "two more sites close the way, and the other calls of the burst stop there: {answers:?}");
-}
-
-#[tokio::test]
 async fn a_failed_source_of_the_code_index_counts_for_the_way_to_the_web() {
     let mut sites = Vec::new();
     for _ in 0..4 {
@@ -522,4 +505,33 @@ async fn a_failed_source_of_the_code_index_counts_for_the_way_to_the_web() {
     assert!(sites[2].1.load(Ordering::SeqCst) >= 1, "the address of the source was asked once over HTTP");
     let (ok, text) = call(&a, "web_fetch", json!({"url": format!("http://{}/page", names[3])})).await;
     assert!(!ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites"), "{text}");
+}
+
+/// A site that answers each request with a page after `delay`.
+async fn slow_site(delay: std::time::Duration) -> String {
+    spawn(axum::Router::new().fallback(move || async move {
+        tokio::time::sleep(delay).await;
+        Html("<html><head><title>Slow</title></head><body><p>A page that takes its time to come.</p></body></html>")
+    }))
+    .await
+}
+
+#[tokio::test]
+async fn calls_at_once_stay_parallel_on_a_web_that_works() {
+    let delay = std::time::Duration::from_millis(400);
+    let mut names = Vec::new();
+    for _ in 0..4 {
+        names.push(slow_site(delay).await);
+    }
+    let (refusing, _) = counted_site(403, "Ray ID 1".into()).await;
+    names.push(refusing.clone());
+    let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
+    // One site that refuses a client, as some do on a web that works.
+    let (ok, _) = call(&a, "web_fetch", json!({"url": format!("http://{refusing}/page")})).await;
+    assert!(!ok);
+    let begin = std::time::Instant::now();
+    let calls = names[..4].iter().map(|name| call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})));
+    let answers = futures_util::future::join_all(calls).await;
+    assert!(answers.iter().all(|(ok, _)| *ok), "{answers:?}");
+    assert!(begin.elapsed() < delay * 2, "four calls of one turn took {:?}, so they did not run at the same time", begin.elapsed());
 }

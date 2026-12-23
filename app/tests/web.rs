@@ -406,10 +406,13 @@ async fn sites_that_refuse_each_in_their_own_way_stay_open() {
 
 #[tokio::test]
 async fn a_web_that_refuses_each_connection_is_not_asked_again() {
-    let mut names = Vec::new();
+    // Bound but not listening: each connection is refused, and no other test gets the port meanwhile.
+    let (mut names, mut held) = (Vec::new(), Vec::new());
     for _ in 0..4 {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        names.push(listener.local_addr().unwrap().to_string());
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        names.push(socket.local_addr().unwrap().to_string());
+        held.push(socket);
     }
     let a = agent(&server_for(&names, "127.0.0.1:9").await, "a").await;
     for name in &names[..3] {

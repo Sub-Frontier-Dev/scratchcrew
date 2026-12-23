@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use reqwest::header;
 
-use crate::guard::{Guard, PublicResolver};
+use crate::guard::{Guard, NoAddress, PublicResolver, Unchecked};
 use crate::reach::{self, Cause};
 
 const MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -129,6 +129,15 @@ pub(crate) enum Failure {
     NoAnswer(String, Cause),
 }
 
+impl Failure {
+    fn of_check(unchecked: Unchecked) -> Failure {
+        match unchecked {
+            Unchecked::Refused(text) => Failure::Refused(text),
+            Unchecked::NoName(text) => Failure::Unreachable(text, Cause::NoName),
+        }
+    }
+}
+
 /// Ask an address, and follow its redirects. Each one passes the address rules again. `ready` adds the
 /// headers of a request. The client must not follow redirects itself.
 pub(crate) async fn follow(
@@ -137,19 +146,16 @@ pub(crate) async fn follow(
     address: &str,
     ready: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(url::Url, reqwest::Response), Failure> {
-    let mut url = guard.check(address).await.map_err(Failure::Refused)?;
+    let mut url = guard.check(address).await.map_err(Failure::of_check)?;
     for _ in 0..=MAX_REDIRECTS {
         let response = ready(client.get(url.clone())).send().await.map_err(|e| {
             let chain = error_chain(&e);
-            let cause = Cause::of_request(&e, &chain);
-            if e.is_timeout() {
-                Failure::NoAnswer("the request timed out".into(), cause)
-            } else if chain.contains("refused:") {
-                Failure::Refused(chain)
-            } else if cause == Cause::NoName {
-                Failure::Unreachable(chain, cause)
-            } else {
-                Failure::NoAnswer(format!("the request failed: {chain}"), cause)
+            let cause = Cause::of_request(&e);
+            match NoAddress::of(&e) {
+                Some(NoAddress::Private(_)) => Failure::Refused(chain),
+                Some(NoAddress::Lookup(_)) => Failure::Unreachable(chain, cause),
+                None if e.is_timeout() => Failure::NoAnswer("the request timed out".into(), cause),
+                None => Failure::NoAnswer(format!("the request failed: {chain}"), cause),
             }
         })?;
         if !response.status().is_redirection() {
@@ -157,7 +163,7 @@ pub(crate) async fn follow(
         }
         let target = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|v| url.join(v).ok());
         let target = target.ok_or_else(|| Failure::Refused(format!("{url} sent a redirect without a usable target")))?;
-        url = guard.check(target.as_str()).await.map_err(Failure::Refused)?;
+        url = guard.check(target.as_str()).await.map_err(Failure::of_check)?;
     }
     Err(Failure::Refused(format!("too many redirects from {address}")))
 }
@@ -193,7 +199,7 @@ async fn page_start(response: reqwest::Response) -> Vec<u8> {
     start
 }
 
-pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
+fn error_chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(inner) = source {
@@ -349,6 +355,35 @@ pub fn find(text: &str, word: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A port on 127.0.0.1 that is bound but not listening, so each connection is refused while the socket lives.
+    fn closed_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_names_its_cause_from_the_typed_error() {
+        let (_held, port) = closed_port();
+        let fetcher = Fetcher::new(Arc::new(Guard::new(&[format!("127.0.0.1:{port}")]))).unwrap();
+        let Ok(Outcome::NeedsBrowser { reach, .. }) = fetcher.read(&format!("http://127.0.0.1:{port}/page")).await else { panic!("a refused connection") };
+        assert_eq!(reach, reach::Outcome::Failed(Cause::Refused));
+        let Err(unread) = fetcher.read("http://no-such-host.invalid/page").await else { panic!("a name that does not resolve") };
+        assert_eq!(unread.reach, Some(reach::Outcome::Failed(Cause::NoName)), "{}", unread.text);
+        // An allowed name passes the check without a lookup, so the resolver of the request fails on it.
+        let allowed = Fetcher::new(Arc::new(Guard::new(&["no-such-host.invalid".to_string()]))).unwrap();
+        let Err(unread) = allowed.read("http://no-such-host.invalid/page").await else { panic!("an allowed name that does not resolve") };
+        assert_eq!(unread.reach, Some(reach::Outcome::Failed(Cause::NoName)), "{}", unread.text);
+        let Err(unread) = fetcher.read("http://localhost/page").await else { panic!("a private name") };
+        assert_eq!(unread.reach, None, "the guard refused it before it went out: {}", unread.text);
+        assert!(unread.text.starts_with("refused:"), "{}", unread.text);
+        // A client without the resolver of the guard, as the one of the search server.
+        let plain = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = plain.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap_err();
+        assert_eq!(Cause::of_request(&error), Cause::Refused);
+    }
 
     #[test]
     fn long_text_comes_in_parts() {

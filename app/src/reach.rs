@@ -45,17 +45,23 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// The cause of a failed request of reqwest. `chain` is the text of the error with its sources.
-    pub fn of_request(error: &reqwest::Error, chain: &str) -> Cause {
+    /// The cause of a failed request of reqwest, from the typed sources of its error. Only a client
+    /// with the resolver of the guard (`guard::PublicResolver`) tells a name that does not resolve.
+    pub fn of_request(error: &reqwest::Error) -> Cause {
         if error.is_timeout() {
-            Cause::Timeout
-        } else if chain.contains("dns error") {
-            Cause::NoName
-        } else if chain.contains("Connection refused") {
-            Cause::Refused
-        } else {
-            Cause::NoConnection
+            return Cause::Timeout;
         }
+        if matches!(crate::guard::NoAddress::of(error), Some(crate::guard::NoAddress::Lookup(_))) {
+            return Cause::NoName;
+        }
+        let mut source = std::error::Error::source(error);
+        while let Some(inner) = source {
+            if inner.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused) {
+                return Cause::Refused;
+            }
+            source = inner.source();
+        }
+        Cause::NoConnection
     }
 
     /// The cause of an answer with a status that refuses the client, from the start of its page.

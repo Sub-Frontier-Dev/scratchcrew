@@ -136,7 +136,7 @@ impl Search {
             params.push(("language", language.clone()));
         }
         let response = self.client.get(format!("{}/search", self.base)).query(&params).send().await.map_err(|e| {
-            let cause = Cause::of_request(&e, &crate::fetch::error_chain(&e));
+            let cause = Cause::of_request(&e);
             failed(format!("cannot reach SearXNG at {} (run `scratchcrew up`): {e}", self.base), cause)
         })?;
         let status = response.status();

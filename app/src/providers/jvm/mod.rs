@@ -83,11 +83,11 @@ fn built(artifact: &Artifact, direct: bool, near: Option<&str>) -> Library {
     {
         return signed(library, &binary);
     }
-    let missing = match artifact.binary {
-        None => "it has no archive, such as a platform or a library under a new name",
-        Some(_) => "no sources archive, run: scratchcrew index --build",
+    let (missing, download) = match artifact.binary {
+        None => ("it has no archive, such as a platform or a library under a new name", None),
+        Some(_) => ("no sources archive", Some("run: scratchcrew index --build".to_string())),
     };
-    Library { missing: Some(missing.into()), ..library }
+    Library { missing: Some(missing.into()), download, ..library }
 }
 
 /// The usual names of the other modules of a library, such as the parts of a framework extension. The
@@ -187,13 +187,17 @@ impl Provider for Jvm {
         }
         let Some(build) = build else {
             if tool.is_some() {
-                let why = failure.map_or("run in the repository: scratchcrew index --build".into(), |f| format!("the build failed: {f}"));
+                let (why, download) = match failure {
+                    Some(f) => (format!("the build failed: {f}"), None),
+                    None => ("the build did not run".to_string(), Some("run in the repository: scratchcrew index --build".to_string())),
+                };
                 found.push(Library {
                     ecosystem: "maven".into(),
                     name: "dependencies".into(),
                     version: "unresolved".into(),
                     direct: true,
                     missing: Some(why),
+                    download,
                     ..Default::default()
                 });
             }
@@ -335,8 +339,8 @@ impl Provider for Jvm {
         let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
         let library = signed(entry(&wanted), &jar);
         if !signatures::possible() {
-            let missing = Some("no sources archive, and no javap to write signatures. Install a JDK.".into());
-            return Ok(Some(Library { missing, fetch: None, signatures: false, ..library }));
+            let (missing, download) = (Some("no sources archive, and no javap to write signatures".into()), Some("install a JDK".into()));
+            return Ok(Some(Library { missing, download, fetch: None, signatures: false, ..library }));
         }
         Ok(Some(library))
     }

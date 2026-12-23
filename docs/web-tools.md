@@ -88,7 +88,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 - A filter can close some sites and let others through. So a site that answered before, while `scratchcrew serve` runs, still gets its calls while the tool counts as closed. The answer of the tool names such sites. A site that then fails with the same cause loses this right.
 - A few minutes after the last failure, one call tries again. A call that reaches a new site ends the closed state at once.
 - The limit: an allowed site that no call reached yet waits until that call, so up to a few minutes.
-- A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. The check of the search server at the start of each worker counts too.
+- A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. Each of its helpers reads the same section at the start of its instructions. The check of the search server at the start of each worker counts too.
 - The other ways to the web obey the same rule. Each of them asks nothing while the way is closed for its site:
 
 | Tool or program | Counts for the rule | Obeys the rule |
@@ -96,7 +96,7 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 | `web_fetch` | Yes | Yes. Calls go out one at a time after a failure, so a burst of calls stops at the rule. |
 | `web_search` | Yes, for the search server | Yes |
 | `code_index` of a web address | No | Yes |
-| `code_index` of a library | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. |
+| `code_index` of a library, and the code index at the start of a worker | No | Yes: a download from a registry stops at once, and a library on this computer still comes in. A hint to download, such as a command of the build tool, is left out. |
 | `docs_search`, with its downloads of documentation and its questions to context7 | No | Yes |
 | `browser_navigate` and other browser tools that open an address | No | Yes |
 

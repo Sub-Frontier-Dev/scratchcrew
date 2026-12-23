@@ -55,7 +55,7 @@ fn rust_uses_the_lock_file_and_the_pinned_toolchain() {
     project.file("rust-toolchain.toml", "[toolchain]\nchannel = \"1.9.0\"\n");
     let homes = [("CARGO_HOME", cargo.0.as_path()), ("RUSTUP_HOME", rustup.0.as_path())];
     let lines = provider("rust", &project, &homes);
-    assert!(one(&lines, "std")["missing"].as_str().unwrap().contains("rustup toolchain install 1.9.0"));
+    assert!(one(&lines, "std")["download"].as_str().unwrap().contains("rustup toolchain install 1.9.0"), "the step that needs the web is apart from the reason");
     assert_eq!(one(&lines, "real")["direct"], true);
     assert_eq!(one(&lines, "deep")["direct"], false);
     assert!(one(&lines, "gone")["missing"].is_string());
@@ -179,7 +179,7 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     let environment = [("DOTNET_ROOT", kit.0.as_path()), ("SCRATCHCREW_ILSPY", ilspy.as_path())];
     let lines = provider("dotnet", &project, &environment);
     assert_eq!(one(&lines, "std")["version"], "8.0.3");
-    assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("scratchcrew index --build"));
+    assert!(one(&lines, "dependencies")["download"].as_str().unwrap().contains("scratchcrew index --build"));
     let dll = packages.file("json.lib/13.0.1/lib/net6.0/Json.Lib.dll", "dll");
     for (folder, file) in [("dep.lib/2.0.0", "Dep.Lib.dll"), ("assert.lib/2.9.0", "Assert.Lib.dll")] {
         packages.file(&format!("{folder}/lib/net6.0/{file}"), "dll");
@@ -270,7 +270,7 @@ fn java_reports_the_pinned_version_and_asks_for_one_build() {
     let environment = [("JAVA_HOME", jdk.as_path()), ("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path())];
     let lines = provider("jvm", &project, &environment);
     assert_eq!(one(&lines, "std")["version"], "21.0.2");
-    assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("scratchcrew index --build"));
+    assert!(one(&lines, "dependencies")["download"].as_str().unwrap().contains("scratchcrew index --build"));
     project.file("pom.xml", "<project><properties><java.version>3</java.version></properties></project>");
     assert!(one(&provider("jvm", &project, &environment), "std")["missing"].as_str().unwrap().contains("Java 3"));
 }

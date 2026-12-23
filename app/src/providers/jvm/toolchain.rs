@@ -123,13 +123,13 @@ pub fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Re
         let modular = registry::zip_names(&source).is_ok_and(|names| names.iter().any(|n| n.starts_with("java.base/")));
         return Ok(sources(Library { source: Some(source), import_skip: usize::from(modular), ..standard(release(home).unwrap_or_default()) }));
     }
-    let advice = format!("Run: sdk install java <{}.x-tem>, see: sdk list java", wanted.map_or("version".into(), |w| w.to_string()));
+    let advice = format!("run: sdk install java <{}.x-tem>, see: sdk list java", wanted.map_or("version".into(), |w| w.to_string()));
     let (version, why) = match (fits.first(), wanted) {
         (Some(home), _) => (release(home).unwrap_or_default(), format!("the JDK in {} has no src.zip", home.display())),
         (None, Some(wanted)) => (wanted.to_string(), format!("the project asks for Java {wanted}, which is not installed")),
         (None, None) => ("unknown".into(), "no JDK found".into()),
     };
-    Ok(Library { missing: Some(format!("{why}. {advice}")), ..standard(version) })
+    Ok(Library { missing: Some(why), download: Some(advice), ..standard(version) })
 }
 
 /// The version of the build tool that the wrapper of the project names.
@@ -187,8 +187,8 @@ pub fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool)
             Library { include: strings(&[".java"]), fetch: Some(home.join("lib").display().to_string()), ..library }
         }
         (_, version) => {
-            let missing = format!("not installed. Run: sdk install {} {}", of.name(), version.as_deref().unwrap_or_default());
-            Library { missing: Some(missing.trim().to_string()), ..entry(version.unwrap_or("unknown".into())) }
+            let download = format!("run: sdk install {} {}", of.name(), version.as_deref().unwrap_or_default());
+            Library { missing: Some("not installed".into()), download: Some(download.trim().to_string()), ..entry(version.unwrap_or("unknown".into())) }
         }
     })
 }

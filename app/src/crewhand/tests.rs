@@ -32,6 +32,7 @@ fn the_server_of_a_role_with_the_setting_parallel_serves_that_many_requests() {
             planned_minutes: 20,
             worker_dir: &shipped(),
             resume_later: true,
+            web: None,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
         assert_eq!(part["endpoint"]["parallel"], written, "parallel = {set}");
@@ -112,6 +113,7 @@ reasoning_history = "drop"
         planned_minutes: 20,
         worker_dir: &shipped(),
         resume_later: true,
+        web: None,
     };
     let part = serde_json::to_value(models(&m).unwrap()).unwrap();
     assert_eq!(part["endpoint"]["extra_body"], json!({"provider": {"order": ["a"], "allow_fallbacks": false}}), "the main server gets the fields of [llm]");
@@ -124,6 +126,10 @@ reasoning_history = "drop"
     assert_eq!(by_id("lead-model")["reasoning_field"], "reasoning_content");
     assert_eq!(by_id("lead-model")["compaction"]["end_above_tokens"], 65536);
     assert!(by_id("helper-model")["compaction"].get("end_above_tokens").is_none(), "only the role that sets it");
+    let helper_persona = |part: &Value| part["helpers"]["roles"][0]["persona"].as_str().unwrap().to_string();
+    assert_eq!(helper_persona(&part), loaded[0].0.text, "without a closed web the persona stays");
+    let closed = serde_json::to_value(models(&Models { web: Some("## The web\n\nweb_search does not work."), ..m }).unwrap()).unwrap();
+    assert_eq!(helper_persona(&closed), format!("{}\n\n## The web\n\nweb_search does not work.", loaded[0].0.text), "a helper reads the section of its worker");
     let at_once = serde_json::to_value(models(&Models { resume_later: false, ..m }).unwrap()).unwrap();
     let lead = at_once["models"].as_array().unwrap().iter().find(|m| m["id"] == "lead-model").unwrap();
     assert!(lead["compaction"].get("end_above_tokens").is_none(), "no compaction at the end of a turn that the next one follows at once");
@@ -157,6 +163,7 @@ fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
             planned_minutes: 20,
             worker_dir: &shipped(),
             resume_later: true,
+            web: None,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
         assert_eq!(part["tool_output"], serde_json::json!({"inline_bytes": written.0, "read_bytes": written.1, "own_limit": ["mcp__web__docs_search"]}), "{text:?}");
@@ -185,6 +192,7 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
         planned_minutes: 20,
         worker_dir: &shipped(),
         resume_later: true,
+        web: None,
     };
     let part = serde_json::to_value(models(&m).unwrap()).unwrap();
     assert_eq!(part["endpoint"]["base_url"], "http://m/v1", "the slash at the end goes");

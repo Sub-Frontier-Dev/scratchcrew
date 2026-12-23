@@ -294,6 +294,9 @@ pub struct Models<'a> {
     pub planned_minutes: u32,
     pub worker_dir: &'a Path,
     pub resume_later: bool,
+    /// The section on the web tools that do not work. A helper starts with the task of its worker,
+    /// not with the first message that holds it, so its persona gets it.
+    pub web: Option<&'a str>,
 }
 
 /// The compaction at the end of a turn (`compact_at_end_tokens` of the role) is for a session that
@@ -381,7 +384,7 @@ pub fn models(m: &Models) -> Result<Part> {
             tool: start_tool(role),
             model: choice.model.clone(),
             effort: choice.limits.effort.clone(),
-            persona: persona.text.clone(),
+            persona: m.web.map_or_else(|| persona.text.clone(), |web| format!("{}\n\n{web}", persona.text)),
             hide_tools: hidden_from(persona.code),
             // roles[].skill_dirs of crewhand replace those of the main agent. A helper sees the folders
             // of its worker after its own, whose stubs hide skills of the worker by name.

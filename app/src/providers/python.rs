@@ -295,8 +295,8 @@ impl Provider for Python {
             return Ok(Vec::new());
         }
         let Some(environment) = Environment::of(&at.tree) else {
-            let missing = Some("no .venv in the repository, create it and install the dependencies".into());
-            return Ok(vec![Library { direct: true, missing, include: Vec::new(), ..library("dependencies", "missing") }]);
+            let (missing, download) = (Some("no .venv in the repository".into()), Some("create it and install the dependencies".into()));
+            return Ok(vec![Library { direct: true, missing, download, include: Vec::new(), ..library("dependencies", "missing") }]);
         };
         let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
         let (wanted, site) = (named(&manifests)?, lib.join("site-packages"));

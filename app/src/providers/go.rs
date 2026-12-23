@@ -122,8 +122,11 @@ fn module(cache: &Path, path: &str, version: &str, direct: bool, near: Option<&s
     }
     let folder = cache.join(format!("{}@{}", escape(path), escape(version)));
     let source = folder.is_dir().then_some(folder);
-    let missing = source.is_none().then(|| "not downloaded, run: go mod download".to_string());
-    Some(Library { direct, source, missing, near: near.map(String::from), ..library(path, version) })
+    let (missing, download) = match source {
+        None => (Some("not downloaded".to_string()), Some("run: go mod download".to_string())),
+        Some(_) => (None, None),
+    };
+    Some(Library { direct, source, missing, download, near: near.map(String::from), ..library(path, version) })
 }
 
 fn standard_library(cache: &Path, language: Option<&str>, toolchain: Option<&str>) -> Library {

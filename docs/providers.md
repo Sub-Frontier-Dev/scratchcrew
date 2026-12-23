@@ -95,6 +95,8 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `GOPROXY` | `https://proxy.golang.org` |
 | `SCRATCHCREW_NUGET_URL` | `https://api.nuget.org/v3-flatcontainer` |
 
+While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
+
 ### Fields of a library
 
 | Field | Needed | Meaning |
@@ -109,7 +111,8 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `include` | No | Only files with these name endings. Without it, `scratchcrew` takes each text file. |
 | `exclude` | No | Folder names to leave out |
 | `fetch` | No | A key. To get the sources, `scratchcrew` calls `fetch` with it. |
-| `missing` | No | Why there are no sources, with the command that helps |
+| `missing` | No | Why there are no sources |
+| `download` | No | What brings the sources over the web, such as a command of the build tool. `scratchcrew` adds it to `missing` only while the way to the web is open. |
 | `signatures` | No | `true`: the sources are signature files from compiled code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. |
 | `names` | No | Other names of the library, such as the import names of a Python package |
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |

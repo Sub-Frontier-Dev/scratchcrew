@@ -205,7 +205,8 @@ impl Provider for Node {
         libraries.extend(found.iter().map(|((name, version), folder)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library(name, version, folder) }));
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,
-            missing: Some("not installed, install the dependencies of the project".into()),
+            missing: Some("not installed".into()),
+            download: Some("install the dependencies of the project".into()),
             ..bare(name, "missing")
         }));
         if !has_types && !files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {

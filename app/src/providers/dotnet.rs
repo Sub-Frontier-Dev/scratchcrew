@@ -264,7 +264,7 @@ fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
 /// their folder.
 fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
     if decompiler()?.is_none() {
-        return Ok(Library { missing: Some("install the decompiler: dotnet tool install -g ilspycmd".into()), ..entry });
+        return Ok(Library { missing: Some("no decompiler".into()), download: Some("install it: dotnet tool install -g ilspycmd".into()), ..entry });
     }
     let fetch = serde_json::to_string(dlls).context("a path of a library is not UTF-8")?;
     Ok(Library { fetch: Some(fetch), include: strings(&[".cs"]), import: Some("using {folder};".into()), ..entry })
@@ -366,10 +366,10 @@ impl Provider for Dotnet {
                     found.push(match installed_pack(pack, &framework)?.or_else(downloaded) {
                         Some(reference) => decompiled(standard(name, &reference.version), &reference.dlls)?,
                         None => {
-                            let why = format!(
-                                "the project targets net{framework}: install the .NET {framework} SDK, or run once in the repository: scratchcrew index --build, which gets its reference pack from nuget.org"
-                            );
-                            Library { missing: Some(why), ..standard(name, &framework) }
+                            let why = format!("the project targets net{framework}, and its reference pack is not here");
+                            let download =
+                                format!("install the .NET {framework} SDK, or run once in the repository: scratchcrew index --build, which gets its reference pack from nuget.org");
+                            Library { missing: Some(why), download: Some(download), ..standard(name, &framework) }
                         }
                     });
                 }
@@ -385,8 +385,11 @@ impl Provider for Dotnet {
         }
         let packages = packages(at)?;
         if packages.is_empty() && projects.iter().any(|p| files::text(p).is_ok_and(|t| t.contains("<PackageReference"))) {
-            let why = failure.map_or("run once in the repository: scratchcrew index --build".into(), |f| format!("dotnet restore failed: {f}"));
-            found.push(Library { direct: true, missing: Some(why), ..entry("nuget", "dependencies", "unresolved") });
+            let (why, download) = match failure {
+                Some(f) => (format!("dotnet restore failed: {f}"), None),
+                None => ("the packages are not restored".to_string(), Some("run once in the repository: scratchcrew index --build".to_string())),
+            };
+            found.push(Library { direct: true, missing: Some(why), download, ..entry("nuget", "dependencies", "unresolved") });
         }
         for package in &packages {
             found.push(decompiled(Library { direct: package.direct, ..entry("nuget", &package.name, &package.version) }, &package.dlls)?);

@@ -121,8 +121,11 @@ fn library_of(package: &Package, direct: bool, near: Option<&str>) -> Result<Lib
     } else {
         downloaded(&cargo_home, "src", &format!("{}-{version}", package.name))
     };
-    let missing = source.is_none().then(|| "not downloaded, run: cargo fetch".to_string());
-    Ok(Library { direct, source, missing, near: near.map(String::from), ..library(&package.name, &version) })
+    let (missing, download) = match source {
+        None => (Some("not downloaded".to_string()), Some("run: cargo fetch".to_string())),
+        Some(_) => (None, None),
+    };
+    Ok(Library { direct, source, missing, download, near: near.map(String::from), ..library(&package.name, &version) })
 }
 
 /// The toolchain that the project asks for. Only a plain name counts: a "path" entry could name
@@ -165,7 +168,10 @@ fn standard_library(tree: &Path) -> Result<Library> {
             let store = set("RUSTUP_HOME").map(PathBuf::from).unwrap_or(crate::config::home()?.join(".rustup")).join("toolchains");
             match files::entries(&store, |n| is_toolchain(n, channel)).into_iter().next() {
                 Some(root) => root,
-                None => return Ok(missing(channel, format!("the project asks for Rust {channel}, run: rustup toolchain install {channel} --component rust-src"))),
+                None => {
+                    let download = Some(format!("run: rustup toolchain install {channel} --component rust-src"));
+                    return Ok(Library { download, ..missing(channel, format!("the project asks for Rust {channel}")) });
+                }
             }
         }
         None => match tool::ask(Path::new("rustc"), &["--print", "sysroot"], &[]) {
@@ -178,7 +184,8 @@ fn standard_library(tree: &Path) -> Result<Library> {
     let source = root.join("lib/rustlib/src/rust/library");
     if !source.is_dir() {
         let wanted = channel.map(|c| format!(" --toolchain {c}")).unwrap_or_default();
-        return Ok(missing(&version, format!("run: rustup component add rust-src{wanted}")));
+        let download = Some(format!("run: rustup component add rust-src{wanted}"));
+        return Ok(Library { download, ..missing(&version, "the sources of the standard library are not installed".into()) });
     }
     Ok(Library { version, source: Some(source), ..standard() })
 }

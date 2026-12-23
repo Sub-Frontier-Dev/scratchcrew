@@ -583,7 +583,7 @@ impl Indexer {
             out += &format!("Problem: {problem}\n");
         }
         for library in libraries.iter().filter(|l| l.direct || l.standard) {
-            if let Some(why) = &library.missing {
+            if let Some(why) = missing_note(library, crate::reach::for_child().is_some()) {
                 out += &format!("Not found: {} {} ({why})\n", library.name, library.version);
             }
         }
@@ -840,9 +840,18 @@ fn last_commit(home: &Path) -> Option<u64> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// Why a library has no sources, with what brings them unless the way to the web is closed.
+fn missing_note(library: &Library, web_closed: bool) -> Option<String> {
+    let why = library.missing.as_ref()?;
+    match (&library.download, web_closed) {
+        (Some(download), false) => Some(format!("{why}, {download}")),
+        _ => Some(why.clone()),
+    }
+}
+
 fn entry_of(library: &Library) -> Entry {
-    let note = match (&library.missing, &library.source, &library.fetch) {
-        (Some(why), ..) => Some(why.clone()),
+    let note = match (missing_note(library, crate::reach::for_child().is_some()), &library.source, &library.fetch) {
+        (Some(why), ..) => Some(why),
         (None, None, None) => Some("the provider names no sources".into()),
         _ => None,
     };

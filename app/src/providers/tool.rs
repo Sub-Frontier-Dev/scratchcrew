@@ -47,7 +47,7 @@ pub fn run(command: &mut Command) -> Result<Output> {
 }
 
 /// Both streams must be read while the program runs, else it stops at a full pipe.
-fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut text = Vec::new();
         if let Some(mut stream) = stream {

@@ -6,6 +6,7 @@
 mod dotnet;
 mod files;
 mod go;
+mod image;
 mod jvm;
 mod node;
 mod origin;

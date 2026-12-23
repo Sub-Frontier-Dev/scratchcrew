@@ -85,7 +85,9 @@ A computer can have no network, or a filter or a proxy can close the web. Then e
 - `web_fetch` counts the failures in a row. Three different sites can fail in the same way: the same status with the same page, a host name that does not resolve, or a refused connection. Then the way to the web counts as closed. Real sites that refuse a client give pages that differ from site to site, so they do not close it.
 - `web_search` counts in the same way for its search server, by different searches.
 - While a tool counts as closed, it answers at once. The answer names the cause and the sources on this computer. `code_index` of a web address answers at once too.
-- A few minutes after the last failure, one call tries again. A call that reaches its site ends the closed state at once.
+- A filter can close some sites and let others through. So a site that answered before, while `scratchcrew serve` runs, still gets its calls while the tool counts as closed. The answer of the tool names such sites. A site that then fails with the same cause loses this right.
+- A few minutes after the last failure, one call tries again. A call that reaches a new site ends the closed state at once.
+- The limit: an allowed site that no call reached yet waits until that call, so up to a few minutes.
 - A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. The check of the search server at the start of each worker counts too.
 
 ## Risks

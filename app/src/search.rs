@@ -87,7 +87,7 @@ impl Search {
         let hits = match self.cache.get(&key).await {
             Some(hits) => hits,
             None => {
-                if let Some(closed) = self.reach.closed() {
+                if let Some(closed) = self.reach.refuses(Some(&key)) {
                     return Err(Failure::Closed(closed));
                 }
                 // Equal searches that run at the same time share one request. Errors are not cached.

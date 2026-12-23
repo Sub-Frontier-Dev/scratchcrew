@@ -438,3 +438,22 @@ async fn a_search_server_that_refuses_each_search_is_not_asked_again() {
     let (_, report) = reach(&address, TOKEN).await;
     assert_eq!((report["web"].clone(), report["search"]["keys"].clone()), (Value::Null, json!(3)));
 }
+
+#[tokio::test]
+async fn the_start_of_a_worker_reads_the_closed_tools_of_the_server() {
+    let (searxng, _) = counted_site(503, "Service Unavailable".into()).await;
+    let address = server_for(&[], &searxng).await;
+    let mcp = format!("http://{address}/mcp");
+    let texts = scratchcrew::reach::Texts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+    let open = scratchcrew::reach::report(&mcp, TOKEN).await.unwrap();
+    assert_eq!(texts.start(&open, true), None, "all tools work");
+    let a = agent(&address, "a").await;
+    for query in ["one", "two", "three"] {
+        call(&a, "web_search", json!({"query": query})).await;
+    }
+    let closed = scratchcrew::reach::report(&mcp, TOKEN).await.unwrap();
+    let section = texts.start(&closed, true).expect("a section on the closed search");
+    assert!(section.contains("- web_search: the last 3 searches failed the same way, with the answer 503"), "{section}");
+    assert!(!section.contains("web_fetch"), "{section}");
+    assert!(scratchcrew::reach::report(&mcp, "wrong").await.is_err(), "the report needs the token");
+}

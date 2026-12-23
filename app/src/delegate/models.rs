@@ -29,6 +29,8 @@ pub(super) struct Demand<'a> {
 
 pub(super) struct Chosen {
     pub hard_limit_minutes: Option<u32>,
+    /// The search server answered at the start.
+    pub search_answered: bool,
 }
 
 /// The model of a role, from the scheduler or the settings.
@@ -87,8 +89,9 @@ fn skills(worker_dir: &Path, run: &RunDir, name: &str, show: &[String], hide: &[
 /// Chooses the models of a worker and fills its run folder.
 pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &Path, run: &RunDir) -> Result<Chosen> {
     let role = Role::resolve(config, demand.role)?;
-    // The caller sees at once that the search server is stopped.
-    if !ctl::search_answers(config).await {
+    // The caller sees at once that the search server is stopped, and the worker reads it in its first message.
+    let search_answered = ctl::search_answers(config).await;
+    if !search_answered {
         eprintln!("warning: the search server at {} does not answer a search, so web_search of this worker fails. Start it with: scratchcrew up", config.searxng_url);
     }
     let models = choose(config, demand, &role).await?;
@@ -117,5 +120,5 @@ pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &P
         resume_later: demand.resume_later,
     })?;
     crewhand::write(&run.crewhand_models(), &part)?;
-    Ok(Chosen { hard_limit_minutes: role.hard_limit_minutes })
+    Ok(Chosen { hard_limit_minutes: role.hard_limit_minutes, search_answered })
 }

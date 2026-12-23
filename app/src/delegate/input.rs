@@ -1,5 +1,6 @@
-//! The first message of a worker: its mark, the code index, the findings of the automatic checks,
-//! the plan as background, and the task. The texts come from `worker/prompts/notes.md`.
+//! The first message of a worker: its mark, the code index, the web tools that do not work, the
+//! findings of the automatic checks, the plan as background, and the task. The texts come from
+//! `worker/prompts/notes.md` and `worker/prompts/web.md`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -13,6 +14,8 @@ use crate::prompts::note;
 pub(super) struct Parts<'a> {
     pub mark: Option<&'a str>,
     pub index: &'a str,
+    /// The section on the web tools that do not work, from [`web`].
+    pub web: Option<&'a str>,
     pub hidden: Option<&'a str>,
     /// The setting `iteration_runs_product` of `[review]`.
     pub runs_product: bool,
@@ -46,6 +49,27 @@ pub(super) fn index(worker: &Worker) -> Result<String> {
         eprintln!("warning: no code index for this worker");
     }
     Ok(String::from_utf8_lossy(&done.stdout).trim_end_matches('\n').to_string())
+}
+
+/// The section on the web tools that do not work now, as the scratchcrew server reports them and
+/// as the check of the search server at the start found it. It only adds text, so a server that does
+/// not answer gives a warning and no section.
+pub(super) async fn web(worker: &Worker<'_>, search_answered: bool) -> Option<String> {
+    let report = match (worker.vars.get("SCRATCHCREW_URL"), worker.vars.get("SCRATCHCREW_TOKEN")) {
+        (Some(url), Some(token)) => crate::reach::report(&url, &token).await.unwrap_or_else(|error| {
+            eprintln!("warning: the scratchcrew server does not say which web tools work: {error:#}");
+            crate::reach::Report::default()
+        }),
+        // Without the token the worker has no web tools.
+        _ => return None,
+    };
+    match crate::reach::Texts::load(&worker.worker_dir) {
+        Ok(texts) => texts.start(&report, search_answered),
+        Err(error) => {
+            eprintln!("warning: no note on the web tools: {error:#}");
+            None
+        }
+    }
 }
 
 /// The findings of the checks that a script can do, so that no model has to. They judge only the
@@ -88,6 +112,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
     }
     if !parts.index.is_empty() {
         text += &format!("{}\n\n", parts.index);
+    }
+    if let Some(web) = parts.web {
+        text += &format!("{web}\n\n");
     }
     // A reviewer in a copy gets the findings in front of its task.
     if worker.place.tree == Tree::Copy {

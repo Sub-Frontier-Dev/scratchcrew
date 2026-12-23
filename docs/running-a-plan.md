@@ -115,7 +115,7 @@ The plan decides most of a run, so reviewers read it before any worker starts. G
 PLAN=plan.md scratchcrew delegate plan-reviewer review-task.md
 ```
 
-The task file names the goal, the plan and the checklist. The reviewer knows what to check in a plan. Ask for findings as numbered lines that start with their severity:
+The task file names the goal, the plan and the checklist. The reviewer knows what to check in a plan. It reviews by reading and reasoning: it reads the plan against the code that each ticket changes, and it builds and runs nothing, because the planned code does not exist yet. If a finding rests on a fact that only a run shows, such as where the build puts its output, the finding asks for a row in `## Facts to prove` with the command and the expected result. The revision adds the row, and the plan check runs its command. Ask for findings as numbered lines that start with their severity:
 
 ```text
 1. must fix: task 2 does not return exit status 2 for a missing file (goal, last line).

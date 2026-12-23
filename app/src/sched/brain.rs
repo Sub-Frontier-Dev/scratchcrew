@@ -118,11 +118,20 @@ fn secs(value: u64) -> Duration {
 }
 
 impl Brain {
+    /// The spot at an index of this brain. The list of spots is made once and never gets shorter.
+    pub(super) fn spot(&self, at: usize) -> &Spot {
+        self.spots.get(at).expect("the index of a spot comes from the list of this brain")
+    }
+
+    fn spot_mut(&mut self, at: usize) -> &mut Spot {
+        self.spots.get_mut(at).expect("the index of a spot comes from the list of this brain")
+    }
+
     pub fn new(config: &SchedConfig, now: Instant) -> Brain {
         let mut spots = Vec::new();
         for (name, model) in &config.models {
             for place in &model.at {
-                let always = config.nodes[&place.node].kind == Kind::Always;
+                let always = config.node(&place.node).kind == Kind::Always;
                 spots.push(Spot {
                     model: name.clone(),
                     node: place.node.clone(),
@@ -196,7 +205,7 @@ impl Brain {
     }
 
     fn fits(&self, spot: usize, without: &[usize]) -> bool {
-        let s = &self.spots[spot];
+        let s = self.spot(spot);
         s.needs.iter().all(|(pool, need)| self.free(&s.node, pool, without) >= *need as i128)
     }
 
@@ -206,8 +215,8 @@ impl Brain {
             if self.fits(spot, &chosen) {
                 break;
             }
-            let target = &self.spots[spot];
-            let helps = self.spots[victim].needs.iter().any(|(pool, n)| *n > 0 && self.free(&target.node, pool, &chosen) < *target.needs.get(pool).unwrap_or(&0) as i128);
+            let target = self.spot(spot);
+            let helps = self.spot(victim).needs.iter().any(|(pool, n)| *n > 0 && self.free(&target.node, pool, &chosen) < *target.needs.get(pool).unwrap_or(&0) as i128);
             if helps {
                 chosen.push(victim);
             }
@@ -226,12 +235,12 @@ impl Brain {
     }
 
     fn victims(&self, spot: usize) -> Vec<usize> {
-        let node = &self.spots[spot].node;
+        let node = &self.spot(spot).node;
         let mut list: Vec<usize> = self.spots.iter().enumerate().filter(|(_, s)| s.node == *node && s.state == State::Ready && !s.keep && !s.always).map(|(i, _)| i).collect();
         // First the lowest class, then those that nobody announced work for, then the cheap
         // ones to load again, then the ones that were idle for the longest time.
         list.sort_by(|&a, &b| {
-            let (x, y) = (&self.spots[a], &self.spots[b]);
+            let (x, y) = (self.spot(a), self.spot(b));
             x.class
                 .cmp(&y.class)
                 .then(self.announced.contains_key(&x.model).cmp(&self.announced.contains_key(&y.model)))
@@ -247,7 +256,7 @@ impl Brain {
             .filter(|(_, s)| s.failed.is_none())
             .filter_map(|(i, s)| {
                 let victims = if self.fits(i, &[]) { Vec::new() } else { self.room(i, &self.victims(i))? };
-                let victims: Vec<&Spot> = victims.iter().map(|&v| &self.spots[v]).collect();
+                let victims: Vec<&Spot> = victims.iter().map(|&v| self.spot(v)).collect();
                 let busy_wait = victims.iter().filter(|v| v.in_flight > 0).map(|v| v.job_secs).fold(0.0, f64::max);
                 // What gets unloaded must be loaded again later. That time counts too.
                 let reload: f64 = victims.iter().map(|v| v.load_secs).sum();
@@ -337,7 +346,7 @@ impl Brain {
         if let Some(i) = ready {
             self.waiting.remove(&ticket);
             self.gave_up.remove(&model);
-            let spot = &mut self.spots[i];
+            let spot = self.spot_mut(i);
             spot.in_flight += 1;
             spot.used = true;
             spot.last_used = now;
@@ -353,7 +362,7 @@ impl Brain {
     }
 
     pub fn finished(&mut self, spot: usize, now: Instant) {
-        let spot = &mut self.spots[spot];
+        let spot = self.spot_mut(spot);
         spot.in_flight = spot.in_flight.saturating_sub(1);
         spot.last_used = now;
     }
@@ -387,7 +396,7 @@ impl Brain {
     /// How long a request for `target` waits before it may push out `victim` by time alone.
     /// The more patient of the two models counts.
     fn patience(&self, target: usize, victim: usize, can_wait: bool) -> Duration {
-        let base = self.spots[target].max_wait.max(self.spots[victim].max_wait);
+        let base = self.spot(target).max_wait.max(self.spot(victim).max_wait);
         // Work that can wait gets four times as long. The wait always ends before the
         // request gives up.
         let wait = if can_wait { base * 4 } else { base };
@@ -435,9 +444,9 @@ impl Brain {
                 };
                 if let Some((i, victims)) = places.iter().find_map(|&i| Some((i, overdue(i)?))) {
                     for v in victims {
-                        self.spots[v].draining = true;
+                        self.spot_mut(v).draining = true;
                     }
-                    blocked.insert(self.spots[i].node.clone());
+                    blocked.insert(self.spot(i).node.clone());
                 }
             }
         }
@@ -476,7 +485,7 @@ impl Brain {
             .victims(i)
             .into_iter()
             .filter(|&v| {
-                let s = &self.spots[v];
+                let s = self.spot(v);
                 if s.in_flight > 0 {
                     return false;
                 }
@@ -485,7 +494,7 @@ impl Brain {
                 }
                 let rested =
                     now.saturating_duration_since(s.last_used) >= secs(self.rules.idle_grace_secs) && now.saturating_duration_since(s.since) >= secs(self.rules.min_stay_secs);
-                let heavy = self.spots[i].class.max(s.class) == Class::Heavy;
+                let heavy = self.spot(i).class.max(s.class) == Class::Heavy;
                 let wanted = self.queued(&s.model) > 0 || ((patient || heavy) && self.announced.contains_key(&s.model));
                 rested && !wanted
             })
@@ -495,23 +504,23 @@ impl Brain {
 
     fn start(&mut self, swap: Swap, now: Instant) -> Swap {
         for &v in &swap.unload {
-            self.spots[v].state = State::Unloading;
-            self.spots[v].since = now;
+            self.spot_mut(v).state = State::Unloading;
+            self.spot_mut(v).since = now;
         }
-        self.spots[swap.load].state = State::Loading;
-        self.spots[swap.load].since = now;
+        self.spot_mut(swap.load).state = State::Loading;
+        self.spot_mut(swap.load).since = now;
         swap
     }
 
     pub fn unloaded(&mut self, spot: usize, ok: bool, now: Instant) {
-        let s = &mut self.spots[spot];
+        let s = self.spot_mut(spot);
         s.state = if ok { State::Off } else { State::Ready };
         s.since = now;
         s.used = false;
     }
 
     pub fn loaded(&mut self, spot: usize, result: Result<Duration, String>, now: Instant) {
-        let s = &mut self.spots[spot];
+        let s = self.spot_mut(spot);
         s.since = now;
         s.used = false;
         match result {

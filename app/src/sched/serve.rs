@@ -60,7 +60,7 @@ impl Scheduler {
     }
 
     fn node_request(&self, node: &str, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let node = &self.config.nodes[node];
+        let node = self.config.node(node);
         let url = format!("{}{path}", node.url.trim_end_matches('/'));
         let request = self.client.request(method, url);
         match std::env::var(&node.api_key_env) {
@@ -71,7 +71,8 @@ impl Scheduler {
 
     fn name_of(&self, spot: usize) -> (String, String) {
         let brain = self.brain();
-        (brain.spots[spot].node.clone(), brain.spots[spot].id.clone())
+        let spot = brain.spot(spot);
+        (spot.node.clone(), spot.id.clone())
     }
 
     async fn run(self: Arc<Self>, swap: Swap) {

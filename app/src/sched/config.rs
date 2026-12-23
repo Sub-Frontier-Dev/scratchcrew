@@ -143,6 +143,11 @@ impl Default for SchedConfig {
 }
 
 impl SchedConfig {
+    /// The node of a name that a place of a model gave. `check` refuses a place at a node that the config does not have.
+    pub fn node(&self, name: &str) -> &Node {
+        self.nodes.get(name).expect("check holds each place to a node of the config")
+    }
+
     pub fn load(path: &Path) -> Result<SchedConfig> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
         Self::parse(&text).with_context(|| format!("bad {}", path.display()))

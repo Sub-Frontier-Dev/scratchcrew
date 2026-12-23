@@ -33,6 +33,12 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 
 [Development](docs/development.md) explains the parts and where each kind of logic lives.
 
+## Your pull request
+
+The repository is public, and so is each pull request, issue and comment, for good. Put no secret, no local path, no host name and no personal data into them, also not in a log that you paste.
+
+Fork the repository and open a pull request against `main`. CI runs on it without any secret, and no check is left out for a fork. For a first pull request, a maintainer may have to approve the run of CI.
+
 ## A good pull request
 
 - It does one thing. Keep a move or a refactor apart from a change of behavior.
@@ -42,7 +48,7 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 - A comment says why something is done in a certain way. The code says what. A comment never tells history.
 - Documents are plain English: short sentences, active voice, no semicolons and no em-dashes. They are written for a reader who does not know the project.
 - The core knows no language, framework or build tool. Such knowledge lives only in data that names it, such as the providers.
-- It has no personal names, host names, addresses, local paths or secrets.
+- It has no personal names, host names, addresses, local paths or secrets, also not in its description and its commit messages.
 
 ## The version of crewhand
 

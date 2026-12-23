@@ -56,4 +56,4 @@ If the memory was full: the tests and builds of the workers use it, not scratchc
 
 **The disk fills up.** `scratchcrew clean --unused` removes libraries of the code index that no repository uses. The folder `~/.cache/scratchcrew` holds only things that scratchcrew can make again. Delete it only when no worker runs.
 
-If none of this helps, open an issue with the output of `scratchcrew doctor` and the last lines of the error. Look for keys and private paths in it first.
+If none of this helps, open an issue with the output of `scratchcrew doctor` and the last lines of the error. An issue is public, so look for keys, host names and private paths in the text first and take them out.

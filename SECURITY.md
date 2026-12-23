@@ -20,3 +20,5 @@ The open points that [isolation](docs/isolation.md#what-it-does-not-protect-you-
 Use a private security advisory of GitHub. Open the tab "Security" of the repository and choose "Report a vulnerability". Please do not open a public issue for a hole that is not fixed yet.
 
 Say which version you used, what you did, and what you saw. A short script that shows the problem helps most. We answer as soon as we can, and we tell you when the fix is out.
+
+The advisory stays private between you and the maintainers until a fix is released. If you put a secret into the repository, an issue or a pull request by mistake, tell the maintainers in the same way and replace the secret at once: the history of a public repository keeps it.

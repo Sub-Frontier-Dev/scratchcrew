@@ -7,7 +7,7 @@ set -euo pipefail
 
 # An older pasta cannot forward the ports of containers, so a command with the container socket gets
 # no own network. The rules of the socket are the same on the network of the computer.
-if grep -q 'Update the package passt' <<<"$(box reads true DOCKER_HOST="unix://$socket" SCRATCHCREW_SANDBOX_CONTAINERS=1)"; then
+if old_pasta "$SCRATCHCREW_SANDBOX_BIN"; then
   echo "note: this pasta is old, so the sandbox is tested on the network of the computer"
   export SCRATCHCREW_SANDBOX_HOST_NETWORK=1
 fi

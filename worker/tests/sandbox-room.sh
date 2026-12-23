@@ -21,6 +21,8 @@ out=$(cd "$fake/check" && env -u DOCKER_HOST -u CONTAINER_HOST HOME="$fake" XDG_
 grep -q no-terminal <<<"$out" || fail "a check reaches the terminal of its caller: $out"
 # A check gets the container service if the settings give it to the role of the check, and else not.
 mkdir "$dir/cfg" && printf '[sandbox]\ncontainers = ["coder"]\n' >"$dir/cfg/scratchcrew.toml"
+# An older pasta cannot give a role with containers a network of its own.
+! old_pasta "$scratchcrew" || printf 'host_network = ["coder"]\n' >>"$dir/cfg/scratchcrew.toml"
 service() { # role
   (cd "$fake/check" && env -u CONTAINER_HOST HOME="$fake" XDG_RUNTIME_DIR="$dir/run" DOCKER_HOST="unix://$socket" SCRATCHCREW_CONFIG_DIR="$dir/cfg" \
     "$scratchcrew" check --role "$1" "$fake/work" "$fake/check" 'test -S "${DOCKER_HOST#unix://}" && echo service-seen || echo no-service' 2>&1) || true

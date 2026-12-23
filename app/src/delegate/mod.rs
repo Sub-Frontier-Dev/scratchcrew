@@ -65,7 +65,7 @@ pub fn command(scratchcrew: &Path, role: &str, task: &Path) -> Command {
 
 /// True for the command line of a worker that `command` or a person started.
 pub(crate) fn is_worker(args: &[String]) -> bool {
-    args.get(1).is_some_and(|a| a == COMMAND) && args[0].rsplit('/').next().is_some_and(|name| name.starts_with("scratchcrew"))
+    matches!(args, [program, command, ..] if command == COMMAND && program.rsplit('/').next().is_some_and(|name| name.starts_with("scratchcrew")))
 }
 
 /// A wrong call: its text goes to the caller as it is, with the status `REFUSED`.

@@ -25,7 +25,7 @@ fn after_update(exe: PathBuf) -> PathBuf {
 /// The fields of `/proc/PID/stat` after the name of the program, which can hold spaces.
 fn stat_fields(pid: u32) -> Option<Vec<String>> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = &stat[stat.rfind(')')? + 1..];
+    let (_, rest) = stat.rsplit_once(')')?;
     Some(rest.split_whitespace().map(str::to_string).collect())
 }
 
@@ -112,8 +112,8 @@ pub(crate) fn children() -> HashMap<u32, Vec<u32>> {
 pub(crate) fn tree(pid: u32, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
     let mut all = vec![pid];
     let mut at = 0;
-    while at < all.len() {
-        all.extend(children.get(&all[at]).into_iter().flatten().copied());
+    while let Some(parent) = all.get(at).copied() {
+        all.extend(children.get(&parent).into_iter().flatten().copied());
         at += 1;
     }
     all
@@ -126,8 +126,8 @@ pub(crate) fn group_tree(pgid: u32, table: &Table) -> Vec<u32> {
     all.extend(table.groups.get(&pgid).into_iter().flatten().filter(|pid| **pid != pgid));
     let mut seen: std::collections::HashSet<u32> = all.iter().copied().collect();
     let mut at = 0;
-    while at < all.len() {
-        let below: Vec<u32> = table.children.get(&all[at]).into_iter().flatten().copied().filter(|pid| seen.insert(*pid)).collect();
+    while let Some(parent) = all.get(at) {
+        let below: Vec<u32> = table.children.get(parent).into_iter().flatten().copied().filter(|pid| seen.insert(*pid)).collect();
         all.extend(below);
         at += 1;
     }

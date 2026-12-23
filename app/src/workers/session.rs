@@ -328,7 +328,7 @@ mod tests {
         let again = parse_session(&[head, start, error, start].join("\n"));
         assert_eq!((again.in_turn, again.failed), (true, false));
         // A record that is cut in the middle of a write names no helper.
-        assert!(parse_session(&[head, &catalog[..catalog.len() - 40]].join("\n")).helpers.is_empty());
+        assert!(parse_session(&[head, catalog.get(..catalog.len() - 40).unwrap()].join("\n")).helpers.is_empty());
     }
 
     #[test]
@@ -376,7 +376,10 @@ mod tests {
                     call(1021, "c3", "bash", r#"{"command": "ls -la /home/x"#),
                     call(1021, "c4", "bash", &format!(r#"{{"command": "{long}"}}"#)),
                 ],
-                Doing::Tools { since: 1021.0, calls: vec![shown("c3", "bash", r#"{"command": "ls -la /home/x"#), shown("c4", "bash", &format!("{} ...", &long[..160]))] },
+                Doing::Tools {
+                    since: 1021.0,
+                    calls: vec![shown("c3", "bash", r#"{"command": "ls -la /home/x"#), shown("c4", "bash", &format!("{} ...", long.get(..160).unwrap()))],
+                },
             ),
         ];
         for (name, lines, doing) in cases {

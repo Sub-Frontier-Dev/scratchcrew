@@ -136,18 +136,18 @@ fn from_events(events: Vec<Line>) -> Vec<Worker> {
                 linked.insert(id, (Some(task_no), Some(plan)));
             }
             Event::Session { id, session } => {
-                if let Some(&i) = index.get(&id) {
-                    workers[i].session = Some(session);
+                if let Some(worker) = index.get(&id).and_then(|&i| workers.get_mut(i)) {
+                    worker.session = Some(session);
                 }
             }
             Event::Review { id: Some(id), round, verdict, .. } => {
-                if let Some(&i) = index.get(&id) {
-                    workers[i].reviews.push(json!({"round": round, "verdict": verdict, "time": time}));
+                if let Some(worker) = index.get(&id).and_then(|&i| workers.get_mut(i)) {
+                    worker.reviews.push(json!({"round": round, "verdict": verdict, "time": time}));
                 }
             }
             Event::End(end) => {
-                if let Some(&i) = index.get(&end.id) {
-                    ended(&mut workers[i], time, &end);
+                if let Some(worker) = index.get(&end.id).and_then(|&i| workers.get_mut(i)) {
+                    ended(worker, time, &end);
                 }
             }
             Event::State { .. } | Event::Index { .. } | Event::Review { .. } | Event::Merge { .. } => {}
@@ -258,8 +258,7 @@ fn helper(started: &Started, parent: &Worker, session: Option<&Session>) -> Work
 /// folder, so a helper belongs to this list only if the session of one of its workers names it.
 fn add_helpers(workers: &mut Vec<Worker>, by_id: &mut HashMap<String, Arc<Session>>, helpers: &HashMap<String, Arc<Session>>) {
     let mut next = 0;
-    while next < workers.len() {
-        let parent = workers[next].clone();
+    while let Some(parent) = workers.get(next).cloned() {
         next += 1;
         let Some(session) = by_id.get(&parent.id).cloned() else { continue };
         for started in session.helpers.iter().filter(|s| parent.ran_at(s.time)) {
@@ -516,17 +515,17 @@ impl Workers {
     pub fn find(&self, id: &str, messages: bool) -> Option<(WorkerView, Value)> {
         let at = now();
         let (workers, sessions) = self.workers();
-        let i = workers.iter().position(|w| w.id == id)?;
+        let (i, worker) = workers.iter().enumerate().find(|(_, w)| w.id == id)?;
         let session = sessions.get(id);
-        let said = if messages { session.map(|s| self.messages(s, &workers[i])).unwrap_or(Value::Null) } else { Value::Null };
+        let said = if messages { session.map(|s| self.messages(s, worker)).unwrap_or(Value::Null) } else { Value::Null };
         Some((Self::views(&workers, &sessions, at, self.quiet).swap_remove(i), said))
     }
 
     pub fn detail(&self, id: &str, messages: bool) -> Option<Value> {
         let at = now();
         let (workers, sessions) = self.workers();
-        let i = workers.iter().position(|w| w.id == id)?;
-        let (worker, session) = (&workers[i], sessions.get(id));
+        let (i, worker) = workers.iter().enumerate().find(|(_, w)| w.id == id)?;
+        let session = sessions.get(id);
         let mut out = serde_json::to_value(Self::views(&workers, &sessions, at, self.quiet).swap_remove(i)).ok()?;
         let requests: Vec<Value> = Self::requests(worker, session)
             .iter()

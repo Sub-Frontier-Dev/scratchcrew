@@ -204,7 +204,7 @@ pub fn setup_crewhand(setup: &crate::crewhand::Setup) -> Result<Launch> {
 /// The process of a harness that this module started, by its command line: crewhand with the config of
 /// a run folder.
 pub fn is_harness(args: &[String]) -> bool {
-    args.windows(2).any(|w| w[0] == "-c" && Path::new(&w[1]).file_name().is_some_and(|n| n == crate::run_dir::CREWHAND_CONFIG))
+    args.windows(2).any(|w| matches!(w, [flag, file] if flag == "-c" && Path::new(file).file_name().is_some_and(|n| n == crate::run_dir::CREWHAND_CONFIG)))
 }
 
 /// Refuses a worker that writes in the sandbox from a work folder that holds its own git folder,

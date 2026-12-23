@@ -793,12 +793,11 @@ pub(super) mod tests {
         std::fs::create_dir_all(root.join("work")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         let scratchcrew = root.join("scratchcrew");
-        std::fs::write(
+        crate::testing::script(
             &scratchcrew,
             "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) echo \"Library \\\"$3\\\": not found\" ;; *) echo \"Library \\\"$3\\\": lib-$3, made\" ;; esac; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
-        std::fs::set_permissions(&scratchcrew, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
         let setup = Setup { scratchcrew, worker_dir, repo: root.join("work"), folder: root.join("work"), run: RunDir(root.join("run")), runner: None };
         (root, setup)
@@ -908,8 +907,7 @@ pub(super) mod tests {
                 baseline(&setup, vec!["Cargo.toml".into()], None).unwrap();
             }
             let runner = root.join("runner");
-            std::fs::write(&runner, format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();
-            std::fs::set_permissions(&runner, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            crate::testing::script(&runner, &format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();
             setup.runner = Some(runner);
             std::fs::write(setup.folder.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
             after_tool(&setup, &input).unwrap();

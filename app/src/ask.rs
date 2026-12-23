@@ -413,8 +413,7 @@ mod tests {
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::copy(worker_dir().join("prompts/ask-planner.md"), fake.join("prompts/ask-planner.md")).unwrap();
         let script = fake.join("scratchcrew");
-        std::fs::write(&script, format!("#!/bin/sh\n{planner}\n")).unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::testing::script(&script, &format!("#!/bin/sh\n{planner}\n")).unwrap();
         std::fs::write(root.join("plan.md"), "## Task 1: list\n").unwrap();
         std::fs::write(root.join("task.md"), "Task 1: list users.\n").unwrap();
         let setup = Setup {

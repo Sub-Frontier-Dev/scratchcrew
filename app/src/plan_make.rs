@@ -76,15 +76,37 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let goal_text = std::fs::read_to_string(goal).with_context(|| format!("cannot read {}", goal.display()))?;
     let checklist = std::fs::read_to_string(checklist_file).with_context(|| format!("cannot read {}", checklist_file.display()))?;
     plan_check::checklist::refuse_escapes(&config.worker_dir, &checklist)?;
+    let first = step_file(goal, "skeleton", &format!("{}\n\n{goal_text}", skeleton_prompt(config)?))?;
+    several_parts(config, goal, &checklist, proofs, ask, &first, None)
+}
+
+fn skeleton_prompt(config: &Config) -> Result<String> {
     let columns = format!("| {} |", skeleton::COLUMNS.join(" | "));
-    let first = step_file(goal, "skeleton", &format!("{}\n\n{goal_text}", prompt(config, "plan-skeleton.md")?.replace("{COLUMNS}", &columns)))?;
-    let mut report = ask(&first, None)?;
-    let noted = PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?;
+    Ok(prompt(config, "plan-skeleton.md")?.replace("{COLUMNS}", &columns))
+}
+
+/// The plan of several parts: the skeleton and its rounds of measures, then the tickets and their
+/// corrections, all in one session. `first` is the step of the skeleton. `noted` is the session to
+/// go on in, or None for a new one, whose answer names it.
+fn several_parts(
+    config: &Config,
+    goal: &Path,
+    checklist: &str,
+    proofs: &Proofs,
+    ask: &mut dyn FnMut(&Path, Option<&str>) -> Result<String>,
+    first: &Path,
+    noted: Option<PlanSession>,
+) -> Result<String> {
+    let mut report = ask(first, noted.as_ref().map(|n| n.id.as_str()))?;
+    let noted = match noted {
+        Some(noted) => noted,
+        None => PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?,
+    };
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
     let mut design = crate::design::measure(&report);
     let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>| {
-        let mut measures = skeleton::measure(&skeleton::parse(report), &checklist, parts);
+        let mut measures = skeleton::measure(&skeleton::parse(report), checklist, parts);
         measures.push(design.clone().unwrap_or_else(crate::design::missing));
         measures
     };
@@ -109,8 +131,8 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, proofs: &Proof
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
     let check = |plan: &str| {
-        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), &checklist, parts.as_ref());
-        let mut found = plan_check::check_for(plan, Some(&checklist), plan_check::Purpose::Goal);
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), checklist, parts.as_ref());
+        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::Goal);
         proofs.check(plan, &mut found);
         (found, drift)
     };

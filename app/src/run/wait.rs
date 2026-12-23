@@ -171,7 +171,7 @@ fn held_until(folder: &RunFolder, begin: Instant, limit: Duration, mut news: imp
 fn last_stop(summary: &str) -> String {
     let lines: Vec<&str> = summary.lines().collect();
     let from = lines.iter().rposition(|l| l.starts_with("scratchcrew run: ")).unwrap_or(0);
-    let mut text = lines[from..].join("\n");
+    let mut text = lines.get(from..).unwrap_or_default().join("\n");
     if text.is_empty() {
         text = "scratchcrew run left no summary.".into();
     }

@@ -367,7 +367,7 @@ impl Runner<'_> {
             }
             task.job = None;
             let mut brought = false;
-            if let Some(tree) = self.state.tasks[&n].worktree.clone() {
+            if let Some(tree) = self.state.of(n).worktree.clone() {
                 match self.try_merge(n)? {
                     Ok((commit, files)) => {
                         self.task(n).merged = Some(commit);

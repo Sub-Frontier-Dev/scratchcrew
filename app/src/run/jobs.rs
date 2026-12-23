@@ -37,7 +37,7 @@ impl Runner<'_> {
     pub(super) fn start_worker(&mut self, n: u64, kind: Kind, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, if kind == Kind::Fix { "fix" } else { "work" });
         let id = format!("w-{}-r{k}", now() as u64);
-        let task = self.state.tasks[&n].clone();
+        let task = self.state.of(n).clone();
         // A check and a review follow the worker, and their findings go back into its session.
         let mut env: Vec<(&str, String)> = vec![("RESULT", result.display().to_string()), ("SCRATCHCREW_WORKER_ID", id.clone()), ("RESUME_LATER", "1".into())];
         let note_file = self.dir.join(format!("task-{n}-{k}-note.md"));
@@ -92,7 +92,7 @@ impl Runner<'_> {
     /// The note for the worker and the words for the log, when the code of other tasks came into
     /// the work tree of task `n` before its check: tasks that it waited for, or a fixed task.
     fn moved_note(&self, n: u64, moved: u64) -> Result<(String, String)> {
-        let waited = &self.state.tasks[&n].waits_for;
+        let waited = &self.state.of(n).waits_for;
         if waited.contains(&moved) {
             let tasks = waited.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
             return Ok((crate::prompts::note(&self.config.worker_dir, "waited", &tasks)?, format!("tasks {tasks}, which it waited for,")));
@@ -103,18 +103,18 @@ impl Runner<'_> {
     pub(super) fn start_check(&mut self, n: u64) -> Result<()> {
         let commands = self.checks_of(n);
         anyhow::ensure!(!commands.is_empty(), "no check");
-        let tree = self.state.tasks[&n].worktree.clone().context("the worker named no work tree")?;
+        let tree = self.state.of(n).worktree.clone().context("the worker named no work tree")?;
         // The check runs on what the merge of the change will give: the work that other tasks
         // merged while this one worked comes into its work tree first. A task that this one
         // builds on and that changed after its review has its own note.
         // A task that merged before, and now checks a fix, compares with its own last merge, as
         // its next merge does, so its earlier change does not count as the work of others.
         let theirs = git::current(&self.repo)?;
-        let base = match self.state.tasks[&n].merged.clone() {
+        let base = match self.state.of(n).merged.clone() {
             Some(merged) => merged,
             None => self.start_of(n, &tree)?,
         };
-        let moved = self.state.tasks[&n].base_moved;
+        let moved = self.state.of(n).base_moved;
         if moved.is_some() || !git::same_files(&self.repo, &theirs, &base)? {
             let (theirs, files) = git::merge_into_worktree(&git::Tree::of(&self.repo, &tree)?, &theirs, &base)?;
             let (note, what) = match moved {
@@ -139,7 +139,7 @@ impl Runner<'_> {
         let child = Command::new(&self.exe)
             .arg("check")
             .arg("--role")
-            .arg(&self.state.tasks[&n].role)
+            .arg(&self.state.of(n).role)
             .args([&self.repo, &tree])
             .arg("--")
             .args(&commands)
@@ -159,7 +159,7 @@ impl Runner<'_> {
     pub(super) fn start_review(&mut self, n: u64, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, "review");
         let id = format!("w-{}-r{k}", now() as u64);
-        let task = self.state.tasks[&n].clone();
+        let task = self.state.of(n).clone();
         let commit = task.merged.clone().context("the task has no merged change")?;
         // The merged change is one commit on the start of the task, which the merge recorded.
         let start = task.start.clone().context("the task has no start commit")?;

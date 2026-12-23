@@ -71,7 +71,7 @@ pub struct Options {
 fn tail(path: &Path, lines: usize) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
-    all[all.len().saturating_sub(lines)..].join("\n")
+    all.get(all.len().saturating_sub(lines)..).unwrap_or_default().join("\n")
 }
 
 /// Why a worker failed, from its error output: the last line that its harness wrote. Without the
@@ -84,7 +84,7 @@ fn failure(err: &Path) -> String {
 fn cause_in(text: &str) -> Option<&str> {
     let lines: Vec<&str> = text.lines().collect();
     let mark = lines.iter().rposition(|line| line.starts_with(crate::delegate::FAILED))?;
-    lines[..mark].iter().rev().map(|line| line.trim()).find(|line| !line.is_empty())
+    lines.iter().take(mark).rev().map(|line| line.trim()).find(|line| !line.is_empty())
 }
 
 fn report_text(path: &Path) -> String {
@@ -310,7 +310,7 @@ impl Runner<'_> {
     fn recover_jobs(&mut self) {
         let numbers: Vec<u64> = self.state.tasks.keys().copied().collect();
         for n in numbers {
-            let Some(job) = self.state.tasks[&n].job.clone() else { continue };
+            let Some(job) = self.state.of(n).job.clone() else { continue };
             let alive = job_runs(&job);
             if job.kind == Kind::Check && alive {
                 kill_group(job.pid);
@@ -397,7 +397,7 @@ impl Runner<'_> {
     }
 
     fn after(&mut self, n: u64, before: State, effect: Effect) {
-        let task = &self.state.tasks[&n];
+        let task = &self.state.of(n);
         let (now_state, worker) = (task.state, task.worker.clone());
         if now_state != before {
             self.event(Event::State { id: worker, task_no: n, state: now_state.name() });
@@ -410,7 +410,7 @@ impl Runner<'_> {
             Effect::Merge => self.merge(n),
             Effect::Escalate => self.escalation(n),
             Effect::Final => {
-                if let Some(tree) = self.state.tasks[&n].worktree.clone() {
+                if let Some(tree) = self.state.of(n).worktree.clone() {
                     git::remove_worktree(&self.repo, &tree);
                 }
                 self.log(&format!("task {n}: merged and reviewed"));
@@ -420,7 +420,7 @@ impl Runner<'_> {
 
     fn escalation(&mut self, n: u64) {
         self.state.escalations += 1;
-        let task = &self.state.tasks[&n];
+        let task = &self.state.of(n);
         let (state, reason) = (task.state.name(), task.reason.clone().unwrap_or_default());
         self.say(&format!("escalation: task {n} is {state}: {reason}"));
         self.notify.send(&notify::Notice::Escalation { plan: &self.plan_file, task: n, state: &state, reason: &reason });
@@ -429,7 +429,7 @@ impl Runner<'_> {
     /// After a merge of a blocking task that fixes its review: each task that builds on it and is not
     /// merged yet gets its change before its check.
     fn mark_moved(&mut self, n: u64) {
-        if !self.blocking.contains(&n) || self.state.tasks[&n].reviews == 0 {
+        if !self.blocking.contains(&n) || self.state.of(n).reviews == 0 {
             return;
         }
         let graph = plan::graph(&self.tasks.values().cloned().collect::<Vec<_>>());
@@ -453,7 +453,7 @@ impl Runner<'_> {
     fn merge(&mut self, n: u64) {
         let reviews = self.config.review.task_reviews;
         let merged = self.try_merge(n);
-        let before = self.state.tasks[&n].state;
+        let before = self.state.of(n).state;
         let effect = match merged {
             Ok(Ok((commit, files))) => {
                 self.mark_moved(n);
@@ -473,7 +473,7 @@ impl Runner<'_> {
                 self.log(&format!("task {n}: conflict markers remain in {}", files.join(" ")));
                 self.task(n).markers_left(files)
             }
-            Ok(Err(Problem::Conflict(files))) if self.state.tasks[&n].can_resolve() => self.resolve(n, files),
+            Ok(Err(Problem::Conflict(files))) if self.state.of(n).can_resolve() => self.resolve(n, files),
             Ok(Err(problem)) => {
                 let why = match problem {
                     Problem::Conflict(files) | Problem::Markers(files) => format!("a conflict in {}", files.join(", ")),
@@ -487,7 +487,7 @@ impl Runner<'_> {
     }
 
     fn resolve(&mut self, n: u64, files: Vec<String>) -> Effect {
-        let tree = self.state.tasks[&n].worktree.clone();
+        let tree = self.state.of(n).worktree.clone();
         let merged = tree.context("the task has no work tree").and_then(|tree| {
             let theirs = git::current(&self.repo)?;
             git::merge_into_worktree(&git::Tree::of(&self.repo, &tree)?, &theirs, &self.start_of(n, &tree)?)
@@ -508,14 +508,14 @@ impl Runner<'_> {
     /// The commit that the change of task `n` in `tree` starts from: the start that the run recorded
     /// for it, or else the start of its work tree.
     pub(super) fn start_of(&self, n: u64, tree: &Path) -> Result<String> {
-        match &self.state.tasks[&n].start {
+        match &self.state.of(n).start {
             Some(start) => Ok(start.clone()),
             None => crate::take::change_base(&self.repo, &git::Tree::of(&self.repo, tree)?),
         }
     }
 
     fn try_merge(&mut self, n: u64) -> Result<std::result::Result<(String, Vec<String>), Problem>> {
-        let task = &self.state.tasks[&n];
+        let task = &self.state.of(n);
         let tree = task.worktree.clone().context("the worker named no work tree")?;
         let left = git::markers(&tree, &task.conflicts);
         if !left.is_empty() {
@@ -533,11 +533,11 @@ impl Runner<'_> {
     }
 
     fn promote(&mut self) {
-        let ready: Vec<u64> = self.tasks.values().filter(|t| self.state.tasks[&t.number].state == State::Waiting && state::ready(t, &self.state.tasks)).map(|t| t.number).collect();
+        let ready: Vec<u64> = self.tasks.values().filter(|t| self.state.of(t.number).state == State::Waiting && state::ready(t, &self.state.tasks)).map(|t| t.number).collect();
         for n in ready {
             // A task that waited for other tasks has its change: their code comes in at its check.
             let waited = {
-                let t = &self.state.tasks[&n];
+                let t = &self.state.of(n);
                 !t.waits_for.is_empty() && t.worktree.is_some() && t.base_moved.is_some()
             };
             self.set_state(n, if waited { State::Checking } else { State::Running });
@@ -659,10 +659,10 @@ impl Runner<'_> {
     fn milestones(&mut self) {
         let mut lines = Vec::new();
         for n in &self.blocking {
-            let task = &self.state.tasks[n];
+            let task = &self.state.of(*n);
             let key = format!("reviewed {n}");
             if task.state == State::Merged && !self.state.said.contains(&key) {
-                let what = if self.tasks[n].joins.is_empty() { "the base" } else { "the join" };
+                let what = if self.tasks.get(n).is_none_or(|task| task.joins.is_empty()) { "the base" } else { "the join" };
                 let done = if self.config.review.task_reviews { "merged and reviewed" } else { "merged" };
                 lines.push((key, format!("milestone: task {n}, {what}, is {done}.")));
             }
@@ -675,7 +675,7 @@ impl Runner<'_> {
             let key = format!("level {level}");
             // A level of only the base or only a join has its own milestone.
             let plain = numbers.iter().any(|n| !self.blocking.contains(n));
-            if plain && numbers.iter().all(|n| self.state.tasks[n].ever_merged) && !self.state.said.contains(&key) {
+            if plain && numbers.iter().all(|n| self.state.of(*n).ever_merged) && !self.state.said.contains(&key) {
                 lines.push((key, format!("milestone: level {level} is merged: tasks {}.", list(numbers))));
             }
         }
@@ -705,7 +705,7 @@ impl Runner<'_> {
             lines.push(format!("- Tasks {} wait for tasks that are not merged.", list(stuck)));
         }
         for (n, t) in tasks {
-            if let Some(box_minutes) = self.tasks[n].minutes
+            if let Some(box_minutes) = self.tasks.get(n).and_then(|task| task.minutes)
                 && t.seconds > 2.0 * 60.0 * box_minutes as f64
             {
                 lines.push(format!("Note: task {n} ran {} minutes, more than twice its timebox of {box_minutes}. The plan was cut too coarse there.", (t.seconds / 60.0).round()));
@@ -720,7 +720,7 @@ impl Runner<'_> {
             self.say(line);
         }
         let status = if escalated.is_empty() && merged == tasks.len() { 0 } else { ESCALATED };
-        let (tasks, text) = (tasks.len(), lines[0].clone());
+        let (tasks, text) = (tasks.len(), lines.first().cloned().unwrap_or_default());
         self.notify.send(&notify::Notice::RunEnd { plan: &self.plan_file, status, merged, tasks, escalated, text: &text });
         status
     }

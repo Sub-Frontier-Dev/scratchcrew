@@ -244,7 +244,7 @@ impl Indexer {
                 hits.push((quality, at, row));
             }
         }
-        hits.sort_by_key(|(quality, at, row)| (*quality, scopes[*at].rank, *at, row.qualified.len()));
+        hits.sort_by_key(|(quality, at, row)| (*quality, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
         hits
     }
 
@@ -280,10 +280,10 @@ impl Indexer {
             if !new.is_empty() {
                 let first = scopes.len();
                 scopes.extend(new);
-                found = self.definitions(&scopes[first..], &name, wanted).await.into_iter().map(|(q, at, row)| (q, at + first, row)).collect();
+                found = self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await.into_iter().map(|(q, at, row)| (q, at + first, row)).collect();
             }
         }
-        let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().map(|(q, at, row)| (q, at, &scopes[at], row)).collect();
+        let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().filter_map(|(q, at, row)| Some((q, at, scopes.get(at)?, row))).collect();
         if !hits.is_empty() {
             return Ok(definitions_found(&name, &hits, scopes.len(), indexed_note.as_deref()));
         }

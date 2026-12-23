@@ -59,8 +59,8 @@ fn names_file(text: &str, path: &str) -> bool {
     let inside = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     !path.is_empty()
         && text.match_indices(path).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
-            let mut after = text[at + path.len()..].chars();
+            let before = text.get(..at).and_then(|start| start.chars().next_back());
+            let mut after = text.get(at + path.len()..).unwrap_or_default().chars();
             let (next, second) = (after.next(), after.next());
             let goes_on = next.is_some_and(|c| inside(c) || c == '/') || (next == Some('.') && second.is_some_and(char::is_alphanumeric));
             !before.is_some_and(|c| inside(c) || c == '.') && !goes_on

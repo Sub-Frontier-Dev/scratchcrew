@@ -204,7 +204,7 @@ fn tell(folder: &Path, wrapper: Option<&str>, program: PathBuf, arguments: &[Str
     let done = tool::run(Command::new(&program).args(arguments).current_dir(folder))?;
     if !done.status.success() {
         let lines = tool::lines(&done);
-        bail!("{} failed:\n{}", program.display(), lines[..lines.len().min(12)].join("\n"));
+        bail!("{} failed:\n{}", program.display(), lines.get(..lines.len().min(12)).unwrap_or_default().join("\n"));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }

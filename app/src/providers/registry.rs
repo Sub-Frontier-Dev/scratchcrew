@@ -130,7 +130,7 @@ fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()>
     let mut start = [0; 2];
     let known = file.read(&mut start)?;
     file.rewind()?;
-    if start[..known] == *b"PK" {
+    if start.get(..known) == Some(b"PK".as_slice()) {
         let mut zip = zip::ZipArchive::new(file)?;
         for at in 0..zip.len() {
             let mut entry = zip.by_index(at)?;

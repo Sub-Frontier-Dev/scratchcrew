@@ -105,12 +105,11 @@ fn searched_pattern(words: &[&str]) -> Option<String> {
     static OPTION_WITH_VALUE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(-[tgABCmf]|--(type|glob|include|exclude|max-count|file|context|after-context|before-context))$").expect("a valid pattern"));
     let clean = |w: &str| w.trim_matches(|c| c == '\'' || c == '"').to_string();
-    for at in 0..words.len() {
-        let tool = words[at].rsplit('/').next().unwrap_or("");
+    for (at, first) in words.iter().enumerate() {
+        let tool = first.rsplit('/').next().unwrap_or("");
         if ["grep", "egrep", "rg", "ag", "ack"].contains(&tool) {
             let mut next = at + 1;
-            while next < words.len() && !words[next].chars().all(|c| ";&|".contains(c)) {
-                let word = words[next];
+            while let Some(word) = words.get(next).copied().filter(|word| !word.chars().all(|c| ";&|".contains(c))) {
                 if word == "-e" || word == "--regexp" {
                     return Some(clean(words.get(next + 1).unwrap_or(&"")));
                 }
@@ -120,7 +119,7 @@ fn searched_pattern(words: &[&str]) -> Option<String> {
                 }
             }
         } else if tool == "find"
-            && let Some(name) = words[at + 1..].iter().position(|w| *w == "-name" || *w == "-iname")
+            && let Some(name) = words.iter().skip(at + 1).position(|w| *w == "-name" || *w == "-iname")
         {
             let raw = clean(words.get(at + 2 + name).unwrap_or(&""));
             return Some(match raw.rsplit_once('.') {
@@ -156,21 +155,20 @@ fn jar_names(command: &str) -> Vec<String> {
     let in_run = |c: char| word(c) || matches!(c, '.' | '+' | '-');
     let mut names = Vec::new();
     let mut at = 0;
-    while at < chars.len() {
-        if !in_run(chars[at]) {
+    while let Some(&first) = chars.get(at) {
+        if !in_run(first) {
             at += 1;
             continue;
         }
         let start = at;
-        while at < chars.len() && in_run(chars[at]) {
-            at += 1;
-        }
-        if (start > 0 && chars[start - 1] == '*') || !chars[start].is_ascii_alphabetic() {
+        at += chars.iter().skip(at).take_while(|c| in_run(**c)).count();
+        let after_star = start.checked_sub(1).and_then(|before| chars.get(before)) == Some(&'*');
+        if after_star || !first.is_ascii_alphabetic() {
             continue;
         }
-        let end = (start + 5..=at).find(|&e| chars[e - 4..e] == ['.', 'j', 'a', 'r'] && chars.get(e).is_none_or(|&c| !word(c) && c != '-'));
+        let end = (start + 5..=at).find(|&e| chars.get(e - 4..e) == Some(&['.', 'j', 'a', 'r']) && chars.get(e).is_none_or(|&c| !word(c) && c != '-'));
         if let Some(end) = end {
-            let name: String = chars[start..end - 4].iter().collect();
+            let name: String = chars.iter().take(end - 4).skip(start).collect();
             names.push(name.strip_suffix("-sources").filter(|n| !n.is_empty()).map_or(name.clone(), str::to_string));
         }
     }

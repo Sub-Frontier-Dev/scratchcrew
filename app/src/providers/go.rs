@@ -205,8 +205,8 @@ fn candidates(path: &str, version: Option<&str>) -> Vec<(String, Option<String>)
     let major = version.and_then(|v| v.strip_prefix('v')).and_then(|v| v.split_once('.')).and_then(|(major, _)| major.parse::<u64>().ok()).filter(|m| *m >= 2);
     let mut tried = Vec::new();
     for end in (1..=parts.len()).rev() {
-        let module = parts[..end].join("/");
-        let has_major = module.rfind(['/', '.']).is_some_and(|at| module[at + 1..].strip_prefix('v').is_some_and(is_number));
+        let module = parts.get(..end).unwrap_or_default().join("/");
+        let has_major = module.rsplit_once(['/', '.']).is_some_and(|(_, last)| last.strip_prefix('v').is_some_and(is_number));
         if let (Some(major), Some(version), false) = (major, version, has_major) {
             tried.push((format!("{module}/v{major}"), Some(version.to_string())));
             tried.push((module.clone(), Some(format!("{version}+incompatible"))));

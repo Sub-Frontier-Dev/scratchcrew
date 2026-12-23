@@ -264,7 +264,7 @@ fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Ref
         }
     }
     let of = |folder: &PathBuf| Reference {
-        version: files::name(folder)[lower.len() + 1..].to_string(),
+        version: files::name(folder).get(lower.len() + 1..).unwrap_or_default().to_string(),
         dlls: files::entries(&folder.join("ref").join(format!("net{framework}")), |n| n.ends_with(".dll")),
     };
     Ok(found.iter().map(of).find(|r| !r.dlls.is_empty()))
@@ -345,7 +345,7 @@ fn restore(build: &Path) -> Result<Option<String>> {
         let done = tool::run(Command::new(dotnet()?).arg("restore").arg(files::name(&project)).current_dir(project.parent().unwrap_or(build)))?;
         if !done.status.success() && failure.is_none() {
             let lines = tool::lines(&done);
-            let last = lines[lines.len().saturating_sub(4)..].join(" ").replace(&build.display().to_string(), "the repository");
+            let last = lines.get(lines.len().saturating_sub(4)..).unwrap_or_default().join(" ").replace(&build.display().to_string(), "the repository");
             let text: String = last.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
             eprintln!("dotnet restore failed: {text}");
             failure = Some(text);

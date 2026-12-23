@@ -146,7 +146,8 @@ impl Repositories {
 
     /// Where this call looked, for an error message.
     pub fn tried(&self) -> String {
-        let problems = if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems[..self.problems.len().min(3)].join("; ")) };
+        let problems =
+            if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems.get(..self.problems.len().min(3)).unwrap_or_default().join("; ")) };
         format!(" Tried: {}.{problems}", self.urls.join(", "))
     }
 }
@@ -193,7 +194,8 @@ pub fn is_public(name: &str, version: &str) -> Result<bool> {
         None => [CENTRAL, GOOGLE, PLUGINS].map(String::from).to_vec(),
     };
     for (at, _) in name.rmatch_indices('.').take(3) {
-        let wanted = Coordinate { group: name[..at].into(), artifact: name[at + 1..].into(), version: version.into() };
+        let (group, artifact) = name.split_at(at);
+        let wanted = Coordinate { group: group.into(), artifact: artifact.strip_prefix('.').unwrap_or(artifact).into(), version: version.into() };
         let file = path(Path::new(""), &wanted, ".pom");
         for url in &urls {
             if registry::get(&format!("{url}/{}", file.display()))?.is_some() {

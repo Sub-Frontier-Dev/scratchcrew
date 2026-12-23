@@ -39,10 +39,11 @@ fn repository_place(raw: &str) -> Option<String> {
     }
     let start = HOSTS.iter().filter_map(|host| raw.find(host)).min()?;
     // The host stands alone, so `notgithub.com` and `github.com.example.org` are others.
-    if raw[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-') || raw[..start].ends_with('.') && !raw[..start].ends_with("www.") {
+    let (before, from_host) = raw.split_at(start);
+    if before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-') || before.ends_with('.') && !before.ends_with("www.") {
         return None;
     }
-    let mut parts = raw[start..].split(['/', ':', '#', '?']).filter(|p| !p.is_empty());
+    let mut parts = from_host.split(['/', ':', '#', '?']).filter(|p| !p.is_empty());
     let (host, owner, name) = (parts.next()?, parts.next()?, parts.next()?);
     let word = |text: &str| super::is_word(text, "_~", "._-~");
     let name = name.strip_suffix(".git").unwrap_or(name);

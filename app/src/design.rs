@@ -61,7 +61,7 @@ fn body(text: &str) -> Option<Vec<&str>> {
     let lines: Vec<&str> = text.lines().collect();
     let at = lines.iter().position(|l| plain(l).trim_end_matches(':').eq_ignore_ascii_case(SECTION))?;
     let ends = |l: &&str| l.starts_with("## ") || l.trim_start().starts_with('|') || skeleton::is_parts_line(l);
-    Some(lines[at + 1..].iter().copied().take_while(|l| !ends(l)).collect())
+    Some(lines.iter().skip(at + 1).copied().take_while(|l| !ends(l)).collect())
 }
 
 /// The design of a text, or what its form lacks. None for a text without a design.
@@ -93,7 +93,7 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
         Some((_, value)) if is_none(value) => {}
         Some((at, _)) => {
             let other_field = |l: &&&str| [PRECEDENT, SHAPE].iter().any(|name| field(&[**l], name).is_some());
-            let items: Vec<&str> = lines[at + 1..].iter().filter(|l| !l.trim().is_empty()).take_while(|l| !other_field(l)).map_while(|l| skeleton::list_item(l)).collect();
+            let items: Vec<&str> = lines.iter().skip(at + 1).filter(|l| !l.trim().is_empty()).take_while(|l| !other_field(l)).map_while(|l| skeleton::list_item(l)).collect();
             if items.is_empty() {
                 errors.push(format!("`{NEW}:` lists nothing below it, and does not say `{NONE}`"));
             }

@@ -227,7 +227,12 @@ struct Instructions {
 #[derive(Debug, Serialize)]
 struct Sessions {
     dir: PathBuf,
+    labels: BTreeMap<&'static str, String>,
 }
+
+/// The label of a session that holds the role of its worker. The reader of the session files takes
+/// the role from it.
+pub(crate) const ROLE_LABEL: &str = "role";
 
 #[derive(Debug, Serialize)]
 struct Limits {
@@ -679,7 +684,7 @@ pub fn worker(s: &Setup) -> Result<Part> {
         sandbox: Some(sandbox(s, &worker_dir)?),
         skills: Some(Skills { project: vec![".scratchcrew/skills".into(), ".agents/skills".into()], global: vec![home.join("skills"), "~/.agents/skills".into()] }),
         instructions: Some(Instructions { global: vec![home.join("AGENTS.md"), "~/.agents/AGENTS.md".into()] }),
-        sessions: w.sessions.clone().map(|dir| Sessions { dir }),
+        sessions: w.sessions.clone().map(|dir| Sessions { dir, labels: BTreeMap::from([(ROLE_LABEL, w.role.clone())]) }),
         limits: Some(Limits { turn_timeout_secs: hard.map(|secs| secs + BACKUP_MARGIN_SECS), command_wait_ms: command_wait_ms(s.command_wait_secs)? }),
         hooks: Some(hooks(s, &worker_dir, &run)?),
         tools: Some(tools),

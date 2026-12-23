@@ -415,9 +415,11 @@ mod tests {
             let folder = dir.join("sessions").join(format!("--w{n}--")).join(format!("session-{n}"));
             std::fs::create_dir_all(&folder).unwrap();
             let lines = [
-                format!(r#"{{"type":"session","id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}"}}"#),
-                r#"{"type":"step/start","time":1001000,"data":{}}"#.to_string(),
-                format!(r#"{{"type":"assistant/message","time":1002000,"data":{{"usage":{{"inputTokens":5,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#),
+                format!(
+                    r#"{{"type":"session","version":4,"id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}","isSeeded":false,"delegationDepth":0,"labels":{{"role":"{role}"}}}}"#
+                ),
+                r#"{"seq":1,"type":"step/start","time":1001000,"data":{"turn":1,"step":1}}"#.to_string(),
+                format!(r#"{{"seq":1,"type":"assistant/message","time":1002000,"data":{{"usage":{{"inputTokens":5,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#),
             ];
             std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
             events.push_str(&format!(r#"{{"time":1000,"event":"start","id":"w-{n}","role":"{role}","model":"m"}}"#));
@@ -461,8 +463,8 @@ mod tests {
         let quiet = dir.join("sessions/--w3--/session-3");
         std::fs::create_dir_all(&quiet).unwrap();
         let lines = [
-            r#"{"type":"session","id":"session-3","createdAt":1000000,"cwd":"/w/coder-AbC123"}"#,
-            r#"{"type":"tool/call","time":1001000,"data":{"callId":"c1","name":"bash","arguments":"{\"command\": \"make test\"}"}}"#,
+            r#"{"type":"session","version":4,"id":"session-3","createdAt":1000000,"cwd":"/w/coder-AbC123","isSeeded":false,"delegationDepth":0,"labels":{"role":"coder"}}"#,
+            r#"{"seq":1,"type":"tool/call","time":1001000,"data":{"turn":1,"step":1,"callId":"c1","name":"bash","arguments":"{\"command\": \"make test\"}"}}"#,
         ];
         std::fs::write(quiet.join("session.v4.jsonl"), lines.join("\n")).unwrap();
         let events = [
@@ -494,9 +496,11 @@ mod tests {
         let folder = dir.join("sessions").join(format!("--w{n}--")).join(format!("session-{n}"));
         std::fs::create_dir_all(&folder).unwrap();
         let lines = [
-            format!(r#"{{"type":"session","id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}"}}"#),
-            r#"{"type":"step/start","time":1001000,"data":{}}"#.to_string(),
-            format!(r#"{{"type":"assistant/message","time":1002000,"data":{{"usage":{usage},"message":{{"content":{content}}}}}}}"#),
+            format!(
+                r#"{{"type":"session","version":4,"id":"session-{n}","createdAt":1000000,"cwd":"/w/{role}-AbC12{n}","isSeeded":false,"delegationDepth":0,"labels":{{"role":"{role}"}}}}"#
+            ),
+            r#"{"seq":1,"type":"step/start","time":1001000,"data":{"turn":1,"step":1}}"#.to_string(),
+            format!(r#"{{"seq":1,"type":"assistant/message","time":1002000,"data":{{"usage":{usage},"message":{{"content":{content}}}}}}}"#),
         ];
         std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
     }
@@ -557,26 +561,31 @@ mod tests {
         let folder = dir.join("sessions").join(group).join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let mut lines = vec![
-            format!(r#"{{"type":"session","id":"{name}","createdAt":{created}000,"cwd":"/w/senior-AbC123"}}"#),
-            format!(r#"{{"type":"turn/start","time":{created}000,"data":{{"turn":1}}}}"#),
-            format!(r#"{{"type":"request/header","time":{created}000,"data":{{"header":{{"config":{{"model":"{model}"}}}}}}}}"#),
-            format!(r#"{{"type":"step/start","time":{created}000,"data":{{}}}}"#),
-            format!(r#"{{"type":"assistant/message","time":{}000,"data":{{"usage":{{"inputTokens":7,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#, created + 1),
+            format!(
+                r#"{{"type":"session","version":4,"id":"{name}","createdAt":{created}000,"cwd":"/w/senior-AbC123","isSeeded":false,"delegationDepth":0,"labels":{{"role":"senior"}}}}"#
+            ),
+            format!(r#"{{"seq":1,"type":"turn/start","time":{created}000,"data":{{"turn":1}}}}"#),
+            format!(r#"{{"seq":1,"type":"request/header","time":{created}000,"data":{{"header":{{"config":{{"provider":"p","model":"{model}"}}}}}}}}"#),
+            format!(r#"{{"seq":1,"type":"step/start","time":{created}000,"data":{{"turn":1,"step":1}}}}"#),
+            format!(
+                r#"{{"seq":1,"type":"assistant/message","time":{}000,"data":{{"usage":{{"inputTokens":7,"outputTokens":{output}}},"message":{{"content":[]}}}}}}"#,
+                created + 1
+            ),
         ];
         lines.extend(more.iter().cloned());
-        lines.push(format!(r#"{{"type":"turn/end","time":{}000,"data":{{"reason":{{"kind":"completed"}},"turn":1}}}}"#, created + 2));
+        lines.push(format!(r#"{{"seq":1,"type":"turn/end","time":{}000,"data":{{"reason":{{"kind":"completed"}},"turn":1}}}}"#, created + 2));
         std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
     }
 
     fn catalog(child: &str, time: u64, tool: &str) -> String {
-        format!(r#"{{"type":"subagent/catalog","time":{time}000,"data":{{"childId":"{child}","tool":"{tool}","name":"n","label":"l","mode":"continuable","version":3}}}}"#)
+        format!(r#"{{"seq":1,"type":"subagent/catalog","time":{time}000,"data":{{"childId":"{child}","tool":"{tool}","name":"n","label":"l","mode":"continuable","version":3}}}}"#)
     }
 
     /// A planner starts a helper at once. A senior in its own work tree starts two later, and one of
     /// them starts a helper of its own. A second worker continues the session of the planner late in
     /// the run and starts one more.
     fn run_with_helpers(dir: &std::path::Path) -> Arc<Dash> {
-        let late = "{\"type\":\"turn/start\",\"time\":1500000,\"data\":{\"turn\":2}}\n".to_string() + &catalog("0e-late", 1501, "start_researcher");
+        let late = "{\"seq\":1,\"type\":\"turn/start\",\"time\":1500000,\"data\":{\"turn\":2}}\n".to_string() + &catalog("0e-late", 1501, "start_researcher");
         write_agent(dir, "--w-main--", "session-plan", 1000, "big", 100, &[catalog("0a-first", 1001, "start_researcher"), late]);
         write_agent(dir, "--w-main--", "0a-first", 1001, "small", 10, &[]);
         write_agent(dir, "--w-main--", "0e-late", 1501, "small", 50, &[]);

@@ -374,6 +374,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     assert_eq!(mcp["headers"]["X-Scratchcrew-Work"], "/w/tree");
     assert_eq!(part["limits"]["turn_timeout_secs"], 900 + BACKUP_MARGIN_SECS);
     assert_eq!(part["sessions"]["dir"], "/h/.scratchcrew/sessions/--w--");
+    assert_eq!(part["sessions"]["labels"], json!({"role": "coder"}), "the session of a worker carries its role");
     assert_eq!(part["sandbox"]["failure_signatures"], json!(["bwrap: ", "scratchcrew-sandbox: "]), "a failure of the runner is one of the sandbox");
     assert_eq!(part["sandbox"]["hidden"], json!(["/home/u"]));
     assert_eq!(part["sandbox"]["shown"], json!(["/home/u/.cargo/bin", "/home/u/.cache/scratchcrew/cargo/registry"]));

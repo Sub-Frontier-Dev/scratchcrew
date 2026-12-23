@@ -103,12 +103,14 @@ fn squeezed(text: &str) -> String {
 
 /// The names that people use for a library, from its name in the registry and from its repository.
 fn names(library: &Origin) -> Vec<&str> {
-    let last = |text: &'_ str| text.rfind(['/', '.', ':']).map_or(0, |at| at + 1);
+    fn last(text: &str) -> &str {
+        text.rsplit(['/', '.', ':']).next().unwrap_or(text)
+    }
     let name = library.name.as_str();
     // The scope of a package is often the name of the project.
     let scope = name.strip_prefix('@').and_then(|n| n.split('/').next());
-    let repository = library.repository.as_deref().map(|r| &r[last(r)..]);
-    [repository, scope, Some(&name[last(name)..]), Some(name)].into_iter().flatten().filter(|n| n.len() > 1).collect()
+    let repository = library.repository.as_deref().map(last);
+    [repository, scope, Some(last(name)), Some(name)].into_iter().flatten().filter(|n| n.len() > 1).collect()
 }
 
 fn is_repository(found: &Found, library: &Origin) -> bool {

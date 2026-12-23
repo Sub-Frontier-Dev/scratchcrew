@@ -78,8 +78,8 @@ fn fits(rule: &str, path: &str) -> bool {
         if is_whole && at + 1 == parts.len() {
             return rest.ends_with(part);
         }
-        let Some(found) = rest.find(part) else { return false };
-        rest = &rest[found + part.len()..];
+        let Some((_, after)) = rest.split_once(part) else { return false };
+        rest = after;
     }
     !is_whole || rest.is_empty()
 }

@@ -66,7 +66,7 @@ struct Ticket<'a> {
 
 impl Drop for Ticket<'_> {
     fn drop(&mut self) {
-        if let Some(lease) = self.pool.table()[self.slot].as_mut() {
+        if let Some(lease) = self.pool.table().get_mut(self.slot).and_then(Option::as_mut) {
             lease.active = lease.active.saturating_sub(1);
             lease.last_used = Instant::now();
         }
@@ -90,6 +90,11 @@ impl Pool {
         }
     }
 
+    /// The browser of a slot. The list of the slots is made once, and a ticket names a slot of it.
+    fn slot(&self, at: usize) -> &Slot {
+        self.slots.get(at).expect("a ticket names a slot of this pool")
+    }
+
     fn table(&self) -> std::sync::MutexGuard<'_, Vec<Option<Lease>>> {
         self.leases.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -102,7 +107,7 @@ impl Pool {
         let now = Instant::now();
         let mut table = self.table();
         if let Some(i) = table.iter().position(|l| l.as_ref().is_some_and(|l| l.owner == owner && !l.closing)) {
-            if let Some(lease) = table[i].as_mut() {
+            if let Some(lease) = table.get_mut(i).and_then(Option::as_mut) {
                 lease.active += 1;
             }
             return Some(Ticket { pool: self, slot: i, reset: false });
@@ -112,7 +117,7 @@ impl Pool {
             Some(i) => (i, false),
             None => (table.iter().position(|l| l.as_ref().is_some_and(|l| self.expired(l, now)))?, true),
         };
-        table[slot] = Some(Lease { owner: owner.to_string(), last_used: now, held_until: now, active: 1, closing: false });
+        *table.get_mut(slot)? = Some(Lease { owner: owner.to_string(), last_used: now, held_until: now, active: 1, closing: false });
         Some(Ticket { pool: self, slot, reset })
     }
 
@@ -135,7 +140,7 @@ impl Pool {
     fn start_closing(&self, pick: impl Fn(&Lease) -> bool) -> Option<usize> {
         let mut table = self.table();
         let i = table.iter().position(|l| l.as_ref().is_some_and(|l| l.active == 0 && !l.closing && pick(l)))?;
-        if let Some(lease) = table[i].as_mut() {
+        if let Some(lease) = table.get_mut(i).and_then(Option::as_mut) {
             lease.closing = true;
         }
         Some(i)
@@ -146,7 +151,9 @@ impl Pool {
         if let Err(e) = self.call(slot, "browser_close", JsonObject::new()).await {
             tracing::debug!("could not close browser {}: {e}", slot + 1);
         }
-        self.table()[slot] = None;
+        if let Some(lease) = self.table().get_mut(slot) {
+            *lease = None;
+        }
     }
 
     pub async fn release(&self, owner: &str) {
@@ -164,11 +171,11 @@ impl Pool {
 
     pub async fn shutdown(&self) {
         for i in 0..self.slots.len() {
-            if self.table()[i].is_some() {
+            if self.table().get(i).is_some_and(Option::is_some) {
                 #[expect(clippy::let_underscore_must_use, reason = "the connection ends next, with or without a closed page")]
                 let _ = self.call(i, "browser_close", JsonObject::new()).await;
             }
-            if let Some(connection) = self.slots[i].connection.lock().await.take() {
+            if let Some(connection) = self.slot(i).connection.lock().await.take() {
                 #[expect(clippy::let_underscore_must_use, reason = "a connection that is gone already needs no end")]
                 let _ = connection.cancel().await;
             }
@@ -176,7 +183,7 @@ impl Pool {
     }
 
     async fn connect(&self, slot: usize) -> Result<Connection, String> {
-        let address = self.slots[slot].settings.mcp.clone();
+        let address = self.slot(slot).settings.mcp.clone();
         let transport = StreamableHttpClientTransport::from_uri(address.clone());
         match tokio::time::timeout(Duration::from_secs(15), ().serve(transport)).await {
             Ok(Ok(connection)) => Ok(connection),
@@ -188,7 +195,7 @@ impl Pool {
     async fn call(&self, slot: usize, name: &str, arguments: JsonObject) -> Result<CallToolResult, String> {
         // Calls that are safe to send twice, for example after a container restart.
         let repeatable = matches!(name, "browser_navigate" | "browser_snapshot" | "browser_close" | "browser_evaluate");
-        let mut connection = self.slots[slot].connection.lock().await;
+        let mut connection = self.slot(slot).connection.lock().await;
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -221,7 +228,7 @@ impl Pool {
             .get_or_try_init(|| async {
                 let mut last = "no browser is configured".to_string();
                 for slot in 0..self.slots.len() {
-                    let mut connection = self.slots[slot].connection.lock().await;
+                    let mut connection = self.slot(slot).connection.lock().await;
                     if connection.is_none() {
                         match self.connect(slot).await {
                             Ok(open) => *connection = Some(open),
@@ -267,7 +274,7 @@ impl Pool {
 
         let ticket = self.acquire(owner).await?;
         let slot = ticket.slot;
-        let _operation = self.slots[slot].operation.lock().await;
+        let _operation = self.slot(slot).operation.lock().await;
         if ticket.reset {
             #[expect(clippy::let_underscore_must_use, reason = "a slot without an open page has nothing to close")]
             let _ = self.call(slot, "browser_close", JsonObject::new()).await;
@@ -298,7 +305,7 @@ impl Pool {
                 self.hold_for_person(slot);
                 note = format!(
                     "\n\nA person must solve this challenge. Browser screen: {}\nYour browser stays reserved. Call browser_snapshot again later.",
-                    self.slots[slot].settings.viewer
+                    self.slot(slot).settings.viewer
                 );
             }
         }
@@ -311,11 +318,11 @@ impl Pool {
     /// read it, so put the snapshot text in its place.
     async fn with_snapshot(&self, slot: usize, text: String) -> String {
         let Some(link) = text.find("- [Snapshot](") else { return text };
-        let head = text[..link].trim_end_matches("### Snapshot\n").to_string();
+        let head = text.split_at(link).0.trim_end_matches("### Snapshot\n").to_string();
         match self.call(slot, "browser_snapshot", JsonObject::new()).await {
             Ok(snapshot) => {
                 let body = text_of(&snapshot);
-                let body = body.find("### Snapshot").map_or(body.as_str(), |i| &body[i..]);
+                let body = body.find("### Snapshot").and_then(|i| body.get(i..)).unwrap_or(body.as_str());
                 format!("{head}{body}")
             }
             Err(e) => format!("{head}(no snapshot: {e})"),
@@ -324,7 +331,7 @@ impl Pool {
 
     fn hold_for_person(&self, slot: usize) {
         let now = Instant::now();
-        if let Some(lease) = self.table()[slot].as_mut() {
+        if let Some(lease) = self.table().get_mut(slot).and_then(Option::as_mut) {
             lease.held_until = now + self.hold;
         }
         let mut notices = self.notices.lock().unwrap_or_else(|p| p.into_inner());
@@ -332,7 +339,7 @@ impl Pool {
             return;
         }
         notices.insert(slot, now);
-        let viewer = &self.slots[slot].settings.viewer;
+        let viewer = &self.slot(slot).settings.viewer;
         tracing::warn!("browser {} shows a challenge, solve it at {viewer}", slot + 1);
         if self.notify {
             let sent = tokio::process::Command::new("notify-send").args(["scratchcrew: solve a browser challenge", viewer]).spawn();
@@ -349,7 +356,7 @@ impl Pool {
         let ticket = self.acquire(&owner).await?;
         let slot = ticket.slot;
         let outcome = {
-            let _operation = self.slots[slot].operation.lock().await;
+            let _operation = self.slot(slot).operation.lock().await;
             if ticket.reset {
                 #[expect(clippy::let_underscore_must_use, reason = "a slot without an open page has nothing to close")]
                 let _ = self.call(slot, "browser_close", JsonObject::new()).await;
@@ -362,7 +369,7 @@ impl Pool {
                 self.release(&owner).await;
                 Ok(page)
             }
-            Ok(None) => Err(format!("the site shows a challenge. A person must solve it at {}. Then call web_fetch again.", self.slots[slot].settings.viewer)),
+            Ok(None) => Err(format!("the site shows a challenge. A person must solve it at {}. Then call web_fetch again.", self.slot(slot).settings.viewer)),
             Err(e) => {
                 self.release(&owner).await;
                 Err(e)
@@ -440,8 +447,8 @@ pub fn text_of(result: &CallToolResult) -> String {
 }
 
 fn result_value(text: &str) -> Option<Value> {
-    let start = text.find("### Result\n")? + "### Result\n".len();
-    serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>().next()?.ok()
+    let (_, result) = text.split_once("### Result\n")?;
+    serde_json::Deserializer::from_str(result).into_iter::<Value>().next()?.ok()
 }
 
 fn line_value(text: &str, prefix: &str) -> Option<String> {
@@ -450,7 +457,7 @@ fn line_value(text: &str, prefix: &str) -> Option<String> {
 
 fn challenge_in(text: &str) -> bool {
     let title = line_value(text, "- Page Title: ").unwrap_or_default();
-    let snapshot = text.find("### Snapshot").map_or("", |i| &text[i..]);
+    let snapshot = text.find("### Snapshot").and_then(|i| text.get(i..)).unwrap_or("");
     fetch::challenge_marker(&title, snapshot).is_some()
 }
 

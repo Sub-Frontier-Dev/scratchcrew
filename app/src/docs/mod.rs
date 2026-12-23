@@ -700,8 +700,9 @@ fn excerpt(text: &str, question: &str, most: usize) -> (String, bool) {
     let lines: Vec<(&str, String)> = text.lines().map(|l| (l, l.to_lowercase())).collect();
     let end = |start: usize| {
         let mut size = 0;
-        lines[start..]
+        lines
             .iter()
+            .skip(start)
             .take_while(|(l, _)| {
                 size += l.len() + 1;
                 size <= most
@@ -709,9 +710,9 @@ fn excerpt(text: &str, question: &str, most: usize) -> (String, bool) {
             .count()
             + start
     };
-    let value = |start: usize| words.iter().filter(|w| lines[start..end(start)].iter().any(|(_, l)| l.contains(w.as_str()))).count();
+    let value = |start: usize| words.iter().filter(|w| lines.get(start..end(start)).unwrap_or_default().iter().any(|(_, l)| l.contains(w.as_str()))).count();
     let best = (0..lines.len()).max_by_key(|start| (value(*start), std::cmp::Reverse(*start))).unwrap_or(0);
-    let chosen = lines[best..end(best)].iter().map(|(l, _)| *l).collect::<Vec<_>>().join("\n");
+    let chosen = lines.get(best..end(best)).unwrap_or_default().iter().map(|(l, _)| *l).collect::<Vec<_>>().join("\n");
     if chosen.trim().is_empty() { (text.chars().take(most).collect(), false) } else { (chosen, false) }
 }
 

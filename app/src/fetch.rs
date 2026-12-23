@@ -263,18 +263,18 @@ fn keep_bylines(html: &str) -> String {
     let head = lower
         .match_indices("<head")
         .find(|(i, _)| matches!(lower.as_bytes().get(i + 5), Some(b'>' | b' ' | b'\n' | b'\t' | b'\r')))
-        .and_then(|(i, _)| lower[i..].find('>').map(|j| i + j + 1));
-    let at = head.unwrap_or(0);
-    format!("{}{PLACEHOLDER}{}", &html[..at], &html[at..])
+        .and_then(|(i, _)| lower.get(i..)?.find('>').map(|j| i + j + 1));
+    let (before, after) = html.split_at_checked(head.unwrap_or(0)).unwrap_or(("", html));
+    format!("{before}{PLACEHOLDER}{after}")
 }
 
 fn title_of(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
-    let Some(start) = lower.find("<title").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)) else {
+    let Some(start) = lower.find("<title").and_then(|i| lower.get(i..)?.find('>').map(|j| i + j + 1)) else {
         return String::new();
     };
-    let end = lower[start..].find("</title").map_or(start, |i| start + i);
-    html[start..end].trim().to_string()
+    let end = lower.get(start..).and_then(|rest| rest.find("</title")).map_or(start, |i| start + i);
+    html.get(start..end).unwrap_or_default().trim().to_string()
 }
 
 pub fn challenge_marker(title: &str, text: &str) -> Option<&'static str> {
@@ -341,12 +341,12 @@ pub fn find(text: &str, word: &str, max: usize) -> String {
         if room < 200 {
             break;
         }
-        let piece: String = lines[*from..*to].concat().chars().take(room).collect();
-        out += &format!("[at character {}]\n{}\n\n", at[*from], piece.trim_end());
+        let piece: String = lines.get(*from..*to).unwrap_or_default().concat().chars().take(room).collect();
+        out += &format!("[at character {}]\n{}\n\n", at.get(*from).copied().unwrap_or_default(), piece.trim_end());
         shown += 1;
     }
     if shown < places.len() {
-        let rest: Vec<String> = places[shown..].iter().take(20).map(|(from, _)| at[*from].to_string()).collect();
+        let rest: Vec<String> = places.iter().skip(shown).take(20).filter_map(|(from, _)| at.get(*from)).map(usize::to_string).collect();
         out += &format!("{} more places, at characters {}.\n", places.len() - shown, rest.join(", "));
     }
     out

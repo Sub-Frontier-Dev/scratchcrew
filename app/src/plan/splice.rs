@@ -106,7 +106,7 @@ pub(crate) fn numbers_are_unique(plan: &str) -> bool {
 }
 
 fn replaced(new: &str, old: &str) -> String {
-    let tail = &old[old.trim_end().len()..];
+    let tail = old.strip_prefix(old.trim_end()).unwrap_or_default();
     format!("{}{}", new.trim_end(), if tail.is_empty() { "\n" } else { tail })
 }
 
@@ -232,8 +232,8 @@ pub(crate) mod tests {
 
     fn without(text: &str, from: &str, to: &str) -> String {
         let start = text.find(from).unwrap();
-        let end = start + text[start..].find(to).unwrap();
-        format!("{}{}", &text[..start], &text[end..])
+        let (before, rest) = text.split_at(start);
+        format!("{before}{}", rest.get(rest.find(to).unwrap()..).unwrap())
     }
 
     pub(crate) fn broken() -> String {

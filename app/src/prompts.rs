@@ -58,10 +58,10 @@ pub struct Persona {
 fn strip_comments(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
-    while let Some(start) = rest.find("<!--") {
-        out.push_str(&rest[..start]);
-        match rest[start..].find("-->") {
-            Some(end) => rest = &rest[start + end + 3..],
+    while let Some((before, comment)) = rest.find("<!--").and_then(|start| rest.split_at_checked(start)) {
+        out.push_str(before);
+        match comment.find("-->").and_then(|end| comment.get(end + 3..)) {
+            Some(behind) => rest = behind,
             None => return out,
         }
     }
@@ -71,10 +71,7 @@ fn strip_comments(text: &str) -> String {
 
 fn strip_front_matter(text: &str) -> &str {
     let Some(body) = text.strip_prefix("---\n") else { return text };
-    match body.find("\n---\n") {
-        Some(end) => &body[end + 5..],
-        None => text,
-    }
+    body.split_once("\n---\n").map_or(text, |(_, behind)| behind)
 }
 
 fn skill_file(worker_dir: &Path, name: &str) -> PathBuf {
@@ -133,14 +130,12 @@ pub fn skill_folder(worker_dir: &Path, dir: &Path, show: &[String], hide: &[Stri
 pub fn parts(template: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut rest = template;
-    while let Some(at) = rest.find("<!-- part ") {
-        let after = &rest[at + "<!-- part ".len()..];
-        let Some(close) = after.find("-->") else { break };
-        let name = after[..close].trim();
-        let body_start = &after[close + 3..];
+    while let Some((_, after)) = rest.split_once("<!-- part ") {
+        let Some((name, body_start)) = after.split_once("-->") else { break };
         let end = body_start.find("<!-- part ").unwrap_or(body_start.len());
-        out.push((name, &body_start[..end]));
-        rest = &body_start[end..];
+        let Some((body, behind)) = body_start.split_at_checked(end) else { break };
+        out.push((name.trim(), body));
+        rest = behind;
     }
     out
 }
@@ -150,13 +145,12 @@ pub fn parts(template: &str) -> Vec<(&str, &str)> {
 pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut out = String::new();
     let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        match after.find('}').map(|close| (&after[..close], close)).and_then(|(name, close)| values.iter().find(|(n, _)| *n == name).map(|(_, v)| (v, close))) {
-            Some((value, close)) => {
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        match after.split_once('}').and_then(|(name, behind)| values.iter().find(|(n, _)| *n == name).map(|(_, v)| (v, behind))) {
+            Some((value, behind)) => {
                 out.push_str(value);
-                rest = &after[close + 1..];
+                rest = behind;
             }
             None => {
                 out.push('{');
@@ -223,7 +217,7 @@ mod tests {
     fn every_role_has_a_prompt() {
         for role in crate::roles::BUILT_IN {
             let persona = load(&shipped(), role).unwrap();
-            assert!(persona.text.starts_with("You are a"), "{role}: {}", &persona.text[..40]);
+            assert!(persona.text.starts_with("You are a"), "{role}: {}", persona.text.chars().take(40).collect::<String>());
             assert!(persona.text.contains("Status: done"), "{role} lacks the report rules");
             assert!(!persona.text.contains("<!--"), "{role} has a comment left");
         }

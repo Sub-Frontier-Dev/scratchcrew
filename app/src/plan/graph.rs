@@ -72,7 +72,9 @@ impl Graph {
         let by: BTreeMap<u64, &Node> = self.nodes.iter().map(|n| (n.number, n)).collect();
         let Some(end) = levels.iter().max_by_key(|(n, l)| (**l, std::cmp::Reverse(**n))).map(|(n, _)| *n) else { return Vec::new() };
         let mut chain = vec![end];
-        while let Some(before) = by.get(chain.last().expect("a task")).and_then(|n| n.depends.iter().copied().max_by_key(|d| (levels[d], std::cmp::Reverse(*d)))) {
+        while let Some(before) =
+            by.get(chain.last().expect("a task")).and_then(|n| n.depends.iter().copied().max_by_key(|d| (levels.get(d).copied().unwrap_or_default(), std::cmp::Reverse(*d))))
+        {
             chain.push(before);
         }
         chain.reverse();
@@ -120,8 +122,9 @@ impl Graph {
         let ancestors: BTreeMap<u64, BTreeSet<u64>> = self.nodes.iter().map(|n| (n.number, self.ancestors(n.number))).collect();
         let mut out = Vec::new();
         for (at, a) in self.nodes.iter().enumerate() {
-            for b in &self.nodes[at + 1..] {
-                let ordered = ancestors[&b.number].contains(&a.number) || ancestors[&a.number].contains(&b.number);
+            for b in self.nodes.iter().skip(at + 1) {
+                let above = |low: &Node, high: &Node| ancestors.get(&low.number).is_some_and(|all| all.contains(&high.number));
+                let ordered = above(b, a) || above(a, b);
                 if let Some(file) = a.files.intersection(&b.files).next().filter(|_| !ordered) {
                     out.push((a.number, b.number, file.clone()));
                 }

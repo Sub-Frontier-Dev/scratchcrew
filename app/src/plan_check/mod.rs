@@ -84,7 +84,7 @@ fn forbids_text(command: &str) -> bool {
     const SEARCHES: [&str; 4] = ["grep", "rg", "ag", "ack"];
     let words: Vec<&str> = command.split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|w| !w.is_empty()).collect();
     let search = |w: &str| SEARCHES.contains(&w.trim_start_matches("$(").rsplit('/').next().unwrap_or(w));
-    let negated = words.windows(2).any(|w| w[0] == "!" && search(w[1])) || words.windows(3).any(|w| w[0] == "!" && w[1] == "git" && w[2] == "grep");
+    let negated = words.windows(2).any(|w| matches!(w, ["!", word] if search(word))) || words.windows(3).any(|w| matches!(w, ["!", "git", "grep"]));
     let searches = words.iter().any(|w| search(w)) || command.contains("git grep");
     let none_found = ["-eq 0", "== 0", "test -z", "[ -z", "[[ -z"].iter().any(|form| command.contains(form));
     let hit_fails = command.contains("then exit 1") || command.contains("&& exit 1") || command.contains("&& false");
@@ -314,7 +314,7 @@ fn case_lines(text: &str) -> Vec<(&'static str, String)> {
 
 fn names_finding(line: &str) -> bool {
     let lower = line.to_lowercase();
-    lower.match_indices("finding").any(|(at, word)| lower[at + word.len()..].trim_start().starts_with(|c: char| c.is_ascii_digit()))
+    lower.split("finding").skip(1).any(|behind| behind.trim_start().starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// The case lines that a revision changed, from the plan `before` to the plan `after`. A rule of a
@@ -356,16 +356,14 @@ fn named_paths(text: &str) -> BTreeSet<&str> {
 /// task 12`. A task named as a pattern, as in `same as Task 4`, is a ticket to copy, not its work.
 fn named_tasks(text: &str) -> BTreeSet<u64> {
     let mut found = BTreeSet::new();
-    for (at, _) in text.match_indices("ask ") {
-        let before = &text[..at];
-        if !before.ends_with(['T', 't']) || before[..before.len() - 1].chars().last().is_some_and(char::is_alphanumeric) {
-            continue;
-        }
-        let after = &text[at + 4..];
+    for (at, word) in text.match_indices("ask ") {
+        let (Some(before), Some(after)) = (text.get(..at), text.get(at + word.len()..)) else { continue };
+        // The text in front of the word `Task`, which must start a word.
+        let Some(before) = before.strip_suffix(['T', 't']).filter(|b| !b.ends_with(char::is_alphanumeric)) else { continue };
         let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-        let rest = &after[digits.len()..];
+        let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
         let owned = rest.starts_with("'s") || rest.starts_with("\u{2019}s");
-        let source = before[..before.len() - 1].trim_end().to_lowercase().ends_with("from");
+        let source = before.trim_end().to_lowercase().ends_with("from");
         if let (Ok(number), true) = (digits.parse(), owned || source) {
             found.insert(number);
         }
@@ -489,11 +487,12 @@ pub fn check_review(text: &str, review: &str) -> Vec<String> {
             continue;
         }
         let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
-        if !inside || !line.trim_start().starts_with('|') || cells.len() < 3 {
+        let [number, fixed, how, ..] = cells.as_slice() else { continue };
+        if !inside || !line.trim_start().starts_with('|') {
             continue;
         }
-        let Some(finding) = plan::numbers(cells[0]).first().copied() else { continue };
-        rows.insert(finding, (fixed_in(cells[1]), cells[2].trim_matches(['`', '*', ' ']).to_string()));
+        let Some(finding) = plan::numbers(number).first().copied() else { continue };
+        rows.insert(finding, (fixed_in(fixed), how.trim_matches(['`', '*', ' ']).to_string()));
     }
     let mut errors = Vec::new();
     for n in wanted {
@@ -527,7 +526,7 @@ fn fixed_in(cell: &str) -> Vec<u64> {
         if word != "task" && word != "tasks" {
             continue;
         }
-        let named = words[at + 1..].iter().filter(|w| *w != "and" && *w != "or").map_while(|w| w.parse::<u64>().ok());
+        let named = words.iter().skip(at + 1).filter(|w| *w != "and" && *w != "or").map_while(|w| w.parse::<u64>().ok());
         tasks.extend(named);
     }
     tasks
@@ -643,12 +642,12 @@ fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings) {
 /// fallback before `;` or a new line is the usual form of a cleanup and does not count.
 fn masks_failure(command: &str) -> bool {
     command.match_indices("||").any(|(at, _)| {
-        let rest = command[at + 2..].trim_start();
+        let rest = command.get(at + 2..).unwrap_or_default().trim_start();
         let first = rest.split_whitespace().next().unwrap_or_default().trim_end_matches([';', ')']);
         if !(matches!(first, "true" | "echo" | ":" | "printf") || rest.starts_with("exit 0")) {
             return false;
         }
-        !matches!(rest.find([';', '\n', '&', ')']).map(|end| rest.as_bytes()[end]), Some(b';' | b'\n'))
+        !matches!(rest.chars().find(|c| matches!(c, ';' | '\n' | '&' | ')')), Some(';' | '\n'))
     })
 }
 

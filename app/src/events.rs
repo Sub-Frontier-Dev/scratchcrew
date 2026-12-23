@@ -20,7 +20,8 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    Start(Start),
+    /// Boxed, because a start holds far more than any other event.
+    Start(Box<Start>),
     Session {
         id: String,
         session: String,
@@ -151,7 +152,7 @@ pub fn read(path: &Path, since: f64) -> Vec<Line> {
 /// as a worker id names one start.
 pub fn start_of(path: &Path, id: &str, since: f64) -> Option<Start> {
     read(path, since).into_iter().rev().find_map(|line| match line.event {
-        Event::Start(start) if start.id == id => Some(start),
+        Event::Start(start) if start.id == id => Some(*start),
         Event::Start(_) | Event::Session { .. } | Event::Task { .. } | Event::State { .. } | Event::Index { .. } | Event::Review { .. } | Event::Merge { .. } | Event::End(_) => {
             None
         }
@@ -180,7 +181,7 @@ mod tests {
         let counts = Map::from_iter([("requests", 4), ("input", 10), ("hand_reads", 2)].map(|(name, count)| (name.to_string(), Value::from(count))));
         let end = End { id: "w-1".into(), status: Some(0), seconds: Some(60), report: Some("done".into()), counts, ..End::default() };
         let events = [
-            Event::Start(start),
+            Event::Start(Box::new(start)),
             Event::Session { id: "w-1".into(), session: "session-a".into() },
             Event::Review { id: Some("w-1".into()), task_no: None, round: 1, verdict: Some("approve".into()), reviewer: None },
             Event::State { id: None, task_no: 3, state: "review".into() },
@@ -200,7 +201,7 @@ mod tests {
         // A line with numbers for digits and null for empty values is read too.
         let old = r#"{"time": 1.5, "event": "start", "id": "w-1", "pid": 42, "run": "/r", "parent": null, "role": "coder", "model": "m", "task": "/t.md", "task_no": null, "plan": null, "worktree": "/w", "sessions": "/s", "mark": "scratchcrew-worker w-1", "session": null, "retry": 0, "review": 0}"#;
         let line: Line = serde_json::from_str(old).unwrap();
-        assert!(matches!(line.event, Event::Start(Start { pid: Some(42), ticks: None, .. })));
+        assert!(matches!(line.event, Event::Start(ref start) if start.pid == Some(42) && start.ticks.is_none()));
         let end = r#"{"time": 2.0, "event": "end", "id": "w-1", "status": 0, "seconds": 60, "session": "s", "report": null, "requests": 3, "hand_reads": 1}"#;
         let Event::End(end) = serde_json::from_str::<Line>(end).unwrap().event else { panic!("an end") };
         assert_eq!((end.count("requests"), end.count("hand_reads")), (Some(3), Some(1)));
@@ -210,9 +211,9 @@ mod tests {
     #[test]
     fn a_start_names_the_time_of_its_steps_and_an_old_line_has_none() {
         let setup = Setup { model_ms: 12, index_ms: 3400, sandbox_ms: 80, launch_ms: 150 };
-        let line = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), setup: Some(Box::new(setup)), ..Start::default() })).unwrap();
+        let line = serde_json::to_string(&Event::Start(Box::new(Start { id: "w-1".into(), role: "coder".into(), setup: Some(Box::new(setup)), ..Start::default() }))).unwrap();
         assert!(line.contains(r#""setup":{"model_ms":12,"index_ms":3400,"sandbox_ms":80,"launch_ms":150}"#), "{line}");
-        let without = serde_json::to_string(&Event::Start(Start { id: "w-1".into(), role: "coder".into(), ..Start::default() })).unwrap();
+        let without = serde_json::to_string(&Event::Start(Box::new(Start { id: "w-1".into(), role: "coder".into(), ..Start::default() }))).unwrap();
         assert!(!without.contains("setup"), "{without}");
         let Event::Start(old) = serde_json::from_str::<Event>(&without).unwrap() else { panic!("a start") };
         assert_eq!(old.setup, None);

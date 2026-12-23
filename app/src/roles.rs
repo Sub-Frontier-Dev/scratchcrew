@@ -20,6 +20,10 @@ pub const SECOND_REVIEWER: &str = "reviewer-alternative";
 pub const TASK_REVIEWER: &str = "task-reviewer";
 pub const FINAL_REVIEWER: &str = "final-reviewer";
 
+/// The context window of a role without the setting. crewhand takes the same size for a model without one.
+const DEFAULT_CONTEXT_WINDOW: u32 = 131_072;
+const DEFAULT_MAX_HELPERS: u32 = 8;
+
 /// One `[roles.NAME]` table of `scratchcrew.toml`. Every entry is optional.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -159,14 +163,14 @@ impl Role {
         // `helpers = false` of [worker], an empty list of helper roles or max_helpers = 0 means no
         // helpers, and so no helper tools.
         let roles = set.helper_roles.unwrap_or_else(|| usual.iter().map(|r| r.to_string()).collect());
-        let most = set.max_helpers.unwrap_or(8);
+        let most = set.max_helpers.unwrap_or(DEFAULT_MAX_HELPERS);
         let helpers = (config.worker.helpers && !usual.is_empty() && !roles.is_empty() && most > 0).then_some((roles, most));
         Ok(Role {
             name: name.into(),
             // Without a setting of the role, the model of [llm] counts. Without that, the role
             // name is the model name. A router such as LiteLLM can offer models under these names.
             model: set.model.or_else(|| config.llm.model.clone()).unwrap_or_else(|| like.into()),
-            context_window: set.context_window.unwrap_or(131_072),
+            context_window: set.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
             max_tokens: set.max_tokens,
             effort: set.effort,
             efforts: set.efforts,

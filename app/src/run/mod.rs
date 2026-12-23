@@ -693,6 +693,7 @@ impl Runner<'_> {
         let minutes = ((now() - self.state.started) / 60.0).round().max(1.0);
         let done = if self.config.review.task_reviews { "merged and reviewed" } else { "merged" };
         let mut lines = vec![summary_line(merged, tasks.len(), done, minutes)];
+        lines.extend(self.stages_line());
         let plan = self.options.plan.display().to_string();
         let escalated: Vec<u64> = tasks.iter().filter(|(_, t)| t.state.escalated()).map(|(n, _)| *n).collect();
         let refused = self.state.refusal_lines();
@@ -724,6 +725,18 @@ impl Runner<'_> {
         let (tasks, text) = (tasks.len(), lines[0].clone());
         self.notify.send(&notify::Notice::RunEnd { plan: &self.plan_file, status, merged, tasks, escalated, text: &text });
         status
+    }
+}
+
+impl Runner<'_> {
+    /// The stages of the whole work in the folder of the plan, also the steps before this run.
+    fn stages_line(&self) -> Option<String> {
+        let (log, folder) = (self.events.as_deref()?, self.plan_file.parent()?);
+        // The line only informs, so a folder that cannot be read leaves it out with a warning.
+        crate::stages::of_folder(log, folder).unwrap_or_else(|error| {
+            eprintln!("warning: no times of the stages: {error:#}");
+            None
+        })
     }
 }
 

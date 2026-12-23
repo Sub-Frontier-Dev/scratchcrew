@@ -64,6 +64,7 @@ pub mod shared_files;
 pub mod skeleton;
 pub mod skill_eval;
 pub mod source_fetch;
+pub mod stages;
 pub mod steps;
 pub mod take;
 pub mod testing;

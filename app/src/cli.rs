@@ -44,6 +44,8 @@ Variables that \"scratchcrew run\" sets for its workers:
                                  the turn (compact_at_end_tokens of the role).
   ASK_PLAN, ASK_TASK_NO          A session that goes on with a task of a plan, such as a fix, names the plan
                                  and the task here, and keeps the tool ask_planner.
+  SCRATCHCREW_STAGE=STAGE        The stage of the worker in the event log, such as revision. scratchcrew plan
+                                 make, plan revise and ask_planner set it for their planner.
 
 Exit status: 0 if the worker ended well, 2 for a wrong call, 124 at the hard limit. At its end, a
 line \"scratchcrew-usage: ...\" on the error output gives the tokens of the worker.";
@@ -163,6 +165,11 @@ pub(crate) enum Task {
         /// All workers of the event log, also those that ended
         #[arg(long)]
         all: bool,
+        /// Print only the time and the output tokens of each stage of the run in this folder: research,
+        /// planning, plan review, revision, coding, code review and the final review. A worker belongs to
+        /// the run if its task file or its plan lies in the folder, or if such a worker started it
+        #[arg(long, value_name = "RUN_FOLDER", conflicts_with = "all")]
+        stages: Option<PathBuf>,
     },
     /// Look into one worker, or step in
     ///

@@ -56,6 +56,7 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, 
         session: settings.session.clone(),
         retry: settings.retry.into(),
         review: settings.review.into(),
+        stage: Some(crate::stages::Stage::of(worker.role(), settings.stage)),
         setup: Some(Box::new(setup)),
     }))
 }

@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 dom_smoothie = "0.20"
 flate2 = "1.1"
 futures-util = "0.3.34"
-htmd = "0.7"
+htmd = "0.8"
 libc = "0.2"
 http-body-util = "0.1"
 hudsucker = "0.25"

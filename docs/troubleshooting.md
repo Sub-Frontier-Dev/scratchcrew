@@ -15,6 +15,8 @@ sudo sysctl --system
 
 **`this version of pasta cannot forward the published ports of containers`.** Only roles that use Docker or Podman need this. Debian 13 and Ubuntu 24.04 ship a pasta that is too old for it. Run scratchcrew in [a container](container.md), or install a newer `passt` package.
 
+**`the container socket of ... did not start` or `ended before it served`.** A role that uses Docker or Podman gets no command run without its container socket. The end of the message says why. `path must be shorter than SUN_LEN` means that the path of the cache folder is too long for a socket: set `SCRATCHCREW_CACHE_DIR` to a shorter folder.
+
 **`crewhand` is not found.** Install it with `cargo install --locked --path crewhand`, or set `CREWHAND_BIN` to the full path of the program.
 
 **The error names codebase-memory-mcp.** Run `scratchcrew graph install`. To work without the code index, set `export SCRATCHCREW_INDEX=0`.

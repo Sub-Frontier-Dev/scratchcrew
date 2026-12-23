@@ -953,20 +953,29 @@ fn a_provider_for_workers_gets_the_container_service_only_from_the_settings_of_t
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     let containers = cfg.file("containers.json", r#"{"containers":true}"#);
     let none = cfg.file("none.json", r#"{"containers":false}"#);
-    for (settings, seen) in [(Some(&containers), "x: service-seen"), (Some(&none), "x: no-service"), (None, "x: no-service")] {
+    // In a cache this deep, the socket of a room cannot be bound: the provider does not run, and the index says why.
+    let deep = cache.0.join("c".repeat(90));
+    let cases = [
+        (Some(&containers), &cache.0, "x: service-seen"),
+        (Some(&none), &cache.0, "x: no-service"),
+        (None, &cache.0, "x: no-service"),
+        (Some(&containers), &deep, "ended before it served"),
+    ];
+    for (settings, cache, seen) in cases {
         let mut index = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         index.args(["index", "--for-worker"]).arg(&repo.0).current_dir(&repo.0);
         // No background job of the index, whose rooms would outlive the command.
         index.env("SCRATCHCREW_INDEX_RELATED", "0").env("SCRATCHCREW_INDEX_DOCS", "0");
-        index.env("SCRATCHCREW_CONFIG_DIR", &cfg.0).env("SCRATCHCREW_CACHE_DIR", &cache.0).env("SCRATCHCREW_GRAPH_BIN", graph.program("graph", GRAPH));
+        index.env("SCRATCHCREW_CONFIG_DIR", &cfg.0).env("SCRATCHCREW_CACHE_DIR", cache).env("SCRATCHCREW_GRAPH_BIN", graph.program("graph", GRAPH));
         index.env("DOCKER_HOST", format!("unix://{}", socket.display())).env_remove("CONTAINER_HOST").env_remove("SCRATCHCREW_SANDBOX_CONTAINERS");
         match settings {
             Some(file) => index.env("SCRATCHCREW_SANDBOX_SETTINGS", file),
             None => index.env_remove("SCRATCHCREW_SANDBOX_SETTINGS"),
         };
         let out = index.output().unwrap();
-        let errors = String::from_utf8_lossy(&out.stderr);
-        assert!(errors.lines().any(|l| l == seen), "settings {settings:?}: {errors}");
+        let said = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
+        assert!(said.lines().any(|l| l == seen || (!seen.starts_with("x:") && l.contains(seen))), "settings {settings:?}: {said}");
+        assert_eq!(said.lines().any(|l| l.starts_with("x: ")), seen.starts_with("x:"), "settings {settings:?}: {said}");
     }
     assert_eq!(std::fs::read_dir(cache.0.join("rooms")).map(|r| r.count()).unwrap_or(0), 0, "a room of a call stays");
 }

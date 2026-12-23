@@ -282,8 +282,7 @@ impl Indexer {
         if let Some(copy) = copy {
             #[expect(clippy::let_underscore_must_use, reason = "a copy that stays costs only its space")]
             let _ = std::fs::remove_dir_all(layout.copy(copy, &project.name));
-            #[expect(clippy::let_underscore_must_use, reason = "without the copy, its mark means nothing, and the next index writes it again")]
-            let _ = std::fs::remove_file(layout.done(copy, &project.name));
+            crate::shared_files::remove_mark(layout.done(copy, &project.name))?;
         }
         if kind == Kind::Source
             && let Some(record) = sources.iter().find(|s| s.project == project.name)
@@ -294,16 +293,13 @@ impl Indexer {
             if let Some(_clone) = Held::try_take(flock::open(&layout.clone_lock(&record.base))?)? {
                 #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
                 let _ = std::fs::remove_dir_all(layout.clone(&record.base));
-                #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
-                let _ = std::fs::remove_file(layout.clone_id(&record.base));
+                crate::shared_files::remove_mark(layout.clone_id(&record.base))?;
             }
         }
         if kind == Kind::Repository {
             for (file, catalog) in catalogs.iter().filter(|(_, c)| c.project == project.name) {
-                #[expect(clippy::let_underscore_must_use, reason = "a failed removal leaves a file of a project that is gone, which this function cannot repair")]
-                let _ = std::fs::remove_file(file);
-                #[expect(clippy::let_underscore_must_use, reason = "a failed removal leaves a file of a project that is gone, which this function cannot repair")]
-                let _ = std::fs::remove_file(self.related_file(catalog));
+                crate::shared_files::remove_mark(file)?;
+                crate::shared_files::remove_mark(self.related_file(catalog))?;
             }
         }
         Ok(true)
@@ -347,8 +343,7 @@ impl Indexer {
             if !dry {
                 std::fs::remove_dir_all(entry.path()).with_context(|| format!("cannot remove {}", entry.path().display()))?;
                 if name == folder {
-                    #[expect(clippy::let_underscore_must_use, reason = "without the copy, its mark means nothing, and the next index writes it again")]
-                    let _ = std::fs::remove_file(layout.done(Copy::Library, name));
+                    crate::shared_files::remove_mark(layout.done(Copy::Library, name))?;
                 }
             }
             found.push((folder, bytes));

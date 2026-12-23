@@ -192,8 +192,7 @@ impl Build {
         let build = Build { stamp, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
-        #[expect(clippy::let_underscore_must_use, reason = "a failure before this build says nothing now, and a file that is not there is fine")]
-        let _ = std::fs::remove_file(Build::failure_file(at));
+        crate::shared_files::remove_mark(Build::failure_file(at))?;
         Ok(build)
     }
 }

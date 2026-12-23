@@ -337,8 +337,7 @@ impl Indexer {
     /// lock of the project, which this holds until the copy is done.
     async fn make_copy(&self, source: &Source, remote: &Remote, name: &str, label: &str, done_file: &Path, lock: crate::flock::Held) -> Result<String> {
         let layout = self.layout();
-        #[expect(clippy::let_underscore_must_use, reason = "a mark that is not there is the usual case before the first copy")]
-        let _ = std::fs::remove_file(done_file);
+        crate::shared_files::remove_mark(done_file)?;
         // The clone of the whole repository stays, for the folders that a lookup indexes later.
         // All folders of one source share it, so it has a lock of its own.
         let base = project(&source.place, label);
@@ -508,8 +507,7 @@ impl Indexer {
         // The file of the commit, as the layout names it: `<base>.clone-id` next to `<base>.clone`.
         let fetched = clone.with_extension("clone-id");
         if std::fs::read_to_string(&fetched).ok().as_deref() != Some(remote.id.as_str()) || !clone.join(".git").is_dir() {
-            #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
-            let _ = std::fs::remove_file(&fetched);
+            crate::shared_files::remove_mark(&fetched)?;
             #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
             let _ = std::fs::remove_dir_all(clone);
             std::fs::create_dir_all(clone)?;

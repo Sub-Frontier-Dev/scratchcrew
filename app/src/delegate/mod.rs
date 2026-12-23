@@ -183,8 +183,9 @@ impl Worker<'_> {
 fn checked(call: &Call, settings: &Settings) -> Result<(PathBuf, PathBuf)> {
     let task = call.task.canonicalize().with_context(|| format!("cannot find the task file {}", call.task.display()))?;
     let here = std::env::current_dir()?;
-    let repo = git::top(&here)
-        .map_err(|_| Refused(format!("scratchcrew delegate starts a worker for a git repository, but {} is in none. Change to the repository first.", here.display())))?;
+    let repo = git::top(&here).map_err(|_no_repository| {
+        Refused(format!("scratchcrew delegate starts a worker for a git repository, but {} is in none. Change to the repository first.", here.display()))
+    })?;
     // Else a worker could read or change other work.
     if let Some(tree) = &settings.worktree
         && git::git_dir(tree).ok() != Some(git::git_dir(&repo)?)
@@ -255,7 +256,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     for key in ORCHESTRATOR_KEYS.iter().filter(|name| !keys.iter().any(|key| key == *name)) {
         vars.remove(key);
     }
-    let id = settings.id.clone().unwrap_or_else(|| format!("w-{}-{}", crate::clock::now() as u64, std::process::id()));
+    let id = settings.id.clone().unwrap_or_else(|| format!("w-{}-{}", crate::clock::now_secs(), std::process::id()));
     vars.set("SCRATCHCREW_WORKER", &id);
     for (name, value) in crate::webcache::worker_env(config, &id) {
         vars.set(&name, value);

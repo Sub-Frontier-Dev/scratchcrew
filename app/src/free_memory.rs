@@ -289,8 +289,8 @@ mod tests {
 
     const MINUTE: Duration = Duration::from_secs(60);
 
-    fn job(minutes: u64, now_mb: u64, peak_mb: u64) -> JobMemory {
-        JobMemory { age: MINUTE * minutes as u32, now_mb, peak_mb, group: 0 }
+    fn job(minutes: u32, now_mb: u64, peak_mb: u64) -> JobMemory {
+        JobMemory { age: MINUTE * minutes, now_mb, peak_mb, group: 0 }
     }
 
     fn measured(mb: u64) -> Estimate {

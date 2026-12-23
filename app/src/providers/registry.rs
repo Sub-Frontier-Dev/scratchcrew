@@ -86,7 +86,7 @@ pub fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<b
     let part = beside(path);
     let saved = std::fs::write(&part, &body).and_then(|()| std::fs::rename(&part, path));
     if saved.is_err() {
-        // The part is of no use, and the error below says what went wrong.
+        #[expect(clippy::let_underscore_must_use, reason = "the part is of no use, and the error below says what went wrong")]
         let _ = std::fs::remove_file(&part);
     }
     saved.with_context(|| format!("cannot write {}", path.display()))?;
@@ -119,7 +119,7 @@ pub fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) -> Resu
         moved => moved.with_context(|| format!("cannot make the folder {}", target.display())),
     });
     if part.exists() {
-        // Only a left-over of this call, which has a random name.
+        #[expect(clippy::let_underscore_must_use, reason = "only a leftover of this call, which has a random name")]
         let _ = std::fs::remove_dir_all(&part);
     }
     done.map(|()| target.to_path_buf())

@@ -64,7 +64,7 @@ impl Notifier {
     /// the run without a watcher.
     pub fn wait(&mut self) {
         for watcher in self.watchers.drain(..) {
-            // A watcher that panicked has nothing left to stop.
+            #[expect(clippy::let_underscore_must_use, reason = "a watcher that panicked has nothing left to stop")]
             let _ = watcher.join();
         }
     }
@@ -74,6 +74,7 @@ fn watch(mut child: Child, input: &str, name: &str, log: &Path, limit: Duration)
     // A notice is far smaller than the buffer of a pipe, so the write ends at once. A program that
     // does not read its input may close it first, which is no failure.
     if let Some(mut stdin) = child.stdin.take() {
+        #[expect(clippy::let_underscore_must_use, reason = "a program that does not read its input may close it first")]
         let _ = stdin.write_all(input.as_bytes());
     }
     let start = Instant::now();
@@ -83,7 +84,7 @@ fn watch(mut child: Child, input: &str, name: &str, log: &Path, limit: Duration)
             Ok(Some(status)) => break Some(format!("ended with {status}")),
             Ok(None) if start.elapsed() >= limit => {
                 crate::procs::signal_group(child.id(), "KILL");
-                // The group got SIGKILL, so the wait ends at once.
+                #[expect(clippy::let_underscore_must_use, reason = "the group got SIGKILL, so the wait ends at once and its status says nothing new")]
                 let _ = child.wait();
                 break Some(format!("did not end within {} s, so it was stopped", limit.as_secs()));
             }

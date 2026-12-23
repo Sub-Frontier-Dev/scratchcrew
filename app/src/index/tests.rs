@@ -76,7 +76,7 @@ fn a_folder_is_large_by_its_files_or_its_text() {
     std::fs::write(dir.join("small/a.txt"), "x").unwrap();
     assert!(!super::is_large(&dir.join("small")));
     std::fs::create_dir_all(dir.join("big")).unwrap();
-    std::fs::write(dir.join("big/blob.txt"), vec![b'x'; (super::copy::LARGE_BYTES + 1) as usize]).unwrap();
+    std::fs::write(dir.join("big/blob.txt"), vec![b'x'; usize::try_from(super::copy::LARGE_BYTES + 1).unwrap()]).unwrap();
     assert!(super::is_large(&dir.join("big")));
     std::fs::remove_dir_all(&dir).unwrap();
 }

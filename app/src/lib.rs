@@ -77,3 +77,10 @@ pub mod vars;
 pub mod web_note;
 pub mod webcache;
 pub mod workers;
+
+/// The whole part of a number that is a time or a ratio: 0 for a negative number and for one that
+/// is no number, and the largest value for one that is too large.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a cast of a float to a whole number cuts the fraction and stays inside the range of the type")]
+pub(crate) fn whole(number: f64) -> u64 {
+    number as u64
+}

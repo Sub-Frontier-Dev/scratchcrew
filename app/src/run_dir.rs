@@ -59,7 +59,7 @@ impl RunDir {
     }
     pub fn take_stop_note(&self) -> Option<String> {
         let note = std::fs::read_to_string(self.stop_note()).ok()?;
-        // A note that stays is sent again at most as often as a session resumes.
+        #[expect(clippy::let_underscore_must_use, reason = "a note that stays is sent again at most as often as a session resumes")]
         let _ = std::fs::remove_file(self.stop_note());
         Some(note.trim_end_matches('\n').to_string()).filter(|note| !note.is_empty())
     }

@@ -121,6 +121,7 @@ impl Seeds<'_> {
         }
         let number = current.map_or(1, |n| n + 1);
         let new = self.snapshot(number);
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is usually not there, and the copy below fails if it cannot be used")]
         let _ = std::fs::remove_dir_all(&new);
         copy(&part, &new, self.cache.fixed)?;
         let written = self.root.join("current.new");
@@ -128,6 +129,7 @@ impl Seeds<'_> {
         std::fs::rename(&written, self.current_file()).with_context(|| format!("cannot replace {}", self.current_file().display()))?;
         // No cache reads an older snapshot: a fill reads it only under the lock.
         if let Some(old) = current {
+            #[expect(clippy::let_underscore_must_use, reason = "an old snapshot that stays costs only its space")]
             let _ = std::fs::remove_dir_all(self.snapshot(old));
         }
         Ok(true)

@@ -60,6 +60,7 @@ async fn remove(upstream: &Path, label: &str, remove: impl Fn(&str) -> bool) -> 
             // The room is gone, so nothing needs a graceful stop, which waits the stop time of the
             // container: a server that ignores SIGTERM holds the removal for its full time.
             if kind == Kind::Container {
+                #[expect(clippy::let_underscore_must_use, reason = "a container that ended already needs no kill, and the removal below reports what fails")]
                 let _ = request(upstream, "POST", &format!("/containers/{id}/kill")).await;
             }
             let (_, call) = calls(kind, &filters, &id);

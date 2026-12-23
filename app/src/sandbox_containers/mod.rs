@@ -256,6 +256,7 @@ async fn create_with_ports(mut client: UnixStream, head: Head, body: Vec<u8>, ki
         && let Err(e) = forward::start(ctx, kind, &id, &fixed).await
     {
         let path = if kind == Kind::Pod { format!("{}/pods/{id}?force=true", policy::LIBPOD) } else { format!("/containers/{id}?force=1&v=1") };
+        #[expect(clippy::let_underscore_must_use, reason = "the answer to the client is the error of the ports")]
         let _ = request(&ctx.upstream, "DELETE", &path).await;
         return answer(&mut client, "409 Conflict", &format!("{e:#}")).await;
     }

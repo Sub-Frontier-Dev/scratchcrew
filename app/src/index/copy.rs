@@ -133,6 +133,7 @@ pub fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(target.parent().context("a source without a folder")?)?;
     let kept = keep_into(source, &staging, &reach).and_then(|()| Ok(std::fs::rename(&staging, &target)?));
     if kept.is_err() {
+        #[expect(clippy::let_underscore_must_use, reason = "the error of the copy is the answer, and a staging folder that stays has a name that no one reads")]
         let _ = std::fs::remove_dir_all(&staging).or_else(|_| std::fs::remove_file(&staging));
     }
     kept.map(|()| target)

@@ -40,7 +40,7 @@ fn create(key_path: &Path, cert_path: &Path) -> Result<()> {
     params.distinguished_name = name;
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
-    let year = 1970 + (super::now() / 31_556_952) as i32;
+    let year = i32::try_from(1970 + super::now() / 31_556_952).unwrap_or(i32::MAX - 10);
     params.not_before = date_time_ymd(year - 1, 1, 1);
     params.not_after = date_time_ymd(year + 10, 1, 1);
     let cert = params.self_signed(&key)?;

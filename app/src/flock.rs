@@ -56,6 +56,7 @@ impl Drop for Held {
     fn drop(&mut self) {
         // The close after this frees the lock too, so a failed unlock only lets a forked copy of
         // the handle hold it until that child starts its program.
+        #[expect(clippy::let_underscore_must_use, reason = "the close after this frees the lock too")]
         let _ = self.file.unlock();
     }
 }

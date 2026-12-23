@@ -226,6 +226,7 @@ impl Indexer {
         if wanted.unused && !dry {
             for (file, record) in &links {
                 if !record.home.exists() {
+                    #[expect(clippy::let_underscore_must_use, reason = "a link without a home that stays is found again by the next clean")]
                     let _ = std::fs::remove_file(file);
                 }
             }
@@ -279,7 +280,9 @@ impl Indexer {
         };
         self.graph("delete_project", json!({"project": project.name})).await?;
         if let Some(copy) = copy {
+            #[expect(clippy::let_underscore_must_use, reason = "a copy that stays costs only its space")]
             let _ = std::fs::remove_dir_all(layout.copy(copy, &project.name));
+            #[expect(clippy::let_underscore_must_use, reason = "without the copy, its mark means nothing, and the next index writes it again")]
             let _ = std::fs::remove_file(layout.done(copy, &project.name));
         }
         if kind == Kind::Source
@@ -289,13 +292,17 @@ impl Indexer {
             // No other folder of this source is left, so its clone is no use. A folder job that
             // runs now holds the lock of the clone, and then the clone stays.
             if let Some(_clone) = Held::try_take(flock::open(&layout.clone_lock(&record.base))?)? {
+                #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
                 let _ = std::fs::remove_dir_all(layout.clone(&record.base));
+                #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
                 let _ = std::fs::remove_file(layout.clone_id(&record.base));
             }
         }
         if kind == Kind::Repository {
             for (file, catalog) in catalogs.iter().filter(|(_, c)| c.project == project.name) {
+                #[expect(clippy::let_underscore_must_use, reason = "a failed removal leaves a file of a project that is gone, which this function cannot repair")]
                 let _ = std::fs::remove_file(file);
+                #[expect(clippy::let_underscore_must_use, reason = "a failed removal leaves a file of a project that is gone, which this function cannot repair")]
                 let _ = std::fs::remove_file(self.related_file(catalog));
             }
         }
@@ -340,7 +347,7 @@ impl Indexer {
             if !dry {
                 std::fs::remove_dir_all(entry.path()).with_context(|| format!("cannot remove {}", entry.path().display()))?;
                 if name == folder {
-                    // Without the copy, its mark means nothing, and the next index writes it again.
+                    #[expect(clippy::let_underscore_must_use, reason = "without the copy, its mark means nothing, and the next index writes it again")]
                     let _ = std::fs::remove_file(layout.done(Copy::Library, name));
                 }
             }

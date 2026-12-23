@@ -107,6 +107,7 @@ fn write_env(config: &Config, gpu: Option<&Gpu>) -> Result<()> {
 fn compose(config: &Config, args: &[&str]) -> Result<()> {
     // `podman compose` talks to the Podman service of this user.
     // Silent: a computer or container without a user systemd prints a bus error, and podman may not need the socket.
+    #[expect(clippy::let_underscore_must_use, reason = "podman may not need the socket, and a computer without a user systemd has none")]
     let _ = Command::new("systemctl").args(["--user", "start", "podman.socket"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     // A build mounts an overlay on its context in TMPDIR. The kernel refuses that on another overlay, as
     // /var/tmp is in a container.

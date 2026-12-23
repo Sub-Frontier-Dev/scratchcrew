@@ -139,7 +139,7 @@ impl Pool {
             Err(error) => {
                 tracing::warn!("a running graph program failed on {method}, so a new one starts: {error:#}");
                 if let Some(mut dead) = slot.take() {
-                    // A process that is gone already needs no stop.
+                    #[expect(clippy::let_underscore_must_use, reason = "a process that is gone already needs no stop")]
                     let _ = dead.child.start_kill();
                 }
                 None

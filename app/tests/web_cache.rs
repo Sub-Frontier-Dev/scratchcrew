@@ -60,6 +60,7 @@ async fn site(counts: Arc<[AtomicUsize; 3]>) -> (u16, String) {
                         )
                     }
                 });
+                #[expect(clippy::let_underscore_must_use, reason = "a client that closed the connection first is no error")]
                 let _ = http1::Builder::new().serve_connection(TokioIo::new(tls), service).await;
             });
         }

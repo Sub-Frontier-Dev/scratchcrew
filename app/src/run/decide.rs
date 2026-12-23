@@ -159,7 +159,7 @@ fn hand_over(folder: &RunFolder, decisions: &Decisions, tasks: &BTreeMap<u64, Ta
     if !refused.is_empty() {
         bail!("the run of this plan runs now, and it refuses: {}", refused.join("; "));
     }
-    let (file, tmp) = folder.new_decision((crate::clock::now() * 1e6) as u64, &crate::config::random_hex(4));
+    let (file, tmp) = folder.new_decision(crate::whole(crate::clock::now() * 1e6), &crate::config::random_hex(4));
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
     }

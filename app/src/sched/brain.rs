@@ -184,7 +184,7 @@ impl Brain {
     }
 
     fn queued(&self, model: &str) -> u32 {
-        self.waiting.values().filter(|w| w.model == model).count() as u32
+        u32::try_from(self.waiting.values().filter(|w| w.model == model).count()).unwrap_or(u32::MAX)
     }
 
     fn oldest_wait(&self, model: &str, now: Instant) -> Option<Duration> {

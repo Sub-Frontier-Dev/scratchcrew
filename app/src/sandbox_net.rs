@@ -156,7 +156,7 @@ pub fn open(view: &View, until: u32) -> Result<Option<u32>> {
         Ok(()) => Ok(Some(holder.id())),
         Err(error) => {
             procs::signal(&[holder.id()], "KILL");
-            // The holder is stopped already: the error that counts is the one above.
+            #[expect(clippy::let_underscore_must_use, reason = "the holder is stopped already, and the error that counts is the one above")]
             let _ = holder.wait();
             Err(error)
         }
@@ -171,7 +171,7 @@ fn connect(holder: &mut Child, forwards: &Forwards) -> Result<()> {
         if let Some(status) = holder.try_wait().context("cannot check the holder of the namespace")? {
             let mut error = String::new();
             if let Some(mut stream) = holder.stderr.take() {
-                // The error text only explains the failure: without it, the status still says it.
+                #[expect(clippy::let_underscore_must_use, reason = "the error text only explains the failure, and without it the status still says it")]
                 let _ = std::io::Read::read_to_string(&mut stream, &mut error);
             }
             bail!("unshare could not make a user and network namespace ({status}): {}. User namespaces must be allowed, {HOST_NETWORK}", error.trim());

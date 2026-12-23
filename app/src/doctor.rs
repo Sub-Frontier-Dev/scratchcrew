@@ -369,8 +369,9 @@ async fn run(program: &str, args: &[&str]) -> Run {
 fn try_own_network() -> Result<(), String> {
     let mut holder = std::process::Command::new("sleep").arg("30").stdin(std::process::Stdio::null()).spawn().map_err(|error| format!("cannot start sleep: {error}"))?;
     let made = crate::sandbox_net::open(&View::default(), holder.id());
-    // The namespace ends with the process that it waits for. A holder that ended is no problem.
+    #[expect(clippy::let_underscore_must_use, reason = "the namespace ends with the process that it waits for, and a holder that ended is no problem")]
     let _ = holder.kill();
+    #[expect(clippy::let_underscore_must_use, reason = "the namespace ends with the process that it waits for, and a holder that ended is no problem")]
     let _ = holder.wait();
     made.map(|_| ()).map_err(|error| format!("{error:#}"))
 }

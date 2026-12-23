@@ -52,6 +52,7 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

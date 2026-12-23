@@ -545,7 +545,7 @@ pub fn timeout_secs(text: &str) -> Result<Option<u64>> {
     let units = [('s', 1.0), ('m', 60.0), ('h', 3600.0), ('d', 86_400.0)];
     let (number, factor) = units.iter().find_map(|(unit, factor)| Some((text.strip_suffix(*unit)?, *factor))).unwrap_or((text, 1.0));
     let value: f64 = number.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0).with_context(|| format!("the hard limit {text} is no duration of timeout"))?;
-    Ok((value > 0.0).then(|| (value * factor).ceil() as u64))
+    Ok((value > 0.0).then(|| crate::whole((value * factor).ceil())))
 }
 
 pub struct Setup<'a> {

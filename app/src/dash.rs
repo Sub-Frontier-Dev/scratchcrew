@@ -367,6 +367,7 @@ mod tests {
     #[test]
     fn a_task_of_the_plan_shows_the_state_that_scratchcrew_run_gave_it() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-dash-plan-{}", std::process::id()));
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("plan.run")).unwrap();
         let plan = dir.join("plan.md");
@@ -401,6 +402,7 @@ mod tests {
         // Without the state of the run, the plan guesses from the workers.
         std::fs::remove_file(crate::run::folder::RunFolder::of(&plan).state()).unwrap();
         let guessed = dash.snapshot()["plan"]["tasks"][1]["state"].clone();
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(shown, [(1, "merged".into()), (2, "fix".into()), (3, "reviewing".into()), (4, "waiting".into())]);
         assert_eq!(guessed, "done");
@@ -409,6 +411,7 @@ mod tests {
     #[test]
     fn totals_by_role_count_each_role_on_its_own() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-dash-test-{}", std::process::id()));
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
         let _ = std::fs::remove_dir_all(&dir);
         let mut events = String::new();
         for (n, role, output) in [(1, "coder", 100), (2, "senior", 40), (3, "coder", 10)] {
@@ -440,6 +443,7 @@ mod tests {
         });
         std::fs::write(dir.join("web-cache.json"), r#"{"total":{"hits":9},"workers":{"w-1":{"hits":2,"misses":1,"hit_bytes":10},"w-x":{"hits":7}},"entries":3}"#).unwrap();
         let run = dash.snapshot();
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(run["by_role"]["coder"]["workers"], 2);
         assert_eq!(run["by_role"]["coder"]["output"], 110);
@@ -508,6 +512,7 @@ mod tests {
     #[test]
     fn the_output_is_split_into_thinking_by_the_reported_count_or_an_estimate() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-dash-thinking-{}", std::process::id()));
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
         let _ = std::fs::remove_dir_all(&dir);
         let think = format!(r#"{{"type":"reasoning","text":"{}"}}"#, "t".repeat(300));
         let text = format!(r#"{{"type":"text","text":"{}"}}"#, "o".repeat(100));
@@ -539,6 +544,7 @@ mod tests {
         });
         let run = dash.snapshot();
         let detail = dash.detail("w-2", false).unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&dir);
         let role =
             |name: &str| (&run["by_role"][name]["output"], &run["by_role"][name]["thinking"], &run["by_role"][name]["thinking_estimated"], &run["by_role"][name]["output_split"]);
@@ -616,10 +622,12 @@ mod tests {
     #[test]
     fn the_helpers_of_a_worker_show_below_it_and_count_in_the_totals() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-dash-helpers-{}", std::process::id()));
+        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
         let _ = std::fs::remove_dir_all(&dir);
         let dash = run_with_helpers(&dir);
         let run = dash.snapshot();
         let detail = dash.detail("h-0d-deep", true).unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&dir);
         let list = run["workers"].as_array().unwrap();
         let shown = |id: &str| list.iter().find(|w| w["id"] == id).unwrap_or_else(|| panic!("the worker {id} is not shown"));

@@ -179,7 +179,8 @@ pub(crate) fn main(args: &[String]) -> i32 {
     let args = match parsed {
         Ok(args) => args,
         Err(error) => {
-            let _ = error.print(); // The text goes to the terminal, and the status says the rest.
+            #[expect(clippy::let_underscore_must_use, reason = "the text goes to the terminal, and the status says the rest")]
+            let _ = error.print();
             return 2;
         }
     };
@@ -281,9 +282,10 @@ fn summary(scenarios: &[(&str, &Scenario)], outcomes: &[Outcome]) -> String {
     let mut all = Usage::default();
     for (name, scenario) in scenarios {
         let mine: Vec<&Outcome> = outcomes.iter().filter(|o| o.scenario == *name).collect();
-        let passed = mine.iter().filter(|o| matches!(o.verdict, Verdict::Pass)).count() as u32;
-        let spoiled = mine.iter().filter(|o| matches!(o.verdict, Verdict::Spoiled { .. })).count() as u32;
-        let counted = mine.len() as u32 - spoiled;
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let passed = count(mine.iter().filter(|o| matches!(o.verdict, Verdict::Pass)).count());
+        let spoiled = count(mine.iter().filter(|o| matches!(o.verdict, Verdict::Spoiled { .. })).count());
+        let counted = count(mine.len()) - spoiled;
         let mut usage = Usage::default();
         mine.iter().for_each(|o| usage.add(o.usage));
         all.add(usage);

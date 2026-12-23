@@ -145,7 +145,7 @@ impl Runner<'_> {
             .args([&self.repo, &tree])
             .arg("--")
             .args(&commands)
-            .env("SCRATCHCREW_SANDBOX_SETTINGS", &settings)
+            .env(crate::sandbox::SETTINGS, &settings)
             .current_dir(&tree)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)

@@ -93,8 +93,12 @@ pub enum Network {
     Host,
 }
 
+/// The variable with the file of the [sandbox] settings of the role whose commands run (`Settings`).
+/// Without it, a command gets the default settings, and so no container service.
+pub const SETTINGS: &str = "SCRATCHCREW_SANDBOX_SETTINGS";
+
 /// The [sandbox] settings of one role, which `scratchcrew delegate` and `scratchcrew run` write as JSON for the
-/// sandbox of the commands (SCRATCHCREW_SANDBOX_SETTINGS).
+/// sandbox of the commands (`SETTINGS`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -151,7 +155,7 @@ impl Inputs {
         let (home, cache, settings) = (crate::config::home()?, crate::config::cache_dir()?, crate::config::config_dir()?);
         // A settings file that is named but cannot be read or parsed stops the sandbox: without
         // it, hidden folders could show.
-        let settings_file = match var("SCRATCHCREW_SANDBOX_SETTINGS") {
+        let settings_file = match var(SETTINGS) {
             Some(file) => {
                 let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("cannot read the sandbox settings {file}: {e}"))?;
                 serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("the sandbox settings {file} are not valid: {e}"))?

@@ -9,8 +9,10 @@ use anyhow::{Context, Result, bail};
 
 use super::Worker;
 use super::stop::Leftovers;
+use crate::config;
 use crate::harness::Mode;
 use crate::room::{Folders, Room};
+use crate::run_dir::RunDir;
 use crate::sandbox::{self, Inputs, View};
 use crate::vars::Vars;
 
@@ -26,6 +28,16 @@ pub(super) fn show(vars: &mut Vars, work: &Path, repo: &Path, worker_dir: &Path,
     let own = [&sandbox::real(work), &crate::git::git_dir(repo)?, worker_dir, folder].map(|p| p.display().to_string());
     vars.set(OWN, own.join(":"));
     vars.set("SCRATCHCREW_SANDBOX_BIN", scratchcrew.display().to_string());
+    Ok(())
+}
+
+/// Gives the commands the [sandbox] settings of `role`, in place of any that the caller passed on.
+/// Each command that runs in the sandbox of a role gets its settings here, such as the container
+/// service of `containers`.
+pub(super) fn of_role(vars: &mut Vars, run: &RunDir, settings: &config::Sandbox, role: &str) -> Result<()> {
+    let file = run.sandbox_settings();
+    std::fs::write(&file, settings.json(role)).with_context(|| format!("cannot write the sandbox settings {}", file.display()))?;
+    vars.set(sandbox::SETTINGS, file.display().to_string());
     Ok(())
 }
 
@@ -108,7 +120,6 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     let settings = worker.settings;
     let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
     show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
-    worker.vars.set("SCRATCHCREW_SANDBOX_SETTINGS", worker.run.sandbox_settings().display().to_string());
     hide_variables(&mut worker.vars, secrets);
     if !crate::sandbox_run::bwrap_works() {
         return Ok(Entered { sandboxed: false, room: None });

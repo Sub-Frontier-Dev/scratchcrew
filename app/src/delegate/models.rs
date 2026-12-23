@@ -104,7 +104,6 @@ pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &P
         loaded.push((helper, dir));
     }
     std::fs::write(run.code_tools(), crewhand::code_tools(&persona, &loaded))?;
-    std::fs::write(run.sandbox_settings(), config.sandbox.json(&role.name))?;
     let part = crewhand::models(&crewhand::Models {
         config,
         main: &models.main,

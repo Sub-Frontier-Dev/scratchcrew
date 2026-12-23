@@ -44,6 +44,7 @@ pub mod plan_session;
 pub mod procs;
 pub mod prompts;
 pub mod providers;
+pub mod reach;
 pub mod report;
 pub mod review_task;
 pub mod roles;

@@ -78,6 +78,15 @@ browsers = [
 ]
 ```
 
+## When the web does not answer
+
+A computer can have no network, or a filter or a proxy can close the web. Then each web tool fails, whatever address or search it gets. scratchcrew notices this by itself. You set nothing.
+
+- `web_fetch` counts the failures in a row. Three different sites can fail in the same way: the same status with the same page, a host name that does not resolve, or a refused connection. Then the way to the web counts as closed. Real sites that refuse a client give pages that differ from site to site, so they do not close it.
+- `web_search` counts in the same way for its search server, by different searches.
+- While a tool counts as closed, it answers at once. The answer names the cause and the sources on this computer. `code_index` of a web address answers at once too.
+- A few minutes after the last failure, one call tries again. A call that reaches its site ends the closed state at once.
+
 ## Risks
 
 - Web pages can contain instructions that try to steer an agent. scratchcrew marks all web text as untrusted.

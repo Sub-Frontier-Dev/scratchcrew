@@ -3,19 +3,19 @@ These are its answers then, and the section of the first message of a worker tha
 Each part starts with a comment line that names it, and takes the values in braces. User:
 app/src/reach.rs. -->
 <!-- part web-closed -->
-{TOOL} did not try the web: {EVIDENCE}. So the way to the web is closed, and another address fails the same way. {INSTEAD}
+{TOOL} did not try the web: {EVIDENCE}. So the way to the web is closed. Another address fails the same way, and so does a command that downloads from the web. {INSTEAD}
 <!-- part search-closed -->
 web_search did not ask the search server: {EVIDENCE}. So another search fails the same way. {INSTEAD}
 <!-- part start -->
 ## The web
 
-These tools do not work on this computer now:
+These parts of the web do not work on this computer now:
 
 {LINES}
 
-Do not call them. {INSTEAD}
+Do not try them. {INSTEAD}
 <!-- part start-web -->
-- web_fetch, and code_index of an address of the web: {EVIDENCE}.
+- the web: {EVIDENCE}. web_fetch, code_index of an address of the web and commands that download from the web fail the same way.
 <!-- part start-search -->
 - web_search: {EVIDENCE}.
 <!-- part instead -->

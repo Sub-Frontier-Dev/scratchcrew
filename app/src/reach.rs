@@ -269,7 +269,8 @@ mod tests {
         assert_eq!(texts.start(&Report::default(), true), None, "all tools work");
         let start = texts.start(&Report { web: Some(closed), search: None }, false).unwrap();
         assert!(start.starts_with("## The web\n\n"), "{start}");
-        assert!(start.contains("- web_fetch, and code_index of an address of the web: the last 5 calls"), "{start}");
+        assert!(start.contains("- the web: the last 5 calls of web_fetch"), "{start}");
+        assert!(start.contains("commands that download from the web fail the same way."), "{start}");
         assert!(start.contains("- web_search: the search server did not answer at the start of this worker."), "{start}");
     }
 }

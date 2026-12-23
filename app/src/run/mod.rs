@@ -564,19 +564,19 @@ impl Runner<'_> {
         }
         self.hold_unserved(&mut queue);
         let mut roles = HashMap::new();
-        for job in queue.iter().filter(|q| q.kind != Kind::Check) {
-            if !roles.contains_key(&job.role) {
-                roles.insert(job.role.clone(), Role::resolve(self.config, &job.role)?.parallel.unwrap_or(jobs));
+        for role in queue.iter().filter_map(|q| q.role.as_ref()) {
+            if !roles.contains_key(role) {
+                roles.insert(role.clone(), Role::resolve(self.config, role)?.parallel.unwrap_or(jobs));
             }
         }
-        let limits = admission::Limits { jobs, checks: self.options.checks, roles, memory: room.mb };
+        let limits = admission::Limits { jobs, checks: self.options.checks, roles, memory: room.room.clone() };
         let admitted = admission::admit(queue, running, &limits);
         self.memory_held(admitted.held, &room);
-        let chosen: Vec<(u64, Kind, String)> = admitted.jobs.into_iter().map(|q| (q.task, q.kind, q.role)).collect();
+        let chosen: Vec<(u64, Kind, Option<String>)> = admitted.jobs.into_iter().map(|q| (q.task, q.kind, q.role)).collect();
         let models = self.models(&chosen).await?;
         let started = chosen.len();
         for (n, kind, role) in chosen {
-            let model = models.get(&role).cloned();
+            let model = role.and_then(|role| models.get(&role).cloned());
             let result = match kind {
                 Kind::Check => self.start_check(n),
                 Kind::Review => self.start_review(n, model),
@@ -621,10 +621,10 @@ impl Runner<'_> {
             }
             let blocks = self.blocking.contains(n);
             let (class, kind, role) = match task.state {
-                State::Checking => (0, Kind::Check, String::new()),
-                State::Fix => (1, Kind::Fix, task.role.clone()),
-                State::Reviewing => (if blocks { 1 } else { 3 }, Kind::Review, REVIEW_ROLE.to_string()),
-                State::Running => (2, Kind::Work, task.role.clone()),
+                State::Checking => (0, Kind::Check, None),
+                State::Fix => (1, Kind::Fix, Some(task.role.clone())),
+                State::Reviewing => (if blocks { 1 } else { 3 }, Kind::Review, Some(REVIEW_ROLE.to_string())),
+                State::Running => (2, Kind::Work, Some(task.role.clone())),
                 _ => continue,
             };
             queue.push(admission::Queued { task: *n, kind, role, class, since: 0.0, mb: 0 });
@@ -640,15 +640,13 @@ impl Runner<'_> {
         queue
     }
 
-    async fn models(&self, chosen: &[(u64, Kind, String)]) -> Result<HashMap<String, String>> {
+    async fn models(&self, chosen: &[(u64, Kind, Option<String>)]) -> Result<HashMap<String, String>> {
         // A scheduler learns how many workers of each role start now, as with "scratchcrew model --jobs".
         let mut models: HashMap<String, String> = HashMap::new();
         if !self.config.llm.scheduler.trim().is_empty() {
             let mut counts: BTreeMap<String, u32> = BTreeMap::new();
-            for (_, kind, role) in chosen {
-                if *kind != Kind::Check {
-                    *counts.entry(role.clone()).or_default() += 1;
-                }
+            for role in chosen.iter().filter_map(|(_, _, role)| role.as_ref()) {
+                *counts.entry(role.clone()).or_default() += 1;
             }
             for (role, count) in counts {
                 let choice = crate::schedule::choose(self.config, &role, count, false).await?;

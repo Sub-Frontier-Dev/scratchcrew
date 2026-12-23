@@ -23,9 +23,7 @@ pub(super) struct Memory {
 /// The memory that new jobs may take now, and what a job of each group counts with.
 #[derive(Debug)]
 pub(super) struct MemoryRoom {
-    /// None for no limit.
-    pub mb: Option<u64>,
-    room: Room,
+    pub room: Room,
 }
 
 impl Runner<'_> {
@@ -74,13 +72,7 @@ impl Runner<'_> {
             idle_free: self.memory.idle_free,
             groups: &groups,
         };
-        let room = free_memory::room(&reading);
-        let mb = match &room {
-            Room::Off => None,
-            Room::Unread => Some(0),
-            Room::Read { mb, .. } => Some(*mb),
-        };
-        MemoryRoom { mb, room }
+        MemoryRoom { room: free_memory::room(&reading) }
     }
 
     /// The memory in MB that a new job of `group` counts with.

@@ -42,6 +42,10 @@ pub struct Library {
     pub fetch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// What brings the sources, which needs the web, such as a command of the build tool. The index
+    /// names it after `missing` only while the way to the web is not closed (`reach::for_child`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signatures: bool,
     /// Other names that mean this library, such as the import names of a package.

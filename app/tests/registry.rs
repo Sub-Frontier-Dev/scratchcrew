@@ -415,7 +415,7 @@ fn dotnet_gets_the_reference_pack_of_an_older_framework_during_a_build() {
         let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         lines.into_iter().find(|l| l["name"] == "std").unwrap()
     };
-    assert!(std(false)["missing"].as_str().unwrap().contains("scratchcrew index --build"), "the note names the way");
+    assert!(std(false)["download"].as_str().unwrap().contains("scratchcrew index --build"), "the provider names the way");
     let built = std(true);
     assert_eq!(built["version"], "1.7.11", "the newest pack of the framework: {built}");
     assert!(built["fetch"].as_str().unwrap().contains("System.Net.Http.dll"));

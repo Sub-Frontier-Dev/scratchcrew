@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use crate::config::Config;
+use crate::crewhand;
 use crate::prompts::{self, Persona};
 use crate::roles::Role;
 use crate::run_dir::RunDir;
 use crate::schedule::{self, Choice};
-use crate::{crewhand, ctl};
 
 /// The worker that needs a model.
 pub(super) struct Demand<'a> {
@@ -29,8 +29,6 @@ pub(super) struct Demand<'a> {
 
 pub(super) struct Chosen {
     pub hard_limit_minutes: Option<u32>,
-    /// The search server answered at the start.
-    pub search_answered: bool,
 }
 
 /// The model of a role, from the scheduler or the settings.
@@ -86,14 +84,10 @@ fn skills(worker_dir: &Path, run: &RunDir, name: &str, show: &[String], hide: &[
     Ok(Some(dir))
 }
 
-/// Chooses the models of a worker and fills its run folder.
-pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &Path, run: &RunDir) -> Result<Chosen> {
+/// Chooses the models of a worker and fills its run folder. `web` is the section on the web tools
+/// that do not work, which each helper gets too.
+pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &Path, run: &RunDir, web: Option<&str>) -> Result<Chosen> {
     let role = Role::resolve(config, demand.role)?;
-    // The caller sees at once that the search server is stopped, and the worker reads it in its first message.
-    let search_answered = ctl::search_answers(config).await;
-    if !search_answered {
-        eprintln!("warning: the search server at {} does not answer a search, so web_search of this worker fails. Start it with: scratchcrew up", config.searxng_url);
-    }
     let models = choose(config, demand, &role).await?;
     let persona = prompts::load(worker_dir, &role.name)?;
     let main_skills = skills(worker_dir, run, "skills", &persona.skills, &[])?;
@@ -118,7 +112,8 @@ pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &P
         planned_minutes: role.time_limit_minutes.unwrap_or(crewhand::PLANNED_MINUTES),
         worker_dir,
         resume_later: demand.resume_later,
+        web,
     })?;
     crewhand::write(&run.crewhand_models(), &part)?;
-    Ok(Chosen { hard_limit_minutes: role.hard_limit_minutes, search_answered })
+    Ok(Chosen { hard_limit_minutes: role.hard_limit_minutes })
 }

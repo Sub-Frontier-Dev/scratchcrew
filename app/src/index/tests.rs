@@ -345,3 +345,22 @@ fn find_takes_the_last_part_of_a_qualified_name() {
     let names: Vec<String> = ["Serilog.Log", "System.Text.Json.JsonSerializer", "serde::Deserialize", "Widget", "getValue", "Log.logger", "a b"].map(String::from).to_vec();
     assert_eq!(super::type_names(&names), ["Log", "JsonSerializer", "Deserialize", "Widget"]);
 }
+
+#[test]
+fn a_note_names_the_download_only_while_the_way_to_the_web_is_open() {
+    let library = |missing: Option<&str>, download: Option<&str>| super::provider::Library {
+        name: "demo".into(),
+        missing: missing.map(String::from),
+        download: download.map(String::from),
+        ..Default::default()
+    };
+    let cases = [
+        (library(Some("not downloaded"), Some("run: <fetch command>")), false, Some("not downloaded, run: <fetch command>")),
+        (library(Some("not downloaded"), Some("run: <fetch command>")), true, Some("not downloaded")),
+        (library(Some("no .venv in the repository"), None), true, Some("no .venv in the repository")),
+        (library(None, Some("run: <fetch command>")), false, None),
+    ];
+    for (library, closed, expected) in cases {
+        assert_eq!(super::missing_note(&library, closed).as_deref(), expected, "{:?} {closed}", library.missing);
+    }
+}

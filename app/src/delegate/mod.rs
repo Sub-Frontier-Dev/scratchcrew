@@ -249,7 +249,8 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
         retry: settings.retry,
         resume_later: settings.resume_later || settings.review,
     };
-    let chosen = models::prepare(config, &demand, &worker_dir, &run).await?;
+    let web = input::Web::at_start(config, &vars, &worker_dir).await;
+    let chosen = models::prepare(config, &demand, &worker_dir, &run, web.section.as_deref()).await?;
     let keys = config.key_variables();
     for key in ORCHESTRATOR_KEYS.iter().filter(|name| !keys.iter().any(|key| key == *name)) {
         vars.remove(key);
@@ -270,7 +271,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     sandbox::of_role(&mut vars, &run, &config.sandbox, &call.role)?;
     let (task, plan) = (settings.task_part(&task_file, &run)?, settings.asked_plan(&task_file));
     let worker = Worker { call, settings: &settings, place, worker_dir, scratchcrew, repo, work, id, run, vars, task_file, task, plan, left };
-    live(config, worker, &chosen, started).await
+    live(config, worker, &chosen, &web, started).await
 }
 
 fn millis(time: std::time::Duration) -> u64 {
@@ -278,12 +279,11 @@ fn millis(time: std::time::Duration) -> u64 {
 }
 
 /// The life of a worker whose model and work folder are ready.
-async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, started: Instant) -> Result<i32> {
+async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, web: &input::Web, started: Instant) -> Result<i32> {
     let mut setup = crate::events::Setup { model_ms: millis(started.elapsed()), ..Default::default() };
     let step = Instant::now();
-    let index = input::index(&worker)?;
+    let index = input::index(&worker, web)?;
     setup.index_ms = millis(step.elapsed());
-    let web = input::web(&worker, chosen.search_answered).await;
     let step = Instant::now();
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
     setup.sandbox_ms = millis(step.elapsed());
@@ -312,7 +312,7 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
         &input::Parts {
             mark: mark.as_deref(),
             index: &index,
-            web: web.as_deref(),
+            web: web.section.as_deref(),
             hidden: hidden.as_deref(),
             runs_product: config.review.iteration_runs_product,
             tests: config.plan.tests,

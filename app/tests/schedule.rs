@@ -146,8 +146,19 @@ fn persona(role: &str, code: Code) -> Persona {
 /// The models part of the config of crewhand of a planner, as `scratchcrew delegate` writes it.
 fn part(config: &Config, main: &Choice, helpers: &[crewhand::Helper], persona: &Persona, skills: Option<&Path>, loaded: &[(Persona, Option<PathBuf>)]) -> Value {
     let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-    let m =
-        scratchcrew::crewhand::Models { config, main, helpers, most: 8, persona, main_skills: skills, loaded, planned_minutes: 45, worker_dir: &worker_dir, resume_later: true };
+    let m = scratchcrew::crewhand::Models {
+        config,
+        main,
+        helpers,
+        most: 8,
+        persona,
+        main_skills: skills,
+        loaded,
+        planned_minutes: 45,
+        worker_dir: &worker_dir,
+        resume_later: true,
+        web: None,
+    };
     serde_json::to_value(scratchcrew::crewhand::models(&m).unwrap()).unwrap()
 }
 

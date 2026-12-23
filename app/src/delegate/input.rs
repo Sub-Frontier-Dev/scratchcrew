@@ -35,7 +35,7 @@ fn read(path: &Path) -> Result<String> {
 
 /// Builds the code graphs of the work folder and its libraries, and gives their list. A worker can
 /// work without them.
-pub(super) fn index(worker: &Worker) -> Result<String> {
+pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
     if crate::harness::code_tools(&worker.run)? == "none" {
         return Ok(String::new());
     }
@@ -44,6 +44,9 @@ pub(super) fn index(worker: &Worker) -> Result<String> {
     worker.vars.give(&mut command);
     let work = worker.work.display().to_string();
     command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work]));
+    if let Some(closed) = &web.closed {
+        command.env(crate::reach::CLOSED_VAR, closed);
+    }
     let done = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot run scratchcrew index")?;
     if !done.status.success() {
         eprintln!("warning: no code index for this worker");
@@ -51,24 +54,41 @@ pub(super) fn index(worker: &Worker) -> Result<String> {
     Ok(String::from_utf8_lossy(&done.stdout).trim_end_matches('\n').to_string())
 }
 
-/// The section on the web tools that do not work now, as the scratchcrew server reports them and
-/// as the check of the search server at the start found it. It only adds text, so a server that does
-/// not answer gives a warning and no section.
-pub(super) async fn web(worker: &Worker<'_>, search_answered: bool) -> Option<String> {
-    let report = match (worker.vars.get("SCRATCHCREW_URL"), worker.vars.get("SCRATCHCREW_TOKEN")) {
-        (Some(url), Some(token)) => crate::reach::report(&url, &token).await.unwrap_or_else(|error| {
-            eprintln!("warning: the scratchcrew server does not say which web tools work: {error:#}");
-            crate::reach::Report::default()
-        }),
-        // Without the token the worker has no web tools.
-        _ => return None,
-    };
-    match crate::reach::Texts::load(&worker.worker_dir) {
-        Ok(texts) => texts.start(&report, search_answered),
-        Err(error) => {
-            eprintln!("warning: no note on the web tools: {error:#}");
-            None
+/// What the start of a worker knows of the web: the report of the scratchcrew server and its own
+/// check of the search server.
+pub(super) struct Web {
+    /// The value of `reach::CLOSED_VAR` for the programs of the start, such as the code index.
+    pub closed: Option<String>,
+    /// The section on the web tools that do not work now, for the first message of the worker and
+    /// the persona of each helper.
+    pub section: Option<String>,
+}
+
+impl Web {
+    /// It only adds text and stops downloads early, so a server that does not answer gives a warning
+    /// and leaves all as it is.
+    pub(super) async fn at_start(config: &crate::config::Config, vars: &crate::vars::Vars, worker_dir: &Path) -> Web {
+        // The caller sees at once that the search server is stopped, and the worker reads it.
+        let search_answered = crate::ctl::search_answers(config).await;
+        if !search_answered {
+            eprintln!("warning: the search server at {} does not answer a search, so web_search of this worker fails. Start it with: scratchcrew up", config.searxng_url);
         }
+        let report = match (vars.get("SCRATCHCREW_URL"), vars.get("SCRATCHCREW_TOKEN")) {
+            (Some(url), Some(token)) => crate::reach::report(&url, &token).await.unwrap_or_else(|error| {
+                eprintln!("warning: the scratchcrew server does not say which web tools work: {error:#}");
+                crate::reach::Report::default()
+            }),
+            // Without the token the worker has no web tools.
+            _ => return Web { closed: None, section: None },
+        };
+        let section = match crate::reach::Texts::load(worker_dir) {
+            Ok(texts) => texts.start(&report, search_answered),
+            Err(error) => {
+                eprintln!("warning: no note on the web tools: {error:#}");
+                None
+            }
+        };
+        Web { closed: crate::reach::var_of(&report), section }
     }
 }
 

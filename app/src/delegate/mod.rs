@@ -282,6 +282,7 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let index = input::index(&worker)?;
     setup.index_ms = millis(step.elapsed());
     let step = Instant::now();
+    sandbox::of_role(&mut worker.vars, &worker.run, &config.sandbox, &worker.call.role)?;
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
     setup.sandbox_ms = millis(step.elapsed());
     let answers_before = worker.answers().and_then(|f| std::fs::read_to_string(f).ok()).map_or(0, |text| crate::ask::count(&text));

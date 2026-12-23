@@ -388,8 +388,10 @@ pub fn remove_worktree(repo: &Path, worktree: &Path) {
     let branch = tree.as_ref().map_or(String::new(), |tree| git(At::Tree(tree), &["branch", "--show-current"]).unwrap_or_default());
     // git removes a work tree only if its file .git still names its git folder, so a worker that
     // changed it would leave the tree and its branch behind.
-    if let Ok(tree) = &tree {
-        restore_git_file(tree);
+    if let Ok(tree) = &tree
+        && let Err(error) = restore_git_file(tree)
+    {
+        eprintln!("scratchcrew: cannot write the file .git of the work tree {} again, so git may not remove the work tree: {error:#}", tree.work.display());
     }
     let removed = git(At::Repo(repo), &["worktree", "remove", "--force", &worktree.to_string_lossy()]);
     // git gives up on a folder that a tool left read only, and forgets the work tree all the same.
@@ -416,14 +418,12 @@ pub fn remove_worktree(repo: &Path, worktree: &Path) {
 
 /// Writes the file .git of a work tree again, as git made it. A folder of that name goes first, and
 /// a link there is replaced, not followed.
-fn restore_git_file(tree: &Tree) {
+fn restore_git_file(tree: &Tree) -> Result<()> {
     let file = tree.work.join(".git");
     if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_dir()) {
-        #[expect(clippy::let_underscore_must_use, reason = "the write below fails too if the folder stays")]
-        let _ = std::fs::remove_dir_all(&file);
+        std::fs::remove_dir_all(&file).with_context(|| format!("cannot remove the folder {}", file.display()))?;
     }
-    #[expect(clippy::let_underscore_must_use, reason = "the removal of the work tree below fails and says so if the file could not be written")]
-    let _ = crate::shared_files::write_whole(&file, format!("gitdir: {}\n", tree.git_dir.display()).as_bytes());
+    crate::shared_files::write_whole(&file, format!("gitdir: {}\n", tree.git_dir.display()).as_bytes())
 }
 
 /// Keeps a commit of the worker `id` for good under refs/scratchcrew/work, and gives the name of the ref.
@@ -450,6 +450,26 @@ pub fn top(folder: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_git_that_cannot_be_written_again_is_an_error_with_its_cause() {
+        let folder = crate::testing::Folder::new("git-file");
+        // The work folder is gone, a file stands in its place, and a full folder stands where the new file is written first.
+        let gone = Tree { work: folder.0.join("gone"), git_dir: folder.0.join("git") };
+        let file = folder.0.join("file");
+        std::fs::write(&file, "x").unwrap();
+        let below_a_file = Tree { work: file, git_dir: folder.0.join("git") };
+        let blocked = Tree { work: folder.0.join("blocked"), git_dir: folder.0.join("git") };
+        std::fs::create_dir_all(blocked.work.join(".git.new/in-the-way")).unwrap();
+        for (what, tree) in [("a work folder that is gone", &gone), ("a work folder that is a file", &below_a_file), ("a folder in the way of the new file", &blocked)] {
+            let error = format!("{:#}", restore_git_file(tree).expect_err(what));
+            assert!(error.contains(&tree.work.display().to_string()), "{what}: {error}");
+        }
+        let good = Tree { work: folder.0.join("good"), git_dir: folder.0.join("git") };
+        std::fs::create_dir_all(good.work.join(".git/objects")).unwrap();
+        restore_git_file(&good).expect("a folder .git is replaced by the file");
+        assert_eq!(std::fs::read_to_string(good.work.join(".git")).unwrap(), format!("gitdir: {}\n", good.git_dir.display()));
+    }
 
     fn sh(folder: &Path, arguments: &[&str]) -> String {
         git(At::Repo(folder), arguments).unwrap()

@@ -1,6 +1,14 @@
 ## This review: a plan
 
-No code exists yet. You compare the plan with the goal and the specification. In a finding, name the line of the plan in place of a file and a line of code. Ask these questions:
+No code exists yet. You compare the plan with the goal and the specification. In a finding, name the line of the plan in place of a file and a line of code.
+
+You review by reading and reasoning:
+- Read the plan, the goal, the specification and the code that each ticket changes.
+- The planned code does not exist yet. Judge its behavior by reading the ticket against the code that it changes, one input at a time.
+- Do not build the project, run its tests or run a script of your own. Do not copy, apply or try out the code of a ticket.
+- If a finding rests on a fact that only a run shows, such as where the build puts its output or what a command prints today, ask for a row in `## Facts to prove`: the fact, the command and the expected result. A script runs each such command before the plan runs.
+
+Ask these questions:
 
 The decisions:
 - Does each decision hold against the goal? Quote the sentence of the goal.

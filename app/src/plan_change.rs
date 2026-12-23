@@ -33,8 +33,8 @@ static ASKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*## Answer \d+ 
 /// The part `Plan change:` of one answer: from behind its last label to the next part of the
 /// answer. None for an answer without the part, and for one that says `none`.
 pub fn change_of(answer: &str) -> Option<&str> {
-    let rest = &answer[LABEL.find_iter(answer).last()?.end()..];
-    let rest = NEXT_PART.find(rest).map_or(rest, |next| &rest[..next.start()]).trim();
+    let rest = answer.get(LABEL.find_iter(answer).last()?.end()..)?;
+    let rest = NEXT_PART.find(rest).and_then(|next| rest.get(..next.start())).unwrap_or(rest).trim();
     let first = rest.trim_start_matches(['*', '`', '_', ' ']).to_lowercase();
     (!rest.is_empty() && !first.starts_with("none")).then_some(rest)
 }

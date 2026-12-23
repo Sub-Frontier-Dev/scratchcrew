@@ -119,7 +119,7 @@ const TIME_OVER: i32 = 124;
 /// Why the outcome does not prove the fact, or None if it does.
 fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
     let last: Vec<&str> = outcome.output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let last = last[last.len().saturating_sub(4)..].join(" / ");
+    let last = last.get(last.len().saturating_sub(4)..).unwrap_or_default().join(" / ");
     let last: String = last.chars().skip(last.chars().count().saturating_sub(400)).collect();
     let why = match (&fact.expected, outcome.status) {
         (_, TIME_OVER) => format!("did not end within {SECONDS} seconds"),

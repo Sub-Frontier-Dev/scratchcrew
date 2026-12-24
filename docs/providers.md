@@ -9,7 +9,7 @@ Six providers come with `scratchcrew`. Their code is in `app/src/providers`. You
 | `rust` | Rust | `rust-toolchain.toml`, else the default toolchain | `Cargo.lock` |
 | `jvm` | Java, Kotlin | Gradle toolchain, `.sdkmanrc`, `.java-version` or `pom.xml`, else the Java of the build | Gradle or Maven, their plugins and their own API |
 | `node` | JavaScript, TypeScript | The `typescript` and `@types/node` packages of the project | `node_modules` |
-| `python` | Python | The Python of `.venv` | `.venv` |
+| `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build |
 | `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK | `project.assets.json`, decompiled with `ilspycmd` |
 
@@ -19,18 +19,24 @@ If a project asks for a version that this computer does not have, the provider s
 
 - `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set, it installs a missing JDK (Temurin) or build tool. It does not change your default version.
 - `rust`: `cargo`, if the project builds in a container image. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
+- `python`: for a project without `.venv`, a `python3` or `python` with pip in the build. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 
 ## Libraries in the image of a build
 
-Some projects build only in a container image. The image holds the toolchain and the downloaded libraries. On your computer, the build command, such as `cargo`, is a small program that runs the real tool in the image. The cache folder of the build tool on your computer is then empty.
+Some projects build only in a container image. The image holds the toolchain and the downloaded libraries. On your computer, the build command, such as `cargo` or `python3`, is a small program that runs the real tool in the image. The cache folder of the build tool on your computer is then empty.
 
-The `rust` provider handles this. In a build of the index, it asks the build command where each library lies: `cargo metadata --locked --offline`. It saves the answer. A folder that the answer names and that your computer does not have lies in an image. The provider then asks the container service for the images, newest first, and takes the first one that has that folder. It gives each such library the field `fetch`. The call `fetch` makes a container of the image that never starts, copies the folder out, checks that its `Cargo.toml` names the same crate and version, and removes the container. Only the plain files of the copy count, and the index keeps only the files that the provider names in `include`.
+The `rust` and the `python` providers handle this. In a build of the index, each one asks the build command where each library lies, and saves the answer:
 
-This works for a role that has the container service (see [Roles that need containers](configuration.md#roles-that-need-containers)), and for a build that you start by hand. No program of the image runs, and no image is pulled. The provider accepts only an image id as the service prints it, and each call of the container program has a time limit. If the build command fails, if no image has the folder or if the copy fails, the library has no sources, and the first message of a worker says `in the image of the build, could not be read` with the reason.
+- `rust` runs `cargo metadata --locked --offline`.
+- `python` runs `python3 -I -m pip inspect`, or `python` if there is no `python3`. It does this only for a project without `.venv`. The answer names the folder with the metadata of each package. The provider then reads the file `RECORD` of each package, which lists its files.
 
-The code that reads an image is in `app/src/providers/image.rs`. The code that finds the image of a build, gives a library the field `fetch` and copies its folder out is in `app/src/providers/build_image.rs`. Both know no build tool, so a provider of another language uses them with its own question to its build tool and its own check of the copy.
+A folder that the answer names and that your computer does not have lies in an image. The provider then asks the container service for the images, newest first, and takes the first one that has that folder. It gives each such library the field `fetch`. The call `fetch` makes a container of the image that never starts, copies the library out, checks that the copy is the library of the same name and version, and removes the container. A crate is one folder. A Python package owns several entries in its folder of packages, such as folders, single files and its part of a namespace folder that it shares with other packages. The copy takes only those entries. Only the plain files of the copy count, and the index keeps only the files that the provider names in `include`.
+
+This works for a role that has the container service (see [Roles that need containers](configuration.md#roles-that-need-containers)), and for a build that you start by hand. No program of the image runs, and no image is pulled. The provider accepts only an image id as the service prints it, and each call of the container program has a time limit. If no image has the folder or if the copy fails, the library has no sources, and the first message of a worker says `in the image of the build, could not be read` with the reason. If the build command fails, each provider keeps the answer of an earlier build. Without one, the `rust` provider lists the crates without sources, and the `python` provider names the reason in the note of the library `dependencies`, such as a Python without pip.
+
+The code that reads an image is in `app/src/providers/image.rs`. The code that finds the image of a build, gives a library the field `fetch` and copies it out is in `app/src/providers/build_image.rs`. Both know no build tool, so a provider of another language uses them with its own question to its build tool and its own check of the copy.
 
 ## Add a language
 

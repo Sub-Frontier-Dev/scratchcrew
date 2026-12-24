@@ -1,5 +1,9 @@
 //! Python: the standard library and the installed packages of the virtual environment (`.venv`) of
-//! the project.
+//! the project. A project without `.venv` gets the packages that pip of its build reports
+//! (`build.rs`), also those that lie in the image of the build.
+
+mod build;
+mod installed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -8,8 +12,10 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 use toml::{Table, Value};
 
+use self::build::Seen;
+use self::installed::Package;
 use super::registry::{self, Checksum};
-use super::{Place, Provider, files, is_word, origin, set, strings};
+use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
 use crate::index::provider::{Library, Origin};
 
 pub struct Python;
@@ -134,41 +140,6 @@ impl Environment {
     }
 }
 
-/// A package in a `site-packages` folder.
-struct Installed {
-    name: String,
-    version: String,
-    /// The folders and files at the top that it owns.
-    parts: Vec<String>,
-    /// Its folder with the metadata.
-    info: PathBuf,
-}
-
-fn installed(site: &Path) -> Vec<Installed> {
-    let of = |info: PathBuf| {
-        let name = files::name(&info);
-        let (name, version) = name.trim_end_matches(".dist-info").split_once('-')?;
-        // Without a record, the package is listed without files.
-        let record = files::text(&info.join("RECORD")).unwrap_or_default();
-        let owned = record.lines().filter_map(|l| l.split(',').next()).filter(|p| p.ends_with(".py") || p.ends_with(".pyi"));
-        let tops: BTreeSet<&str> =
-            owned.filter(|p| !p.starts_with('/')).filter_map(|p| p.split('/').next()).filter(|t| !t.is_empty() && *t != ".." && site.join(t).exists()).collect();
-        Some(Installed { name: plain(name), version: version.into(), parts: tops.into_iter().map(String::from).collect(), info })
-    };
-    files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect()
-}
-
-impl Installed {
-    fn library(&self, site: &Path) -> Library {
-        Library {
-            source: Some(site.to_path_buf()),
-            parts: self.parts.iter().map(PathBuf::from).collect(),
-            names: modules(self.parts.iter().map(String::as_str)),
-            ..library(&self.name, &self.version)
-        }
-    }
-}
-
 /// The import names of the top folders and files of a package.
 fn modules<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     let top = |p: &'a str| p.split('/').next().map(|t| t.strip_suffix(".pyi").or(t.strip_suffix(".py")).unwrap_or(t));
@@ -184,16 +155,6 @@ fn library(name: &str, version: &str) -> Library {
         import: Some("from {module} import {name}".into()),
         ..Default::default()
     }
-}
-
-/// The addresses in the head of the metadata of a package, with their labels in small letters.
-fn project_urls(metadata: &str) -> Vec<(String, String)> {
-    let head = metadata.lines().take_while(|l| !l.is_empty());
-    head.filter_map(|line| match line.strip_prefix("Project-URL:") {
-        Some(rest) => rest.split_once(',').map(|(label, url)| (label.trim().to_lowercase(), url.trim().to_string())),
-        None => line.strip_prefix("Home-page:").map(|url| ("home-page".to_string(), url.trim().to_string())),
-    })
-    .collect()
 }
 
 /// The version that a lock file or a requirements file pins.
@@ -242,7 +203,7 @@ fn about(package: &str, version: Option<&str>) -> Result<(String, Option<About>)
 }
 
 impl Info {
-    /// The same list as [`project_urls`].
+    /// The same list as [`installed::Metadata::urls`].
     fn addresses(self) -> Vec<(String, String)> {
         let home = self.home_page.filter(|h| !h.is_empty()).map(|h| ("home-page".to_string(), h));
         self.project_urls.into_iter().flatten().map(|(label, url)| (label.to_lowercase(), url)).chain(home).collect()
@@ -280,6 +241,28 @@ fn wheel_modules(archive: &Path) -> Result<Vec<String>> {
     Ok(modules(names.iter().map(String::as_str).filter(|n| (n.ends_with(".py") || n.ends_with(".pyi")) && !n.contains(".dist-info/"))))
 }
 
+/// The packages of `.venv`, else those that the last build reported. None for a `.venv` without packages.
+fn known(at: &Place) -> Option<Seen> {
+    match Environment::of(&at.tree) {
+        Some(environment) => environment.lib.map(|lib| Seen::here(installed::installed(&lib.join("site-packages")))),
+        None => Some(Seen::saved(at)),
+    }
+}
+
+/// The packages that the build reports, for a project without `.venv`.
+fn from_build(at: &Place, wanted: &BTreeSet<String>) -> Result<Vec<Library>> {
+    let seen = Seen::of(at)?;
+    if seen.packages.is_empty() {
+        let missing = match &seen.failed {
+            Some(why) => format!("no .venv in the repository, and the build lists no packages: {why}"),
+            None => "no .venv in the repository".into(),
+        };
+        let download = Some("create it and install the dependencies".into());
+        return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", "missing") }]);
+    }
+    seen.packages.iter().map(|package| seen.library(package, wanted.contains(&package.name))).collect()
+}
+
 impl Provider for Python {
     fn name(&self) -> &'static str {
         "python"
@@ -294,20 +277,14 @@ impl Provider for Python {
         if manifests.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(environment) = Environment::of(&at.tree) else {
-            let (missing, download) = (Some("no .venv in the repository".into()), Some("create it and install the dependencies".into()));
-            return Ok(vec![Library { direct: true, missing, download, include: Vec::new(), ..library("dependencies", "missing") }]);
-        };
+        let wanted = named(&manifests)?;
+        let Some(environment) = Environment::of(&at.tree) else { return from_build(at, &wanted) };
         let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
-        let (wanted, site) = (named(&manifests)?, lib.join("site-packages"));
+        let seen = Seen::here(installed::installed(&lib.join("site-packages")));
         let mut found = vec![environment.standard_library(lib)?];
-        found.extend(installed(&site).iter().map(|package| {
-            let direct = wanted.contains(&package.name);
-            match package.parts.is_empty() {
-                true => Library { direct, missing: Some("the package lists no source files".into()), ..library(&package.name, &package.version) },
-                false => Library { direct, ..package.library(&site) },
-            }
-        }));
+        for package in &seen.packages {
+            found.push(seen.library(package, wanted.contains(&package.name))?);
+        }
         Ok(found)
     }
 
@@ -315,19 +292,16 @@ impl Provider for Python {
     /// lines of their metadata. Extras do not count.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
         let manifests = manifests(&at.tree)?;
-        let Some(lib) = Environment::of(&at.tree).and_then(|e| e.lib).filter(|_| !manifests.is_empty()) else { return Ok(Vec::new()) };
-        let (wanted, site) = (named(&manifests)?, lib.join("site-packages"));
-        let packages = installed(&site);
+        let Some(seen) = known(at).filter(|_| !manifests.is_empty()) else { return Ok(Vec::new()) };
+        let wanted = named(&manifests)?;
         let mut told = wanted.clone();
         let mut found = Vec::new();
-        for owner in packages.iter().filter(|p| wanted.contains(&p.name)) {
-            // A package without metadata requires nothing that we know of.
-            let metadata = files::text(&owner.info.join("METADATA")).unwrap_or_default();
-            for name in metadata.lines().filter_map(|l| l.strip_prefix("Requires-Dist:")).filter(|l| !l.contains("extra ==")).filter_map(required_name) {
-                if let Some(used) = packages.iter().find(|p| p.name == name && !p.parts.is_empty())
+        for owner in seen.packages.iter().filter(|p| wanted.contains(&p.name)) {
+            for name in owner.about.requires() {
+                if let Some(used) = seen.packages.iter().find(|p| p.name == name && p.parts.as_ref().is_some_and(|parts| !parts.is_empty()))
                     && told.insert(name)
                 {
-                    found.push(Library { near: Some(owner.name.clone()), ..used.library(&site) });
+                    found.push(Library { near: Some(owner.name.clone()), ..seen.library(used, false)? });
                 }
             }
         }
@@ -335,11 +309,10 @@ impl Provider for Python {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let site = Environment::of(&at.tree).and_then(|e| e.lib).map(|l| l.join("site-packages"));
-        let package = site.and_then(|s| installed(&s).into_iter().find(|p| p.name == library.name && p.version == library.version));
+        let package = known(at).and_then(|seen| seen.packages.into_iter().find(|p| p.name == library.name && p.version == library.version));
         let urls = match package {
             // A package without metadata does not say where it comes from.
-            Some(package) => project_urls(&files::text(&package.info.join("METADATA")).unwrap_or_default()),
+            Some(package) => package.about.urls(),
             None if library.standard || library.source.is_none() => Vec::new(),
             None => about(&library.name, Some(&library.version))?.1.map(|a| a.info.addresses()).unwrap_or_default(),
         };
@@ -353,6 +326,11 @@ impl Provider for Python {
         Ok(ecosystem == "python" && safe(name) && safe(version) && about(name, Some(version))?.1.is_some())
     }
 
+    /// Copy the entries of a package out of the image of the build, if it is the package that the key names.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        build_image::fetch(key, target, |key| build::same_package(key, target))
+    }
+
     /// The installed copy, else the archive on PyPI. The name is that on PyPI or the import name.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = name.split_once("==").map_or((name, None), |(name, version)| (name, Some(version.trim()).filter(|v| !v.is_empty())));
@@ -361,11 +339,11 @@ impl Provider for Python {
         if !safe(name) || version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }
-        if let Some(site) = Environment::of(&at.tree).and_then(|e| e.lib).map(|l| l.join("site-packages")) {
+        if let Some(seen) = known(at) {
             let top = name.split('.').next().unwrap_or(name);
-            let means = |p: &Installed| p.name == plain(name) || modules(p.parts.iter().map(String::as_str)).iter().any(|m| m == top);
-            if let Some(package) = installed(&site).iter().find(|p| means(p) && version.is_none_or(|v| v == p.version)) {
-                return Ok(Some(package.library(&site)));
+            let means = |p: &Package| p.name == plain(name) || modules(p.parts.iter().flatten().filter_map(|part| part.to_str())).iter().any(|m| m == top);
+            if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| v == p.version)) {
+                return Ok(Some(seen.library(package, false)?));
             }
         }
         let package = IMPORTS.iter().find(|(import, _)| *import == name).map_or(name, |(_, package)| package);

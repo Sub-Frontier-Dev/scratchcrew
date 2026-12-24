@@ -1,0 +1,209 @@
+//! The installed packages of Python: name, version, metadata, and the entries of their folder of
+//! packages that hold the source files of each. The RECORD file of a package names its files. The
+//! packages come from a `site-packages` folder on this computer, or from the report of pip in a
+//! build (`build.rs`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{plain, required_name};
+use crate::providers::files;
+
+/// A package in a folder of packages.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Package {
+    /// The name in the form of [`plain`].
+    pub(super) name: String,
+    pub(super) version: String,
+    /// Its folder with the metadata. Its parent is the folder of the packages.
+    pub(super) info: PathBuf,
+    /// The entries of the folder of the packages that hold its source files. None if its list of files
+    /// could not be read.
+    pub(super) parts: Option<Vec<PathBuf>>,
+    pub(super) about: Metadata,
+}
+
+/// The fields of the metadata of a package that the provider reads, with the names that `pip inspect`
+/// gives them.
+#[derive(Serialize, Deserialize, Default)]
+pub(super) struct Metadata {
+    #[serde(default)]
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) version: String,
+    #[serde(default)]
+    requires_dist: Vec<String>,
+    #[serde(default)]
+    project_url: Vec<String>,
+    #[serde(default)]
+    home_page: Option<String>,
+}
+
+impl Metadata {
+    /// The fields of a METADATA file. They stand in its head, which ends at the first empty line.
+    pub(super) fn from_text(text: &str) -> Metadata {
+        let mut about = Metadata::default();
+        for (field, value) in text.lines().take_while(|l| !l.is_empty()).filter_map(|l| l.split_once(':')) {
+            let value = value.trim().to_string();
+            match field {
+                "Name" => about.name = value,
+                "Version" => about.version = value,
+                "Requires-Dist" => about.requires_dist.push(value),
+                "Project-URL" => about.project_url.push(value),
+                "Home-page" => about.home_page = Some(value),
+                _ => {}
+            }
+        }
+        about
+    }
+
+    /// The packages that it requires, by their plain names. The requirements of an extra do not count.
+    pub(super) fn requires(&self) -> impl Iterator<Item = String> + '_ {
+        self.requires_dist.iter().filter(|l| !l.contains("extra ==")).filter_map(|l| required_name(l))
+    }
+
+    /// The addresses that it names, with their labels in small letters.
+    pub(super) fn urls(&self) -> Vec<(String, String)> {
+        let labeled = self.project_url.iter().filter_map(|u| u.split_once(',')).map(|(label, url)| (label.trim().to_lowercase(), url.trim().to_string()));
+        let home = self.home_page.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).map(|h| ("home-page".to_string(), h.to_string()));
+        labeled.chain(home).collect()
+    }
+}
+
+/// The packages of a folder of packages on this computer. A package without a RECORD lists no files.
+pub(super) fn installed(site: &Path) -> Vec<Package> {
+    let of = |info: PathBuf| {
+        let folder = files::name(&info);
+        let (name, version) = folder.trim_end_matches(".dist-info").split_once('-')?;
+        // A package without metadata says no more than the name of its folder.
+        let about = files::text(&info.join("METADATA")).map(|t| Metadata::from_text(&t)).unwrap_or_default();
+        let record = files::text(&info.join("RECORD")).unwrap_or_default();
+        let package = Package { name: plain(name), version: version.into(), info, parts: None, about };
+        Some((package, Some(owned(&record))))
+    };
+    with_parts(files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect())
+}
+
+/// The source files that a RECORD names: the paths of `.py` and `.pyi` files inside the folder of the
+/// packages. A path that leaves that folder, such as that of a script in `../../bin`, stays out.
+pub(super) fn owned(record: &str) -> Vec<PathBuf> {
+    let paths = record.lines().filter_map(|l| l.split(',').next()).filter(|p| p.ends_with(".py") || p.ends_with(".pyi")).map(PathBuf::from);
+    paths.filter(|p| p.components().all(|c| matches!(c, Component::Normal(_)))).collect()
+}
+
+/// The packages with their entries, from the files that each one owns. None stands for a list of files
+/// that could not be read. For a package on this computer, only the entries that are there count.
+pub(super) fn with_parts(found: Vec<(Package, Option<Vec<PathBuf>>)>) -> Vec<Package> {
+    let owned: Vec<(PathBuf, &[PathBuf])> = found.iter().map(|(package, files)| (site(package), files.as_deref().unwrap_or_default())).collect();
+    let parts = parts(&owned);
+    found
+        .into_iter()
+        .zip(parts)
+        .map(|((package, files), parts)| {
+            let (site, here) = (site(&package), package.info.is_dir());
+            let parts = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
+            Package { parts, ..package }
+        })
+        .collect()
+}
+
+fn site(package: &Package) -> PathBuf {
+    package.info.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// For each package, the entries of its folder of packages that hold its files: for each file the first
+/// folder on its path that no other package of the same folder has files in, else the file itself. A
+/// namespace folder that several packages share is no entry, so the copy of an entry holds only the
+/// files of its own package.
+fn parts(owned: &[(PathBuf, &[PathBuf])]) -> Vec<Vec<PathBuf>> {
+    let mut owners: BTreeMap<(&Path, &Path), BTreeSet<usize>> = BTreeMap::new();
+    for (owner, (site, files)) in owned.iter().enumerate() {
+        for folder in files.iter().flat_map(|file| folders(file)) {
+            owners.entry((site, folder)).or_default().insert(owner);
+        }
+    }
+    let entries = |site: &Path, files: &[PathBuf]| {
+        let own = |folder: &&Path| owners.get(&(site, *folder)).is_some_and(|o| o.len() == 1);
+        let found: BTreeSet<PathBuf> = files.iter().map(|file| folders(file).find(own).unwrap_or(file).to_path_buf()).collect();
+        found.into_iter().collect()
+    };
+    owned.iter().map(|(site, files)| entries(site, files)).collect()
+}
+
+/// The folders on a relative path, the top one first.
+fn folders(file: &Path) -> impl Iterator<Item = &Path> {
+    let mut above: Vec<&Path> = file.ancestors().skip(1).filter(|a| !a.as_os_str().is_empty()).collect();
+    above.reverse();
+    above.into_iter()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    fn paths(list: &[&str]) -> Vec<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_record_names_only_source_files_inside_the_folder_of_the_packages() {
+        let record = "six.py,sha256=x,34703\n__pycache__/six.cpython-313.pyc,,\nsix-1.17.0.dist-info/METADATA,sha256=y,1658\n../../../bin/tool.py,sha256=z,10\n/usr/lib/abs.py,,\nns/a/__init__.pyi,,\n\"odd,name.py\",,\n";
+        assert_eq!(owned(record), paths(&["six.py", "ns/a/__init__.pyi"]));
+        assert!(owned("").is_empty());
+    }
+
+    #[test]
+    fn a_namespace_folder_that_packages_share_gives_each_its_own_folder_below_it() {
+        let site = PathBuf::from("/site");
+        let other = PathBuf::from("/other");
+        let functools = paths(&["jaraco/functools/__init__.py", "jaraco/functools/__init__.pyi"]);
+        let context = paths(&["jaraco/context/__init__.py"]);
+        let six = paths(&["six.py"]);
+        let attrs = paths(&["attr/__init__.py", "attr/sub/x.py", "attrs/__init__.py"]);
+        let loose = paths(&["jaraco/loose.py", "jaraco/deep/one/a.py"]);
+        // The same folder name in another folder of packages is not shared.
+        let elsewhere = paths(&["jaraco/__init__.py"]);
+        let owned = [
+            (site.clone(), &functools[..]),
+            (site.clone(), &context[..]),
+            (site.clone(), &six[..]),
+            (site.clone(), &attrs[..]),
+            (site.clone(), &loose[..]),
+            (other, &elsewhere[..]),
+        ];
+        let found = parts(&owned);
+        assert_eq!(found[0], paths(&["jaraco/functools"]));
+        assert_eq!(found[1], paths(&["jaraco/context"]));
+        assert_eq!(found[2], paths(&["six.py"]));
+        assert_eq!(found[3], paths(&["attr", "attrs"]));
+        assert_eq!(found[4], paths(&["jaraco/deep", "jaraco/loose.py"]));
+        assert_eq!(found[5], paths(&["jaraco"]));
+    }
+
+    #[test]
+    fn the_metadata_of_a_file_and_of_pip_give_the_same_fields() {
+        let text = "Metadata-Version: 2.1\nName: attrs\nVersion: 25.3.0\nHome-page: \nProject-URL: Documentation, https://www.attrs.org/\nProject-URL: GitHub, https://github.com/python-attrs/attrs\nRequires-Dist: cloudpickle; extra == 'benchmark'\nRequires-Dist: importlib_metadata; python_version < '3.8'\n\nRequires-Dist: in-the-description\n";
+        let about = Metadata::from_text(text);
+        assert_eq!((about.name.as_str(), about.version.as_str()), ("attrs", "25.3.0"));
+        assert_eq!(about.requires().collect::<Vec<_>>(), ["importlib-metadata"]);
+        let urls = [("documentation".to_string(), "https://www.attrs.org/".to_string()), ("github".into(), "https://github.com/python-attrs/attrs".into())];
+        assert_eq!(about.urls(), urls);
+        let six = Metadata::from_text("Name: six\nVersion: 1.17.0\nHome-page: https://github.com/benjaminp/six\n");
+        assert_eq!(six.urls(), [("home-page".to_string(), "https://github.com/benjaminp/six".to_string())]);
+    }
+
+    #[test]
+    fn a_folder_of_packages_on_this_computer_gives_only_the_entries_that_are_there() {
+        let site = Folder::new("scratchcrew-python-unit");
+        site.file("six-1.17.0.dist-info/RECORD", "six.py,,\ngone.py,,\n");
+        site.file("six-1.17.0.dist-info/METADATA", "Name: six\nVersion: 1.17.0\n");
+        site.file("six.py", "");
+        site.file("bare-1.0.dist-info/METADATA", "Name: bare\n");
+        let found = installed(&site.0);
+        let shown: Vec<(&str, &str, Option<Vec<PathBuf>>)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.parts.clone())).collect();
+        assert_eq!(shown, [("bare", "1.0", Some(Vec::new())), ("six", "1.17.0", Some(paths(&["six.py"])))]);
+    }
+}

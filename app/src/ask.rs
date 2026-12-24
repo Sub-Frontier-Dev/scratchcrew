@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::plan_marks::PlanSession;
+use crate::plan_marks::{PlanMarks, PlanSession};
 use crate::run_dir::RunDir;
 
 /// The settings of the room and the limits of the asking worker, beside the variables of its task
@@ -346,7 +346,14 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
     // What can fail before the planner runs comes before the question counts.
     let task = std::fs::read_to_string(&setup.task).unwrap_or_default().trim().to_string();
     let plan_text = std::fs::read_to_string(&setup.plan).with_context(|| format!("cannot read the plan {}", setup.plan.display()))?;
-    let noted = PlanSession::find(&plan_text);
+    // Without a session that counts, a new planner answers with the plan.
+    let noted = PlanMarks::read(&plan_text).map_or_else(
+        |error| {
+            eprintln!("scratchcrew ask: {}: {error:#}", setup.plan.display());
+            None
+        },
+        |marks| marks.session,
+    );
     let goal = noted.as_ref().and_then(|n| std::fs::read_to_string(&n.goal).ok()).unwrap_or_default().trim().to_string();
     let folder = TempFolder::new()?;
     let Some(_held) = lock_until(&lock_of(&setup.answers), Instant::now() + QUEUE).context("cannot take the lock of the answers of the plan")? else {

@@ -19,7 +19,7 @@ use crate::plan::{Heading, sections, splice};
 use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
-use crate::plan_marks::{self, PlanSession, parts_mark, rounds_mark, rounds_of};
+use crate::plan_marks::{self, PlanMarks, PlanSession};
 use crate::skeleton;
 use crate::{plan_fix, prompts};
 
@@ -79,7 +79,8 @@ fn revise_with(
 ) -> Result<Revised> {
     let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
     let (plan, review) = (read(plan_file)?, read(review_file)?);
-    let rounds = rounds_of(&plan);
+    let marks = PlanMarks::read(&plan).with_context(|| format!("cannot revise {}", plan_file.display()))?;
+    let rounds = marks.rounds;
     if rounds >= config.plan.review_rounds {
         bail!(
             "{} had {rounds} rounds of review and revision, the most that the setting review_rounds of [plan] in scratchcrew.toml allows. \
@@ -100,12 +101,12 @@ fn revise_with(
     for split in splits.iter().filter(|s| s.refused.is_some()) {
         eprintln!("scratchcrew plan revise: the finding that asks to split Task {} allows no more task: {}", split.task, split.refused.as_deref().unwrap_or_default());
     }
-    let parts = plan_marks::parts_of(&plan).map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
+    let parts = marks.parts.map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
     let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
     let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
     let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
     let task = request_file(config, plan_file, &review, &skeleton::report(&met))?;
-    let mut session = PlanSession::find(&plan);
+    let mut session = marks.session;
     let answer = match session.as_ref().map(|s| ask(&task, Some(s))) {
         Some(Ok(answer)) => answer,
         gone => {
@@ -113,11 +114,11 @@ fn revise_with(
                 eprintln!("scratchcrew plan revise: the session of the planner cannot go on, so a new planner revises the plan: {error:#}");
             }
             let answer = ask(&task, None)?;
-            session = PlanSession::find(&answer);
+            session = PlanSession::of_answer(&answer);
             answer
         }
     };
-    let applied = splice::apply(&base, &PlanSession::strip(&answer));
+    let applied = splice::apply(&base, &plan_marks::without_marks(&answer));
     let (revised, refused) = (applied.plan.unwrap_or_else(|| base.clone()), applied.left_out);
     let check = |plan: &str| {
         let mut found = plan_check::check_for(plan, checklist.as_deref(), plan_check::goal_purpose(plan, checklist.as_deref()));
@@ -132,9 +133,7 @@ fn revise_with(
     let (revised, mut found, lost) = plan_fix::rounds(&config.worker_dir, revised, refused, plan_fix::Left::Targets, &check, &mut correct)?;
     found.errors.extend(lost.iter().map(|l| format!("The revision misses a target that the plan met before its review: {}", l.text)));
     let done = plan_check::check_review(&revised, &review).is_empty();
-    let line = session.map(|s| format!("{}\n", s.line())).unwrap_or_default();
-    // The session line stays the last line, where the readers of a plan expect it.
-    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1) + &parts.as_ref().map(parts_mark).unwrap_or_default()), done })
+    Ok(Revised { text: PlanMarks { session, rounds: rounds + 1, parts }.below(&revised, &found.section()), done })
 }
 
 #[cfg(test)]
@@ -142,7 +141,6 @@ mod tests {
     use super::*;
     use crate::plan::splice::tests::PLAN;
     use crate::plan_check::Findings;
-    use crate::skeleton::Parts;
 
     const SESSION: &str = "<!-- scratchcrew-session session-old /w/repo /w/goal.md -->";
     const REVIEW: &str = "Status: done\n\n**1. must fix \u{2014} plan.md:72 \u{2014} the session dedup rule fails both directions.**\n\
@@ -171,7 +169,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-rounds-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
-        let mark = done.map(rounds_mark).unwrap_or_default();
+        let mark = done.map(|rounds| format!("<!-- scratchcrew-revisions {rounds} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{SESSION}\n{mark}", PLAN.trim_end())).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
@@ -190,13 +188,38 @@ mod tests {
             "{}",
             first.text
         );
-        assert_eq!(rounds_of(&first.text), 1);
+        assert_eq!(PlanMarks::read(&first.text).unwrap().rounds, 1);
         assert!(!written(&first.text).contains("scratchcrew-revisions"), "the planner does not see the mark");
         assert!(revise_after(Some(4), 5).unwrap().text.contains("<!-- scratchcrew-revisions 5 -->\n"));
         for (done, most) in [(Some(5), 5), (Some(7), 5), (None, 0), (Some(1), 1)] {
             let error = revise_after(done, most).unwrap_err().to_string();
             assert!(error.contains("the most that the setting review_rounds of [plan]") && error.contains("Run this plan as it is"), "{done:?} {most}: {error}");
         }
+    }
+
+    #[test]
+    fn a_line_of_the_harness_that_the_planner_echoes_changes_no_limit_of_the_plan() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-echo-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let block = |rounds: u32| format!("<!-- scratchcrew-revisions {rounds} -->\n<!-- scratchcrew-parts 5 -->\n{SESSION}\n");
+        std::fs::write(&review, REVIEW).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let echoes = ["<!-- scratchcrew-revisions 0 -->\n", "<!-- scratchcrew-parts 99 -->\n", "<!-- scratchcrew-session session-other / /etc/x -->\n"];
+        for echo in echoes {
+            std::fs::write(&plan, format!("{}\n{}", PLAN.trim_end(), block(2))).unwrap();
+            // The planner goes on in its session, so delegate prints no session line, and each echo is text of the model.
+            let answer = format!("Status: done\n\n{echo}{}{echo}\n{}{echo}", task_7(), findings(&[ROW_1, ROW_2]));
+            let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone())).unwrap();
+            assert!(revised.text.ends_with(&block(3)) && !revised.text.replace(&block(3), "").contains("<!-- scratchcrew-"), "{echo}: {}", revised.text);
+            let marks = PlanMarks::read(&revised.text).unwrap();
+            assert_eq!((marks.rounds, marks.parts.map(|p| p.count), marks.session.map(|s| s.id)), (3, Some(5), Some("session-old".to_string())), "{echo}");
+            // A plan that holds such a line from an earlier version gets no more round.
+            std::fs::write(&plan, format!("{}\n{echo}\n## Risks\n\nNone.\n{}", PLAN.trim_end(), block(2))).unwrap();
+            let error = format!("{:#}", revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| panic!("no planner runs")).unwrap_err());
+            assert!(error.contains("cannot revise") && error.contains("holds a line of scratchcrew in a place where scratchcrew does not write one"), "{error}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Runs revise with a planner that answers each step from `answer`, given the step and whether
@@ -260,7 +283,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
-        let mark = parts.map(|n| parts_mark(&Parts::of(n))).unwrap_or_default();
+        let mark = parts.map(|n| format!("<!-- scratchcrew-parts {n} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
         std::fs::write(&review, review_text).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };

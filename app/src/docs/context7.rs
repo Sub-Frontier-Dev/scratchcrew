@@ -14,20 +14,9 @@ use url::Url;
 use super::choice::Pick;
 use super::{Group, repository};
 use crate::clock::now_secs;
+use crate::config::Context7;
 use crate::index::provider::{self, Origin};
 use crate::index::{self, Indexer};
-
-/// What scratchcrew may ask context7.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Context7 {
-    #[default]
-    Off,
-    /// Only where the documentation of a library is. scratchcrew then reads it itself.
-    Sites,
-    /// Also for an answer to a question, if scratchcrew has none.
-    Full,
-}
 
 const SERVICE: &str = "https://context7.com";
 const LONGEST: Duration = Duration::from_secs(15);

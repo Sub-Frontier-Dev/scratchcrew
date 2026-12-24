@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
+use crate::config::RoleSandbox;
+
 /// The exit status of `scratchcrew sandbox check` and `scratchcrew sandbox named` when they find a hidden path.
 pub const HIDDEN: i32 = crate::exit::NO;
 
@@ -93,38 +95,16 @@ pub enum Network {
     Host,
 }
 
-/// The variable with the file of the [sandbox] settings of the role whose commands run (`Settings`).
+/// The variable with the file of the [sandbox] settings of the role whose commands run (`config::RoleSandbox`).
 /// Without it, a command gets the default settings, and so no container service.
 pub const SETTINGS: &str = "SCRATCHCREW_SANDBOX_SETTINGS";
-
-/// The [sandbox] settings of one role, which `scratchcrew delegate` and `scratchcrew check` write as JSON for the
-/// sandbox of the commands (`SETTINGS`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub read: Vec<String>,
-    pub write: Vec<String>,
-    pub hide: Vec<String>,
-    /// The commands get the socket of the container service.
-    pub containers: bool,
-    /// Hide the home folder. None keeps the default, which hides it.
-    pub hide_home: Option<bool>,
-    /// The most memory of each command in MB. None for no limit.
-    pub memory_mb: Option<u64>,
-    pub host_network: bool,
-    /// More TCP ports on the loopback of the computer that the commands reach.
-    pub host_ports: Vec<u16>,
-    /// On a Podman service without root, the user of the service keeps its id in a container. None
-    /// keeps the default, which is on.
-    pub containers_keep_user: Option<bool>,
-}
 
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
     pub home: PathBuf,
     pub cache: PathBuf,
     pub settings: PathBuf,
-    pub settings_file: Settings,
+    pub settings_file: RoleSandbox,
     pub read: String,
     pub write: String,
     pub hide: String,
@@ -160,7 +140,7 @@ impl Inputs {
                 let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("cannot read the sandbox settings {file}: {e}"))?;
                 serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("the sandbox settings {file} are not valid: {e}"))?
             }
-            None => Settings::default(),
+            None => RoleSandbox::default(),
         };
         let copies = index_copies(&cache, &var("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default());
         Ok(Inputs {
@@ -242,7 +222,7 @@ pub fn written_by_settings(home: &Path, entries: &[String]) -> Vec<PathBuf> {
 impl Inputs {
     /// The inputs of a worker that reads in `tree`: what any worker of that tree sees. `extra` adds
     /// lists such as the settings of scratchcrew.toml, which a process outside a worker has in no file.
-    pub fn reader_of(cache: &Path, tree: &Path, extra: Option<&Settings>) -> anyhow::Result<Inputs> {
+    pub fn reader_of(cache: &Path, tree: &Path, extra: Option<&RoleSandbox>) -> anyhow::Result<Inputs> {
         let own = tree.display().to_string();
         let mut inputs = Inputs::from_env()?;
         if let Some(extra) = extra {
@@ -257,7 +237,7 @@ impl Inputs {
 
     /// The lists of the settings `extra` added to those of the settings file. A setting of the file
     /// for the home folder wins.
-    pub fn add(&mut self, extra: &Settings) {
+    pub fn add(&mut self, extra: &RoleSandbox) {
         let file = &mut self.settings_file;
         file.read.extend(extra.read.iter().cloned());
         file.write.extend(extra.write.iter().cloned());
@@ -685,7 +665,7 @@ mod tests {
         inputs.settings_file.write = vec!["~/sharedw".into(), "-~/.cargo".into(), "/c/k=~/.kotlin".into()];
         inputs.write = "/x:relative:".into();
         assert_eq!(inputs.written(), [PathBuf::from("/h/sharedw"), "/c/k".into(), "/x".into()]);
-        let extra = Settings { read: vec!["~/libs/mine".into()], write: vec!["/y".into()], hide_home: Some(false), ..Settings::default() };
+        let extra = RoleSandbox { read: vec!["~/libs/mine".into()], write: vec!["/y".into()], hide_home: Some(false), ..RoleSandbox::default() };
         inputs.settings_file.hide_home = Some(true);
         inputs.add(&extra);
         assert!(inputs.written().contains(&PathBuf::from("/y")));
@@ -712,7 +692,8 @@ mod tests {
         fs::write(home.join(".config/scratchcrew/scratchcrew.toml"), "").unwrap();
         let mut given = inputs(&home);
         given.own = format!("{}/work", home.display());
-        given.settings_file = Settings { read: vec!["~/other".into(), "-~/.local/bin".into()], containers: true, hide: vec!["/does/not/exist".into()], ..Settings::default() };
+        given.settings_file =
+            RoleSandbox { read: vec!["~/other".into(), "-~/.local/bin".into()], containers: true, hide: vec!["/does/not/exist".into()], ..RoleSandbox::default() };
         given.writable = format!("{0}/.cache/scratchcrew/workers:{0}/k={0}/.local/share/kotlin", home.display());
         let reader = View::new(&given);
         assert!(reader.writable.is_empty(), "{:?}", reader.writable);

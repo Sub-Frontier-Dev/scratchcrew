@@ -6,9 +6,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::paths::{config_dir, home, random_hex};
+use crate::paths::{home, random_hex};
 use crate::roles::RoleSettings;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,19 +48,31 @@ pub struct Config {
 }
 
 /// Where the documentation of a library may come from. Users: the documentation index and `scratchcrew doctor`.
+/// What scratchcrew may ask context7.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Context7 {
+    #[default]
+    Off,
+    /// Only where the documentation of a library is. scratchcrew then reads it itself.
+    Sites,
+    /// Also for an answer to a question, if scratchcrew has none.
+    Full,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocsSettings {
     /// What context7 is asked for a library that no other source describes. It is a service of others,
     /// which then learns the names of these libraries, so it is off by default.
-    pub context7: crate::docs::Context7,
+    pub context7: Context7,
     /// Name of the variable that holds a key for context7. Optional: without a key, it allows few requests.
     pub context7_key_env: String,
 }
 
 impl Default for DocsSettings {
     fn default() -> Self {
-        DocsSettings { context7: crate::docs::Context7::Off, context7_key_env: "CONTEXT7_API_KEY".into() }
+        DocsSettings { context7: Context7::Off, context7_key_env: "CONTEXT7_API_KEY".into() }
     }
 }
 
@@ -282,11 +294,11 @@ impl Sandbox {
     /// The settings of the commands of `role`, such as whether they get the container service. Each
     /// place that runs a command in the sandbox of a role passes them on with `delegate::sandbox::of_role`.
     pub fn json(&self, role: &str) -> String {
-        serde_json::to_string(&self.settings(role)).unwrap_or_default()
+        serde_json::to_string(&self.of_role(role)).unwrap_or_default()
     }
 
-    pub fn settings(&self, role: &str) -> crate::sandbox::Settings {
-        crate::sandbox::Settings {
+    pub fn of_role(&self, role: &str) -> RoleSandbox {
+        RoleSandbox {
             read: self.read.clone(),
             write: self.write.clone(),
             hide: self.hide.clone(),
@@ -298,6 +310,28 @@ impl Sandbox {
             containers_keep_user: Some(self.containers_keep_user),
         }
     }
+}
+
+/// The [sandbox] settings of one role, which `scratchcrew delegate` and `scratchcrew check` write as JSON for the
+/// sandbox of the commands (`SETTINGS`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoleSandbox {
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub hide: Vec<String>,
+    /// The commands get the socket of the container service.
+    pub containers: bool,
+    /// Hide the home folder. None keeps the default, which hides it.
+    pub hide_home: Option<bool>,
+    /// The most memory of each command in MB. None for no limit.
+    pub memory_mb: Option<u64>,
+    pub host_network: bool,
+    /// More TCP ports on the loopback of the computer that the commands reach.
+    pub host_ports: Vec<u16>,
+    /// On a Podman service without root, the user of the service keeps its id in a container. None
+    /// keeps the default, which is on.
+    pub containers_keep_user: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -546,11 +580,6 @@ impl Config {
         format!("http://{}/mcp", self.listen)
     }
 
-    /// Folders with language providers. Never a folder of an indexed repository.
-    pub fn providers(&self) -> Result<crate::index::provider::Providers> {
-        Ok(crate::index::provider::Providers { built_in: true, folders: vec![config_dir()?.join("providers")] })
-    }
-
     /// Read `scratchcrew.toml`. A missing file means the default settings.
     pub fn load(dir: &Path) -> Result<Config> {
         let path = dir.join("scratchcrew.toml");
@@ -652,9 +681,8 @@ mod tests {
 
     #[test]
     fn the_sandbox_settings_of_one_role_go_out_as_json_and_come_back() {
-        use crate::sandbox::Settings;
-        let back = |json: String| serde_json::from_str::<Settings>(&json).unwrap();
-        assert_eq!(back(Config::default().sandbox.json("coder")), Settings { hide_home: Some(true), containers_keep_user: Some(true), ..Settings::default() });
+        let back = |json: String| serde_json::from_str::<RoleSandbox>(&json).unwrap();
+        assert_eq!(back(Config::default().sandbox.json("coder")), RoleSandbox { hide_home: Some(true), containers_keep_user: Some(true), ..RoleSandbox::default() });
         let text = "[sandbox]\nread = [\"~/.m2/settings.xml\", \"-~/.local/lib\"]\nwrite = [\"/data/cache\"]\ncontainers = [\"coder\"]\nmemory_max_mb = 64";
         let config: Config = toml::from_str(text).unwrap();
         let coder = back(config.sandbox.json("coder"));
@@ -669,8 +697,8 @@ mod tests {
         let config: Config = toml::from_str("[sandbox]\nhide_home = false").unwrap();
         assert_eq!(back(config.sandbox.json("coder")).hide_home, Some(false));
         assert!(toml::from_str::<Config>("[sandbox]\nbind = []").is_err());
-        assert!(serde_json::from_str::<Settings>(r#"{"memory_mb": "4g"}"#).is_err(), "a value that does not parse is an error");
-        assert!(serde_json::from_str::<Settings>(r#"{"reed": []}"#).is_err(), "an unknown key is an error");
+        assert!(serde_json::from_str::<RoleSandbox>(r#"{"memory_mb": "4g"}"#).is_err(), "a value that does not parse is an error");
+        assert!(serde_json::from_str::<RoleSandbox>(r#"{"reed": []}"#).is_err(), "an unknown key is an error");
     }
 
     #[test]

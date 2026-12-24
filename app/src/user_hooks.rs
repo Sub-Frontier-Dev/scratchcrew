@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-use crate::crewhand::HookEvent;
+use crewhand_protocol::hooks::Event as HookEvent;
 
 /// The time limit of a worker hook without `timeout_secs`, as crewhand has it.
 pub const WORKER_HOOK_SECS: u64 = 30;

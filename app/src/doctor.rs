@@ -260,7 +260,7 @@ fn endpoints(config: &Config) -> (Vec<Endpoint>, Vec<Check>) {
 
 /// What the documentation index may ask context7, as this sends names of libraries to others.
 fn context7_check(docs: &crate::config::DocsSettings, has_key: bool) -> Check {
-    use crate::docs::Context7;
+    use crate::config::Context7;
     let key = if has_key { "with a key" } else { "without a key, so it allows only few requests" };
     let note = match docs.context7 {
         Context7::Off => "off. A library that no other source describes stays without documentation. See context7 in docs/code-index.md".into(),

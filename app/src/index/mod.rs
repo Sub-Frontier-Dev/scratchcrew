@@ -154,7 +154,7 @@ pub struct Indexer {
     pub graph: std::sync::Arc<session::Pool>,
     /// The sandbox settings of scratchcrew.toml, which the reach of the copies adds to those of the
     /// process (`copy::Reach`). None without a config.
-    pub sandbox: Option<crate::sandbox::Settings>,
+    pub sandbox: Option<crate::config::RoleSandbox>,
     /// The folder where scratchcrew makes the work trees of workers (`git::worktrees_folder`). A build for
     /// workers runs only in a work tree there. None: in none.
     pub worktrees: Option<PathBuf>,
@@ -199,10 +199,10 @@ impl Indexer {
     pub fn of(config: &crate::config::Config) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
         Ok(Indexer {
-            sandbox: Some(config.sandbox.settings("")),
+            sandbox: Some(config.sandbox.of_role("")),
             secrets: config.secret_variables(),
             online: crate::docs::Online::of(config),
-            ..Indexer::from_env(config.providers()?)?
+            ..Indexer::from_env(provider::Providers::of_user()?)?
         })
     }
 

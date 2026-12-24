@@ -172,6 +172,12 @@ pub struct Providers {
 }
 
 impl Providers {
+    /// The providers of scratchcrew and those in the settings folder of the user. Never a folder
+    /// of an indexed repository.
+    pub fn of_user() -> Result<Providers> {
+        Ok(Providers { built_in: true, folders: vec![crate::paths::config_dir()?.join("providers")] })
+    }
+
     /// The providers, sorted by name. It looks anew each time, so a program that a person adds works
     /// without a restart.
     pub fn find(&self) -> Vec<Program> {

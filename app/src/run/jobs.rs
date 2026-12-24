@@ -41,7 +41,7 @@ impl Runner<'_> {
         // A check and a review follow the worker, and their findings go back into its session.
         let mut env: Vec<(&str, String)> = vec![("RESULT", result.display().to_string()), ("SCRATCHCREW_WORKER_ID", id.clone()), ("RESUME_LATER", "1".into())];
         let note_file = self.dir.join(format!("task-{n}-{k}-note.md"));
-        let in_session = kind == Kind::Fix && task.in_session && task.session.is_some() && task.worktree.is_some();
+        let in_session = task.goes_on_in_session(kind);
         let task_file = if in_session {
             // The same session still knows its task. It gets only the findings.
             std::fs::write(&note_file, task.note.clone().unwrap_or_default())?;
@@ -69,12 +69,7 @@ impl Runner<'_> {
         }
         let child = self.spawn_delegate(&task.role, &task_file, model, &env, &out, &err)?;
         let t = self.task(n);
-        if !in_session {
-            t.tries += 1;
-            t.check_fixes = 0;
-            t.session = None;
-        }
-        t.worker = Some(id.clone());
+        t.worker_started(in_session, id.clone());
         let what = if in_session {
             "fix"
         } else if t.tries > 1 {

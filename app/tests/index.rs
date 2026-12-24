@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use scratchcrew::config::random_hex;
 use scratchcrew::index::Indexer;
 use scratchcrew::index::source::Source;
+use scratchcrew::paths::random_hex;
 use scratchcrew::testing::Folder;
 use serde_json::{Value, json};
 

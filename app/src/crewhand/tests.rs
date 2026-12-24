@@ -212,7 +212,7 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
     assert_eq!(scout["hide_tools"], json!(hidden_from(crate::prompts::Code::Short)));
     assert_eq!(scout["skill_dirs"], json!(["/run/helper-skills-scout", "/run/skills"]), "its own skills first, then those of its worker");
     assert_eq!(part["helpers"]["roles"][1]["skill_dirs"], json!(["/run/skills"]), "a helper without skills of its own sees those of its worker");
-    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", crate::config::random_hex(6)));
+    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", crate::paths::random_hex(6)));
     write(&file, &models(&m).unwrap()).unwrap();
     assert_eq!(main_model(&file), Some(main.model.clone()), "the dashboard names the model of the worker");
     std::fs::remove_file(&file).unwrap();
@@ -229,7 +229,7 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
 }
 
 fn run_dir(code: &str) -> PathBuf {
-    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", crate::config::random_hex(6)));
+    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", crate::paths::random_hex(6)));
     std::fs::create_dir_all(&run).unwrap();
     std::fs::write(run.join("code-tools"), code).unwrap();
     run
@@ -260,7 +260,7 @@ fn switches() -> Switches {
 #[test]
 fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_opens() {
     let run = run_dir("manage");
-    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", crate::config::random_hex(6)));
+    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", crate::paths::random_hex(6)));
     let inputs = crate::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
     let view = crate::sandbox::View::new(&inputs);
     let w = worker(&run, "coder");

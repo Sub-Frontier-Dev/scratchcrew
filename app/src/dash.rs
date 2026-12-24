@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_waits_for_its_review_does_not_count_as_running_and_a_quiet_one_does() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", crate::config::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", crate::paths::random_hex(4)));
         // The session of w-3 ends in a call of a build that has no result yet.
         let quiet = dir.join("sessions/--w3--/session-3");
         std::fs::create_dir_all(&quiet).unwrap();

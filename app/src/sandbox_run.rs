@@ -513,7 +513,7 @@ pub fn for_workers(cache: &Path, tree: &Path, reach: &Reach, program: &Path, arg
     if !bwrap_works() {
         bail!("scratchcrew runs it for workers in bwrap, which does not work here. Install bubblewrap");
     }
-    let (home, folders) = (crate::config::home()?, Folders::new(cache));
+    let (home, folders) = (crate::paths::home()?, Folders::new(cache));
     let room = Room::for_call(&folders, &home, tree, reach.own_caches)?;
     match in_room(cache, tree, reach, &room, (program, args)) {
         Ok((command, view)) => Ok(ForWorkers { command, view, room, folders }),
@@ -534,7 +534,7 @@ fn shown_caches<'a>(caches: &'a [PathBuf], view: &View) -> Vec<&'a PathBuf> {
 }
 
 fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args): (&Path, &[&std::ffi::OsStr])) -> Result<(Command, View)> {
-    let (home, folders, writes) = (crate::config::home()?, Folders::new(cache), reach.writes);
+    let (home, folders, writes) = (crate::paths::home()?, Folders::new(cache), reach.writes);
     let variables = room.variables(&folders, &home, |name| std::env::var(name).ok());
     let writable = variables.iter().find(|(name, _)| name == "SCRATCHCREW_WRITABLE").map(|(_, v)| v.clone()).unwrap_or_default();
     let program_folder = program.parent().unwrap_or(Path::new("/"));
@@ -859,8 +859,8 @@ mod tests {
     fn a_folder_of_packages_in_the_room_is_never_taken_from_the_computer() {
         // The computer has folders with the paths that a provider names for its room, because a
         // build tool ran there once outside a sandbox. /tmp is the temporary folder of the tests.
-        let root = PathBuf::from(format!("/tmp/scratchcrew-shown-{}", crate::config::random_hex(6)));
-        let var = PathBuf::from(format!("/var/tmp/scratchcrew-shown-{}", crate::config::random_hex(6)));
+        let root = PathBuf::from(format!("/tmp/scratchcrew-shown-{}", crate::paths::random_hex(6)));
+        let var = PathBuf::from(format!("/var/tmp/scratchcrew-shown-{}", crate::paths::random_hex(6)));
         let (in_tmp, tree, of_user) = (root.join("gradle-home/caches"), root.join("w/tree/libs"), root.join("m2"));
         for folder in [&in_tmp, &tree, &of_user] {
             std::fs::create_dir_all(folder).unwrap();

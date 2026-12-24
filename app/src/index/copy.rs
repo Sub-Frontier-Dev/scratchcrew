@@ -129,7 +129,7 @@ pub fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
     }
     let reach = Reach::Within(room.to_path_buf());
     let name = target.file_name().context("a source without a name")?.to_string_lossy().into_owned();
-    let staging = target.with_file_name(format!(".{name}.{}", crate::config::random_hex(4)));
+    let staging = target.with_file_name(format!(".{name}.{}", crate::paths::random_hex(4)));
     std::fs::create_dir_all(target.parent().context("a source without a folder")?)?;
     let kept = keep_into(source, &staging, &reach).and_then(|()| Ok(std::fs::rename(&staging, &target)?));
     if kept.is_err() {

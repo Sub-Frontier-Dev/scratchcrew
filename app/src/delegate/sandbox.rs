@@ -86,7 +86,7 @@ fn room(vars: &Vars, scratchcrew: &Path, args: &[&str], work: &Path, left: &Left
 
 /// The variables of a command that writes in this room.
 pub(super) fn in_room(vars: &Vars, room: &Room) -> Result<Vars> {
-    let (folders, home) = (Folders::new(&crate::config::cache_dir()?), crate::config::home()?);
+    let (folders, home) = (Folders::new(&crate::paths::cache_dir()?), crate::paths::home()?);
     let mut all = vars.clone();
     for (name, value) in room.variables(&folders, &home, |name| vars.get(name)) {
         all.set(&name, value);
@@ -116,7 +116,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     show(&mut worker.vars, &worker.work, &worker.repo, &worker.worker_dir, &worker.scratchcrew)?;
     // The worker reads the files that its task names, so the folders of the task, the plan and the
     // checklist come back, read only.
-    let home = crate::config::home()?;
+    let home = crate::paths::home()?;
     let settings = worker.settings;
     let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
     show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
@@ -143,7 +143,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
 /// gets a warning on each path that the sandbox hides, so that it can add the path to its settings.
 pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String> {
     let found = || -> Result<(Vec<PathBuf>, Vec<String>)> {
-        let home = crate::config::home()?;
+        let home = crate::paths::home()?;
         let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
         let missing = sandbox::missing_in_work(&text, &home, &worker.repo, &worker.work);
         let hidden = match sandboxed {

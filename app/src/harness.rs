@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_writes_in_the_sandbox_needs_a_work_tree_with_its_git_folder_outside() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-check-work-{}", crate::config::random_hex(4)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-check-work-{}", crate::paths::random_hex(4)));
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |folder: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(folder).args(args).status().unwrap().success());
@@ -324,7 +324,7 @@ mod tests {
     }
 
     fn run_dir(code: &str) -> PathBuf {
-        let run = std::env::temp_dir().join(format!("scratchcrew-harness-{}", crate::config::random_hex(6)));
+        let run = std::env::temp_dir().join(format!("scratchcrew-harness-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(run.join("code-tools"), code).unwrap();
         run

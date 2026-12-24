@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn the_session_of_a_lost_worker_is_the_one_that_it_continued_or_the_one_with_its_mark() {
-        let sessions = std::env::temp_dir().join(format!("scratchcrew-lost-{}", crate::config::random_hex(6)));
+        let sessions = std::env::temp_dir().join(format!("scratchcrew-lost-{}", crate::paths::random_hex(6)));
         let mark = "<!-- scratchcrew run r1 -->";
         std::fs::create_dir_all(sessions.join("session-a")).unwrap();
         std::fs::write(sessions.join("session-a").join("session.jsonl"), format!("{{\"type\":\"user/message\",\"data\":{{\"content\":\"{mark}\"}}}}\n")).unwrap();

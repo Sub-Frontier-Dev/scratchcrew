@@ -30,7 +30,7 @@ pub fn store() -> Result<PathBuf> {
     }
     let arguments = words(&set("MAVEN_ARGS").unwrap_or_default());
     let named = arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local="));
-    Ok(named.map(PathBuf::from).unwrap_or(crate::config::home()?.join(".m2/repository")))
+    Ok(named.map(PathBuf::from).unwrap_or(crate::paths::home()?.join(".m2/repository")))
 }
 
 /// The words of a line as a shell splits them, with quotes.

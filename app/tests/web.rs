@@ -127,7 +127,7 @@ async fn setup() -> Setup {
         ..Config::default()
     };
     // The graph program and the cache of the user stay out of the test.
-    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::config::random_hex(8)));
+    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::paths::random_hex(8)));
     let index =
         scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
     let app = server::App::with_index(&config, TOKEN.into(), index).unwrap();
@@ -276,7 +276,7 @@ async fn a_challenge_asks_for_a_person() {
 #[tokio::test]
 async fn a_worker_token_opens_only_its_own_repository() {
     let s = setup().await;
-    let folder = std::env::temp_dir().join(format!("scratchcrew-scope-{}", scratchcrew::config::random_hex(8)));
+    let folder = std::env::temp_dir().join(format!("scratchcrew-scope-{}", scratchcrew::paths::random_hex(8)));
     let (own, other) = (folder.join("own"), folder.join("other"));
     for repo in [&own, &other] {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
@@ -346,7 +346,7 @@ async fn counted_site(status: u16, page: String) -> (String, Arc<AtomicUsize>) {
 /// A server without a browser that may reach `sites`, with the search server at `searxng`.
 async fn server_for(sites: &[String], searxng: &str) -> String {
     let config = Config { searxng_url: format!("http://{searxng}"), allow_hosts: sites.to_vec(), search_min_interval_ms: 0, notify: false, ..Config::default() };
-    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::config::random_hex(8)));
+    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::paths::random_hex(8)));
     let index =
         scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
     spawn(server::router(server::App::with_index(&config, TOKEN.into(), index).unwrap(), CancellationToken::new())).await

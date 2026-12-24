@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::choice::Pick;
-use crate::index::{Catalog, hash, project_name, related};
+use crate::index::{Catalog, project_name, related};
+use crate::paths::hash;
 
 pub struct Layout {
     root: PathBuf,
@@ -95,7 +96,7 @@ impl Layout {
 
     /// A folder for a download, which only one job uses.
     pub fn part(&self, id: &str) -> PathBuf {
-        self.root.join(format!(".{id}.{}", crate::config::random_hex(6)))
+        self.root.join(format!(".{id}.{}", crate::paths::random_hex(6)))
     }
 }
 

@@ -322,7 +322,7 @@ struct TempFolder(PathBuf);
 
 impl TempFolder {
     fn new() -> Result<TempFolder> {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-ask-{}", crate::config::random_hex(8)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-ask-{}", crate::paths::random_hex(8)));
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         Ok(TempFolder(folder))
     }
@@ -415,7 +415,7 @@ mod tests {
     /// A worker with a plan, its task and a fake scratchcrew that answers from the folder of the
     /// test. `planner` is the body of the planner script.
     fn worker(planner: &str) -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-ask-test-{}", crate::config::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-ask-test-{}", crate::paths::random_hex(8)));
         let fake = root.join("worker");
         std::fs::create_dir_all(fake.join("prompts")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn the_wait_for_the_answers_ends_at_the_deadline_of_the_whole_call() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-ask-lock-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-ask-lock-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("answers.lock");
         let other = crate::flock::Held::wait(crate::flock::open(&path).unwrap()).unwrap();

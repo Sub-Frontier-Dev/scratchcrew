@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn the_gate_is_held_by_one_side_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-gate-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-gate-{}", crate::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let gate = folder.take_gate().unwrap();

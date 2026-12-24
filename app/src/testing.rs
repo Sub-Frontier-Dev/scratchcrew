@@ -31,7 +31,7 @@ pub struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(prefix: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("{prefix}-{}", crate::config::random_hex(8)));
+        let path = std::env::temp_dir().join(format!("{prefix}-{}", crate::paths::random_hex(8)));
         std::fs::create_dir_all(&path).expect("a folder of a test");
         Folder(path.canonicalize().expect("a folder of a test"))
     }
@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn a_script_starts_at_once_while_other_threads_fork() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-script-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-script-{}", crate::paths::random_hex(6)));
         // Threads that fork all the time, as other tests do.
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let forks: Vec<_> = (0..4)

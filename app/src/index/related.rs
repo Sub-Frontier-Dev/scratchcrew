@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_job_runs_while_it_holds_its_lock_and_not_after() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", crate::paths::random_hex(6)));
         let file = dir.join("repo.json");
         assert!(!running(&file), "no lock file: no job");
         let job = Held::try_take(crate::flock::open(&file.with_extension("lock")).unwrap()).unwrap().unwrap();

@@ -29,7 +29,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::guard;
 use stats::{Counts, Stats};
 use store::{Limits, Meta, Store};
@@ -61,8 +61,8 @@ impl Options {
                 max_entry: settings.max_entry_mb.saturating_mul(mb),
                 max_total: settings.max_total_mb.saturating_mul(mb),
             },
-            cache_dir: config::cache_dir()?.join("web-cache"),
-            state_dir: config::state_dir()?,
+            cache_dir: crate::paths::cache_dir()?.join("web-cache"),
+            state_dir: crate::paths::state_dir()?,
             bypass_hosts: model_hosts(config),
             public_hosts: Vec::new(),
             refuse_source_downloads: settings.refuse_source_downloads,
@@ -94,7 +94,7 @@ pub(crate) const PROXY_VARIABLES: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "htt
 /// answer.
 pub fn worker_env(config: &Config, worker: &str) -> Vec<(String, String)> {
     let settings = &config.web_cache;
-    let bundle = config::state_dir().map(|dir| dir.join(ca::BUNDLE_FILE)).ok().filter(|_| settings.enabled);
+    let bundle = crate::paths::state_dir().map(|dir| dir.join(ca::BUNDLE_FILE)).ok().filter(|_| settings.enabled);
     let Some(bundle) = bundle else { return Vec::new() };
     let answers = settings.listen.parse::<std::net::SocketAddr>().is_ok_and(|address| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
     if !answers || !bundle.is_file() {
@@ -464,7 +464,7 @@ mod tests {
     use super::*;
 
     fn shared(public: &[&str]) -> (Shared, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-local-{}", config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-local-{}", crate::paths::random_hex(6)));
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();

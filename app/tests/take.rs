@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use scratchcrew::config::random_hex;
+use scratchcrew::paths::random_hex;
 use scratchcrew::take::take;
 
 fn git(folder: &Path, arguments: &[&str]) -> String {

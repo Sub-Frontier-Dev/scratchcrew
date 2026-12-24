@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_cgroup_with_a_memory_limit_bounds_the_memory_of_scratchcrew() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-cgroup-{}", crate::config::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-cgroup-{}", crate::paths::random_hex(8)));
         let write = |folder: &str, file: &str, text: &str| {
             std::fs::create_dir_all(root.join(folder)).unwrap();
             std::fs::write(root.join(folder).join(file), text).unwrap();

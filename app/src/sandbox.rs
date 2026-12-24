@@ -152,7 +152,7 @@ impl Inputs {
 
     pub fn of(vars: &crate::vars::Vars) -> anyhow::Result<Inputs> {
         let var = |name: &str| vars.get(name);
-        let (home, cache, settings) = (crate::config::home()?, crate::config::cache_dir()?, crate::config::config_dir()?);
+        let (home, cache, settings) = (crate::paths::home()?, crate::paths::cache_dir()?, crate::paths::config_dir()?);
         // A settings file that is named but cannot be read or parsed stops the sandbox: without
         // it, hidden folders could show.
         let settings_file = match var(SETTINGS) {

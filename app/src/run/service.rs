@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_refused_endpoint_holds_only_its_own_jobs_and_is_one_escalation_until_the_decision() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-service-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-service-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: senior\n").unwrap();

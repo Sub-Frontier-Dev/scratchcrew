@@ -96,7 +96,7 @@ fn output_folders(paths: &[String], old: &BTreeSet<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::random_hex;
+    use crate::paths::random_hex;
     use std::process::Command;
 
     #[test]

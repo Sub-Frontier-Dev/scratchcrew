@@ -12,7 +12,7 @@ const TOOL: OwnCache =
 
 #[test]
 fn a_cache_starts_from_the_snapshot_and_gives_back_the_next_one() {
-    let root = std::env::temp_dir().join(format!("scratchcrew-own-cache-{}", crate::config::random_hex(6)));
+    let root = std::env::temp_dir().join(format!("scratchcrew-own-cache-{}", crate::paths::random_hex(6)));
     let (seeds, wrapper) = (Seeds::new(&root.join("cache"), &TOOL), root.join("shared"));
     let home = |name: &str| TOOL.home(&root.join(name).join("tmp"));
     let jar = |h: &Path, name: &str| h.join(TOOL.snapshot).join(TOOL.fixed).join("g/m/1").join(name);

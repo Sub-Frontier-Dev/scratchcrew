@@ -40,6 +40,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::paths::hash;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,11 +79,6 @@ struct Indexed {
     hits: Vec<Vec<usize>>,
     /// For each entry, whether the sources of its library lie on this computer.
     here: Vec<bool>,
-}
-
-/// A stable number for some bytes (FNV-1a).
-pub fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
 }
 
 /// A graph project name from any text: only letters, digits, dots and dashes, and not
@@ -175,8 +171,8 @@ pub struct Indexer {
 
 impl Indexer {
     pub fn from_env(providers: Providers) -> Result<Indexer> {
-        let home = crate::config::home()?;
-        let cache = crate::config::cache_dir()?;
+        let home = crate::paths::home()?;
+        let cache = crate::paths::cache_dir()?;
         let tool = program::locate(&home);
         // Only the real program, never a test program that links this library.
         let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || crate::docs::most() > 0));

@@ -83,7 +83,7 @@ impl Cause {
     pub fn of_answer(status: u16, page: &[u8]) -> Cause {
         let text = String::from_utf8_lossy(page);
         let words: Vec<&str> = text.split_whitespace().collect();
-        Cause::Answer { status, page: crate::index::hash(words.join(" ").as_bytes()) }
+        Cause::Answer { status, page: crate::paths::hash(words.join(" ").as_bytes()) }
     }
 }
 

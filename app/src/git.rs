@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::random_hex;
+use crate::paths::random_hex;
 
 const IDENTITY: [&str; 4] = ["-c", "user.name=scratchcrew", "-c", "user.email=scratchcrew@localhost"];
 
@@ -378,7 +378,7 @@ pub fn markers(worktree: &Path, files: &[String]) -> Vec<String> {
 pub fn worktrees_folder() -> Result<PathBuf> {
     match std::env::var_os("SCRATCHCREW_WORKTREES").filter(|v| !v.is_empty()) {
         Some(folder) => Ok(PathBuf::from(folder)),
-        None => Ok(crate::config::home()?.join(".cache/scratchcrew-worktrees")),
+        None => Ok(crate::paths::home()?.join(".cache/scratchcrew-worktrees")),
     }
 }
 

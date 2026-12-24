@@ -35,6 +35,7 @@ pub mod inspect;
 pub mod label;
 pub mod lookups;
 pub mod own_cache;
+pub mod paths;
 pub mod plan;
 pub mod plan_change;
 pub mod plan_check;

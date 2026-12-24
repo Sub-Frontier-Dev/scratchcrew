@@ -164,7 +164,7 @@ for line in sys.stdin:
 
     #[tokio::test]
     async fn a_note_comes_for_the_files_of_an_answer_and_for_the_files_with_the_text_of_a_traced_name() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-gaps-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-gaps-{}", crate::paths::random_hex(6)));
         let tool = dir.join("graph");
         crate::testing::script(&tool, PROGRAM).unwrap();
         let indexer = Indexer {

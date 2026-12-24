@@ -109,7 +109,7 @@ fn print_paths(paths: &[PathBuf]) -> i32 {
 
 fn room(action: &RoomAction) -> Result<i32> {
     use scratchcrew::room::{Folders, Room};
-    let (folders, home) = (Folders::new(&scratchcrew::config::cache_dir()?), scratchcrew::config::home()?);
+    let (folders, home) = (Folders::new(&scratchcrew::paths::cache_dir()?), scratchcrew::paths::home()?);
     match action {
         RoomAction::Make { work, containers_only } => {
             let room = if *containers_only { Room::for_containers(&folders, work) } else { Room::make(&folders, &home, work) }?;
@@ -245,7 +245,7 @@ fn hook(action: &HookAction) -> Result<i32> {
         }
         HookAction::Lookups { worker_dir, run } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
-            let layout = scratchcrew::index::cache::Layout::new(&scratchcrew::config::cache_dir()?);
+            let layout = scratchcrew::index::cache::Layout::new(&scratchcrew::paths::cache_dir()?);
             let run = scratchcrew::run_dir::RunDir(run.clone());
             if let Some(answer) = scratchcrew::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &input)? {
                 println!("{}", serde_json::to_string(&answer)?);

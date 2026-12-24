@@ -803,7 +803,7 @@ mod tests {
 
     #[test]
     fn a_result_file_is_read() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", crate::config::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", crate::paths::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("result.json");
         std::fs::write(&file, r#"{"exit":0,"status":"done","done":true,"verdict":null,"findings":0,"session":"session-1","worktree":"/w","worker":"w-1"}"#).unwrap();

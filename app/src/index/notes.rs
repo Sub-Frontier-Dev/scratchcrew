@@ -654,7 +654,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_changed_build_file_counts_without_git_trusting_the_work_tree() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-git-{}", crate::config::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-notes-git-{}", crate::paths::random_hex(6)));
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success(), "{args:?}");
@@ -774,7 +774,7 @@ pub(super) mod tests {
     }
 
     pub(crate) fn worker() -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", crate::config::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", crate::paths::random_hex(8)));
         std::fs::create_dir_all(root.join("work")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         let scratchcrew = root.join("scratchcrew");

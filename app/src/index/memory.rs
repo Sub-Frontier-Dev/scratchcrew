@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_job_that_cannot_take_the_lock_of_the_daemon_start_is_refused() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-lock-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-lock-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         // A file where the folder of the lock must be: the lock cannot be made.
         std::fs::write(dir.join("not-a-folder"), "").unwrap();

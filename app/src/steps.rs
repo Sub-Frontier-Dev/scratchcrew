@@ -36,7 +36,7 @@ pub struct Running {
 }
 
 fn folder() -> Result<PathBuf> {
-    Ok(crate::config::state_dir()?.join("steps"))
+    Ok(crate::paths::state_dir()?.join("steps"))
 }
 
 fn now() -> u64 {
@@ -53,7 +53,7 @@ pub fn begin(command: &str) -> Result<Option<Running>> {
 
 fn begin_in(folder: &Path, command: &str) -> Result<Running> {
     let step = Step { command: command.to_string(), started: now() };
-    let path = folder.join(format!("{}-{}.json", std::process::id(), crate::config::random_hex(6)));
+    let path = folder.join(format!("{}-{}.json", std::process::id(), crate::paths::random_hex(6)));
     let file = flock::open(&path)?;
     let held =
         flock::Held::try_take(file).with_context(|| format!("cannot lock {}", path.display()))?.with_context(|| format!("{} is locked by another process", path.display()))?;
@@ -130,7 +130,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-steps-{}", crate::config::random_hex(6)))
+        std::env::temp_dir().join(format!("scratchcrew-steps-{}", crate::paths::random_hex(6)))
     }
 
     #[test]

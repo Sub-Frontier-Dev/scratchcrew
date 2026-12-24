@@ -151,7 +151,7 @@ impl Store {
     }
 
     pub fn begin(&self) -> (String, PathBuf) {
-        let id = crate::config::random_hex(16);
+        let id = crate::paths::random_hex(16);
         let part = self.dir.join(format!("{id}.part"));
         (id, part)
     }
@@ -219,7 +219,7 @@ mod tests {
     const LIMITS: Limits = Limits { max_age: 100, max_entry: 10, max_total: 25 };
 
     fn folder() -> PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-webcache-{}", crate::config::random_hex(6)))
+        std::env::temp_dir().join(format!("scratchcrew-webcache-{}", crate::paths::random_hex(6)))
     }
 
     fn meta(key: &str, vary: &[(&str, &str)], stored: u64, size: u64) -> Meta {

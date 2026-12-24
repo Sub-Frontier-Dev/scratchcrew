@@ -261,7 +261,7 @@ impl Indexer {
 
     /// The lists of sources, and what DevDocs has.
     pub(super) async fn doc_lists(&self, problems: &mut Vec<String>) -> Result<(Vec<Listed>, Vec<Doc>)> {
-        let own = crate::config::config_dir()?.join("docs.toml");
+        let own = crate::paths::config_dir()?.join("docs.toml");
         let own = own.is_file().then(|| std::fs::read_to_string(&own).with_context(|| format!("cannot read {}", own.display()))).transpose()?;
         let lists = choice::lists(own.as_deref())?;
         // Without the list of DevDocs, the repositories still have most pages.

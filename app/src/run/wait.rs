@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn the_wait_ends_with_the_run_and_shows_its_last_stop() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-{}", crate::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let lock = folder.lock();
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn the_wait_returns_at_each_new_escalation_while_the_run_goes_on() {
         use super::super::state::{Cause, State, Task};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-news-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-news-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n").unwrap();
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_probe_of_scratchcrew_wait_never_makes_a_start_see_a_run_that_does_not_run() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-probe-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-probe-{}", crate::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

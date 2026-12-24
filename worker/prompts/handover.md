@@ -2,7 +2,7 @@
 ## Handover
 
 If you cannot finish the ticket, you can give it to a stronger worker. Write `Status: handover` as the first line of your report. It is the last resort, and it is not for a ticket that is only hard:
-- If the ticket is unclear or wrong, ask the planner first.
+- If the ticket is unclear or wrong and you have `ask_planner`, ask the planner first.
 - If a test or the check fails, load the skill debugging, and try at least two different ways.
 - The harness accepts a handover only after it saw your work fail: its check of your task failed, or a review found problems. Before that it sends you back once.
 

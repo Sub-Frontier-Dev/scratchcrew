@@ -69,6 +69,14 @@ The code index cannot index more code on this computer now. Go on with the proje
 The plan of the whole work is the file {TEXT}. It is background, and your task comes after it. Read the part that your task needs, with offset and limit, or search the file. Its sections start at these lines:
 <!-- part answers-outline -->
 The planner answered questions of workers in the file {TEXT}. The answers are part of the plan. Each one starts at its line below, with the task that asked and the start of the question:
+<!-- part plan-brief -->
+## What this review checks against
+
+Read the plan with `scratchcrew plan brief {TEXT}`: it gives the shared sections and what each task must reach, without the working steps of the tickets. Read a ticket in the plan file only when a finding needs its steps.
+<!-- part task-basis -->
+## What this review checks against
+
+The work has no plan. Your task names the task file of the work. That task file is the specification, and its acceptance criteria are the checklist.
 <!-- part graph-projects -->
 The projects of this task are: {TEXT}.
 <!-- part graph-projects-some -->

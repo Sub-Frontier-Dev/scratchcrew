@@ -184,6 +184,7 @@ impl Runner<'_> {
         let (join, checklist) = review_task::from_plan(&self.plan_file, n, self.checklist.as_deref());
         let parts = review_task::Parts {
             merged: true,
+            of_plan: true,
             chain: self.chain(n),
             join,
             checklist,

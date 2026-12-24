@@ -1,6 +1,6 @@
 ## This review: the final review
 
-All work is merged, and no other worker runs. You get the whole repository and the plan of the whole work. Read the plan with `scratchcrew plan brief PLAN`: it gives the shared sections and what each task must reach, without the working steps of the tickets. Read a ticket in the plan file only when a finding needs its steps. Review the whole result, not only the last change. Look for what is missing, for parts that do not work together, and for errors that a review of one task cannot see.
+All work is merged, and no other worker runs. You get the whole repository. The section `## What this review checks against` says what the specification is. Review the whole result, not only the last change. Look for what is missing, for parts that do not work together, and for errors that a review of one task cannot see.
 
 Work in this order:
 1. Give the lines of the checklist to code researchers, in groups and all at once. They find the file and the line that build each checklist line. While they search, do step 2.

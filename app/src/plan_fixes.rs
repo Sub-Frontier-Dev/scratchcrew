@@ -1,7 +1,7 @@
-//! `scratchcrew plan fixes REPORT --plan PLAN`: the plan for a small set of review findings. A planner needs
-//! many minutes to turn a few findings into tasks with a base and a join, and a worker fixes them
-//! in one session in a fraction of that. This module owns the rule for when one worker gets the
-//! findings without a planner, and it writes that plan of one task from
+//! `scratchcrew plan fixes REPORT [--plan PLAN] [--check COMMAND]`: the plan for a small set of review
+//! findings. A planner needs many minutes to turn a few findings into tasks with a base and a join,
+//! and a worker fixes them in one session in a fraction of that. This module owns the rule for when
+//! one worker gets the findings without a planner, and it writes that plan of one task from
 //! `worker/prompts/fix-ticket.md`. `scratchcrew run` runs it like any plan: the check, the merge and
 //! the task review stay the same. A larger set of findings goes to the planner, as before.
 
@@ -14,6 +14,7 @@ use crate::code_marks::{self, Command};
 use crate::config::Config;
 use crate::plan::{self, PlanRole};
 use crate::plan_check::unclear_check;
+use crate::prompts::Parts;
 
 /// Who turns the findings of a review into work.
 #[derive(Debug, PartialEq)]
@@ -22,6 +23,38 @@ pub enum Way {
     Direct(String),
     /// The planner cuts them into fix tasks. The text says why.
     Planner(String),
+}
+
+/// The work that the review read, and the command that proves it.
+#[derive(Debug)]
+pub enum Work<'a> {
+    /// The work of a plan. Without a command, the check of the last task of the plan proves the whole work.
+    Plan { file: &'a Path, text: String, check: Option<&'a str> },
+    /// Work without a plan, such as the one task of a small goal. Only the caller knows its proof.
+    Alone { check: &'a str },
+}
+
+impl<'a> Work<'a> {
+    pub fn of(plan: Option<&'a Path>, check: Option<&'a str>) -> Result<Work<'a>> {
+        match (plan, check) {
+            (Some(file), check) => Ok(Work::Plan { file, text: std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?, check }),
+            (None, Some(check)) => Ok(Work::Alone { check }),
+            (None, None) => bail!("without --plan, give the command that proves the work with --check"),
+        }
+    }
+
+    fn check(&self) -> Result<String> {
+        let (file, text) = match self {
+            Work::Plan { check: Some(check), .. } | Work::Alone { check } => return Ok((*check).to_string()),
+            Work::Plan { file, text, check: None } => (file, text),
+        };
+        let tasks = plan::parse_plan(text);
+        let Some(last) = tasks.iter().rev().find(|task| task.check != Command::Missing) else {
+            bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", file.display());
+        };
+        let unclear = || format!("{}: {} Or give the command that proves the work with --check.", file.display(), unclear_check(last).unwrap_or_default());
+        last.check.given().map(String::from).with_context(unclear)
+    }
 }
 
 /// The decision by the size of the report: `findings` must fix and should fix findings that name
@@ -33,7 +66,7 @@ fn planner_needed(findings: u32, files: usize, most: u32) -> Option<String> {
     } else if findings > most {
         Some(format!("the report has {findings} findings, and one worker fixes at most {most} without a planner (setting direct_fixes of [review])"))
     } else if files == 0 {
-        Some("the findings name no file of this repository in code marks, so a worker would not know where to start".into())
+        Some("the findings name no file of this repository, so a worker would not know where to start. A finding names its file in code marks, as `<path>:<line>` with the path from the top folder of the repository".into())
     } else {
         None
     }
@@ -46,15 +79,9 @@ fn named_files(text: &str, repository: &Path) -> BTreeSet<String> {
     paths.filter(|path| repository.join(path).is_file()).map(String::from).collect()
 }
 
-fn fill(template: &str, pairs: &[(&str, &str)]) -> String {
-    pairs.iter().fold(template.to_string(), |text, (name, value)| text.replace(name, value))
-}
-
-/// The way for the findings of `report` on the work of `plan` in `repository`. `check` replaces
-/// the check of the last task of the plan, which proves the whole work.
-pub fn fixes(config: &Config, repository: &Path, report: &Path, plan_file: &Path, check: Option<&str>) -> Result<Way> {
-    let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
-    let (review, plan_text) = (read(report)?, read(plan_file)?);
+/// The way for the findings of `report` on `work` in `repository`.
+pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> Result<Way> {
+    let review = std::fs::read_to_string(report).with_context(|| format!("cannot read {}", report.display()))?;
     let findings = crate::report::findings(&review);
     if findings == 0 {
         bail!("{} names no `must fix` and no `should fix` finding, so there is nothing to fix", report.display());
@@ -63,30 +90,18 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, plan_file: &Path
     if let Some(why) = planner_needed(findings, files.len(), config.review.direct_fixes) {
         return Ok(Way::Planner(why));
     }
-    let tasks = plan::parse_plan(&plan_text);
-    let check = match check {
-        Some(check) => check.to_string(),
-        None => {
-            let Some(last) = tasks.iter().rev().find(|task| task.check != Command::Missing) else {
-                bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", plan_file.display());
-            };
-            let unclear = || format!("{}: {} Or give the command that proves the work with --check.", plan_file.display(), unclear_check(last).unwrap_or_default());
-            last.check.given().map(String::from).with_context(unclear)?
-        }
-    };
+    let check = work.check()?;
     let full = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf()).display().to_string();
     let listed: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
-    let template = crate::plan_make::prompt(config, "fix-ticket.md")?;
-    let pairs = [
-        ("{SHARED}", plan::shared_sections(&plan_text)),
-        ("{MINUTES}", PlanRole::Senior.minutes().to_string()),
-        ("{REPORT}", full(report)),
-        ("{PLAN}", full(plan_file)),
-        ("{FILES}", listed.join(", ")),
-        ("{CHECK}", code_marks::wrap(&check)),
-    ];
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(name, value)| (*name, value.as_str())).collect();
-    Ok(Way::Direct(fill(&template, &pairs)))
+    let texts = Parts::load(&config.worker_dir, "fix-ticket.md")?;
+    let (report, listed) = (full(report), listed.join(", "));
+    let (read, shared) = match work {
+        Work::Plan { file, text, .. } => (texts.get("read-plan", &[("REPORT", &report), ("PLAN", &full(file)), ("FILES", &listed)]), plan::shared_sections(text)),
+        Work::Alone { .. } => (texts.get("read", &[("REPORT", &report), ("FILES", &listed)]), String::new()),
+    };
+    let minutes = PlanRole::Senior.minutes().to_string();
+    let values = [("SHARED", shared.as_str()), ("MINUTES", &minutes), ("REPORT", &report), ("READ", &read), ("CHECK", &code_marks::wrap(&check))];
+    Ok(Way::Direct(texts.get("ticket", &values) + "\n"))
 }
 
 #[cfg(test)]
@@ -116,19 +131,24 @@ mod tests {
         Read first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make build`\nDepends on: none\n\n## Task 2: End\n\nRole: senior, about 20 minutes.\nGoal: all.\n\
         Read first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. All pass.\nCheck: `make test`\nDepends on: Task 1\n";
 
-    /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most findings.
-    fn run(review: &str, most: u32, check: Option<&str>) -> Result<Way> {
+    /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most
+    /// findings, on the work of `PLAN` or, without `plan`, on work without a plan.
+    fn run_on(review: &str, most: u32, plan: bool, check: Option<&str>) -> Result<Way> {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.txt"), "a\n").unwrap();
-        let (report, plan) = (dir.join("review.md"), dir.join("plan.md"));
+        let (report, plan_file) = (dir.join("review.md"), dir.join("plan.md"));
         std::fs::write(&report, review).unwrap();
-        std::fs::write(&plan, PLAN).unwrap();
+        std::fs::write(&plan_file, PLAN).unwrap();
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
         config.review.direct_fixes = most;
-        let way = fixes(&config, &dir, &report, &plan, check);
+        let way = Work::of(plan.then_some(plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work));
         std::fs::remove_dir_all(dir).unwrap();
         way
+    }
+
+    fn run(review: &str, most: u32, check: Option<&str>) -> Result<Way> {
+        run_on(review, most, true, check)
     }
 
     #[test]
@@ -142,6 +162,7 @@ mod tests {
         assert_eq!((tasks[0].role.as_str(), tasks[0].check.given()), ("senior", Some("make test")));
         assert!(plan.contains("## Specification\n\n`SPEC.md`") && plan.contains("## Conventions") && !plan.contains("## Chosen values"), "{plan}");
         assert!(plan.contains("the findings name: `src/a.txt`\n"), "only the files that exist: {plan}");
+        assert!(plan.contains("/review.md`, the plan `") && plan.contains("/plan.md`, and the files"), "the task names the plan: {plan}");
         assert!(!plan.contains('{'), "no placeholder is left: {plan}");
         let Way::Direct(plan) = run(review, 6, Some("make all")).unwrap() else { panic!() };
         assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some("make all"));
@@ -149,6 +170,29 @@ mod tests {
             let Way::Direct(plan) = run(review, 6, Some(command)).unwrap() else { panic!() };
             assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
         }
+    }
+
+    /// Work without a plan, such as the one task of a small goal: the plan of one task has no
+    /// shared sections and names no plan, and the caller gives its check.
+    #[test]
+    fn work_without_a_plan_gets_the_plan_of_one_task_with_the_given_check() {
+        let review = "1. `must fix`, `src/a.txt:3`: the line is wrong.\n2. nit: a name.\n";
+        for command in ["make test", "grep -F '`a`' src/a.txt", "sh -c 'echo {CHECK}'"] {
+            let Way::Direct(plan) = run_on(review, 6, false, Some(command)).unwrap() else { panic!("one finding goes to one worker") };
+            assert_eq!(crate::plan_check::check(&plan, None).errors, Vec::<String>::new(), "{plan}");
+            assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
+            assert!(plan.starts_with("# Plan\n\n## Task 1: "), "no shared sections: {plan}");
+            assert!(plan.contains("/review.md` and the files that the findings name: `src/a.txt`\n") && !plan.contains("the plan `"), "{plan}");
+            assert!(!plan.replace(command, "").contains('{') && plan.ends_with("Depends on: none\n"), "no placeholder is left: {plan}");
+        }
+        for review in [review, "1. `must fix`, `src/gone.txt`: wrong.\n", "All is fine.\n"] {
+            let error = run_on(review, 6, false, None).unwrap_err().to_string();
+            assert_eq!(error, "without --plan, give the command that proves the work with --check");
+        }
+        let many: String = (1..=7).map(|n| format!("{n}. `must fix`, `src/a.txt:{n}`: wrong.\n")).collect();
+        assert!(matches!(run_on(&many, 6, false, Some("make test")).unwrap(), Way::Planner(why) if why.contains("7 findings")));
+        let Way::Planner(why) = run_on("1. `must fix`, src/a.txt line 3: wrong.\n", 6, false, Some("make test")).unwrap() else { panic!("no file in code marks") };
+        assert!(why.contains("in code marks, as `<path>:<line>`"), "the reason names the form of a finding: {why}");
     }
 
     #[test]

@@ -264,6 +264,12 @@ impl Task {
         Effect::Escalate
     }
 
+    /// True if the last worker can go on: it left a session, and a work tree for it to work in.
+    /// Each step that sends a note into a session asks this one rule, as the start of a worker does.
+    fn has_session(&self) -> bool {
+        self.session.is_some() && self.worktree.is_some()
+    }
+
     fn new_worker(&mut self, note: String, cause: Cause, reason: String) -> Effect {
         if self.tries >= WORKERS {
             return self.fail(cause, reason);
@@ -277,7 +283,7 @@ impl Task {
 
     /// The session of the last worker fixes the findings, or else a new worker does.
     fn fix(&mut self, note: String, cause: Cause, reason: String) -> Effect {
-        if self.session.is_none() {
+        if !self.has_session() {
             return self.new_worker(note, cause, reason);
         }
         self.state = State::Fix;
@@ -308,7 +314,7 @@ impl Task {
     fn asked_handover(&mut self, text: &str, handover: Option<&Handover>) -> Option<Effect> {
         let handover = handover.filter(|h| !self.handed_over && !h.to.is_empty() && h.to != self.role)?;
         let seen_failing = self.check_fixes > 0 || self.reviews > 0 || self.tries > 1 || self.handover_asked;
-        if !seen_failing && self.session.is_some() && self.worktree.is_some() {
+        if !seen_failing && self.has_session() {
             self.handover_asked = true;
             self.state = State::Fix;
             self.in_session = true;
@@ -356,7 +362,7 @@ impl Task {
         if end.new_worker {
             self.tries = self.tries.saturating_sub(1);
         }
-        let goes_on = self.session.is_some() && self.worktree.is_some();
+        let goes_on = self.has_session();
         self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
         self.in_session = goes_on;
         if goes_on {
@@ -368,7 +374,7 @@ impl Task {
     /// A hard limit that the user set stopped the worker in the middle of its work. Its session
     /// holds the work, so it goes on there once, not in a new worker. None if it cannot.
     fn limit_reached(&mut self, notes: &Notes) -> Option<Effect> {
-        if !(self.session.is_some() && self.worktree.is_some() && self.limit_resumes == 0) {
+        if !(self.has_session() && self.limit_resumes == 0) {
             return None;
         }
         self.limit_resumes += 1;
@@ -393,7 +399,7 @@ impl Task {
     /// True if the next worker of kind `kind` goes on in the session of the last worker, with the
     /// note of the task alone. Else a new worker starts with the task.
     pub fn goes_on_in_session(&self, kind: Kind) -> bool {
-        kind == Kind::Fix && self.in_session && self.session.is_some() && self.worktree.is_some()
+        kind == Kind::Fix && self.in_session && self.has_session()
     }
 
     /// The worker `id` started. A new worker counts as a try and has a session of its own.
@@ -451,7 +457,7 @@ impl Task {
             return Effect::Escalate;
         }
         let note = notes.check_failed(&marked, ending, self.merged_work, output);
-        if self.session.is_some() && self.check_fixes < CHECK_FIXES {
+        if self.has_session() && self.check_fixes < CHECK_FIXES {
             self.check_fixes += 1;
             return self.fix(note, Cause::CheckFailed, reason);
         }
@@ -487,7 +493,7 @@ impl Task {
     }
 
     pub fn can_resolve(&self) -> bool {
-        self.session.is_some() && self.worktree.is_some() && self.merge_fixes < MERGE_FIXES
+        self.has_session() && self.merge_fixes < MERGE_FIXES
     }
 
     /// The harness merged the current state `theirs` into the work tree. Its worker resolves
@@ -790,5 +796,7 @@ impl RunState {
 }
 
 pub mod notes;
+#[cfg(test)]
+mod properties;
 #[cfg(test)]
 mod tests;

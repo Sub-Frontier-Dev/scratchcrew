@@ -47,7 +47,7 @@ use crate::roles::Role;
 use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
-use state::{Effect, Ended, Job, Kind, RunState, State, Task};
+use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
 
 pub const ESCALATED: i32 = crate::exit::NO;
 /// The lines from the end of the output of a check that a worker or a review gets.

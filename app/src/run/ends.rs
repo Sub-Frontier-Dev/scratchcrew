@@ -43,8 +43,8 @@ impl Runner<'_> {
         }
         let outcome = outcome.unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
-        let end = self.ended(n, job, &outcome, exit);
-        let (done, why, has_check) = (end.done, end.why.clone(), !self.checks_of(n).is_empty());
+        let (end, done) = self.ended(n, job, &outcome, exit);
+        let (why, has_check) = (end.why.clone(), !self.checks_of(n).is_empty());
         let task = self.task(n);
         task.seconds += now() - job.started;
         task.report = Some(job.out.clone());
@@ -71,8 +71,9 @@ impl Runner<'_> {
         self.after(n, before, effect);
     }
 
-    /// What the end of a worker of task `n` says: its result file first, then its report.
-    fn ended(&self, n: u64, job: &Job, outcome: &Outcome, exit: i32) -> Ended {
+    /// What the end of a worker of task `n` says, and whether it says done: its result file first,
+    /// then its report.
+    fn ended(&self, n: u64, job: &Job, outcome: &Outcome, exit: i32) -> (Ended, bool) {
         let report = report_text(&job.out);
         let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
         let status = outcome.status.or_else(|| report::report_status(&report));
@@ -86,18 +87,9 @@ impl Runner<'_> {
         } else {
             String::new()
         };
-        Ended {
-            ok: exit == 0,
-            done,
-            blocked: status == Some(report::Status::Blocked),
-            handover: (status == Some(report::Status::Handover)).then(|| report.clone()),
-            why,
-            check_wrong: outcome.check_wrong.clone().or_else(|| report::check_wrong(&report)),
-            at_limit: exit == state::AT_LIMIT,
-            no_service: crate::delegate::unserved(exit),
-            new_worker: job.new_worker,
-            waits_for: self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }),
-        }
+        let how = how(exit, done, status, &report, || self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }));
+        let check_wrong = outcome.check_wrong.clone().or_else(|| report::check_wrong(&report));
+        (Ended { how, why, check_wrong, new_worker: job.new_worker }, done)
     }
 
     /// The tasks that a worker of task `n` says it waits for, without those that do not exist and
@@ -162,5 +154,61 @@ impl Runner<'_> {
             self.log(&format!("task {n}: a must fix remains after its reviews, so a {now_role} worker takes the task over from the {role}"));
         }
         self.after(n, before, effect);
+    }
+}
+
+/// How a worker ended, from its exit status, whether its report says done, and the status of the
+/// report. The order decides when more than one sign holds: a report that says blocked counts
+/// whatever the exit status is, and a request for a handover counts only from a worker that ended
+/// well. `waits_for` gives the tasks that a blocked worker waits for.
+fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, waits_for: impl FnOnce() -> Vec<u64>) -> How {
+    if exit == 0 && status == Some(report::Status::Handover) {
+        How::Handover(report.to_string())
+    } else if status == Some(report::Status::Blocked) {
+        How::Blocked { waits_for: waits_for() }
+    } else if crate::delegate::unserved(exit) {
+        How::NoService
+    } else if exit == state::AT_LIMIT {
+        How::AtLimit
+    } else if exit == 0 && done {
+        How::Done
+    } else {
+        How::Unfinished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use report::Status;
+
+    #[test]
+    fn each_end_of_a_worker_is_one_variant_and_the_order_of_the_signs_decides() {
+        let unserved = (1..256).find(|exit| crate::delegate::unserved(*exit)).expect("a status for no model server");
+        let (handover, blocked) = (How::Handover("the report".into()), How::Blocked { waits_for: vec![4] });
+        let table = [
+            (0, true, Some(Status::Done), How::Done),
+            (0, true, None, How::Done),
+            (0, false, Some(Status::Partial), How::Unfinished),
+            (0, false, None, How::Unfinished),
+            (1, true, Some(Status::Done), How::Unfinished),
+            (1, false, Some(Status::Failed), How::Unfinished),
+            (0, false, Some(Status::Handover), handover.clone()),
+            (0, true, Some(Status::Handover), handover),
+            (1, false, Some(Status::Handover), How::Unfinished),
+            (unserved, false, Some(Status::Handover), How::NoService),
+            (state::AT_LIMIT, false, Some(Status::Handover), How::AtLimit),
+            (0, false, Some(Status::Blocked), blocked.clone()),
+            (1, false, Some(Status::Blocked), blocked.clone()),
+            (unserved, false, Some(Status::Blocked), blocked.clone()),
+            (state::AT_LIMIT, true, Some(Status::Blocked), blocked),
+            (unserved, false, None, How::NoService),
+            (unserved, true, Some(Status::Done), How::NoService),
+            (state::AT_LIMIT, false, None, How::AtLimit),
+            (state::AT_LIMIT, true, Some(Status::Done), How::AtLimit),
+        ];
+        for (exit, done, status, expected) in table {
+            assert_eq!(how(exit, done, status, "the report", || vec![4]), expected, "exit {exit}, done {done}, status {status:?}");
+        }
     }
 }

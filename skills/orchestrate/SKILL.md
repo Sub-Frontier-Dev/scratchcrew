@@ -116,9 +116,14 @@ The goal is small if all of these are true:
 Then write no goal file, no checklist and no plan:
 
 1. Write one task file in the form of "A task file". Its context holds the facts of the research and where they come from. Its acceptance criteria are the checklist of this goal.
+   - The facts come from a research worker, as for a plan. A look of your own at one symbol does not replace it.
+   - The task file names no way to solve the task: no mechanism and no example of a fix. The worker chooses the way against the code. This is the rule of the goal file.
+   - Where the text of the user shows the expected result, quote it as an acceptance criterion.
+   - The goal is what the user asks. Do not add cases that the user does not name. If the research shows a neighboring fault, name it in your report.
 2. Start one worker: `REVIEW=1 scratchcrew delegate <role> <task-file>`, or without `REVIEW=1` when the task reviews are off.
 3. Bring in the change: `scratchcrew take <worktree>`, then `git worktree remove --force <worktree>`.
 4. Start the final review, if it is on, as step 7 says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
+   - If it has a `must fix` or a `should fix`, write one more task file with these findings and give it to one worker in the same way. `scratchcrew plan fixes` reads a plan, so it does not work here. Do one such round.
 5. Report, as step 8 says.
 
 If the worker or a review shows that the goal is not small, stop this path. For example, the change needs a second part of the code or a choice of design. Then go on with the goal file and the plan, and give the report of the worker to `scratchcrew plan make` as research notes.
@@ -338,6 +343,8 @@ First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && 
 - Exit status 3: the report is too large for one worker, and the reason is on standard error. Give the report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks.
 
 Run `fixes.md` like the first plan: `scratchcrew run fixes.md --checklist <checklist-file>`. Do not write fix tasks yourself.
+
+A finding below `should fix`, such as a nit, gets no fix task. Name it in your report. A review that says ship and has no `must fix` and no `should fix` ends the work.
 
 If you raised or dropped a finding of the report, write the findings that count into one file first, each on a line with its number, its severity and its file, and give that file to both commands.
 

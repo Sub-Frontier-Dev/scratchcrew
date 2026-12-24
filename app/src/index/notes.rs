@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::bring::{arrival_note, bring_libraries, index_answers};
+use super::build_files::build_stamp;
 use super::later::{self, Coming};
 use crate::run_dir::RunDir;
 
@@ -44,8 +45,6 @@ static UNKNOWN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .map(|p| Regex::new(p).expect("a valid pattern"))
     .collect()
 });
-/// Folders that the build stamp does not enter: build output and downloaded dependencies.
-const SKIP: [&str; 7] = ["node_modules", "build", "target", "out", "dist", "bin", "obj"];
 static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"(^|[\s;&|(])(javap|jadx|cfr|procyon|fernflower|krakatau|ilspycmd|ilspy|ildasm|monodis|dotpeek|uncompyle6|decompyle3|pycdc|wasm2wat|objdump)\b",
@@ -216,31 +215,6 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
         }
     }
     found
-}
-
-/// Changes when a build file of the folder changes: the path, size and change time of each, to
-/// the depth `depth`.
-pub fn build_stamp(folder: &Path, depth: u32, patterns: &[String]) -> String {
-    let Ok(entries) = std::fs::read_dir(folder) else { return String::new() };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    let mut stamp = String::new();
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let path = entry.path();
-        // A link to a folder is not entered: it can lead out of the work tree.
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth > 0 && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
-                stamp += &build_stamp(&path, depth - 1, patterns);
-            }
-        } else if super::provider::is_build_file(patterns, &name)
-            && let Ok(meta) = std::fs::metadata(&path)
-        {
-            let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-            stamp += &format!("{} {} {modified}\n", path.display(), meta.len());
-        }
-    }
-    stamp
 }
 
 /// A work tree that an earlier worker changed can hold other libraries than the index, so its first
@@ -549,7 +523,7 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     // The stamp of now, claimed under the build lock: a build that ran while this call waited
     // covers the change, and a call stopped while it waits leaves no claim.
     let due = with_state(setup, |state| {
-        let now = build_stamp(&setup.folder, 4, &state.build_files);
+        let now = build_stamp(&setup.folder, &state.build_files);
         let due = state.built.as_deref() != Some(now.as_str());
         if due {
             state.built = Some(now.clone());
@@ -610,7 +584,7 @@ pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T)
 /// first command builds the index again. `catalog` is the file of the catalog of the work folder in
 /// the index, if it is known.
 pub fn baseline(setup: &Setup, patterns: Vec<String>, catalog: Option<PathBuf>) -> Result<()> {
-    let stamp = if changed_before(&setup.repo, &setup.folder, &patterns) { String::new() } else { build_stamp(&setup.folder, 4, &patterns) };
+    let stamp = if changed_before(&setup.repo, &setup.folder, &patterns) { String::new() } else { build_stamp(&setup.folder, &patterns) };
     with_state(setup, |state| {
         state.built = Some(stamp);
         state.build_files = patterns;
@@ -627,10 +601,10 @@ pub fn after_tool(setup: &Setup, input: &Input) -> Result<Option<Answer>> {
     let plan = with_state(setup, |state| {
         if state.built.is_none() {
             // Without a baseline, the stamp of now is the best one.
-            state.built = Some(if changed_before(&setup.repo, &setup.folder, &state.build_files) { String::new() } else { build_stamp(&setup.folder, 4, &state.build_files) });
+            state.built = Some(if changed_before(&setup.repo, &setup.folder, &state.build_files) { String::new() } else { build_stamp(&setup.folder, &state.build_files) });
         }
         // The stamp is taken under the lock, so a later call never stores an older one.
-        let stamp = command.then(|| build_stamp(&setup.folder, 4, &state.build_files));
+        let stamp = command.then(|| build_stamp(&setup.folder, &state.build_files));
         let mut plan = plan(state, input, stamp, setup.runner.is_some());
         plan.arrived = later::take_ended(&mut state.coming, &input.session_id);
         plan
@@ -939,25 +913,6 @@ pub(super) mod tests {
         let started = Instant::now();
         assert_eq!(run(Path::new("sh"), &["-c".into(), "sleep 30 & sleep 30".into()], Path::new("/"), &[], Duration::from_millis(300)), None);
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    }
-
-    #[test]
-    fn a_link_to_a_folder_is_not_entered_by_the_stamp() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", crate::config::random_hex(8)));
-        std::fs::create_dir_all(root.join("work/sub")).unwrap();
-        std::fs::create_dir_all(root.join("outside")).unwrap();
-        std::fs::write(root.join("outside/pom.xml"), "x").unwrap();
-        std::fs::write(root.join("work/sub/pom.xml"), "x").unwrap();
-        std::os::unix::fs::symlink(root.join("outside"), root.join("work/link")).unwrap();
-        let stamp = build_stamp(&root.join("work"), 4, &["pom.xml".into()]);
-        assert!(stamp.contains("sub/pom.xml") && !stamp.contains("link"), "{stamp}");
-        // A build file counts by the patterns of the providers, also one of a tool that scratchcrew does
-        // not know itself, and a file of no pattern does not count.
-        std::fs::write(root.join("work/sub/app-1.0.rockspec"), "x").unwrap();
-        std::fs::write(root.join("work/sub/Cargo.toml"), "x").unwrap();
-        let stamp = build_stamp(&root.join("work"), 4, &["*.rockspec".into()]);
-        assert!(stamp.contains("app-1.0.rockspec") && !stamp.contains("Cargo.toml") && !stamp.contains("pom.xml"), "{stamp}");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

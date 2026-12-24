@@ -15,7 +15,7 @@ Everyone who plans, writes or reviews code in this work follows these rules. The
    - the specification or the bug report that the goal or the task quotes,
    - a written rule of the project for each change, such as a contributing guide that asks for a changelog entry.
 
-   Other change is not asked. This holds for useful change too, such as a new option, a changelog entry or an edit of a document. A changelog file alone is no rule. Always asked are the fix of the cause, also for other inputs that fail for the same reason, the tests of the changed behavior, and the edit of a sentence that the change makes wrong.
+   Other change is not asked. This holds for useful change too, such as a new option, a changelog entry or an edit of a document. A changelog file alone is no rule, and a rule that asks for one file asks for no other. Always asked are the fix of the cause, also for other inputs that fail for the same reason, and the tests of the changed behavior. A document needs an edit only where a sentence was true before the change and is false after it. A new example or sentence about the changed behavior is not asked.
 6. Names say what a thing is or does. A function is short and does one thing.
 7. A test checks behavior: an input and an output. It does not fix a detail that changes with every edit, such as the order of columns. Compare:
    - Weak: refund an order and check that the result is not empty. This test also passes if the amount is wrong.

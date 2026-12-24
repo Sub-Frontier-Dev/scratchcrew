@@ -108,6 +108,16 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 
+The built-in providers also start no program that downloads by itself, because such a program does not say which sites it asks:
+
+| Provider | While the way to the web is closed |
+|---|---|
+| `jvm` | Gradle and Maven run offline and take only what their caches hold. A wrapper that must download its build tool first does not run, and SDKMAN installs nothing. A build that fails offline does not run again while the way stays closed, unless the build files change. |
+| `go` | `go mod download` does not run. The modules in the module cache still count. |
+| `dotnet` | `dotnet restore` does not run, as it has no offline mode. The packages of the last restore still count. |
+
+After the way opens again, a provider no longer gets the variable, and its next call downloads as before.
+
 ### Fields of a library
 
 | Field | Needed | Meaning |

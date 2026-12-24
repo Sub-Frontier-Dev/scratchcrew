@@ -1,7 +1,8 @@
 //! Java and Kotlin: the JDK that the project asks for, the API of Gradle or Maven itself, and the
 //! libraries of the build. JDKs and build tools come from SDKMAN first. Only with a build folder it
 //! runs the build tool, which downloads the sources archives, and installs a missing JDK or build
-//! tool with SDKMAN. A library without sources gets signature files from its compiled archive.
+//! tool with SDKMAN. While the way to the web is closed, the build runs offline and SDKMAN installs
+//! nothing. A library without sources gets signature files from its compiled archive.
 
 mod build;
 mod catalog;
@@ -124,16 +125,18 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
 
 /// The build of the repository for a call that may run the build tool in `folder`: the saved one
 /// if it is current, else a new one. A build that fails must not hide the JDK and the build tool,
-/// so the saved build stays, and the second value says how the new one failed. A build that
-/// failed a moment ago for the same build files is not run again.
-fn build_for(saved: Option<Build>, folder: &Path, at: &Place) -> Result<(Option<Build>, Option<String>)> {
+/// so the saved build stays, and the second value says why there is no new one. A build that
+/// failed a moment ago for the same build files is not run again. While the way to the web is
+/// `closed`, the build runs offline, and a build that must download first does not run.
+fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> Result<(Option<Build>, Option<String>)> {
     let Some(tool) = Tool::of(folder) else { return Ok((saved, None)) };
     if matches!(&saved, Some(build) if build.is_current(folder)?) {
         return Ok((saved, None));
     }
-    let failure = match Build::failed(folder, at) {
-        Some(kept) => kept,
-        None => match Build::run(tool, folder, at) {
+    let why = match (Build::failed(folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {
+        (Some(kept), _) => format!("the build failed: {kept}"),
+        (None, Some(download)) => format!("the build did not run: it downloads {download} first, and the way to the web is closed"),
+        (None, None) => match Build::run(tool, folder, at, closed) {
             Ok(made) => return Ok((Some(made), None)),
             Err(problem) => {
                 // Without the folder: a worker that reads this must not go there, because it works in
@@ -141,13 +144,13 @@ fn build_for(saved: Option<Build>, folder: &Path, at: &Place) -> Result<(Option<
                 let place = folder.display().to_string();
                 let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
                 let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
-                Build::keep_failure(folder, at, &text);
-                text
+                Build::keep_failure(folder, at, &text, closed);
+                format!("the build failed: {text}")
             }
         },
     };
-    eprintln!("the build failed: {failure}");
-    Ok((saved, Some(failure)))
+    eprintln!("{why}");
+    Ok((saved, Some(why)))
 }
 
 impl Provider for Jvm {
@@ -169,11 +172,13 @@ impl Provider for Jvm {
         if tool.is_none() && files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
             return Ok(Vec::new());
         }
+        let closed = crate::reach::refusal_for_unnamed_site().is_some();
         let (build, failure) = match &at.build_in {
-            Some(folder) => build_for(Build::saved(at)?, folder, at)?,
+            Some(folder) => build_for(Build::saved(at)?, folder, at, closed)?,
             None => (Build::saved(at)?, None),
         };
-        let install = at.build_in.is_some();
+        // SDKMAN downloads each install, and it has no offline mode.
+        let install = at.build_in.is_some() && !closed;
         let mut found = vec![toolchain::standard_library(&at.tree, build.as_ref(), install)?];
         if let Some(tool) = tool {
             found.push(toolchain::distribution(tool, &at.tree, build.as_ref(), install)?);
@@ -188,7 +193,7 @@ impl Provider for Jvm {
         let Some(build) = build else {
             if tool.is_some() {
                 let (why, download) = match failure {
-                    Some(f) => (format!("the build failed: {f}"), None),
+                    Some(why) => (why, None),
                     None => ("the build did not run".to_string(), Some("run in the repository: scratchcrew index --build".to_string())),
                 };
                 found.push(Library {

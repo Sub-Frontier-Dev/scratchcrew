@@ -159,6 +159,16 @@ fn unpacked(of: Tool, version: &str) -> Result<Vec<PathBuf>> {
     })
 }
 
+/// What the wrapper of the project downloads before it runs: the build tool in the version that it
+/// names, such as `maven 3.9.6`, if this computer has not unpacked it. None if it has.
+pub(super) fn wrapper_download(of: Tool, tree: &Path) -> Result<Option<String>> {
+    Ok(match wrapper_version(tree, of)? {
+        Some(version) if !unpacked(of, &version)?.is_empty() => None,
+        Some(version) => Some(format!("{} {version}", of.name())),
+        None => Some(of.name().to_string()),
+    })
+}
+
 /// The API of Gradle or Maven itself, from the installed distribution. Build files use it, and it needs
 /// no working build.
 pub fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {

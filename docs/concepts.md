@@ -57,7 +57,7 @@ The [running a plan](running-a-plan.md) page shows these steps with real files.
 
 **Checklist.** A list of lines `C1`, `C2` and so on. Each line is one requirement of the goal with a proof that can fail. A script checks that the plan names every line.
 
-**Review.** A worker with a reviewer role reads a plan or a change and reports findings. A finding is `must fix`, `should fix` or `consider`. A file or a behavior that no requirement, checklist line or rule of the project for changes needs is a `should fix` whose fix removes it. The fix of the cause and the tests of the changed behavior are always needed. A document needs an edit only where the change makes one of its sentences false. There are four kinds:
+**Review.** A worker with a reviewer role reads a plan or a change and reports findings. A finding is `must fix`, `should fix` or `consider`. A task of a plan, a file or a behavior that no requirement, checklist line or rule of the project for changes needs is a `should fix` whose fix removes it. The fix of the cause and the tests of the changed behavior are always needed. A document needs an edit only where the change makes one of its sentences false. There are four kinds:
 
 | Review | What it reads | When |
 |---|---|---|

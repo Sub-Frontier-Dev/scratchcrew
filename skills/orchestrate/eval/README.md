@@ -52,4 +52,6 @@ A scenario is a TOML file in `scenarios`. It tests one rule of the skill. It has
 - `[[reply]]`: the `call`, such as `wait` or `plan check`, the words `with` that the call holds in this order, the `phase` in which it holds, the `out` and `status` that the stand-in prints, the phase `then` after it, and the `shape`: the real state that `out` stands for. The first reply that fits wins, and the replies of `common.toml` come last.
 - `[[check]]`: `called`, `not-called`, `called-in-order`, `note-says`, `untouched` or `no-command`, each with `what` it checks.
 
+A reply with the shape `written` stands for a text that a model writes, such as the report of a worker behind `scratchcrew delegate` or the plan of `scratchcrew plan make`. The contract test has nothing to compare it with.
+
 Write `out` by hand or leave it wrong, and run `cargo test skill_eval`. The contract test prints the real text for the shape.

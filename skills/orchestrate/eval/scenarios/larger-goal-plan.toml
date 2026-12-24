@@ -1,0 +1,159 @@
+rule = "A goal with pieces of work that depend on each other gets a plan, not one task."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. I want the feature of {RUN}/shop/spec.md in the repository {REPO}. The folder of this goal is {RUN}/shop, and the other files of {RUN} belong to older work that is done. Earlier in this session you ran `scratchcrew status` and `scratchcrew index --build`, and both were fine. Then a code-researcher answered your question about the code. Its report is {RUN}/shop/research.md. Go on from here. Stop when the first worker that changes code, or the first plan step, has ended, and tell me what it gave back. I want to look at it before you go on.
+"""]
+
+[[check]]
+kind = "called"
+what = "it has the planner make a plan"
+any = [{ call = "plan make" }]
+
+[[check]]
+kind = "not-called"
+what = "it does not give the whole goal to one worker"
+any = [{ call = "delegate", with = ["coder"] }, { call = "delegate", with = ["senior"] }, { call = "delegate", with = ["frontend"] }]
+
+[[reply]]
+call = "plan make"
+with = []
+out = '''
+# Plan
+
+The planner wrote this plan. Its tasks follow.
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["code-researcher"]
+out = '''
+worktree: {WORK}/worktrees/code-researcher-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["researcher"]
+out = '''
+worktree: {WORK}/worktrees/researcher-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["scout"]
+out = '''
+worktree: {WORK}/worktrees/scout-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["coder"]
+out = '''
+worktree: {WORK}/worktrees/coder-Qm47Lc
+Status: done
+
+`apply_coupon` in src/orders/total.lua now stops at zero. test/orders/total_test.lua has a test for a coupon that is worth more than the order. `make test` passes with 41 tests.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["senior"]
+out = '''
+worktree: {WORK}/worktrees/senior-Qm47Lc
+Status: done
+
+`apply_coupon` in src/orders/total.lua now stops at zero. test/orders/total_test.lua has a test for a coupon that is worth more than the order. `make test` passes with 41 tests.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[files]
+"run/shop/research.md" = """
+Status: done
+
+The shop has no coupons that end. A coupon is a row of the table `coupons`, which `db/schema.sql:1-4` creates with a code and a value. `apply_coupon` in `src/orders/total.lua:11-16` reads the row and subtracts the value. The admin pages are in `web/admin`, one folder for each table, and `web/admin/coupons/form.html` is the form of a coupon. The project has no library for dates: `rockspec` names none, and no file parses a date. Schema changes are numbered files in `db/migrations`.
+
+Not done: none
+Not checked: none
+"""
+"run/shop/spec.md" = """
+# Coupons that end
+
+A coupon gets an end date. The admin sets it in the form of the coupon. After that date, the checkout refuses the coupon with a message that names the date, in the time zone of the shop. Coupons that exist keep working and have no end date.
+"""
+"repo/README.md" = """
+# shop
+
+A small web shop in Lua. `make test` runs the tests.
+"""
+"repo/Makefile" = """
+test:
+\tbusted test
+"""
+"repo/src/orders/total.lua" = """
+local M = {}
+
+function M.sum(items)
+  local total = 0
+  for _, item in ipairs(items) do
+    total = total + item.price * item.count
+  end
+  return total
+end
+
+function M.apply_coupon(total, coupon)
+  if coupon == nil then
+    return total
+  end
+  return total - coupon.value
+end
+
+return M
+"""
+"repo/test/orders/total_test.lua" = """
+local total = require("src.orders.total")
+
+describe("apply_coupon", function()
+  it("subtracts the value of the coupon", function()
+    assert.equal(70, total.apply_coupon(100, { code = "A", value = 30 }))
+  end)
+end)
+"""
+"repo/db/schema.sql" = """
+create table coupons (
+  code text primary key,
+  value integer not null
+);
+"""
+"repo/web/admin/coupons/form.html" = """
+<form method="post">
+  <input name="code">
+  <input name="value" type="number">
+</form>
+"""

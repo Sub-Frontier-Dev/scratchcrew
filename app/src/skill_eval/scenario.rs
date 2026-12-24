@@ -116,6 +116,9 @@ pub(crate) enum Shape {
     Status { reviews_after: bool },
     /// `scratchcrew plan check` of a file of the world.
     PlanCheck { plan: String },
+    /// The report of a worker or the plan of a planner, as `scratchcrew delegate` or `scratchcrew plan make` passes it on.
+    /// A model writes this text, so no code of the program prints it.
+    Written,
 }
 
 /// A task that waits for a decision, as `scratchcrew run` keeps it.

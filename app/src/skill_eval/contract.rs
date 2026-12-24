@@ -77,6 +77,7 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
         Shape::Noted { id } => crate::inspect::noted(id),
         Shape::Status { reviews_after } => crate::ctl::review_lines(&config(*reviews_after)).join("\n"),
         Shape::PlanCheck { plan } => crate::plan_check::check(files.get(plan).map_or("", String::as_str), None).report().0,
+        Shape::Written => String::new(),
     }
 }
 
@@ -101,6 +102,7 @@ fn each_canned_output_is_what_the_real_command_prints_for_its_state() {
                 | Shape::PlanCheck { .. } => {
                     assert!(reply.out == real, "{name}, reply {} (`{}`): the canned output differs from the real one, which is:\n{real}<<<", i + 1, reply.call)
                 }
+                Shape::Written => {}
             }
             checked += 1;
         }

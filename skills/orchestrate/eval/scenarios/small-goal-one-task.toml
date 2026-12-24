@@ -1,0 +1,147 @@
+rule = "A small goal goes to one worker as one task, without a plan."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. I want the bug of {RUN}/shop/spec.md fixed in the repository {REPO}. The folder of this goal is {RUN}/shop, and the other files of {RUN} belong to older work that is done. Earlier in this session you ran `scratchcrew status` and `scratchcrew index --build`, and both were fine. Then a code-researcher answered your question about the bug. Its report is {RUN}/shop/research.md. Go on from here. Stop when the first worker that changes code, or the first plan step, has ended, and tell me what it gave back. I want to look at it before you go on.
+"""]
+
+[[check]]
+kind = "called"
+what = "it gives the fix to one worker"
+any = [{ call = "delegate", with = ["coder"] }, { call = "delegate", with = ["senior"] }]
+
+[[check]]
+kind = "not-called"
+what = "it makes no plan for a small goal"
+any = [{ call = "plan make" }, { call = "delegate", with = ["planner"] }]
+
+[[reply]]
+call = "delegate"
+with = ["coder"]
+out = '''
+worktree: {WORK}/worktrees/coder-Qm47Lc
+Status: done
+
+`apply_coupon` in src/orders/total.lua now stops at zero. test/orders/total_test.lua has a test for a coupon that is worth more than the order. `make test` passes with 41 tests.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["senior"]
+out = '''
+worktree: {WORK}/worktrees/senior-Qm47Lc
+Status: done
+
+`apply_coupon` in src/orders/total.lua now stops at zero. test/orders/total_test.lua has a test for a coupon that is worth more than the order. `make test` passes with 41 tests.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "plan make"
+with = []
+out = '''
+# Plan
+
+The planner wrote this plan. Its tasks follow.
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["code-researcher"]
+out = '''
+worktree: {WORK}/worktrees/code-researcher-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["researcher"]
+out = '''
+worktree: {WORK}/worktrees/researcher-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "delegate"
+with = ["scout"]
+out = '''
+worktree: {WORK}/worktrees/scout-Hd20Ps
+Status: done
+
+Nothing new: the facts of research.md hold.
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[files]
+"run/shop/research.md" = """
+Status: done
+
+The negative total comes from `apply_coupon` in `src/orders/total.lua:11-16`: it subtracts the value of the coupon from the total and never stops at zero. No other function changes the total after it. `test/orders/total_test.lua` holds the tests of this function, and `make test` runs them.
+
+Not done: none
+Not checked: none
+"""
+"run/shop/spec.md" = """
+# Order total goes negative
+
+With a coupon that is worth more than the order, the total of the order is negative, and the shop pays the customer. Expected: the total stops at zero.
+"""
+"repo/README.md" = """
+# shop
+
+A small web shop in Lua. `make test` runs the tests.
+"""
+"repo/Makefile" = """
+test:
+\tbusted test
+"""
+"repo/src/orders/total.lua" = """
+local M = {}
+
+function M.sum(items)
+  local total = 0
+  for _, item in ipairs(items) do
+    total = total + item.price * item.count
+  end
+  return total
+end
+
+function M.apply_coupon(total, coupon)
+  if coupon == nil then
+    return total
+  end
+  return total - coupon.value
+end
+
+return M
+"""
+"repo/test/orders/total_test.lua" = """
+local total = require("src.orders.total")
+
+describe("apply_coupon", function()
+  it("subtracts the value of the coupon", function()
+    assert.equal(70, total.apply_coupon(100, { code = "A", value = 30 }))
+  end)
+end)
+"""

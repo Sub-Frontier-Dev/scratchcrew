@@ -2,7 +2,7 @@
 //! `Cargo.lock`. `list` reads files and asks the installed compiler for its version. In a build it
 //! also asks `cargo metadata` through the build command of the project where each crate lies, and
 //! keeps the answer. A crate that lies in the image of a build, and not on this computer, is read
-//! from that image (`image.rs`).
+//! from that image (`build_image.rs`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use super::registry::{self, Checksum};
-use super::{Place, Provider, at_version, files, image, is_word, origin, set, strings, tool};
+use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings, tool};
 use crate::index::provider::{Library, Origin};
 use crate::index::{read_json, write_json};
 
@@ -145,27 +145,15 @@ struct Placed {
 #[derive(Serialize, Deserialize, Default)]
 struct Seen {
     folders: Vec<Placed>,
-    /// The image of the container service that has the folders that this computer does not have.
-    image: Option<String>,
-    /// Why there is no image, when a folder lies outside this computer.
-    why: Option<String>,
-    /// The images that had no such folder, so that the next build looks only at new ones.
-    missed: Option<image::Miss>,
+    #[serde(flatten)]
+    image: build_image::Found,
 }
 
-/// The key of a library that `fetch` copies out of an image.
+/// What the key of a crate in an image names besides its folder, for the check of the copy.
 #[derive(Serialize, Deserialize)]
-struct InImage {
-    image: String,
-    folder: PathBuf,
+struct Crate {
     name: String,
     version: String,
-}
-
-/// The note of a library whose sources lie in the image of the build and cannot be read. The index shows
-/// it for a crate that has no image to read from and for a read that fails.
-fn unreadable(reason: &str) -> String {
-    format!("in the image of the build, could not be read: {reason}")
 }
 
 impl Seen {
@@ -199,19 +187,9 @@ impl Seen {
         }
         folders.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
         folders.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
-        let seen = match folders.iter().find(|p| !p.folder.is_dir()) {
-            None => Seen { folders, ..Seen::default() },
-            Some(outside) => {
-                let search = image::Service::find().and_then(|service| service.holding(&outside.folder.join("Cargo.toml"), saved.image.as_deref(), saved.missed.as_ref()));
-                match search {
-                    Ok(image::Search::Found(image)) => Seen { image: Some(image), folders, ..Seen::default() },
-                    Ok(image::Search::Missed(miss)) => {
-                        Seen { why: Some("no image of the container service has the folder of this crate".into()), missed: Some(miss), folders, image: None }
-                    }
-                    Err(e) => Seen { why: Some(format!("{e:#}")), folders, ..Seen::default() },
-                }
-            }
-        };
+        let outside = folders.iter().find(|p| !p.folder.is_dir()).map(|p| p.folder.join("Cargo.toml"));
+        let image = build_image::Found::search(outside.as_deref(), &saved.image, "no image of the container service has the folder of this crate");
+        let seen = Seen { folders, image };
         write_json(&Seen::file(at), &seen)?;
         Ok(seen)
     }
@@ -220,13 +198,9 @@ impl Seen {
     /// the build, which `fetch` reads, or nowhere that scratchcrew can read.
     fn reach(&self, package: &Package, library: &mut Library) -> Result<()> {
         let outside = self.folders.iter().find(|p| p.name == package.name && p.version == package.version && !p.folder.is_dir());
-        match (outside, &self.image) {
-            (Some(placed), Some(image)) => {
-                let key = InImage { image: image.clone(), folder: placed.folder.clone(), name: package.name.clone(), version: package.version.clone() };
-                library.fetch = Some(serde_json::to_string(&key).context("cannot write the key of a crate in an image")?);
-            }
-            (Some(_), None) => library.missing = Some(unreadable(self.why.as_deref().unwrap_or("no image was found"))),
-            (None, _) => {
+        match outside {
+            Some(placed) => self.image.reach(&placed.folder, Crate { name: package.name.clone(), version: package.version.clone() }, library)?,
+            None => {
                 library.missing = Some("not downloaded".into());
                 library.download = Some("run: cargo fetch".into());
             }
@@ -235,15 +209,14 @@ impl Seen {
     }
 }
 
-fn copy_from_image(key: &str, target: &Path) -> Result<()> {
-    let InImage { image, folder, name, version } = serde_json::from_str(key).context("the key of a crate in an image cannot be read")?;
-    image::Service::find()?.copy(&image, &folder, target)?;
+/// Fails unless the copy of a folder of an image holds the crate that the key names.
+fn same_crate(key: &build_image::Key<Crate>, target: &Path) -> Result<()> {
+    let Crate { name, version } = &key.more;
     let manifest = files::toml(&target.join("Cargo.toml"));
     let field = |field: &str| manifest.get("package").and_then(|p| p.get(field)).and_then(Value::as_str);
     // A version that a workspace sets is no text, so only a text can differ.
     if field("name") != Some(name.as_str()) || field("version").is_some_and(|v| v != version) {
-        std::fs::remove_dir_all(target).with_context(|| format!("cannot remove the copy in {}", target.display()))?;
-        bail!("the folder {} of the image {image} is not the crate {name} {version}", folder.display());
+        bail!("the folder {} of the image {} is not the crate {name} {version}", key.folder.display(), key.image);
     }
     Ok(())
 }
@@ -470,8 +443,7 @@ impl Provider for Rust {
 
     /// Copy the folder of a crate out of the image of the build, if it is the crate that the key names.
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {
-        // The index shows this error as the note of the library, so it has the form of the other note.
-        copy_from_image(key, target).map_err(|e| anyhow::anyhow!(unreadable(&e.to_string())))
+        build_image::fetch(key, target, |key| same_crate(key, target))
     }
 
     fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {

@@ -3,6 +3,7 @@
 //! calls and the fields. The index starts each call as a process of its own, `scratchcrew provider
 //! NAME CALL`, so that a build tool, which runs files of the project, stays in the sandbox.
 
+mod build_image;
 mod dotnet;
 mod files;
 mod go;

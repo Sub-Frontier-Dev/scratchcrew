@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn a_short_program_answers_at_once_and_a_long_one_is_collected_later() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-later-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-later-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let Some(Started::Done(text)) = start(&mut shell("echo quick"), &dir.join("a.out"), "a", "s1", Duration::from_secs(5)) else { panic!("a short program ends in its time") };
         assert_eq!(text, "quick\n");

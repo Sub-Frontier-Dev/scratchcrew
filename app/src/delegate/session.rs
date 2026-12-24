@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn a_worker_finds_its_session_by_its_mark_and_counts_only_its_own_records() {
-        let sessions = std::env::temp_dir().join(format!("scratchcrew-delegate-sessions-{}", crate::config::random_hex(6)));
+        let sessions = std::env::temp_dir().join(format!("scratchcrew-delegate-sessions-{}", crate::paths::random_hex(6)));
         for (id, mark) in [("session-a", "<!-- scratchcrew run one -->"), ("session-b", "<!-- scratchcrew run two -->")] {
             std::fs::create_dir_all(sessions.join(id)).unwrap();
             let summary = ANSWER.replace("assistant/message", "compaction/summary");

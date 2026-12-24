@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn a_long_session_gets_one_line_for_the_orchestrator_with_the_commands_for_its_worker() {
         use super::super::state::{RunState, State, Task};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "# Plan\n\n## Task 3: Simplify\n\nRole: coder, about 15 minutes.\nGoal: x\nDepends on: none\n").unwrap();

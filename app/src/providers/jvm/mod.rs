@@ -163,7 +163,7 @@ impl Provider for Jvm {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        let own = crate::config::home()?.join(".gradle");
+        let own = crate::paths::home()?.join(".gradle");
         Ok(vec![maven::store()?, set("GRADLE_USER_HOME").map(PathBuf::from).unwrap_or(own.clone()).join("caches"), own.join("jdks")])
     }
 

@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn a_missing_old_or_broken_program_is_an_error_that_names_the_fix() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let cases = [
             (dir.join("none"), "does not exist"),
@@ -250,7 +250,7 @@ mod tests {
         // A thread of scratchcrew that forks while scratchcrew writes the program gives its child the handle
         // until the child starts its own program. The test holds the handle itself, as that
         // child would. The program is a copy of /bin/sh, so that no other file is busy.
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-busy-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-busy-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("version.sh");
         std::fs::write(&script, "echo 'codebase-memory-mcp 0.13.0'\n").unwrap();
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn a_checked_archive_is_unpacked_and_placed_in_one_rename() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-install-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-install-{}", crate::paths::random_hex(6)));
         let source = dir.join("source");
         std::fs::create_dir_all(&source).unwrap();
         program(&source, NAME, "codebase-memory-mcp 0.13.0");

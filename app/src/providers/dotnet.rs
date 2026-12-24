@@ -33,17 +33,17 @@ fn projects(tree: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn dotnet() -> Result<PathBuf> {
-    Ok(set("SCRATCHCREW_DOTNET").map(PathBuf::from).or_else(|| tool::which("dotnet")).unwrap_or(crate::config::home()?.join(".dotnet/dotnet")))
+    Ok(set("SCRATCHCREW_DOTNET").map(PathBuf::from).or_else(|| tool::which("dotnet")).unwrap_or(crate::paths::home()?.join(".dotnet/dotnet")))
 }
 
 fn decompiler() -> Result<Option<PathBuf>> {
-    let own = crate::config::home()?.join(".dotnet/tools/ilspycmd");
+    let own = crate::paths::home()?.join(".dotnet/tools/ilspycmd");
     Ok(set("SCRATCHCREW_ILSPY").map(PathBuf::from).or_else(|| tool::which("ilspycmd")).or(own.is_file().then_some(own)))
 }
 
 /// The folder where NuGet keeps its packages.
 fn package_folder() -> Result<PathBuf> {
-    Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(crate::config::home()?.join(".nuget/packages")))
+    Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(crate::paths::home()?.join(".nuget/packages")))
 }
 
 fn nuget() -> String {
@@ -232,7 +232,7 @@ struct Reference {
 fn installed_pack(pack: &str, framework: &str) -> Result<Option<Reference>> {
     let program = dotnet()?;
     let of_program = program.is_file().then(|| program.canonicalize().ok()).flatten().and_then(|p| p.parent().map(Path::to_path_buf));
-    let own = crate::config::home()?.join(".dotnet");
+    let own = crate::paths::home()?.join(".dotnet");
     let usual = ["/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"].map(PathBuf::from);
     for root in set("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(of_program).chain([own]).chain(usual) {
         let mut folders = files::entries(&root.join("packs").join(pack), |n| n.starts_with(&format!("{framework}.")));
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_solution_can_have_one_folder_for_the_output_of_all_projects() {
-        let root = std::env::temp_dir().join(format!("dotnet-{}", crate::config::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("dotnet-{}", crate::paths::random_hex(6)));
         let project = root.join("src/Pay/Pay.csproj");
         let shared = root.join("artifacts/obj/Pay/project.assets.json");
         let own = root.join("src/Pay/obj/project.assets.json");

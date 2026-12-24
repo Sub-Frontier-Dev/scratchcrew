@@ -11,7 +11,7 @@ pub struct RunDir(pub PathBuf);
 impl RunDir {
     /// Makes a new run folder, which only the user can read.
     pub fn make() -> Result<RunDir> {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-run-{}", crate::config::random_hex(6)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-run-{}", crate::paths::random_hex(6)));
         std::fs::DirBuilder::new().mode(0o700).create(&folder).with_context(|| format!("cannot make the run folder {}", folder.display()))?;
         Ok(RunDir(folder))
     }

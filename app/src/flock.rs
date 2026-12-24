@@ -75,7 +75,7 @@ mod tests {
     use super::*;
 
     fn folder() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-flock-{}", crate::config::random_hex(6)))
+        std::env::temp_dir().join(format!("scratchcrew-flock-{}", crate::paths::random_hex(6)))
     }
 
     #[test]

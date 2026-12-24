@@ -7,7 +7,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Config, GpuChoice, random_hex};
+use crate::config::{Config, GpuChoice};
+use crate::paths::random_hex;
 
 #[derive(Debug, PartialEq)]
 pub struct Gpu {
@@ -111,7 +112,7 @@ fn compose(config: &Config, args: &[&str]) -> Result<()> {
     let _ = Command::new("systemctl").args(["--user", "start", "podman.socket"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     // A build mounts an overlay on its context in TMPDIR. The kernel refuses that on another overlay, as
     // /var/tmp is in a container.
-    let tmp = crate::config::cache_dir()?.join("build-tmp");
+    let tmp = crate::paths::cache_dir()?.join("build-tmp");
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
     let status = Command::new("podman").arg("compose").args(args).env("TMPDIR", &tmp).current_dir(&config.deploy_dir).status().context("cannot run podman")?;
     if !status.success() {

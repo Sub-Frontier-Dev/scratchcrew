@@ -252,7 +252,7 @@ mod tests {
 
     /// Runs make for `checklist`, with a file of notes of the text `notes`.
     fn run_in(checklist_text: &str, notes: Option<&str>, answer: &dyn Fn(&str) -> String) -> (String, Steps, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (goal, checklist, notes_file) = (dir.join("goal.md"), dir.join("checklist.md"), dir.join("research.md"));
         std::fs::write(&goal, "Build it.").unwrap();
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_checklist_whose_proof_can_drop_out_stops_the_plan_before_a_planner_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (goal, checklist) = (dir.join("goal.md"), dir.join("checklist.md"));
         std::fs::write(&goal, "Build it.").unwrap();

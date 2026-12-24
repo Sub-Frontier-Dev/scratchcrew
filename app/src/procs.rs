@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn scratchcrew_starts_the_program_that_an_update_put_in_its_place() {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-own-{}", crate::config::random_hex(8)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-own-{}", crate::paths::random_hex(8)));
         std::fs::create_dir_all(&folder).unwrap();
         let new = folder.join("scratchcrew");
         // Before the update is written, the old program is only gone: its name stays for the error.

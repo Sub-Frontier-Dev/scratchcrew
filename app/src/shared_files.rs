@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn no_write_goes_through_a_link_that_a_command_put_there() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-shared-{}", crate::config::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-shared-{}", crate::paths::random_hex(4)));
         let victim = dir.join("victim");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&victim, "keep\n").unwrap();
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn no_folder_is_made_through_a_link_on_its_way() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-folders-{}", crate::config::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-folders-{}", crate::paths::random_hex(4)));
         let (root, outside) = (dir.join("state"), dir.join("outside"));
         std::fs::create_dir_all(&outside).unwrap();
         make_folders(&root, &root.join("jvm/abc")).unwrap();

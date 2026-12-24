@@ -19,6 +19,7 @@ const GROUPS: [(&str, &[&str]); 11] = [
             "free_memory",
             "gitignore",
             "label",
+            "paths",
             "procs",
             "prompts",
             "scope",
@@ -43,17 +44,14 @@ const GROUPS: [(&str, &[&str]); 11] = [
 
 /// The uses that point the wrong way today, as (module, module that it uses). Each one is to
 /// remove. Add none: move what the module needs down, or let its caller pass it in.
-const EXCEPTIONS: [(&str, &str); 12] = [
+const EXCEPTIONS: [(&str, &str); 9] = [
     ("config", "docs"),
     ("config", "index"),
     ("config", "sandbox"),
     ("delegate", "ctl"),
-    ("reach", "index"),
     ("room", "index"),
     ("sandbox", "index"),
     ("stages", "run"),
-    ("steps", "config"),
-    ("testing", "config"),
     ("user_hooks", "crewhand"),
     ("webcache", "index"),
 ];
@@ -164,7 +162,7 @@ fn no_module_uses_a_module_of_a_group_above_its_own() {
 #[test]
 fn the_reader_finds_each_form_of_a_use() {
     assert_eq!(named("use crate::{plan, prompts};"), ["plan", "prompts"]);
-    assert_eq!(named("    let x = crate::config::home()?.join(crate::index::NAME);"), ["config", "index"]);
+    assert_eq!(named("    let x = crate::paths::home()?.join(crate::index::NAME);"), ["paths", "index"]);
     assert_eq!(named("pub online: crate::docs::Online,"), ["docs"]);
     assert!(named("use std::path::Path;").is_empty());
 }

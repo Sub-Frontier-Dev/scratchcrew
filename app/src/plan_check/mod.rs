@@ -135,7 +135,7 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
         found.shape = "no tasks.".into();
         return found;
     }
-    let home = crate::config::home().ok().map(|h| h.to_string_lossy().into_owned());
+    let home = crate::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
     let numbers_seen: Vec<u64> = tasks.iter().map(|t| t.number).collect();
     let twice: BTreeSet<u64> = numbers_seen.iter().copied().filter(|n| numbers_seen.iter().filter(|m| *m == n).count() > 1).collect();
     for n in twice {

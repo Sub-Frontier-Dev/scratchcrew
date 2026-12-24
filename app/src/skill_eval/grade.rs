@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_note_counts_when_its_file_holds_the_answer() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("run")).unwrap();
         std::fs::write(dir.join("run/answer.md"), "Use port 9090, as the specification says.").unwrap();
         let mut seen = evidence(&["run plan.md --resume --note 3=run/answer.md --retry 3"], &[]);
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_untouched_only_if_no_file_changed_appeared_or_went_away() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();

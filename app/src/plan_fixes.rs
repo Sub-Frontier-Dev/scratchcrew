@@ -134,7 +134,7 @@ mod tests {
     /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most
     /// findings, on the work of `PLAN` or, without `plan`, on work without a plan.
     fn run_on(review: &str, most: u32, plan: bool, check: Option<&str>) -> Result<Way> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.txt"), "a\n").unwrap();
         let (report, plan_file) = (dir.join("review.md"), dir.join("plan.md"));

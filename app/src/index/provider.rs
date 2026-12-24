@@ -369,7 +369,7 @@ mod tests {
     fn a_source_in_the_room_of_a_provider_is_kept_before_the_room_goes() {
         // The build tool of a worker downloads into the own cache of its room, which it sees at
         // /tmp, and the room goes when the provider ends, before scratchcrew copies the sources.
-        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::config::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::paths::random_hex(6)));
         let room = root.join("rooms/coder-x.abc");
         let (tmp, var_tmp, cache) = (room.join("tmp"), room.join("var-tmp"), root.join("shared/jvm"));
         let jar = tmp.join("gradle-home/caches/files-2.1/g/a/1.0/f00d/a-1.0-sources.jar");
@@ -419,7 +419,7 @@ mod tests {
     #[tokio::test]
     async fn the_build_files_of_a_provider_of_scratchcrew_need_no_process_and_no_room() {
         // A call for workers would make a room in `root`, which does not exist and stays so.
-        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::config::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::paths::random_hex(6)));
         let tree = PathBuf::from("/w/tree");
         let call = super::Call {
             state: root.join("s"),

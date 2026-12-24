@@ -202,7 +202,7 @@ fn first_vars(config: &Config, repo: &Path, scratchcrew: &Path) -> Result<Vars> 
     for name in harness::WORKER_VARS {
         vars.remove(name);
     }
-    let dir = crate::config::config_dir()?;
+    let dir = crate::paths::config_dir()?;
     let file = crate::config::token_file(&dir);
     if file.is_file() {
         // It opens the code index of this repository only.

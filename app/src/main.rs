@@ -4,7 +4,7 @@
 use anyhow::Result;
 use clap::Parser;
 
-use scratchcrew::config::{self, Config};
+use scratchcrew::config::Config;
 use scratchcrew::ctl;
 use scratchcrew::index;
 
@@ -59,7 +59,7 @@ fn step_name() -> String {
 
 /// The commands that read scratchcrew.toml.
 async fn with_settings(task: Task) -> Result<()> {
-    let dir = config::config_dir()?;
+    let dir = scratchcrew::paths::config_dir()?;
     let config = Config::load(&dir)?;
     match task {
         Task::Artifacts { words } => out(commands::by_hand(&config)?.artifacts(&index::work_tree(".".as_ref())?, &words)?),

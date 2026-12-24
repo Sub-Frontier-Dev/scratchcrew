@@ -310,7 +310,7 @@ pub(crate) fn name_of(path: &str) -> String {
 /// The home folder of the workers: SCRATCHCREW_WORKER_HOME, or `.scratchcrew` of the home folder. Workers keep
 /// their sessions there, in the session format of crewhand, and read skills and instruction files.
 pub fn worker_home() -> Option<PathBuf> {
-    home_of(std::env::var_os("SCRATCHCREW_WORKER_HOME"), crate::config::home().ok())
+    home_of(std::env::var_os("SCRATCHCREW_WORKER_HOME"), crate::paths::home().ok())
 }
 
 /// The home of the workers from the value of SCRATCHCREW_WORKER_HOME and the home folder. An empty value
@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn the_sessions_of_a_work_tree_are_in_the_folder_of_its_real_path() {
-        let tree = std::env::temp_dir().join(format!("scratchcrew-sessions-{}", crate::config::random_hex(4))).join("coder-abc123");
+        let tree = std::env::temp_dir().join(format!("scratchcrew-sessions-{}", crate::paths::random_hex(4))).join("coder-abc123");
         std::fs::create_dir_all(&tree).unwrap();
         let real = tree.canonicalize().unwrap();
         let folder = sessions_of(&tree.join("../coder-abc123")).unwrap();

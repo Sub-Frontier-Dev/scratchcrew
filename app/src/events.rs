@@ -134,7 +134,7 @@ pub fn path() -> Option<PathBuf> {
         Some(v) if v == "none" => None,
         Some(v) if !v.is_empty() => Some(PathBuf::from(v)),
         _ => {
-            let state = std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).or_else(|| crate::config::home().ok().map(|h| h.join(".local/state")))?;
+            let state = std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).or_else(|| crate::paths::home().ok().map(|h| h.join(".local/state")))?;
             Some(state.join("scratchcrew/events.jsonl"))
         }
     }

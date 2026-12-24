@@ -209,7 +209,7 @@ impl Client {
             _ => format!("{}/api/v2/{call}", self.service),
         };
         let url = Url::parse_with_params(&address, query).with_context(|| format!("{address} is no address"))?;
-        let file = self.cache.join(format!("{:016x}.json", index::hash(url.as_str().as_bytes())));
+        let file = self.cache.join(format!("{:016x}.json", crate::paths::hash(url.as_str().as_bytes())));
         if let Some(kept) = index::read_json::<Kept<T>>(&file) {
             let most = if is_empty(&kept.answer) { KEPT_NOTHING } else { KEPT };
             if now_secs().saturating_sub(kept.at) < most {

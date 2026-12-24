@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_link_to_a_folder_is_not_entered_by_the_stamp() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", crate::config::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", crate::paths::random_hex(8)));
         std::fs::create_dir_all(root.join("work/sub")).unwrap();
         std::fs::create_dir_all(root.join("outside")).unwrap();
         std::fs::write(root.join("outside/pom.xml"), "x").unwrap();

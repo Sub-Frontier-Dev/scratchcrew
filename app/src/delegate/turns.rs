@@ -281,7 +281,7 @@ mod tests {
     }
 
     fn sh(script: &str, limit: Option<Duration>) -> Turn {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-turn-{}", crate::config::random_hex(6)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-turn-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&folder).unwrap();
         let launch = Launch { program: "sh".into(), args: vec!["-c".into(), script.into()], resume: "--resume".into() };
         let (vars, run, left) = (Vars::default(), RunDir(folder.clone()), Leftovers::default());

@@ -110,7 +110,7 @@ fn read_for_review(plan_file: &Path, home: &Path, before: Option<&str>) -> Strin
 
 fn home_folder() -> PathBuf {
     // Without a home folder, "/" stands for it, which keeps every folder out of the reads.
-    crate::config::home().unwrap_or_else(|_| PathBuf::from("/"))
+    crate::paths::home().unwrap_or_else(|_| PathBuf::from("/"))
 }
 
 const PLAN_ROLES: [&str; 4] = [plan::ROLES[0], plan::ROLES[1], plan::ROLES[2], REVIEW_ROLE];
@@ -798,7 +798,7 @@ mod tests {
 
     #[test]
     fn a_report_loses_the_line_of_its_work_tree() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-run-report-{}", crate::config::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-run-report-{}", crate::paths::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("out.md");
         std::fs::write(&file, "worktree: /w/coder-1\nStatus: done\n").unwrap();

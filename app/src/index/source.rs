@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_text_hit_keeps_a_path_with_spaces_and_letters_that_are_not_ascii() {
-        let repo = std::env::temp_dir().join(format!("scratchcrew-hits-{}", crate::config::random_hex(6)));
+        let repo = std::env::temp_dir().join(format!("scratchcrew-hits-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(repo.join("my mod/größe")).unwrap();
         std::fs::write(repo.join("my mod/größe/Helper.cs"), "class Helper {}\nHelper h;\n").unwrap();
         let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap().success());

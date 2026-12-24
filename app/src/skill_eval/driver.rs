@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_persona_is_the_skill_without_its_front_matter() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-skill-{}", crate::config::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-skill-{}", crate::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), "---\nname: x\ndescription: y\n---\n\n# Mode\n\nDo it.\n").unwrap();
         assert_eq!(skill_text(&dir.join("SKILL.md")).unwrap(), "# Mode\n\nDo it.");

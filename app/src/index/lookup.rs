@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -425,6 +425,57 @@ impl Indexer {
             Err(e) => (Vec::new(), Some(format!("the index of {} stopped: {e}", asked.join(", ")))),
         }
     }
+}
+
+impl Indexer {
+    /// Where the names are defined, in the repository and in its libraries. Only types and annotations
+    /// count, because only they need an import. A name in small letters is a function or a common word
+    /// such as "get", and the answer would list many places that do not help.
+    pub async fn find(self: &Arc<Self>, tree: &Path, names: &[String]) -> Result<String> {
+        let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
+        // The worker changed files since the last build of the index.
+        if let Err(e) = self.index_folder(tree, None).await {
+            tracing::debug!("cannot index {} again: {e:#}", tree.display());
+        }
+        let mut scopes = scopes(std::slice::from_ref(&catalog));
+        let mut others: Option<Vec<Library>> = None;
+        let mut out = String::new();
+        for name in &type_names(names) {
+            let mut lines = self.search(&scopes, name).await;
+            if lines.is_empty() {
+                let (new, _) = self.index_holders(tree, &scopes, name, &mut others).await;
+                lines = self.search(&new, name).await;
+                scopes.extend(new);
+            }
+            if !lines.is_empty() {
+                out += &format!("Code index: \"{name}\" is defined here, the direct libraries first. Import it as shown.\n");
+                out += &lines.iter().take(4).map(String::as_str).collect::<String>();
+            } else {
+                out += &format!("Code index: no project of the index defines a type \"{name}\". The name is wrong, or the library that has it is not indexed.\n");
+            }
+        }
+        if out.contains("no project of the index defines") && !catalog.managed.is_empty() {
+            out += "Code index: to find a library that the build does not have yet, run: scratchcrew artifacts WORD\n";
+        }
+        Ok(out)
+    }
+
+    async fn search(self: &Arc<Self>, scopes: &[Scope], name: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (at, found) in self.rows_of(scopes, &format!("^{name}$")).await {
+            let Some(scope) = scopes.get(at) else { continue };
+            let rows = found.into_iter().filter(|r| r.name == name && is_type(&r.kind));
+            lines.extend(rows.take(2).map(|row| describe(scope, &row)));
+        }
+        lines
+    }
+}
+
+/// The names that `find` looks up: the last part of a qualified name such as Serilog.Log or
+/// serde::Deserialize, as a compiler or an agent writes it, and only names of types.
+pub(super) fn type_names(names: &[String]) -> Vec<String> {
+    let valid = |n: &String| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(char::is_lowercase);
+    names.iter().filter_map(|n| plain_name(n)).filter(valid).collect()
 }
 
 const MOST_HELD: u64 = 64 * 1024 * 1024;

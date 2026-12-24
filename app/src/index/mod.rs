@@ -21,6 +21,7 @@ pub mod memory;
 pub mod notes;
 pub mod program;
 pub mod provider;
+mod registry;
 pub mod related;
 pub mod session;
 pub mod source;
@@ -532,48 +533,6 @@ impl Indexer {
         }
     }
 
-    /// Where the names are defined, in the repository and in its libraries. Only types and annotations
-    /// count, because only they need an import. A name in small letters is a function or a common word
-    /// such as "get", and the answer would list many places that do not help.
-    pub async fn find(self: &Arc<Self>, tree: &Path, names: &[String]) -> Result<String> {
-        let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
-        // The worker changed files since the last build of the index.
-        if let Err(e) = self.index_folder(tree, None).await {
-            tracing::debug!("cannot index {} again: {e:#}", tree.display());
-        }
-        let mut scopes = lookup::scopes(std::slice::from_ref(&catalog));
-        let mut others: Option<Vec<Library>> = None;
-        let mut out = String::new();
-        for name in &type_names(names) {
-            let mut lines = self.search(&scopes, name).await;
-            if lines.is_empty() {
-                let (new, _) = self.index_holders(tree, &scopes, name, &mut others).await;
-                lines = self.search(&new, name).await;
-                scopes.extend(new);
-            }
-            if !lines.is_empty() {
-                out += &format!("Code index: \"{name}\" is defined here, the direct libraries first. Import it as shown.\n");
-                out += &lines.iter().take(4).map(String::as_str).collect::<String>();
-            } else {
-                out += &format!("Code index: no project of the index defines a type \"{name}\". The name is wrong, or the library that has it is not indexed.\n");
-            }
-        }
-        if out.contains("no project of the index defines") && !catalog.managed.is_empty() {
-            out += "Code index: to find a library that the build does not have yet, run: scratchcrew artifacts WORD\n";
-        }
-        Ok(out)
-    }
-
-    async fn search(self: &Arc<Self>, scopes: &[lookup::Scope], name: &str) -> Vec<String> {
-        let mut lines = Vec::new();
-        for (at, found) in self.rows_of(scopes, &format!("^{name}$")).await {
-            let Some(scope) = scopes.get(at) else { continue };
-            let rows = found.into_iter().filter(|r| r.name == name && lookup::is_type(&r.kind));
-            lines.extend(rows.take(2).map(|row| lookup::describe(scope, &row)));
-        }
-        lines
-    }
-
     pub fn artifacts(&self, tree: &Path, words: &[String]) -> Result<String> {
         let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
         Ok(matching(&catalog, words))
@@ -685,40 +644,6 @@ impl Indexer {
         Ok((entries, hits))
     }
 
-    /// A library that the build does not use, or has without its sources, can come from its
-    /// package registry: the projects that came for each wanted name, and the notes on names whose
-    /// registry gave nothing better. A name that nothing knows is an error.
-    async fn fetch_wanted(
-        &self,
-        tree: &Path,
-        libraries: &mut Vec<Library>,
-        wanted: &[String],
-        only: Option<&str>,
-        managed: &BTreeSet<String>,
-    ) -> Result<(Vec<BTreeSet<String>>, Vec<String>)> {
-        let mut fetched: Vec<BTreeSet<String>> = vec![BTreeSet::new(); wanted.len()];
-        let mut notes = Vec::new();
-        for (name, fetched) in wanted.iter().zip(&mut fetched) {
-            let listed = libraries.iter().filter(|l| l.manages.is_empty() && l.matches(name)).count();
-            if libraries.iter().any(|l| l.manages.is_empty() && l.matches(name) && has_sources(l)) {
-                continue;
-            }
-            match self.ask_registries(tree, libraries, name, only).await {
-                Ok(found) => {
-                    for library in found {
-                        fetched.insert(library.project());
-                        if !libraries.iter().any(|l| l.project() == library.project()) {
-                            libraries.push(library);
-                        }
-                    }
-                }
-                Err(e) if listed > 0 => notes.push(format!("Library \"{name}\": its package registry gave nothing better: {}", short(&format!("{e:#}")))),
-                Err(e) => bail!("no package registry gives the library \"{name}\": {e:#}. The repository does not use it either.\n{}", absent(managed, name)),
-            }
-        }
-        Ok((fetched, notes))
-    }
-
     /// The library projects of `now` that are new. With an earlier list of the same work tree, these
     /// are the projects that it did not have. A new work tree, such as that of a worker, has no earlier
     /// list, so these are the projects that the repository first had after its last commit. A worker
@@ -803,58 +728,6 @@ impl Indexer {
         let build_in = build_allowed().then_some(tree);
         Some(self.build(tree, &[], build_in).await)
     }
-
-    /// The providers of the languages of a repository, or all for one without libraries.
-    pub(crate) fn providers_for(&self, libraries: &[Library]) -> Vec<Program> {
-        let all = self.providers.find();
-        let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
-        if used.is_empty() { all } else { used }
-    }
-
-    /// Ask the providers to get one library from its package registry. `wanted` is a
-    /// name, or a name and a version with a space between them. The provider `only` answers if
-    /// the caller names one, else the providers of the languages of this repository, and if it
-    /// has none, all providers.
-    async fn ask_registries(&self, tree: &Path, libraries: &[Library], wanted: &str, only: Option<&str>) -> Result<Vec<Library>> {
-        let mut words = wanted.split_whitespace();
-        let (name, version) = (words.next().unwrap_or_default(), words.next());
-        if name.is_empty() || words.next().is_some() {
-            bail!("give one library name, and its version after a space if you want one");
-        }
-        let asked = match only {
-            Some(only) => self.providers.find().into_iter().filter(|p| p.name() == only).collect(),
-            None => self.providers_for(libraries),
-        };
-        if asked.is_empty() {
-            bail!("no provider is named {}", only.unwrap_or_default());
-        }
-        let (mut found, mut failed) = (Vec::new(), Vec::new());
-        for program in &asked {
-            let who = program.name();
-            match provider::resolve(program, tree, name, version, &self.call(program, tree, None).await).await {
-                Ok(got) => found.extend(got.into_iter().map(|mut l| {
-                    l.from_registry = true;
-                    l
-                })),
-                Err(e) => failed.push(format!("provider {who}: {e:#}")),
-            }
-        }
-        if !found.is_empty() {
-            return Ok(found);
-        }
-        if failed.is_empty() {
-            let names: Vec<String> = asked.iter().map(Program::name).collect();
-            bail!("the providers {} know no library of this name. Give the name in the form of its package registry, such as group:artifact for Java.", names.join(", "));
-        }
-        bail!("{}", failed.join(". "))
-    }
-}
-
-/// The names that `find` looks up: the last part of a qualified name such as Serilog.Log or
-/// serde::Deserialize, as a compiler or an agent writes it, and only names of types.
-fn type_names(names: &[String]) -> Vec<String> {
-    let valid = |n: &String| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(char::is_lowercase);
-    names.iter().filter_map(|n| lookup::plain_name(n)).filter(valid).collect()
 }
 
 fn last_commit(home: &Path) -> Option<u64> {
@@ -898,19 +771,6 @@ fn has_sources(library: &Library) -> bool {
 
 fn managed(libraries: &[Library]) -> BTreeSet<String> {
     libraries.iter().flat_map(|l| l.manages.iter().cloned()).collect()
-}
-
-fn absent(managed: &BTreeSet<String>, name: &str) -> String {
-    let named = managed.iter().find(|line| {
-        let mut parts = line.split(':');
-        let (group, artifact) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-        artifact == name || format!("{group}:{artifact}") == name
-    });
-    match named {
-        Some(full) => format!("A platform of the build manages it as {full}. The index covers it after the build file names it."),
-        None if managed.is_empty() => "Use a name from its lock file or build file.".into(),
-        None => "Use a name from its lock file or build file. To find the name of a library that the build could use, run: scratchcrew artifacts WORD".into(),
-    }
 }
 
 /// Short names come first, because they are the main ones.

@@ -7,15 +7,25 @@ use std::collections::HashMap;
 use super::state::Kind;
 use crate::free_memory::Room;
 
+/// The order of the queue. An earlier class starts first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Class {
+    Check,
+    /// A fix, or the review of a task that other tasks wait for.
+    Urgent,
+    Work,
+    Review,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Queued {
     pub task: u64,
     pub kind: Kind,
     /// The role of the worker. None for a check, which is a command and no worker.
     pub role: Option<String>,
-    /// The order of the queue: a lower class starts first, then the job that waits longest, then
-    /// a lower task number.
-    pub class: u8,
+    /// The order of the queue: the class first, then the job that waits longest, then a lower
+    /// task number.
+    pub class: Class,
     /// Since when the job waits, in seconds since 1970. A review of a task that merged earlier
     /// starts before the review of a task with a lower number that merged later.
     pub since: f64,
@@ -98,13 +108,13 @@ pub fn admit(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> A
 mod tests {
     use super::*;
 
-    fn job(task: u64, kind: Kind, role: &str, class: u8) -> Queued {
+    fn job(task: u64, kind: Kind, role: &str, class: Class) -> Queued {
         Queued { task, kind, role: (kind != Kind::Check).then(|| role.to_string()), class, since: 0.0, mb: 1 }
     }
 
     #[test]
     fn of_one_class_the_job_that_waits_longest_starts_first() {
-        let review = |task: u64, since: f64| Queued { since, ..job(task, Kind::Review, "task-reviewer", 3) };
+        let review = |task: u64, since: f64| Queued { since, ..job(task, Kind::Review, "task-reviewer", Class::Review) };
         let queue = vec![review(19, 300.0), review(24, 100.0), review(18, 200.0)];
         let chosen = choose(queue, Running::default(), &limits(8, 8));
         assert_eq!(tasks(&chosen), vec![24], "the review of the task that merged first");
@@ -127,14 +137,14 @@ mod tests {
     #[test]
     fn jobs_start_in_the_order_of_the_queue_within_each_cap() {
         let queue = vec![
-            job(5, Kind::Work, "coder", 2),
-            job(2, Kind::Fix, "coder", 1),
-            job(3, Kind::Check, "", 0),
-            job(4, Kind::Check, "", 0),
-            job(6, Kind::Work, "coder", 2),
-            job(7, Kind::Work, "coder", 2),
-            job(8, Kind::Review, "task-reviewer", 3),
-            job(9, Kind::Review, "task-reviewer", 3),
+            job(5, Kind::Work, "coder", Class::Work),
+            job(2, Kind::Fix, "coder", Class::Urgent),
+            job(3, Kind::Check, "", Class::Check),
+            job(4, Kind::Check, "", Class::Check),
+            job(6, Kind::Work, "coder", Class::Work),
+            job(7, Kind::Work, "coder", Class::Work),
+            job(8, Kind::Review, "task-reviewer", Class::Review),
+            job(9, Kind::Review, "task-reviewer", Class::Review),
         ];
         assert_eq!(tasks(&choose(queue.clone(), Running::default(), &limits(10, u64::MAX))), [3, 2, 5, 6, 8]);
         assert_eq!(tasks(&choose(queue.clone(), Running::default(), &limits(2, u64::MAX))), [3, 2, 5]);
@@ -150,7 +160,8 @@ mod tests {
     #[test]
     fn a_small_job_starts_while_a_job_that_does_not_fit_waits_for_memory() {
         let sized = |task, kind, role, class, mb| Queued { mb, ..job(task, kind, role, class) };
-        let queue = vec![sized(5, Kind::Work, "coder", 2, 2_000), sized(6, Kind::Work, "coder", 2, 2_000), sized(8, Kind::Review, "task-reviewer", 3, 256)];
+        let queue =
+            vec![sized(5, Kind::Work, "coder", Class::Work, 2_000), sized(6, Kind::Work, "coder", Class::Work, 2_000), sized(8, Kind::Review, "task-reviewer", Class::Review, 256)];
         let one = Running { workers: 1, checks: 0, by_role: HashMap::from([("senior".into(), 1)]) };
         let limits = |mb| Limits { memory: read(mb), ..limits(10, 0) };
         let admitted = admit(queue.clone(), one.clone(), &limits(2_500));
@@ -173,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_role_without_a_cap_takes_the_cap_of_all_workers() {
-        let queue: Vec<Queued> = (1..=6).map(|n| job(n, Kind::Work, "senior", 2)).collect();
+        let queue: Vec<Queued> = (1..=6).map(|n| job(n, Kind::Work, "senior", Class::Work)).collect();
         assert_eq!(choose(queue, Running::default(), &limits(4, u64::MAX)).len(), 4);
     }
 }

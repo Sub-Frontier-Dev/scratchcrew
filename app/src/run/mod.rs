@@ -20,6 +20,7 @@ mod refresh;
 mod service;
 pub mod state;
 pub mod wait;
+use admission::Class;
 use process::{job_runs, kill_group, runs, start_ticks};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -632,10 +633,10 @@ impl Runner<'_> {
             }
             let blocks = self.blocking.contains(n);
             let (class, kind, role) = match task.state {
-                State::Checking => (0, Kind::Check, None),
-                State::Fix => (1, Kind::Fix, Some(task.role.clone())),
-                State::Reviewing => (if blocks { 1 } else { 3 }, Kind::Review, Some(REVIEW_ROLE.to_string())),
-                State::Running => (2, Kind::Work, Some(task.role.clone())),
+                State::Checking => (Class::Check, Kind::Check, None),
+                State::Fix => (Class::Urgent, Kind::Fix, Some(task.role.clone())),
+                State::Reviewing => (if blocks { Class::Urgent } else { Class::Review }, Kind::Review, Some(REVIEW_ROLE.to_string())),
+                State::Running => (Class::Work, Kind::Work, Some(task.role.clone())),
                 State::Waiting | State::Merged | State::Failed | State::Blocked => continue,
             };
             queue.push(admission::Queued { task: *n, kind, role, class, since: 0.0, mb: 0 });

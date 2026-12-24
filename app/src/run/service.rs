@@ -157,7 +157,7 @@ mod tests {
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: senior\n").unwrap();
         let config: crate::config::Config = toml::from_str("[endpoints.paid]\nbase_url = \"http://127.0.0.1:1/v1\"\n\n[roles.senior]\nendpoint = \"paid\"\n").unwrap();
         let mut run = decide::tests::runner(&config, &plan, RunState::default());
-        let job = |task, kind, role: &str| Queued { task, kind, role: (kind != Kind::Check).then(|| role.to_string()), class: 0, since: 0.0, mb: 0 };
+        let job = |task, kind, role: &str| Queued { task, kind, role: (kind != Kind::Check).then(|| role.to_string()), class: Class::Work, since: 0.0, mb: 0 };
         let all = vec![job(1, Kind::Work, "coder"), job(2, Kind::Work, "senior"), job(3, Kind::Check, "senior"), job(4, Kind::Review, REVIEW_ROLE), job(5, Kind::Fix, "senior")];
         let started = |run: &Runner| {
             let mut queue = all.clone();

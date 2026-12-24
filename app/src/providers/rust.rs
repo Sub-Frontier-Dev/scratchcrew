@@ -199,7 +199,7 @@ impl Seen {
     fn reach(&self, package: &Package, library: &mut Library) -> Result<()> {
         let outside = self.folders.iter().find(|p| p.name == package.name && p.version == package.version && !p.folder.is_dir());
         match outside {
-            Some(placed) => self.image.reach(&placed.folder, Crate { name: package.name.clone(), version: package.version.clone() }, library)?,
+            Some(placed) => self.image.reach(&placed.folder, None, Crate { name: package.name.clone(), version: package.version.clone() }, library)?,
             None => {
                 library.missing = Some("not downloaded".into());
                 library.download = Some("run: cargo fetch".into());

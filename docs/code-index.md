@@ -197,7 +197,7 @@ The same note appears when a worker downloads library code through `web_fetch`. 
 |---|---|---|
 | Java, Kotlin | Compile and run time libraries, build plugins, the JDK, the API of Gradle or Maven | Maven Central, Google, the Gradle plugin portal, and the repositories of the build files |
 | JavaScript, TypeScript | Installed packages, the types of TypeScript | The npm registry |
-| Python | Packages of `.venv` in the repository | PyPI |
+| Python | Packages of `.venv` in the repository, else the packages that pip of the build reports | PyPI |
 | Rust | Crates of `Cargo.lock`, the standard library | crates.io |
 | Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
 | C#, F# | Packages of `project.assets.json`, decompiled | nuget.org, decompiled |

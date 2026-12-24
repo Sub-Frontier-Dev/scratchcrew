@@ -1,0 +1,143 @@
+{
+  "version": "1",
+  "pip_version": "26.2.2",
+  "installed": [
+    {
+      "metadata": {
+        "metadata_version": "2.4",
+        "name": "pip",
+        "version": "26.2.2",
+        "summary": "The PyPA recommended tool for installing Python packages.",
+        "requires_python": ">=3.10",
+        "project_url": [
+          "Changelog, https://pip.pypa.io/en/stable/news/",
+          "Documentation, https://pip.pypa.io",
+          "Homepage, https://pip.pypa.io/",
+          "Source, https://github.com/pypa/pip"
+        ]
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/pip-26.2.2.dist-info",
+      "installer": "pip",
+      "requested": true
+    },
+    {
+      "metadata": {
+        "metadata_version": "2.4",
+        "name": "attrs",
+        "version": "25.3.0",
+        "summary": "Classes Without Boilerplate",
+        "requires_dist": [
+          "cloudpickle; (platform_python_implementation == 'CPython') and extra == 'benchmark'",
+          "hypothesis; extra == 'benchmark'",
+          "mypy>=1.11.1; (platform_python_implementation == 'CPython' and python_version >= '3.10') and extra == 'benchmark'"
+        ],
+        "requires_python": ">=3.8",
+        "project_url": [
+          "Documentation, https://www.attrs.org/",
+          "Changelog, https://www.attrs.org/en/stable/changelog.html",
+          "GitHub, https://github.com/python-attrs/attrs",
+          "Funding, https://github.com/sponsors/hynek",
+          "Tidelift, https://tidelift.com/subscription/pkg/pypi-attrs?utm_source=pypi-attrs&utm_medium=pypi"
+        ],
+        "provides_extra": [
+          "benchmark",
+          "cov",
+          "dev",
+          "docs",
+          "tests",
+          "tests-mypy"
+        ]
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/attrs-25.3.0.dist-info",
+      "installer": "pip",
+      "requested": true
+    },
+    {
+      "metadata": {
+        "metadata_version": "2.1",
+        "name": "jaraco.context",
+        "version": "6.0.1",
+        "summary": "Useful decorators and context managers",
+        "requires_dist": [
+          "backports.tarfile ; python_version < \"3.12\"",
+          "sphinx >=3.5 ; extra == 'doc'",
+          "jaraco.packaging >=9.3 ; extra == 'doc'"
+        ],
+        "requires_python": ">=3.8",
+        "project_url": [
+          "Source, https://github.com/jaraco/jaraco.context"
+        ],
+        "provides_extra": [
+          "doc",
+          "test"
+        ]
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/jaraco.context-6.0.1.dist-info",
+      "installer": "pip",
+      "requested": true
+    },
+    {
+      "metadata": {
+        "metadata_version": "2.1",
+        "name": "jaraco.functools",
+        "version": "4.1.0",
+        "summary": "Functools like those found in stdlib",
+        "requires_dist": [
+          "more-itertools",
+          "pytest-checkdocs >=2.4 ; extra == 'check'",
+          "pytest-ruff >=0.2.1 ; (sys_platform != \"cygwin\") and extra == 'check'"
+        ],
+        "requires_python": ">=3.8",
+        "project_url": [
+          "Source, https://github.com/jaraco/jaraco.functools"
+        ],
+        "provides_extra": [
+          "check",
+          "cover",
+          "doc",
+          "enabler",
+          "test",
+          "type"
+        ]
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/jaraco.functools-4.1.0.dist-info",
+      "installer": "pip",
+      "requested": true
+    },
+    {
+      "metadata": {
+        "metadata_version": "2.5",
+        "name": "more-itertools",
+        "version": "11.2.1",
+        "summary": "More routines for operating on iterables, beyond itertools",
+        "requires_python": ">=3.11",
+        "project_url": [
+          "Documentation, https://more-itertools.readthedocs.io/en/stable/",
+          "Homepage, https://github.com/more-itertools/more-itertools"
+        ]
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/more_itertools-11.2.1.dist-info",
+      "installer": "pip",
+      "requested": false
+    },
+    {
+      "metadata": {
+        "metadata_version": "2.1",
+        "name": "six",
+        "version": "1.17.0",
+        "summary": "Python 2 and 3 compatibility utilities",
+        "home_page": "https://github.com/benjaminp/six",
+        "requires_python": ">=2.7, !=3.0.*, !=3.1.*, !=3.2.*"
+      },
+      "metadata_location": "/usr/local/lib/python3.13/site-packages/six-1.17.0.dist-info",
+      "installer": "pip",
+      "requested": true
+    }
+  ],
+  "environment": {
+    "implementation_name": "cpython",
+    "python_full_version": "3.13.18",
+    "python_version": "3.13",
+    "sys_platform": "linux"
+  }
+}

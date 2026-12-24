@@ -119,7 +119,7 @@ fn a_library_is_found_by_its_other_names() {
 
 #[test]
 fn an_absent_library_of_a_platform_is_named_in_full() {
-    use super::absent;
+    use super::registry::absent;
     let managed = std::collections::BTreeSet::from(["io.demo:demo-test:1".to_string()]);
     for name in ["demo-test", "io.demo:demo-test"] {
         assert!(absent(&managed, name).contains("manages it as io.demo:demo-test:1"));
@@ -343,7 +343,7 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
 #[test]
 fn find_takes_the_last_part_of_a_qualified_name() {
     let names: Vec<String> = ["Serilog.Log", "System.Text.Json.JsonSerializer", "serde::Deserialize", "Widget", "getValue", "Log.logger", "a b"].map(String::from).to_vec();
-    assert_eq!(super::type_names(&names), ["Log", "JsonSerializer", "Deserialize", "Widget"]);
+    assert_eq!(super::lookup::type_names(&names), ["Log", "JsonSerializer", "Deserialize", "Widget"]);
 }
 
 #[test]

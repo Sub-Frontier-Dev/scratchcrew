@@ -129,7 +129,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
         let room = writing_room(&worker.vars, &worker.scratchcrew, &worker.work, worker.left)?;
         return Ok(Entered { sandboxed: true, room: Some(room) });
     }
-    if View::new(&Inputs::of(&worker.vars)?).containers {
+    if View::new(&Inputs::of(&worker.vars, crate::index::copies_of)?).containers {
         // A worker that only reads gets a room for its container socket alone: it changes only the
         // containers that it made, and they go with the room.
         let made = room(&worker.vars, &worker.scratchcrew, &["room", "make", "--containers-only"], &worker.work, worker.left)?;
@@ -147,7 +147,7 @@ pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String>
         let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
         let missing = sandbox::missing_in_work(&text, &home, &worker.repo, &worker.work);
         let hidden = match sandboxed {
-            true => sandbox::hidden_named(&View::new(&Inputs::of(&worker.vars)?), &text, &home, Some(&worker.repo)),
+            true => sandbox::hidden_named(&View::new(&Inputs::of(&worker.vars, crate::index::copies_of)?), &text, &home, Some(&worker.repo)),
             false => Vec::new(),
         };
         let list = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");

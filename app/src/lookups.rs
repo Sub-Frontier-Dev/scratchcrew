@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::index::cache::Copy;
+use crate::cache_layout::Copy;
 use crate::index::notes::{Answer, Input, mcp_tool, reads_by_hand, uses_index};
 use crate::run_dir::RunDir;
 

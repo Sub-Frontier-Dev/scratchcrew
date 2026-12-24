@@ -1,5 +1,6 @@
 //! The layout of the cache of the code index: the folders, and the files of each project, with
-//! their locks. This module owns the names. A lock file is never deleted: a job that holds an old
+//! their locks. This module owns the names. The sandbox and the room of a worker name these
+//! folders too, so the module stands below them and below the index. A lock file is never deleted: a job that holds an old
 //! file and a job that opens a new one would then both hold "the" lock.
 
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ impl Copy {
 }
 
 fn folder_id(folder: &Path) -> u64 {
-    super::hash(folder.as_os_str().as_encoded_bytes())
+    crate::paths::hash(folder.as_os_str().as_encoded_bytes())
 }
 
 #[derive(Debug, Clone)]

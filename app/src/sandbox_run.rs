@@ -504,6 +504,8 @@ pub struct Reach<'a> {
     pub caches: &'a [PathBuf],
     /// It reads or writes the own caches of the build tools, so its room gets them.
     pub own_caches: bool,
+    /// How the sandbox learns the copies of the code index that the work tree uses.
+    pub copies: crate::sandbox::Copies,
 }
 
 /// `program` with `args` in the sandbox of a worker that writes in `tree`, in a room of its own, with
@@ -542,7 +544,7 @@ fn in_room(cache: &Path, tree: &Path, reach: &Reach, room: &Room, (program, args
     // tree lies outside of it. A worker sees it read-only too.
     let git = crate::git::shared_folder_of(tree);
     let beside: Vec<&Path> = std::iter::once(program_folder).chain(git.as_deref()).collect();
-    let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &beside, &room.tmp, &writable)?;
+    let inputs = crate::sandbox::Inputs::for_workers(cache, tree, &beside, &room.tmp, &writable, reach.copies)?;
     let mut view = View::new(&inputs);
     let shown = shown_caches(reach.caches, &view);
     view.writable.retain(|w| w.place.as_ref().is_none_or(|p| !shown.iter().any(|c| c.starts_with(p) || p.starts_with(c))));

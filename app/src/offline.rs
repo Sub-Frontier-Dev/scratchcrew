@@ -116,7 +116,7 @@ fn room(action: &RoomAction) -> Result<i32> {
             // Without its socket, the sandbox gives the commands of the room no container service. A
             // role that has the service gets no room then, so that its commands do not run without it.
             if let Err(error) = scratchcrew::sandbox_containers::start(&room) {
-                let wanted = scratchcrew::sandbox::Inputs::from_env().map(|inputs| scratchcrew::sandbox::View::new(&inputs).containers);
+                let wanted = scratchcrew::sandbox::Inputs::from_env(scratchcrew::index::copies_of).map(|inputs| scratchcrew::sandbox::View::new(&inputs).containers);
                 if !matches!(wanted, Ok(false)) {
                     Room::remove(&folders, &room.tmp)?;
                     return Err(error);
@@ -146,7 +146,7 @@ fn sandbox(action: &SandboxAction) -> Result<i32> {
     if let SandboxAction::Room { action } = action {
         return room(action);
     }
-    let inputs = match (action, Inputs::from_env()) {
+    let inputs = match (action, Inputs::from_env(scratchcrew::index::copies_of)) {
         // A command that cannot start ends with the status of one, whatever the reason.
         (SandboxAction::Run { .. }, Err(error)) => {
             eprintln!("{}{error:#}, so the command does not run", scratchcrew::sandbox_run::FAILURE);
@@ -245,7 +245,7 @@ fn hook(action: &HookAction) -> Result<i32> {
         }
         HookAction::Lookups { worker_dir, run } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
-            let layout = scratchcrew::index::cache::Layout::new(&scratchcrew::paths::cache_dir()?);
+            let layout = scratchcrew::cache_layout::Layout::new(&scratchcrew::paths::cache_dir()?);
             let run = scratchcrew::run_dir::RunDir(run.clone());
             if let Some(answer) = scratchcrew::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &input)? {
                 println!("{}", serde_json::to_string(&answer)?);

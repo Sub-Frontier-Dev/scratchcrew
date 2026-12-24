@@ -243,7 +243,7 @@ pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path
     }
     let url = vars.get("SCRATCHCREW_URL").unwrap_or_else(|| config.mcp_url());
     let own = vars.get("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default();
-    let view = worker.sandboxed.then(|| crate::sandbox::Inputs::of(vars).map(|i| crate::sandbox::View::new(&i))).transpose()?;
+    let view = worker.sandboxed.then(|| crate::sandbox::Inputs::of(vars, crate::index::copies_of).map(|i| crate::sandbox::View::new(&i))).transpose()?;
     let setup = crate::crewhand::Setup {
         worker,
         switches: &switches,

@@ -452,7 +452,7 @@ pub fn run(tmp: &Path) -> Result<()> {
     let room = Room::of(tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))?;
     let upstream = upstream().context("DOCKER_HOST names no socket of a container service")?;
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
-    let wanted = crate::sandbox::Inputs::from_env()?.settings_file.containers_keep_user.unwrap_or(true);
+    let wanted = crate::sandbox::Inputs::settings_file(&crate::vars::Vars::default())?.containers_keep_user.unwrap_or(true);
     let keep_user = wanted && block_on(without_root(&upstream))?;
     let ctx = Socket {
         upstream,

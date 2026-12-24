@@ -581,6 +581,12 @@ pub(crate) struct IndexArgs {
     /// jvm or node. Without it, the providers of the languages of the repository answer
     #[arg(long, requires = "library")]
     pub(crate) provider: Option<String>,
+    /// With --library: print what became of each library in place of the text, as one JSON object
+    /// {"libraries": [{"name", "reached": {"outcome": "held", "projects"} or {"outcome": "not_here"
+    /// or "failed", "reason"}}]}. "not_here" means that no sources of it are on this computer. The
+    /// notes of a worker read it
+    #[arg(long, requires = "library", conflicts_with = "docs")]
+    pub(crate) json: bool,
     /// Index a public source repository at a tag, branch or commit, as its own
     /// project: https://host/owner/repo[@REF]. Without a ref, the default branch.
     #[arg(long, conflicts_with_all = ["library", "build", "build_in", "path"])]

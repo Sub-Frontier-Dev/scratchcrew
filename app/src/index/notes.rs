@@ -780,7 +780,7 @@ pub(super) mod tests {
         let scratchcrew = root.join("scratchcrew");
         crate::testing::script(
             &scratchcrew,
-            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) echo \"Library \\\"$3\\\": not found\" ;; *) echo \"Library \\\"$3\\\": lib-$3, made\" ;; esac; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
+            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && [ \"$6\" = --json ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) reached='\"outcome\":\"failed\",\"reason\":\"not found\"' ;; *absent*) reached='\"outcome\":\"not_here\",\"reason\":\"in the image of the build, could not be read: no image was found\"' ;; *) reached=\"\\\"outcome\\\":\\\"held\\\",\\\"projects\\\":[{\\\"project\\\":\\\"lib-$3\\\"}]\" ;; esac; printf '{\"libraries\":[{\"name\":\"%s\",\"reached\":{%s}}]}\\n' \"$3\" \"$reached\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");

@@ -6,13 +6,14 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
+use super::asked::Unknown;
 use super::provider::{self, Library, Program};
 use super::{Indexer, has_sources, short};
 
 impl Indexer {
     /// A library that the build does not use, or has without its sources, can come from its
-    /// package registry: the projects that came for each wanted name, and the notes on names whose
-    /// registry gave nothing better. A name that nothing knows is an error.
+    /// package registry: the projects that came for each wanted name, and for each one why its
+    /// registry gave nothing better. A name that nothing knows is the error [`Unknown`].
     pub(super) async fn fetch_wanted(
         &self,
         tree: &Path,
@@ -20,10 +21,10 @@ impl Indexer {
         wanted: &[String],
         only: Option<&str>,
         managed: &BTreeSet<String>,
-    ) -> Result<(Vec<BTreeSet<String>>, Vec<String>)> {
+    ) -> Result<(Vec<BTreeSet<String>>, Vec<Option<String>>)> {
         let mut fetched: Vec<BTreeSet<String>> = vec![BTreeSet::new(); wanted.len()];
-        let mut notes = Vec::new();
-        for (name, fetched) in wanted.iter().zip(&mut fetched) {
+        let mut registry: Vec<Option<String>> = vec![None; wanted.len()];
+        for ((name, fetched), registry) in wanted.iter().zip(&mut fetched).zip(&mut registry) {
             let listed = libraries.iter().filter(|l| l.manages.is_empty() && l.matches(name)).count();
             if libraries.iter().any(|l| l.manages.is_empty() && l.matches(name) && has_sources(l)) {
                 continue;
@@ -37,11 +38,14 @@ impl Indexer {
                         }
                     }
                 }
-                Err(e) if listed > 0 => notes.push(format!("Library \"{name}\": its package registry gave nothing better: {}", short(&format!("{e:#}")))),
-                Err(e) => bail!("no package registry gives the library \"{name}\": {e:#}. The repository does not use it either.\n{}", absent(managed, name)),
+                Err(e) if listed > 0 => *registry = Some(short(&format!("{e:#}"))),
+                Err(e) => {
+                    let text = format!("no package registry gives the library \"{name}\": {e:#}. The repository does not use it either.\n{}", absent(managed, name));
+                    return Err(Unknown { name: name.clone(), text }.into());
+                }
             }
         }
-        Ok((fetched, notes))
+        Ok((fetched, registry))
     }
 
     /// The providers of the languages of a repository, or all for one without libraries.

@@ -18,3 +18,5 @@ Code index: the library {LIBRARY} comes into the index now. A later note names i
 Code index: use the project {PROJECT} for the library {LIBRARY}, not the files. {HOW}
 <!-- part library-unheld -->
 Code index: the library {LIBRARY} did not come into the index, so the index cannot answer for it. Read its files by hand.
+<!-- part library-not-here -->
+Code index: the library {LIBRARY} did not come into the index, and scratchcrew finds no sources of it on this computer: {REASON}. So a read of its files by hand finds none here either. Look up its API with mcp__web__docs_search. While the way to the web is open, mcp__web__code_index with this folder and its registry name brings it from its package registry.

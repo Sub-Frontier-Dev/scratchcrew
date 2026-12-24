@@ -65,7 +65,7 @@ pub struct Catalog {
     pub web_closed: bool,
     /// What became of the libraries that the caller asked for by name.
     #[serde(skip)]
-    pub asked: Vec<String>,
+    pub asked: Vec<super::asked::Asked>,
     /// Libraries next to the direct ones, which a job in the background indexes.
     #[serde(skip)]
     pub related: Vec<Entry>,
@@ -135,8 +135,8 @@ impl Catalog {
                 self.managed.len()
             );
         }
-        for line in &self.asked {
-            out += &format!("{line}\n");
+        for asked in &self.asked {
+            out += &asked.text();
         }
         out += "If you have the code_index tool of the web server, use it to index one more library or to build again. Give it the folder above and the library name. It also gets a library that the build does not use from its package registry.\n";
         out

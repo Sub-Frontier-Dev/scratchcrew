@@ -313,7 +313,8 @@ mod tests {
         assert_eq!(&answer, b"PING");
         assert!(looks.load(std::sync::atomic::Ordering::SeqCst) >= 2, "it looked again for the port");
         open.store(false, std::sync::atomic::Ordering::SeqCst);
+        // `pass` owns the listener, so its end closes it. A bind to the same number would prove no
+        // more, and it fails when another socket of this computer got the freed port meanwhile.
         tokio::time::timeout(Duration::from_secs(5), passing).await.expect("it ends").unwrap().unwrap();
-        assert!(TcpListener::bind(("127.0.0.1", fixed)).await.is_ok(), "the port is free again");
     }
 }

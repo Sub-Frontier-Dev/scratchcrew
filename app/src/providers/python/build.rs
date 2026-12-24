@@ -1,5 +1,6 @@
 //! The packages that the build reports, for a project without `.venv`: `pip inspect` of the Python of
-//! the build command, saved for the calls without a build. A package whose folder lies in the image of
+//! the build command, or `importlib.metadata` of that Python when it has no pip, saved for the calls
+//! without a build. A package whose folder lies in the image of
 //! the build, and not on this computer, is read from that image (`build_image.rs`). Its RECORD comes
 //! from the image at the build, and `fetch` copies its entries.
 
@@ -17,6 +18,12 @@ use crate::providers::{Place, build_image, files, tool};
 
 /// The version of the report of `pip inspect` that this code reads.
 const FORMAT: &str = "1";
+
+/// A program for a Python without pip: it lists the installed distributions with `importlib.metadata`
+/// of the standard library, in the form of the entries of `pip inspect`. A virtual environment that uv
+/// makes has no pip. `_path` is the folder with the metadata of a distribution in a folder of packages,
+/// and the standard library gives it no public name.
+const LISTED: &str = r#"import importlib.metadata as m,json;print(json.dumps([{"metadata_location":str(getattr(d,"_path","")),"metadata":{"name":d.metadata.get("Name")or"","version":d.version or"","requires_dist":d.requires or[],"project_url":d.metadata.get_all("Project-URL")or[],"home_page":d.metadata.get("Home-page")}}for d in m.distributions()]))"#;
 
 /// The programs that can be the Python of the build command, in this order.
 const PROGRAMS: [&str; 2] = ["python3", "python"];
@@ -73,7 +80,7 @@ impl Seen {
     pub(super) fn of(at: &Place) -> Result<Seen> {
         let saved = Seen::saved(at);
         let Some(build) = &at.build_in else { return Ok(saved) };
-        let seen = match ask_pip(build) {
+        let seen = match ask_build(build) {
             Ok(reported) => {
                 let packages = packages(reported);
                 let outside = packages.iter().find(|p| !p.info.is_dir()).map(|p| p.info.join("METADATA"));
@@ -118,23 +125,58 @@ impl Seen {
     }
 }
 
-/// The packages that pip of the Python of the build command knows. `-I` keeps the files and the
-/// variables of the project away from Python, and `--isolated` those of the user away from pip. The
-/// report needs no web.
-fn ask_pip(folder: &Path) -> Result<Vec<Reported>> {
+/// The packages that the Python of the build command knows: the report of its pip, else the list of
+/// [`LISTED`] when it has no pip. `-I` keeps the files and the variables of the project away from
+/// Python, and `--isolated` those of the user away from pip. Neither needs the web.
+fn ask_build(folder: &Path) -> Result<Vec<Reported>> {
     let program = PROGRAMS.into_iter().find_map(tool::which).with_context(|| format!("there is no {} on PATH", PROGRAMS.join(" or ")))?;
-    let shown = format!("{} -I -m pip inspect", files::name(&program));
-    let mut command = Command::new(&program);
-    command.args(["-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "inspect"]).current_dir(folder).stdin(Stdio::null());
-    let done = tool::run(&mut command).with_context(|| format!("{shown}: the build command does not run in {}", folder.display()))?;
-    if !done.status.success() {
-        bail!("{shown} failed in {}: {}", folder.display(), tool::lines(&done).join(" "));
+    let name = files::name(&program);
+    let shown = format!("{name} -I -m pip inspect");
+    let done = run(&program, &["-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "inspect"], folder)
+        .with_context(|| format!("{shown}: the build command does not run in {}", folder.display()))?;
+    match pip_answer(done.status.success(), &String::from_utf8_lossy(&done.stderr)) {
+        Pip::Ran => {}
+        Pip::Missing => return ask_metadata(&program, folder).with_context(|| format!("{shown} in {} finds no module pip", folder.display())),
+        Pip::Failed => bail!("{shown} failed in {}: {}", folder.display(), tool::lines(&done).join(" ")),
     }
     let report: Report = serde_json::from_slice(&done.stdout).with_context(|| format!("{shown} in {} gave no answer that scratchcrew can read", folder.display()))?;
     if report.version != FORMAT {
         bail!("{shown} in {} gave a report of the version {}, and scratchcrew reads only the version {FORMAT}", folder.display(), report.version);
     }
     Ok(report.installed)
+}
+
+/// The installed distributions as [`LISTED`] gives them, in the form of the entries of a report of pip.
+fn ask_metadata(program: &Path, folder: &Path) -> Result<Vec<Reported>> {
+    let shown = format!("{} -I -c with importlib.metadata", files::name(program));
+    let done = run(program, &["-I", "-c", LISTED], folder).with_context(|| format!("{shown}: the build command does not run"))?;
+    if !done.status.success() {
+        bail!("{shown} failed: {}", tool::lines(&done).join(" "));
+    }
+    serde_json::from_slice(&done.stdout).with_context(|| format!("{shown} gave no answer that scratchcrew can read"))
+}
+
+fn run(program: &Path, arguments: &[&str], folder: &Path) -> Result<std::process::Output> {
+    tool::run(Command::new(program).args(arguments).current_dir(folder).stdin(Stdio::null()))
+}
+
+/// How pip of the build answered.
+#[derive(Debug, PartialEq)]
+enum Pip {
+    Ran,
+    /// The Python has no module pip, as a virtual environment that uv made.
+    Missing,
+    Failed,
+}
+
+/// The kind of the answer of pip. Python names a missing module only in its error text, the line
+/// `PROGRAM: No module named pip`, so this function alone reads that text.
+fn pip_answer(ran: bool, errors: &str) -> Pip {
+    match ran {
+        true => Pip::Ran,
+        false if errors.lines().any(|l| l.trim_end().ends_with(": No module named pip") || l.trim_end() == "No module named pip") => Pip::Missing,
+        false => Pip::Failed,
+    }
 }
 
 /// The reported packages whose name, version and folder can be used. A name and a version become parts
@@ -217,6 +259,47 @@ mod tests {
         assert_eq!(functools.about.requires().collect::<Vec<_>>(), ["more-itertools"]);
         let six = found.iter().find(|p| p.name == "six").unwrap();
         assert_eq!(six.about.urls(), [("home-page".to_string(), "https://github.com/benjaminp/six".to_string())]);
+    }
+
+    #[test]
+    fn the_list_of_a_python_without_pip_fills_the_same_packages_as_pip() {
+        let reported: Vec<Reported> = serde_json::from_str(include_str!("../../../tests/data/importlib-metadata.json")).unwrap();
+        let found = packages(reported);
+        let site = Path::new("/opt/venv/lib/python3.13/site-packages");
+        let shown: Vec<(&str, &str, PathBuf)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.info.clone())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("attrs", "25.3.0", site.join("attrs-25.3.0.dist-info")),
+                ("jaraco-context", "6.0.1", site.join("jaraco.context-6.0.1.dist-info")),
+                ("jaraco-functools", "4.1.0", site.join("jaraco.functools-4.1.0.dist-info")),
+                ("more-itertools", "11.2.1", site.join("more_itertools-11.2.1.dist-info")),
+                ("six", "1.17.0", site.join("six-1.17.0.dist-info")),
+            ]
+        );
+        let functools = found.iter().find(|p| p.name == "jaraco-functools").unwrap();
+        assert_eq!(functools.about.requires().collect::<Vec<_>>(), ["more-itertools"]);
+        let six = found.iter().find(|p| p.name == "six").unwrap();
+        assert_eq!(six.about.urls(), [("home-page".to_string(), "https://github.com/benjaminp/six".to_string())]);
+        // A distribution that is not in a folder gives no place, and stays out.
+        let odd: Vec<Reported> = serde_json::from_str(r#"[{"metadata_location": "", "metadata": {"name": "zipped", "version": "1"}}]"#).unwrap();
+        assert!(packages(odd).is_empty());
+    }
+
+    #[test]
+    fn only_a_python_without_the_module_pip_is_asked_the_other_way() {
+        for (ran, errors, expected) in [
+            (true, "", Pip::Ran),
+            (true, "WARNING: something\n", Pip::Ran),
+            (false, "/opt/venv/bin/python3: No module named pip\n", Pip::Missing),
+            (false, "/usr/bin/python3: No module named pip", Pip::Missing),
+            (false, "No module named pip\r\n", Pip::Missing),
+            (false, "/usr/bin/python3: No module named pip._internal\n", Pip::Failed),
+            (false, "ERROR: unknown command \"inspect\"\n", Pip::Failed),
+            (false, "", Pip::Failed),
+        ] {
+            assert_eq!(pip_answer(ran, errors), expected, "{ran} {errors:?}");
+        }
     }
 
     #[test]

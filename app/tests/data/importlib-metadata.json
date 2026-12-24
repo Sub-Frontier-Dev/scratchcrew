@@ -1,0 +1,74 @@
+[
+  {
+    "metadata_location": "/opt/venv/lib/python3.13/site-packages/attrs-25.3.0.dist-info",
+    "metadata": {
+      "name": "attrs",
+      "version": "25.3.0",
+      "requires_dist": [
+        "cloudpickle; (platform_python_implementation == 'CPython') and extra == 'benchmark'",
+        "hypothesis; extra == 'benchmark'",
+        "mypy>=1.11.1; (platform_python_implementation == 'CPython' and python_version >= '3.10') and extra == 'benchmark'"
+      ],
+      "project_url": [
+        "Documentation, https://www.attrs.org/",
+        "Changelog, https://www.attrs.org/en/stable/changelog.html"
+      ],
+      "home_page": null
+    }
+  },
+  {
+    "metadata_location": "/opt/venv/lib/python3.13/site-packages/jaraco.context-6.0.1.dist-info",
+    "metadata": {
+      "name": "jaraco.context",
+      "version": "6.0.1",
+      "requires_dist": [
+        "backports.tarfile ; python_version < \"3.12\"",
+        "sphinx >=3.5 ; extra == 'doc'",
+        "jaraco.packaging >=9.3 ; extra == 'doc'"
+      ],
+      "project_url": [
+        "Source, https://github.com/jaraco/jaraco.context"
+      ],
+      "home_page": null
+    }
+  },
+  {
+    "metadata_location": "/opt/venv/lib/python3.13/site-packages/jaraco.functools-4.1.0.dist-info",
+    "metadata": {
+      "name": "jaraco.functools",
+      "version": "4.1.0",
+      "requires_dist": [
+        "more-itertools",
+        "pytest-checkdocs >=2.4 ; extra == 'check'",
+        "pytest-ruff >=0.2.1 ; (sys_platform != \"cygwin\") and extra == 'check'"
+      ],
+      "project_url": [
+        "Source, https://github.com/jaraco/jaraco.functools"
+      ],
+      "home_page": null
+    }
+  },
+  {
+    "metadata_location": "/opt/venv/lib/python3.13/site-packages/more_itertools-11.2.1.dist-info",
+    "metadata": {
+      "name": "more-itertools",
+      "version": "11.2.1",
+      "requires_dist": [],
+      "project_url": [
+        "Documentation, https://more-itertools.readthedocs.io/en/stable/",
+        "Homepage, https://github.com/more-itertools/more-itertools"
+      ],
+      "home_page": null
+    }
+  },
+  {
+    "metadata_location": "/opt/venv/lib/python3.13/site-packages/six-1.17.0.dist-info",
+    "metadata": {
+      "name": "six",
+      "version": "1.17.0",
+      "requires_dist": [],
+      "project_url": [],
+      "home_page": "https://github.com/benjaminp/six"
+    }
+  }
+]

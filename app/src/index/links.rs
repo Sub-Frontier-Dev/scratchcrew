@@ -11,7 +11,7 @@ use super::source::Indexed;
 use super::{Entry, Indexer, hash, read_json, write_json};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,8 +83,9 @@ fn other_versions(place: &str, reference: Option<&str>, libraries: &[Entry]) -> 
 }
 
 /// The indexed sources that the lookup of a repository searches, and notes on the sources that
-/// it leaves out. `links` are the sources of the repository, `libraries` those of its catalogs.
-pub fn searched(all: &[Indexed], links: Option<&Links>, libraries: &[Entry]) -> (Vec<Indexed>, Vec<String>) {
+/// it leaves out. `links` are the sources of the repository, `elsewhere` the places that the records
+/// of other repositories hold, and `libraries` the libraries of its catalogs.
+pub fn searched(all: &[Indexed], links: Option<&Links>, elsewhere: &BTreeSet<&str>, libraries: &[Entry]) -> (Vec<Indexed>, Vec<String>) {
     let mut by_place: BTreeMap<&str, Vec<&Indexed>> = BTreeMap::new();
     for indexed in all {
         by_place.entry(indexed.place.as_str()).or_default().push(indexed);
@@ -94,6 +95,10 @@ pub fn searched(all: &[Indexed], links: Option<&Links>, libraries: &[Entry]) -> 
         let mut refs: Vec<Option<&str>> = projects.iter().map(|p| p.reference.as_deref()).collect();
         refs.dedup();
         let current = links.and_then(|l| l.sources.iter().find(|s| s.place == place && s.current));
+        // A source of another repository is no source of this one, and a note on it would only be noise.
+        if current.is_none() && elsewhere.contains(place) {
+            continue;
+        }
         let chosen = match current {
             Some(link) => {
                 if !refs.contains(&link.reference.as_deref()) {
@@ -180,8 +185,13 @@ impl Indexer {
     }
 
     pub fn sources_for(&self, home: Option<&Path>, libraries: &[Entry]) -> (Vec<Indexed>, Vec<String>) {
-        let links = home.and_then(|h| self.links_of(h));
-        searched(&self.sources(), links.as_ref(), libraries)
+        // Without a repository, no record is that of another one.
+        let others: Vec<Links> = match home.map(|h| self.links_file(h)) {
+            Some(own) => self.all_links().into_iter().filter(|(file, _)| *file != own).map(|(_, links)| links).collect(),
+            None => Vec::new(),
+        };
+        let elsewhere: BTreeSet<&str> = others.iter().flat_map(|links| links.sources.iter().map(|link| link.place.as_str())).collect();
+        searched(&self.sources(), home.and_then(|h| self.links_of(h)).as_ref(), &elsewhere, libraries)
     }
 }
 
@@ -226,34 +236,54 @@ mod tests {
             indexed("h/postgres", None, None),
         ];
         // No record: a source with one ref is shared, a source with two refs is not searched.
-        let (found, notes) = searched(&all, None, &[]);
+        let (found, notes) = searched(&all, None, &BTreeSet::new(), &[]);
         assert_eq!(names(&found), ["src-h-postgres-main", "src-h-quarkus-3.40.2-core", "src-h-quarkus-3.40.2-extensions"]);
         assert!(notes.iter().any(|n| n.contains("h/jellyfin is indexed at ref v10.11.11, ref v12.0.0. Not searched")), "{notes:?}");
         // The record of the repository picks the ref, and the other ref gets a note.
         let mut links = Links::default();
         links.record("h/jellyfin", Some("v12.0.0"), false);
-        let (found, notes) = searched(&all, Some(&links), &[]);
+        let (found, notes) = searched(&all, Some(&links), &BTreeSet::new(), &[]);
         assert!(names(&found).contains(&"src-h-jellyfin-v12.0.0") && !names(&found).contains(&"src-h-jellyfin-v10.11.11"));
         assert!(notes.iter().any(|n| n.contains("1 more refs are indexed and not searched")), "{notes:?}");
         // A recorded ref that is not indexed any more.
         links.record("h/postgres", Some("17"), false);
-        let (found, notes) = searched(&all, Some(&links), &[]);
+        let (found, notes) = searched(&all, Some(&links), &BTreeSet::new(), &[]);
         assert!(!names(&found).contains(&"src-h-postgres-main"), "the shared default branch is another ref than the one of the repository");
         assert!(notes.iter().any(|n| n.contains("uses ref 17, which is not indexed now")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_source_that_another_repository_records_stays_out_of_the_lookup_of_this_one() {
+        let all = vec![
+            indexed("github.com/team/java-http", Some("v4.1.0"), None),
+            indexed("github.com/team/java-json", None, Some("core")),
+            indexed("h/jellyfin", Some("v10.11.11"), None),
+            indexed("h/jellyfin", Some("v12.0.0"), None),
+            indexed("h/postgres", None, None),
+        ];
+        let elsewhere = BTreeSet::from(["github.com/team/java-http", "github.com/team/java-json", "h/jellyfin"]);
+        let (found, notes) = searched(&all, None, &elsewhere, &[]);
+        assert_eq!(names(&found), ["src-h-postgres-main"], "only the source that no repository records is shared");
+        assert!(notes.is_empty(), "no note on the refs of a source of another repository: {notes:?}");
+        // A source that this repository records too is searched at its own ref.
+        let mut links = Links::default();
+        links.record("h/jellyfin", Some("v10.11.11"), false);
+        let (found, _) = searched(&all, Some(&links), &elsewhere, &[]);
+        assert_eq!(names(&found), ["src-h-jellyfin-v10.11.11", "src-h-postgres-main"]);
     }
 
     #[test]
     fn a_shared_source_of_another_version_than_the_libraries_is_not_searched() {
         let all = vec![indexed("github.com/quarkusio/quarkus", Some("3.38.0"), None)];
         let older = [library("io.quarkus:quarkus-core", "3.40.2"), library("io.quarkiverse.jdbc:quarkus-jdbc-sqlite", "3.0.11")];
-        let (found, notes) = searched(&all, None, &older);
+        let (found, notes) = searched(&all, None, &BTreeSet::new(), &older);
         assert!(found.is_empty(), "{found:?}");
         assert!(notes[0].contains("libraries of this repository have version 3.0.11, 3.40.2"), "{notes:?}");
         let same = [library("io.quarkus:quarkus-core", "3.38.0"), library("io.quarkiverse.jdbc:quarkus-jdbc-sqlite", "3.0.11")];
-        assert_eq!(searched(&all, None, &same).0.len(), 1, "one library of that name at the version of the ref is enough");
+        assert_eq!(searched(&all, None, &BTreeSet::new(), &same).0.len(), 1, "one library of that name at the version of the ref is enough");
         let unrelated = [library("org.jellyfin:sdk", "1.0")];
-        assert_eq!(searched(&all, None, &unrelated).0.len(), 1);
+        assert_eq!(searched(&all, None, &BTreeSet::new(), &unrelated).0.len(), 1);
         let branch = vec![indexed("github.com/quarkusio/quarkus", None, None)];
-        assert_eq!(searched(&branch, None, &older).0.len(), 1, "a branch is no version");
+        assert_eq!(searched(&branch, None, &BTreeSet::new(), &older).0.len(), 1, "a branch is no version");
     }
 }

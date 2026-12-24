@@ -133,7 +133,7 @@ scratchcrew index --source https://github.com/OWNER/REPOSITORY@v1.2.3
 
 The tool `code_index` does the same with the argument `source`. For a large repository, `--folder PATH` indexes one folder of it. A short commit hash does not work as a ref. Give the full hash.
 
-A lookup searches at most one ref of each source, so that its answer never comes from a version that your repository does not use. The first ref that your repository indexes is the one that counts. Move to a new ref for good with `--upgrade`.
+A lookup searches at most one ref of each source, so that its answer never comes from a version that your repository does not use. The first ref that your repository indexes is the one that counts. Move to a new ref for good with `--upgrade`. A source that another repository on this computer indexed stays out of the lookups of your repository, until your repository indexes it too.
 
 Source repositories are safe to read:
 

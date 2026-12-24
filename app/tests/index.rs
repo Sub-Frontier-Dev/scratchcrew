@@ -461,6 +461,9 @@ async fn a_lookup_indexes_the_folder_of_a_partly_indexed_source_that_holds_the_n
     assert!(said.contains("now searches example.org/team/tool at ref v1 in place of ref v2"), "{said}");
     assert_eq!(indexer.sources_for(Some(&home), &[]).0.len(), 2, "both folders of the ref");
     assert_eq!(indexer.sources_for(None, &[]).0.len(), 2, "without a repository the one ref is shared");
+    // Another repository on the same computer recorded none of it, so its lookup searches none of it.
+    let (searched, notes) = indexer.sources_for(Some(&cache.0.join("other-repository.git")), &[]);
+    assert!(searched.is_empty() && notes.is_empty(), "{searched:?} {notes:?}");
 }
 
 #[tokio::test]

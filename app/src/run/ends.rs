@@ -55,9 +55,9 @@ impl Runner<'_> {
             task.worktree = Some(tree);
         }
         let (before, role) = (task.state, task.role.clone());
-        let texts = self.handover(n);
+        let (texts, notes) = (self.handover(n), self.notes.clone());
         let task = self.task(n);
-        let effect = task.worker_ended(&end, has_check, texts.as_ref().map(handover::Texts::handover).as_ref());
+        let effect = task.worker_ended(&end, has_check, texts.as_ref().map(handover::Texts::handover).as_ref(), &notes);
         let now_role = task.role.clone();
         let waiting = (task.state == State::Waiting).then(|| task.waits_for.iter().map(u64::to_string).collect::<Vec<_>>().join(", "));
         self.log(&format!("task {n}: the worker ended with status {exit}, done {done}{}", if why.is_empty() { String::new() } else { format!(", {why}") }));
@@ -108,11 +108,11 @@ impl Runner<'_> {
         };
         let output = tail(&job.out, CHECK_LINES);
         let end = CheckEnd::of(status, job.stopped.then_some(self.options.check_minutes), &output);
-        let command = self.check_line(n);
+        let (command, notes) = (self.check_line(n), self.notes.clone());
         let task = self.task(n);
         task.passed_check = (end == CheckEnd::Passed).then(|| job.out.clone());
         let before = task.state;
-        let effect = task.check_ended(end, &command, &output);
+        let effect = task.check_ended(end, &command, &output, &notes);
         let again = if matches!((end, &effect), (CheckEnd::Killed { .. }, Effect::Wait)) { ", which says nothing about the code, so it runs again on the same work" } else { "" };
         self.log(&format!("task {n}: the check {end}{again}"));
         self.after(n, before, effect);
@@ -133,14 +133,14 @@ impl Runner<'_> {
             Some(v) => v == report::Verdict::FixFirst,
             None => report::needs_fix(&review),
         });
-        let (chain, texts) = (self.chain(n), self.handover(n));
+        let (chain, texts, notes) = (self.chain(n), self.handover(n), self.notes.clone());
         let task = self.task(n);
         let round = task.reviews + 1;
         if gave {
             task.review = Some(job.out.clone());
         }
         let (before, role) = (task.state, task.role.clone());
-        let effect = task.review_ended(verdict, &review, chain, texts.as_ref().map(handover::Texts::handover).as_ref());
+        let effect = task.review_ended(verdict, &review, chain, texts.as_ref().map(handover::Texts::handover).as_ref(), &notes);
         let now_role = task.role.clone();
         let worker = task.worker.clone();
         let said = match verdict {

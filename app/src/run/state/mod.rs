@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::PlanTask;
 use crate::run::check_end::{self, CheckEnd};
+use notes::{Ending, Notes};
 
 /// Workers for one task. The second one gets `RETRY=1`.
 pub const WORKERS: u32 = 2;
@@ -252,9 +253,6 @@ pub enum How {
 /// The exit status of a worker that the hard limit of the user stopped, as `timeout` gives it.
 pub const AT_LIMIT: i32 = 124;
 
-const NO_SERVICE_NOTE: &str = "The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.";
-const AT_LIMIT_NOTE: &str = "The time limit that the user set for one call stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same care as before.";
-
 impl Task {
     pub fn new(role: &str) -> Task {
         Task { role: role.into(), ..Task::default() }
@@ -351,7 +349,7 @@ impl Task {
 
     /// No model server is no fault of the task, so the step repeats and does not count. With a
     /// session, the same worker goes on. None if the task had too many such ends.
-    fn service_missed(&mut self, end: &Ended) -> Option<Effect> {
+    fn service_missed(&mut self, end: &Ended, notes: &Notes) -> Option<Effect> {
         if !self.no_service() {
             return None;
         }
@@ -362,44 +360,37 @@ impl Task {
         self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
         self.in_session = goes_on;
         if goes_on {
-            self.note = Some(NO_SERVICE_NOTE.into());
+            self.note = Some(notes.no_service());
         }
         Some(Effect::Wait)
     }
 
     /// A hard limit that the user set stopped the worker in the middle of its work. Its session
     /// holds the work, so it goes on there once, not in a new worker. None if it cannot.
-    fn limit_reached(&mut self) -> Option<Effect> {
+    fn limit_reached(&mut self, notes: &Notes) -> Option<Effect> {
         if !(self.session.is_some() && self.worktree.is_some() && self.limit_resumes == 0) {
             return None;
         }
         self.limit_resumes += 1;
         self.state = State::Fix;
         self.in_session = true;
-        self.note = Some(AT_LIMIT_NOTE.into());
+        self.note = Some(notes.at_limit());
         Some(Effect::Wait)
     }
 
-    fn unfinished(&mut self, end: &Ended) -> Effect {
-        let mut note = format!(
-            "An earlier worker of this task ended before it finished: {}. Its work is in your work tree. Check the state of the work first, then finish the task.",
-            end.why
-        );
-        if let Some(earlier) = &self.note {
-            note.push_str("\n\nThe earlier worker had to do this too:\n\n");
-            note.push_str(earlier);
-        }
+    fn unfinished(&mut self, end: &Ended, notes: &Notes) -> Effect {
+        let note = notes.unfinished(&end.why, self.note.as_deref());
         self.new_worker(note, Cause::Unfinished, format!("{WORKERS} workers did not finish it. The last one: {}", end.why))
     }
 
-    pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>) -> Effect {
+    pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>, notes: &Notes) -> Effect {
         self.job = None;
         self.check_wrong = end.check_wrong.clone();
         let effect = match &end.how {
             How::Handover(text) => Some(self.handover_ended(text, handover)),
             How::Blocked { waits_for } => Some(self.blocked_ended(end, waits_for, has_check)),
-            How::NoService => self.service_missed(end),
-            How::AtLimit => self.limit_reached(),
+            How::NoService => self.service_missed(end, notes),
+            How::AtLimit => self.limit_reached(notes),
             How::Unfinished => None,
             How::Done => {
                 self.note = None;
@@ -411,11 +402,11 @@ impl Task {
             }
         };
         // A worker that cannot go on after a missing server or a limit did not finish.
-        effect.unwrap_or_else(|| self.unfinished(end))
+        effect.unwrap_or_else(|| self.unfinished(end, notes))
     }
 
     /// The check of the task ended so.
-    pub fn check_ended(&mut self, end: CheckEnd, command: &str, output: &str) -> Effect {
+    pub fn check_ended(&mut self, end: CheckEnd, command: &str, output: &str, notes: &Notes) -> Effect {
         self.job = None;
         let marked = crate::code_marks::wrap(command);
         let (ending, reason) = match end {
@@ -425,13 +416,8 @@ impl Task {
             }
             CheckEnd::Killed { signal } => return self.check_killed(signal, &marked),
             CheckEnd::CannotStart => return self.check_cannot_start(&marked, output),
-            CheckEnd::Failed { .. } => ("it did not end with exit status 0".to_string(), format!("the check {marked} fails after {WORKERS} workers")),
-            CheckEnd::TimedOut { minutes } => (
-                format!(
-                    "it ran longer than {minutes} minutes, so the harness stopped it. A command that waits for a thing that never comes keeps a check from ending: a server, a container, input, or a tool that repeats a call that is refused"
-                ),
-                format!("the check {marked} ran longer than {minutes} minutes after {WORKERS} workers"),
-            ),
+            CheckEnd::Failed { .. } => (Ending::Failed, format!("the check {marked} fails after {WORKERS} workers")),
+            CheckEnd::TimedOut { minutes } => (Ending::TimedOut { minutes }, format!("the check {marked} ran longer than {minutes} minutes after {WORKERS} workers")),
         };
         self.check_kills = 0;
         // A worker that explains why the check is wrong gets no more rounds against it. The
@@ -441,14 +427,7 @@ impl Task {
             (self.cause, self.reason) = (Some(Cause::CheckWrong), Some(format!("the check {marked} fails, and the worker says that the check is wrong: {why}")));
             return Effect::Escalate;
         }
-        let merged = if self.merged_work {
-            " The check ran on your change together with the work that other tasks merged while you worked, as the merge of your change will give it. If it fails in their code, your change does not fit their work: change yours, not theirs."
-        } else {
-            ""
-        };
-        let note = format!(
-            "The check of your task failed. The harness ran {marked} in your work tree, and {ending}.{merged} Its last lines:\n\n```text\n{output}\n```\n\nFix the cause. Run the check again. Then write your full report again, in the form of your role, and start it with the Status line."
-        );
+        let note = notes.check_failed(&marked, ending, self.merged_work, output);
         if self.session.is_some() && self.check_fixes < CHECK_FIXES {
             self.check_fixes += 1;
             return self.fix(note, Cause::CheckFailed, reason);
@@ -490,21 +469,14 @@ impl Task {
 
     /// The harness merged the current state `theirs` into the work tree. Its worker resolves
     /// the conflict markers in `files`, in its session. The next merge starts from `theirs`.
-    pub fn resolve(&mut self, theirs: String, files: Vec<String>) -> Effect {
+    pub fn resolve(&mut self, theirs: String, files: Vec<String>, notes: &Notes) -> Effect {
         self.merge_fixes += 1;
         self.start = Some(theirs);
         self.merged = None;
         if files.is_empty() {
             return Effect::Merge;
         }
-        let note = format!(
-            "Other tasks changed the same files as your task, and they were merged first. The harness merged their work into \
-             your work tree. These files now hold conflict markers (lines that start with <<<<<<<, ======= and >>>>>>>): {}.\n\n\
-             Resolve each conflict so that your change and theirs both hold, as the plan says. Keep the names and signatures of \
-             the other tasks. Remove every marker. Do not run git commands that change the repository. Run the checks of your \
-             task again. Then write your full report again, in the form of your role, and start it with the Status line.",
-            files.join(", ")
-        );
+        let note = notes.conflict(&files);
         let reason = format!("the conflict in {} remains after {MERGE_FIXES} rounds", files.join(", "));
         self.conflicts = files;
         self.fix(note, Cause::Merge, reason)
@@ -513,34 +485,26 @@ impl Task {
     /// The change of a task that this one builds on was merged into its work tree before its
     /// check. Without a conflict the check goes on. With one, the worker resolves it in its
     /// session, with `note`, which says that the other change wins.
-    pub fn base_merged(&mut self, theirs: String, files: Vec<String>, note: String) -> Effect {
+    pub fn base_merged(&mut self, theirs: String, files: Vec<String>, note: &str, notes: &Notes) -> Effect {
         self.start = Some(theirs);
         self.merged = None;
         self.base_moved = None;
         if files.is_empty() {
             return Effect::Wait;
         }
-        let note = format!(
-            "{note}\n\nThese files now hold conflict markers (lines that start with <<<<<<<, ======= and >>>>>>>): {}. Remove every marker. Do not run git commands that change the repository. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.",
-            files.join(", ")
-        );
+        let note = notes.base_conflict(note, &files);
         let reason = format!("the conflict with the fixed task it builds on remains in {}", files.join(", "));
         self.conflicts = files;
         self.fix(note, Cause::Merge, reason)
     }
 
-    pub fn markers_left(&mut self, files: Vec<String>) -> Effect {
+    pub fn markers_left(&mut self, files: Vec<String>, notes: &Notes) -> Effect {
         if !self.can_resolve() {
             self.new_tree = true;
             return self.fail(Cause::Merge, format!("conflict markers remain in {}", files.join(", ")));
         }
         self.merge_fixes += 1;
-        let note = format!(
-            "Conflict markers remain in {}. Resolve each conflict so that both changes hold, and remove every marker. Run the \
-             checks of your task again. Then write your full report again, in the form of your role, and start it with the \
-             Status line.",
-            files.join(", ")
-        );
+        let note = notes.markers_left(&files);
         self.conflicts = files;
         self.fix(note, Cause::Merge, "conflict markers remain".into())
     }
@@ -574,7 +538,7 @@ impl Task {
     /// fix. After the last review, a must fix hands the task over to the role of `handover`, or is an
     /// escalation without one. The worker fixes the other findings, and its check decides. A task
     /// that was handed over has one review, whose findings its new worker fixes.
-    pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool, handover: Option<&Handover>) -> Effect {
+    pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool, handover: Option<&Handover>, notes: &Notes) -> Effect {
         self.job = None;
         match needs_fix {
             None => {
@@ -608,9 +572,7 @@ impl Task {
                 // The work of the role that took a task over gets one review. That role fixes what the
                 // review found, also a must fix, and its check decides: it had no round to fix yet.
                 self.settled = (chain || last) && (!must || self.handed_over);
-                let note = format!(
-                    "A task-reviewer checked the change of this task and found the problems below. The change is merged already, and other tasks may build on it. So keep the names and signatures that the plan fixes. Fix each `must fix` and `should fix` finding. If you think that a finding is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.\n\n{findings}"
-                );
+                let note = notes.review_fix(findings);
                 self.fix(note, Cause::Reviews, format!("findings remain, and no worker is left to fix them: {}", first_line(findings)))
             }
         }
@@ -804,5 +766,6 @@ impl RunState {
     }
 }
 
+pub mod notes;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
 <!-- Short notes that the harness sends into the session of a worker. Each part starts with a
 comment line that names it. {TEXT} is the one value that most parts take, and a part that takes
-others names them. Users: scratchcrew delegate, scratchcrew worker --note, scratchcrew plan make, scratchcrew plan revise and the
-code tools of scratchcrew serve. -->
+others names them. Users: scratchcrew delegate, scratchcrew worker --note, scratchcrew plan make, scratchcrew plan revise, the
+code tools of scratchcrew serve, and scratchcrew run with the parts whose names start with run-. -->
 <!-- part automatic-checks -->
 ## Automatic checks
 
@@ -181,3 +181,39 @@ Other tasks of the plan merged their work while you worked. Before your check, t
 Task {TEXT} of the plan, which your task builds on, changed after its review, and the harness merged that change into your work tree. Its change is the intended state of the code and takes priority over yours. Where the two conflict, keep the names, signatures, files and behavior of task {TEXT}, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part bad-arguments -->
 The arguments of this call do not fit the tool: {ERROR}. The call gave the parameters {GIVEN}. Call the tool again with the parameters that its schema names, each by the name that it has there.
+<!-- part run-no-service -->
+The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.
+<!-- part run-at-limit -->
+The time limit that the user set for one call stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same care as before.
+<!-- part run-unfinished -->
+An earlier worker of this task ended before it finished: {WHY}. Its work is in your work tree. Check the state of the work first, then finish the task.
+<!-- part run-earlier-note -->
+The earlier worker had to do this too:
+
+{TEXT}
+<!-- part run-check-failed -->
+The check of your task failed. The harness ran {COMMAND} in your work tree, and {ENDING}.{MERGED} Its last lines:
+
+```text
+{OUTPUT}
+```
+
+Fix the cause. Run the check again. Then write your full report again, in the form of your role, and start it with the Status line.
+<!-- part run-check-ending-failed -->
+it did not end with exit status 0
+<!-- part run-check-ending-timed-out -->
+it ran longer than {MINUTES} minutes, so the harness stopped it. A command that waits for a thing that never comes keeps a check from ending: a server, a container, input, or a tool that repeats a call that is refused
+<!-- part run-check-merged-work -->
+The check ran on your change together with the work that other tasks merged while you worked, as the merge of your change will give it. If it fails in their code, your change does not fit their work: change yours, not theirs.
+<!-- part run-conflict -->
+Other tasks changed the same files as your task, and they were merged first. The harness merged their work into your work tree. These files now hold conflict markers (lines that start with <<<<<<<, ======= and >>>>>>>): {FILES}.
+
+Resolve each conflict so that your change and theirs both hold, as the plan says. Keep the names and signatures of the other tasks. Remove every marker. Do not run git commands that change the repository. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+<!-- part run-base-conflict -->
+These files now hold conflict markers (lines that start with <<<<<<<, ======= and >>>>>>>): {FILES}. Remove every marker. Do not run git commands that change the repository. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+<!-- part run-markers-left -->
+Conflict markers remain in {FILES}. Resolve each conflict so that both changes hold, and remove every marker. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+<!-- part run-review-fix -->
+A task-reviewer checked the change of this task and found the problems below. The change is merged already, and other tasks may build on it. So keep the names and signatures that the plan fixes. Fix each `must fix` and `should fix` finding. If you think that a finding is wrong, say why in your report. Run the checks of your task again. Then write your full report again, in the form of your role, and start it with the Status line.
+
+{TEXT}

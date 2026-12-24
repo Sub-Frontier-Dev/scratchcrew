@@ -126,9 +126,10 @@ impl Runner<'_> {
                 "task {n}: merged {what} into its work tree before its check{}",
                 if files.is_empty() { String::new() } else { format!(", with a conflict in {}", files.join(" ")) }
             ));
+            let notes = self.notes.clone();
             let task = self.task(n);
             let before = task.state;
-            let effect = task.base_merged(theirs, files, note);
+            let effect = task.base_merged(theirs, files, &note, &notes);
             if task.state != State::Checking {
                 self.after(n, before, effect);
                 return Ok(());

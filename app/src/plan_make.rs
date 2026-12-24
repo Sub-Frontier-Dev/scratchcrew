@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use crate::config::Config;
 use crate::plan::PlanRole;
 use crate::plan_facts::{Proofs, with_proofs};
-use crate::plan_marks::PlanSession;
+use crate::plan_marks::{PlanMarks, PlanSession};
 use crate::skeleton::{Choice, Form};
 use crate::stages::{STAGE_VAR, Stage};
 use crate::{plan_check, skeleton};
@@ -103,11 +103,11 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathB
     }
 }
 
-/// What the steps of a plan wrote: the plan, its check, the mark of its parts and its session.
+/// What the steps of a plan wrote: the plan, its check, its parts and its session.
 struct Made {
     plan: String,
     found: plan_check::Findings,
-    mark: String,
+    parts: Option<skeleton::Parts>,
     noted: PlanSession,
 }
 
@@ -116,7 +116,7 @@ impl Made {
         let mut found = self.found;
         found.form = choice.line();
         // A planner that answers ask_planner later starts from the goal, not from the first step.
-        format!("{}\n{}\n{}{}\n", self.plan.trim_end(), found.section(), self.mark, self.noted.with_goal(goal).line())
+        PlanMarks { session: Some(self.noted.with_goal(goal)), rounds: 0, parts: self.parts }.below(&self.plan, &found.section())
     }
 }
 
@@ -135,7 +135,7 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
         .replace("{MOST_PLAN_LINES}", &crate::plan::MOST_PLAN_LINES.to_string())
         .replace("{MOST_MINUTES}", &crate::plan::SENIOR_MINUTES.to_string());
     let answer = ask(&step_file(goal, "one-part", &format!("{text}\n\n{given}"))?, None)?;
-    let noted = PlanSession::find(&answer).context("the planner named no session, so the steps cannot go on in it")?;
+    let noted = PlanSession::of_answer(&answer).context("the planner named no session, so the steps cannot go on in it")?;
     let plan = crate::plan_revise::written(&answer);
     if let Some(why) = skeleton::split_needed(&crate::plan::parse_plan(&plan)) {
         return Ok(OnePart::Split { noted, why });
@@ -148,7 +148,7 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
     let session = noted.id.clone();
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
     let (plan, found, _) = crate::plan_fix::rounds(&config.worker_dir, plan, None, crate::plan_fix::Left::Skeleton, &check, &mut correct)?;
-    Ok(OnePart::Made(Made { plan, found, mark: String::new(), noted }))
+    Ok(OnePart::Made(Made { plan, found, parts: None, noted }))
 }
 
 fn skeleton_prompt(config: &Config) -> Result<String> {
@@ -163,7 +163,7 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
     let mut report = ask(first, noted.as_ref().map(|n| n.id.as_str()))?;
     let noted = match noted {
         Some(noted) => noted,
-        None => PlanSession::find(&report).context("the planner named no session, so the steps cannot go on in it")?,
+        None => PlanSession::of_answer(&report).context("the planner named no session, so the steps cannot go on in it")?,
     };
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
@@ -205,8 +205,7 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }
     }
-    let mark = parts.as_ref().map(crate::plan_marks::parts_mark).unwrap_or_default();
-    Ok(Made { plan, found, mark, noted })
+    Ok(Made { plan, found, parts, noted })
 }
 
 #[cfg(test)]
@@ -299,7 +298,7 @@ mod tests {
         let table = "| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | `a.kt` | C1, C2, C3, C4, C5, C6 | none |\n";
         let design = "Design:\n- Precedent: `src/Old.kt`\n- Shape: as `src/Old.kt`.\n- New:\n  - `Router`: it is cleaner\n\n";
         let (_, steps, texts) = run_with_texts(&|step| match step {
-            "skeleton" => format!("Status: done\n\n{table}\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\nStatus: done\n\n{table}\n"),
             "skeleton-1" => format!("Status: done\n\n{design}{table}"),
             "skeleton-2" => format!("Status: done\n\n{table}"),
             _ => PLAN.to_string(),
@@ -315,7 +314,7 @@ mod tests {
     fn the_steps_go_on_in_one_session_and_correct_again_while_errors_remain() {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");
         let (out, steps) = run(&|step| match step {
-            "skeleton" => format!("Status: done\n\n| Task |\n|---|\n\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\nStatus: done\n\n| Task |\n|---|\n"),
             s if s.starts_with("skeleton-") => "Status: done\n\nno table".into(),
             "tickets" | "corrections-1" => broken.clone(),
             _ => PLAN.to_string(),
@@ -332,7 +331,7 @@ mod tests {
     #[test]
     fn the_step_of_the_tickets_names_the_fields_that_the_plan_check_demands_of_each_role() {
         let (_, steps, texts) = run_with_texts(&|step| match step {
-            "skeleton" => format!("Status: done\n\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\nStatus: done\n"),
             _ => PLAN.to_string(),
         });
         let tickets = &texts[steps.iter().position(|(s, _)| s == "tickets").unwrap()];
@@ -355,7 +354,7 @@ mod tests {
             skeleton::COLUMNS.join(" | ")
         );
         let (out, steps, texts) = run_with_texts(&|step| match step {
-            "skeleton" => format!("{table}\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\n{table}\n"),
             s if s.starts_with("skeleton-") => table.clone(),
             "tickets" => broken.clone(),
             _ => format!("Status: done\n\n{fixed}"),
@@ -379,7 +378,7 @@ mod tests {
         let answers = |last: &'static str| {
             let (table, grown) = (table.clone(), grown.clone());
             move |step: &str| match step {
-                "skeleton" => format!("{table}\n{SESSION}\n"),
+                "skeleton" => format!("{SESSION}\n{table}\n"),
                 s if s.starts_with("skeleton-") => table.clone(),
                 "tickets" => grown.clone(),
                 s if s == last => "Status: done\n\n## Task 4: removed\n\nIts work is in task 3.\n".to_string(),
@@ -415,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_goal_whose_checklist_one_coder_task_holds_gets_a_plan_of_one_task_in_one_step() {
-        let answer = format!("Status: done\n\n{ONE}\n{SESSION}\n");
+        let answer = format!("{SESSION}\nStatus: done\n\n{ONE}\n");
         let (out, steps, texts) = run_in(TWO, Some("The cause is in `src/a.txt:3`."), &|_| answer.clone());
         assert_eq!((names(&steps), steps[0].1.clone()), (vec!["one-part"], None));
         let first = &texts[0];
@@ -428,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_plan_of_one_part_with_an_error_is_corrected_in_its_session() {
-        let broken = format!("Status: done\n\n{}\n{SESSION}\n", ONE.replace("Steps:\n1. Write.\n", ""));
+        let broken = format!("{SESSION}\nStatus: done\n\n{}\n", ONE.replace("Steps:\n1. Write.\n", ""));
         let fixed = format!("Status: done\n\n{}", ONE.split_at(ONE.find("## Task 1").unwrap()).1);
         let (out, steps, _) = run_in(TWO, None, &|step| if step == "one-part" { broken.clone() } else { fixed.clone() });
         assert_eq!(names(&steps), ["one-part", "corrections-1"]);
@@ -444,7 +443,7 @@ mod tests {
         );
         let long = ONE.replace("Role: coder, about 25 minutes", "Role: senior, about 90 minutes");
         for (first, why) in [(PLAN, "it has 3 tasks"), (long.as_str(), "task 1 needs 90 minutes, more than the 45 of a senior task")] {
-            let answer = format!("Status: done\n\n{first}\n{SESSION}\n");
+            let answer = format!("{SESSION}\nStatus: done\n\n{first}\n");
             let (out, steps, texts) = run_in(TWO, None, &|step| match step {
                 "one-part" => answer.clone(),
                 "skeleton" => table.clone(),
@@ -463,7 +462,7 @@ mod tests {
     #[test]
     fn a_goal_of_several_parts_starts_with_the_skeleton_and_says_why() {
         let (out, steps, texts) = run_in(SEVERAL, Some("A note."), &|step| match step {
-            "skeleton" => format!("Status: done\n\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\nStatus: done\n"),
             _ => PLAN.to_string(),
         });
         assert_eq!(names(&steps)[0], "skeleton");
@@ -475,7 +474,7 @@ mod tests {
     fn an_answer_without_tasks_keeps_the_plan_before_it() {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");
         let (out, steps) = run(&|step| match step {
-            "skeleton" => format!("Status: done\n\n{SESSION}\n"),
+            "skeleton" => format!("{SESSION}\nStatus: done\n"),
             "tickets" => broken.clone(),
             "corrections-1" => "Status: blocked\n\nI cannot.".into(),
             _ => "Status: done\n".into(),

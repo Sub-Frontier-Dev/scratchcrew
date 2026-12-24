@@ -145,6 +145,8 @@ scratchcrew index --library io.quarkus:quarkus-smallrye-openapi-deployment
 
 If the build does not use the library, or has only its signatures, the provider gets it from its registry. Without a version, it takes the version of the repository, such as a lock file or a platform. Else it takes the newest stable version. A provider downloads source packages. It never runs code of a package.
 
+With `--json`, the command prints what became of each library in place of the text: one JSON object with an entry for each name. Its `outcome` is `held` with the projects, `not_here` with the reason when no sources of it are on your computer, or `failed` with the reason. The notes of the workers read it.
+
 Some code is not a package, such as the server whose HTTP API your client calls. Index its source repository at a tag, a branch or a commit:
 
 ```bash
@@ -187,6 +189,7 @@ Small models often do not ask the index by themselves. So a hook, `scratchcrew h
 - The first time that a worker reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, the command does not run. The worker gets the project to use instead, and the note that the same command runs if it sends it again. The index cannot answer every question, for example one about a file of a library that is no code.
 - If the index cannot answer for such a command, the command runs at once. The index cannot answer in two cases. The library of the command could not come into the index, for example because its source cannot be downloaded. Or the command names no library, and the index holds no library of the repository apart from a standard library.
 - After such a command has run, a note names the project to use instead. A library that is not in the index yet comes into it then. If that takes more than a few seconds, the worker goes on, and a later note names the project, or says that the library did not come into the index.
+- A note that says that a library did not come into the index tells the worker to read its files by hand only if they can be on your computer. If no sources of the library are on your computer, for example because they lie only in the image of a build that cannot be read, the note says so and names the reason. It then names the documentation search and the package registry as the ways that are left.
 - If a command downloads library code, it names the `code_index` call that replaces the download.
 
 The same note appears when a worker downloads library code through `web_fetch`. With the optional [web cache](web-tools.md#the-web-cache), a script that downloads library code gets a refusal that names the same call.

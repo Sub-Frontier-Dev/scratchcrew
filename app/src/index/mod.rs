@@ -6,6 +6,7 @@
 //! project names for the agents. It knows no language.
 
 mod answer;
+pub mod asked;
 mod bring;
 mod build_files;
 pub mod cache;
@@ -70,26 +71,13 @@ struct ProjectPage {
     has_more: bool,
 }
 
-/// The answer for each wanted name after the notes: its projects, the ones from its package
-/// registry first, or why it is not indexed.
-fn answers(mut asked: Vec<String>, wanted: &[String], hits: &[Vec<usize>], fetched: &[BTreeSet<String>], entries: &[Entry]) -> Vec<String> {
-    for ((name, found), got) in wanted.iter().zip(hits).zip(fetched) {
-        let found: Vec<&Entry> = found.iter().filter_map(|at| entries.get(*at)).collect();
-        // What came from the registry replaces signatures and missing libraries.
-        let better = found.iter().any(|e| e.project.as_ref().is_some_and(|p| got.contains(p)));
-        let ready: Vec<String> = found
-            .iter()
-            .filter_map(|e| e.project.as_ref().filter(|p| !better || got.contains(*p)))
-            .map(|p| if got.contains(p) { format!("{p} (from its package registry)") } else { p.clone() })
-            .collect();
-        let said = if ready.is_empty() {
-            found.iter().map(|e| format!("{} {} is not indexed: {}", e.name, e.version, e.note.as_deref().unwrap_or("unknown reason"))).collect()
-        } else {
-            ready
-        };
-        asked.push(format!("Library \"{name}\": {}", said.join(", ")));
-    }
-    asked
+/// The libraries of a build after their index.
+struct Indexed {
+    entries: Vec<Entry>,
+    /// For each wanted name, the places of its libraries in `entries`.
+    hits: Vec<Vec<usize>>,
+    /// For each entry, whether the sources of its library lie on this computer.
+    here: Vec<bool>,
 }
 
 /// A stable number for some bytes (FNV-1a).
@@ -589,13 +577,13 @@ impl Indexer {
         let build_files = self.list_key(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let managed = managed(&libraries);
-        let (fetched, notes) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
+        let (fetched, registry) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
         let old = self.catalog(tree);
         let first_project = takeover::first_project(old.as_ref(), &graph);
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
-        let (mut entries, hits) = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
-        let asked = answers(notes, wanted, &hits, &fetched, &entries);
+        let Indexed { mut entries, hits, here } = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
+        let asked = asked::outcomes(wanted, &hits, &fetched, &entries, &here, registry);
         // Libraries from a registry stay in the list until the build uses them.
         let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
         entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
@@ -630,8 +618,7 @@ impl Indexer {
     }
 
     /// Index the libraries of a build that count, several at once: the direct and the standard ones,
-    /// those that the last index had, and those that `wanted` names. Gives the entry of each library,
-    /// and for each wanted name the places of its libraries.
+    /// those that the last index had, and those that `wanted` names.
     async fn index_libraries(
         self: &Arc<Self>,
         tree: &Path,
@@ -639,13 +626,13 @@ impl Indexer {
         wanted: &[String],
         fetched: &[BTreeSet<String>],
         before: &BTreeSet<String>,
-    ) -> Result<(Vec<Entry>, Vec<Vec<usize>>)> {
+    ) -> Result<Indexed> {
         let fetched_any: BTreeSet<&String> = fetched.iter().flatten().collect();
         let known = Arc::new(self.projects().await?);
         let reach = Arc::new(self.reach_for(tree).await?);
         let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
         let mut running = tokio::task::JoinSet::new();
-        let mut entries = Vec::new();
+        let (mut entries, mut here) = (Vec::new(), Vec::new());
         let mut hits: Vec<Vec<usize>> = vec![Vec::new(); wanted.len()];
         let libraries: Vec<Library> = libraries.into_iter().filter(|l| l.manages.is_empty()).collect();
         for (at, library) in libraries.into_iter().enumerate() {
@@ -660,6 +647,7 @@ impl Indexer {
             }
             let take = asked || library.direct || library.standard || before.contains(&project);
             let entry = entry_of(&library);
+            here.push(library.source.as_ref().is_some_and(|source| source.exists()));
             if take && entry.note.is_none() {
                 let (me, known, limit, tree, reach) = (self.clone(), known.clone(), limit.clone(), tree.to_path_buf(), reach.clone());
                 // A library from a registry does not change, so a done copy stays.
@@ -679,7 +667,7 @@ impl Indexer {
                 Err(e) => entry.note = Some(short(&format!("{e:#}"))),
             }
         }
-        Ok((entries, hits))
+        Ok(Indexed { entries, hits, here })
     }
 
     /// The library projects of `now` that are new. With an earlier list of the same work tree, these

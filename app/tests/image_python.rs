@@ -320,3 +320,57 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
     assert!(std::fs::read_to_string(copy.join("jaraco/functools/__init__.py")).unwrap().contains("def in_the_image"));
     assert!(!copy.join("jaraco/context").exists() && !copy.join("jaraco.functools-4.1.0.dist-info").exists());
 }
+
+/// The full path of a program on the `PATH` of the test, before the made-up programs come in front.
+fn on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|folder| folder.join(name)).find(|p| p.is_file()).unwrap_or_else(|| panic!("no {name} on PATH"))
+}
+
+#[test]
+fn the_index_says_for_each_asked_library_whether_it_holds_it_or_its_sources_are_not_here() {
+    let setup = Setup::new();
+    assert!(Command::new("git").arg("-C").arg(&setup.project.0).args(["init", "-q"]).status().unwrap().success());
+    let (graph, settings, cache, state) =
+        (Folder::new("scratchcrew-pyimage"), Folder::new("scratchcrew-pyimage"), Folder::new("scratchcrew-pyimage"), Folder::new("scratchcrew-pyimage"));
+    // The made-up python3 comes first on PATH, so the graph program names the Python of the test.
+    let script = graph.file("graph.py", include_str!("data/graph.py"));
+    let program = graph.program("graph", &format!("#!/bin/sh\nexec '{}' '{}' \"$@\"\n", on_path("python3").display(), script.display()));
+    let path = format!("{}:{}", setup.bin.0.display(), std::env::var("PATH").unwrap_or_default());
+    let index = |names: &[&str]| -> Value {
+        let mut command = setup.command(&path);
+        command.arg("index").arg(&setup.project.0).arg("--build").arg("--json");
+        for name in names {
+            command.args(["--library", name]);
+        }
+        command
+            .env("SCRATCHCREW_CONFIG_DIR", &settings.0)
+            .env("SCRATCHCREW_CACHE_DIR", &cache.0)
+            .env("SCRATCHCREW_STATE_DIR", &state.0)
+            .env("SCRATCHCREW_GRAPH_BIN", &program)
+            .env("SCRATCHCREW_PYPI_URL", "file:///scratchcrew-no-such-registry")
+            .env("SCRATCHCREW_INDEX_RELATED", "0")
+            .env("SCRATCHCREW_INDEX_DOCS", "0");
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&output.stdout)))
+    };
+    let held = index(&["six", "attr"]);
+    assert_eq!(held["libraries"][0], json!({"name": "six", "reached": {"outcome": "held", "projects": [{"project": "lib-python-six-1.17.0", "from_registry": false}]}}));
+    assert_eq!(held["libraries"][1]["reached"]["projects"][0]["project"], "lib-python-attrs-25.3.0", "{held}");
+
+    // The image is gone: the package has no sources on this computer, and a read by hand finds none.
+    std::fs::remove_dir_all(setup.image.0.join(SITE.trim_start_matches('/'))).unwrap();
+    let gone = index(&["six"]);
+    assert_eq!(gone["libraries"][0]["reached"]["outcome"], "not_here", "{gone}");
+    let reason = gone["libraries"][0]["reached"]["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("six 1.17.0 is not indexed: in the image of the build, could not be read: no image of the container service has the folder of this package"),
+        "{reason}"
+    );
+
+    // A name that neither the build nor its registry knows.
+    let unknown = index(&["no-such-package"]);
+    assert_eq!(unknown["libraries"][0]["reached"]["outcome"], "not_here", "{unknown}");
+    assert!(unknown["libraries"][0]["reached"]["reason"].as_str().unwrap().contains("no package registry gives the library \"no-such-package\""), "{unknown}");
+}

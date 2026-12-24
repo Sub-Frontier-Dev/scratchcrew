@@ -15,7 +15,7 @@ use scratchcrew::{config, ctl, server, take as staging};
 use crate::cli::PlanAction;
 
 pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) -> Result<()> {
-    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, docs, for_worker, start } = args;
+    let crate::cli::IndexArgs { path, library, provider, json, source, folder, upgrade, build, build_in, related, docs, for_worker, start } = args;
     let source = source.map(|s| (s, folder, upgrade));
     if !index::enabled() {
         eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
@@ -54,6 +54,15 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     // The room of a worker that writes sets this.
     if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
         print!("{}", indexer.resolve(&tree, build_in.as_deref()).await);
+        return Ok(());
+    }
+    if json {
+        let built = indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await;
+        let outcomes = match built {
+            Ok(catalog) => index::asked::Outcomes { libraries: catalog.asked },
+            Err(e) => index::asked::Outcomes::of_error(&library, &e),
+        };
+        println!("{}", serde_json::to_string(&outcomes)?);
         return Ok(());
     }
     let catalog = match start {

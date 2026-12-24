@@ -30,7 +30,7 @@ The `rust` provider handles this. In a build of the index, it asks the build com
 
 This works for a role that has the container service (see [Roles that need containers](configuration.md#roles-that-need-containers)), and for a build that you start by hand. No program of the image runs, and no image is pulled. The provider accepts only an image id as the service prints it, and each call of the container program has a time limit. If the build command fails, if no image has the folder or if the copy fails, the library has no sources, and the first message of a worker says `in the image of the build, could not be read` with the reason.
 
-The code that reads an image is in `app/src/providers/image.rs`. It knows no build tool, so a provider of another language can use it with its own question to its build tool.
+The code that reads an image is in `app/src/providers/image.rs`. The code that finds the image of a build, gives a library the field `fetch` and copies its folder out is in `app/src/providers/build_image.rs`. Both know no build tool, so a provider of another language uses them with its own question to its build tool and its own check of the copy.
 
 ## Add a language
 

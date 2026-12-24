@@ -35,7 +35,7 @@ const GROUPS: [(&str, &[&str]); 11] = [
     ("settings", &["config", "git", "roles", "run_dir", "schedule", "user_hooks"]),
     ("plan check", &["plan_check", "plan_fix", "plan_fixes"]),
     ("web", &["browser", "fetch", "guard", "reach", "search", "source_fetch", "webcache"]),
-    ("sandbox", &["fence", "own_cache", "room", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run"]),
+    ("sandbox", &["cache_layout", "fence", "own_cache", "room", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run"]),
     ("index", &["change", "docs", "index", "lookups", "providers", "server", "take", "web_note"]),
     ("worker", &["ask", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "workers"]),
     ("planning", &["plan_facts", "plan_make", "plan_revise"]),
@@ -44,7 +44,7 @@ const GROUPS: [(&str, &[&str]); 11] = [
 
 /// The uses that point the wrong way today, as (module, module that it uses). Each one is to
 /// remove. Add none: move what the module needs down, or let its caller pass it in.
-const EXCEPTIONS: [(&str, &str); 4] = [("delegate", "ctl"), ("room", "index"), ("sandbox", "index"), ("stages", "run")];
+const EXCEPTIONS: [(&str, &str); 2] = [("delegate", "ctl"), ("stages", "run")];
 
 fn group_of(module: &str) -> Option<usize> {
     GROUPS.iter().position(|(_, modules)| modules.contains(&module))

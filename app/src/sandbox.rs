@@ -126,23 +126,28 @@ pub(crate) fn var(name: &str) -> Option<String> {
 }
 
 impl Inputs {
-    pub fn from_env() -> anyhow::Result<Inputs> {
-        Inputs::of(&crate::vars::Vars::default())
+    pub fn from_env(copies: Copies) -> anyhow::Result<Inputs> {
+        Inputs::of(&crate::vars::Vars::default(), copies)
     }
 
-    pub fn of(vars: &crate::vars::Vars) -> anyhow::Result<Inputs> {
-        let var = |name: &str| vars.get(name);
-        let (home, cache, settings) = (crate::paths::home()?, crate::paths::cache_dir()?, crate::paths::config_dir()?);
-        // A settings file that is named but cannot be read or parsed stops the sandbox: without
-        // it, hidden folders could show.
-        let settings_file = match var(SETTINGS) {
+    /// The [sandbox] settings of the role whose commands run, from the file that `SETTINGS` names.
+    /// A settings file that is named but cannot be read or parsed stops the sandbox: without it,
+    /// hidden folders could show.
+    pub fn settings_file(vars: &crate::vars::Vars) -> anyhow::Result<RoleSandbox> {
+        match vars.get(SETTINGS) {
             Some(file) => {
                 let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("cannot read the sandbox settings {file}: {e}"))?;
-                serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("the sandbox settings {file} are not valid: {e}"))?
+                serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("the sandbox settings {file} are not valid: {e}"))
             }
-            None => RoleSandbox::default(),
-        };
-        let copies = index_copies(&cache, &var("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default());
+            None => Ok(RoleSandbox::default()),
+        }
+    }
+
+    pub fn of(vars: &crate::vars::Vars, copies: Copies) -> anyhow::Result<Inputs> {
+        let var = |name: &str| vars.get(name);
+        let (home, cache, settings) = (crate::paths::home()?, crate::paths::cache_dir()?, crate::paths::config_dir()?);
+        let settings_file = Inputs::settings_file(vars)?;
+        let copies = copies_of(copies, &cache, &var("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default());
         Ok(Inputs {
             home,
             cache,
@@ -168,11 +173,11 @@ impl Inputs {
 impl Inputs {
     /// The inputs of a program that scratchcrew runs for the workers of `tree`, outside their sandbox. It may
     /// run code of the work tree, such as a build file, so it sees no more than a worker that writes there.
-    pub fn for_workers(cache: &Path, tree: &Path, shown: &[&Path], tmp: &Path, writable: &str) -> anyhow::Result<Inputs> {
+    pub fn for_workers(cache: &Path, tree: &Path, shown: &[&Path], tmp: &Path, writable: &str, copies: Copies) -> anyhow::Result<Inputs> {
         let own = std::iter::once(tree).chain(shown.iter().copied()).map(|p| p.display().to_string()).collect::<Vec<_>>().join(":");
-        let mut inputs = Inputs::from_env()?;
+        let mut inputs = Inputs::from_env(copies)?;
         inputs.cache = cache.to_path_buf();
-        inputs.copies = index_copies(&inputs.cache, &own);
+        inputs.copies = copies_of(copies, &inputs.cache, &own);
         inputs.own = own;
         inputs.writable = writable.to_string();
         inputs.tmp = Some(tmp.to_path_buf());
@@ -180,23 +185,13 @@ impl Inputs {
     }
 }
 
-fn index_copies(cache: &Path, own: &str) -> Vec<PathBuf> {
-    let own: Vec<PathBuf> = split(own).map(PathBuf::from).collect();
-    let index = crate::index::Indexer {
-        tool: PathBuf::new(),
-        cache: cache.to_path_buf(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-    };
-    index.copies_for(&own)
+/// The copies of libraries and sources in the cache `cache` that the repositories of `own` use.
+/// The code index knows them. The code that builds the inputs of a sandbox gives this function,
+/// so that the sandbox needs no code of the index.
+pub type Copies = fn(cache: &Path, own: &[PathBuf]) -> Vec<PathBuf>;
+
+fn copies_of(copies: Copies, cache: &Path, own: &str) -> Vec<PathBuf> {
+    copies(cache, &split(own).map(PathBuf::from).collect::<Vec<_>>())
 }
 
 fn split(list: &str) -> impl Iterator<Item = &str> {
@@ -222,14 +217,14 @@ pub fn written_by_settings(home: &Path, entries: &[String]) -> Vec<PathBuf> {
 impl Inputs {
     /// The inputs of a worker that reads in `tree`: what any worker of that tree sees. `extra` adds
     /// lists such as the settings of scratchcrew.toml, which a process outside a worker has in no file.
-    pub fn reader_of(cache: &Path, tree: &Path, extra: Option<&RoleSandbox>) -> anyhow::Result<Inputs> {
+    pub fn reader_of(cache: &Path, tree: &Path, extra: Option<&RoleSandbox>, copies: Copies) -> anyhow::Result<Inputs> {
         let own = tree.display().to_string();
-        let mut inputs = Inputs::from_env()?;
+        let mut inputs = Inputs::from_env(copies)?;
         if let Some(extra) = extra {
             inputs.add(extra);
         }
         inputs.cache = cache.to_path_buf();
-        inputs.copies = index_copies(cache, &own);
+        inputs.copies = copies_of(copies, cache, &own);
         inputs.own = own;
         inputs.tmp = None;
         Ok(inputs)
@@ -344,7 +339,7 @@ impl View {
         };
 
         let host_ports = set.host_ports.clone();
-        let layout = crate::index::cache::Layout::new(&inputs.cache);
+        let layout = crate::cache_layout::Layout::new(&inputs.cache);
         let copy_folders = vec![layout.lib(), layout.src()];
         let mut view = View { containers, memory_mb, network, host_ports, copy_folders, ..View::default() };
         if hide_home {

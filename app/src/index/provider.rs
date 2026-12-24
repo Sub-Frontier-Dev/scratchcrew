@@ -196,7 +196,7 @@ impl Providers {
 }
 
 async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>, writes: &[&Path]) -> Result<Answer> {
-    let layout = crate::index::cache::Layout::new(&call.root);
+    let layout = crate::cache_layout::Layout::new(&call.root);
     // The folders of the workers can hold a link that a command left on the way.
     crate::shared_files::make_folders(&layout.state(), &call.state)?;
     crate::shared_files::make_folders(&layout.shared(), &call.cache)?;
@@ -206,7 +206,7 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     let mut sandbox = match call.for_workers {
         Some(tree) => {
             let writable: Vec<&Path> = call.build_in.into_iter().chain(writes.iter().copied()).collect();
-            let reach = crate::sandbox_run::Reach { writes: &writable, caches: &call.caches, own_caches: call.own_caches };
+            let reach = crate::sandbox_run::Reach { writes: &writable, caches: &call.caches, own_caches: call.own_caches, copies: super::copies_of };
             Some(crate::sandbox_run::for_workers(&call.root, tree, &reach, &program, &line).context("it cannot start in the sandbox of a worker")?)
         }
         None => None,

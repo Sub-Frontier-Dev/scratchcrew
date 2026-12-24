@@ -14,7 +14,7 @@
 | A call of git | `git.rs` |
 | A folder of scratchcrew on the computer, the home folder, a random name | `paths.rs`. It is the one reader of HOME. |
 | A file lock | `app/src/flock.rs`: `flock::open`, `flock::Held` and `flock::held_elsewhere` |
-| The layout of a folder that `scratchcrew` keeps | `index::cache::Layout`, `run_dir::RunDir` and `events::path` |
+| The layout of a folder that `scratchcrew` keeps | `cache_layout::Layout`, `run_dir::RunDir` and `events::path` |
 | A labeled line of model text, such as `Status:` or `Check wrong:` | `label.rs`. Do not write another reader of `Label: value`. |
 | A script that a test writes and runs, and the folder of a test | `testing::script` and `testing::Folder`. A name of a folder comes from `paths::random_hex`. |
 | A text that a model reads | a file in `worker/prompts` with placeholders. `plan_make::prompt` and `review_task.rs` read such files. |

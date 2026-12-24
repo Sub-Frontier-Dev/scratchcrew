@@ -9,7 +9,6 @@ mod answer;
 pub mod asked;
 mod bring;
 mod build_files;
-pub mod cache;
 mod catalog;
 pub mod clean;
 mod comments;
@@ -40,6 +39,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cache_layout as cache;
 use crate::paths::hash;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -167,6 +167,26 @@ pub struct Indexer {
     pub providers_for_workers: bool,
     /// What the documentation index may reach.
     pub online: crate::docs::Online,
+}
+
+/// The copies in the cache `cache` that the repositories of `own` use, as `sandbox::Copies` asks
+/// for them. It needs no graph program and no settings: it reads the catalogs of the cache.
+pub fn copies_of(cache: &Path, own: &[PathBuf]) -> Vec<PathBuf> {
+    let index = Indexer {
+        tool: PathBuf::new(),
+        cache: cache.to_path_buf(),
+        providers: Default::default(),
+        background: None,
+        answer_within: None,
+        graph: Default::default(),
+        providers_for_workers: false,
+        sandbox: None,
+        worktrees: None,
+        caches: Default::default(),
+        secrets: Vec::new(),
+        online: Default::default(),
+    };
+    index.copies_for(own)
 }
 
 impl Indexer {
@@ -709,7 +729,7 @@ impl Indexer {
 
     pub(crate) async fn reach_for(&self, tree: &Path) -> Result<copy::Reach> {
         let caches: Vec<PathBuf> = self.caches(tree).await.into_iter().flat_map(|(_, found)| found.unwrap_or_default()).collect();
-        let inputs = crate::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref())?;
+        let inputs = crate::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref(), copies_of)?;
         let view = crate::sandbox::View::new(&inputs);
         let covered: Vec<PathBuf> = crate::sandbox::COVERED.iter().map(PathBuf::from).collect();
         Ok(copy::Reach::workers(view, &self.cache, tree, &inputs.written(), &caches, &covered))

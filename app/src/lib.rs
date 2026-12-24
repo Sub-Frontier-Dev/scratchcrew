@@ -7,6 +7,7 @@
 pub mod ask;
 pub mod before_tool;
 pub mod browser;
+pub mod cache_layout;
 pub mod change;
 pub mod clock;
 pub mod code_marks;

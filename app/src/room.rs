@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::index::cache::Layout;
+use crate::cache_layout::Layout;
 use crate::own_cache::{OwnCache, Seeds};
 
 /// The variables of the build tools that point a shared download cache into the folder `workers`,

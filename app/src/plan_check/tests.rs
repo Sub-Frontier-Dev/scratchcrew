@@ -566,3 +566,13 @@ fn the_planning_method_names_the_line_limit_that_the_check_holds() {
     let skill = include_str!("../../../worker/skills/planning/SKILL.md");
     assert!(skill.contains(&format!("The plan file has at most {} lines.", plan::MOST_PLAN_LINES)), "the planning method names another limit");
 }
+
+#[test]
+fn the_planning_texts_name_the_size_of_a_small_plan_that_the_check_holds() {
+    let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    let word = words.get(crate::skeleton::SMALL_PLAN_TASKS).expect("a small plan has at most ten tasks");
+    let skill = include_str!("../../../worker/skills/planning/SKILL.md");
+    let skeleton = include_str!("../../../worker/prompts/plan-skeleton.md");
+    assert!(skill.contains(&format!("A plan of more than {word} tasks has it")), "the planning method names another size");
+    assert!(skeleton.contains(&format!("A plan of at most {word} tasks needs no task for the user documentation alone")), "the skeleton step names another size");
+}

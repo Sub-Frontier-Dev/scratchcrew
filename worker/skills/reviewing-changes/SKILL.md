@@ -22,12 +22,12 @@ If the design is wrong, report that first and leave out readability and comments
    - Does the change belong here? Does it fit the architecture and the layers of the project? Does it use the existing helper, type or pattern in place of a new one?
    - Does the framework or the build tool already offer it, as an extension, a goal or a plugin? A hand-written container file, script or build step for such a job is a `should fix`. If the conventions name that feature, it is a `must fix`.
    - If the change adds a data store, are the tables normalized? They need keys, foreign keys, unique constraints and an index for each query, and no value that repeats in every row.
-   - Is it more general than the task needs? The code must solve the problem of now. Options that nobody asks for do not belong.
+   - Is it more general than the task needs? The code must solve the problem of now.
 2. **Correctness.** Look for a wrong result, a crash, a missed case, or a caller that now breaks.
    - Try the inputs of rule 12 of the standards on each piece of logic that stores, matches or counts data.
    - Try also zero, the last item, an error path, non-ASCII text, output in the order of a hash map, and two requests at the same time.
    - An expected error must not become a crash, such as a forced read of an empty value.
-3. **Task fit.** A part of the task is missing, or the change does more than the task asks.
+3. **Task fit.** A part of the task is missing, or the change does more than the task asks. Check each changed file and each new behavior against rule 5 of the standards. A change that is not asked is a `should fix` whose fix removes it. If you cannot tell whether it is asked, name it in the report as a question, not as a finding.
 4. **Safety.** Input from users, files or the web that reaches a query, a path, a shell command or HTML without a check. Secrets in the code. Swallowed errors. Data that can be lost.
 5. **Tests.** For each acceptance criterion, find the test that proves it. Read it and ask: would it fail if the behavior were wrong? A test that only checks that a call was made, that a file exists, or that no error came, does not prove a result.
    - If no test would fail, write a `must fix`.

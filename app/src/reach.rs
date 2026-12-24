@@ -6,7 +6,8 @@
 //! close some sites and let others through. A call that reaches a new key opens it again.
 //! Users: the tools of `server.rs`, and through the page `/reach` of the server the start of a worker
 //! (`delegate`) and the note after a command (`web_note`). Other processes of scratchcrew that go to
-//! the web, such as a provider of the code index, learn it from `CLOSED_VAR` (`refusal_for`). The
+//! the web, such as a provider of the code index, learn it from `CLOSED_VAR` (`refusal_for`, and
+//! `refusal_for_unnamed_site` for a program that downloads by itself). The
 //! texts are in `worker/prompts/web.md`.
 
 use std::path::Path;
@@ -241,11 +242,21 @@ pub fn serve(reach: Arc<Reach>) {
 /// for its site, as the server of this process or `CLOSED_VAR` says. A value of the variable that does
 /// not parse counts as closed for every site: it only stops downloads that would fail anyway.
 pub fn refusal_for(url: &str) -> Option<Closed> {
-    let site = site(url);
+    refusal_at(site(url).as_deref())
+}
+
+/// The evidence if a request of this process to a site that it cannot name does not go out, as for
+/// a program that downloads by itself, such as a build tool or an installer. A site that answered
+/// before cannot let such a request through, because nothing says that the program asks that site.
+pub(crate) fn refusal_for_unnamed_site() -> Option<Closed> {
+    refusal_at(None)
+}
+
+fn refusal_at(site: Option<&str>) -> Option<Closed> {
     if let Some(reach) = SERVER.get() {
-        return reach.refuses(site.as_deref());
+        return reach.refuses(site);
     }
-    refusal_in(&std::env::var(CLOSED_VAR).ok()?, site.as_deref())
+    refusal_in(&std::env::var(CLOSED_VAR).ok()?, site)
 }
 
 /// The evidence in a value of `CLOSED_VAR` if a request to `site` does not go out.

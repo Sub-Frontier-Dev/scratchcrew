@@ -360,3 +360,99 @@ fn java_installs_a_missing_jdk_with_sdkman_only_during_a_build() {
     assert_eq!(one(&lines, "std")["version"], "99.0.5");
     assert!(sdkman.join("candidates/java/99.0.5.1+2-tem").is_dir());
 }
+
+/// The value of the variable that a provider gets while the way to the web is closed.
+const CLOSED: &str = r#"{"cause":{"kind":"refused"},"calls":3,"keys":3}"#;
+
+/// A program of a test that writes each of its calls into the file `calls` beside it, and fails.
+fn logged(folder: &Folder, name: &str) -> std::path::PathBuf {
+    folder.program(name, &format!("#!/bin/sh\necho \"{name} $*\" >> \"{}\"\nexit 1\n", folder.0.join("calls").display()))
+}
+
+fn calls(folder: &Folder) -> String {
+    std::fs::read_to_string(folder.0.join("calls")).unwrap_or_default()
+}
+
+#[test]
+fn a_closed_web_stops_the_wrapper_and_the_installs_of_the_jvm_provider_and_an_open_one_does_not() {
+    let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("pom.xml", "<project><properties><maven.compiler.release>99</maven.compiler.release></properties></project>");
+    project.file(".mvn/wrapper/maven-wrapper.properties", "distributionUrl=http://127.0.0.1:9/maven2/org/apache/maven/apache-maven/3.9.6/apache-maven-3.9.6-bin.zip\n");
+    logged(&project, "mvnw");
+    let log = project.0.join("calls");
+    home.file("sdkman/bin/sdkman-init.sh", &format!("sdk() {{ echo \"sdk $*\" >> \"{}\"; }}\n", log.display()));
+    let sdkman = home.0.join("sdkman");
+    let open = [("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())];
+    let closed = [open[0], open[1], open[2], ("SCRATCHCREW_WEB_CLOSED", Path::new(CLOSED))];
+    let lines = provider("jvm", &project, &closed);
+    assert_eq!(calls(&project), "", "no download of the wrapper, of a JDK or of Maven");
+    let why = one(&lines, "dependencies")["missing"].as_str().unwrap().to_string();
+    assert!(why.contains("downloads maven 3.9.6 first") && why.contains("closed"), "{why}");
+    assert!(one(&lines, "maven-api")["missing"].is_string());
+    provider("jvm", &project, &open);
+    let tried = calls(&project);
+    assert!(tried.contains("mvnw ") && !tried.contains("mvnw -o"), "{tried}");
+    assert!(tried.contains("sdk list java") && tried.contains("sdk install maven 3.9.6"), "{tried}");
+}
+
+#[test]
+fn a_closed_web_runs_the_jvm_build_offline_once_and_the_open_web_runs_it_again() {
+    let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("pom.xml", "<project></project>");
+    let maven = logged(&home, "mvn");
+    let sdkman = home.0.join("sdkman");
+    let open = [("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path()), ("SCRATCHCREW_MVN", maven.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())];
+    let closed = [open[0], open[1], open[2], open[3], ("SCRATCHCREW_WEB_CLOSED", Path::new(CLOSED))];
+    provider("jvm", &project, &closed);
+    assert!(calls(&home).starts_with("mvn -o "), "{}", calls(&home));
+    let once = calls(&home);
+    provider("jvm", &project, &closed);
+    assert_eq!(calls(&home), once, "an offline build that failed fails again while the way stays closed");
+    provider("jvm", &project, &open);
+    let after = calls(&home).strip_prefix(&once).unwrap().to_string();
+    assert!(after.starts_with("mvn ") && !after.contains(" -o "), "the build with downloads runs once the way is open: {after}");
+    // A Gradle wrapper that has its build tool runs offline too.
+    let gradle = Folder::new("scratchcrew-providers");
+    gradle.file("settings.gradle.kts", "");
+    gradle.file("gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip\n");
+    home.file(".gradle/wrapper/dists/gradle-9.1.0-bin/abc/gradle-9.1.0/lib/gradle-core-api-9.1.0.jar", "jar");
+    logged(&gradle, "gradlew");
+    let closed = [open[0], open[1], ("SCRATCHCREW_BUILD_IN", gradle.0.as_path()), ("SCRATCHCREW_WEB_CLOSED", Path::new(CLOSED))];
+    provider("jvm", &gradle, &closed);
+    assert!(calls(&gradle).contains("--offline"), "{}", calls(&gradle));
+}
+
+#[test]
+fn a_closed_web_skips_the_downloads_of_go_and_dotnet_and_keeps_what_the_computer_has() {
+    let (project, modules, tools) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("go.mod", "module example.org/app\n\ngo 1.22\n\nrequire github.com/some/lib v1.2.0\n");
+    project.file("App/App.csproj", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>");
+    modules.file("github.com/some/lib@v1.2.0/lib.go", "");
+    let (go, dotnet, ilspy) = (logged(&tools, "go"), logged(&tools, "dotnet"), tools.program("ilspycmd", "#!/bin/sh\nexit 0\n"));
+    // The reference pack is here, so no call asks nuget.org.
+    tools.file("kit/packs/Microsoft.NETCore.App.Ref/8.0.3/ref/net8.0/System.Runtime.dll", "dll");
+    let kit = tools.0.join("kit");
+    let open = [
+        ("GOMODCACHE", modules.0.as_path()),
+        ("SCRATCHCREW_GO", go.as_path()),
+        ("SCRATCHCREW_DOTNET", dotnet.as_path()),
+        ("SCRATCHCREW_BUILD_IN", project.0.as_path()),
+        ("DOTNET_ROOT", kit.as_path()),
+        ("SCRATCHCREW_ILSPY", ilspy.as_path()),
+    ];
+    let closed = [open[0], open[1], open[2], open[3], open[4], open[5], ("SCRATCHCREW_WEB_CLOSED", Path::new(CLOSED))];
+    let lines = provider("go", &project, &closed);
+    assert!(one(&lines, "github.com/some/lib")["source"].is_string(), "a module of the cache comes in");
+    provider("dotnet", &project, &closed);
+    assert!(!calls(&tools).contains("mod download") && !calls(&tools).contains("restore"), "{}", calls(&tools));
+    let command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+        .args(["provider", "go", "list"])
+        .arg(&project.0)
+        .envs(open)
+        .env("SCRATCHCREW_STATE", project.0.join(".state"))
+        .env("SCRATCHCREW_CACHE", project.0.join(".cache"))
+        .output();
+    assert!(!command.unwrap().status.success(), "the failed download of an open web is still a failure of the provider");
+    provider("dotnet", &project, &open);
+    assert!(calls(&tools).contains("go mod download") && calls(&tools).contains("dotnet restore"), "{}", calls(&tools));
+}

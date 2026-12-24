@@ -393,7 +393,11 @@ impl Provider for Dotnet {
             }
         }
         let mut failure = None;
-        if let Some(build) = &at.build_in {
+        // NuGet has no offline mode, and while the way to the web is closed, the packages of the last
+        // restore stay.
+        if let Some(build) = &at.build_in
+            && crate::reach::refusal_for_unnamed_site().is_none()
+        {
             failure = restore(build)?;
             if failure.is_none() {
                 let text = serde_json::to_string(&restored(build)?).context("a path of a package is not UTF-8")?;

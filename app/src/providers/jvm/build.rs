@@ -27,12 +27,18 @@ struct Failure {
     /// Seconds since 1970.
     at: u64,
     text: String,
+    /// It ran offline, as the way to the web was closed.
+    #[serde(default)]
+    offline: bool,
 }
 
 impl Failure {
-    /// True if this failure still stands for the build files with `stamp` at the time `now`.
-    fn holds(&self, stamp: &str, now: u64) -> bool {
-        self.stamp == stamp && now >= self.at && now - self.at < FAILURE_HOLDS_SECS
+    /// True if this failure still stands for the build files with `stamp` at the time `now`, while the
+    /// way to the web is `closed` or not. An offline build fails the same way while the way stays
+    /// closed, and once it is open, the build with downloads must get its try.
+    fn holds(&self, stamp: &str, now: u64, closed: bool) -> bool {
+        let lasts = if self.offline { closed } else { now >= self.at && now - self.at < FAILURE_HOLDS_SECS };
+        self.stamp == stamp && lasts
     }
 }
 
@@ -164,30 +170,31 @@ impl Build {
         at.state.join("build-failed.json")
     }
 
-    /// How the last build of the build files of `folder` failed, if that failure still counts. A
-    /// file that cannot be read is no failure, so the build runs.
-    pub fn failed(folder: &Path, at: &Place) -> Option<String> {
+    /// How the last build of the build files of `folder` failed, if that failure still counts while
+    /// the way to the web is `closed` or not. A file that cannot be read is no failure, so the build runs.
+    pub fn failed(folder: &Path, at: &Place, closed: bool) -> Option<String> {
         let failure: Failure = serde_json::from_str(&std::fs::read_to_string(Build::failure_file(at)).ok()?).ok()?;
-        failure.holds(&stamp(folder).ok()?, now()).then_some(failure.text)
+        failure.holds(&stamp(folder).ok()?, now(), closed).then_some(failure.text)
     }
 
-    /// Keeps the failure `text` of a build of the build files of `folder`. Without it, the next
-    /// call only runs the build again.
-    pub fn keep_failure(folder: &Path, at: &Place, text: &str) {
+    /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or
+    /// not. Without it, the next call only runs the build again.
+    pub fn keep_failure(folder: &Path, at: &Place, text: &str, offline: bool) {
         let kept = stamp(folder)
-            .and_then(|stamp| Ok(serde_json::to_string(&Failure { stamp, at: now(), text: text.into() })?))
+            .and_then(|stamp| Ok(serde_json::to_string(&Failure { stamp, at: now(), text: text.into(), offline })?))
             .and_then(|json| Ok(std::fs::write(Build::failure_file(at), json)?));
         if let Err(error) = kept {
             eprintln!("the failure of the build is not kept: {error:#}");
         }
     }
 
-    /// Run the build tool in `folder` and keep the answer.
-    pub fn run(tool: Tool, folder: &Path, at: &Place) -> Result<Build> {
+    /// Run the build tool in `folder` and keep the answer. `offline`: the build tool downloads
+    /// nothing and takes only what its caches hold.
+    pub fn run(tool: Tool, folder: &Path, at: &Place, offline: bool) -> Result<Build> {
         let stamp = stamp(folder)?;
         let made = match tool {
-            Tool::Gradle => gradle(folder, &at.state)?,
-            Tool::Maven => maven(folder, &at.state)?,
+            Tool::Gradle => gradle(folder, &at.state, offline)?,
+            Tool::Maven => maven(folder, &at.state, offline)?,
         };
         let build = Build { stamp, ..made };
         let file = Build::file(at);
@@ -197,9 +204,28 @@ impl Build {
     }
 }
 
+/// The wrapper of the project that a build in `folder` runs in place of the build tool, if any.
+fn wrapper(tool: Tool, folder: &Path) -> Option<PathBuf> {
+    let name = match tool {
+        Tool::Gradle => "gradlew",
+        Tool::Maven if set("SCRATCHCREW_MVN").is_none() => "mvnw",
+        Tool::Maven => return None,
+    };
+    Some(folder.join(name)).filter(|w| w.is_file())
+}
+
+/// What a build in `folder` downloads before its build tool runs, such as `maven 3.9.6` for a wrapper
+/// that has not unpacked its build tool yet. No offline mode of the build tool covers that.
+pub(super) fn first_download(tool: Tool, folder: &Path) -> Result<Option<String>> {
+    match wrapper(tool, folder) {
+        Some(_) => toolchain::wrapper_download(tool, folder),
+        None => Ok(None),
+    }
+}
+
 /// Run the wrapper of the project, else `program`, and give what it prints.
-fn tell(folder: &Path, wrapper: Option<&str>, program: PathBuf, arguments: &[String]) -> Result<String> {
-    let program = wrapper.map(|w| folder.join(w)).filter(|w| w.is_file()).unwrap_or(program);
+fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
+    let program = wrapper(tool, folder).unwrap_or(program);
     let done = tool::run(Command::new(&program).args(arguments).current_dir(folder))?;
     if !done.status.success() {
         let lines = tool::lines(&done);
@@ -208,13 +234,16 @@ fn tell(folder: &Path, wrapper: Option<&str>, program: PathBuf, arguments: &[Str
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
-fn gradle(folder: &Path, state: &Path) -> Result<Build> {
+fn gradle(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     // Written anew for each build, as the sandbox shows the state folder and not this program.
     let script = state.join("sources.gradle");
     std::fs::write(&script, SCRIPT).with_context(|| format!("cannot write {}", script.display()))?;
     let program = set("SCRATCHCREW_GRADLE").map(PathBuf::from).unwrap_or_else(|| toolchain::program_of("gradle", Tool::Gradle));
-    let arguments = ["--init-script", &script.display().to_string(), "scratchcrewSources", "--quiet", "--no-configuration-cache"].map(String::from);
-    let text = tell(folder, Some("gradlew"), program, &arguments)?;
+    let mut arguments = ["--init-script", &script.display().to_string(), "scratchcrewSources", "--quiet", "--no-configuration-cache"].map(String::from).to_vec();
+    if offline {
+        arguments.push("--offline".into());
+    }
+    let text = tell(Tool::Gradle, folder, program, &arguments)?;
     let (build, platforms) = told_by_gradle(&text);
     Ok(Build { managed: catalog::managed(&platforms), ..build })
 }
@@ -243,11 +272,8 @@ fn told_by_gradle(text: &str) -> (Build, BTreeSet<PathBuf>) {
     (build, platforms)
 }
 
-fn maven(folder: &Path, state: &Path) -> Result<Build> {
-    let (wrapper, program) = match set("SCRATCHCREW_MVN") {
-        Some(program) => (None, PathBuf::from(program)),
-        None => (Some("mvnw"), toolchain::program_of("mvn", Tool::Maven)),
-    };
+fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
+    let program = set("SCRATCHCREW_MVN").map(PathBuf::from).unwrap_or_else(|| toolchain::program_of("mvn", Tool::Maven));
     let (every, direct) = (state.join("all.txt"), state.join("direct.txt"));
     for path in [&every, &direct] {
         if path.exists() {
@@ -257,10 +283,11 @@ fn maven(folder: &Path, state: &Path) -> Result<Build> {
     let goal = |file: &Path, first: &[&str], last: &[&str]| -> Vec<String> {
         let file = format!("-DoutputFile={}", file.display());
         let common = ["-B", "-q", "dependency:list", "-DappendOutput=true", &file];
-        first.iter().chain(&common).chain(last).map(|s| s.to_string()).collect()
+        let offline: &[&str] = if offline { &["-o"] } else { &[] };
+        offline.iter().chain(first).chain(&common).chain(last).map(|s| s.to_string()).collect()
     };
-    tell(folder, wrapper, program.clone(), &goal(&every, &["dependency:sources"], &[]))?;
-    tell(folder, wrapper, program, &goal(&direct, &[], &["-DexcludeTransitive=true"]))?;
+    tell(Tool::Maven, folder, program.clone(), &goal(&every, &["dependency:sources"], &[]))?;
+    tell(Tool::Maven, folder, program, &goal(&direct, &[], &["-DexcludeTransitive=true"]))?;
     let (store, named) = (maven::store()?, listed(&direct)?);
     let of = |at: Coordinate| {
         let file = |end: &str| Some(maven::path(&store, &at, end)).filter(|p| p.is_file());
@@ -323,11 +350,13 @@ mod tests {
 
     #[test]
     fn a_failed_build_counts_for_its_build_files_for_a_while_and_then_gets_a_new_try() {
-        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "the build script fails at line 3".into() };
-        assert!(failure.holds("a1", 1_000) && failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS - 1));
-        assert!(!failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS), "after the time, a cause outside the build files can be gone");
-        assert!(!failure.holds("b2", 1_001), "changed build files get a build at once");
-        assert!(!failure.holds("a1", 999), "a failure from the future is a wrong clock");
+        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "the build script fails at line 3".into(), offline: false };
+        for closed in [false, true] {
+            assert!(failure.holds("a1", 1_000, closed) && failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS - 1, closed));
+            assert!(!failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS, closed), "after the time, a cause outside the build files can be gone");
+            assert!(!failure.holds("b2", 1_001, closed), "changed build files get a build at once");
+            assert!(!failure.holds("a1", 999, closed), "a failure from the future is a wrong clock");
+        }
         // The file of a failure: kept, read back for the same build files, and gone after a build.
         let root = crate::testing::Folder::new("jvm-failed");
         let (tree, state) = (root.0.join("tree"), root.0.join("state"));
@@ -335,12 +364,29 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
         let at = crate::providers::Place { tree: tree.clone(), state: state.clone(), cache: root.0.join("cache"), build_in: Some(tree.clone()) };
-        assert_eq!(super::Build::failed(&tree, &at), None);
-        super::Build::keep_failure(&tree, &at, "the build script fails at line 3");
-        assert_eq!(super::Build::failed(&tree, &at).as_deref(), Some("the build script fails at line 3"));
+        assert_eq!(super::Build::failed(&tree, &at, false), None);
+        super::Build::keep_failure(&tree, &at, "the build script fails at line 3", false);
+        assert_eq!(super::Build::failed(&tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
-        assert_eq!(super::Build::failed(&tree, &at), None, "the build files changed");
+        assert_eq!(super::Build::failed(&tree, &at, false), None, "the build files changed");
         std::fs::write(super::Build::failure_file(&at), "no json").unwrap();
-        assert_eq!(super::Build::failed(&tree, &at), None, "a file that cannot be read is no failure");
+        assert_eq!(super::Build::failed(&tree, &at, false), None, "a file that cannot be read is no failure");
+        // A file of an older version has no mark of an offline build.
+        let old = r#"{"stamp":"a1","at":1000,"text":"the build failed"}"#;
+        assert!(!serde_json::from_str::<super::Failure>(old).unwrap().offline);
+    }
+
+    #[test]
+    fn an_offline_build_that_failed_counts_while_the_web_stays_closed_and_never_after() {
+        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "cannot access central in offline mode".into(), offline: true };
+        for (stamp, now, closed, holds, why) in [
+            ("a1", 1_001, true, true, "the way is still closed"),
+            ("a1", 1_000 + 10 * super::FAILURE_HOLDS_SECS, true, true, "a long closed time"),
+            ("a1", 1_001, false, false, "the way opened again: the build downloads now"),
+            ("b2", 1_001, true, false, "changed build files can need no download"),
+            ("a1", 999, true, true, "the clock does not count, only the way"),
+        ] {
+            assert_eq!(failure.holds(stamp, now, closed), holds, "{why}");
+        }
     }
 }

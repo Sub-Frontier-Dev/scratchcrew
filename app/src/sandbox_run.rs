@@ -23,6 +23,26 @@ pub const CANNOT_START: i32 = 126;
 /// in the output, so that the model hears that the sandbox failed, not its command.
 pub const FAILURE: &str = "scratchcrew-sandbox: ";
 
+/// The words of a runner that could not start a command: the output from the first line that
+/// starts with `FAILURE` to the end.
+pub fn failure_in(output: &str) -> Option<&str> {
+    let mut offset = 0;
+    for line in output.split_inclusive('\n') {
+        if line.starts_with(FAILURE) {
+            return output.get(offset..).map(str::trim);
+        }
+        offset += line.len();
+    }
+    None
+}
+
+/// The words of a command that could not start, from its exit status and its output. The status
+/// alone is not enough, because a program of the project can end with `CANNOT_START` by itself, and
+/// then it says something about the code.
+pub fn start_failure(status: i32, output: &str) -> Option<&str> {
+    failure_in(output).filter(|_| status == CANNOT_START)
+}
+
 /// The usual places of the sockets of container services, which no command reaches without `containers`.
 const CONTAINER_SOCKETS: [&str; 3] = ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"];
 
@@ -574,6 +594,23 @@ mod tests {
     use super::*;
     use crate::room::Room;
     use crate::sandbox::{Mask, Writable};
+
+    #[test]
+    fn only_the_marker_with_the_status_of_a_command_that_cannot_start_is_a_start_failure() {
+        let marker = format!("{FAILURE}no network, so the check does not run\n");
+        let later = format!("out\n{marker}");
+        let cases = [
+            (CANNOT_START, marker.as_str(), Some(marker.trim())),
+            (CANNOT_START, later.as_str(), Some(marker.trim())),
+            (CANNOT_START, "make: ./x: Permission denied\n", None),
+            (CANNOT_START, "", None),
+            (1, marker.as_str(), None),
+            (0, marker.as_str(), None),
+        ];
+        for (status, output, found) in cases {
+            assert_eq!(start_failure(status, output), found, "{status} {output}");
+        }
+    }
 
     fn args(text: &str) -> Vec<String> {
         text.split(' ').map(String::from).collect()

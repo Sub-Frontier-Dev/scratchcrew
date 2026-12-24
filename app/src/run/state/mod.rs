@@ -72,6 +72,8 @@ pub enum Cause {
     CheckWrong,
     /// A signal from outside stopped the check `CHECK_KILLS` times in a row, for example when the memory was full.
     CheckKilled,
+    /// The sandbox of the check could not be set up, so no command of the check ran.
+    CheckCannotStart,
     Blocked,
     Unfinished,
     /// Findings remain after the reviews.
@@ -84,7 +86,7 @@ pub enum Cause {
 
 impl Cause {
     pub fn at_check(self) -> bool {
-        matches!(self, Cause::CheckFailed | Cause::CheckWrong | Cause::CheckKilled)
+        matches!(self, Cause::CheckFailed | Cause::CheckWrong | Cause::CheckKilled | Cause::CheckCannotStart)
     }
 }
 
@@ -397,6 +399,7 @@ impl Task {
                 return Effect::Merge;
             }
             CheckEnd::Killed { signal } => return self.check_killed(signal, &marked),
+            CheckEnd::CannotStart => return self.check_cannot_start(&marked, output),
             CheckEnd::Failed { .. } => ("it did not end with exit status 0".to_string(), format!("the check {marked} fails after {WORKERS} workers")),
             CheckEnd::TimedOut { minutes } => (
                 format!(
@@ -442,6 +445,18 @@ impl Task {
             check_end::signal_name(signal)
         );
         self.fail(Cause::CheckKilled, reason)
+    }
+
+    /// The sandbox of the check could not be set up, so no command ran, and the check says nothing
+    /// about the code. No worker gets it and no try counts. A second start on the same computer
+    /// fails the same way, so the orchestrator decides at once, with the reason that the check printed.
+    fn check_cannot_start(&mut self, marked: &str, output: &str) -> Effect {
+        self.check_kills = 0;
+        let reason = format!(
+            "the check {marked} could not start, so it says nothing about the code. It printed: {}. Fix this on the computer, then run the check again with --set-check and the same command, or accept the task with --done",
+            check_end::reason_of(output)
+        );
+        self.fail(Cause::CheckCannotStart, reason)
     }
 
     pub fn can_resolve(&self) -> bool {

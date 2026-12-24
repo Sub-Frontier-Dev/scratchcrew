@@ -114,9 +114,9 @@ impl Runner<'_> {
             self.log(&format!("task {n}: the check ended without its exit status, so it runs again"));
             return;
         };
-        let end = CheckEnd::of(status, job.stopped.then_some(self.options.check_minutes));
-        let command = self.check_line(n);
         let output = tail(&job.out, CHECK_LINES);
+        let end = CheckEnd::of(status, job.stopped.then_some(self.options.check_minutes), &output);
+        let command = self.check_line(n);
         let task = self.task(n);
         task.passed_check = (end == CheckEnd::Passed).then(|| job.out.clone());
         let before = task.state;

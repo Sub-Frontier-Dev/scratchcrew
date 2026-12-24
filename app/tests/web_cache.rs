@@ -88,6 +88,7 @@ fn a_second_get_comes_from_the_cache() {
         public_hosts: vec!["localhost".into()],
         refuse_source_downloads: true,
         graph_tool: std::path::PathBuf::from("/nonexistent/codebase-memory-mcp"),
+        index_refuses_jobs: scratchcrew::index::memory::refuses_jobs,
     };
     let (authority, bundle) = webcache::prepare(&options).unwrap();
     let bundle = std::fs::read_to_string(bundle).unwrap();

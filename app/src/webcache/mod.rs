@@ -8,7 +8,7 @@ pub mod stats;
 pub mod store;
 
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
@@ -46,13 +46,15 @@ pub struct Options {
     /// Private hosts, as "host" or "host:port", that the cache treats as public. For tests.
     pub public_hosts: Vec<String>,
     pub refuse_source_downloads: bool,
-    /// The graph program. While scratchcrew refuses its index jobs, no download is refused, because the
-    /// refusal sends the worker to code_index.
+    /// The graph program, and the question whether scratchcrew refuses its index jobs now. While it
+    /// does, no download is refused, because the refusal sends the worker to code_index. The
+    /// caller gives both, so that the web cache needs no code of the index.
     pub graph_tool: PathBuf,
+    pub index_refuses_jobs: fn(&Path) -> bool,
 }
 
 impl Options {
-    pub fn from_config(config: &Config) -> Result<Options> {
+    pub fn from_config(config: &Config, graph_tool: PathBuf, index_refuses_jobs: fn(&Path) -> bool) -> Result<Options> {
         let mb = 1024 * 1024;
         let settings = &config.web_cache;
         Ok(Options {
@@ -66,7 +68,8 @@ impl Options {
             bypass_hosts: model_hosts(config),
             public_hosts: Vec::new(),
             refuse_source_downloads: settings.refuse_source_downloads,
-            graph_tool: crate::index::Indexer::from_env(Default::default())?.tool,
+            graph_tool,
+            index_refuses_jobs,
         })
     }
 }
@@ -120,6 +123,7 @@ struct Shared {
     public: Vec<String>,
     refuse_source_downloads: bool,
     graph_tool: PathBuf,
+    index_refuses_jobs: fn(&Path) -> bool,
 }
 
 impl Shared {
@@ -211,7 +215,7 @@ impl HttpHandler for Handler {
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
         if self.shared.refuse_source_downloads
             && let Some(note) = rules::refusal(req.headers(), &uri.to_string())
-            && !crate::index::memory::refuses_jobs(&self.shared.graph_tool)
+            && !(self.shared.index_refuses_jobs)(&self.shared.graph_tool)
         {
             self.count(Counts { refused: 1, ..Counts::default() });
             return refused(note).into();
@@ -414,6 +418,7 @@ pub async fn serve(options: Options, listener: tokio::net::TcpListener, cancel: 
         public: options.public_hosts.clone(),
         refuse_source_downloads: options.refuse_source_downloads,
         graph_tool: options.graph_tool.clone(),
+        index_refuses_jobs: options.index_refuses_jobs,
     });
 
     // The sites are checked against the system store, which SSL_CERT_FILE and SSL_CERT_DIR replace.
@@ -468,7 +473,18 @@ mod tests {
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();
-        (Shared { store, stats, bypass: vec!["models.example".into()], public, refuse_source_downloads: true, graph_tool: PathBuf::new() }, dir)
+        (
+            Shared {
+                store,
+                stats,
+                bypass: vec!["models.example".into()],
+                public,
+                refuse_source_downloads: true,
+                graph_tool: PathBuf::new(),
+                index_refuses_jobs: crate::index::memory::refuses_jobs,
+            },
+            dir,
+        )
     }
 
     #[tokio::test]

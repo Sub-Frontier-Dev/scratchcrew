@@ -9,9 +9,13 @@ A worker did the task below. Its change is the last commit of your copy: `git di
 <!-- part merged -->
 The change is merged already, and other tasks may build on it.
 
-<!-- part method -->
-Review only this change. Other tasks build other parts of the application at the same time, and those parts may not exist yet. Do not judge or test them.
+<!-- part scope -->
+Review only this change.
 
+<!-- part others -->
+Other tasks build other parts of the application at the same time, and those parts may not exist yet. Do not judge or test them.
+
+<!-- part method -->
 You read and reason. Use commands only to read, such as `git diff` or `grep`. Do not build, do not run tests, and do not start the application. The worker ran its tests, and the check of the task runs them too.
 
 Your main question is: do the tests of the change prove its acceptance criteria?

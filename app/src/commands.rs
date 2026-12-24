@@ -266,7 +266,8 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
         }
         PlanAction::Fixes { report, plan, check } => {
             let repository = std::env::current_dir().context("cannot read the current folder")?;
-            match scratchcrew::plan_fixes::fixes(config, &repository, &report, &plan, check.as_deref())? {
+            let work = scratchcrew::plan_fixes::Work::of(plan.as_deref(), check.as_deref())?;
+            match scratchcrew::plan_fixes::fixes(config, &repository, &report, &work)? {
                 scratchcrew::plan_fixes::Way::Direct(text) => print!("{text}"),
                 scratchcrew::plan_fixes::Way::Planner(why) => {
                     eprintln!("scratchcrew plan fixes: {why}. Give the report to the planner: scratchcrew delegate planner {}", report.display());

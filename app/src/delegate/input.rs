@@ -144,6 +144,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
         }
     }
     text += &background(worker)?;
+    if let Some((name, value)) = basis(worker.role(), worker.settings.plan.as_deref()) {
+        text += &format!("{}\n\n", note(&worker.worker_dir, name, &value)?);
+    }
     if worker.role() == "reviewer" {
         text += &format!("{}\n\n", note(&worker.worker_dir, change_note(worker), "")?);
         if parts.runs_product {
@@ -195,6 +198,16 @@ fn background(worker: &Worker) -> Result<String> {
     Ok(text)
 }
 
+/// The note that says what a reviewer of the whole work checks it against, with its value: the
+/// brief of the plan, or the task file of work without a plan, such as the one task of a small goal.
+fn basis(role: &str, plan: Option<&Path>) -> Option<(&'static str, String)> {
+    match (role, plan) {
+        ("reviewer" | crate::roles::FINAL_REVIEWER, Some(plan)) => Some(("plan-brief", plan.display().to_string())),
+        (crate::roles::FINAL_REVIEWER, None) => Some(("task-basis", String::new())),
+        _ => None,
+    }
+}
+
 /// The line of each section of the plan, its specification, and the line and question of each answer.
 fn outline(worker_dir: &Path, plan: &Path, answers: Option<&Path>) -> Result<String> {
     let text = read(plan)?;
@@ -217,6 +230,31 @@ fn outline(worker_dir: &Path, plan: &Path, answers: Option<&Path>) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reviewer_of_the_whole_work_checks_it_against_the_plan_or_the_task_file() {
+        let plan = Path::new("/r/plan.md");
+        let cases = [
+            ("final-reviewer", Some(plan), Some(("plan-brief", "/r/plan.md"))),
+            ("final-reviewer", None, Some(("task-basis", ""))),
+            ("reviewer", Some(plan), Some(("plan-brief", "/r/plan.md"))),
+            ("reviewer", None, None),
+            ("task-reviewer", Some(plan), None),
+            ("plan-reviewer", Some(plan), None),
+            ("coder", None, None),
+        ];
+        for (role, plan, expected) in cases {
+            let found = basis(role, plan);
+            assert_eq!(found.as_ref().map(|(name, value)| (*name, value.as_str())), expected, "{role}");
+        }
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let brief = note(&worker_dir, "plan-brief", "/r/plan.md").unwrap();
+        assert!(brief.contains("`scratchcrew plan brief /r/plan.md`") && !brief.contains("PLAN"), "{brief}");
+        let task = note(&worker_dir, "task-basis", "").unwrap();
+        assert!(task.contains("That task file is the specification, and its acceptance criteria are the checklist."), "{task}");
+        let persona = crate::prompts::load(&worker_dir, "final-reviewer").unwrap().text;
+        assert!(!persona.contains("plan brief") && persona.contains("`## What this review checks against`"), "the persona fits work with and without a plan");
+    }
 
     #[test]
     fn the_planner_and_each_reviewer_decide_the_tests_and_a_writer_does_not() {

@@ -67,7 +67,7 @@ The files of `worker/prompts` reach these roles:
 | `reviewer.md`, `findings.md` | Every reviewer. How to review, and the form of a finding. |
 | `review-plan.md` | The reviewers of a plan |
 | `review-iteration.md` | The reviewer of an iteration. If the setting `iteration_runs_product` is on, its task also holds `review-run.md`. |
-| `final-reviewer.md`, `review-run.md` | The final reviewer |
+| `final-reviewer.md`, `review-run.md` | The final reviewer. Its task also says what the review checks against: the plan, or the task file of work without a plan. |
 | `task-review.md` | The task of a `task-reviewer`, filled by `scratchcrew` |
 | `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
 | `plan-one-part.md`, `plan-one-part-split.md`, `plan-notes.md` | The planner of `scratchcrew plan make` for a goal of one part: the step that writes the plan of one task, the step that goes on with the skeleton when that task does not fit, and the frame of each file of research notes. Filled by `scratchcrew` |

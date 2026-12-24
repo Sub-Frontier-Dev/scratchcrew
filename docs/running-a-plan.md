@@ -346,7 +346,7 @@ When all tasks are merged:
 
 1. A `reviewer` reads the whole change against the plan and the specification. Start it with `PLAN=plan.md scratchcrew delegate reviewer task-file.md`. The last line of `scratchcrew run` says if this review is left out. By default a small plan goes to the final review without it.
    A reviewer reads the plan with `scratchcrew plan brief plan.md`, which leaves the working steps of the tickets out.
-2. Turn its findings into fix tasks. For a few findings that name their files, `scratchcrew plan fixes review-report.md --plan plan.md > fixes.md` writes a plan of one task, and one worker fixes them in one session. It ends with exit status 3 for a larger report. Then give the report to the planner: `scratchcrew delegate planner review-report.md > fixes.md`.
+2. Turn its findings into fix tasks. For a few findings that name their files, `scratchcrew plan fixes review-report.md --plan plan.md > fixes.md` writes a plan of one task, and one worker fixes them in one session. It ends with exit status 3 for a larger report. Then give the report to the planner: `scratchcrew delegate planner review-report.md > fixes.md`. For work without a plan, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
 3. Run the fix tasks like the first ones: `scratchcrew run fixes.md --checklist checklist.md`.
 4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
 5. Read the staged changes and commit them.

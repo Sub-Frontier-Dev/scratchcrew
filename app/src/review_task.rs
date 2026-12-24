@@ -10,6 +10,8 @@ use crate::{plan, prompts};
 #[derive(Debug, Default)]
 pub struct Parts {
     pub merged: bool,
+    /// The task is one task of a plan, and other tasks build the other parts at the same time.
+    pub of_plan: bool,
     /// Others or the end of the run wait for this task, so the review keeps to what matters.
     pub chain: bool,
     pub join: Option<(Vec<u64>, String)>,
@@ -43,8 +45,9 @@ pub fn text(template: &str, parts: &Parts) -> String {
     let mut out = String::new();
     for (name, body) in prompts::parts(template) {
         let filled = match name {
-            "intro" | "method" => prompts::fill(body, &[]),
+            "intro" | "scope" | "method" => prompts::fill(body, &[]),
             "merged" if parts.merged => prompts::fill(body, &[]),
+            "others" if parts.of_plan => prompts::fill(body, &[]),
             "chain" if parts.chain => prompts::fill(body, &[]),
             "join" => match &parts.join {
                 Some((tasks, base)) => prompts::fill(body, &[("TASKS", &list(tasks)), ("BASE", base)]),
@@ -66,8 +69,8 @@ pub fn text(template: &str, parts: &Parts) -> String {
             },
             _ => continue,
         };
-        // The text that follows the intro belongs to its paragraph, such as the sentence on a merge.
-        if name == "merged" {
+        // These parts belong to the paragraph before them, such as the sentence on a merge.
+        if matches!(name, "merged" | "others") {
             let end = out.trim_end().len();
             out.truncate(end);
             out.push(' ');
@@ -110,8 +113,18 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
         _ => (None, Vec::new()),
     };
     let own = |text: &str| crate::report::without_worktree_line(text).to_string();
-    let parts =
-        Parts { check: None, merged: false, chain: false, join, checklist: lines, earlier: of.earlier.map(own), answers, task: of.task.to_string(), report: own(of.report) };
+    let parts = Parts {
+        check: None,
+        merged: false,
+        of_plan: of.plan.is_some(),
+        chain: false,
+        join,
+        checklist: lines,
+        earlier: of.earlier.map(own),
+        answers,
+        task: of.task.to_string(),
+        report: own(of.report),
+    };
     Ok(text(&template(worker_dir)?, &parts))
 }
 
@@ -207,6 +220,7 @@ mod tests {
             TEMPLATE,
             &Parts {
                 merged: true,
+                of_plan: true,
                 chain: true,
                 join: Some((vec![2, 3], "abc123".into())),
                 checklist: vec!["- C4 a line".into()],
@@ -229,5 +243,10 @@ mod tests {
         assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));
         assert!(full.contains("Use `{REPORT}` as a name."), "a value is not filled again");
         assert!(full.contains("\n\nOther tasks or the end of the run wait for this review") && !plain.contains("wait for this review"), "{full}");
+        assert!(full.contains("\n\nReview only this change. Other tasks build other parts of the application at the same time, and those parts may not exist yet. Do not judge or test them.\n\nYou read and reason."), "{full}");
+        assert!(
+            plain.contains("\n\nReview only this change.\n\nYou read and reason.") && !plain.contains("Other tasks build"),
+            "a task without a plan has no other tasks: {plain}"
+        );
     }
 }

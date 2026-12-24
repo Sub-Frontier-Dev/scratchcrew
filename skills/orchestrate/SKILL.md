@@ -123,7 +123,8 @@ Then write no goal file, no checklist and no plan:
 2. Start one worker: `REVIEW=1 scratchcrew delegate <role> <task-file>`, or without `REVIEW=1` when the task reviews are off.
 3. Bring in the change: `scratchcrew take <worktree>`, then `git worktree remove --force <worktree>`.
 4. Start the final review, if it is on, as step 7 says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
-   - If it has a `must fix` or a `should fix`, write one more task file with these findings and give it to one worker in the same way. `scratchcrew plan fixes` reads a plan, so it does not work here. Do one such round.
+   - If it has a `must fix` or a `should fix`, ask `scratchcrew` for the fix task as step 6 says, without `--plan`: `scratchcrew plan fixes <review-report-file> --check '<command>' > fixes.md`. The command proves the acceptance criteria of the task file. Run `fixes.md` with `scratchcrew run fixes.md`. Do one such round.
+   - If `scratchcrew plan fixes` ends with exit status 3, the findings are too many for one worker, and the goal is not small.
 5. Report, as step 8 says.
 
 If the worker or a review shows that the goal is not small, stop this path. For example, the change needs a second part of the code or a choice of design. Then go on with the goal file and the plan, and give the report of the worker to `scratchcrew plan make` as research notes.
@@ -337,7 +338,7 @@ The last line of `scratchcrew run` names the next step. If it names the final re
 
 ### 6. Fix tasks
 
-First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`.
+First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`. For work without a plan, such as a small goal, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
 
 - Exit status 0: the report is small, and `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed.
 - Exit status 3: the report is too large for one worker, and the reason is on standard error. Give the report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks.

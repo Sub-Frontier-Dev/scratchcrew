@@ -45,6 +45,7 @@ url = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 reqwest = "0.13"
 tokio = { version = "1", features = ["test-util"] }
 tokio-rustls = "0.26"

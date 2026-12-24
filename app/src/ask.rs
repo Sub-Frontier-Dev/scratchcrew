@@ -1,6 +1,6 @@
 //! The tool ask_planner: `scratchcrew ask`, which crewhand runs as a command tool. A worker asks the planner
 //! of its plan one question. The planner runs through `scratchcrew delegate`, first in the session that
-//! wrote the plan (`plan_session`), else as a new planner with the plan. Its answer goes into the
+//! wrote the plan (`plan_marks`), else as a new planner with the plan. Its answer goes into the
 //! answers file of the plan, which `scratchcrew delegate` puts in front of every later task of the plan.
 //!
 //! A command tool is one process for each call, so the count of questions of a worker lives in its
@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::plan_session::PlanSession;
+use crate::plan_marks::PlanSession;
 use crate::run_dir::RunDir;
 
 /// The settings of the room and the limits of the asking worker, beside the variables of its task
@@ -121,7 +121,7 @@ pub fn question_task(texts: &Texts, setup: &Setup, task: &str, question: &str, c
 /// The answer in the output of a planner: without the line of the work folder that
 /// `scratchcrew delegate` prints first, and without the session line below its report.
 pub fn answer_of(output: &str) -> String {
-    crate::plan_session::without_line(crate::report::without_worktree_line(output)).trim().to_string()
+    crate::plan_marks::without_line(crate::report::without_worktree_line(output)).trim().to_string()
 }
 
 /// One entry of the answers file. `count` finds the entries by their heading.

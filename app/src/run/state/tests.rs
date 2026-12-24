@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn a_worker_at_the_hard_limit_goes_on_in_its_session_once() {
     let mut task = Task { session: Some("s".into()), worktree: Some("/w".into()), ..Task::new("coder") };
-    let stopped = Ended { at_limit: true, why: "the hard limit".into(), ..Ended::default() };
+    let stopped = Ended { how: How::AtLimit, why: "the hard limit".into(), ..Ended::default() };
     assert_eq!(task.worker_ended(&stopped, true, None), Effect::Wait);
     assert_eq!((task.state, task.in_session, task.tries), (State::Fix, true, 0), "the same session, no new worker");
     assert!(task.note.as_deref().is_some_and(|n| n.contains("Go on with your task") && !n.contains("hurry")));
@@ -16,7 +16,7 @@ fn a_worker_at_the_hard_limit_goes_on_in_its_session_once() {
 
 #[test]
 fn a_worker_without_a_model_server_repeats_its_step_and_does_not_count() {
-    let gone = |new_worker| Ended { no_service: true, new_worker, why: "the worker ended with status 4".into(), ..Ended::default() };
+    let gone = |new_worker| Ended { how: How::NoService, new_worker, why: "the worker ended with status 4".into(), ..Ended::default() };
     // A new worker that never got an answer: a new worker again, and the try is given back.
     let mut fresh = Task { tries: 1, ..Task::new("coder") };
     assert_eq!(fresh.worker_ended(&gone(true), true, None), Effect::Wait);
@@ -38,7 +38,7 @@ fn a_worker_without_a_model_server_repeats_its_step_and_does_not_count() {
 
 #[test]
 fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
-    let waits = || Ended { ok: true, blocked: true, why: "its report says blocked".into(), waits_for: vec![4], ..Ended::default() };
+    let waits = || Ended { how: How::Blocked { waits_for: vec![4] }, why: "its report says blocked".into(), ..Ended::default() };
     let worked = || Task { session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("coder") };
     let mut task = worked();
     assert_eq!(task.worker_ended(&waits(), true, None), Effect::Wait);
@@ -59,13 +59,13 @@ fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
 #[test]
 fn each_escalation_names_its_cause() {
     let mut blocked = Task::new("coder");
-    blocked.worker_ended(&Ended { ok: true, blocked: true, why: "no schema".into(), ..Ended::default() }, true, None);
+    blocked.worker_ended(&Ended { how: says_blocked(), why: "no schema".into(), ..Ended::default() }, true, None);
     assert_eq!(blocked.cause, Some(Cause::Blocked));
     let mut wrong = Task::new("coder");
-    wrong.worker_ended(&Ended { ok: true, blocked: true, check_wrong: Some("the spec asks for it".into()), ..Ended::default() }, true, None);
+    wrong.worker_ended(&Ended { how: says_blocked(), check_wrong: Some("the spec asks for it".into()), ..Ended::default() }, true, None);
     assert_eq!(wrong.cause, Some(Cause::CheckWrong));
     let mut unfinished = Task { tries: WORKERS, ..Task::new("coder") };
-    unfinished.worker_ended(&Ended { ok: true, done: false, why: "no report".into(), ..Ended::default() }, true, None);
+    unfinished.worker_ended(&Ended { how: How::Unfinished, why: "no report".into(), ..Ended::default() }, true, None);
     assert_eq!(unfinished.cause, Some(Cause::Unfinished));
     let mut failing = Task { tries: WORKERS, check_fixes: CHECK_FIXES, session: Some("s".into()), ..Task::new("coder") };
     failing.check_ended(failed_check(), "make test", "1 failed");
@@ -118,7 +118,7 @@ fn a_check_that_the_harness_stopped_tells_the_worker_that_it_ran_too_long() {
 #[test]
 fn a_check_that_the_worker_calls_wrong_goes_to_the_orchestrator_at_once() {
     let mut task = Task { session: Some("s".into()), ..Task::new("coder") };
-    let says = Ended { ok: true, done: true, check_wrong: Some("it forbids a default that the spec asks for".into()), ..Ended::default() };
+    let says = Ended { how: How::Done, check_wrong: Some("it forbids a default that the spec asks for".into()), ..Ended::default() };
     assert_eq!(task.worker_ended(&says, true, None), Effect::Wait);
     assert_eq!(task.check_ended(failed_check(), "! grep -r X src", "src/a.kt: X"), Effect::Escalate);
     assert_eq!(task.state, State::Blocked);
@@ -129,7 +129,7 @@ fn a_check_that_the_worker_calls_wrong_goes_to_the_orchestrator_at_once() {
     assert_eq!(plain.state, State::Fix);
     assert!(plain.note.as_deref().is_some_and(|n| n.contains("did not end with exit status 0")), "{:?}", plain.note);
     let mut blocked = Task::new("coder");
-    let stops = Ended { ok: true, blocked: true, why: "its report says blocked".into(), check_wrong: Some("the spec asks for the word".into()), ..Ended::default() };
+    let stops = Ended { how: says_blocked(), why: "its report says blocked".into(), check_wrong: Some("the spec asks for the word".into()), ..Ended::default() };
     assert_eq!(blocked.worker_ended(&stops, true, None), Effect::Escalate);
     assert!(blocked.reason.as_deref().is_some_and(|r| r.contains("the check is wrong: the spec asks for the word")), "{:?}", blocked.reason);
 }
@@ -153,12 +153,16 @@ fn a_conflict_goes_to_the_session_of_its_worker_twice_then_fails() {
     assert!(!Task::new("coder").can_resolve(), "without a session a new worker starts in a new work tree");
 }
 
+fn says_blocked() -> How {
+    How::Blocked { waits_for: Vec::new() }
+}
+
 fn done() -> Ended {
-    Ended { ok: true, done: true, ..Ended::default() }
+    Ended { how: How::Done, ..Ended::default() }
 }
 
 fn failed(why: &str) -> Ended {
-    Ended { ok: false, why: why.into(), ..Ended::default() }
+    Ended { how: How::Unfinished, why: why.into(), ..Ended::default() }
 }
 
 #[test]
@@ -240,7 +244,7 @@ fn a_failed_worker_gets_one_retry_and_then_escalates() {
     assert_eq!(task.worker_ended(&failed("status 1"), true, None), Effect::Escalate);
     assert!(task.reason.as_deref().unwrap().contains("2 workers did not finish it"));
     let mut blocked = Task::new("coder");
-    let end = Ended { ok: true, blocked: true, why: "no schema".into(), ..Ended::default() };
+    let end = Ended { how: says_blocked(), why: "no schema".into(), ..Ended::default() };
     assert_eq!(blocked.worker_ended(&end, true, None), Effect::Escalate);
     assert_eq!(blocked.state, State::Blocked);
 }
@@ -500,7 +504,7 @@ fn to_senior() -> Handover<'static> {
 }
 
 fn asks() -> Ended {
-    Ended { ok: true, handover: Some("Status: handover\n- Needs: the store".into()), why: "its report says handover".into(), ..Ended::default() }
+    Ended { how: How::Handover("Status: handover\n- Needs: the store".into()), why: "its report says handover".into(), ..Ended::default() }
 }
 
 fn with_session(role: &str) -> Task {
@@ -547,7 +551,7 @@ fn a_handover_that_no_role_can_take_goes_to_the_orchestrator() {
     assert_eq!(ask(with_session("coder"), Some(&nobody)), blocked("coder"), "an empty role");
     // A worker that failed to end is not asked what its report says.
     let mut crashed = Task { check_fixes: 1, ..with_session("coder") };
-    crashed.worker_ended(&Ended { ok: false, ..asks() }, true, Some(&to_senior()));
+    crashed.worker_ended(&Ended { how: How::Unfinished, ..asks() }, true, Some(&to_senior()));
     assert_eq!((crashed.role.as_str(), crashed.handed_over), ("coder", false));
 }
 

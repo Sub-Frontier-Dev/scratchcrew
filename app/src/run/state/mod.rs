@@ -215,28 +215,45 @@ pub struct Handover<'a> {
     pub too_early: &'a str,
 }
 
+/// What the end of a worker says. `run/ends.rs` reads it from the result and the report.
 #[derive(Debug, Default)]
 pub struct Ended {
-    pub ok: bool,
-    pub done: bool,
-    pub blocked: bool,
-    /// The report asks to give the task to a stronger role: its text.
-    pub handover: Option<String>,
+    pub how: How,
+    /// Why the worker did not finish, in words for a note and for the orchestrator.
     pub why: String,
     pub check_wrong: Option<String>,
-    pub at_limit: bool,
-    /// The model server did not serve the worker: no answer in all tries of its harness, or a
-    /// refusal for reasons of the account.
-    pub no_service: bool,
     /// The job was a new worker, which counted as a try of the task when it started.
     pub new_worker: bool,
-    /// The tasks whose merge the blocked worker waits for, from its report. Only tasks that exist
-    /// and do not wait for this one.
-    pub waits_for: Vec<u64>,
+}
+
+/// How a worker ended. One end is one variant, so no two of them hold at once.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum How {
+    /// The worker ended well and its report says done.
+    Done,
+    /// The worker ended well and its report asks to give the task to a stronger role: its text.
+    Handover(String),
+    /// The report says blocked.
+    Blocked {
+        /// The tasks whose merge the worker waits for. Only tasks that exist and do not wait
+        /// for this one.
+        waits_for: Vec<u64>,
+    },
+    /// The model server did not serve the worker: no answer in all tries of its harness, or a
+    /// refusal for reasons of the account.
+    NoService,
+    /// The hard limit of the user stopped the worker.
+    AtLimit,
+    /// The worker failed, or its report does not say done.
+    #[default]
+    Unfinished,
 }
 
 /// The exit status of a worker that the hard limit of the user stopped, as `timeout` gives it.
 pub const AT_LIMIT: i32 = 124;
+
+const NO_SERVICE_NOTE: &str = "The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.";
+const AT_LIMIT_NOTE: &str = "The time limit that the user set for one call stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same care as before.";
 
 impl Task {
     pub fn new(role: &str) -> Task {
@@ -303,24 +320,39 @@ impl Task {
         self.hand_over(Some(handover), handover.by_worker, text).then_some(Effect::Wait)
     }
 
-    /// The end of a worker whose report asks for a handover. None for another report, and for a
-    /// worker that failed to end, whose report says nothing sure.
-    fn handover_ended(&mut self, end: &Ended, handover: Option<&Handover>) -> Option<Effect> {
-        let text = end.handover.as_deref().filter(|_| end.ok)?;
+    /// The end of a worker whose report asks for a handover with `text`.
+    fn handover_ended(&mut self, text: &str, handover: Option<&Handover>) -> Effect {
         if let Some(effect) = self.asked_handover(text, handover) {
-            return Some(effect);
+            return effect;
         }
         // A request that cannot be met needs a decision, as a blocked task does.
         self.state = State::Blocked;
         (self.cause, self.reason) = (Some(Cause::Blocked), Some("the worker asks to hand the task over, and no other role is left for it".to_string()));
-        Some(Effect::Escalate)
+        Effect::Escalate
+    }
+
+    /// The end of a worker whose report says blocked.
+    fn blocked_ended(&mut self, end: &Ended, waits_for: &[u64], has_check: bool) -> Effect {
+        // A complete change that builds only with the code of other tasks waits for their merge,
+        // once. Then their code comes into its work tree, and its check runs. See `ready`.
+        if end.check_wrong.is_none() && !waits_for.is_empty() && self.waits_for.is_empty() && has_check && self.worktree.is_some() {
+            self.state = State::Waiting;
+            self.waits_for = waits_for.to_vec();
+            self.base_moved = waits_for.first().copied();
+            return Effect::Wait;
+        }
+        self.state = State::Blocked;
+        (self.cause, self.reason) = match &end.check_wrong {
+            Some(why) => (Some(Cause::CheckWrong), Some(format!("the report says blocked, because the worker says that the check is wrong: {why}"))),
+            None => (Some(Cause::Blocked), Some(format!("the report says blocked: {}", end.why))),
+        };
+        Effect::Escalate
     }
 
     /// No model server is no fault of the task, so the step repeats and does not count. With a
-    /// session, the same worker goes on. None if the worker had a model server, or if the task
-    /// had too many such ends.
+    /// session, the same worker goes on. None if the task had too many such ends.
     fn service_missed(&mut self, end: &Ended) -> Option<Effect> {
-        if !(end.no_service && self.no_service()) {
+        if !self.no_service() {
             return None;
         }
         if end.new_worker {
@@ -330,63 +362,56 @@ impl Task {
         self.state = if goes_on || self.ever_merged { State::Fix } else { State::Running };
         self.in_session = goes_on;
         if goes_on {
-            self.note = Some("The model server gave no answer for a while, and that stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same report at the end.".into());
+            self.note = Some(NO_SERVICE_NOTE.into());
         }
         Some(Effect::Wait)
+    }
+
+    /// A hard limit that the user set stopped the worker in the middle of its work. Its session
+    /// holds the work, so it goes on there once, not in a new worker. None if it cannot.
+    fn limit_reached(&mut self) -> Option<Effect> {
+        if !(self.session.is_some() && self.worktree.is_some() && self.limit_resumes == 0) {
+            return None;
+        }
+        self.limit_resumes += 1;
+        self.state = State::Fix;
+        self.in_session = true;
+        self.note = Some(AT_LIMIT_NOTE.into());
+        Some(Effect::Wait)
+    }
+
+    fn unfinished(&mut self, end: &Ended) -> Effect {
+        let mut note = format!(
+            "An earlier worker of this task ended before it finished: {}. Its work is in your work tree. Check the state of the work first, then finish the task.",
+            end.why
+        );
+        if let Some(earlier) = &self.note {
+            note.push_str("\n\nThe earlier worker had to do this too:\n\n");
+            note.push_str(earlier);
+        }
+        self.new_worker(note, Cause::Unfinished, format!("{WORKERS} workers did not finish it. The last one: {}", end.why))
     }
 
     pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>) -> Effect {
         self.job = None;
         self.check_wrong = end.check_wrong.clone();
-        if let Some(effect) = self.handover_ended(end, handover) {
-            return effect;
-        }
-        // A complete change that builds only with the code of other tasks waits for their merge,
-        // once. Then their code comes into its work tree, and its check runs. See `ready`.
-        if end.blocked && end.check_wrong.is_none() && !end.waits_for.is_empty() && self.waits_for.is_empty() && has_check && self.worktree.is_some() {
-            self.state = State::Waiting;
-            self.waits_for = end.waits_for.clone();
-            self.base_moved = end.waits_for.first().copied();
-            return Effect::Wait;
-        }
-        if end.blocked {
-            self.state = State::Blocked;
-            (self.cause, self.reason) = match &end.check_wrong {
-                Some(why) => (Some(Cause::CheckWrong), Some(format!("the report says blocked, because the worker says that the check is wrong: {why}"))),
-                None => (Some(Cause::Blocked), Some(format!("the report says blocked: {}", end.why))),
-            };
-            return Effect::Escalate;
-        }
-        if let Some(effect) = self.service_missed(end) {
-            return effect;
-        }
-        // A hard limit that the user set stopped the worker in the middle of its work. Its session
-        // holds the work, so it goes on there once, not in a new worker.
-        if end.at_limit && self.session.is_some() && self.worktree.is_some() && self.limit_resumes == 0 {
-            self.limit_resumes += 1;
-            self.state = State::Fix;
-            self.in_session = true;
-            self.note = Some("The time limit that the user set for one call stopped your work. Your session and your work tree hold all of it. Go on with your task from where you are, with the same care as before.".into());
-            return Effect::Wait;
-        }
-        if !(end.ok && end.done) {
-            let mut note = format!(
-                "An earlier worker of this task ended before it finished: {}. Its work is in your work tree. Check the state of the work first, then finish the task.",
-                end.why
-            );
-            if let Some(earlier) = &self.note {
-                note.push_str("\n\nThe earlier worker had to do this too:\n\n");
-                note.push_str(earlier);
+        let effect = match &end.how {
+            How::Handover(text) => Some(self.handover_ended(text, handover)),
+            How::Blocked { waits_for } => Some(self.blocked_ended(end, waits_for, has_check)),
+            How::NoService => self.service_missed(end),
+            How::AtLimit => self.limit_reached(),
+            How::Unfinished => None,
+            How::Done => {
+                self.note = None;
+                if has_check {
+                    self.state = State::Checking;
+                    return Effect::Wait;
+                }
+                return Effect::Merge;
             }
-            return self.new_worker(note, Cause::Unfinished, format!("{WORKERS} workers did not finish it. The last one: {}", end.why));
-        }
-        self.note = None;
-        if has_check {
-            self.state = State::Checking;
-            Effect::Wait
-        } else {
-            Effect::Merge
-        }
+        };
+        // A worker that cannot go on after a missing server or a limit did not finish.
+        effect.unwrap_or_else(|| self.unfinished(end))
     }
 
     /// The check of the task ended so.

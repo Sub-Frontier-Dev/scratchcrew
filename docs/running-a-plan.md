@@ -178,6 +178,14 @@ The run cannot tell every end apart:
 
 A signal that a program brings on itself by a fault, such as SEGV, ABRT or PIPE, is a failure of the code. A check that runs longer than `--check-minutes` is a failure too, and the worker learns that it ran too long. The log of the run names how each check ended.
 
+### When a check cannot start
+
+A check runs in a sandbox. If `scratchcrew check` cannot set it up, no command of the check runs. This happens when bwrap does not work, when the network of the role cannot start, or when the container socket of the room does not start. The check then ends with exit status 126 and prints a line that starts with `scratchcrew-sandbox:` and gives the reason.
+
+`scratchcrew run` knows this end by both signs together. A program of your check that ends with 126 by itself, such as a script that cannot be run, has no such line. It is a failure of the code, and the worker gets it.
+
+A check that could not start says nothing about the code. The worker does not get it, and the task loses no try. The same check on the same computer would fail the same way, so the check does not run again. The task is an escalation that holds the reason that the check printed. Fix the cause on the computer. Then run the check again with `--set-check` and the same command, or accept the task.
+
 ### Why a change merges before its review
 
 The check of a task decides the merge, and the review comes after it. So no worker waits for a reviewer, and the tasks that depend on a change start as soon as its check passes. The cost is that your repository can hold a change for some minutes that a review still corrects. The fix comes on top as a new change of the same task, and the tasks that started meanwhile get it merged into their work tree before their own check.
@@ -263,6 +271,7 @@ When a `must fix` remains after the second review of a task of a coder or a fron
 | A review gave no report twice | Accept the change, or try again |
 | The worker writes `Check wrong: REASON` | Set a new check, accept the task, or give it one more try |
 | The machine stopped the check twice in a row | When fewer jobs run, run it again with `--set-check` and the same command. Or accept the task. |
+| The check could not start | Fix the cause that the escalation names, such as bwrap, the network of the role or the container socket. Then run it again with `--set-check` and the same command. Or accept the task. |
 | An endpoint refused a worker for reasons of the account | Fix the key, the credit or the plan of the endpoint, then allow it again with `--endpoint-ok NAME` |
 
 A worker that has run for more than twice the planned time of its task is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID` and step in only if it goes in circles.

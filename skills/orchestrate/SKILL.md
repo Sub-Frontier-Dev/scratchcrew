@@ -259,6 +259,8 @@ Each escalation is a decision for you: a task that failed twice, a report that s
 
 An endpoint that refused the account needs the user: a key that is not valid, a credit that is used up, or a model that the plan does not hold. The jobs of its roles wait, and the other roles go on. Tell the user the endpoint and the words of the server. Allow the endpoint again only after the user says that the account is fixed.
 
+A check that the machine stopped or that could not start says nothing about the code. Its escalation names the cause. Tell the user when the cause is the computer, and set the same check again with `--set-check` only after it is fixed.
+
 Decide each one as soon as `scratchcrew wait` shows it.
 
 `scratchcrew wait` also shows a worker that has worked more than twice the timebox of its task. That is no escalation: look into it with `scratchcrew worker ID`, and step in only if it goes in circles, waits on a command that hangs, or misses a fact that you can give it.

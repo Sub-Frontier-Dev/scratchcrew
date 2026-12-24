@@ -214,8 +214,8 @@ impl Copy {
         let out = limited.stdin(Stdio::null()).output().context("cannot run timeout")?;
         let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let status = crate::delegate::turns::status_of(out.status);
-        if status == crate::sandbox_run::CANNOT_START && output.contains(crate::sandbox_run::FAILURE) {
-            anyhow::bail!("{}", output.trim());
+        if let Some(failure) = crate::sandbox_run::start_failure(status, &output) {
+            anyhow::bail!("{failure}");
         }
         Ok(Outcome { status, output })
     }

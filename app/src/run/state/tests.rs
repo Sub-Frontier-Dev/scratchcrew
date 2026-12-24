@@ -285,6 +285,34 @@ fn a_check_that_a_signal_stopped_runs_again_without_a_worker_and_twice_in_a_row_
 }
 
 #[test]
+fn a_check_that_could_not_start_goes_to_the_orchestrator_at_once_without_a_worker_or_a_try() {
+    let causes = [
+        "scratchcrew-sandbox: bwrap does not work here, so the check does not run. scratchcrew doctor says how to fix it",
+        "scratchcrew-sandbox: this version of pasta cannot forward the published ports of containers (it refuses \"auto\"). Update the package passt, so the check does not run",
+        "scratchcrew-sandbox: the container socket of the room ended before it served, so the check does not run",
+    ];
+    for printed in causes {
+        let mut task = Task { check_kills: 1, ..checking() };
+        assert_eq!(task.check_ended(CheckEnd::CannotStart, "make test", &format!("{printed}\n")), Effect::Escalate, "{printed}");
+        assert_eq!((task.state, task.cause, task.tries, task.check_fixes, task.check_kills), (State::Failed, Some(Cause::CheckCannotStart), 1, 0, 0), "{printed}");
+        assert_eq!((task.in_session, task.note.clone(), task.job.clone()), (false, None, None), "no worker gets it: {printed}");
+        let reason = task.reason.clone().unwrap_or_default();
+        assert!(reason.contains("the check `make test` could not start") && reason.contains("says nothing about the code") && reason.contains(printed), "{reason}");
+        assert!(reason.contains("--set-check") && reason.contains("--done"), "{reason}");
+    }
+    assert!(Cause::CheckCannotStart.at_check(), "a new check with --set-check runs on the work that is there");
+}
+
+#[test]
+fn a_check_that_could_not_start_leaves_the_checks_of_the_worker_as_they_were() {
+    let mut task = Task { check_fixes: 1, tries: 2, ..checking() };
+    task.check_ended(CheckEnd::CannotStart, "make test", "scratchcrew-sandbox: the room is gone, so the check does not run\n");
+    assert_eq!((task.tries, task.check_fixes), (2, 1), "no try and no fix is used");
+    let json = serde_json::to_string(&task.cause).unwrap();
+    assert_eq!(json, "\"check-cannot-start\"");
+}
+
+#[test]
 fn a_check_that_ends_in_another_way_after_a_kill_counts_as_before() {
     let mut passes = checking();
     passes.check_ended(killed(9), "make test", "");

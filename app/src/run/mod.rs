@@ -552,12 +552,7 @@ impl Runner<'_> {
     fn promote(&mut self) {
         let ready: Vec<u64> = self.tasks.values().filter(|t| self.state.of(t.number).state == State::Waiting && state::ready(t, &self.state.tasks)).map(|t| t.number).collect();
         for n in ready {
-            // A task that waited for other tasks has its change: their code comes in at its check.
-            let waited = {
-                let t = &self.state.of(n);
-                !t.waits_for.is_empty() && t.worktree.is_some() && t.base_moved.is_some()
-            };
-            self.set_state(n, if waited { State::Checking } else { State::Running });
+            self.set_state(n, self.state.of(n).state_when_ready());
         }
     }
 

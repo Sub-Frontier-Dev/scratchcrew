@@ -383,6 +383,29 @@ impl Task {
         self.new_worker(note, Cause::Unfinished, format!("{WORKERS} workers did not finish it. The last one: {}", end.why))
     }
 
+    /// The state of a task whose dependencies are merged now. A task that waited for other tasks
+    /// has its change already: their code comes in at its check.
+    pub fn state_when_ready(&self) -> State {
+        let waited = !self.waits_for.is_empty() && self.worktree.is_some() && self.base_moved.is_some();
+        if waited { State::Checking } else { State::Running }
+    }
+
+    /// True if the next worker of kind `kind` goes on in the session of the last worker, with the
+    /// note of the task alone. Else a new worker starts with the task.
+    pub fn goes_on_in_session(&self, kind: Kind) -> bool {
+        kind == Kind::Fix && self.in_session && self.session.is_some() && self.worktree.is_some()
+    }
+
+    /// The worker `id` started. A new worker counts as a try and has a session of its own.
+    pub fn worker_started(&mut self, in_session: bool, id: String) {
+        if !in_session {
+            self.tries += 1;
+            self.check_fixes = 0;
+            self.session = None;
+        }
+        self.worker = Some(id);
+    }
+
     pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>, notes: &Notes) -> Effect {
         self.job = None;
         self.check_wrong = end.check_wrong.clone();

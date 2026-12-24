@@ -24,13 +24,13 @@ use serde::{Deserialize, Serialize};
 
 use self::asked::{Asked, Waited};
 use self::choice::{Listed, Pick};
-pub use self::context7::Context7;
 use self::devdocs::{Doc, Fit};
 use self::layout::Layout;
 use self::repository::State;
 use self::store::{Hit, Page, SectionId, Store};
 use self::website::Web;
 use crate::clock::now_secs;
+use crate::config::Context7;
 use crate::flock::Held;
 use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};

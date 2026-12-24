@@ -146,7 +146,7 @@ If the plan leaves the specification or the conventions of the project at some p
 
 ## The shape
 
-A goal of one part has a plan of one task. `scratchcrew plan make` decides this from the size of the checklist, and its step tells you so. The one task changes the code, writes the tests of its change and changes the documents that its change touches. So it needs no line `Base: yes`, no task for the acceptance tests, no join, no end task and no task for the documents. Write the section `## Data model` only if the change stores data. The rest of this part is for a plan of several parts.
+A goal of one part has a plan of one task. `scratchcrew plan make` decides this from the size of the checklist, and its step tells you so. The one task changes the code, writes the tests of its change and changes each document that its change makes wrong. So it needs no line `Base: yes`, no task for the acceptance tests, no join, no end task and no task for the documents. Write the section `## Data model` only if the change stores data. The rest of this part is for a plan of several parts.
 
 The plan exists so that many workers run at the same time. Every task that is ready starts at once. If all workers are busy, the rest wait in a queue, and that is fine. So cut by the work, never by a number of workers. Use this shape:
 
@@ -167,7 +167,8 @@ The plan exists so that many workers run at the same time. Every task that is re
 3. **The fan-out** is the `coder` tickets. Each one fills in the stubs of one part, with its own tests. Its tests use small fakes of the other parts, not their real code. So each ticket depends only on the base, and all of them run at the same time.
 4. **The join** is one task after a group of parallel tasks. It builds the whole, runs all tests, and adds the tests that need the real parts together. Its line `Joins:` names the tasks of the group. Its review then covers the change of the whole group.
 5. **The end** is a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships. After it come the user documentation and then the simplify task.
-6. **The user documentation** is one task after the end, with the line `User documentation: yes`. Every plan for a goal has it, also when the specification asks for no document. Its worker writes the document that a user reads first, such as `README.md`: what the product does, each setting with its default, and the commands that build and start each thing that ships. It takes them from the code and runs each command once. Its `Check` runs a command of the document, or tests that it names each required setting.
+6. **The user documentation** is one task after the end, with the line `User documentation: yes`. A plan of more than eight tasks has it, also when the specification asks for no document. Its worker writes the document that a user reads first, such as `README.md`: what the product does, each setting with its default, and the commands that build and start each thing that ships. It takes them from the code and runs each command once. Its `Check` runs a command of the document, or tests that it names each required setting.
+   - In a smaller plan, the task that changes a behavior changes each document that its change makes wrong.
 
 A task depends on another task only if it needs code that the other task writes and the base does not fix. A test is no reason for an edge, because a test uses a fake. The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. A script checks this.
 

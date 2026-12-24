@@ -147,6 +147,8 @@ enum Problem {
 
 struct Runner<'a> {
     config: &'a Config,
+    /// The texts of the notes for workers whose task goes on.
+    notes: Arc<state::notes::Notes>,
     options: Options,
     repo: PathBuf,
     plan_file: PathBuf,
@@ -208,6 +210,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
     };
     let notify = notify::Notifier::new(&config.hooks.run, &folder.log());
     let mut runner = Runner {
+        notes: Arc::new(state::notes::Notes::load(&config.worker_dir)?),
         config,
         repo,
         plan_text,
@@ -483,7 +486,8 @@ impl Runner<'_> {
             }
             Ok(Err(Problem::Markers(files))) => {
                 self.log(&format!("task {n}: conflict markers remain in {}", files.join(" ")));
-                self.task(n).markers_left(files)
+                let notes = self.notes.clone();
+                self.task(n).markers_left(files, &notes)
             }
             Ok(Err(Problem::Conflict(files))) if self.state.of(n).can_resolve() => self.resolve(n, files),
             Ok(Err(problem)) => {
@@ -507,7 +511,8 @@ impl Runner<'_> {
         match merged {
             Ok((theirs, conflicts)) => {
                 self.log(&format!("task {n}: a conflict in {}, merged into its work tree for its worker: {}", files.join(" "), conflicts.join(" ")));
-                self.task(n).resolve(theirs, conflicts)
+                let notes = self.notes.clone();
+                self.task(n).resolve(theirs, conflicts, &notes)
             }
             Err(e) => {
                 let why = format!("a conflict in {}, and the merge into its work tree failed: {e:#}", files.join(", "));

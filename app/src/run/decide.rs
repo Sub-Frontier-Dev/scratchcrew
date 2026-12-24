@@ -521,6 +521,7 @@ pub(super) mod tests {
             poll: std::time::Duration::from_millis(10),
         };
         Runner {
+            notes: std::sync::Arc::new(state::notes::Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap()),
             config,
             options,
             repo: plan.parent().unwrap().into(),

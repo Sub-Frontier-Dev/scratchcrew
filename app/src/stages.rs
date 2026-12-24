@@ -160,7 +160,7 @@ pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
                 if let Some(open) = checking.remove(&key) {
                     spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: Some(*time), output: 0, worker: None });
                 }
-                if *state == crate::run::state::State::Checking.name() {
+                if state == crate::events::CHECKING {
                     checking.insert(key, *time);
                 }
             }

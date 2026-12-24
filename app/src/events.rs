@@ -157,6 +157,10 @@ pub fn read(path: &Path, since: f64) -> Vec<Line> {
     text.lines().filter_map(|line| serde_json::from_str::<Line>(line).ok()).filter(|l| l.time >= since).collect()
 }
 
+/// The `state` of an `Event::State` for a task whose check runs. `scratchcrew run` writes the names
+/// of its task states into these events, and a test of the run holds this one against its state.
+pub const CHECKING: &str = "checking";
+
 /// The start of the worker `id` in the log at `path`, from the time `since` on. The last one wins,
 /// as a worker id names one start.
 pub fn start_of(path: &Path, id: &str, since: f64) -> Option<Start> {

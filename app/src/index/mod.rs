@@ -7,6 +7,7 @@
 
 mod answer;
 mod bring;
+mod build_files;
 pub mod cache;
 mod catalog;
 pub mod clean;

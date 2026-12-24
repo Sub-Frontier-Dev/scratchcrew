@@ -105,6 +105,9 @@ pub fn admit(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> A
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

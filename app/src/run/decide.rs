@@ -537,7 +537,7 @@ pub(super) mod tests {
             exe: PathBuf::new(),
             checklist: None,
             index: None,
-            index_due: false,
+            refresh: Default::default(),
             memory: Default::default(),
             service: Default::default(),
             queued_since: HashMap::new(),

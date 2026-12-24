@@ -16,6 +16,7 @@ mod memory;
 pub mod notify;
 mod plan_changes;
 mod process;
+mod refresh;
 mod service;
 pub mod state;
 pub mod wait;
@@ -160,7 +161,8 @@ struct Runner<'a> {
     exe: PathBuf,
     checklist: Option<String>,
     index: Option<(Arc<Indexer>, Vec<String>)>,
-    index_due: bool,
+    /// The rebuild of the index of the repository after a merge that changed a build file.
+    refresh: refresh::Refresh<Option<Result<crate::index::Catalog>>>,
     memory: memory::Memory,
     service: service::Service,
     /// Since when each queued job of a task waits, so that the queue keeps the order of arrival,
@@ -220,7 +222,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         exe: crate::procs::own_program()?,
         checklist,
         index,
-        index_due: false,
+        refresh: Default::default(),
         memory: memory::Memory::default(),
         service: service::Service::default(),
         queued_since: HashMap::new(),
@@ -337,17 +339,14 @@ impl Runner<'_> {
         loop {
             self.reap()?;
             self.take_decisions(&self.folder.take_gate()?)?;
-            if self.index_due {
-                self.index_due = false;
-                self.refresh_index().await;
-            }
+            self.look_at_refresh().await;
             self.look_at_plan_changes();
             self.promote();
             let started = self.start_jobs().await?;
             self.milestones();
             self.look_at_long_sessions();
             self.state.save(&self.state_file())?;
-            let busy = self.state.tasks.values().any(|t| t.job.is_some());
+            let busy = self.state.tasks.values().any(|t| t.job.is_some()) || self.refresh.busy();
             if !busy && started == 0 && !self.service.any_waits(now()) {
                 // A call that hands over decisions takes the gate too, so it either comes before
                 // this last look, or it finds the run ended and resumes it itself.
@@ -366,11 +365,23 @@ impl Runner<'_> {
         }
     }
 
-    /// Build the index of the repository again after a merge that changed a build file. The list of new
-    /// libraries of the workers that start next is measured against this one.
-    async fn refresh_index(&mut self) {
-        let Some((indexer, _)) = self.index.clone() else { return };
-        match indexer.rebuild(&self.repo).await {
+    /// Builds the index of the repository again after a merge that changed a build file, beside the
+    /// loop: this records a rebuild that ended and starts one that a merge asked for. The workers that
+    /// start while it runs measure their new libraries against the list of before.
+    async fn look_at_refresh(&mut self) {
+        match self.refresh.ended().await {
+            Some(Ok(result)) => self.refreshed(result),
+            Some(Err(fault)) => self.log(&format!("index: a merge changed a build file, and the code index failed: its build stopped by a fault ({fault})")),
+            None => {}
+        }
+        if let Some((indexer, _)) = &self.index {
+            let (indexer, repo) = (indexer.clone(), self.repo.clone());
+            self.refresh.start(move || async move { indexer.rebuild(&repo).await });
+        }
+    }
+
+    fn refreshed(&mut self, result: Option<Result<crate::index::Catalog>>) {
+        match result {
             Some(Ok(catalog)) => {
                 let fresh = if catalog.fresh.is_empty() { "no new library".to_string() } else { format!("new library projects: {}", catalog.fresh.join(", ")) };
                 self.log(&format!("index: a merge changed a build file, so the code index was built again, {fresh}"));
@@ -460,7 +471,7 @@ impl Runner<'_> {
                 if let Some((_, patterns)) = &self.index
                     && files.iter().any(|f| crate::index::provider::is_build_file(patterns, f))
                 {
-                    self.index_due = true;
+                    self.refresh.ask();
                 }
                 let task = self.task(n);
                 let worker = task.worker.clone();

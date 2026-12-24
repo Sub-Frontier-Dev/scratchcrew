@@ -52,7 +52,7 @@ A provider runs on your computer with your rights. Read each provider before you
 | `PROVIDER origin FOLDER NAME [VERSION]` | Print the same object for one library, whether the repository uses it or not. The name is that of `resolve`. |
 | `PROVIDER public ECOSYSTEM NAME VERSION` | Print `true` if the public registry of this ecosystem has the library, else `false`. The name is that of `origins`. scratchcrew sends only such names to a service such as [context7](code-index.md#context7), so print `false` if you are not sure. |
 | `PROVIDER caches` | Print the folders of packages that you read sources from, one full path on each line, such as `~/.cargo/registry`. `scratchcrew` copies a library only from a place that workers see or from such a folder. |
-| `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. `scratchcrew` builds the index again when a change holds such a file. |
+| `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. `scratchcrew` builds the index again when a change holds such a file. During `scratchcrew run` that build runs beside the run: the next workers start at once, and the run ends when the build has ended. |
 
 A provider that does not know a call prints nothing and exits with status zero. `scratchcrew` then skips it. If a provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run.
 

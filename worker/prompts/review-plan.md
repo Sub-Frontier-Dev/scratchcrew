@@ -41,6 +41,8 @@ The tickets:
 
 The checklist:
 - For each line, read the sentence of the specification behind it. If a ticket, a criterion or a check tests less than that sentence, write a finding.
+- Check each task, and each file and behavior of its ticket, against rule 5 of the standards. A task that serves other tasks rests on them, such as the base, a spike, a join, the end task, the acceptance tests, the simplify task and the user documentation of a plan of more than eight tasks.
+- A task or a part of a ticket that is not asked, and is no item of `New:`, is a `should fix` whose fix removes it. If you cannot tell whether it is asked, name it in the report as a question, not as a finding. A gap in an asked behavior, such as a case without a test, stays a finding.
 
 Leave the part Evidence out of your report.
 

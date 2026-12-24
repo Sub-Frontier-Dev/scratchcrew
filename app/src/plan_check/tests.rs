@@ -575,4 +575,6 @@ fn the_planning_texts_name_the_size_of_a_small_plan_that_the_check_holds() {
     let skeleton = include_str!("../../../worker/prompts/plan-skeleton.md");
     assert!(skill.contains(&format!("A plan of more than {word} tasks has it")), "the planning method names another size");
     assert!(skeleton.contains(&format!("A plan of at most {word} tasks needs no task for the user documentation alone")), "the skeleton step names another size");
+    let review = include_str!("../../../worker/prompts/review-plan.md");
+    assert!(review.contains(&format!("the user documentation of a plan of more than {word} tasks")), "the plan review names another size");
 }

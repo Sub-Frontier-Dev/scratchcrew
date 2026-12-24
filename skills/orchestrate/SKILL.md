@@ -78,7 +78,7 @@ The specification is what the user wants. The planner, the workers and the revie
   - Add their answers to your questions, and nothing that they did not say.
   - Give each topic a heading, so that the checklist can name it.
   - Show the text to the user, and start the research after they agree.
-- For one small task without a plan, the task file is enough.
+- For a small goal that gets one task and no plan, the task file is enough. See "A small goal gets one task" below.
 
 ### 2. Prepare the plan
 
@@ -101,6 +101,29 @@ Collect facts with the research roles. You do not research yourself: no web sear
 - Ask also for the wire format of each service that the product calls or reads, at the version that the work targets: how a call authenticates, the calls that the specification needs, and the fields of their answers. Each fact comes from the source of that service or of the reference project, with file and line.
 
 The planner researches the other details for the chosen versions with its own helpers, and it orders questions that depend on each other.
+
+#### A small goal gets one task
+
+After the research, decide if the goal is small. If it is, give it to one worker and make no plan. A plan of a small goal takes several times as long as the work itself, and the task review and the final review check the change in both cases.
+
+The goal is small if all of these are true:
+
+- The user asks for one thing, such as one fix or one small change of behavior.
+- The research names the place of the change, with file and function, and for a fix also the cause.
+- One worker can do it in one session. The change stays in a few files of one part of the code.
+- It needs no new dependency, no change of a build file and no choice of design.
+
+Then write no goal file, no checklist and no plan:
+
+1. Write one task file in the form of "A task file". Its context holds the facts of the research and where they come from. Its acceptance criteria are the checklist of this goal.
+2. Start one worker: `REVIEW=1 scratchcrew delegate <role> <task-file>`, or without `REVIEW=1` when the task reviews are off.
+3. Bring in the change: `scratchcrew take <worktree>`, then `git worktree remove --force <worktree>`.
+4. Start the final review, if it is on, as step 7 says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
+5. Report, as step 8 says.
+
+If the worker or a review shows that the goal is not small, stop this path. For example, the change needs a second part of the code or a choice of design. Then go on with the goal file and the plan, and give the report of the worker to `scratchcrew plan make` as research notes.
+
+Any other goal gets a plan. A goal with two or more pieces of work that depend on each other is never small.
 
 #### The goal file
 
@@ -330,7 +353,7 @@ Tell the user what changed, what you checked and what is still open. Add the lin
 
 ## A task file
 
-The planner writes the tickets of a plan. You write a task file for the planner, for research, for a review, or for one small task without a plan, such as a single fix that the user asks for. A part of the goal is never such a small task, and neither is the base of the build: they belong to the plan. Write a task file so that a worker with no other knowledge can do it.
+The planner writes the tickets of a plan. You write a task file for the planner, for research, for a review, or for the one task of a small goal, such as a single fix that the user asks for. "A small goal gets one task" says when a goal is small. A part of a larger goal is never such a task, and neither is the base of the build: they belong to the plan. Write a task file so that a worker with no other knowledge can do it.
 
 ```text
 Goal: what must be true at the end

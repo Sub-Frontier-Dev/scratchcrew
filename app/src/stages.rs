@@ -1,8 +1,8 @@
 //! The stages of the work on a goal, such as planning, the plan review and coding. This module owns
 //! the stage of each worker: by its role, or by the variable `STAGE_VAR` that a step of a plan sets
 //! for its planner. `scratchcrew delegate` writes the stage into the start event of the worker. It also
-//! owns the sum of the time and the output of each stage of one run folder, which
-//! `scratchcrew workers --stages` and the end of `scratchcrew run` print.
+//! owns the sum of the time and the output of each stage of one run folder, and the longest single
+//! session of it, which `scratchcrew workers --stages` and the end of `scratchcrew run` print.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -102,6 +102,17 @@ pub struct Summary {
     /// The time in which no worker ran, such as the turns of the orchestrator.
     pub idle: f64,
     pub stages: Vec<Spent>,
+    pub longest: Option<Longest>,
+}
+
+/// The worker with the largest own time: its time without the time of the workers that it started.
+/// A worker that waits for its task review does not count the time of the review.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Longest {
+    pub id: String,
+    pub role: String,
+    pub seconds: f64,
+    pub output: u64,
 }
 
 struct Span {
@@ -109,6 +120,14 @@ struct Span {
     start: f64,
     end: Option<f64>,
     output: u64,
+    /// The worker of the span. None for a check, which no worker runs.
+    worker: Option<Named>,
+}
+
+struct Named {
+    id: String,
+    role: String,
+    parent: Option<String>,
 }
 
 /// The workers of the run in `folder`: each one whose task file or plan lies in it, and each one that
@@ -125,7 +144,8 @@ pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
                 if ours {
                     ids.insert(start.id.clone());
                     let stage = start.stage.unwrap_or_else(|| Stage::of_role(&start.role));
-                    spans.insert(start.id.clone(), Span { stage, start: *time, end: None, output: 0 });
+                    let worker = Named { id: start.id.clone(), role: start.role.clone(), parent: start.parent.clone() };
+                    spans.insert(start.id.clone(), Span { stage, start: *time, end: None, output: 0, worker: Some(worker) });
                 }
             }
             Event::End(end) => {
@@ -138,7 +158,7 @@ pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
                 // A check lasts from the state `checking` of its worker to the next state of that worker.
                 let key = format!("check {id}");
                 if let Some(open) = checking.remove(&key) {
-                    spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: Some(*time), output: 0 });
+                    spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: Some(*time), output: 0, worker: None });
                 }
                 if *state == crate::run::state::State::Checking.name() {
                     checking.insert(key, *time);
@@ -148,20 +168,35 @@ pub fn summary(lines: &[Line], folder: &Path, now: f64) -> Option<Summary> {
         }
     }
     for (key, open) in checking {
-        spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: None, output: 0 });
+        spans.insert(format!("{key} {open}"), Span { stage: Stage::Checks, start: open, end: None, output: 0, worker: None });
     }
     let first = spans.values().map(|s| s.start).reduce(f64::min)?;
-    let interval = |s: &Span| (s.start, s.end.unwrap_or(now).max(s.start));
-    let last = spans.values().map(|s| interval(s).1).fold(first, f64::max);
+    let last = spans.values().map(|s| interval(s, now).1).fold(first, f64::max);
     let mut stages: BTreeMap<Stage, (Vec<(f64, f64)>, u64)> = BTreeMap::new();
     for span in spans.values() {
         let entry = stages.entry(span.stage).or_default();
-        entry.0.push(interval(span));
+        entry.0.push(interval(span, now));
         entry.1 += span.output;
     }
-    let all: Vec<(f64, f64)> = spans.values().map(interval).collect();
+    let all: Vec<(f64, f64)> = spans.values().map(|s| interval(s, now)).collect();
     let stages = stages.into_iter().map(|(stage, (intervals, output))| Spent { stage, workers: intervals.len(), seconds: covered(intervals), output }).collect();
-    Some(Summary { seconds: last - first, idle: (last - first) - covered(all), stages })
+    Some(Summary { seconds: last - first, idle: (last - first) - covered(all), stages, longest: longest(&spans, now) })
+}
+
+fn interval(span: &Span, now: f64) -> (f64, f64) {
+    (span.start, span.end.unwrap_or(now).max(span.start))
+}
+
+fn longest(spans: &BTreeMap<String, Span>, now: f64) -> Option<Longest> {
+    let of = |id: &str| spans.values().filter(|s| s.worker.as_ref().is_some_and(|w| w.parent.as_deref() == Some(id))).map(|s| interval(s, now)).collect::<Vec<_>>();
+    spans
+        .values()
+        .filter_map(|span| {
+            let worker = span.worker.as_ref()?;
+            let (start, end) = interval(span, now);
+            Some(Longest { id: worker.id.clone(), role: worker.role.clone(), seconds: own_seconds(start, end, &of(&worker.id)), output: span.output })
+        })
+        .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
 }
 
 /// The time that a set of intervals covers, each moment once.
@@ -180,6 +215,13 @@ fn covered(mut intervals: Vec<(f64, f64)>) -> f64 {
         }
     }
     total + open.map_or(0.0, |(from, to)| to - from)
+}
+
+/// The own time of a worker from `start` to `end`: the seconds in which none of the workers that it
+/// started ran. A worker waits while its task review or a planner that it asked works.
+fn own_seconds(start: f64, end: f64, children: &[(f64, f64)]) -> f64 {
+    let inside = children.iter().map(|&(from, to)| (from.max(start), to.min(end))).filter(|(from, to)| from < to).collect();
+    ((end - start) - covered(inside)).max(0.0)
 }
 
 fn minutes(seconds: f64) -> String {
@@ -214,7 +256,11 @@ pub fn line(summary: &Summary) -> String {
         })
         .chain([format!("no worker {} ({})", minutes(summary.idle), share(summary.idle, summary.seconds))])
         .collect();
-    format!("Stages: {} in all. {}.", minutes(summary.seconds), parts.join(", "))
+    let longest = summary
+        .longest
+        .as_ref()
+        .map_or(String::new(), |l| format!(" Longest session: {} {} {} ({}, {} output tokens).", l.role, l.id, minutes(l.seconds), share(l.seconds, summary.seconds), l.output));
+    format!("Stages: {} in all. {}.{longest}", minutes(summary.seconds), parts.join(", "))
 }
 
 /// The line of the run in `folder`, from the event log `log`. None if the log names no worker of it.
@@ -324,7 +370,7 @@ mod tests {
             line(&summary),
             "Stages: 30 min in all. research 2 min (6%, 1000 output tokens), planning 9 min (30%, 5000 output tokens), plan review 10 min (33%, 1300 output tokens), \
              revision 2 min (7%, 500 output tokens), coding 3 min (10%, 200 output tokens), checks under 1 min (2%), code review 1 min (3%, 300 output tokens), \
-             final review 1 min (3%, 0 output tokens), no worker 3 min (9%)."
+             final review 1 min (3%, 0 output tokens), no worker 3 min (9%). Longest session: reviewer-alternative b 10 min (33%, 900 output tokens)."
         );
     }
 
@@ -335,7 +381,45 @@ mod tests {
         let near = vec![start(0.0, "x", "coder", "/run2/plan.md", None, None), end(30.0, "x", 7)];
         assert_eq!(summary(&near, Path::new("/run"), 60.0), None, "/run2 is not inside /run");
         let short = summary(&near, Path::new("/run2"), 60.0).unwrap();
-        assert_eq!(line(&short), "Stages: under 1 min in all. coding under 1 min (100%, 7 output tokens), no worker under 1 min (0%).");
+        assert_eq!(
+            line(&short),
+            "Stages: under 1 min in all. coding under 1 min (100%, 7 output tokens), no worker under 1 min (0%). Longest session: coder x under 1 min (100%, 7 output tokens)."
+        );
+    }
+
+    #[test]
+    fn the_longest_session_is_the_worker_with_the_most_own_time_and_never_a_check() {
+        let longest = |lines: &[Line]| summary(lines, Path::new("/g"), 4_000.0).unwrap().longest.map(|l| (l.id, l.role, l.seconds, l.output));
+        // The coder runs 1000 seconds, but 800 of them its task review works and it waits.
+        let reviewed = [
+            start(0.0, "c", "coder", "/g/task.md", None, None),
+            start(100.0, "t", "task-reviewer", "/tmp/review-task.md", None, Some("c")),
+            end(900.0, "t", 90_000),
+            end(1_000.0, "c", 4_000),
+        ];
+        assert_eq!(longest(&reviewed), Some(("t".into(), "task-reviewer".into(), 800.0, 90_000)));
+        let with_fix = [&reviewed[..], &[start(1_000.0, "f", "coder", "/g/fix.md", None, None), end(1_850.0, "f", 2_000)]].concat();
+        assert_eq!(longest(&with_fix), Some(("f".into(), "coder".into(), 850.0, 2_000)));
+        // A check that runs long is no session. A worker that still runs counts up to now.
+        let checked = [start(0.0, "c", "coder", "/g/task.md", None, None), end(100.0, "c", 10), state(100.0, "c", "checking"), state(3_000.0, "c", "merged")];
+        assert_eq!(longest(&checked), Some(("c".into(), "coder".into(), 100.0, 10)));
+        let running = [start(0.0, "c", "coder", "/g/task.md", None, None), start(3_000.0, "s", "senior", "/g/b.md", None, None)];
+        assert_eq!(longest(&running), Some(("c".into(), "coder".into(), 4_000.0, 0)));
+    }
+
+    #[test]
+    fn the_own_time_of_a_worker_leaves_out_the_time_of_the_workers_that_it_started() {
+        let cases: [(&[(f64, f64)], f64); 6] = [
+            (&[], 100.0),
+            (&[(10.0, 30.0)], 80.0),
+            (&[(10.0, 30.0), (20.0, 40.0)], 70.0),
+            (&[(-20.0, 10.0), (90.0, 150.0)], 80.0),
+            (&[(200.0, 300.0)], 100.0),
+            (&[(-5.0, 500.0)], 0.0),
+        ];
+        for (children, own) in cases {
+            assert_eq!(own_seconds(0.0, 100.0, children), own, "{children:?}");
+        }
     }
 
     #[test]

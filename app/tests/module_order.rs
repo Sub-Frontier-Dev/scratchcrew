@@ -42,9 +42,9 @@ const GROUPS: [(&str, &[&str]); 11] = [
     ("run", &["cli", "commands", "ctl", "dash", "doctor", "offline", "run", "skill_eval"]),
 ];
 
-/// The uses that point the wrong way today, as (module, module that it uses). Each one is to
-/// remove. Add none: move what the module needs down, or let its caller pass it in.
-const EXCEPTIONS: [(&str, &str); 4] = [("delegate", "ctl"), ("room", "index"), ("sandbox", "index"), ("stages", "run")];
+/// Uses that point the wrong way, as (module, module that it uses). The list is empty, and it
+/// stays empty: move what a module needs down, or let its caller pass it in.
+const EXCEPTIONS: [(&str, &str); 0] = [];
 
 fn group_of(module: &str) -> Option<usize> {
     GROUPS.iter().position(|(_, modules)| modules.contains(&module))

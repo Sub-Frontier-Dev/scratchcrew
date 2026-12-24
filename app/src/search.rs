@@ -9,6 +9,7 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 
+use crate::config::Config;
 use crate::reach::{self, Cause, Reach};
 
 const MAX_WAITING: usize = 60;
@@ -175,4 +176,61 @@ struct Asked {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// True if the search server runs. Workers call it before they start, because a stopped search
+/// server makes every web search of a run fail. A real search asks other search engines and can
+/// take several seconds on a server that works, so the health page of the server comes first.
+pub async fn answers(config: &Config) -> bool {
+    let base = config.searxng_url.trim_end_matches('/');
+    let client = |seconds| reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(seconds)).build();
+    let Ok(quick) = client(5) else { return false };
+    match quick.get(format!("{base}/healthz")).send().await {
+        Ok(answer) if answer.status().is_success() => true,
+        // A server without a health page answers 404, so one search decides.
+        Ok(answer) if answer.status() == reqwest::StatusCode::NOT_FOUND => json_works(config).await,
+        _ => false,
+    }
+}
+
+/// True if the search server answers a search in JSON, as web_search asks for it. A server can
+/// answer its health page and still refuse JSON, by its settings or its limiter. `scratchcrew serve`
+/// checks it once at its start, because a search can take several seconds.
+pub async fn json_works(config: &Config) -> bool {
+    let base = config.searxng_url.trim_end_matches('/');
+    let Ok(client) = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(15)).build() else { return false };
+    let answer = client.get(format!("{base}/search?q=test&format=json")).send().await;
+    match answer {
+        Ok(answer) if answer.status().is_success() => answer.json::<serde_json::Value>().await.is_ok(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn server(router: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_running_search_server_counts_also_when_its_search_is_slow() {
+        use axum::routing::get;
+        let healthy = server(axum::Router::new().route("/healthz", get(|| async { "OK" }))).await;
+        let old = server(axum::Router::new().route("/search", get(|| async { "{}" }))).await;
+        let config = |url: String| Config { searxng_url: url, ..Config::default() };
+        assert!(answers(&config(healthy)).await);
+        assert!(answers(&config(old)).await, "a server without a health page that searches");
+        assert!(!answers(&config("http://127.0.0.1:1".into())).await);
+        let refuses =
+            server(axum::Router::new().route("/healthz", get(|| async { "OK" })).route("/search", get(|| async { (axum::http::StatusCode::FORBIDDEN, "format not allowed") })))
+                .await;
+        assert!(answers(&config(refuses.clone())).await, "the quick probe sees only the health page");
+        assert!(!json_works(&config(refuses)).await, "the check of scratchcrew serve sees the refused JSON");
+        assert!(json_works(&config(server(axum::Router::new().route("/search", get(|| async { "{}" }))).await)).await);
+    }
 }

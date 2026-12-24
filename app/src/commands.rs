@@ -10,7 +10,7 @@ use scratchcrew::config::Config;
 use scratchcrew::index::{self, Indexer};
 use scratchcrew::sched::config::SchedConfig;
 use scratchcrew::sched::serve::Scheduler;
-use scratchcrew::{config, ctl, server, take as staging};
+use scratchcrew::{config, server, take as staging};
 
 use crate::cli::PlanAction;
 
@@ -207,7 +207,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
         }
     }
     // The probe at each worker start sees only the health page, so one JSON search runs here.
-    if !ctl::json_search_works(config).await {
+    if !scratchcrew::search::json_works(config).await {
         tracing::warn!(
             "the search server at {} does not answer a search in JSON, so web_search of the workers fails. Check its settings (search.formats) and its limiter",
             config.searxng_url

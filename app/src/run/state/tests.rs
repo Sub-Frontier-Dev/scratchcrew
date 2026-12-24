@@ -632,3 +632,8 @@ fn a_session_without_its_work_tree_gets_no_fix_so_no_worker_starts_uncounted() {
         assert_eq!((last.state, last.tries), (State::Failed, WORKERS), "{name}");
     }
 }
+
+#[test]
+fn the_events_name_the_state_of_a_check_as_the_run_does() {
+    assert_eq!(State::Checking.name(), crate::events::CHECKING, "the stages read a check from the events by this name");
+}

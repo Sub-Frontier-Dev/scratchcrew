@@ -76,7 +76,7 @@ impl Web {
     /// and leaves all as it is.
     pub(super) async fn at_start(config: &crate::config::Config, vars: &crate::vars::Vars, worker_dir: &Path) -> Web {
         // The caller sees at once that the search server is stopped, and the worker reads it.
-        let search_answered = crate::ctl::search_answers(config).await;
+        let search_answered = crate::search::answers(config).await;
         if !search_answered {
             eprintln!("warning: the search server at {} does not answer a search, so web_search of this worker fails. Start it with: scratchcrew up", config.searxng_url);
         }

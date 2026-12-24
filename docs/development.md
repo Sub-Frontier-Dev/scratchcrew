@@ -46,6 +46,12 @@ Prompts, checks, the plan format and all control flow stay neutral. The same cha
 
 Each rule, parser, format and default exists in one place. The module that owns a rule says so in its first doc comment. Data that passes between processes is JSON of one typed struct. A check that guards files, the sandbox or a limit fails closed: a missing or unknown value gives the safe answer.
 
+## The order of the modules
+
+The modules of `app/src` form groups, from the bottom to the top: the base, the scheduler, the plan text, the settings, the plan check, the web tools, the sandbox, the code index, the worker, the planning and the run loop. A module uses the modules of its own group and of the groups below it. It never uses a module of a group above it. So a change of the run loop cannot reach into the rules of a plan text, and no cycle goes through the whole program.
+
+`app/tests/module_order.rs` holds the list of the groups and tests the order. If it fails, it names the file, the line and the two groups. Then move what the lower module needs into its own group, or let the caller pass the value in. A new module goes into the group whose modules it works with.
+
 ## Roles and prompts
 
 `worker/prompts/roles.toml` lists, for each role, the prompt files, the skills that it can load, its code tools, and whether its file tools can write. The start of a worker does this with them:

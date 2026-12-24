@@ -47,6 +47,20 @@ pub enum WorkerState {
 }
 
 impl WorkerState {
+    /// The word of the state, as the JSON of a view has it in `state`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            WorkerState::Running => "running",
+            WorkerState::Waiting => "waiting",
+            WorkerState::Quiet { .. } => "quiet",
+            WorkerState::Lost => "lost",
+            WorkerState::Done => "done",
+            WorkerState::Failed => "failed",
+        }
+    }
+}
+
+impl WorkerState {
     /// The process of the worker runs: it works, it is quiet, or it waits.
     pub(crate) fn lives(&self) -> bool {
         match self {
@@ -83,6 +97,14 @@ pub(super) fn state_of(worker: &Worker, session: Option<&Session>, at: f64, wait
 mod tests {
     use super::super::Call;
     use super::*;
+
+    #[test]
+    fn the_word_of_a_state_is_the_word_in_the_json_of_a_view() {
+        let quiet = WorkerState::Quiet { doing: Doing::Nothing { since: 1.0 } };
+        for state in [WorkerState::Running, WorkerState::Waiting, quiet, WorkerState::Lost, WorkerState::Done, WorkerState::Failed] {
+            assert_eq!(serde_json::to_value(&state).unwrap()["state"], state.word(), "{state:?}");
+        }
+    }
     use crate::procs::Life;
 
     #[test]

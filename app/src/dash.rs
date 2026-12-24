@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 
 use crate::thinking::{Lengths, Split, Thinking};
 use crate::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
+use crewhand_protocol::Lenient;
 use tokio_util::sync::CancellationToken;
 
 use crate::plan::parse_plan;
@@ -37,6 +38,38 @@ pub struct Sources {
     pub web_cache: Option<PathBuf>,
     /// See [`crate::workers::quiet_after`].
     pub quiet: Duration,
+}
+
+/// One line of the session file of the orchestrator's own assistant, as far as the dashboard reads
+/// it. Another program owns the format, so each field may be missing or have another shape.
+#[derive(Deserialize)]
+struct OwnRecord {
+    #[serde(default, rename = "type")]
+    kind: Lenient<String>,
+    #[serde(default)]
+    message: Lenient<OwnMessage>,
+}
+
+#[derive(Default, Deserialize)]
+struct OwnMessage {
+    #[serde(default)]
+    id: Lenient<String>,
+    #[serde(default)]
+    content: Value,
+    #[serde(default)]
+    usage: Lenient<OwnUsage>,
+}
+
+#[derive(Default, Deserialize)]
+struct OwnUsage {
+    #[serde(default)]
+    input_tokens: Lenient<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Lenient<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Lenient<u64>,
+    #[serde(default)]
+    output_tokens: Lenient<u64>,
 }
 
 pub struct Dash {
@@ -62,8 +95,8 @@ impl Dash {
         let mut by_model: Map<String, Value> = Map::new();
         let mut zero =
             json!({"workers": 0, "requests": 0, "compactions": 0, "input": 0, "output": 0, "cached": 0, "thinking": 0, "thinking_estimated": 0, "output_split": 0, "seconds": 0.0});
-        for key in INDEX_COUNTS {
-            zero[key] = json!(0);
+        if let Value::Object(counts) = &mut zero {
+            counts.extend(INDEX_COUNTS.iter().map(|key| (key.to_string(), json!(0))));
         }
         let (mut recent, mut total) = (0u64, zero.clone());
         for (w, worker) in views.iter().zip(&workers) {
@@ -162,25 +195,26 @@ impl Dash {
         let mut answers: Vec<(u64, Lengths)> = Vec::new();
         let mut by_id: HashMap<String, usize> = HashMap::new();
         for line in text.lines() {
-            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
-            if record["type"] != "assistant" {
+            let Ok(record) = serde_json::from_str::<OwnRecord>(line) else { continue };
+            if record.kind.0.as_deref() != Some("assistant") {
                 continue;
             }
-            let id = record["message"]["id"].as_str().unwrap_or("").to_string();
-            let lengths = Lengths::of_claude(&record["message"]["content"]);
+            let message = record.message.0.unwrap_or_default();
+            let id = message.id.0.unwrap_or_default();
+            let lengths = Lengths::of_claude(&message.content);
             if !id.is_empty()
                 && let Some(answer) = by_id.get(&id).and_then(|&at| answers.get_mut(at))
             {
                 answer.1 = answer.1.plus(lengths);
                 continue;
             }
-            let usage = &record["message"]["usage"];
+            let usage = message.usage.0.unwrap_or_default();
             turns += 1;
-            input += usage["input_tokens"].as_u64().unwrap_or(0);
-            cached += usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
-            written += usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            input += usage.input_tokens.0.unwrap_or(0);
+            cached += usage.cache_read_input_tokens.0.unwrap_or(0);
+            written += usage.cache_creation_input_tokens.0.unwrap_or(0);
             by_id.insert(id, answers.len());
-            answers.push((usage["output_tokens"].as_u64().unwrap_or(0), lengths));
+            answers.push((usage.output_tokens.0.unwrap_or(0), lengths));
         }
         let mut split = Split::default();
         for (output, lengths) in &answers {
@@ -361,6 +395,25 @@ pub async fn serve(dash: Arc<Dash>, listener: tokio::net::TcpListener, cancel: C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_the_own_session_reads_as_far_as_it_has_the_form_that_the_dashboard_knows() {
+        // A line as the assistant of the orchestrator writes it, with fields that the dashboard does not read.
+        let line = r#"{"parentUuid":"p","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"id":"msg_1","model":"m","role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":5,"cache_read_input_tokens":7,"output_tokens":11,"service_tier":"standard"}}}"#;
+        let record: OwnRecord = serde_json::from_str(line).unwrap();
+        let message = record.message.0.unwrap();
+        let usage = message.usage.0.unwrap();
+        assert_eq!((record.kind.0.as_deref(), message.id.0.as_deref()), (Some("assistant"), Some("msg_1")));
+        assert_eq!((usage.input_tokens.0, usage.cache_creation_input_tokens.0, usage.cache_read_input_tokens.0, usage.output_tokens.0), (Some(3), Some(5), Some(7), Some(11)));
+        assert_eq!(Lengths::of_claude(&message.content), Lengths { reasoning: 2, other: 2 });
+        // A field of another shape loses only itself, and a line of another kind has no message to read.
+        let odd: OwnRecord = serde_json::from_str(r#"{"type":"assistant","message":{"id":7,"usage":{"input_tokens":"many","output_tokens":2}}}"#).unwrap();
+        let message = odd.message.0.unwrap();
+        assert_eq!((message.id.0, message.usage.0.unwrap().output_tokens.0), (None, Some(2)));
+        let other: OwnRecord = serde_json::from_str(r#"{"type":"user","message":"plain text"}"#).unwrap();
+        assert!(other.kind.0.as_deref() == Some("user") && other.message.0.is_none());
+        assert!(serde_json::from_str::<OwnRecord>("{}").unwrap().kind.0.is_none());
+    }
     use crate::run::state::State;
     use crate::workers::QUIET;
 

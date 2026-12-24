@@ -493,14 +493,6 @@ fn worker_part(run: &Path, writes: bool) -> Part {
     super::worker(&s).unwrap()
 }
 
-/// Two files of a config as one, as `merge` of crewhand joins them: a table goes into a table key by key, and any other value replaces.
-fn merged(into: &mut Value, from: Value) {
-    match (into, from) {
-        (Value::Object(into), Value::Object(from)) => from.into_iter().for_each(|(key, value)| merged(into.entry(key).or_insert(Value::Null), value)),
-        (into, from) => *into = from,
-    }
-}
-
 fn settings_of(what: &str, part: &Value) -> crewhand_protocol::config::Config {
     serde_json::from_value(part.clone()).unwrap_or_else(|error| panic!("crewhand refuses {what}: {error}"))
 }
@@ -539,7 +531,7 @@ fn each_part_reads_as_a_config_of_crewhand_alone_and_merged() {
     }
     for (what, worker) in [("a worker that writes", writes), ("a worker that only reads", reads)] {
         let mut whole = models.clone();
-        merged(&mut whole, worker.clone());
+        crewhand_protocol::config::merge(&mut whole, worker.clone());
         let config = settings_of(&format!("the two parts of {what}, merged"), &whole);
         assert_eq!(config.hooks.len(), worker["hooks"].as_array().unwrap().len(), "{what}");
         assert!(!config.models.is_empty() && !config.mcp.is_empty(), "{what}: the merged config holds the models of one part and the tools of the other");

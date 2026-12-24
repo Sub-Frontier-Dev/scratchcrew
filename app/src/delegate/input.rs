@@ -153,6 +153,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
             text += &format!("{}\n\n", read(&worker.worker_dir.join("prompts/review-run.md"))?.trim());
         }
     }
+    if reviews_change(worker.role()) {
+        text += &format!("{}\n\n", note(&worker.worker_dir, "base-code", base_commit(&worker.place.tree))?);
+    }
     if parts.tests == crate::config::Tests::Lean && decides_tests(worker.role()) {
         text += &format!("{}\n\n", note(&worker.worker_dir, "tests-lean", "")?);
     }
@@ -174,6 +177,21 @@ fn change_note(worker: &Worker) -> &'static str {
         Tree::Copy if subject().is_ok_and(|subject| subject == crate::git::STAGED) => "change-staged",
         Tree::Copy => "change-range",
         Tree::Own | Tree::Given(_) | Tree::Checkout => "change-tree",
+    }
+}
+
+/// The reviewers of a change in code. The reviewers of a plan see no change.
+fn reviews_change(role: &str) -> bool {
+    matches!(role, "reviewer" | crate::roles::TASK_REVIEWER | crate::roles::FINAL_REVIEWER)
+}
+
+/// The commit with the code of before the change, by the name that git takes in the work folder of
+/// a reviewer. A copy holds the change as its last commit, as `change_note` and the task of a
+/// task-reviewer say. In every other work folder the change is not committed.
+fn base_commit(tree: &Tree) -> &'static str {
+    match tree {
+        Tree::Copy => "HEAD~1",
+        Tree::Own | Tree::Given(_) | Tree::Checkout => "HEAD",
     }
 }
 
@@ -277,5 +295,27 @@ mod tests {
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
         let text = note(&worker_dir, "tests-lean", "").unwrap();
         assert!(text.starts_with("Note of the harness:") && text.contains("setting `tests` of `[plan]`"), "{text}");
+    }
+
+    #[test]
+    fn each_reviewer_of_code_gets_the_commit_of_the_code_before_the_change() {
+        let given = Tree::Given("/w".into());
+        let cases = [
+            ("task-reviewer", Tree::Copy, Some("HEAD~1")),
+            ("reviewer", Tree::Copy, Some("HEAD~1")),
+            ("final-reviewer", Tree::Copy, Some("HEAD~1")),
+            ("reviewer", given.clone(), Some("HEAD")),
+            ("task-reviewer", given, Some("HEAD")),
+            ("reviewer", Tree::Checkout, Some("HEAD")),
+            ("plan-reviewer", Tree::Copy, None),
+            ("reviewer-alternative", Tree::Copy, None),
+            ("coder", Tree::Own, None),
+        ];
+        for (role, tree, expected) in cases {
+            assert_eq!(reviews_change(role).then(|| base_commit(&tree)), expected, "{role} in {tree:?}");
+        }
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let text = note(&worker_dir, "base-code", "HEAD~1").unwrap();
+        assert!(text.contains("is the commit `HEAD~1`.") && text.contains("run `git show HEAD~1:<path>`.") && !text.contains("{TEXT}"), "{text}");
     }
 }

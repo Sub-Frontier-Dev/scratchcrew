@@ -18,6 +18,10 @@ Your task names the range of the change. Give that range to `git diff`. If it na
 ## The change under review
 
 The change is not committed. `git status` lists its files, and `git diff` shows the changed ones. Read each new file itself. If your task names a range, use that range.
+<!-- part base-code -->
+## The code of before the change
+
+The code of before the change is the commit `{TEXT}`. If your task names the commit that the change or the work started from, use that commit in place of `{TEXT}`. To read a file as it was before the change, run `git show {TEXT}:<path>`. The git folder is read-only, so `git checkout`, `git stash` and `git worktree` fail.
 <!-- part plan-background -->
 ## The plan of the whole work
 

@@ -74,7 +74,7 @@ Search your diff for names of languages, frameworks, build tools and package man
 | `app/src/report.rs`, `worker/checks` | `worker/tests/checks.sh` |
 | `app/src/plan_make.rs`, `app/src/skeleton.rs`, the plan check of a planner | `worker/tests/planner.sh` |
 | `worker/sandbox`, `app/src/fence.rs`, `app/src/sandbox.rs`, `app/src/sandbox_run.rs`, `app/src/room.rs`, `app/src/sandbox_net.rs` | `worker/tests/sandbox.sh`, `worker/tests/sandbox-room.sh`, `worker/tests/sandbox-net.sh`, `worker/tests/sandbox-keys.sh` and `worker/tests/sandbox-workers.sh` |
-| `app/src/delegate` | `worker/tests/worker-rules.sh`, `worker/tests/review-loop.sh` and `worker/tests/sandbox-workers.sh` |
+| `app/src/delegate` | `worker/tests/worker-rules.sh`, `worker/tests/review-loop.sh`, `worker/tests/review-base.sh` and `worker/tests/sandbox-workers.sh` |
 | `scratchcrew run` | `worker/tests/run.sh` and the other `run-*.sh` scripts in that folder |
 | `app/src/ask.rs` | `worker/tests/ask-planner.sh` |
 | the web cache | `worker/tests/web-cache.sh` |

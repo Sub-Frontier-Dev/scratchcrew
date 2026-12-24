@@ -133,7 +133,7 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 | `scratchcrew plan make`, the skeleton | `planner.sh` |
 | `worker/checks` | `checks.sh` |
 | The sandbox, the fence, the room, the network, the keys | `sandbox.sh`, `sandbox-room.sh`, `sandbox-net.sh`, `sandbox-keys.sh`, `sandbox-workers.sh` |
-| `scratchcrew delegate` | `worker-rules.sh`, `review-loop.sh` |
+| `scratchcrew delegate` | `worker-rules.sh`, `review-loop.sh`, `review-base.sh` |
 | `scratchcrew workers`, `scratchcrew worker` and the states of the workers | `worker-rules.sh`, `review-loop.sh` |
 | `scratchcrew run` | `run.sh` and the other `run-*.sh` scripts |
 | `scratchcrew ask` | `ask-planner.sh` |

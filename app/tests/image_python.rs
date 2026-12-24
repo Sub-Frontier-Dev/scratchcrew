@@ -192,8 +192,8 @@ fn a_build_without_pip_gives_a_note_and_keeps_what_an_earlier_build_reported() {
     let dependencies = |lines: &[Value]| one(lines, "dependencies")["missing"].as_str().unwrap().to_string();
     setup.bin.program("python3", "#!/bin/sh\necho '/usr/local/bin/python3: No module named pip' >&2\nexit 1\n");
     let note = dependencies(&setup.list(true));
-    assert!(note.starts_with("no .venv in the repository, and the build lists no packages: python3 -I -m pip inspect failed in "), "{note}");
-    assert!(note.ends_with("No module named pip"), "{note}");
+    assert!(note.starts_with("no .venv in the repository, and the build lists no packages: python3 -I -m pip inspect in "), "{note}");
+    assert!(note.contains(" finds no module pip: python3 -I -c with importlib.metadata failed: "), "{note}");
     // The calls without a build give the same note.
     assert_eq!(dependencies(&setup.list(false)), note);
 
@@ -212,6 +212,49 @@ fn a_build_without_pip_gives_a_note_and_keeps_what_an_earlier_build_reported() {
     // A report of a newer form is no answer.
     setup.bin.program("python3", "#!/bin/sh\necho '{\"version\": \"2\", \"installed\": []}'\n");
     assert!(one(&setup.list(true), "six")["fetch"].is_string());
+}
+
+/// A Python of the build command without pip, as in a virtual environment that uv made. It gives the
+/// list of `importlib.metadata`, a real one with its folders moved.
+const PYTHON_WITHOUT_PIP: &str = r#"#!/bin/sh
+echo "$*" >> "$LOG/python"
+case "$2" in
+  -m) echo '/opt/venv/bin/python3: No module named pip' >&2; exit 1 ;;
+  -c) cat "$LOG/listed.json" ;;
+esac
+"#;
+
+#[test]
+fn a_python_without_pip_gives_its_packages_through_the_standard_library() {
+    let setup = Setup::new();
+    let listed = include_str!("data/importlib-metadata.json").replace("/opt/venv/lib/python3.13/site-packages", SITE);
+    setup.log.file("listed.json", &listed);
+    setup.bin.program("python3", PYTHON_WITHOUT_PIP);
+    let lines = setup.list(true);
+    let calls = setup.calls("python");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with("-I -m pip ") && calls[1].starts_with("-I -c import importlib.metadata"), "{calls:?}");
+    let six = one(&lines, "six");
+    assert_eq!(key(six)["entries"], json!(["six.py", "six-1.17.0.dist-info/METADATA"]));
+    assert_eq!(one(&lines, "jaraco-functools")["parts"], json!(["jaraco/functools"]));
+    let (output, target) = setup.fetch(six, "made-six");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read_to_string(target.join("six.py")).unwrap().contains("def in_the_image"));
+    let related = setup.lines("related", &[&setup.project.0], false);
+    assert_eq!(related.iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(), ["more-itertools"]);
+
+    // Both ways fail: the note names both reasons.
+    let setup = Setup::new();
+    setup.bin.program("python3", "#!/bin/sh\necho \"$*\" >> \"$LOG/python\"\ncase \"$2\" in\n  -m) echo '/opt/venv/bin/python3: No module named pip' >&2 ;;\n  -c) echo 'SyntaxError: invalid syntax' >&2 ;;\nesac\nexit 1\n");
+    let note = one(&setup.list(true), "dependencies")["missing"].as_str().unwrap().to_string();
+    assert!(note.starts_with("no .venv in the repository, and the build lists no packages: python3 -I -m pip inspect in "), "{note}");
+    assert!(note.ends_with(" finds no module pip: python3 -I -c with importlib.metadata failed: SyntaxError: invalid syntax"), "{note}");
+    // Another failure of pip does not ask the other way.
+    let setup = Setup::new();
+    setup.bin.program("python3", "#!/bin/sh\necho \"$*\" >> \"$LOG/python\"\necho 'ERROR: unknown command \"inspect\"' >&2\nexit 1\n");
+    let note = one(&setup.list(true), "dependencies")["missing"].as_str().unwrap().to_string();
+    assert!(note.ends_with("ERROR: unknown command \"inspect\""), "{note}");
+    assert_eq!(setup.calls("python").len(), 1);
 }
 
 #[test]

@@ -216,7 +216,7 @@ impl App {
 
     /// The short lookup tools: one call of the graph program each, with few inputs. A worker
     /// gets only the projects of its repository, of its libraries and of public sources.
-    async fn lookup(&self, caller: &Caller, name: &str, arguments: JsonObject) -> Result<String, String> {
+    async fn lookup(&self, caller: &Caller, work: Option<&std::path::Path>, name: &str, arguments: JsonObject) -> Result<String, String> {
         #[derive(Deserialize)]
         struct Input {
             project: String,
@@ -242,7 +242,7 @@ impl App {
             "code_callers" => ("trace_path", json!({"project": project, "function_name": wanted})),
             _ => ("search_code", json!({"project": project, "pattern": wanted, "limit": 10})),
         };
-        let mut text = self.index.graph_text(tool, input).await.map_err(|e| format!("{e:#}"))?;
+        let mut text = self.index.graph_text_in(work, tool, input).await.map_err(|e| self.failed(caller, e))?;
         if let Some((cut, _)) = text.char_indices().nth(MOST_LOOKUP) {
             text.truncate(cut);
             text.push_str("\n(cut here, ask for less)");
@@ -256,11 +256,11 @@ impl App {
     /// A tool of the graph program. A worker names one project of its repository, of its
     /// libraries or of public sources in each call, because the graph program knows every
     /// project of this computer.
-    async fn graph(&self, caller: &Caller, name: &str, arguments: JsonObject) -> Result<String, String> {
+    async fn graph(&self, caller: &Caller, work: Option<&std::path::Path>, name: &str, arguments: JsonObject) -> Result<String, String> {
         let argument = |key: &str| arguments.get(key).and_then(Value::as_str).map(String::from);
         let (project, traced) = (argument("project").unwrap_or_default(), argument("function_name").unwrap_or_default());
         let Caller::Repo(home) = caller else {
-            let text = self.index.graph_text(name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"))?;
+            let text = self.index.graph_text_in(work, name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"))?;
             return Ok(self.with_gaps(&[&project], name, &traced, text).await);
         };
         let note = |part: &str, text: &str| crate::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
@@ -268,7 +268,7 @@ impl App {
             return answer;
         }
         let asked = asked_name(&arguments);
-        let text = match self.index.graph_text(name, Value::Object(arguments)).await {
+        let text = match self.index.graph_text_in(work, name, Value::Object(arguments)).await {
             Ok(text) => without_other_projects(&text),
             Err(e) => return Err(without_other_projects(&self.failed(caller, e))),
         };
@@ -295,8 +295,7 @@ impl App {
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
         let (tree, home) = repository(caller, input.repo)?;
-        let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
-        let found = self.index.lookup(&catalogs, Some(&home), &input.name).await.map_err(|e| self.failed(caller, e))?;
+        let found = self.index.lookup_in(tree.as_deref(), &home, &input.name).await.map_err(|e| self.failed(caller, e))?;
         let projects = self.index.projects_of(&home);
         let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
         Ok(self.with_gaps(&projects, "search_graph", &input.name, found).await)
@@ -351,7 +350,9 @@ impl App {
         failed_text(&self.worker_dir, caller, error)
     }
 
-    async fn call(&self, owner: &str, caller: &Caller, code: Option<&str>, name: &str, arguments: JsonObject) -> CallToolResult {
+    async fn call(&self, owner: &str, caller: &Caller, (code, work): (Option<&str>, Option<&str>), name: &str, arguments: JsonObject) -> CallToolResult {
+        // The work folder that the config of the worker names counts only as a work tree of its repository.
+        let work = repository(caller, work.map(std::path::PathBuf::from)).ok().and_then(|(tree, _)| tree);
         let result = match name {
             "web_search" => match parse::<Query>(&self.worker_dir, arguments) {
                 Ok(query) => match self.search.search(&query).await {
@@ -374,10 +375,10 @@ impl App {
                 }
             },
             "code_libraries" => self.code(caller, false, arguments).await.map(success),
-            "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, name, arguments).await.map(success),
+            "code_find" | "code_show" | "code_callers" | "code_search" => self.lookup(caller, work.as_deref(), name, arguments).await.map(success),
             "code_lookup" => self.code_lookup(caller, arguments).await.map(success),
             "docs_search" => self.docs_search(caller, code, arguments).await.map(success),
-            _ if GRAPH_TOOLS.contains(&name) => self.graph(caller, name, arguments).await.map(success),
+            _ if GRAPH_TOOLS.contains(&name) => self.graph(caller, work.as_deref(), name, arguments).await.map(success),
             _ => match self.browse_over_closed_web(name, &arguments) {
                 Some(text) => Err(text),
                 None => self.pool.agent_call(owner, name, arguments).await,
@@ -389,6 +390,10 @@ impl App {
 
 fn failed_text(worker_dir: &std::path::Path, caller: &Caller, error: anyhow::Error) -> String {
     let refused = error.chain().any(|e| e.downcast_ref::<index::memory::Refused>().is_some());
+    let building = error.chain().find_map(|e| e.downcast_ref::<index::takeover::Building>());
+    if let (Some(building), Caller::Repo(_)) = (building, caller) {
+        return crate::prompts::note(worker_dir, "graph-building", &building.folder.display().to_string()).unwrap_or_else(|e| format!("{e:#}"));
+    }
     if !refused || matches!(caller, Caller::Owner) {
         return format!("{error:#}");
     }
@@ -753,7 +758,7 @@ impl ServerHandler for Handler {
         let mut arguments = request.arguments.unwrap_or_default();
         let work = context.extensions.get::<Parts>().and_then(|p| p.headers.get("x-scratchcrew-work")?.to_str().ok());
         with_work_folder(&request.name, &mut arguments, &caller, work);
-        Ok(self.0.call(&owner, &caller, code_set(&context), &request.name, arguments).await.into())
+        Ok(self.0.call(&owner, &caller, (code_set(&context), work), &request.name, arguments).await.into())
     }
 }
 
@@ -974,5 +979,10 @@ mod tests {
         // The person who runs scratchcrew gets the whole refusal, and other errors stay as they are.
         assert!(failed_text(&worker_dir, &Caller::Owner, refused()).contains("daemon stop"));
         assert_eq!(failed_text(&worker_dir, &worker, anyhow::anyhow!("no such library")), "no such library");
+        // A graph that is still being built is another answer than an empty result.
+        let building = || anyhow::Error::from(index::takeover::Building { folder: "/w/tree".into() });
+        let note = failed_text(&worker_dir, &worker, building());
+        assert!(note.contains("the index of the folder /w/tree is still being built") && note.contains("not an empty result"), "{note}");
+        assert!(failed_text(&worker_dir, &Caller::Owner, building()).contains("Ask again in a few minutes"));
     }
 }

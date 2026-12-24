@@ -67,6 +67,8 @@ The planner answered these questions of workers about this plan. The answers are
 The planner also answered questions of other tasks. Each line below names one by its question. Read an answer in {TEXT} only if its question concerns your task.
 <!-- part index-refused -->
 The code index cannot index more code on this computer now. Go on with the projects that are indexed, and read the files of the repository and the web for the rest. Do not try to change the graph program or its daemon.
+<!-- part graph-building -->
+Code index: the index of the folder {TEXT} is still being built. This is not an empty result. Read the files of the folder now, and ask the code index again in a few minutes.
 <!-- part plan-outline -->
 ## The plan of the whole work
 

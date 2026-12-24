@@ -43,6 +43,26 @@ pub struct Catalog {
     /// Libraries that a platform of the build manages, with their versions.
     #[serde(default)]
     pub managed: Vec<String>,
+    /// The git tree of the files that the graph of `project` was built from (`git::files_tree`).
+    /// None if it is unknown, or if the folder had other files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
+    /// The folder that the graph of `project` belongs to, if it is not `root`: the checkout of the
+    /// repository, whose graph this work tree reads. `index::takeover` owns the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lender: Option<PathBuf>,
+    /// The project that this work tree read before it got a graph of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_project: Option<String>,
+    /// The build files and the providers that the list of libraries was made from (`Indexer::list_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_files: Option<String>,
+    /// The providers could run the build tool for the list of libraries.
+    #[serde(default)]
+    pub build_tool: bool,
+    /// The way to the web was closed when the list of libraries was made.
+    #[serde(default)]
+    pub web_closed: bool,
     /// What became of the libraries that the caller asked for by name.
     #[serde(skip)]
     pub asked: Vec<String>,

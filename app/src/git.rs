@@ -275,6 +275,66 @@ pub fn same_files(repo: &Path, a: &str, b: &str) -> Result<bool> {
     Ok(tree(a)? == tree(b)?)
 }
 
+/// The git tree of the files of a work tree, if git can name it: the tree of its index, while each
+/// tracked file is as the index has it and each other file is one that a `.gitignore` leaves out.
+/// None if a file differs. Two work trees with the same tree hold the same files, also when one
+/// holds staged changes and the other a commit of them. With `byproducts`, the files that tools
+/// make as a side effect count as other files too. Without it they are passed over, as in the
+/// change of a worker.
+pub(crate) fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
+    let status = output(At::Tree(tree), &["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"], None)?;
+    if !only_staged(&String::from_utf8_lossy(&status)) {
+        return Ok(None);
+    }
+    // Only the `.gitignore` files count here. An exclude list of the user is unknown to a program that reads the folder.
+    if !others(tree, byproducts)?.is_empty() {
+        return Ok(None);
+    }
+    if status.is_empty() {
+        return git(At::Tree(tree), &["rev-parse", "--verify", "HEAD^{tree}"]).map(Some);
+    }
+    // `git write-tree` locks the index that it reads. It gets a copy, so that it never stands in
+    // the way of a git command of the user or of a second call.
+    let copy = std::env::temp_dir().join(format!("scratchcrew-files-index-{}", random_hex(6)));
+    std::fs::copy(tree.git_dir.join("index"), &copy).with_context(|| format!("cannot copy the git index of {}", tree.work.display()))?;
+    let made = run(At::Tree(tree), &["write-tree"], Some(&copy));
+    #[expect(clippy::let_underscore_must_use, reason = "a temporary file that stays does not change the tree")]
+    let _ = std::fs::remove_file(&copy);
+    match made? {
+        (0, tree_id, _) => Ok(Some(tree_id)),
+        (_, _, error) => bail!("git write-tree failed in {}: {error}", tree.work.display()),
+    }
+}
+
+/// The folders of the submodules of a work tree, as its index names them.
+pub(crate) fn submodules(tree: &Tree) -> Result<Vec<PathBuf>> {
+    let staged = output(At::Tree(tree), &["ls-files", "--stage", "-z"], None)?;
+    let staged = String::from_utf8_lossy(&staged);
+    Ok(staged.split('\0').filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t')).map(|(_, path)| tree.work.join(path)).collect())
+}
+
+/// The files of a work tree that git does not track and that no `.gitignore` leaves out, as git
+/// prints them. Without `byproducts`, the byproducts of tools are left out too.
+fn others(tree: &Tree, byproducts: bool) -> Result<Vec<u8>> {
+    let list = ["ls-files", "--others", "--exclude-per-directory=.gitignore", "--directory", "--no-empty-directory", "-z"];
+    if byproducts {
+        return output(At::Tree(tree), &list, None);
+    }
+    let excluded = std::env::temp_dir().join(format!("scratchcrew-files-exclude-{}", random_hex(6)));
+    std::fs::write(&excluded, BYPRODUCTS).context("cannot write the list of byproducts")?;
+    let exclude = format!("--exclude-from={}", excluded.display());
+    let found = output(At::Tree(tree), &[&list[..], &[exclude.as_str()]].concat(), None);
+    #[expect(clippy::let_underscore_must_use, reason = "a temporary file that stays does not change the list")]
+    let _ = std::fs::remove_file(&excluded);
+    found
+}
+
+/// True if each entry of `git status --porcelain -z --no-renames` is a staged change alone: the
+/// second letter of its state, which stands for the work tree, is a space.
+fn only_staged(status: &str) -> bool {
+    status.split('\0').filter(|entry| !entry.is_empty()).all(|entry| entry.as_bytes().get(1) == Some(&b' '))
+}
+
 /// Merge `theirs` into a work tree, so that its worker can resolve a conflict with the work of
 /// other tasks. `base` is the commit that the work tree started from. The merge compares the work
 /// tree and `theirs`, both as commits on `base`, so it sees only what changed since then and not
@@ -473,6 +533,63 @@ mod tests {
 
     fn sh(folder: &Path, arguments: &[&str]) -> String {
         git(At::Repo(folder), arguments).unwrap()
+    }
+
+    #[test]
+    fn only_staged_changes_leave_the_files_as_the_index_has_them() {
+        for (status, staged, why) in [
+            ("", true, "no change"),
+            ("M  a.txt\0A  new file.txt\0D  gone.txt\0", true, "staged changes"),
+            (" M a.txt\0", false, "a change that is not staged"),
+            ("M  a.txt\0MM b.txt\0", false, "a file changed again after it was staged"),
+            ("AD b.txt\0", false, "a staged file that is gone"),
+            ("UU a.txt\0", false, "a conflict"),
+            ("?? new.txt\0", false, "an untracked file"),
+            ("x", false, "a line of another form"),
+        ] {
+            assert_eq!(only_staged(status), staged, "{why}");
+        }
+    }
+
+    #[test]
+    fn the_files_of_two_work_trees_are_the_same_by_their_git_tree() {
+        let root = std::env::temp_dir().join(format!("scratchcrew-files-tree-{}", random_hex(6)));
+        let (repo, base) = (root.join("repo"), root.join("trees"));
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q"]);
+        std::fs::write(repo.join(".gitignore"), "out/\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "start"]);
+        let files = |work: &Path| files_tree(&Tree::of(&repo, work).unwrap(), true).unwrap();
+        let committed = files(&repo).expect("a checkout without changes");
+        assert_eq!(committed, sh(&repo, &["rev-parse", "HEAD^{tree}"]));
+        // A staged change, as `scratchcrew take` leaves it, and a work tree that starts from it.
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        assert_eq!(files(&repo), None, "a change that is not staged");
+        sh(&repo, &["add", "a.txt"]);
+        let staged = files(&repo).expect("only staged changes");
+        assert_ne!(staged, committed);
+        let work = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
+        assert_eq!(files(&work), Some(staged.clone()), "the work tree holds the staged files as a commit");
+        // What a `.gitignore` leaves out does not count. Any other new file does, also an empty folder's file.
+        std::fs::create_dir_all(work.join("out")).unwrap();
+        std::fs::write(work.join("out/built.bin"), "x").unwrap();
+        assert_eq!(files(&work), Some(staged.clone()));
+        std::fs::write(work.join("new.txt"), "x").unwrap();
+        assert_eq!(files(&work), None, "an untracked file");
+        std::fs::remove_file(work.join("new.txt")).unwrap();
+        std::fs::write(work.join("a.txt"), "three\n").unwrap();
+        assert_eq!(files(&work), None, "a changed file");
+        std::fs::write(work.join("a.txt"), "two\n").unwrap();
+        assert_eq!(files(&work), Some(staged.clone()), "the same bytes again");
+        assert_eq!(submodules(&Tree::of(&repo, &work).unwrap()).unwrap(), Vec::<PathBuf>::new());
+        // A byproduct of a tool counts only on request.
+        std::fs::create_dir_all(work.join("__pycache__")).unwrap();
+        std::fs::write(work.join("__pycache__/a.pyc"), "x").unwrap();
+        assert_eq!(files(&work), None, "a byproduct that no .gitignore names");
+        assert_eq!(files_tree(&Tree::of(&repo, &work).unwrap(), false).unwrap(), Some(staged));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

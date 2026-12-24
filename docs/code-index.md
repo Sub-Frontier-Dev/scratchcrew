@@ -31,7 +31,27 @@ scratchcrew index --build
 
 The command prints the project names of the libraries. With `--build`, a provider can run the build tool of your repository, for example Gradle. This runs the build files of the project. Without `--build`, scratchcrew only reads files.
 
-Build the index again after a change of a build file. scratchcrew does this before each worker starts. A worker does it after a command that changed a build file. `scratchcrew run` and `scratchcrew take` do it when a change that they merge holds a build file.
+Build the index again after a change of a build file. scratchcrew does this before each worker starts, unless an index for the same files exists. See [what the start of a worker takes over](#what-the-start-of-a-worker-takes-over). A worker does it after a command that changed a build file. `scratchcrew run` and `scratchcrew take` do it when a change that they merge holds a build file.
+
+### What the start of a worker takes over
+
+A worker works in a new work tree. Its files are the files of your checkout, so scratchcrew builds no second index for them. The start of a worker takes over two things:
+
+- The code graph. The worker reads the graph of your checkout while both folders hold the same files. scratchcrew compares the two folders with git before and after each answer. An answer names the files of the work tree, never those of your checkout. At the first lookup after the worker changed a file, or after your checkout changed, scratchcrew builds the graph of the work tree and answers from it. If that build takes longer than a lookup may wait, the answer says that the index is still being built. That is another answer than "nothing found".
+- The list of libraries. The start takes the list that an earlier index of the repository made for the same build files with the same providers. A change of a build file in the work tree builds the list again.
+
+If the graph of your checkout is older than its files, the first start builds it again. The starts beside it wait for that one build. A start does not wait for a whole build of the index of your checkout, such as `scratchcrew index`. It then builds its own graph.
+
+A start builds its own index in these cases:
+
+- Your checkout holds a change that is not staged, or a file that git does not track and that no `.gitignore` names.
+- The work tree starts from other files than your checkout has. The copy of a reviewer is such a work tree, because it holds the change.
+- A submodule of your checkout or of the work tree holds files.
+- For the list: no earlier list fits the build files, or a build of now could make a better list. That is the case if a provider failed for the earlier list and no second build for the same build files failed in the same way, if it was made without the build tool while this start may run it, or if it was made while the [way to the web was closed](web-tools.md#when-the-web-does-not-answer) and that way is open now.
+
+A library that had no sources when the list was made stays without them for the workers that take the list over. After you changed something outside the build files that brings sources, such as a new toolchain, run `scratchcrew index --build` in the repository. The next starts take that list.
+
+The event log says for each start what it took over. See [Monitoring](monitoring.md).
 
 A project can build in a container image of its own, so that the libraries lie in the image and not on your computer. For such a project, a provider can read the libraries out of the image. See [Libraries in the image of a build](providers.md#libraries-in-the-image-of-a-build).
 

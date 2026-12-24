@@ -9,8 +9,15 @@ with open(os.path.join(here, "calls"), "a") as log:
     log.write(json.dumps({"tool": tool, **asked}) + "\n")
 known = os.path.join(here, "projects")
 rows = [line.split("\t") for line in open(known).read().splitlines() if line] if os.path.exists(known) else []
+saved = os.path.join(here, "answers", f"{tool}-{asked.get('project', '')}")
 if tool == "index_repository":
-    name = asked.get("name") or "repo"
+    # A test puts the file "by-folder" beside this program to name the project of a folder by that
+    # folder, as the real program does, and the file "slow" to make each build take a while.
+    folder = os.path.basename(asked.get("repo_path", "").rstrip("/"))
+    name = asked.get("name") or ("repo-" + folder if os.path.exists(os.path.join(here, "by-folder")) else "repo")
+    if os.path.exists(os.path.join(here, "slow")):
+        import time
+        time.sleep(1.5)
     open(known, "a").write(name + "\t" + asked.get("repo_path", "") + "\n")
     answer = {"project": name}
 elif tool == "list_projects" and asked.get("format") != "json":
@@ -21,9 +28,15 @@ elif tool == "list_projects":
 elif tool == "delete_project":
     open(known, "w").write("".join("\t".join(r) + "\n" for r in rows if r[0] != asked["project"]))
     answer = {"deleted": asked["project"]}
+elif tool == "index_status" and os.path.exists(os.path.join(here, "gone")):
+    # A test puts the file "gone" beside this program to make each project unknown.
+    print(json.dumps({"content": [{"type": "text", "text": json.dumps({"error": "project not found or not indexed"})}], "isError": True}))
+    sys.exit()
+elif tool == "get_code_snippet" and os.path.exists(saved):
+    print(json.dumps({"content": [{"type": "text", "text": open(saved).read()}]}))
+    sys.exit()
 elif tool in ("search_graph", "search_code"):
     project = asked.get("project", "")
-    saved = os.path.join(here, "answers", f"{tool}-{project}")
     cols = ["name", "label", "lines", "in", "out"]
     if asked.get("format") != "json":
         text = "results: 0  (cols: qn label file)\ntotal: 0\n"

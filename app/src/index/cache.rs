@@ -25,6 +25,10 @@ impl Copy {
     }
 }
 
+fn folder_id(folder: &Path) -> u64 {
+    super::hash(folder.as_os_str().as_encoded_bytes())
+}
+
 #[derive(Debug, Clone)]
 pub struct Layout {
     root: PathBuf,
@@ -53,6 +57,26 @@ impl Layout {
     /// The state of jobs: locks, logs and marks.
     pub fn state(&self) -> PathBuf {
         self.root.join("state")
+    }
+
+    /// The catalog of the index of a repository or of one of its work trees.
+    pub(crate) fn catalog(&self, tree: &Path) -> PathBuf {
+        self.repos().join(format!("{:016x}.json", folder_id(tree)))
+    }
+
+    /// The lock of the builds of the index of one work tree.
+    pub fn build_lock(&self, tree: &Path) -> PathBuf {
+        self.state().join(format!("build-{:016x}.lock", folder_id(tree)))
+    }
+
+    /// The lock of a start that builds the graph of the checkout for the work trees that read it.
+    pub(crate) fn graph_lock(&self, tree: &Path) -> PathBuf {
+        self.state().join(format!("graph-{:016x}.lock", folder_id(tree)))
+    }
+
+    /// The lock of a start that makes the list of libraries of a repository, by its shared git folder.
+    pub(crate) fn list_lock(&self, home: &Path) -> PathBuf {
+        self.state().join(format!("list-{:016x}.lock", folder_id(home)))
     }
 
     /// The download caches of the providers.
@@ -124,5 +148,9 @@ mod tests {
         assert_eq!(layout.clone_lock("src-h-o-r-v1"), PathBuf::from("/c/src/src-h-o-r-v1.clone.lock"));
         assert_eq!(Layout::project_of_folder("lib-x-1.made"), "lib-x-1", "a download belongs to its library");
         assert!(Layout::is_bookkeeping("src-h-o-r-v1.clone-id") && !Layout::is_bookkeeping("src-h-o-r-v1"));
+        assert_eq!(layout.catalog(Path::new("/w/tree")), PathBuf::from("/c/repos/1de73aa1052c80dc.json"));
+        assert_eq!(layout.build_lock(Path::new("/w/tree")), PathBuf::from("/c/state/build-1de73aa1052c80dc.lock"));
+        assert_eq!(layout.list_lock(Path::new("/w/tree")), PathBuf::from("/c/state/list-1de73aa1052c80dc.lock"));
+        assert_eq!(layout.graph_lock(Path::new("/w/tree")), PathBuf::from("/c/state/graph-1de73aa1052c80dc.lock"));
     }
 }

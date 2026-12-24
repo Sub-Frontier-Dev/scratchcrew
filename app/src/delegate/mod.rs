@@ -285,6 +285,8 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let step = Instant::now();
     let index = input::index(&worker, web)?;
     setup.index_ms = millis(step.elapsed());
+    let taken = input::index_start(&worker);
+    (setup.index_graph, setup.index_libraries) = (taken.map(|start| start.graph), taken.map(|start| start.libraries));
     let step = Instant::now();
     let room = sandbox::enter(&mut worker, &config.secret_variables())?;
     setup.sandbox_ms = millis(step.elapsed());

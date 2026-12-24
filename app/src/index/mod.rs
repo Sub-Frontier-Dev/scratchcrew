@@ -26,6 +26,7 @@ mod registry;
 pub mod related;
 pub mod session;
 pub mod source;
+pub mod takeover;
 
 use answer::{Made, Named, ToolAnswer};
 pub use catalog::{Catalog, Entry};
@@ -253,6 +254,11 @@ impl Indexer {
 
     pub async fn graph_text(&self, name: &str, input: Value) -> Result<String> {
         let text = self.run(name, input).await?.text().to_string();
+        Self::shown(name, text).await
+    }
+
+    /// The text of an answer as an agent reads it: a snippet gets the comment above its definition.
+    async fn shown(name: &str, text: String) -> Result<String> {
         if name != "get_code_snippet" {
             return Ok(text);
         }
@@ -350,14 +356,13 @@ impl Indexer {
 
     /// The file of the catalog of a work tree.
     pub(crate) fn list_file(&self, tree: &Path) -> PathBuf {
-        self.layout().repos().join(format!("{:016x}.json", hash(tree.as_os_str().as_encoded_bytes())))
+        self.layout().catalog(tree)
     }
 
     /// The lock of the builds of one work tree, between processes too. Two builds at once would drop
     /// the libraries of each other or fail on a folder that the other just made.
     async fn hold_tree(&self, tree: &Path) -> Result<crate::flock::Held> {
-        let name = format!("build-{:016x}.lock", hash(tree.as_os_str().as_encoded_bytes()));
-        let lock = crate::flock::open(&self.layout().state().join(name))?;
+        let lock = crate::flock::open(&self.layout().build_lock(tree))?;
         Ok(tokio::task::spawn_blocking(move || crate::flock::Held::wait(lock)).await??)
     }
 
@@ -525,7 +530,10 @@ impl Indexer {
         for entry in entries.flatten() {
             let Some(old) = read_json::<Catalog>(&entry.path()) else { continue };
             if !old.root.exists() {
-                if let Err(e) = self.graph("delete_project", json!({"project": old.project})).await {
+                // A work tree that read the graph of the checkout owns no project.
+                if old.lender.is_none()
+                    && let Err(e) = self.graph("delete_project", json!({"project": old.project})).await
+                {
                     tracing::debug!("cannot remove {}: {e:#}", old.project);
                 }
                 #[expect(clippy::let_underscore_must_use, reason = "a note that stays is read again by the next run of this function")]
@@ -565,12 +573,26 @@ impl Indexer {
     /// As `build`, with only the provider named `only` asked for a library from its registry.
     pub async fn build_from(self: &Arc<Self>, tree: &Path, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
         let _alone = self.hold_tree(tree).await?;
+        self.build_held(tree, wanted, only, build_in).await
+    }
+
+    /// As `build_from`, for a caller that holds the build lock of the work tree.
+    async fn build_held(self: &Arc<Self>, tree: &Path, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
         self.forget_removed().await;
-        let project = self.index_folder(tree, None).await?;
+        let graph = self.build_graph(tree).await?;
+        self.finish(tree, graph, wanted, only, build_in).await
+    }
+
+    /// The list of libraries of a work tree, built and written as its catalog with the graph `graph`.
+    async fn finish(self: &Arc<Self>, tree: &Path, graph: takeover::Graph, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
+        let build_in = build_in.filter(|folder| self.may_build_in(folder));
+        let build_files = self.list_key(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let managed = managed(&libraries);
         let (fetched, notes) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
-        let old = self.catalog(tree).map(|c| c.libraries).unwrap_or_default();
+        let old = self.catalog(tree);
+        let first_project = takeover::first_project(old.as_ref(), &graph);
+        let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
         let (mut entries, hits) = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
         let asked = answers(notes, wanted, &hits, &fetched, &entries);
@@ -578,7 +600,22 @@ impl Indexer {
         let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
         entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
         let fresh = self.fresh(tree, self.catalog(tree).map(|c| c.libraries).as_deref(), &entries);
-        let catalog = Catalog { root: tree.to_path_buf(), project, libraries: entries, problems, managed: managed.into_iter().collect(), asked, fresh, ..Default::default() };
+        let catalog = Catalog {
+            root: tree.to_path_buf(),
+            project: graph.project,
+            files: graph.files,
+            lender: graph.lender,
+            first_project,
+            libraries: entries,
+            problems,
+            managed: managed.into_iter().collect(),
+            build_files,
+            build_tool: build_in.is_some(),
+            web_closed: crate::reach::for_child().is_some(),
+            asked,
+            fresh,
+            ..Default::default()
+        };
         write_json(&self.list_file(tree), &catalog)?;
         let catalog = self.with_related(catalog);
         self.start_related(&catalog);

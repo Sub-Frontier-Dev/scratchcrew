@@ -1,0 +1,338 @@
+//! A work tree that takes over the graph and the list of libraries of the checkout of its
+//! repository: what a start builds, what a lookup reads, and when the work tree gets its own graph.
+//! With a made-up graph program. Needs python3 and git.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use scratchcrew::index::takeover::{Building, Origin, Start};
+use scratchcrew::index::{Catalog, Indexer};
+use scratchcrew::testing::Folder;
+use serde_json::{Value, json};
+
+const GRAPH: &str = include_str!("data/graph.py");
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let identity = ["-c", "user.name=test", "-c", "user.email=test@localhost"];
+    let done = Command::new("git").arg("-C").arg(folder).args(identity).args(arguments).output().unwrap();
+    assert!(done.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// A repository with one commit, a made-up graph program that names a project by its folder, a
+/// provider with one library and one build file, and the cache of the index.
+struct Bed {
+    root: Folder,
+    repo: PathBuf,
+    graph: Folder,
+    providers: Folder,
+    cache: Folder,
+}
+
+impl Bed {
+    fn new() -> Bed {
+        // The tests use a made-up graph program and are not about its memory limit.
+        // SAFETY: every test sets the same value, and no test reads it in another thread before.
+        unsafe { std::env::set_var("SCRATCHCREW_INDEX_MEMORY_MB", "0") };
+        let (root, graph, providers, cache) =
+            (Folder::new("scratchcrew-takeover"), Folder::new("scratchcrew-takeover"), Folder::new("scratchcrew-takeover"), Folder::new("scratchcrew-takeover"));
+        let repo = root.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "--quiet", "--initial-branch", "main"]);
+        std::fs::write(repo.join(".gitignore"), "out/\n").unwrap();
+        std::fs::write(repo.join("deps.x"), "one 1\n").unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/a.x"), "// What a Config holds.\nclass Config {}\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "--quiet", "-m", "start"]);
+        std::fs::write(graph.0.join("by-folder"), "").unwrap();
+        let library = cache.0.join("shared/fixtures/one");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::write(library.join("lib.x"), "fn one()").unwrap();
+        // One library with sources, and one that has none on this computer.
+        let line = format!(
+            r#"{{"ecosystem":"x","name":"one","version":"1","direct":true,"source":"{}"}}{}"#,
+            library.display(),
+            "\n".to_string() + r#"{"ecosystem":"x","name":"two","version":"1","direct":true,"missing":"not downloaded"}"#
+        );
+        let log = providers.0.join("calls");
+        providers.program("x", &format!("#!/bin/sh\necho \"$1\" >> {}\ncase \"$1\" in\nbuild-files) echo deps.x ;;\nlist) echo '{line}' ;;\nesac\n", log.display()));
+        Bed { root, repo, graph, providers, cache }
+    }
+
+    fn indexer(&self, limit: Option<Duration>) -> Arc<Indexer> {
+        Arc::new(Indexer {
+            tool: self.graph.program("graph", GRAPH),
+            cache: self.cache.0.clone(),
+            providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![self.providers.0.clone()] },
+            background: None,
+            answer_within: limit,
+            graph: Default::default(),
+            providers_for_workers: false,
+            sandbox: None,
+            worktrees: None,
+            caches: Default::default(),
+            secrets: Vec::new(),
+            online: Default::default(),
+        })
+    }
+
+    /// A new work tree of the repository at `start`, as a worker gets it.
+    fn tree(&self, name: &str, start: &str) -> PathBuf {
+        let tree = self.root.0.join("trees").join(name);
+        git(&self.repo, &["worktree", "add", "--quiet", "--detach", &tree.display().to_string(), start]);
+        tree
+    }
+
+    fn calls(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.graph.0.join("calls")).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// The folders whose graph the graph program built, in the order of the builds.
+    fn built(&self) -> Vec<String> {
+        let name = |call: &Value| Path::new(call["repo_path"].as_str().unwrap_or_default()).file_name().map(|n| n.to_string_lossy().into_owned());
+        self.calls().iter().filter(|c| c["tool"] == "index_repository" && c["name"].is_null()).filter_map(name).collect()
+    }
+
+    fn provider_calls(&self, call: &str) -> usize {
+        std::fs::read_to_string(self.providers.0.join("calls")).unwrap_or_default().lines().filter(|l| *l == call).count()
+    }
+
+    fn answer(&self, tool: &str, project: &str, text: &str) {
+        std::fs::create_dir_all(self.graph.0.join("answers")).unwrap();
+        std::fs::write(self.graph.0.join("answers").join(format!("{tool}-{project}")), text).unwrap();
+    }
+
+    fn home(&self) -> PathBuf {
+        self.repo.join(".git")
+    }
+}
+
+const BORROWED: Start = Start { graph: Origin::Borrowed, libraries: Origin::Borrowed };
+
+fn found(project: &str, name: &str, file: &str) -> String {
+    json!({"cols": ["name", "label", "lines", "in", "out"], "groups": [{"qn_prefix": format!("{project}.src"), "file": file, "rows": [[name, "Class", "2-2", 0, 0]]}], "total": 1})
+        .to_string()
+}
+
+/// The start of a worker in a new work tree builds nothing: it reads the graph of the checkout and
+/// takes its list of libraries. The lookups answer with the paths of the work tree.
+#[tokio::test]
+async fn a_new_work_tree_takes_over_the_graph_and_the_list_and_builds_nothing() {
+    let bed = Bed::new();
+    let indexer = bed.indexer(None);
+    let checkout = indexer.build(&bed.repo, &[], None).await.unwrap();
+    assert_eq!((checkout.project.as_str(), bed.built(), bed.provider_calls("list")), ("repo-repo", vec!["repo".to_string()], 1));
+
+    let tree = bed.tree("coder-1", "HEAD");
+    let (graph_calls, list_calls) = (bed.calls().len(), bed.provider_calls("list"));
+    let (catalog, start) = indexer.start(&tree, None).await.unwrap();
+    assert_eq!(start, BORROWED);
+    assert_eq!((bed.calls().len(), bed.provider_calls("list")), (graph_calls, list_calls), "the start asked neither the graph program nor a provider for a list");
+    assert_eq!((catalog.project.as_str(), catalog.root.as_path(), catalog.lender.as_deref()), ("repo-repo", tree.as_path(), Some(bed.repo.as_path())));
+    let projects: Vec<&str> = catalog.libraries.iter().filter_map(|e| e.project.as_deref()).collect();
+    assert_eq!(projects, ["lib-x-one-1"]);
+    let text = catalog.text();
+    assert!(text.contains("Not indexed: two 1 (not downloaded)"), "a library without sources stays named: {text}");
+    assert!(text.contains(&format!("Folder of this repository: {}", tree.display())) && !text.contains(&format!("{}\n", bed.repo.display())), "{text}");
+
+    // A search, and a snippet, whose file the graph program names in the checkout.
+    bed.answer("search_graph", "repo-repo", &found("repo-repo", "Config", "src/a.x"));
+    bed.answer(
+        "get_code_snippet",
+        "repo-repo",
+        &json!({"name": "Config", "file_path": bed.repo.join("src/a.x"), "start_line": 2, "end_line": 2, "source": "class Config {}\n"}).to_string(),
+    );
+    let looked = indexer.lookup_in(Some(&tree), &bed.home(), "Config").await.unwrap();
+    assert!(looked.contains("src.Config (Class) in repo-repo: src/a.x"), "{looked}");
+    let snippet = indexer.graph_text_in(Some(&tree), "get_code_snippet", json!({"project": "repo-repo", "qualified_name": "Config"})).await.unwrap();
+    assert!(snippet.contains(&format!("{}/src/a.x", tree.display())) && !snippet.contains(&format!("{}/src", bed.repo.display())), "{snippet}");
+    assert!(snippet.contains("What a Config holds"), "the comment above the definition, read in the work tree: {snippet}");
+    let found = indexer.find(&tree, &["Config".to_string()]).await.unwrap();
+    assert!(found.contains("\"Config\" is defined here"), "{found}");
+    assert_eq!(bed.built(), ["repo"], "no lookup built a graph");
+
+    // A second start in the same work tree, and a start in the checkout: all is there.
+    assert_eq!(indexer.start(&tree, None).await.unwrap().1, Start { graph: Origin::Borrowed, libraries: Origin::Kept });
+    assert_eq!(indexer.start(&bed.repo, None).await.unwrap().1, Start { graph: Origin::Kept, libraries: Origin::Kept });
+    assert_eq!((bed.built(), bed.provider_calls("list")), (vec!["repo".to_string()], list_calls));
+}
+
+/// A work tree reads the graph of the checkout only while both hold the files of that graph. The
+/// first lookup after a change of the work tree, or of the checkout, builds the graph of the work
+/// tree. A name that the worker learned for the first project then reaches its own graph.
+#[tokio::test]
+async fn a_lookup_after_a_change_builds_the_graph_of_the_work_tree() {
+    let bed = Bed::new();
+    let indexer = bed.indexer(None);
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let (changed, moved, lost) = (bed.tree("coder-1", "HEAD"), bed.tree("coder-2", "HEAD"), bed.tree("coder-3", "HEAD"));
+    for tree in [&changed, &moved, &lost] {
+        assert_eq!(indexer.start(tree, None).await.unwrap().1, BORROWED);
+    }
+    bed.answer("search_graph", "repo-repo", &found("repo-repo", "Old", "src/a.x"));
+    bed.answer("search_graph", "repo-coder-1", &found("repo-coder-1", "Mine", "src/new.x"));
+
+    // A snippet whose file the work tree does not have gets no path of the checkout: the own graph answers.
+    bed.answer("get_code_snippet", "repo-repo", &json!({"file_path": bed.root.0.join("repo/out/built.x"), "start_line": 1}).to_string());
+    let snippet = indexer.graph_text_in(Some(&lost), "get_code_snippet", json!({"project": "repo-repo", "qualified_name": "Built"})).await.unwrap();
+    assert!(!snippet.contains("repo/out"), "{snippet}");
+    assert_eq!(bed.built(), ["repo", "coder-3"]);
+
+    // The worker writes a file. Its name is in no graph of the checkout.
+    std::fs::write(changed.join("src/new.x"), "class Mine {}\n").unwrap();
+    let looked = indexer.lookup_in(Some(&changed), &bed.home(), "Mine").await.unwrap();
+    assert!(looked.contains("src.Mine (Class) in repo-coder-1: src/new.x"), "{looked}");
+    assert_eq!(bed.built(), ["repo", "coder-3", "coder-1"]);
+    let own = indexer.catalog(&changed).unwrap();
+    assert_eq!((own.project.as_str(), own.lender, own.first_project.as_deref(), own.libraries.len()), ("repo-coder-1", None, Some("repo-repo"), 2));
+    indexer.graph_text_in(Some(&changed), "search_graph", json!({"project": "repo-repo", "name_pattern": "Mine", "qualified_name": "repo-repo.src.Mine"})).await.unwrap();
+    let last = bed.calls().pop().unwrap();
+    assert_eq!((last["project"].as_str(), last["qualified_name"].as_str()), (Some("repo-coder-1"), Some("repo-coder-1.src.Mine")), "the first project names the own graph now");
+    assert_eq!(bed.built().len(), 3, "a lookup in the own graph builds nothing");
+
+    // The checkout moves on, as after a merge. Its graph is no longer that of the other work tree.
+    std::fs::write(bed.repo.join("src/a.x"), "class Config { int more; }\n").unwrap();
+    git(&bed.repo, &["commit", "--quiet", "-am", "more"]);
+    assert_eq!(bed.built().len(), 3);
+    let found = indexer.find(&moved, &["Old".to_string()]).await.unwrap();
+    assert!(found.contains("no project of the index defines a type \"Old\""), "the graph of the work tree, not the one of the checkout: {found}");
+    assert_eq!(bed.built(), ["repo", "coder-3", "coder-1", "coder-2"]);
+    assert_eq!(indexer.catalog(&moved).unwrap().lender, None);
+
+    // A graph of the checkout that the graph program no longer has gives no empty result either.
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let gone = bed.tree("coder-4", "HEAD");
+    assert_eq!(indexer.start(&gone, None).await.unwrap().1, BORROWED);
+    std::fs::write(bed.graph.0.join("gone"), "").unwrap();
+    indexer.lookup_in(Some(&gone), &bed.home(), "Old").await.unwrap();
+    assert_eq!(bed.built().last().map(String::as_str), Some("coder-4"));
+}
+
+/// A start borrows only what holds exactly its files. Each other start builds as before.
+#[tokio::test]
+async fn a_start_that_is_not_at_the_files_of_the_checkout_builds_its_own_graph() {
+    let bed = Bed::new();
+    let indexer = bed.indexer(None);
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let built = |start: Start| (start.graph, start.libraries);
+
+    // A copy that holds a change as a commit, as a reviewer gets it: the list fits, the graph does not.
+    let tree = bed.tree("coder-1", "HEAD");
+    std::fs::write(tree.join("src/a.x"), "class Changed {}\n").unwrap();
+    git(&tree, &["commit", "--quiet", "-am", "the change of a worker"]);
+    git(&tree, &["tag", "change"]);
+    let copy = bed.tree("reviewer-1", "change");
+    assert_eq!(built(indexer.start(&copy, None).await.unwrap().1), (Origin::Built, Origin::Borrowed));
+
+    // A given work tree with a change that is not committed, and one with a new build file.
+    let given = bed.tree("coder-2", "HEAD");
+    std::fs::write(given.join("src/more.x"), "class More {}\n").unwrap();
+    assert_eq!(built(indexer.start(&given, None).await.unwrap().1), (Origin::Built, Origin::Borrowed));
+    let lists = bed.provider_calls("list");
+    let other_build = bed.tree("coder-3", "HEAD");
+    std::fs::write(other_build.join("deps.x"), "one 1\ntwo 2\n").unwrap();
+    assert_eq!(built(indexer.start(&other_build, None).await.unwrap().1), (Origin::Built, Origin::Built));
+    assert_eq!(bed.provider_calls("list"), lists + 1);
+
+    // A checkout with a file that is not committed lends no graph. A file that git ignores does not count.
+    std::fs::create_dir_all(bed.repo.join("out")).unwrap();
+    std::fs::write(bed.repo.join("out/built.x"), "x").unwrap();
+    assert_eq!(indexer.start(&bed.tree("coder-4", "HEAD"), None).await.unwrap().1, BORROWED);
+    std::fs::write(bed.repo.join("notes.x"), "x").unwrap();
+    assert_eq!(built(indexer.start(&bed.tree("coder-5", "HEAD"), None).await.unwrap().1), (Origin::Built, Origin::Borrowed));
+    assert_eq!(bed.built(), ["repo", "reviewer-1", "coder-2", "coder-3", "coder-5"]);
+
+    // A provider that fails once can work the next time, so its list is not taken. After a second
+    // build with the same failure, the next start takes the list with its problem.
+    bed.providers.program("y", "#!/bin/sh\n[ \"$1\" = list ] || exit 0\necho 'no toolchain' >&2\nexit 1\n");
+    std::fs::remove_file(bed.repo.join("notes.x")).unwrap();
+    for (name, libraries) in [("coder-6", Origin::Built), ("coder-7", Origin::Built), ("coder-8", Origin::Borrowed)] {
+        let (catalog, start) = indexer.start(&bed.tree(name, "HEAD"), None).await.unwrap();
+        assert_eq!((start.graph, start.libraries), (Origin::Borrowed, libraries), "{name}");
+        assert!(catalog.text().contains("Problem: provider y:") && catalog.text().contains("no toolchain"), "{name}: {}", catalog.text());
+    }
+    std::fs::remove_file(bed.providers.0.join("y")).unwrap();
+
+    // A start does not wait for a whole build of the index of the checkout: it builds its own graph.
+    std::fs::write(bed.repo.join("src/c.x"), "class Late {}\n").unwrap();
+    git(&bed.repo, &["add", "-A"]);
+    let whole_build = scratchcrew::flock::Held::wait(scratchcrew::flock::open(&indexer.layout().build_lock(&bed.repo)).unwrap()).unwrap();
+    assert_eq!(indexer.start(&bed.tree("coder-9", "HEAD"), None).await.unwrap().1.graph, Origin::Built, "the checkout has staged files that the work tree lacks");
+    git(&bed.repo, &["commit", "--quiet", "-m", "late"]);
+    assert_eq!(indexer.start(&bed.tree("coder-10", "HEAD"), None).await.unwrap().1.graph, Origin::Built, "a whole build of the checkout runs");
+    drop(whole_build);
+    assert_eq!(indexer.start(&bed.tree("coder-11", "HEAD"), None).await.unwrap().1.graph, Origin::Borrowed);
+
+    // A work tree that is gone, and that read the graph of the checkout, takes no project with it.
+    git(&bed.repo, &["worktree", "remove", "--force", &bed.root.0.join("trees/coder-4").display().to_string()]);
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let deleted: Vec<String> = bed.calls().iter().filter(|c| c["tool"] == "delete_project").filter_map(|c| c["project"].as_str().map(String::from)).collect();
+    assert!(deleted.is_empty(), "{deleted:?}");
+    assert!(indexer.catalog(&bed.root.0.join("trees/coder-4")).is_none());
+}
+
+/// Starts at once in new work trees, while the graph of the checkout is older than its files: one
+/// start builds the index of the checkout, and all take it over. No start builds a graph of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn starts_at_once_build_the_graph_of_the_checkout_once() {
+    let bed = Bed::new();
+    let indexer = bed.indexer(None);
+    let trees: Vec<PathBuf> = (1..=5).map(|n| bed.tree(&format!("coder-{n}"), "HEAD")).collect();
+    let starts: Vec<_> = trees
+        .iter()
+        .map(|tree| {
+            let (indexer, tree) = (indexer.clone(), tree.clone());
+            tokio::spawn(async move { indexer.start(&tree, None).await.map(|(_, start)| start) })
+        })
+        .collect();
+    for start in starts {
+        assert_eq!(start.await.unwrap().unwrap(), BORROWED);
+    }
+    assert_eq!((bed.built(), bed.provider_calls("list")), (vec!["repo".to_string()], 1), "the checkout had no index: one build of it, with one list");
+
+    // The checkout gets a commit. The next starts build its graph again, once, and keep its list.
+    std::fs::write(bed.repo.join("src/b.x"), "class Next {}\n").unwrap();
+    git(&bed.repo, &["add", "-A"]);
+    git(&bed.repo, &["commit", "--quiet", "-m", "next"]);
+    let trees: Vec<PathBuf> = (6..=9).map(|n| bed.tree(&format!("coder-{n}"), "HEAD")).collect();
+    let starts: Vec<_> = trees
+        .iter()
+        .map(|tree| {
+            let (indexer, tree) = (indexer.clone(), tree.clone());
+            tokio::spawn(async move { indexer.start(&tree, None).await.map(|(_, start)| start) })
+        })
+        .collect();
+    for start in starts {
+        assert_eq!(start.await.unwrap().unwrap(), BORROWED);
+    }
+    assert_eq!((bed.built(), bed.provider_calls("list")), (vec!["repo".to_string(), "repo".to_string()], 1));
+}
+
+/// A lookup that would wait longer for the graph of its work tree than it may says that the index
+/// is still being built, which is another answer than an empty result. The build goes on, and a
+/// later lookup answers from the graph of the work tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lookup_does_not_wait_longer_than_its_limit_for_the_graph_of_its_work_tree() {
+    let bed = Bed::new();
+    let patient = bed.indexer(None);
+    patient.build(&bed.repo, &[], None).await.unwrap();
+    let tree = bed.tree("coder-1", "HEAD");
+    patient.start(&tree, None).await.unwrap();
+    std::fs::write(tree.join("src/new.x"), "class Mine {}\n").unwrap();
+    std::fs::write(bed.graph.0.join("slow"), "").unwrap();
+    let short = bed.indexer(Some(Duration::from_millis(200)));
+    let error = short.lookup_in(Some(&tree), &bed.home(), "Mine").await.unwrap_err();
+    let building = error.downcast_ref::<Building>().unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(building.folder, tree);
+    let error = short.graph_text_in(Some(&tree), "search_graph", json!({"project": "repo-repo", "name_pattern": "Mine"})).await.unwrap_err();
+    assert!(error.downcast_ref::<Building>().is_some(), "{error:#}");
+    // The build went on beside the answers.
+    let catalog: Catalog = patient.settled(&tree).await.unwrap().unwrap();
+    assert_eq!((catalog.project.as_str(), catalog.lender), ("repo-coder-1", None));
+    std::fs::remove_file(bed.graph.0.join("slow")).unwrap();
+    let looked = short.lookup_in(Some(&tree), &bed.home(), "Mine").await.unwrap();
+    assert!(looked.contains("no definition"), "an empty result of the own graph: {looked}");
+    assert_eq!(bed.built(), ["repo", "coder-1"]);
+}

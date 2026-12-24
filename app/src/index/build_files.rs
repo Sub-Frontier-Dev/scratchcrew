@@ -1,5 +1,6 @@
 //! The build files of a work folder, by the name patterns of the providers. This module owns the
-//! walk that finds them. The notes of the code index use the stamp to see a change in one folder.
+//! walk that finds them. The notes of the code index use the stamp to see a change in one folder,
+//! and the takeover of a list of libraries uses the digest to compare two folders.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,35 @@ pub(super) fn build_stamp(folder: &Path, patterns: &[String]) -> String {
     stamp
 }
 
+/// The most bytes of one build file that the digest reads.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
+
+/// A number for the build files of the folder: the path below the folder and the bytes of each.
+/// Two work trees of a repository with the same digest have the same build files. None without a
+/// pattern, and for a build file that is no plain file of a usual size: a link could lead anywhere.
+pub(super) fn build_digest(folder: &Path, patterns: &[String]) -> Option<String> {
+    if patterns.is_empty() {
+        return None;
+    }
+    let mut files = Vec::new();
+    build_files(folder, DEPTH, patterns, &mut files);
+    let mut all = Vec::new();
+    for path in files {
+        // A file that cannot be read gives no digest, so the caller builds its own list.
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MOST_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        all.extend_from_slice(path.strip_prefix(folder).ok()?.as_os_str().as_encoded_bytes());
+        all.push(0);
+        all.extend_from_slice(bytes.len().to_string().as_bytes());
+        all.push(0);
+        all.extend_from_slice(&bytes);
+    }
+    Some(format!("{:016x}", super::hash(&all)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +93,31 @@ mod tests {
         let stamp = build_stamp(&root.join("work"), &["*.rockspec".into()]);
         assert!(stamp.contains("app-1.0.rockspec") && !stamp.contains("Cargo.toml") && !stamp.contains("pom.xml"), "{stamp}");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn two_folders_with_the_same_build_files_have_the_same_digest() {
+        let root = crate::testing::Folder::new("scratchcrew-digest");
+        let patterns = ["pom.xml".to_string()];
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(root.0.join(name).join("sub")).unwrap();
+            std::fs::write(root.0.join(name).join("sub/pom.xml"), "<a/>").unwrap();
+            std::fs::write(root.0.join(name).join("code.x"), name).unwrap();
+        }
+        let digest = |name: &str| build_digest(&root.0.join(name), &patterns);
+        let same = digest("one").expect("plain build files");
+        assert_eq!(digest("two"), Some(same.clone()), "the folder and the other files do not count");
+        assert_eq!(build_digest(&root.0.join("one"), &[]), None, "no provider names a build file");
+        std::fs::write(root.0.join("two/sub/pom.xml"), "<b/>").unwrap();
+        assert_ne!(digest("two"), Some(same.clone()), "other bytes");
+        std::fs::write(root.0.join("two/sub/pom.xml"), "<a/>").unwrap();
+        std::fs::write(root.0.join("two/pom.xml"), "<a/>").unwrap();
+        assert_ne!(digest("two"), Some(same.clone()), "one more build file");
+        std::fs::remove_file(root.0.join("two/pom.xml")).unwrap();
+        std::fs::rename(root.0.join("two/sub"), root.0.join("two/other")).unwrap();
+        assert_ne!(digest("two"), Some(same), "the same bytes at another path");
+        std::fs::remove_file(root.0.join("one/sub/pom.xml")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", root.0.join("one/sub/pom.xml")).unwrap();
+        assert_eq!(digest("one"), None, "a link is not read");
     }
 }

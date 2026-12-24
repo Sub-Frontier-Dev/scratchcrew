@@ -610,6 +610,11 @@ pub(crate) struct IndexArgs {
     /// work tree. Without it, as by hand, they run as they are
     #[arg(long)]
     pub(crate) for_worker: bool,
+    /// scratchcrew runs this at the start of a worker: take over the graph and the list of libraries
+    /// that exist for the files of the folder, build only the rest, and write what was taken over
+    /// into this file
+    #[arg(long, conflicts_with_all = ["library", "source", "related", "docs", "build"])]
+    pub(crate) start: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]

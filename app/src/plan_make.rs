@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use crate::config::Config;
 use crate::plan::PlanRole;
 use crate::plan_facts::{Proofs, with_proofs};
-use crate::plan_session::PlanSession;
+use crate::plan_marks::PlanSession;
 use crate::skeleton::{Choice, Form};
 use crate::stages::{STAGE_VAR, Stage};
 use crate::{plan_check, skeleton};
@@ -205,7 +205,7 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }
     }
-    let mark = parts.as_ref().map(skeleton::Parts::mark).unwrap_or_default();
+    let mark = parts.as_ref().map(crate::plan_marks::parts_mark).unwrap_or_default();
     Ok(Made { plan, found, mark, noted })
 }
 

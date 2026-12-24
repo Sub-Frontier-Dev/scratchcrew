@@ -288,15 +288,6 @@ impl Parts {
         self
     }
 
-    /// The line below a plan that keeps the number of its parts, so that a revision of the plan is
-    /// held to the same bound as its skeleton.
-    pub fn mark(&self) -> String {
-        match self.splits {
-            0 => format!("{PARTS_MARK}{} -->\n", self.count),
-            splits => format!("{PARTS_MARK}{} splits {splits} -->\n", self.count),
-        }
-    }
-
     /// The parts after a correction of the skeleton. A planner that is told that its plan has too
     /// many tasks for its parts can list more parts in place of fewer tasks, so the count of the
     /// first skeleton stays the most.
@@ -306,25 +297,9 @@ impl Parts {
             (first, again) => again.or(first),
         }
     }
-
-    pub fn of_plan(plan: &str) -> Option<Parts> {
-        let mark = plan.lines().find_map(|l| l.trim().strip_prefix(PARTS_MARK)?.strip_suffix("-->"))?;
-        let mut words = mark.split_whitespace();
-        let count: usize = words.next()?.parse().ok().filter(|n| *n > 0)?;
-        let splits = match (words.next(), words.next()) {
-            (Some("splits"), Some(n)) => n.parse().ok()?,
-            _ => 0,
-        };
-        Some(Parts::of(count).with_splits(splits))
-    }
-
-    pub fn is_mark(line: &str) -> bool {
-        line.trim_start().starts_with(PARTS_MARK)
-    }
 }
 
 const PARTS: &str = "Independent parts:";
-const PARTS_MARK: &str = "<!-- scratchcrew-parts ";
 
 pub(crate) fn list_item(line: &str) -> Option<&str> {
     let line = line.trim_start();
@@ -602,17 +577,11 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_of_the_parts_keeps_the_splits_that_reviews_asked_for() {
-        assert_eq!(Parts::of(2).mark(), "<!-- scratchcrew-parts 2 -->\n");
+    fn reviews_raise_the_splits_of_the_parts_at_most_to_their_count() {
         let split = Parts::of(2).with_splits(1).with_splits(1);
-        assert_eq!(split.mark(), "<!-- scratchcrew-parts 2 splits 2 -->\n");
-        assert_eq!(split.clone().with_splits(3).splits, 2, "at most as many splits as parts");
+        assert_eq!(split.splits, 2);
+        assert_eq!(split.with_splits(3).splits, 2, "at most as many splits as parts");
         assert_eq!(Parts::of(1).with_splits(4).splits, 1);
-        assert_eq!(Parts::of_plan(&format!("## Task 1: A\n{}", split.mark())), Some(split));
-        assert_eq!(Parts::of_plan("<!-- scratchcrew-parts 3 -->"), Some(Parts::of(3)));
-        for wrong in ["<!-- scratchcrew-parts 0 -->", "<!-- scratchcrew-parts 2 splits x -->", "<!-- scratchcrew-parts -->"] {
-            assert_eq!(Parts::of_plan(wrong), None, "{wrong}");
-        }
     }
 
     #[test]

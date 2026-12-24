@@ -19,8 +19,8 @@ use crate::plan::{Heading, sections, splice};
 use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
-use crate::plan_session::PlanSession;
-use crate::skeleton::{self, Parts};
+use crate::plan_marks::{self, PlanSession, parts_mark, rounds_mark, rounds_of};
+use crate::skeleton;
 use crate::{plan_fix, prompts};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,21 +29,11 @@ pub struct Revised {
     pub done: bool,
 }
 
-const ROUNDS_MARK: &str = "<!-- scratchcrew-revisions ";
-
-fn rounds_of(plan: &str) -> u32 {
-    plan.lines().find_map(|l| l.trim().strip_prefix(ROUNDS_MARK)?.strip_suffix("-->")?.trim().parse().ok()).unwrap_or(0)
-}
-
-fn rounds_mark(rounds: u32) -> String {
-    format!("{ROUNDS_MARK}{rounds} -->\n")
-}
-
 /// The plan without the section of its check, its session line and its mark of rounds: the part
 /// that the planner wrote.
 pub(crate) fn written(plan: &str) -> String {
     let kept: String = sections(plan).iter().filter(|s| !matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SECTION))).map(|s| s.text).collect();
-    PlanSession::strip(&kept).split_inclusive('\n').filter(|l| !l.trim_start().starts_with(ROUNDS_MARK) && !Parts::is_mark(l)).collect()
+    plan_marks::without_marks(&kept)
 }
 
 pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
@@ -110,7 +100,7 @@ fn revise_with(
     for split in splits.iter().filter(|s| s.refused.is_some()) {
         eprintln!("scratchcrew plan revise: the finding that asks to split Task {} allows no more task: {}", split.task, split.refused.as_deref().unwrap_or_default());
     }
-    let parts = Parts::of_plan(&plan).map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
+    let parts = plan_marks::parts_of(&plan).map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
     let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
     let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
     let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
@@ -144,7 +134,7 @@ fn revise_with(
     let done = plan_check::check_review(&revised, &review).is_empty();
     let line = session.map(|s| format!("{}\n", s.line())).unwrap_or_default();
     // The session line stays the last line, where the readers of a plan expect it.
-    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1) + &parts.map(|p| p.mark()).unwrap_or_default()), done })
+    Ok(Revised { text: format!("{}\n{}\n{}{line}", revised.trim_end(), found.section(), rounds_mark(rounds + 1) + &parts.as_ref().map(parts_mark).unwrap_or_default()), done })
 }
 
 #[cfg(test)]
@@ -152,6 +142,7 @@ mod tests {
     use super::*;
     use crate::plan::splice::tests::PLAN;
     use crate::plan_check::Findings;
+    use crate::skeleton::Parts;
 
     const SESSION: &str = "<!-- scratchcrew-session session-old /w/repo /w/goal.md -->";
     const REVIEW: &str = "Status: done\n\n**1. must fix \u{2014} plan.md:72 \u{2014} the session dedup rule fails both directions.**\n\
@@ -194,9 +185,13 @@ mod tests {
     #[test]
     fn a_plan_gets_at_most_the_rounds_of_review_that_the_setting_allows() {
         let first = revise_after(None, 5).unwrap();
-        assert!(first.text.ends_with(&format!("<!-- scratchcrew-revisions 1 -->\n{SESSION}\n")) && first.text.matches(ROUNDS_MARK).count() == 1, "{}", first.text);
+        assert!(
+            first.text.ends_with(&format!("<!-- scratchcrew-revisions 1 -->\n{SESSION}\n")) && first.text.matches("<!-- scratchcrew-revisions ").count() == 1,
+            "{}",
+            first.text
+        );
         assert_eq!(rounds_of(&first.text), 1);
-        assert!(!written(&first.text).contains(ROUNDS_MARK), "the planner does not see the mark");
+        assert!(!written(&first.text).contains("scratchcrew-revisions"), "the planner does not see the mark");
         assert!(revise_after(Some(4), 5).unwrap().text.contains("<!-- scratchcrew-revisions 5 -->\n"));
         for (done, most) in [(Some(5), 5), (Some(7), 5), (None, 0), (Some(1), 1)] {
             let error = revise_after(done, most).unwrap_err().to_string();
@@ -265,7 +260,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", crate::config::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
-        let mark = parts.map(|n| Parts::of(n).mark()).unwrap_or_default();
+        let mark = parts.map(|n| parts_mark(&Parts::of(n))).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
         std::fs::write(&review, review_text).unwrap();
         let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };

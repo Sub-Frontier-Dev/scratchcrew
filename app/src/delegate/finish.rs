@@ -11,7 +11,7 @@ use super::session::Usage;
 use super::turns::{LIMIT_REACHED, Session};
 use super::{Worker, input, planner, say, session};
 use crate::events::{self, Event};
-use crate::plan_session::PlanSession;
+use crate::plan_marks::PlanSession;
 use crate::prompts::Parts;
 use crate::report::{self, Outcome};
 use crate::{git, review_task};

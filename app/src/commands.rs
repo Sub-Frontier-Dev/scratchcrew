@@ -218,7 +218,8 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     let proxy = if config.web_cache.enabled {
         let listen = &config.web_cache.listen;
         let proxy_listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
-        let options = scratchcrew::webcache::Options::from_config(config)?;
+        let graph_tool = index::Indexer::from_env(Default::default())?.tool;
+        let options = scratchcrew::webcache::Options::from_config(config, graph_tool, index::memory::refuses_jobs)?;
         tracing::info!("web cache proxy at http://{listen}");
         // A failed proxy stops only itself. Workers that start later get no proxy then.
         let stop = cancel.child_token();

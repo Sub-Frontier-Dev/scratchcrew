@@ -495,14 +495,24 @@ fn without_other_projects(text: &str) -> String {
     }
 }
 
+/// The counts in the JSON answer of a search of the graph program. The program owns the format, so
+/// each field may be missing.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Found {
+    total: Value,
+    total_results: Value,
+    files: Value,
+}
+
 /// True if a search of the graph program found nothing. An agent picks the form of the answer:
 /// JSON, or the text form, which has a line such as "total: 0".
 fn found_nothing(name: &str, text: &str) -> bool {
-    let answer: Value = serde_json::from_str(text).unwrap_or_default();
-    let zero = |key: &str| answer[key] == json!(0) || text.lines().any(|line| line.trim() == format!("{key}: 0"));
+    let answer: Found = serde_json::from_str(text).unwrap_or_default();
+    let zero = |count: &Value, key: &str| *count == json!(0) || text.lines().any(|line| line.trim() == format!("{key}: 0"));
     match name {
-        "search_graph" => zero("total"),
-        "search_code" => zero("total_results") || answer["files"] == json!([]),
+        "search_graph" => zero(&answer.total, "total"),
+        "search_code" => zero(&answer.total_results, "total_results") || answer.files == json!([]),
         _ => false,
     }
 }
@@ -802,6 +812,19 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, cancel: Can
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_search_is_found_in_the_json_and_in_the_text_form_of_the_answer() {
+        // The JSON forms as the graph program gives them, with fields that this check does not read.
+        assert!(found_nothing("search_graph", r#"{"total":0,"results":[],"has_more":false}"#));
+        assert!(!found_nothing("search_graph", r#"{"total":2,"results":[{"name":"A"},{"name":"B"}],"has_more":false}"#));
+        assert!(found_nothing("search_code", r#"{"total_results":0,"files":[]}"#) && found_nothing("search_code", r#"{"files":[]}"#));
+        assert!(!found_nothing("search_code", r#"{"total_results":3,"files":[{"path":"a.rs"}]}"#));
+        for odd in ["[]", "\"total: 1\"", "{\"total\":\"0\"}", "no json"] {
+            assert!(!found_nothing("search_graph", odd), "{odd}");
+        }
+        assert!(!found_nothing("get_code_snippet", r#"{"total":0}"#), "another tool has no count to read");
+    }
     use index::memory::Refused;
 
     #[test]

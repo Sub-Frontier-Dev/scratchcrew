@@ -5,6 +5,7 @@
 //! sources are. `scratchcrew` gives the graph tool a clean copy of each library and keeps a list of the
 //! project names for the agents. It knows no language.
 
+mod answer;
 mod bring;
 pub mod cache;
 mod catalog;
@@ -24,6 +25,7 @@ pub mod related;
 pub mod session;
 pub mod source;
 
+use answer::{Made, Named, ToolAnswer};
 pub use catalog::{Catalog, Entry};
 use copy::{ALWAYS_OUT, copy_within};
 pub use copy::{big_slot, copy, is_large};
@@ -63,10 +65,6 @@ struct ProjectPage {
     projects: Vec<Listed>,
     #[serde(default)]
     has_more: bool,
-}
-
-fn text_of(answer: &Value) -> &str {
-    answer["content"][0]["text"].as_str().unwrap_or_default()
 }
 
 /// The answer for each wanted name after the notes: its projects, the ones from its package
@@ -234,12 +232,16 @@ impl Indexer {
     /// is asked for JSON: its other forms are text for people, which changes between versions.
     pub async fn graph(&self, name: &str, mut input: Value) -> Result<Value> {
         if session::READ_TOOLS.contains(&name) {
-            input["format"] = json!("json");
+            match &mut input {
+                Value::Object(fields) => drop(fields.insert("format".into(), json!("json"))),
+                Value::Null => input = json!({"format": "json"}),
+                Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => bail!("the input of the graph tool {name} is no JSON object"),
+            }
         }
         let answer = self.run(name, input).await?;
-        match answer.get("structuredContent") {
-            Some(content) => Ok(content.clone()),
-            None => serde_json::from_str(text_of(&answer)).context("the graph tool gave an unknown answer"),
+        match answer.structured {
+            Some(content) => Ok(content),
+            None => serde_json::from_str(answer.text()).context("the graph tool gave an unknown answer"),
         }
     }
 
@@ -248,14 +250,14 @@ impl Indexer {
     }
 
     pub async fn graph_text(&self, name: &str, input: Value) -> Result<String> {
-        let text = text_of(&self.run(name, input).await?).to_string();
+        let text = self.run(name, input).await?.text().to_string();
         if name != "get_code_snippet" {
             return Ok(text);
         }
         Ok(tokio::task::spawn_blocking(move || comments::added(text)).await?)
     }
 
-    async fn run(&self, name: &str, input: Value) -> Result<Value> {
+    async fn run(&self, name: &str, input: Value) -> Result<ToolAnswer> {
         // A job that builds a graph runs in the daemon of the graph program, which has a memory limit, so
         // that a job that does not fit fails alone.
         let building = name == "index_repository";
@@ -270,13 +272,14 @@ impl Indexer {
             return Err(memory::Refused(refusal).into());
         }
         if let Some(answer) = self.graph.call(&self.tool, name, &input).await {
-            if answer["isError"] == json!(true) {
-                bail!("the graph tool refused {name}: {}", text_of(&answer));
+            let answer = ToolAnswer::of(answer);
+            if answer.refused() {
+                bail!("the graph tool refused {name}: {}", answer.text());
             }
             return Ok(answer);
         }
         let stops_before = memory::stops(&daemon);
-        let what = input["repo_path"].as_str().unwrap_or(name).to_string();
+        let what = Named::deserialize(&input).unwrap_or_default().repo_path.0.unwrap_or_else(|| name.to_string());
         let mut child = tokio::process::Command::new(&self.tool)
             .args(["cli", "--json", name])
             .stdin(Stdio::piped())
@@ -296,8 +299,9 @@ impl Indexer {
             let errors = String::from_utf8_lossy(&output.stderr);
             format!("the graph tool gave no answer for {name}: {}", errors.lines().last().unwrap_or("no message"))
         })?;
-        if answer["isError"] == json!(true) {
-            bail!("the graph tool refused {name}: {}", text_of(&answer));
+        let answer = ToolAnswer::of(answer);
+        if answer.refused() {
+            bail!("the graph tool refused {name}: {}", answer.text());
         }
         Ok(answer)
     }
@@ -313,10 +317,7 @@ impl Indexer {
     pub(crate) async fn all_projects(&self, sizes: bool) -> Result<Vec<Listed>> {
         let mut all: Vec<Listed> = Vec::new();
         loop {
-            let mut input = json!({"limit": PROJECT_PAGE, "offset": all.len()});
-            if sizes {
-                input["detail"] = json!("stats");
-            }
+            let input = if sizes { json!({"limit": PROJECT_PAGE, "offset": all.len(), "detail": "stats"}) } else { json!({"limit": PROJECT_PAGE, "offset": all.len()}) };
             let page: ProjectPage = serde_json::from_value(self.graph("list_projects", input).await?).context("the graph program listed its projects in an unknown form")?;
             // A program that ignores the offset gives the same page again: the list ends there.
             let before = all.len();
@@ -332,16 +333,17 @@ impl Indexer {
     }
 
     async fn index_folder(&self, folder: &Path, name: Option<&str>) -> Result<String> {
-        let mut input = json!({"repo_path": folder, "mode": "full"});
-        if let Some(name) = name {
-            input["name"] = json!(name);
-        }
+        let input = match name {
+            Some(name) => json!({"repo_path": folder, "mode": "full", "name": name}),
+            None => json!({"repo_path": folder, "mode": "full"}),
+        };
         // The graph program needs many GB for a large folder, such as a standard library. Several of them
         // at once can fill the memory, also from several scratchcrew processes, so a large folder waits for a
         // free slot.
         let _slot = if is_large(folder) { Some(big_slot(&self.layout().state()).await?) } else { None };
         let answer = self.graph("index_repository", input).await?;
-        answer["project"].as_str().map(String::from).with_context(|| format!("indexing {} failed: {answer}", folder.display()))
+        let made = Made::deserialize(&answer).ok().and_then(|made| made.project.0);
+        made.with_context(|| format!("indexing {} failed: {answer}", folder.display()))
     }
 
     /// The file of the catalog of a work tree.

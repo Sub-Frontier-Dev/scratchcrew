@@ -8,10 +8,29 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
+
+/// One answer of the graph program to a request, in the form of JSON-RPC. The program owns the
+/// format, so a field that this reader does not know is passed over, and one that is missing is empty.
+#[derive(Deserialize)]
+struct Message {
+    #[serde(default)]
+    id: Value,
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(default)]
+    result: Value,
+}
+
+/// The answer of the graph program to `tools/list`.
+#[derive(Deserialize)]
+struct Tools {
+    tools: Vec<Value>,
+}
 
 /// The tools that only read a graph. Only these go to a running process.
 pub const READ_TOOLS: [&str; 9] =
@@ -59,14 +78,14 @@ impl Live {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await?;
         let wait = async {
             while let Some(line) = self.lines.next_line().await? {
-                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-                if message["id"] != json!(id) {
+                let Ok(message) = serde_json::from_str::<Message>(&line) else { continue };
+                if message.id != json!(id) {
                     continue;
                 }
-                if let Some(error) = message.get("error") {
+                if let Some(error) = message.error {
                     bail!("the graph program refused {method}: {error}");
                 }
-                return Ok(message["result"].clone());
+                return Ok(message.result);
             }
             bail!("the graph program ended")
         };
@@ -111,7 +130,7 @@ impl Pool {
     pub async fn tools(&self, tool: &Path) -> Vec<Value> {
         let listed = self.listed.get_or_try_init(|| async {
             let answer = self.request(tool, "tools/list", json!({})).await.ok_or(())?;
-            answer["tools"].as_array().cloned().ok_or(())
+            Tools::deserialize(&answer).map(|listed| listed.tools).map_err(|_no_list| ())
         });
         listed.await.cloned().unwrap_or_default()
     }
@@ -151,6 +170,20 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_of_the_graph_program_reads_with_and_without_the_fields_that_it_may_leave_out() {
+        // The lines as the program writes them: an answer, a refusal, a notice without an id, and a list of tools.
+        let answer: Message = serde_json::from_str(r#"{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ok"}],"isError":false}}"#).unwrap();
+        assert_eq!((answer.id, answer.error.is_none(), answer.result["isError"].clone()), (json!(3), true, json!(false)));
+        let refused: Message = serde_json::from_str(r#"{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"Method not found"}}"#).unwrap();
+        assert_eq!((refused.id, refused.error.map(|error| error["message"].clone()), refused.result), (json!(4), Some(json!("Method not found")), Value::Null));
+        let notice: Message = serde_json::from_str(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"later":1}}"#).unwrap();
+        assert_eq!(notice.id, Value::Null, "a line without an id answers no request");
+        let listed = json!({"tools": [{"name": "search_graph", "inputSchema": {"type": "object"}}], "nextCursor": "x"});
+        assert_eq!(Tools::deserialize(&listed).unwrap().tools.len(), 1);
+        assert!(Tools::deserialize(&json!({"tools": "none"})).is_err() && Tools::deserialize(&json!({})).is_err());
+    }
 
     /// A graph program that speaks MCP and answers each query with its own process id and a count.
     const SERVER: &str = r#"#!/usr/bin/env python3

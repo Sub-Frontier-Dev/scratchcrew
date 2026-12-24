@@ -275,6 +275,16 @@ fn add_helpers(workers: &mut Vec<Worker>, by_id: &mut HashMap<String, Arc<Sessio
     }
 }
 
+/// All of one worker: its view, each of its requests and, if asked for, its messages.
+#[derive(Serialize)]
+struct Detail {
+    #[serde(flatten)]
+    view: WorkerView,
+    request_list: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<Value>,
+}
+
 /// One part of an answer, as the list of the messages of a worker shows it.
 fn shown(part: &Part) -> String {
     match part {
@@ -536,8 +546,8 @@ impl Workers {
         let (workers, sessions) = self.workers();
         let (i, worker) = workers.iter().enumerate().find(|(_, w)| w.id == id)?;
         let session = sessions.get(id);
-        let mut out = serde_json::to_value(Self::views(&workers, &sessions, at, self.quiet).swap_remove(i)).ok()?;
-        let requests: Vec<Value> = Self::requests(worker, session)
+        let view = Self::views(&workers, &sessions, at, self.quiet).swap_remove(i);
+        let request_list: Vec<Value> = Self::requests(worker, session)
             .iter()
             .map(|r| {
                 let time = (r.done - r.sent).max(0.0);
@@ -546,11 +556,8 @@ impl Workers {
                        "output_per_second": if time > 0.0 { r.output as f64 / time } else { 0.0 }, "tools": r.tools})
             })
             .collect();
-        out["request_list"] = Value::Array(requests);
-        if messages {
-            out["messages"] = session.map(|s| self.messages(s, worker)).unwrap_or(Value::Null);
-        }
-        Some(out)
+        let messages = messages.then(|| session.map(|s| self.messages(s, worker)).unwrap_or(Value::Null));
+        serde_json::to_value(Detail { view, request_list, messages }).ok()
     }
 
     fn messages(&self, session: &Session, worker: &Worker) -> Value {
@@ -596,6 +603,22 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detail_of_a_worker_is_its_view_with_the_requests_and_the_messages_beside_its_fields() {
+        let view = WorkerView { id: "w-1".into(), role: "coder".into(), ..WorkerView::default() };
+        let requests = vec![json!({"sent": 1.0, "model": "m"})];
+        // The same object as before: the view as JSON, with the two fields put into it.
+        let mut want = serde_json::to_value(&view).unwrap();
+        want.as_object_mut().unwrap().insert("request_list".into(), Value::Array(requests.clone()));
+        let without = serde_json::to_value(Detail { view: view.clone(), request_list: requests.clone(), messages: None }).unwrap();
+        assert_eq!(serde_json::to_string(&without).unwrap(), serde_json::to_string(&want).unwrap());
+        for messages in [Value::Null, json!([{"who": "user", "text": "t"}])] {
+            want.as_object_mut().unwrap().insert("messages".into(), messages.clone());
+            let with = serde_json::to_value(Detail { view: view.clone(), request_list: requests.clone(), messages: Some(messages) }).unwrap();
+            assert_eq!(serde_json::to_string(&with).unwrap(), serde_json::to_string(&want).unwrap());
+        }
+    }
 
     #[test]
     fn a_worker_without_an_end_runs_only_while_its_delegate_runs() {

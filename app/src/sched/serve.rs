@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -207,9 +207,9 @@ fn problem(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({"error": {"message": text, "type": "scheduler_error"}}))).into_response()
 }
 
-async fn send(slot: &Slot, path: &str, mut body: Value) -> Result<reqwest::Response, String> {
+async fn send(slot: &Slot, path: &str, mut body: Map<String, Value>) -> Result<reqwest::Response, String> {
     let (node, id) = slot.scheduler.name_of(slot.spot);
-    body["model"] = Value::String(id);
+    body.insert("model".into(), Value::String(id));
     slot.scheduler.node_request(&node, reqwest::Method::POST, &format!("/v1/{path}")).json(&body).send().await.map_err(|e| format!("the node {node} did not answer: {e}"))
 }
 
@@ -229,7 +229,7 @@ fn relay(slot: Slot, response: reqwest::Response) -> Response {
 
 /// A streamed request that has to wait: answer at once and send comment lines,
 /// so that the client does not give up during a long load.
-fn wait_in_stream(ticket: Ticket, path: String, body: Value) -> Response {
+fn wait_in_stream(ticket: Ticket, path: String, body: Map<String, Value>) -> Response {
     let (out, input) = mpsc::channel::<Result<Bytes, std::io::Error>>(16);
     tokio::spawn(async move {
         let work = async {
@@ -272,7 +272,8 @@ fn wait_in_stream(ticket: Ticket, path: String, body: Value) -> Response {
 }
 
 async fn forward(State(me): State<Arc<Scheduler>>, Path(path): Path<String>, Json(body): Json<Value>) -> Response {
-    let Some(model) = body.get("model").and_then(Value::as_str).map(str::to_string) else {
+    // The body of a request for a model is a JSON object that names the model. The scheduler passes the rest on as it came.
+    let (Value::Object(body), Some(model)) = (body.clone(), body.get("model").and_then(Value::as_str).map(str::to_string)) else {
         return problem(StatusCode::BAD_REQUEST, "the request names no model");
     };
     if !me.brain().knows(&model) {
@@ -298,21 +299,25 @@ async fn forward(State(me): State<Arc<Scheduler>>, Path(path): Path<String>, Jso
     }
 }
 
-async fn plan(State(me): State<Arc<Scheduler>>, Json(demand): Json<Demand>) -> Json<Value> {
+/// The answer to an announced demand. A field without a value stays out. The fields stand in the
+/// order of the alphabet, as a JSON object of this program writes them.
+#[derive(serde::Serialize)]
+struct Planned {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    reason: String,
+}
+
+async fn plan(State(me): State<Arc<Scheduler>>, Json(demand): Json<Demand>) -> Json<Planned> {
     let answer = me.brain().announce(&demand, Instant::now());
     if demand.jobs > 0 {
         tracing::info!("plan {} x{}: {} ({})", demand.model, demand.jobs, answer.model.as_deref().unwrap_or("-"), answer.reason);
     }
     let size = answer.model.as_deref().and_then(|model| me.brain().context_window(model));
     me.pump();
-    let mut reply = json!({"reason": answer.reason});
-    if let Some(model) = answer.model {
-        reply["model"] = json!(model);
-    }
-    if let Some(size) = size {
-        reply["context_window"] = json!(size);
-    }
-    Json(reply)
+    Json(Planned { reason: answer.reason, model: answer.model, context_window: size })
 }
 
 async fn models(State(me): State<Arc<Scheduler>>) -> Json<Value> {
@@ -376,4 +381,20 @@ pub async fn serve(scheduler: Arc<Scheduler>, listener: tokio::net::TcpListener,
         _ = async { late.cancelled().await; tokio::time::sleep(Duration::from_secs(5)).await } => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_to_a_demand_is_written_as_before_with_and_without_a_model() {
+        // The object as it was built before: a JSON object with the fields put into it.
+        let mut want = json!({"reason": "it fits"});
+        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: None, context_window: None }).unwrap(), want.to_string());
+        want.as_object_mut().unwrap().insert("model".into(), json!("small"));
+        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: Some("small".into()), context_window: None }).unwrap(), want.to_string());
+        want.as_object_mut().unwrap().insert("context_window".into(), json!(8192));
+        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: Some("small".into()), context_window: Some(8192) }).unwrap(), want.to_string());
+    }
 }

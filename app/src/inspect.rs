@@ -129,7 +129,7 @@ pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections
 
 /// The state of the worker and its time, with what it waits for or what keeps it quiet.
 fn state_text(worker: &WorkerView, at: f64) -> String {
-    let word = serde_json::to_value(&worker.state).ok().and_then(|v| v["state"].as_str().map(str::to_string)).unwrap_or_default();
+    let word = worker.state.word();
     let all = minutes(worker.seconds);
     match (&worker.state, &worker.waits_for) {
         (WorkerState::Waiting, Some(wait)) => format!("{word} {} for {} {}, {all} in all", minutes(at - wait.since), wait.role, wait.id),

@@ -364,3 +364,29 @@ fn a_note_names_the_download_only_while_the_way_to_the_web_is_open() {
         assert_eq!(super::missing_note(&library, closed).as_deref(), expected, "{:?} {closed}", library.missing);
     }
 }
+
+#[test]
+fn an_answer_of_a_graph_tool_reads_in_each_form_that_the_program_gives() {
+    // The forms of an MCP tool result: text, structured content beside it, a refusal, and no content.
+    let text = super::ToolAnswer::of(serde_json::json!({"content": [{"type": "text", "text": "{\"total\":0}"}], "isError": false}));
+    assert_eq!((text.refused(), text.text(), text.structured.is_none()), (false, "{\"total\":0}", true));
+    let both = super::ToolAnswer::of(serde_json::json!({"content": [{"type": "text", "text": "t"}], "structuredContent": {"projects": []}, "_meta": {"later": 1}}));
+    assert_eq!((both.text(), both.structured.clone()), ("t", Some(serde_json::json!({"projects": []}))));
+    let refused = super::ToolAnswer::of(serde_json::json!({"content": [{"type": "text", "text": "unknown project"}], "isError": true}));
+    assert_eq!((refused.refused(), refused.text()), (true, "unknown project"));
+    for odd in [
+        serde_json::json!({}),
+        serde_json::json!({"content": []}),
+        serde_json::json!({"content": "text", "isError": "yes"}),
+        serde_json::json!({"content": [{"type": "image"}]}),
+        serde_json::json!([1]),
+        serde_json::Value::Null,
+    ] {
+        let answer = super::ToolAnswer::of(odd.clone());
+        assert_eq!((answer.refused(), answer.text()), (false, ""), "{odd}");
+    }
+    let made: super::Made = serde::Deserialize::deserialize(&serde_json::json!({"project": "lib-a-1", "status": "indexed", "nodes": 12})).unwrap();
+    assert_eq!(made.project.0.as_deref(), Some("lib-a-1"));
+    let named: super::Named = serde::Deserialize::deserialize(&serde_json::json!({"repo_path": "/w/tree", "mode": "full"})).unwrap();
+    assert_eq!(named.repo_path.0.as_deref(), Some("/w/tree"));
+}

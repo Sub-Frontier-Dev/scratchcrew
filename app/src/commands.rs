@@ -26,8 +26,9 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_none() {
         indexer.require()?;
     }
+    let path = path.unwrap_or_else(|| ".".into());
     if docs {
-        let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
+        let tree = index::work_tree(&path)?;
         if library.is_empty() {
             print!("{}", indexer.index_docs(&tree).await?);
         }
@@ -37,20 +38,13 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         return Ok(());
     }
     if related {
-        let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
-        print!("{}", indexer.index_related(&tree).await?);
+        print!("{}", indexer.index_related(&index::work_tree(&path)?).await?);
         return Ok(());
     }
     if let Some((source, folder, upgrade)) = source {
-        if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
-            println!("No graphs are made in this sandbox. Call the code_index tool of the web server with source: {source}");
-            return Ok(());
-        }
-        let home = index::work_tree(".".as_ref()).and_then(|t| index::git_home(&t)).ok();
-        print!("{}", indexer.index_source_for(home.as_deref(), &source, folder.as_deref(), upgrade).await?);
-        return Ok(());
+        return index_source(&indexer, &source, folder.as_deref(), upgrade).await;
     }
-    let tree = index::work_tree(&path.unwrap_or_else(|| ".".into()))?;
+    let tree = index::work_tree(&path)?;
     // SCRATCHCREW_BUILD=0 keeps the providers from running a build tool, also when the call asks for one.
     let build_in = match (index::build_allowed(), build) {
         (false, _) => None,
@@ -71,6 +65,17 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         None => indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?,
     };
     print!("{}", catalog.text());
+    Ok(())
+}
+
+/// `scratchcrew index --source`: a public source repository as its own project.
+async fn index_source(indexer: &Indexer, source: &str, folder: Option<&str>, upgrade: bool) -> Result<()> {
+    if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
+        println!("No graphs are made in this sandbox. Call the code_index tool of the web server with source: {source}");
+        return Ok(());
+    }
+    let home = index::work_tree(".".as_ref()).and_then(|t| index::git_home(&t)).ok();
+    print!("{}", indexer.index_source_for(home.as_deref(), source, folder, upgrade).await?);
     Ok(())
 }
 

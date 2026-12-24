@@ -15,7 +15,7 @@ use scratchcrew::{config, ctl, server, take as staging};
 use crate::cli::PlanAction;
 
 pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) -> Result<()> {
-    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, docs, for_worker } = args;
+    let crate::cli::IndexArgs { path, library, provider, source, folder, upgrade, build, build_in, related, docs, for_worker, start } = args;
     let source = source.map(|s| (s, folder, upgrade));
     if !index::enabled() {
         eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
@@ -62,7 +62,14 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         print!("{}", indexer.resolve(&tree, build_in.as_deref()).await);
         return Ok(());
     }
-    let catalog = indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?;
+    let catalog = match start {
+        Some(record) => {
+            let (catalog, start) = indexer.start(&tree, build_in.as_deref()).await?;
+            std::fs::write(&record, serde_json::to_string(&start)?).with_context(|| format!("cannot write {}", record.display()))?;
+            catalog
+        }
+        None => indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?,
+    };
     print!("{}", catalog.text());
     Ok(())
 }
@@ -233,8 +240,7 @@ pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Res
     let indexer = self::for_worker(config, for_worker)?;
     let tree = index::work_tree(".".as_ref())?;
     let home = index::git_home(&tree)?;
-    let catalogs = indexer.lookup_catalogs(Some(&tree), &home);
-    indexer.lookup(&catalogs, Some(&home), name).await
+    indexer.lookup_in(Some(&tree), &home, name).await
 }
 
 pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {

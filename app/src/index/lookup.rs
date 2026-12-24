@@ -433,11 +433,28 @@ impl Indexer {
     /// such as "get", and the answer would list many places that do not help.
     pub async fn find(self: &Arc<Self>, tree: &Path, names: &[String]) -> Result<String> {
         let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
-        // The worker changed files since the last build of the index.
-        if let Err(e) = self.index_folder(tree, None).await {
-            tracing::debug!("cannot index {} again: {e:#}", tree.display());
+        if let Some(lender) = &catalog.lender
+            && self.reads_lender(&catalog).await
+        {
+            let found = self.find_in(tree, &catalog, names).await;
+            if let (true, Ok(found)) = (self.borrows(&catalog), super::takeover::mapped(&found, lender, tree)) {
+                return Ok(found);
+            }
         }
-        let mut scopes = scopes(std::slice::from_ref(&catalog));
+        // The worker changed files since the last build of the graph of its work tree.
+        let catalog = match self.own_graph(tree, true).await {
+            Ok(own) => own,
+            Err(e) if catalog.lender.is_none() => {
+                tracing::debug!("cannot index {} again: {e:#}", tree.display());
+                catalog
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(self.find_in(tree, &catalog, names).await)
+    }
+
+    async fn find_in(self: &Arc<Self>, tree: &Path, catalog: &Catalog, names: &[String]) -> String {
+        let mut scopes = scopes(std::slice::from_ref(catalog));
         let mut others: Option<Vec<Library>> = None;
         let mut out = String::new();
         for name in &type_names(names) {
@@ -457,7 +474,7 @@ impl Indexer {
         if out.contains("no project of the index defines") && !catalog.managed.is_empty() {
             out += "Code index: to find a library that the build does not have yet, run: scratchcrew artifacts WORD\n";
         }
-        Ok(out)
+        out
     }
 
     async fn search(self: &Arc<Self>, scopes: &[Scope], name: &str) -> Vec<String> {

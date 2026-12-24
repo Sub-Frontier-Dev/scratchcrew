@@ -74,6 +74,10 @@ impl RunDir {
     pub fn index_later(&self, name: &str) -> PathBuf {
         self.0.join(format!("index-later-{name}.out"))
     }
+    /// What the start of the worker took over for its code index (`index::takeover::Start`).
+    pub fn index_start(&self) -> PathBuf {
+        self.0.join("index-start.json")
+    }
     /// The lock of a build of the index by the code index notes: one build at a time.
     pub fn index_build_lock(&self) -> PathBuf {
         self.0.join("index-build.lock")

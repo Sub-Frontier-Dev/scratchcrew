@@ -43,7 +43,8 @@ pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
     let mut command = Command::new(&worker.scratchcrew);
     worker.vars.give(&mut command);
     let work = worker.work.display().to_string();
-    command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work]));
+    let record = worker.run.index_start().display().to_string();
+    command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work, "--start".into(), record]));
     if let Some(closed) = &web.closed {
         command.env(crate::reach::CLOSED_VAR, closed);
     }
@@ -52,6 +53,12 @@ pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
         eprintln!("warning: no code index for this worker");
     }
     Ok(String::from_utf8_lossy(&done.stdout).trim_end_matches('\n').to_string())
+}
+
+/// What `index` took over and what it built, for the start event. None without a code index.
+pub(super) fn index_start(worker: &Worker) -> Option<crate::index::takeover::Start> {
+    // A start whose index failed wrote no record, and its event names none.
+    serde_json::from_slice(&std::fs::read(worker.run.index_start()).ok()?).ok()
 }
 
 /// What the start of a worker knows of the web: the report of the scratchcrew server and its own

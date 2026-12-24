@@ -99,6 +99,12 @@ pub struct Setup {
     pub index_ms: u64,
     pub sandbox_ms: u64,
     pub launch_ms: u64,
+    /// How the start got the graph of the work folder and the list of its libraries: built, taken
+    /// over or kept. Missing without a code index, and in the lines of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_graph: Option<crate::index::takeover::Origin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_libraries: Option<crate::index::takeover::Origin>,
 }
 
 pub const USAGE: [&str; 4] = ["requests", "input", "output", "cached"];
@@ -213,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_start_names_the_time_of_its_steps_and_an_old_line_has_none() {
-        let setup = Setup { model_ms: 12, index_ms: 3400, sandbox_ms: 80, launch_ms: 150 };
+        let setup = Setup { model_ms: 12, index_ms: 3400, sandbox_ms: 80, launch_ms: 150, ..Default::default() };
         let line = serde_json::to_string(&Event::Start(Box::new(Start { id: "w-1".into(), role: "coder".into(), setup: Some(Box::new(setup)), ..Start::default() }))).unwrap();
         assert!(line.contains(r#""setup":{"model_ms":12,"index_ms":3400,"sandbox_ms":80,"launch_ms":150}"#), "{line}");
         let without = serde_json::to_string(&Event::Start(Box::new(Start { id: "w-1".into(), role: "coder".into(), ..Start::default() }))).unwrap();

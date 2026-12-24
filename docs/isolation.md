@@ -38,7 +38,7 @@ your computer
 
 A worker never works in your checkout. It gets a [git work tree](https://git-scm.com/docs/git-worktree): a second folder of the same repository, on a branch of its own. Two workers cannot overwrite each other's files.
 
-The git data of the repository is read-only for the worker, so it cannot commit, change branches or install a git hook. A reviewer still reads the code of before the change: its task names that commit, and `git show` and `git archive` only read the git data. scratchcrew does all git steps itself, outside the sandbox. It never trusts git settings from the folder of a worker.
+The git data of the repository is read-only for the worker, so it cannot commit, change branches or install a git hook. A reviewer still reads the code of before the change: its task names that commit, and `git show` and `git archive` only read the git data. scratchcrew does all git steps itself, outside the sandbox. It never trusts git settings from the folder of a worker. The code index can answer a worker from the graph of your checkout. Such an answer names only files of the work tree of that worker.
 
 ### 2. A file system without your home folder
 

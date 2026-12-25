@@ -51,7 +51,7 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
         }
         planner(scratchcrew_worker::stages::Stage::Revision, task, &env)
     };
-    with_proofs(&config.sandbox, Start::SamePlan, |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
+    with_proofs(&config.sandbox, Start::SamePlan, plan.parent(), |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {

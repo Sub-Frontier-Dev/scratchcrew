@@ -72,7 +72,7 @@ pub fn make(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBu
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
         planner(Stage::Planning, task, &env)
     };
-    with_proofs(&config.sandbox, Start::NewPlan, |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
+    with_proofs(&config.sandbox, Start::NewPlan, goal.parent(), |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
 }
 
 type Ask<'a> = dyn FnMut(&Path, Option<&str>) -> Result<String> + 'a;

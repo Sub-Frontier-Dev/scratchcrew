@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 /// The depth to which most providers look for build files.
-pub const DEPTH: usize = 4;
+pub(crate) const DEPTH: usize = 4;
 
 /// The files below `root` whose name is wanted, sorted by path. Links, folders that start with a dot
 /// and the folders `skip` stay out.
-pub fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+pub(crate) fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     walk(root, skip, depth, wanted, &mut found)?;
     Ok(found)
@@ -33,25 +33,25 @@ fn walk(folder: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> boo
 }
 
 /// The entries of a folder whose name is wanted, sorted. Nothing if there is no such folder.
-pub fn entries(folder: &Path, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+pub(crate) fn entries(folder: &Path, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| wanted(&e.file_name().to_string_lossy())).map(|e| e.path()).collect();
     found.sort();
     found
 }
 
 /// The name of a file or folder.
-pub fn name(path: &Path) -> String {
+pub(crate) fn name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The text of a file of a project. Bytes that are not UTF-8 get a replacement mark.
-pub fn text(path: &Path) -> Result<String> {
+pub(crate) fn text(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A TOML file of a project. One that is missing or broken counts as empty: the build tool of the
 /// project reports it better, and the other files still count.
-pub fn toml(path: &Path) -> toml::Table {
+pub(crate) fn toml(path: &Path) -> toml::Table {
     text(path).ok().and_then(|t| t.parse().ok()).unwrap_or_default()
 }

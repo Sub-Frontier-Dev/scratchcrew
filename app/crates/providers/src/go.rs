@@ -13,7 +13,7 @@ use serde::Deserialize;
 use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-pub struct Go;
+pub(crate) struct Go;
 
 const SKIP: [&str; 4] = ["target", "node_modules", "vendor", "testdata"];
 

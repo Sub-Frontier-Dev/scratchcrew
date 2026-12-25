@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::installed::{self, Metadata, Package};
 use super::{library, modules, plain, safe};
-use crate::providers::{Place, build_image, files, tool};
+use crate::{Place, build_image, files, tool};
 use scratchcrew_index::index::provider::Library;
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -234,7 +234,7 @@ pub(super) fn same_package(key: &build_image::Key<InImage>, target: &Path) -> Re
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = include_str!("../../../tests/data/pip-inspect.json");
+    const SAMPLE: &str = include_str!("../../../../tests/data/pip-inspect.json");
 
     #[test]
     fn the_report_of_pip_names_each_package_with_its_folder() {
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_list_of_a_python_without_pip_fills_the_same_packages_as_pip() {
-        let reported: Vec<Reported> = serde_json::from_str(include_str!("../../../tests/data/importlib-metadata.json")).unwrap();
+        let reported: Vec<Reported> = serde_json::from_str(include_str!("../../../../tests/data/importlib-metadata.json")).unwrap();
         let found = packages(reported);
         let site = Path::new("/opt/venv/lib/python3.13/site-packages");
         let shown: Vec<(&str, &str, PathBuf)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.info.clone())).collect();

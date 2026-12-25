@@ -20,7 +20,7 @@ use self::maven::Repositories;
 use super::{Place, Provider, files, is_word, set, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-pub struct Jvm;
+pub(crate) struct Jvm;
 
 const SKIP: [&str; 4] = ["target", "node_modules", "build", "out"];
 

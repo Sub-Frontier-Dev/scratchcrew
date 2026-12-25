@@ -466,7 +466,7 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     );
     // The program of a test links only the library, so a script starts each provider.
     let providers = Folder::new("scratchcrew-registry");
-    for name in scratchcrew::providers::names() {
+    for name in scratchcrew_providers::names() {
         providers.program(name, &format!("#!/bin/sh\nexec '{}' provider {name} \"$@\"\n", env!("CARGO_BIN_EXE_scratchcrew")));
     }
     let indexer = std::sync::Arc::new(scratchcrew_index::index::Indexer {

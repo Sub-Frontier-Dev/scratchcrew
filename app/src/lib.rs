@@ -21,7 +21,6 @@ pub mod plan_facts;
 pub mod plan_fixes;
 pub mod plan_make;
 pub mod plan_revise;
-pub mod providers;
 pub mod review_task;
 pub mod run;
 pub mod server;

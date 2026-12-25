@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{plain, required_name};
-use crate::providers::files;
+use crate::files;
 
 /// A package in a folder of packages.
 #[derive(Serialize, Deserialize)]

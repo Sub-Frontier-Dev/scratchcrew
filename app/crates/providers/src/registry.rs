@@ -10,12 +10,12 @@ use anyhow::{Context, Result, bail};
 /// A server that sends nothing for this long counts as away. A large archive can still take its time.
 const LONGEST_SILENCE: Duration = Duration::from_secs(30);
 /// The largest download, and the largest file of an archive that holds compiled libraries.
-pub const LARGEST: u64 = 512 * 1024 * 1024;
+pub(crate) const LARGEST: u64 = 512 * 1024 * 1024;
 /// The largest source file that is worth an index.
-pub const LARGEST_SOURCE: u64 = 4 * 1024 * 1024;
+pub(crate) const LARGEST_SOURCE: u64 = 4 * 1024 * 1024;
 
 /// A checksum that a registry gives for a file.
-pub enum Checksum {
+pub(crate) enum Checksum {
     /// Hexadecimal digits.
     Sha1(String),
     Sha256(String),
@@ -33,12 +33,12 @@ impl Checksum {
     }
 }
 
-pub fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The body behind an address, also a `file://` address. None if the registry has no such file.
-pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn get(url: &str) -> Result<Option<Vec<u8>>> {
     let mut body = Vec::new();
     if url.starts_with("file://") {
         let path = url::Url::parse(url).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
@@ -73,7 +73,7 @@ pub fn json<T: serde::de::DeserializeOwned>(url: &str) -> Result<Option<T>> {
 }
 
 /// Save an address as `path`, once. False if the registry has no such file.
-pub fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
+pub(crate) fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
     if path.is_file() {
         return Ok(true);
     }
@@ -99,7 +99,7 @@ fn beside(path: &Path) -> PathBuf {
 }
 
 /// The names in a zip archive. A name that is not readable is left out.
-pub fn zip_names(archive: &Path) -> Result<Vec<String>> {
+pub(crate) fn zip_names(archive: &Path) -> Result<Vec<String>> {
     let open = || format!("cannot read {}", archive.display());
     let zip = zip::ZipArchive::new(std::fs::File::open(archive).with_context(open)?).with_context(open)?;
     Ok(zip.file_names().flatten().map(|n| n.into_owned()).collect())
@@ -107,7 +107,7 @@ pub fn zip_names(archive: &Path) -> Result<Vec<String>> {
 
 /// Unpack the plain files of a zip or tar archive into `target`, once, without the first `strip`
 /// parts of each path. Files over `largest` bytes stay out.
-pub fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<PathBuf> {
+pub(crate) fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<PathBuf> {
     if target.is_dir() {
         return Ok(target.to_path_buf());
     }

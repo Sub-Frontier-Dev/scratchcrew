@@ -41,19 +41,19 @@ enum Client {
 /// The images that a search for a file went through in vain. The next search for the same file looks
 /// only at the images that are new.
 #[derive(Serialize, Deserialize, Clone)]
-pub struct Miss {
+pub(crate) struct Miss {
     file: PathBuf,
     images: Vec<String>,
 }
 
-pub enum Search {
+pub(crate) enum Search {
     Found(String),
     Missed(Miss),
 }
 
 /// The program that talks to the container service: the one of `PATH`, which uses the socket that
 /// the sandbox of the role gives.
-pub struct Service {
+pub(crate) struct Service {
     program: PathBuf,
     client: Client,
     call_limit: Duration,
@@ -102,7 +102,7 @@ impl Container<'_> {
 }
 
 impl Service {
-    pub fn find() -> Result<Service> {
+    pub(crate) fn find() -> Result<Service> {
         let (program, client) = match (tool::which("podman"), tool::which("docker")) {
             (Some(program), _) => (program, Client::Podman),
             (None, Some(program)) => (program, Client::Docker),
@@ -112,7 +112,7 @@ impl Service {
     }
 
     /// The image that has `file`, the saved one first. Images that an earlier miss for the same file went through stay out.
-    pub fn holding(&self, file: &Path, saved: Option<&str>, missed: Option<&Miss>) -> Result<Search> {
+    pub(crate) fn holding(&self, file: &Path, saved: Option<&str>, missed: Option<&Miss>) -> Result<Search> {
         let file = plain(file)?;
         saved.map(image_id).transpose()?;
         let images = self.images()?;
@@ -126,7 +126,7 @@ impl Service {
 
     /// Copy the plain files of `folder` of an image into `target`, without the folder itself. Links,
     /// special files and big files stay out, and the copy has an upper limit.
-    pub fn copy(&self, image: &str, folder: &Path, target: &Path) -> Result<()> {
+    pub(crate) fn copy(&self, image: &str, folder: &Path, target: &Path) -> Result<()> {
         let folder = plain(folder)?;
         let container = self.container(image)?;
         self.copy_from(&container, folder, target, 1, &mut Budget::new(self.copy_limit))

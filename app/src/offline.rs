@@ -296,7 +296,7 @@ fn fetch_hint(command: &str) -> Result<i32> {
 
 /// A provider waits for its downloads, which a thread of the runtime must not do.
 fn provider(name: &str, arguments: &[String]) -> Result<i32> {
-    let done = std::thread::scope(|scope| scope.spawn(|| scratchcrew::providers::call(name, arguments)).join());
+    let done = std::thread::scope(|scope| scope.spawn(|| scratchcrew_providers::call(name, arguments)).join());
     match done {
         Ok(done) => done.map(|()| 0),
         Err(panic) => std::panic::resume_unwind(panic),

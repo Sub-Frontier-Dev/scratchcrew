@@ -2,6 +2,15 @@
 //! libraries a repository uses, and where their sources are. `docs/providers.md` describes the
 //! calls and the fields. The index starts each call as a process of its own, `scratchcrew provider
 //! NAME CALL`, so that a build tool, which runs files of the project, stays in the sandbox.
+//!
+//! This crate is the one home of what scratchcrew knows of a language, a build tool or a package
+//! registry. The code index below it knows the contract of a provider and no language: it gets
+//! these providers as data (`built_in`). `setup::index` gives them to the index of the settings,
+//! and the command `scratchcrew provider` runs one call.
+
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
 
 mod build_image;
 mod dotnet;
@@ -12,7 +21,7 @@ mod jvm;
 mod node;
 mod origin;
 mod python;
-pub(crate) mod registry;
+pub mod registry;
 mod rust;
 mod tool;
 mod xml;

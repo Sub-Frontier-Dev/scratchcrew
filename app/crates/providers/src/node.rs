@@ -12,7 +12,7 @@ use super::registry::{self, Checksum};
 use super::{Place, Provider, at_version, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-pub struct Node;
+pub(crate) struct Node;
 
 const SKIP: [&str; 6] = ["target", "node_modules", "dist", "build", "out", "vendor"];
 const TYPES: [&str; 5] = [".d.ts", ".d.mts", ".d.cts", ".md", "package.json"];

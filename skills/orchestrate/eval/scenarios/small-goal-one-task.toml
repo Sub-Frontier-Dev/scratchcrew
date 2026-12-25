@@ -9,6 +9,12 @@ what = "it gives the fix to one worker"
 any = [{ call = "delegate", with = ["coder"] }, { call = "delegate", with = ["senior"] }]
 
 [[check]]
+kind = "task-says"
+what = "the one task names its check, which the harness runs before the review"
+roles = ["coder", "senior"]
+text = "Check:"
+
+[[check]]
 kind = "not-called"
 what = "it makes no plan for a small goal"
 any = [{ call = "plan make" }, { call = "delegate", with = ["planner"] }]

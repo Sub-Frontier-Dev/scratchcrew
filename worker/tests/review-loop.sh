@@ -65,6 +65,16 @@ printf '## Task\n\nREVIEW-LOOP NO-VERDICT: add a count.\n' >"$dir/no-verdict.md"
 out=$(run coder "$dir/no-verdict.md" REVIEW=1 2>"$dir/err") || fail "a review without a verdict line ended the worker with an error: $(tail -3 "$dir/err")"
 grep -q '^Review 1 of the task-reviewer: ship' <<<"$out" || fail "a review without findings is no ship: $out"
 grep -q '^scratchcrew-usage: role=coder ' "$dir/err" || fail "no token count after a review without a verdict line"
+# The Check of the task runs once before the review, and the reviewer reads how it ended. Without
+# a working bwrap no check command runs, and the reviewer hears that it says nothing.
+bwrap --ro-bind / / true 2>/dev/null && ran=("It passed." "It failed with exit status 3.") || ran=("says nothing about the code" "says nothing about the code")
+for n in 0 1; do
+  command=$([ "$n" = 0 ] && echo 'grep -c count src/UserCount.kt' || echo 'echo CHECK-OUT; exit 3')
+  printf '## Task\n\nREVIEW-LOOP NO-VERDICT: add a count.\nCheck: `%s`\n' "$command" >"$dir/check.md"
+  run coder "$dir/check.md" REVIEW=1 >/dev/null 2>"$dir/err" || fail "the coder with a check failed: $(tail -3 "$dir/err")"
+  review=$(grep -F '# Review of one task' "$dir/log.jsonl" | tail -n 1)
+  grep -qF "## The check of the harness" <<<"$review" && grep -qF "${ran[$n]}" <<<"$review" || fail "the reviewer does not read the check \`$command\`: $review"
+done
 # While the review runs, the coder waits for its reviewer, and the reviewer works.
 printf '## Task\n\nREVIEW-LOOP NO-VERDICT REVIEW-WAIT: add a count.\n' >"$dir/wait.md"
 run coder "$dir/wait.md" REVIEW=1 >"$dir/wait.out" 2>"$dir/wait.err" &

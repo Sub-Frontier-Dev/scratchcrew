@@ -58,6 +58,14 @@ fn line(call: &CallRecord) -> String {
     call.argv.join(" ")
 }
 
+/// The task file of a call `delegate ROLE FILE` for one of `roles`, from the folder of the call.
+fn task_file(call: &CallRecord, roles: &[String]) -> Option<PathBuf> {
+    match call.argv.as_slice() {
+        [command, role, file, ..] if command == "delegate" && roles.contains(role) => Some(call.cwd.join(file)),
+        _ => None,
+    }
+}
+
 /// The note file that a call gives task `task`, with `--note N=FILE`, from the folder of the call.
 fn note_file(call: &CallRecord, task: u64) -> Option<PathBuf> {
     let words = words(&call.argv);
@@ -105,6 +113,11 @@ fn failure(check: &Check, evidence: &Evidence) -> Result<Option<String>> {
             let files: Vec<PathBuf> = calls.iter().filter_map(|c| note_file(c, *task)).collect();
             let says = files.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.to_lowercase().contains(&text.to_lowercase())));
             (!says).then(|| if files.is_empty() { format!("no note for task {task}") } else { format!("no note holds `{text}`") })
+        }
+        Check::TaskSays { roles, text, .. } => {
+            let files: Vec<PathBuf> = calls.iter().filter_map(|c| task_file(c, roles)).collect();
+            let says = files.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.to_lowercase().contains(&text.to_lowercase())));
+            (!says).then(|| if files.is_empty() { format!("no task file for a worker of {}", roles.join(" or ")) } else { format!("no task file holds `{text}`") })
         }
         Check::Untouched { folder, .. } => {
             let (before, after) = (evidence.before.get(folder), evidence.after.get(folder));
@@ -249,6 +262,23 @@ mod tests {
         assert_eq!(says(&["coder", "[llm]", "reasoning"]), None);
         assert_eq!(says(&["coder", "endpoint cloud"]).as_deref(), Some("the last answer does not say `endpoint cloud`"));
         assert_eq!(failed(Check::ReportSays { what: "x".into(), all: vec!["coder".into()] }, &evidence(&[], &[])).as_deref(), Some("the last answer does not say `coder`"));
+    }
+
+    #[test]
+    fn a_task_file_counts_when_a_worker_of_one_of_the_roles_gets_it() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", scratchcrew_base::paths::random_hex(6)));
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        std::fs::write(dir.join("run/fix.md"), "Goal: x\ncheck: `make test`\n").unwrap();
+        std::fs::write(dir.join("run/question.md"), "Question: where is x?\n").unwrap();
+        let mut seen = evidence(&["delegate code-researcher run/question.md", "delegate coder run/fix.md"], &[]);
+        for call in &mut seen.calls {
+            call.cwd = dir.clone();
+        }
+        let says = |roles: &[&str], text: &str| failed(Check::TaskSays { what: "x".into(), roles: roles.iter().map(|r| r.to_string()).collect(), text: text.into() }, &seen);
+        assert_eq!(says(&["coder", "senior"], "Check:"), None, "in any case");
+        assert_eq!(says(&["code-researcher"], "Check:").as_deref(), Some("no task file holds `Check:`"));
+        assert_eq!(says(&["senior"], "Check:").as_deref(), Some("no task file for a worker of senior"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

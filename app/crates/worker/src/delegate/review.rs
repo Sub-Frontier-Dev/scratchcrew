@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use super::Worker;
+use super::check_end::CheckEnd;
 use super::turns::Session;
 use crate::events::Event;
 use crate::review_task::{self, OfWorker};
@@ -27,8 +28,10 @@ pub(super) fn run(worker: &Worker, session: &mut Session) -> Result<Option<Revie
         return Ok(None);
     }
     let mut last: Option<String> = None;
+    // The check runs once, on the change that the first review reads.
+    let mut check = check(worker);
     for round in 1..=ROUNDS {
-        let review = match review(worker, &session.report, last.as_deref(), round) {
+        let review = match review(worker, &session.report, (last.as_deref(), check.take()), round) {
             Ok(review) => review,
             Err(error) => {
                 eprintln!("review {round} of the {} worker failed: {error:#}", worker.role());
@@ -58,8 +61,40 @@ fn fixed(worker: &Worker, session: &mut Session, review: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// One review: a worker of its own, which starts from the change as one commit.
-fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> Result<String> {
+/// The `Check` of the task, run in the work tree of the worker as `scratchcrew run` runs it, so that
+/// the reviewer reads its result and does not run tests. None if the task names no check. A check
+/// that cannot run says so in its result, and the review goes on.
+fn check(worker: &Worker) -> Option<review_task::Check> {
+    let text = match std::fs::read_to_string(&worker.task) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("warning: no check before the review, as {} cannot be read: {error}", worker.task.display());
+            return None;
+        }
+    };
+    let command = scratchcrew_plan::plan::check_of_task(&text).given()?.to_string();
+    eprintln!("the harness runs the check of the task before the review: {command}");
+    let seconds = super::shell::CHECK_MINUTES * 60;
+    let (status, output) = match super::shell::limited(worker.role(), (&worker.repo, &worker.work), &command, seconds) {
+        Ok(done) => done,
+        Err(error) => {
+            eprintln!("warning: the check of the task did not run: {error:#}");
+            return Some(review_task::Check::new(command, &format!("{error:#}"), review_task::Ended::NoVerdict));
+        }
+    };
+    let stopped = (status.code() == Some(super::shell::TIME_OVER)).then_some(super::shell::CHECK_MINUTES);
+    let end = match super::check_end::CheckEnd::of(status, stopped, &output) {
+        CheckEnd::Passed => review_task::Ended::Passed,
+        CheckEnd::Failed { status } => review_task::Ended::Failed { status },
+        CheckEnd::TimedOut { minutes } => review_task::Ended::TimedOut { minutes },
+        CheckEnd::Killed { .. } | CheckEnd::CannotStart => review_task::Ended::NoVerdict,
+    };
+    Some(review_task::Check::new(command, &output, end))
+}
+
+/// One review: a worker of its own, which starts from the change as one commit. `earlier` holds the
+/// findings of the review before, and `check` the check of the task, which only the first review gets.
+fn review(worker: &Worker, report: &str, (earlier, check): (Option<&str>, Option<review_task::Check>), round: u32) -> Result<String> {
     let commit = worker.snapshot().context("cannot put the change into a commit")?;
     let task = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
     let of = OfWorker {
@@ -70,6 +105,7 @@ fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> R
         plan: worker.plan.as_deref(),
         task_no: worker.settings.task_no,
         checklist: worker.settings.checklist.as_deref(),
+        check,
     };
     let file = worker.run.review_task();
     std::fs::write(&file, review_task::of_worker(&worker.worker_dir, &of)?).with_context(|| format!("cannot write {}", file.display()))?;

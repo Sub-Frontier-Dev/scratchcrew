@@ -482,9 +482,37 @@ pub fn task_section(text: &str, number: u64) -> Option<String> {
     parse_plan(text).iter().any(|t| t.number == number).then(|| section(text, number))
 }
 
+/// The command of the field `Check` of one task: a section `## Task N` of a plan, or a task file
+/// that a caller wrote without that heading.
+pub fn check_of_task(text: &str) -> Command {
+    let mut task = PlanTask::default();
+    // The fields start after the heading line of a section.
+    match text.trim_start().starts_with("## ") {
+        true => read_fields(&mut task, text.trim_start()),
+        false => read_fields(&mut task, &format!("\n{text}")),
+    }
+    code_marks::command(task.fields.get("Check").map(String::as_str).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_check_of_one_task_comes_from_a_ticket_or_a_task_file() {
+        let given = |c: &str| Command::Given(c.to_string());
+        let cases = [
+            ("## Task 2: Count\nRole: coder\nCheck: `make test`\nDepends on: 1\n", given("make test")),
+            ("Goal: a book never gets an empty tag.\nCheck: `python3 -m unittest`\nReport: the changed files\n", given("python3 -m unittest")),
+            ("Goal: x\n- **Check:** `npm test -- --run`\n", given("npm test -- --run")),
+            ("Goal: x\nCheck: run `make lint` and `make test`\n", Command::Unclear),
+            ("Goal: x\nAcceptance criteria:\n1. `make test` passes.\n", Command::Missing),
+            ("Check: `make test`\n", given("make test")),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(check_of_task(text), expected, "{text}");
+        }
+    }
 
     #[test]
     fn the_brief_keeps_what_a_task_must_reach_and_drops_how_to_work() {

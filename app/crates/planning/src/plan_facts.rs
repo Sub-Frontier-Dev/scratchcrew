@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
@@ -16,12 +15,13 @@ use scratchcrew_base::git::{TreeKind, add_worktree, remove_worktree, worktrees_f
 use scratchcrew_config::config::Sandbox;
 use scratchcrew_plan::plan::{Heading, numbers, parse_plan, sections};
 use scratchcrew_plan::plan_check::Findings;
+use scratchcrew_worker::delegate::shell::TIME_OVER;
 
 pub const SECTION: &str = "Facts to prove";
 pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
 
 /// The longest time of one command.
-const SECONDS: u32 = 120;
+const SECONDS: u64 = 120;
 /// The most facts of a plan, so that the proofs end within minutes.
 const MOST: usize = 12;
 
@@ -112,9 +112,6 @@ pub struct Outcome {
     pub status: i32,
     pub output: String,
 }
-
-/// The status of `timeout` after the time is over.
-const TIME_OVER: i32 = 124;
 
 /// Why the outcome does not prove the fact, or None if it does.
 fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
@@ -208,12 +205,8 @@ impl Copy {
 
     /// Runs a command as `scratchcrew check` runs the check of a task of `role`.
     pub fn run(&self, role: &str, command: &str) -> Result<Outcome> {
-        let mut limited = Command::new("timeout");
-        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(scratchcrew_base::procs::own_program()?).args(["check", "--role", role]);
-        limited.args([&self.repo, &self.work]).arg("--").arg(command);
-        let out = limited.stdin(Stdio::null()).output().context("cannot run timeout")?;
-        let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        let status = scratchcrew_worker::delegate::turns::status_of(out.status);
+        let (status, output) = scratchcrew_worker::delegate::shell::limited(role, (&self.repo, &self.work), command, SECONDS)?;
+        let status = scratchcrew_worker::delegate::turns::status_of(status);
         if let Some(failure) = scratchcrew_sandbox::sandbox_run::start_failure(status, &output) {
             anyhow::bail!("{failure}");
         }

@@ -130,7 +130,8 @@ pub(super) fn refuse_hidden(vars: &Vars, role: &str, (task, files): (&Path, &[&P
     show(&mut probe, repo, repo, worker_dir, scratchcrew)?;
     show_too(&mut probe, &named::shown_by_task(files, &home));
     let text = std::fs::read_to_string(task).with_context(|| format!("cannot read {}", task.display()))?;
-    let hidden = named::hidden_named(&View::new(&Inputs::of(&probe, scratchcrew_index::index::copies_of)?), &text, &home, Some(repo));
+    let trees = scratchcrew_base::git::worktrees_folder()?;
+    let hidden = named::hidden_named(&View::new(&Inputs::of(&probe, scratchcrew_index::index::copies_of)?), &text, &home, &[repo, &trees]);
     if hidden.is_empty() {
         return Ok(());
     }
@@ -184,7 +185,10 @@ pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String>
         let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
         let missing = named::missing_in_work(&text, &home, &worker.repo, &worker.work);
         let hidden = match sandboxed {
-            true => named::hidden_named(&View::new(&Inputs::of(&worker.vars, scratchcrew_index::index::copies_of)?), &text, &home, Some(&worker.repo)),
+            true => {
+                let trees = scratchcrew_base::git::worktrees_folder()?;
+                named::hidden_named(&View::new(&Inputs::of(&worker.vars, scratchcrew_index::index::copies_of)?), &text, &home, &[&worker.repo, &trees])
+            }
             false => Vec::new(),
         };
         let list = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");

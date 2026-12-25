@@ -22,6 +22,7 @@ They need a real model, so they do not run in CI. Name the model server in the e
 | `SKILL_EVAL_KEY_ENV` | The name of the variable that holds the key |
 | `SKILL_EVAL_MODEL` | The model |
 | `SKILL_EVAL_WIRE` | Optional: the wire format of crewhand for the server (`endpoint.wire` of its config) |
+| `SKILL_EVAL_SESSION_HEADER` | Optional: the header that carries the session id, for a server that asks for one (`endpoint.session_header`) |
 | `CREWHAND_BIN` | The program crewhand. Without it, crewhand comes from the `PATH`. |
 
 Then build and run:

@@ -1,7 +1,7 @@
 //! `skill-eval run`: each scenario some times, each time in a fresh folder, with crewhand as the
 //! orchestrator. The model comes from the variables `SKILL_EVAL_BASE_URL`, `SKILL_EVAL_KEY_ENV`
-//! (the name of the variable with the key), `SKILL_EVAL_MODEL` and `SKILL_EVAL_WIRE`, and the
-//! program crewhand from `CREWHAND_BIN`. It prints the pass rate of each scenario with its
+//! (the name of the variable with the key), `SKILL_EVAL_MODEL`, `SKILL_EVAL_WIRE` and
+//! `SKILL_EVAL_SESSION_HEADER`, and the program crewhand from `CREWHAND_BIN`. It prints the pass rate of each scenario with its
 //! interval, the attempts that the model server or the time spoiled, and the tokens.
 
 use std::path::{Path, PathBuf};
@@ -57,13 +57,20 @@ struct Model {
     key_env: String,
     model: String,
     wire: Option<String>,
+    session_header: Option<String>,
 }
 
 impl Model {
     fn from_env() -> Result<Model> {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
         let need = |name: &str| var(name).with_context(|| format!("set {name}: the base URL, the name of the variable with the key, and the model come from the environment"));
-        let model = Model { base_url: need("SKILL_EVAL_BASE_URL")?, key_env: need("SKILL_EVAL_KEY_ENV")?, model: need("SKILL_EVAL_MODEL")?, wire: var("SKILL_EVAL_WIRE") };
+        let model = Model {
+            base_url: need("SKILL_EVAL_BASE_URL")?,
+            key_env: need("SKILL_EVAL_KEY_ENV")?,
+            model: need("SKILL_EVAL_MODEL")?,
+            wire: var("SKILL_EVAL_WIRE"),
+            session_header: var("SKILL_EVAL_SESSION_HEADER"),
+        };
         if var(&model.key_env).is_none() {
             bail!("the variable {} holds no key", model.key_env);
         }
@@ -91,6 +98,8 @@ struct Endpoint<'a> {
     api_key_env: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     wire: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_header: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -358,7 +367,12 @@ fn prepare(shared: &Shared, attempt: &Attempt, file: &Path, scenario: &Scenario)
         std::fs::write(&target, work.fill(text)).with_context(|| format!("cannot write {}", target.display()))?;
     }
     let generated = Generated {
-        endpoint: Endpoint { base_url: &shared.model.base_url, api_key_env: &shared.model.key_env, wire: shared.model.wire.as_deref() },
+        endpoint: Endpoint {
+            base_url: &shared.model.base_url,
+            api_key_env: &shared.model.key_env,
+            wire: shared.model.wire.as_deref(),
+            session_header: shared.model.session_header.as_deref(),
+        },
         agent: Agent { model: &shared.model.model, persona: &shared.persona },
         sessions: Sessions { dir: attempt.sessions() },
         hooks: [Hook { event: "before_tool", command: [shared.program.display().to_string(), "hook".into()] }],

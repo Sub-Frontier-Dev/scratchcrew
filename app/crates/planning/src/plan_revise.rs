@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::plan_facts::{Proofs, with_proofs};
+use crate::plan_facts::{Proofs, Start, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
 use scratchcrew_base::prompts;
 use scratchcrew_config::config::Config;
@@ -51,7 +51,7 @@ pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Pa
         }
         planner(scratchcrew_worker::stages::Stage::Revision, task, &env)
     };
-    with_proofs(&config.sandbox, |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
+    with_proofs(&config.sandbox, Start::SamePlan, |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask))
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {

@@ -121,8 +121,8 @@ pub(super) fn task_files<'a>(task_file: &'a Path, settings: &'a Settings) -> Vec
 /// Refuses the start of a worker whose task names a file that exists and that its sandbox hides,
 /// before the work tree and the first request: the worker could not read the file. `vars` hold the
 /// settings of the role. The work tree does not exist yet, and a file of the checkout never counts.
-pub(super) fn refuse_hidden(vars: &Vars, role: &str, (task, files): (&Path, &[&Path]), repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
-    if !checks_named_files(role) || !scratchcrew_sandbox::sandbox_run::bwrap_works() {
+pub(super) fn refuse_hidden(vars: &Vars, (role, continues): (&str, bool), (task, files): (&Path, &[&Path]), repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
+    if !checks_named_files(role, continues) || !scratchcrew_sandbox::sandbox_run::bwrap_works() {
         return Ok(());
     }
     let home = scratchcrew_base::paths::home()?;
@@ -144,11 +144,13 @@ pub(super) fn refuse_hidden(vars: &Vars, role: &str, (task, files): (&Path, &[&P
     .into())
 }
 
-/// The task of a task-reviewer comes from the harness and quotes the report of a worker, which can
-/// name any path. So it gets the note of `file_notes` in place of a refusal. Its reviewer sees the
-/// files of the task of that worker already.
-fn checks_named_files(role: &str) -> bool {
-    role != scratchcrew_config::roles::TASK_REVIEWER
+/// Whether the start of a worker is refused for a hidden file that its task names. A task that
+/// quotes the text of another worker can name any path, so it gets the note of `file_notes` in
+/// place of a refusal. That holds for the task of a task-reviewer, which quotes the report of a
+/// worker, and for a worker that continues a session: its first task passed this check, and what
+/// follows is a note, such as the review of its work.
+fn checks_named_files(role: &str, continues: bool) -> bool {
+    role != scratchcrew_config::roles::TASK_REVIEWER && !continues
 }
 
 /// Sets up the sandbox of a worker. Without a working bwrap the worker runs no command at all.
@@ -214,6 +216,27 @@ pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String>
         Err(error) => {
             eprintln!("warning: no note on the files that the task names: {error:#}");
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checks_named_files;
+
+    #[test]
+    fn only_the_first_task_of_a_worker_that_a_caller_wrote_is_refused_for_a_hidden_file() {
+        for (role, continues, checked) in [
+            ("coder", false, true),
+            ("senior", false, true),
+            ("researcher", false, true),
+            // The harness wrote these tasks, and they quote the text of another worker.
+            ("task-reviewer", false, false),
+            ("coder", true, false),
+            ("senior", true, false),
+            ("task-reviewer", true, false),
+        ] {
+            assert_eq!(checks_named_files(role, continues), checked, "{role}, continues: {continues}");
         }
     }
 }

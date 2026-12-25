@@ -268,7 +268,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     // Each step that runs a command for the worker has the settings of its role, also the index at its start.
     sandbox::of_role(&mut vars, &run, &config.sandbox, &call.role)?;
     let (task, plan) = (settings.task_part(&task_file, &run)?, settings.asked_plan(&task_file));
-    sandbox::refuse_hidden(&vars, &call.role, (&task, &sandbox::task_files(&task_file, &settings)), &repo, &worker_dir, &scratchcrew)?;
+    sandbox::refuse_hidden(&vars, (&call.role, settings.session.is_some()), (&task, &sandbox::task_files(&task_file, &settings)), &repo, &worker_dir, &scratchcrew)?;
     let work = work_folder(call, &place, &settings, &repo, left)?;
     if place.mode == Mode::WorkspaceWrite {
         say(&format!("worktree: {}\n", work.display()))?;

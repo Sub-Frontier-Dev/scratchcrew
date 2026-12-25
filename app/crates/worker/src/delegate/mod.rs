@@ -3,6 +3,7 @@
 //! the worker and the reviews of its change, and prints the report. A person calls it, and `scratchcrew
 //! run`, `scratchcrew plan make` and `scratchcrew ask` start it as a process of its own (`command`).
 
+pub mod check_end;
 mod finish;
 pub use finish::FAILED;
 mod input;

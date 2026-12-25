@@ -2874,7 +2874,6 @@ name = "scratchcrew-run"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "proptest",
  "scratchcrew-base",
  "scratchcrew-config",
@@ -3029,6 +3028,7 @@ dependencies = [
  "anyhow",
  "clap",
  "crewhand-protocol",
+ "libc",
  "regex",
  "scratchcrew-base",
  "scratchcrew-config",

@@ -5,7 +5,7 @@
 | Tool | Behavior |
 |---|---|
 | `web_search` | Asks your own [SearXNG](https://github.com/searxng/searxng), a self-hosted search page, with a shared cache and a request queue |
-| `web_fetch` | Reads a page as Markdown. If the site blocks plain requests or needs scripts, a real browser reads it. With `find`, it shows only the places with a word. |
+| `web_fetch` | Reads a page as Markdown. If the site blocks plain requests or needs scripts, a real browser reads it. With `find`, it shows only the places with a word. A file, such as source code, comes with line numbers, and `offset` and `limit` give a part of it. |
 | `browser_*` | Navigate, snapshot, click, type, press a key, wait, tabs and close, through [Playwright MCP](https://github.com/microsoft/playwright-mcp) |
 
 Workers use these tools for research. The same server also gives the [code index](code-index.md) tools.

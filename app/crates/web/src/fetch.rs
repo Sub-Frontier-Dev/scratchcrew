@@ -20,6 +20,70 @@ pub struct Page {
     pub title: String,
     pub text: String,
     pub via: &'static str,
+    pub form: Form,
+}
+
+/// How the text of a page came.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Form {
+    /// A page of a site, turned into Markdown. Its lines are those of the Markdown, not of the site.
+    Markdown,
+    /// A file as the server sent it, such as source code. Its lines are the lines of the file.
+    Plain,
+}
+
+/// The part of a page that a call asks for.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    /// The first character, for a long page.
+    pub start: usize,
+    pub max_chars: Option<usize>,
+    pub find: Option<String>,
+    /// The first line, from 1, and the most lines. With one of them the answer numbers its lines.
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+}
+
+/// The default and the bounds of the characters of one answer.
+const PIECE_CHARS: usize = 12_000;
+const FEWEST_CHARS: usize = 500;
+const MOST_CHARS: usize = 40_000;
+
+/// The part of `page` that a call asks for, and the note on how to get what follows. A file comes
+/// with the numbers of its lines, because a reader of source code cites lines. A page of a site
+/// comes as text, unless the call asks for lines.
+pub fn piece(page: &Page, asked: &Asked) -> (String, Option<String>) {
+    let max = asked.max_chars.unwrap_or(PIECE_CHARS).clamp(FEWEST_CHARS, MOST_CHARS);
+    if let Some(word) = asked.find.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+        return (find(&page.text, word, max), None);
+    }
+    let by_lines = asked.offset.is_some() || asked.limit.is_some() || (page.form == Form::Plain && asked.start == 0);
+    if by_lines {
+        let (text, next) = lines(&page.text, asked.offset.unwrap_or(1), asked.limit, max);
+        return (text, next.map(|n| format!("More lines follow. Call web_fetch again with offset={n}.")));
+    }
+    let (text, next) = part(&page.text, asked.start, max);
+    (text, next.map(|n| format!("More text follows. Call web_fetch again with start={n}.")))
+}
+
+/// The lines of a text from line `offset`, which counts from 1, each with its number in front, as
+/// the read tool of a worker shows a file. At most `limit` lines and `max` characters. The second
+/// value is the number of the next line, if the text has more.
+pub fn lines(text: &str, offset: usize, limit: Option<usize>, max: usize) -> (String, Option<usize>) {
+    let first = offset.max(1);
+    let mut out = String::new();
+    for (index, line) in text.lines().enumerate().skip(first - 1) {
+        let shown = index + 1 - first;
+        let numbered = format!("{}: {line}\n", index + 1);
+        let full = limit.is_some_and(|most| shown >= most) || (shown > 0 && out.chars().count() + numbered.chars().count() > max);
+        if full {
+            return (out, Some(index + 1));
+        }
+        // One line that is longer than the answer is cut, so that the next call does not get it again.
+        out.extend(numbered.chars().take(max));
+    }
+    (out, None)
 }
 
 #[derive(Debug)]
@@ -98,13 +162,13 @@ impl Fetcher {
         }
         let (kind, body) = text_of(&url, response, MAX_BYTES).await.map_err(Unread::of_site)?;
         if !kind.contains("html") {
-            return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http" }));
+            return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http", form: Form::Plain }));
         }
         let url = url.to_string();
         let extracted = tokio::task::spawn_blocking(move || {
             let (title, text) = extract(&body, &url);
             let scripted = body.contains("<script");
-            (Page { url, title, text, via: "http" }, scripted)
+            (Page { url, title, text, via: "http", form: Form::Markdown }, scripted)
         })
         .await
         .map_err(|e| Unread::of_site(e.to_string()))?;
@@ -375,6 +439,38 @@ mod tests {
         let plain = reqwest::Client::builder().no_proxy().build().unwrap();
         let error = plain.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap_err();
         assert_eq!(Cause::of_request(&error), Cause::Refused);
+    }
+
+    #[test]
+    fn a_file_comes_with_the_numbers_of_its_lines_and_a_page_of_a_site_as_text() {
+        let file = |text: &str| Page { url: "https://host/a.kt".into(), title: String::new(), text: text.into(), via: "http", form: Form::Plain };
+        let source = file("class A {\n    fun one() = 1\n\n    fun two() = 2\n}\n");
+        let asked = |offset: Option<usize>, limit: Option<usize>| Asked { offset, limit, ..Asked::default() };
+        // A file: numbered from its first line, as the read tool shows a file.
+        assert_eq!(piece(&source, &Asked::default()), ("1: class A {\n2:     fun one() = 1\n3: \n4:     fun two() = 2\n5: }\n".to_string(), None));
+        // A part of it, with the line that the next call starts at.
+        assert_eq!(
+            piece(&source, &asked(Some(2), Some(2))),
+            ("2:     fun one() = 1\n3: \n".to_string(), Some("More lines follow. Call web_fetch again with offset=4.".to_string()))
+        );
+        assert_eq!(piece(&source, &asked(Some(4), None)).0, "4:     fun two() = 2\n5: }\n");
+        assert_eq!(piece(&source, &asked(None, Some(1))).0, "1: class A {\n");
+        // An offset of 0 is the first line, one past the end gives nothing, and a limit of 0 gives the place to go on.
+        assert_eq!(piece(&source, &asked(Some(0), Some(1))).0, "1: class A {\n");
+        assert_eq!(piece(&source, &asked(Some(9), None)), (String::new(), None));
+        assert_eq!(lines(&source.text, 3, Some(0), 100), (String::new(), Some(3)));
+        // The characters of one answer bound the lines too, and a line longer than the answer is cut and not sent again.
+        let long = file(&format!("{}\nshort\n", "x".repeat(900)));
+        let (text, more) = piece(&long, &Asked { max_chars: Some(500), ..Asked::default() });
+        assert_eq!((text.chars().count(), more.as_deref()), (500, Some("More lines follow. Call web_fetch again with offset=2.")));
+        // A call that names a character to start at gets the text of before, also for a file.
+        assert_eq!(piece(&source, &Asked { start: 6, max_chars: Some(500), ..Asked::default() }).0, "A {\n    fun one() = 1\n\n    fun two() = 2\n}\n");
+        // A page of a site: text without numbers, and numbers when the call asks for lines.
+        let site = Page { form: Form::Markdown, ..file("# Title\n\nText\n") };
+        assert_eq!(piece(&site, &Asked::default()), ("# Title\n\nText\n".to_string(), None));
+        assert_eq!(piece(&site, &asked(Some(3), None)).0, "3: Text\n");
+        // find shows its places, as before, for both.
+        assert!(piece(&source, &Asked { find: Some("two".into()), ..Asked::default() }).0.contains("fun two() = 2"));
     }
 
     #[test]

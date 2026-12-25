@@ -14,6 +14,7 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 crewhand-protocol.workspace = true
+libc.workspace = true
 regex.workspace = true
 scratchcrew-base.workspace = true
 scratchcrew-config.workspace = true

@@ -14,7 +14,6 @@
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
 mod admission;
-pub mod check_end;
 pub mod decide;
 mod ends;
 pub mod folder;
@@ -46,7 +45,6 @@ use anyhow::{Context, Result, bail};
 
 use std::sync::Arc;
 
-use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
 use scratchcrew_base::clock::now;
@@ -56,6 +54,7 @@ use scratchcrew_config::roles::Role;
 use scratchcrew_index::index::Indexer;
 use scratchcrew_plan::plan::{self, PlanTask};
 use scratchcrew_plan::report::{self, Outcome};
+use scratchcrew_worker::delegate::check_end::CheckEnd;
 use scratchcrew_worker::events::Event;
 use scratchcrew_worker::review_task;
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};

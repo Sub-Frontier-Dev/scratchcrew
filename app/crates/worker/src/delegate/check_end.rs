@@ -42,7 +42,7 @@ pub enum CheckEnd {
 impl CheckEnd {
     /// The end of the process of `scratchcrew check` with its `output`, which the run stopped after
     /// `stopped_after` minutes, if it did.
-    pub(crate) fn of(status: ExitStatus, stopped_after: Option<u64>, output: &str) -> CheckEnd {
+    pub fn of(status: ExitStatus, stopped_after: Option<u64>, output: &str) -> CheckEnd {
         if status.success() {
             return CheckEnd::Passed;
         }
@@ -64,13 +64,13 @@ impl CheckEnd {
 
 /// What a check that could not start printed, as its reason. Without the marker of the sandbox, the
 /// output itself.
-pub(crate) fn reason_of(output: &str) -> String {
+pub fn reason_of(output: &str) -> String {
     let reason = sandbox_run::failure_in(output).unwrap_or(output.trim());
     reason.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// The name of a signal, such as KILL, or its number.
-pub(crate) fn signal_name(signal: i32) -> String {
+pub fn signal_name(signal: i32) -> String {
     FROM_OUTSIDE.iter().find(|(s, _)| *s == signal).map_or_else(|| signal.to_string(), |(_, name)| name.to_string())
 }
 

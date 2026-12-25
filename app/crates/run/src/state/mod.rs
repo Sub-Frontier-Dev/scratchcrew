@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::check_end::{self, CheckEnd};
 use notes::{Ending, Notes};
 use scratchcrew_plan::plan::PlanTask;
+use scratchcrew_worker::delegate::check_end::{self, CheckEnd};
 
 /// Workers for one task. The second one gets `RETRY=1`.
 pub const WORKERS: u32 = 2;

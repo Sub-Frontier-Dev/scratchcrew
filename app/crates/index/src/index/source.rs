@@ -563,7 +563,7 @@ fn answer(source: &Source, remote: &Remote, project: &str, done: &Done, again: b
 /// Run git without the settings of this computer, with https only (or the scheme of a
 /// test address), no stored passwords, no redirects and the checked host addresses. If
 /// `watch` is given, stop when that folder grows past the download limit.
-pub(crate) async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: &[&str]) -> Result<String> {
+pub async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: &[&str]) -> Result<String> {
     let remote = arguments.first().is_some_and(|first| matches!(*first, "ls-remote" | "fetch"));
     if remote && scratchcrew_web::reach::refusal_for(&source.url).is_some() {
         bail!("{} was not asked, as the way to the web is closed", source.url);

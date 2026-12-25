@@ -9,8 +9,8 @@ use regex::Regex;
 
 use super::build::Build;
 use super::{Tool, build_files, safe, sources};
-use crate::index::provider::Library;
 use crate::providers::{files, numbers, registry, set, strings, tool};
+use scratchcrew_index::index::provider::Library;
 
 fn sdkman() -> Option<PathBuf> {
     let own = || scratchcrew_base::paths::home().ok().map(|h| h.join(".sdkman"));

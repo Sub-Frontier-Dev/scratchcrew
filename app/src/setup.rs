@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use scratchcrew_config::config::Config;
 
-use crate::index::Indexer;
+use scratchcrew_index::index::Indexer;
 
 /// The index of the settings, with the providers that come with scratchcrew, those of the user,
 /// and the docs as its store of documentation.

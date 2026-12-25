@@ -165,9 +165,9 @@ pub async fn status(config: &Config) -> Result<()> {
         println!("browser {}    {}  screen: {}", i + 1, word(browser_answers(&slot.mcp).await), slot.viewer);
     }
     let graph = crate::setup::index(config)?;
-    let found = crate::index::program::check(&graph.tool);
-    match (crate::index::program::problem(&graph.tool, &found), found) {
-        (None, crate::index::program::Found::Ready(version)) => println!("code graph   up    {} {version}", graph.tool.display()),
+    let found = scratchcrew_index::index::program::check(&graph.tool);
+    match (scratchcrew_index::index::program::problem(&graph.tool, &found), found) {
+        (None, scratchcrew_index::index::program::Found::Ready(version)) => println!("code graph   up    {} {version}", graph.tool.display()),
         (problem, _) => println!("code graph   {}  {}", word(false), problem.unwrap_or_default()),
     }
     for line in crate::run::review_words::lines(config) {

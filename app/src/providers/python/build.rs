@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use super::installed::{self, Metadata, Package};
 use super::{library, modules, plain, safe};
-use crate::index::provider::Library;
-use crate::index::{read_json, write_json};
 use crate::providers::{Place, build_image, files, tool};
+use scratchcrew_index::index::provider::Library;
+use scratchcrew_index::index::{read_json, write_json};
 
 /// The version of the report of `pip inspect` that this code reads.
 const FORMAT: &str = "1";

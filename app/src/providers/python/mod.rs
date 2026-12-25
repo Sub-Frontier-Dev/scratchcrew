@@ -16,7 +16,7 @@ use self::build::Seen;
 use self::installed::Package;
 use super::registry::{self, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
-use crate::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub struct Python;
 

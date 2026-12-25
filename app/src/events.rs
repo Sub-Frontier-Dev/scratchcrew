@@ -102,9 +102,9 @@ pub struct Setup {
     /// How the start got the graph of the work folder and the list of its libraries: built, taken
     /// over or kept. Missing without a code index, and in the lines of older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub index_graph: Option<crate::index::takeover::Origin>,
+    pub index_graph: Option<scratchcrew_index::index::takeover::Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub index_libraries: Option<crate::index::takeover::Origin>,
+    pub index_libraries: Option<scratchcrew_index::index::takeover::Origin>,
 }
 
 pub const USAGE: [&str; 4] = ["requests", "input", "output", "cached"];

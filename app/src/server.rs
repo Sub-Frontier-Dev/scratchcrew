@@ -19,10 +19,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::index::{self, Indexer};
 use scratchcrew_base::guard::Guard;
 use scratchcrew_base::scope::{self, Caller};
 use scratchcrew_config::config::Config;
+use scratchcrew_index::index::{self, Indexer};
 use scratchcrew_web::browser::{self, Pool};
 use scratchcrew_web::fetch::{self, Fetcher, Outcome, Page, Unread};
 use scratchcrew_web::reach::{self, Reach};
@@ -701,7 +701,7 @@ fn wanted_code(code: Option<&str>) -> Vec<&str> {
 /// True if the client gets this tool of the graph program.
 fn wants_graph_tool(code: Option<&str>, tool: &str) -> bool {
     let wanted = wanted_code(code);
-    wanted.contains(&"manage") || (wanted.contains(&"basic") && crate::index::is_basic_tool(tool))
+    wanted.contains(&"manage") || (wanted.contains(&"basic") && scratchcrew_index::index::is_basic_tool(tool))
 }
 
 /// The code tools that a client asks for, as [`tools_for`] reads them.
@@ -898,7 +898,7 @@ mod tests {
     #[test]
     fn a_coder_gets_the_tools_that_find_and_read_code_and_no_tool_that_lists_graphs() {
         let offered = |code: &str| -> Vec<&str> { GRAPH_TOOLS.into_iter().filter(|tool| wants_graph_tool(Some(code), tool)).collect() };
-        assert_eq!(offered("basic"), crate::index::BASIC_GRAPH_TOOLS);
+        assert_eq!(offered("basic"), scratchcrew_index::index::BASIC_GRAPH_TOOLS);
         assert_eq!(offered("manage"), GRAPH_TOOLS);
         assert_eq!(offered("manage,short"), GRAPH_TOOLS);
         assert!(offered("short").is_empty() && offered("none").is_empty());

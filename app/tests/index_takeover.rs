@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use scratchcrew::index::takeover::{Building, Origin, Start};
-use scratchcrew::index::{Catalog, Indexer};
+use scratchcrew_index::index::takeover::{Building, Origin, Start};
+use scratchcrew_index::index::{Catalog, Indexer};
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
@@ -65,7 +65,7 @@ impl Bed {
         Arc::new(Indexer {
             tool: self.graph.program("graph", GRAPH),
             cache: self.cache.0.clone(),
-            providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![self.providers.0.clone()] },
+            providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![self.providers.0.clone()] },
             background: None,
             answer_within: limit,
             graph: Default::default(),

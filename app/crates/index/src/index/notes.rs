@@ -326,7 +326,7 @@ pub struct Setup {
 
 /// The arguments of a command of scratchcrew that the notes run for their worker outside its sandbox,
 /// such as `index` or `lookup`: they say so, so that the providers run in the sandbox of the worker.
-pub(crate) fn for_worker(command: &str, rest: &[String]) -> Vec<String> {
+pub fn for_worker(command: &str, rest: &[String]) -> Vec<String> {
     [command.to_string(), "--for-worker".into()].into_iter().chain(rest.iter().cloned()).collect()
 }
 
@@ -406,7 +406,7 @@ struct Plan {
     arrived: Vec<(String, String)>,
 }
 
-pub(crate) fn command_of(arguments: &Value) -> String {
+pub fn command_of(arguments: &Value) -> String {
     match arguments {
         Value::String(text) => text.clone(),
         other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
@@ -783,7 +783,7 @@ pub(super) mod tests {
             "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && [ \"$6\" = --json ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) reached='\"outcome\":\"failed\",\"reason\":\"not found\"' ;; *absent*) reached='\"outcome\":\"not_here\",\"reason\":\"in the image of the build, could not be read: no image was found\"' ;; *) reached=\"\\\"outcome\\\":\\\"held\\\",\\\"projects\\\":[{\\\"project\\\":\\\"lib-$3\\\"}]\" ;; esac; printf '{\"libraries\":[{\"name\":\"%s\",\"reached\":{%s}}]}\\n' \"$3\" \"$reached\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let setup = Setup { scratchcrew, worker_dir, repo: root.join("work"), folder: root.join("work"), run: RunDir(root.join("run")), runner: None };
         (root, setup)
     }

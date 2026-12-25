@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use scratchcrew::index::Indexer;
+use scratchcrew_index::index::Indexer;
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
@@ -301,7 +301,7 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
     let indexer = Arc::new(Indexer {
         tool: graph.program("graph", include_str!("data/graph.py")),
         cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
+        providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),

@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::index::program::{self, Found};
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::{self, Role};
+use scratchcrew_index::index::program::{self, Found};
 use scratchcrew_sandbox::sandbox::View;
 
 const FAILED: i32 = 1;
@@ -426,7 +426,7 @@ async fn with_settings(report: &mut Report, config: &Config) {
     match crate::setup::index(config) {
         Ok(indexer) => {
             let found = tokio::task::block_in_place(|| program::check(&indexer.tool));
-            report.add(graph_program(crate::index::enabled(), &indexer.tool, &found));
+            report.add(graph_program(scratchcrew_index::index::enabled(), &indexer.tool, &found));
         }
         Err(error) => report.add(Check::fail("code index program", format!("{error:#}"))),
     }

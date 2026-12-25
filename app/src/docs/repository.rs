@@ -10,7 +10,7 @@ use super::LEAST_PAGES;
 use super::includes::{self, Files, Include};
 use super::sections::{self, Format};
 use super::store::Page;
-use crate::index::source::{self, Source};
+use scratchcrew_index::index::source::{self, Source};
 
 /// More pages are a whole site in many languages, or no documentation.
 const MOST_PAGES: usize = 12_000;

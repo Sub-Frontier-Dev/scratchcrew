@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::choice::Pick;
-use crate::index::{Catalog, project_name, related};
 use scratchcrew_base::paths::hash;
+use scratchcrew_index::index::{Catalog, project_name, related};
 
 pub struct Layout {
     root: PathBuf,

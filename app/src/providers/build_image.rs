@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{image, registry};
-use crate::index::provider::Library;
+use scratchcrew_index::index::provider::Library;
 
 /// What a build learned about the image that holds the folders that this computer does not have.
 #[derive(Serialize, Deserialize, Default)]

@@ -1,4 +1,4 @@
-//! The calls of the providers, which know one language each. Those of `crate::providers` come with
+//! The calls of the providers, which know one language each. Those of the crate `scratchcrew-providers` come with
 //! `scratchcrew`, and a person can add programs. The index knows no language itself, and it starts
 //! both kinds in the same way. The format is described in `docs/providers.md`.
 

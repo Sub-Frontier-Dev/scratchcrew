@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::{Place, Provider, files, is_word, set, strings, xml};
-use crate::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub struct Jvm;
 

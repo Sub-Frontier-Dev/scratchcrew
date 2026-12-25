@@ -128,8 +128,11 @@ async fn setup() -> Setup {
     };
     // The graph program and the cache of the user stay out of the test.
     let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew_base::paths::random_hex(8)));
-    let index =
-        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), ..scratchcrew::index::Indexer::of(&config, Default::default(), None).unwrap() };
+    let index = scratchcrew_index::index::Indexer {
+        tool: fake_graph(&folder),
+        cache: folder.join("cache"),
+        ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
+    };
     let app = server::App::with_index(&config, TOKEN.into(), index).unwrap();
     let address = spawn(server::router(app, CancellationToken::new())).await;
     Setup { address, pages: format!("http://{pages}"), searches, browsers: vec![first_log, second_log] }
@@ -281,7 +284,7 @@ async fn a_worker_token_opens_only_its_own_repository() {
     for repo in [&own, &other] {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
     }
-    let token = scratchcrew_base::scope::token(TOKEN, &scratchcrew::index::git_home(&own).unwrap());
+    let token = scratchcrew_base::scope::token(TOKEN, &scratchcrew_index::index::git_home(&own).unwrap());
     let config = StreamableHttpClientTransportConfig::with_uri(format!("http://{}/mcp", s.address)).auth_header(token.clone());
     let worker = ().serve(StreamableHttpClientTransport::from_config(config)).await.unwrap();
     let (ok, text) = call(&worker, "code_libraries", json!({"repo": own})).await;
@@ -347,8 +350,11 @@ async fn counted_site(status: u16, page: String) -> (String, Arc<AtomicUsize>) {
 async fn server_for(sites: &[String], searxng: &str) -> String {
     let config = Config { searxng_url: format!("http://{searxng}"), allow_hosts: sites.to_vec(), search_min_interval_ms: 0, notify: false, ..Config::default() };
     let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew_base::paths::random_hex(8)));
-    let index =
-        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), ..scratchcrew::index::Indexer::of(&config, Default::default(), None).unwrap() };
+    let index = scratchcrew_index::index::Indexer {
+        tool: fake_graph(&folder),
+        cache: folder.join("cache"),
+        ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
+    };
     spawn(server::router(server::App::with_index(&config, TOKEN.into(), index).unwrap(), CancellationToken::new())).await
 }
 

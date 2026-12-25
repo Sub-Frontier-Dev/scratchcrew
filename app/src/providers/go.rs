@@ -11,7 +11,7 @@ use base64::Engine;
 use serde::Deserialize;
 
 use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
-use crate::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub struct Go;
 

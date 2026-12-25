@@ -49,7 +49,7 @@ impl Indexer {
     }
 
     /// The providers of the languages of a repository, or all for one without libraries.
-    pub(crate) fn providers_for(&self, libraries: &[Library]) -> Vec<Program> {
+    pub fn providers_for(&self, libraries: &[Library]) -> Vec<Program> {
         let all = self.providers.find();
         let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
         if used.is_empty() { all } else { used }

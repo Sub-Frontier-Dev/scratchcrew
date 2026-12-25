@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
-use crate::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub struct Dotnet;
 

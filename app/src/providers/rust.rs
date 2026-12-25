@@ -13,8 +13,8 @@ use toml::{Table, Value};
 
 use super::registry::{self, Checksum};
 use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings, tool};
-use crate::index::provider::{Library, Origin};
-use crate::index::{read_json, write_json};
+use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_index::index::{read_json, write_json};
 
 pub struct Rust;
 

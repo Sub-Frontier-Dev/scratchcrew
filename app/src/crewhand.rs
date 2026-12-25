@@ -505,7 +505,7 @@ pub fn hidden_from(helper: Code) -> Vec<&'static str> {
         Code::Full => hidden.extend(short),
         Code::Basic => {
             hidden.extend(short);
-            hidden.extend(GRAPH_TOOLS.iter().filter(|tool| !crate::index::is_basic_tool(tool)));
+            hidden.extend(GRAPH_TOOLS.iter().filter(|tool| !scratchcrew_index::index::is_basic_tool(tool)));
         }
         Code::Short => {
             hidden.extend(GRAPH_TOOLS);
@@ -633,7 +633,7 @@ fn hooks(s: &Setup, worker_dir: &Path, run: &RunDir) -> Result<Vec<Hook>> {
     hooks.push(Hook { event: HookEvent::AfterTool, command, tools: vec!["bash".into(), "job_output".into()], timeout_secs: LOOKUP_SECONDS, helpers: true });
     // The note after a run of lookups is for the main agent alone, as lookups are the job of its
     // helpers. A worker without helpers has no one to give them to.
-    if !crate::lookups::helper_tools(&run.crewhand_models()).is_empty() {
+    if !scratchcrew_index::lookups::helper_tools(&run.crewhand_models()).is_empty() {
         let path = |p: &Path| p.display().to_string();
         let command = vec![scratchcrew, "hook".into(), "lookups".into(), "--worker-dir".into(), path(worker_dir), "--run".into(), path(&run.0)];
         hooks.push(Hook { event: HookEvent::AfterTool, command, tools: Vec::new(), timeout_secs: LOOKUP_SECONDS, helpers: false });

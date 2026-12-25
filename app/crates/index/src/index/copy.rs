@@ -122,7 +122,7 @@ fn open_checked(file: &Path, reach: &Reach) -> Result<Option<File>> {
 /// real place lies in the room go along, so a link that a command left there takes nothing else.
 /// A place that holds it already stays as it is: a download of a package registry does not change.
 /// Gives the kept place.
-pub fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
+pub(crate) fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
     let relative = source.strip_prefix(room).with_context(|| format!("{} is not in {}", source.display(), room.display()))?;
     let target = keep.join(relative);
     if target.exists() {
@@ -241,7 +241,7 @@ fn from_zip(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnM
     Ok(())
 }
 
-pub(crate) fn folder_bytes(folder: &Path) -> u64 {
+pub fn folder_bytes(folder: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {

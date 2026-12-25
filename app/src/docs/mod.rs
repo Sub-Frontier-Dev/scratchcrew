@@ -29,13 +29,13 @@ use self::layout::Layout;
 use self::repository::State;
 use self::store::{Hit, Page, SectionId, Store};
 use self::website::Web;
-use crate::index::provider::{self, Origin};
-use crate::index::source::{self, Source};
-use crate::index::{self, Catalog, Indexer};
-use crate::index::{OnDisk, Online};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_base::flock::Held;
 use scratchcrew_config::config::Context7;
+use scratchcrew_index::index::provider::{self, Origin};
+use scratchcrew_index::index::source::{self, Source};
+use scratchcrew_index::index::{self, Catalog, Indexer};
+use scratchcrew_index::index::{OnDisk, Online};
 
 /// Fewer pages are an example, a template or the way to a documentation.
 const LEAST_PAGES: usize = 3;

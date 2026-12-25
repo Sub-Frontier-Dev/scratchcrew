@@ -208,7 +208,7 @@ fn first_vars(config: &Config, repo: &Path, scratchcrew: &Path) -> Result<Vars> 
     if file.is_file() {
         // It opens the code index of this repository only.
         let token = scratchcrew_config::config::load_or_create_token(&dir)?;
-        vars.set("SCRATCHCREW_TOKEN", scratchcrew_base::scope::token(&token, &crate::index::git_home(repo)?));
+        vars.set("SCRATCHCREW_TOKEN", scratchcrew_base::scope::token(&token, &scratchcrew_index::index::git_home(repo)?));
     } else {
         eprintln!("warning: no {}, so the worker has no web tools. Run: scratchcrew serve", file.display());
         vars.remove("SCRATCHCREW_TOKEN");

@@ -34,7 +34,7 @@ For a plan with many parts, cut it as the planning method says: one base that fi
 - no file in two tasks that run at the same time
 - every checklist line in a task
 - many tasks busy at once, as far as the independent parts allow
-- no more tasks than the independent parts and the shared tasks: half as many as the parts, and at least two
+- at most one task for each independent part, plus a few tasks that serve all parts, such as a base, a join or a spike. The plan can have half as many of these as it has parts, and always two
 - a design with a precedent in the project or `none`, a short shape, and for each new thing the quoted sentence that demands it and what the precedent does without it
 
 The tickets of the next step keep these targets. A plan that misses a target that its skeleton met is an error.

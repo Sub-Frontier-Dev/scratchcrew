@@ -534,7 +534,7 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
         return String::new();
     }
     let folder = setup.folder.display().to_string();
-    let mut sandbox: Vec<String> = crate::sandbox_run::PROFILE.map(String::from).to_vec();
+    let mut sandbox: Vec<String> = scratchcrew_sandbox::sandbox_run::PROFILE.map(String::from).to_vec();
     sandbox.extend(["--bind".into(), folder.clone(), folder.clone(), "--".into(), setup.scratchcrew.display().to_string(), "index".into(), "--build".into()]);
     let closed = scratchcrew_web::reach::report_of_worker().as_ref().and_then(scratchcrew_web::reach::var_of);
     let web = (scratchcrew_web::reach::CLOSED_VAR, closed.as_deref());

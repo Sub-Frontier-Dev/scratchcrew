@@ -1,0 +1,22 @@
+[package]
+name = "scratchcrew-sandbox"
+description = "What a command of a worker may reach: the view of the sandbox, its room, its network and its container service."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+scratchcrew-testing.workspace = true

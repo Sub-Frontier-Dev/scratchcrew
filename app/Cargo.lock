@@ -2700,6 +2700,7 @@ dependencies = [
  "scratchcrew-base",
  "scratchcrew-config",
  "scratchcrew-plan",
+ "scratchcrew-sandbox",
  "scratchcrew-sched",
  "scratchcrew-testing",
  "scratchcrew-web",
@@ -2763,6 +2764,19 @@ dependencies = [
  "scratchcrew-base",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scratchcrew-sandbox"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-testing",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

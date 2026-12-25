@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
-use scratchcrew::fence;
-use scratchcrew::sandbox::View;
+use scratchcrew_sandbox::fence;
+use scratchcrew_sandbox::sandbox::View;
 use serde_json::{Value, json};
 
 const TEXT_KEYS: [&str; 4] = ["content", "command", "pattern", "old_string"];

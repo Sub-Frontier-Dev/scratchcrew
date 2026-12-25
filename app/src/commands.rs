@@ -270,7 +270,8 @@ pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {
 pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Result<String> {
     let home = scratchcrew_base::paths::home()?;
     let dir = dir.unwrap_or_else(|| home.join(".local/bin"));
-    let work = scratchcrew::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?).state().join(format!("graph-install-{}", scratchcrew_base::paths::random_hex(6)));
+    let work =
+        scratchcrew_sandbox::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?).state().join(format!("graph-install-{}", scratchcrew_base::paths::random_hex(6)));
     index::program::install(version.as_deref().unwrap_or(index::program::TESTED), &dir, &work, &home).await
 }
 

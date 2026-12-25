@@ -132,8 +132,8 @@ pub struct Call<'a> {
 /// can be kept before the room goes.
 struct Answer {
     text: String,
-    view: Option<crate::sandbox::View>,
-    _room: Option<crate::sandbox_run::ForWorkers>,
+    view: Option<scratchcrew_sandbox::sandbox::View>,
+    _room: Option<scratchcrew_sandbox::sandbox_run::ForWorkers>,
 }
 
 /// A provider that comes with scratchcrew, as the index knows it: its name, by which the index
@@ -197,7 +197,7 @@ impl Providers {
 }
 
 async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>, writes: &[&Path]) -> Result<Answer> {
-    let layout = crate::cache_layout::Layout::new(&call.root);
+    let layout = scratchcrew_sandbox::cache_layout::Layout::new(&call.root);
     // The folders of the workers can hold a link that a command left on the way.
     scratchcrew_base::shared_files::make_folders(&layout.state(), &call.state)?;
     scratchcrew_base::shared_files::make_folders(&layout.shared(), &call.cache)?;
@@ -207,8 +207,8 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     let mut sandbox = match call.for_workers {
         Some(tree) => {
             let writable: Vec<&Path> = call.build_in.into_iter().chain(writes.iter().copied()).collect();
-            let reach = crate::sandbox_run::Reach { writes: &writable, caches: &call.caches, own_caches: call.own_caches, copies: super::copies_of };
-            Some(crate::sandbox_run::for_workers(&call.root, tree, &reach, &program, &line).context("it cannot start in the sandbox of a worker")?)
+            let reach = scratchcrew_sandbox::sandbox_run::Reach { writes: &writable, caches: &call.caches, own_caches: call.own_caches, copies: super::copies_of };
+            Some(scratchcrew_sandbox::sandbox_run::for_workers(&call.root, tree, &reach, &program, &line).context("it cannot start in the sandbox of a worker")?)
         }
         None => None,
     };
@@ -388,7 +388,11 @@ mod tests {
         std::fs::write(root.join("secret"), "key").unwrap();
         std::os::unix::fs::symlink(root.join("secret"), tmp.join("evil.jar")).unwrap();
         // A work tree below /tmp, which the sandbox shows at its own place.
-        let view = crate::sandbox::View { own_tmp: vec![tmp.clone(), var_tmp.clone()], readable: vec!["/tmp/w/tree".into()], ..crate::sandbox::View::default() };
+        let view = scratchcrew_sandbox::sandbox::View {
+            own_tmp: vec![tmp.clone(), var_tmp.clone()],
+            readable: vec!["/tmp/w/tree".into()],
+            ..scratchcrew_sandbox::sandbox::View::default()
+        };
         let line = |name: &str, source: &str| format!(r#"{{"ecosystem":"maven","name":"{name}","version":"1.0","source":"{source}"}}"#);
         let text = [
             line("a", "/tmp/gradle-home/caches/files-2.1/g/a/1.0/f00d/a-1.0-sources.jar"),

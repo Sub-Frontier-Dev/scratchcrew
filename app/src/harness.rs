@@ -217,7 +217,7 @@ pub fn check_work_folder(worker: &Worker, work: &Path) -> Result<()> {
     if !worker.sandboxed || worker.mode != Mode::WorkspaceWrite {
         return Ok(());
     }
-    let (work, git) = (crate::sandbox::real(work), crate::sandbox::real(&crate::index::git_home(work)?));
+    let (work, git) = (scratchcrew_sandbox::sandbox::real(work), scratchcrew_sandbox::sandbox::real(&crate::index::git_home(work)?));
     if git.starts_with(&work) {
         bail!(
             "the work folder {} holds its git folder, so a {} worker in the sandbox cannot write there. Give it a git work tree (git worktree add), as scratchcrew does without WORKTREE.",
@@ -243,7 +243,8 @@ pub async fn launch(config: &scratchcrew_config::config::Config, worker: &Worker
     }
     let url = vars.get("SCRATCHCREW_URL").unwrap_or_else(|| config.mcp_url());
     let own = vars.get("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default();
-    let view = worker.sandboxed.then(|| crate::sandbox::Inputs::of(vars, crate::index::copies_of).map(|i| crate::sandbox::View::new(&i))).transpose()?;
+    let view =
+        worker.sandboxed.then(|| scratchcrew_sandbox::sandbox::Inputs::of(vars, crate::index::copies_of).map(|i| scratchcrew_sandbox::sandbox::View::new(&i))).transpose()?;
     let setup = crate::crewhand::Setup {
         worker,
         switches: &switches,

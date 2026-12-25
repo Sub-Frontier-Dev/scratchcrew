@@ -83,19 +83,19 @@ fn plan_check(plan: &Path, checklist: Option<&Path>, review: Option<&Path>, form
 
 /// Starts one command of a worker in bwrap, and returns only with the reason why it cannot. A
 /// command outside a worker gets a network namespace that ends with it, as exec keeps the process.
-fn sandbox_run(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox::Inputs, given: &[String]) -> anyhow::Error {
+fn sandbox_run(view: &scratchcrew_sandbox::sandbox::View, inputs: &scratchcrew_sandbox::sandbox::Inputs, given: &[String]) -> anyhow::Error {
     let start = || -> Result<anyhow::Error> {
-        let host = scratchcrew::sandbox_run::Host::from_env(inputs)?;
-        let plan = scratchcrew::sandbox_run::plan(view, &host, given);
+        let host = scratchcrew_sandbox::sandbox_run::Host::from_env(inputs)?;
+        let plan = scratchcrew_sandbox::sandbox_run::plan(view, &host, given);
         let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
-        if let Some(why) = scratchcrew::sandbox_run::refusal(&plan.args, scratchcrew::sandbox::real, is_link) {
+        if let Some(why) = scratchcrew_sandbox::sandbox_run::refusal(&plan.args, scratchcrew_sandbox::sandbox::real, is_link) {
             anyhow::bail!("{why}");
         }
         let net = match std::env::var("SCRATCHCREW_SANDBOX_NET").ok().filter(|n| !n.is_empty()) {
             Some(holder) => Some(holder.parse().with_context(|| format!("SCRATCHCREW_SANDBOX_NET is no process: {holder}"))?),
-            None => scratchcrew::sandbox_net::open(view, std::process::id()).context("no own network for the command")?,
+            None => scratchcrew_sandbox::sandbox_net::open(view, std::process::id()).context("no own network for the command")?,
         };
-        Ok(scratchcrew::sandbox_run::exec(view, &plan, net))
+        Ok(scratchcrew_sandbox::sandbox_run::exec(view, &plan, net))
     };
     start().unwrap_or_else(|e| e)
 }
@@ -104,19 +104,20 @@ fn print_paths(paths: &[PathBuf]) -> i32 {
     for path in paths {
         println!("{}", path.display());
     }
-    if paths.is_empty() { 0 } else { scratchcrew::sandbox::HIDDEN }
+    if paths.is_empty() { 0 } else { scratchcrew_sandbox::sandbox::HIDDEN }
 }
 
 fn room(action: &RoomAction) -> Result<i32> {
-    use scratchcrew::room::{Folders, Room};
+    use scratchcrew_sandbox::room::{Folders, Room};
     let (folders, home) = (Folders::new(&scratchcrew_base::paths::cache_dir()?), scratchcrew_base::paths::home()?);
     match action {
         RoomAction::Make { work, containers_only } => {
             let room = if *containers_only { Room::for_containers(&folders, work) } else { Room::make(&folders, &home, work) }?;
             // Without its socket, the sandbox gives the commands of the room no container service. A
             // role that has the service gets no room then, so that its commands do not run without it.
-            if let Err(error) = scratchcrew::sandbox_containers::start(&room) {
-                let wanted = scratchcrew::sandbox::Inputs::from_env(scratchcrew::index::copies_of).map(|inputs| scratchcrew::sandbox::View::new(&inputs).containers);
+            if let Err(error) = scratchcrew_sandbox::sandbox_containers::start(&room) {
+                let wanted =
+                    scratchcrew_sandbox::sandbox::Inputs::from_env(scratchcrew::index::copies_of).map(|inputs| scratchcrew_sandbox::sandbox::View::new(&inputs).containers);
                 if !matches!(wanted, Ok(false)) {
                     Room::remove(&folders, &room.tmp)?;
                     return Err(error);
@@ -135,22 +136,22 @@ fn room(action: &RoomAction) -> Result<i32> {
             Ok(if error.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 })
         }
         RoomAction::Remove { tmp } => Room::remove(&folders, tmp).map(|()| 0),
-        RoomAction::Containers { tmp } => scratchcrew::sandbox_containers::run(tmp).map(|()| 0),
-        RoomAction::Forward { tmp, kind, id, port, container } => scratchcrew::sandbox_containers::forward::run(tmp, kind, id, *port, *container).map(|()| 0),
-        RoomAction::Reach { ports } => scratchcrew::sandbox_containers::forward::reach(ports, scratchcrew::sandbox_containers::forward::SEEN).map(|()| 0),
+        RoomAction::Containers { tmp } => scratchcrew_sandbox::sandbox_containers::run(tmp).map(|()| 0),
+        RoomAction::Forward { tmp, kind, id, port, container } => scratchcrew_sandbox::sandbox_containers::forward::run(tmp, kind, id, *port, *container).map(|()| 0),
+        RoomAction::Reach { ports } => scratchcrew_sandbox::sandbox_containers::forward::reach(ports, scratchcrew_sandbox::sandbox_containers::forward::SEEN).map(|()| 0),
     }
 }
 
 fn sandbox(action: &SandboxAction) -> Result<i32> {
-    use scratchcrew::sandbox::{Inputs, View};
+    use scratchcrew_sandbox::sandbox::{Inputs, View};
     if let SandboxAction::Room { action } = action {
         return room(action);
     }
     let inputs = match (action, Inputs::from_env(scratchcrew::index::copies_of)) {
         // A command that cannot start ends with the status of one, whatever the reason.
         (SandboxAction::Run { .. }, Err(error)) => {
-            eprintln!("{}{error:#}, so the command does not run", scratchcrew::sandbox_run::FAILURE);
-            return Ok(scratchcrew::sandbox_run::CANNOT_START);
+            eprintln!("{}{error:#}, so the command does not run", scratchcrew_sandbox::sandbox_run::FAILURE);
+            return Ok(scratchcrew_sandbox::sandbox_run::CANNOT_START);
         }
         (_, inputs) => inputs?,
     };
@@ -164,11 +165,11 @@ fn sandbox(action: &SandboxAction) -> Result<i32> {
         SandboxAction::Call { worker_dir } => sandbox_call(&view, &inputs, worker_dir.as_deref())?,
         SandboxAction::Run { given } => {
             let error = sandbox_run(&view, &inputs, given);
-            eprintln!("{}{error:#}, so the command does not run", scratchcrew::sandbox_run::FAILURE);
-            scratchcrew::sandbox_run::CANNOT_START
+            eprintln!("{}{error:#}, so the command does not run", scratchcrew_sandbox::sandbox_run::FAILURE);
+            scratchcrew_sandbox::sandbox_run::CANNOT_START
         }
         SandboxAction::Net { until } => {
-            if let Some(holder) = scratchcrew::sandbox_net::open(&view, *until)? {
+            if let Some(holder) = scratchcrew_sandbox::sandbox_net::open(&view, *until)? {
                 println!("{holder}");
             }
             0
@@ -245,7 +246,7 @@ fn hook(action: &HookAction) -> Result<i32> {
         }
         HookAction::Lookups { worker_dir, run } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
-            let layout = scratchcrew::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?);
+            let layout = scratchcrew_sandbox::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?);
             let run = scratchcrew_base::run_dir::RunDir(run.clone());
             if let Some(answer) = scratchcrew::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &input)? {
                 println!("{}", serde_json::to_string(&answer)?);
@@ -264,10 +265,10 @@ fn hook(action: &HookAction) -> Result<i32> {
 
 /// Whether a tool call of a worker may run: the call as JSON on standard input. The answer is
 /// the exit status and the reason, or with `hook` the answer of a `before_tool` hook of crewhand.
-fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox::Inputs, worker_dir: Option<&Path>) -> Result<i32> {
+fn sandbox_call(view: &scratchcrew_sandbox::sandbox::View, inputs: &scratchcrew_sandbox::sandbox::Inputs, worker_dir: Option<&Path>) -> Result<i32> {
     let call: crewhand_protocol::hooks::Heard = serde_json::from_reader(std::io::stdin()).context("a tool call as JSON on standard input")?;
     let (tool, arguments, cwd) = (call.tool.context("the tool call names no tool")?, call.arguments.unwrap_or_default(), call.cwd);
-    let refusal = scratchcrew::fence::refusal(&tool, &arguments, &cwd, &inputs.home, |p| view.visible(p))
+    let refusal = scratchcrew_sandbox::fence::refusal(&tool, &arguments, &cwd, &inputs.home, |p| view.visible(p))
         .map(|reason| other_copy(view, &tool, &arguments, &cwd, &inputs.home, worker_dir).unwrap_or(reason));
     println!("{}", serde_json::to_string(&scratchcrew_base::before_tool::of(refusal))?);
     Ok(0)
@@ -276,8 +277,8 @@ fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox
 /// For a call refused at a copy of the code index of another repository: the hint of the graph
 /// tools for such a project, which says how to get a copy for this one. None keeps the refusal of
 /// the fence. The text only explains: the call is refused either way.
-fn other_copy(view: &scratchcrew::sandbox::View, tool: &str, arguments: &serde_json::Value, cwd: &Path, home: &Path, worker_dir: Option<&Path>) -> Option<String> {
-    let paths = scratchcrew::fence::paths_of(tool, arguments, cwd, home).ok()?;
+fn other_copy(view: &scratchcrew_sandbox::sandbox::View, tool: &str, arguments: &serde_json::Value, cwd: &Path, home: &Path, worker_dir: Option<&Path>) -> Option<String> {
+    let paths = scratchcrew_sandbox::fence::paths_of(tool, arguments, cwd, home).ok()?;
     let project = paths.iter().filter(|p| !view.visible(p)).find_map(|p| view.copy_project(p))?;
     scratchcrew_base::prompts::note(worker_dir?, "graph-other-project", &project).ok()
 }

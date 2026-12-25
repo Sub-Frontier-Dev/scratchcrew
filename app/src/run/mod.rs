@@ -102,7 +102,7 @@ fn list(numbers: impl IntoIterator<Item = u64>) -> String {
 /// the plan, as `scratchcrew delegate` decides it. A ticket names files next to the
 /// plan, such as research notes, and the review checks the change against them.
 fn read_for_review(plan_file: &Path, home: &Path, before: Option<&str>) -> String {
-    let folder = crate::sandbox::readable_for(plan_file, home).display().to_string();
+    let folder = scratchcrew_sandbox::sandbox::readable_for(plan_file, home).display().to_string();
     match before.filter(|b| !b.is_empty()) {
         Some(before) => format!("{before}:{folder}"),
         None => folder,

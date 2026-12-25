@@ -170,7 +170,7 @@ impl Reaches {
         std::fs::write(root.join("usr/lib/py/os.py"), "import sys\n").unwrap();
         // A provider names a cache in the folder of the workers, which a worker linked to a project of the user.
         std::os::unix::fs::symlink(&project, cache.join("workers/nuget")).unwrap();
-        let view = crate::sandbox::View { hidden: vec![home.clone()], ..Default::default() };
+        let view = scratchcrew_sandbox::sandbox::View { hidden: vec![home.clone()], ..Default::default() };
         let caches = [registry.clone(), cache.join("workers/nuget")];
         let reach = super::copy::Reach::workers(view, &cache, &tree, std::slice::from_ref(&m2), &caches, std::slice::from_ref(&covered));
         Reaches { root, cache, tree, secret, other, project, registry, m2, covered, reach }
@@ -229,8 +229,8 @@ fn a_copy_refuses_the_folders_that_each_command_gets_its_own_of() {
         return;
     }
     std::fs::write(shm.join("token.ts"), "SECRET\n").unwrap();
-    let covered: Vec<std::path::PathBuf> = crate::sandbox::COVERED.iter().map(std::path::PathBuf::from).collect();
-    let view = crate::sandbox::View { hidden: vec![t.root.join("home")], ..Default::default() };
+    let covered: Vec<std::path::PathBuf> = scratchcrew_sandbox::sandbox::COVERED.iter().map(std::path::PathBuf::from).collect();
+    let view = scratchcrew_sandbox::sandbox::View { hidden: vec![t.root.join("home")], ..Default::default() };
     let reach = super::copy::Reach::workers(view, &t.cache, &t.tree, &[], &[], &covered);
     let library = super::provider::Library { source: Some(shm.clone()), ..Default::default() };
     let refused = super::copy(&library, &t.root.join("out"), &reach);

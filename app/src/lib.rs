@@ -5,7 +5,6 @@
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
 pub mod ask;
-pub mod cache_layout;
 pub mod change;
 pub mod ctl;
 pub mod dash;
@@ -13,14 +12,12 @@ pub mod delegate;
 pub mod docs;
 pub mod doctor;
 pub mod events;
-pub mod fence;
 
 pub mod crewhand;
 pub mod harness;
 pub mod index;
 pub mod inspect;
 pub mod lookups;
-pub mod own_cache;
 pub mod plan_change;
 pub mod plan_facts;
 pub mod plan_fixes;
@@ -28,12 +25,7 @@ pub mod plan_make;
 pub mod plan_revise;
 pub mod providers;
 pub mod review_task;
-pub mod room;
 pub mod run;
-pub mod sandbox;
-pub mod sandbox_containers;
-pub mod sandbox_net;
-pub mod sandbox_run;
 pub mod server;
 pub mod skill_eval;
 pub mod stages;

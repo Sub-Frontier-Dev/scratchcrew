@@ -37,12 +37,6 @@ use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};
 use crate::index::{self, Catalog, Indexer};
 
-/// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
-/// and 0 switches them off.
-pub fn most() -> usize {
-    std::env::var("SCRATCHCREW_INDEX_DOCS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100)
-}
-
 /// Fewer pages are an example, a template or the way to a documentation.
 const LEAST_PAGES: usize = 3;
 /// Fewer sections on these few pages only say what a library is for.
@@ -171,7 +165,7 @@ impl Indexer {
 
     /// Start the job for the documentation of a repository, if it has not finished for these libraries.
     pub fn start_docs(&self, catalog: &Catalog) {
-        let Some(program) = self.background.as_ref().filter(|_| most() > 0) else { return };
+        let Some(program) = self.background.as_ref().filter(|_| index::most_docs() > 0) else { return };
         let file = self.docs().record(catalog);
         if index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&self.online)) || index::related::running(&file) {
             return;
@@ -197,7 +191,7 @@ impl Indexer {
         let (mut groups, mut running) = (groups.into_iter(), FuturesUnordered::new());
         loop {
             // Two groups can end in the same documentation, so the limit counts what came out.
-            while running.len() < AT_ONCE && record.docs.len() + running.len() < most() {
+            while running.len() < AT_ONCE && record.docs.len() + running.len() < index::most_docs() {
                 let Some(group) = groups.next() else { break };
                 running.push(async move { (group.names(), self.first_of(tree, &group).await) });
             }
@@ -211,7 +205,7 @@ impl Indexer {
             }
             index::write_json(&file, &record)?;
         }
-        record.missing.extend(groups.map(|g| format!("{} (the limit of {} documentations is reached)", g.names().join(", "), most())));
+        record.missing.extend(groups.map(|g| format!("{} (the limit of {} documentations is reached)", g.names().join(", "), index::most_docs())));
         // The downloads end in any order, and an answer names the first version that has a section.
         record.docs.sort_by(|a, b| a.id.cmp(&b.id));
         record.complete = true;

@@ -169,6 +169,13 @@ pub struct Indexer {
     pub online: Online,
 }
 
+/// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
+/// and 0 switches them off. The index starts the job of the docs in the background, so it reads
+/// the number too.
+pub fn most_docs() -> usize {
+    std::env::var("SCRATCHCREW_INDEX_DOCS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100)
+}
+
 /// The tools of the graph program in the set "basic", which a worker gets when its role names no
 /// larger set.
 pub const BASIC_GRAPH_TOOLS: [&str; 3] = ["search_graph", "get_code_snippet", "search_code"];
@@ -221,7 +228,7 @@ impl Indexer {
         let cache = crate::paths::cache_dir()?;
         let tool = program::locate(&home);
         // Only the real program, never a test program that links this library.
-        let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || crate::docs::most() > 0));
+        let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || most_docs() > 0));
         // In the sandbox the providers are in it already. The runner says so, not a variable of the
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(crate::sandbox_run::IN_SANDBOX).is_none();

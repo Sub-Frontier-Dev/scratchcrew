@@ -1,12 +1,16 @@
-//! The order of the module groups of the crate. A group uses the groups before it in `GROUPS`, and
-//! never one after it, so that the code has layers and no cycle through the whole crate. This file
-//! owns the list of the groups. `docs/development.md` names it.
+//! The groups of the modules of the crate, and which group may use which. A group is one
+//! responsibility, and it becomes one crate of the workspace. A module uses its own group and the
+//! groups that its row allows, so that the code has layers and no cycle through the whole crate.
+//! This file owns the table. `docs/development.md` names it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The groups from the bottom to the top, each with its modules of `app/src`.
-const GROUPS: [(&str, &[&str]); 11] = [
+/// One group: its name, its modules of `app/src`, and the groups that it may use.
+type Group = (&'static str, &'static [&'static str], &'static [&'static str]);
+
+/// The groups from the bottom to the top. A group may only name groups before it.
+const GROUPS: [Group; 18] = [
     (
         "base",
         &[
@@ -17,37 +21,54 @@ const GROUPS: [(&str, &[&str]); 11] = [
             "exit",
             "flock",
             "free_memory",
+            "git",
             "gitignore",
-            "label",
+            "guard",
             "paths",
             "procs",
             "prompts",
+            "run_dir",
             "scope",
             "shared_files",
             "steps",
-            "testing",
             "thinking",
             "vars",
         ],
+        &[],
     ),
-    ("sched", &["sched"]),
-    ("plan text", &["design", "plan", "plan_marks", "report", "skeleton"]),
-    ("settings", &["config", "git", "roles", "run_dir", "schedule", "user_hooks"]),
-    ("plan check", &["plan_check", "plan_fix", "plan_fixes"]),
-    ("web", &["browser", "fetch", "guard", "reach", "search", "source_fetch", "webcache"]),
-    ("sandbox", &["cache_layout", "fence", "own_cache", "room", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run"]),
-    ("index", &["change", "docs", "index", "lookups", "providers", "server", "take", "web_note"]),
-    ("worker", &["ask", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "workers"]),
-    ("planning", &["plan_facts", "plan_make", "plan_revise"]),
-    ("run", &["cli", "commands", "ctl", "dash", "doctor", "offline", "run", "skill_eval"]),
+    ("testing", &["testing"], &["base"]),
+    ("plan", &["design", "label", "plan", "plan_check", "plan_fix", "plan_marks", "report", "skeleton"], &["base"]),
+    ("config", &["config", "roles", "schedule", "user_hooks"], &["base", "plan"]),
+    ("sched", &["sched"], &["base"]),
+    ("web", &["browser", "fetch", "reach", "search"], &["base", "config"]),
+    ("webcache", &["source_fetch", "webcache"], &["base", "config"]),
+    ("sandbox", &["cache_layout", "fence", "own_cache", "room", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run"], &["base", "config"]),
+    ("index", &["index", "lookups", "web_note"], &["base", "config", "web", "sandbox"]),
+    ("providers", &["providers"], &["base", "config", "web", "index"]),
+    ("docs", &["docs"], &["base", "config", "web", "index", "providers"]),
+    ("serve", &["server"], &["base", "config", "web", "webcache", "index", "providers", "docs"]),
+    (
+        "worker",
+        &["ask", "change", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "take", "workers"],
+        &["base", "plan", "config", "web", "webcache", "sandbox", "index", "providers"],
+    ),
+    ("planning", &["plan_facts", "plan_fixes", "plan_make", "plan_revise"], &["base", "plan", "config", "sandbox", "worker"]),
+    ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "providers", "worker"]),
+    ("ops", &["ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "providers", "docs", "worker", "run"]),
+    ("skill-eval", &["skill_eval"], &["base", "plan", "config", "worker", "run"]),
+    (
+        "binary",
+        &["cli", "commands", "offline"],
+        &["base", "plan", "config", "sched", "web", "webcache", "sandbox", "index", "providers", "docs", "serve", "worker", "planning", "run", "ops", "skill-eval"],
+    ),
 ];
 
-/// Uses that point the wrong way, as (module, module that it uses). The list is empty, and it
-/// stays empty: move what a module needs down, or let its caller pass it in.
+/// Uses that the table does not allow, as (module, module that it uses). The list is empty, and it
+/// stays empty: move what a module needs into a group that it may use, or let its caller pass it in.
 const EXCEPTIONS: [(&str, &str); 0] = [];
 
 fn group_of(module: &str) -> Option<usize> {
-    GROUPS.iter().position(|(_, modules)| modules.contains(&module))
+    GROUPS.iter().position(|(_, modules, _)| modules.contains(&module))
 }
 
 fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -112,31 +133,35 @@ fn uses(src: &Path) -> Vec<(String, String, String, usize)> {
 }
 
 #[test]
-fn no_module_uses_a_module_of_a_group_above_its_own() {
+fn each_module_uses_only_the_groups_that_its_own_group_allows() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let modules: BTreeSet<String> = std::fs::read_dir(&src).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().trim_end_matches(".rs").to_string()).collect();
     let modules: BTreeSet<&str> = modules.iter().map(String::as_str).filter(|m| !["lib", "main", "bin"].contains(m) && !m.contains('.')).collect();
-    let listed: Vec<&str> = GROUPS.iter().flat_map(|(_, modules)| modules.iter().copied()).collect();
+    let listed: Vec<&str> = GROUPS.iter().flat_map(|(_, modules, _)| modules.iter().copied()).collect();
     let mut problems = Vec::new();
     for module in &modules {
         match listed.iter().filter(|m| *m == module).count() {
-            0 => problems.push(format!("The module `{module}` is in no group. Add it to the group of GROUPS in app/tests/module_order.rs whose modules it works with.")),
+            0 => problems.push(format!("The module `{module}` is in no group. Add it to the group of GROUPS in app/tests/module_order.rs whose responsibility it shares.")),
             1 => {}
             _ => problems.push(format!("The module `{module}` is in more than one group of GROUPS. Keep one.")),
         }
     }
     problems.extend(listed.iter().filter(|m| !modules.contains(*m)).map(|m| format!("GROUPS names the module `{m}`, which app/src does not hold. Remove the name.")));
+    for (at, (name, _, allowed)) in GROUPS.iter().enumerate() {
+        let before: Vec<&str> = GROUPS.iter().take(at).map(|(name, _, _)| *name).collect();
+        problems.extend(allowed.iter().filter(|a| !before.contains(*a)).map(|a| format!("The group `{name}` allows `{a}`, which is no group before it in GROUPS.")));
+    }
     let mut wrong: BTreeSet<(String, String)> = BTreeSet::new();
     for (module, used, file, line) in uses(&src) {
         let (Some(own), Some(other)) = (group_of(&module), group_of(&used)) else { continue };
-        if other <= own {
+        let ((own_name, _, allowed), (other_name, _, _)) = (GROUPS[own], GROUPS[other]);
+        if own == other || allowed.contains(&other_name) {
             continue;
         }
         if !EXCEPTIONS.contains(&(module.as_str(), used.as_str())) {
             problems.push(format!(
-                "app/src/{file}:{line}: the module `{module}` of the group `{}` uses `{used}` of the group `{}`, which is above it. \
-                 Move what `{module}` needs into its own group or a group below it, or let the caller pass the value in.",
-                GROUPS[own].0, GROUPS[other].0
+                "app/src/{file}:{line}: the module `{module}` of the group `{own_name}` uses `{used}` of the group `{other_name}`, which `{own_name}` may not use. \
+                 Move what `{module}` needs into a group that it may use, or let the caller pass the value in."
             ));
         }
         wrong.insert((module, used));
@@ -147,6 +172,23 @@ fn no_module_uses_a_module_of_a_group_above_its_own() {
         }
     }
     assert!(problems.is_empty(), "the order of the module groups does not hold:\n{}", problems.join("\n"));
+}
+
+/// The row of a group in the table of `docs/development.md`.
+fn row((name, modules, allowed): &Group) -> String {
+    let allowed = if allowed.is_empty() { "none".to_string() } else { allowed.join(", ") };
+    format!("| `{name}` | {} | {allowed} |", modules.join(", "))
+}
+
+#[test]
+fn the_documentation_shows_the_table_of_this_file() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/development.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let section: Vec<&str> = text.lines().skip_while(|line| *line != "## The groups of the modules").skip(1).take_while(|line| !line.starts_with("## ")).collect();
+    let missing: Vec<String> = GROUPS.iter().map(row).filter(|row| !section.contains(&row.as_str())).collect();
+    assert!(missing.is_empty(), "docs/development.md does not show these rows of GROUPS. Put them into its table of the groups:\n{}", missing.join("\n"));
+    let rows = section.iter().filter(|line| line.starts_with("| `")).count();
+    assert_eq!(rows, GROUPS.len(), "docs/development.md has a row of a group that GROUPS does not hold");
 }
 
 #[test]

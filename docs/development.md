@@ -46,11 +46,34 @@ Prompts, checks, the plan format and all control flow stay neutral. The same cha
 
 Each rule, parser, format and default exists in one place. The module that owns a rule says so in its first doc comment. Data that passes between processes is JSON of one typed struct. A check that guards files, the sandbox or a limit fails closed: a missing or unknown value gives the safe answer.
 
-## The order of the modules
+## The groups of the modules
 
-The modules of `app/src` form groups, from the bottom to the top: the base, the scheduler, the plan text, the settings, the plan check, the web tools, the sandbox, the code index, the worker, the planning and the run loop. A module uses the modules of its own group and of the groups below it. It never uses a module of a group above it. So a change of the run loop cannot reach into the rules of a plan text, and no cycle goes through the whole program.
+The modules of `app/src` form groups. A group is one responsibility, and it becomes one crate of the workspace. A module uses the modules of its own group and of the groups that its row allows. It uses no other group. So a change of the run loop cannot reach into the rules of a plan, the code index knows no language, and no cycle goes through the whole program.
 
-`app/tests/module_order.rs` holds the list of the groups and tests the order. If it fails, it names the file, the line and the two groups. Then move what the lower module needs into its own group, or let the caller pass the value in. A new module goes into the group whose modules it works with.
+| Group | Modules | May use |
+|---|---|---|
+| `base` | before_tool, clock, code_marks, crewhand_outcome, exit, flock, free_memory, git, gitignore, guard, paths, procs, prompts, run_dir, scope, shared_files, steps, thinking, vars | none |
+| `testing` | testing | base |
+| `plan` | design, label, plan, plan_check, plan_fix, plan_marks, report, skeleton | base |
+| `config` | config, roles, schedule, user_hooks | base, plan |
+| `sched` | sched | base |
+| `web` | browser, fetch, reach, search | base, config |
+| `webcache` | source_fetch, webcache | base, config |
+| `sandbox` | cache_layout, fence, own_cache, room, sandbox, sandbox_containers, sandbox_net, sandbox_run | base, config |
+| `index` | index, lookups, web_note | base, config, web, sandbox |
+| `providers` | providers | base, config, web, index |
+| `docs` | docs | base, config, web, index, providers |
+| `serve` | server | base, config, web, webcache, index, providers, docs |
+| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, providers |
+| `planning` | plan_facts, plan_fixes, plan_make, plan_revise | base, plan, config, sandbox, worker |
+| `run` | run | base, plan, config, sandbox, index, providers, worker |
+| `ops` | ctl, dash, doctor | base, plan, config, webcache, sandbox, index, providers, docs, worker, run |
+| `skill-eval` | skill_eval | base, plan, config, worker, run |
+| `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, serve, worker, planning, run, ops, skill-eval |
+
+`app/tests/module_order.rs` holds this table and tests it. The table there is the source, and a test fails if the table here differs. If the test of the order fails, it names the file, the line and the two groups. Then move what the module needs into a group that it may use, or let the caller pass the value in. A new module goes into the group whose responsibility it shares.
+
+The worker group has a cycle inside it: `ask`, `delegate`, `harness` and `crewhand` use each other, because a worker can start a planner. A cycle inside one group is allowed.
 
 ## Roles and prompts
 

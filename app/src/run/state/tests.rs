@@ -49,7 +49,7 @@ fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
     let mut task = worked();
     assert_eq!(task.worker_ended(&waits(), true, None, notes()), Effect::Wait);
     assert_eq!((task.state, task.waits_for.clone(), task.base_moved), (State::Waiting, vec![4], Some(4)));
-    let plan = crate::plan::parse_plan("## Task 1: Base\n\nDepends on: none\n\n## Task 4: Four\n\nDepends on: 1\n\n## Task 7: Seven\n\nDepends on: 1\n");
+    let plan = scratchcrew_plan::plan::parse_plan("## Task 1: Base\n\nDepends on: none\n\n## Task 4: Four\n\nDepends on: 1\n\n## Task 7: Seven\n\nDepends on: 1\n");
     let mut tasks = BTreeMap::from([(1, Task { ever_merged: true, ..Task::default() }), (4, Task::default()), (7, task.clone())]);
     assert!(!ready(&plan[2], &tasks));
     tasks.get_mut(&4).unwrap().ever_merged = true;

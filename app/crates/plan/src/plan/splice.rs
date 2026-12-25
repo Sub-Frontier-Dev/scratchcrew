@@ -226,8 +226,8 @@ pub fn splice(plan: &str, answer: &str) -> Result<Option<String>, Refusal> {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) const PLAN: &str = include_str!("../../tests/data/plan-tickets.md");
-    pub(crate) const ANSWER: &str = include_str!("../../tests/data/plan-tickets-answer.md");
+    pub(crate) const PLAN: &str = include_str!("../../../../tests/data/plan-tickets.md");
+    pub(crate) const ANSWER: &str = include_str!("../../../../tests/data/plan-tickets-answer.md");
     pub(crate) const CHECKLIST: &str = "- C14 sessions parse\n- C15 movies\n- C16 episodes\n- C18 one record per session\n";
 
     fn without(text: &str, from: &str, to: &str) -> String {

@@ -1,0 +1,19 @@
+[package]
+name = "scratchcrew-plan"
+description = "The format of a plan and of a report, and the check of a plan."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+regex.workspace = true
+scratchcrew-base.workspace = true
+serde.workspace = true
+serde_json.workspace = true

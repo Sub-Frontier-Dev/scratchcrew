@@ -11,11 +11,11 @@ use super::session::Usage;
 use super::turns::{LIMIT_REACHED, Session};
 use super::{Worker, input, planner, say, session};
 use crate::events::{self, Event};
-use crate::plan_marks::PlanSession;
-use crate::report::{self, Outcome};
 use crate::review_task;
 use scratchcrew_base::git;
 use scratchcrew_base::prompts::Parts;
+use scratchcrew_plan::plan_marks::PlanSession;
+use scratchcrew_plan::report::{self, Outcome};
 
 /// The start of the line on standard error with the token use of a worker.
 pub(super) const USAGE: &str = "scratchcrew-usage: ";

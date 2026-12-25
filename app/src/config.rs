@@ -130,7 +130,7 @@ impl ReviewSettings {
         match self.iteration_review {
             IterationReview::Always => true,
             IterationReview::Never => false,
-            IterationReview::Auto => !(self.final_review && tasks <= crate::skeleton::SMALL_PLAN_TASKS),
+            IterationReview::Auto => !(self.final_review && tasks <= scratchcrew_plan::skeleton::SMALL_PLAN_TASKS),
         }
     }
 }
@@ -243,7 +243,7 @@ impl Default for RunSettings {
             job_memory_mb: None,
             job_start_mb: None,
             // The roles that write code run the same builds and tests of one project.
-            memory_groups: vec![crate::plan::ROLES.map(String::from).to_vec()],
+            memory_groups: vec![scratchcrew_plan::plan::ROLES.map(String::from).to_vec()],
             max_memory_pressure: None,
             fix_merged_after_plan_change: false,
         }

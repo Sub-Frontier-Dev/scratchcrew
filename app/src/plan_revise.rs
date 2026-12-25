@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
-use crate::plan::{Heading, sections, splice};
-use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use crate::plan_facts::{Proofs, with_proofs};
-use crate::plan_fix;
 use crate::plan_make::{planner, prompt, step_file};
-use crate::plan_marks::{self, PlanMarks, PlanSession};
-use crate::skeleton;
 use scratchcrew_base::prompts;
+use scratchcrew_plan::plan::{Heading, sections, splice};
+use scratchcrew_plan::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
+use scratchcrew_plan::plan_fix;
+use scratchcrew_plan::plan_marks::{self, PlanMarks, PlanSession};
+use scratchcrew_plan::skeleton;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Revised {
@@ -96,14 +96,14 @@ fn revise_with(
     }
     // The planner cannot number the findings of the review, so a review that the gate cannot
     // read stops the revision before a planner runs.
-    crate::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
+    scratchcrew_plan::report::must_fix_numbers(&review).with_context(|| format!("cannot read the must fix findings of {}", review_file.display()))?;
     let base = written(&plan);
-    let splits = crate::report::splits_asked(&review, &plan);
+    let splits = scratchcrew_plan::report::splits_asked(&review, &plan);
     for split in splits.iter().filter(|s| s.refused.is_some()) {
         eprintln!("scratchcrew plan revise: the finding that asks to split Task {} allows no more task: {}", split.task, split.refused.as_deref().unwrap_or_default());
     }
     let parts = marks.parts.map(|parts| parts.with_splits(splits.iter().filter(|s| s.refused.is_none()).count()));
-    let rows = |plan: &str| skeleton::rows_of_plan(&crate::plan::parse_plan(plan));
+    let rows = |plan: &str| skeleton::rows_of_plan(&scratchcrew_plan::plan::parse_plan(plan));
     let (base_rows, lines) = (rows(&base), checklist.as_deref().unwrap_or_default());
     let met: Vec<skeleton::Measure> = skeleton::measure(&base_rows, lines, parts.as_ref()).into_iter().filter(|m| m.met).collect();
     let task = request_file(config, plan_file, &review, &skeleton::report(&met))?;
@@ -140,8 +140,8 @@ fn revise_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::splice::tests::PLAN;
-    use crate::plan_check::Findings;
+    const PLAN: &str = include_str!("../tests/data/plan-tickets.md");
+    use scratchcrew_plan::plan_check::Findings;
 
     const SESSION: &str = "<!-- scratchcrew-session session-old /w/repo /w/goal.md -->";
     const REVIEW: &str = "Status: done\n\n**1. must fix \u{2014} plan.md:72 \u{2014} the session dedup rule fails both directions.**\n\
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_review_that_asks_to_split_a_task_allows_one_more_task() {
-        let ticket = crate::plan::ticket(PLAN, 7).expect("the test plan has a task 7");
+        let ticket = scratchcrew_plan::plan::ticket(PLAN, 7).expect("the test plan has a task 7");
         let pieces: Vec<&str> = ticket.lines().skip(1).map(str::trim).filter(|l| l.len() >= 4 && !l.contains('`')).take(2).collect();
         let review = format!("{}\n9. should fix: split Task 7: `{}` is work apart from `{}` (plan.md:40)\n", REVIEW.trim_end(), pieces[0], pieces[1]);
         let wish = format!("{}\n9. should fix: split Task 7, it holds two timeboxes (plan.md:40)\n", REVIEW.trim_end());
@@ -311,14 +311,14 @@ mod tests {
         assert!(texts[0].contains("for 5 independent parts (target: at most 7"), "a wish without the pieces of the ticket raises no bound: {}", texts[0]);
         let (revised, texts) = revise_with_a_new_task_after(Some(5), "", &review);
         assert!(texts[0].contains("for 5 independent parts (target: at most 8") && texts[0].contains("and 1 more for the tasks that a review asked to split"), "{}", texts[0]);
-        assert!(crate::plan::parse_plan(&revised.text).len() == 8 && !revised.text.contains("misses a target"), "{}", revised.text);
+        assert!(scratchcrew_plan::plan::parse_plan(&revised.text).len() == 8 && !revised.text.contains("misses a target"), "{}", revised.text);
         assert!(revised.text.contains("<!-- scratchcrew-parts 5 splits 1 -->\n"), "the next revision keeps the raised bound: {}", revised.text);
         assert_eq!(texts.len(), 1, "no correction");
     }
 
     #[test]
     fn a_revision_is_held_to_the_tasks_that_the_parts_of_the_plan_allow() {
-        let tasks = |text: &str| crate::plan::parse_plan(text).len();
+        let tasks = |text: &str| scratchcrew_plan::plan::parse_plan(text).len();
         // The request names the bound before the planner writes.
         let (revised, texts) = revise_with_a_new_task(Some(5), "## Task 10: removed\n\nTask 7 holds its work.\n");
         assert!(texts[0].contains("- met: tasks: 7, for 5 independent parts (target: at most 7"), "{}", texts[0]);

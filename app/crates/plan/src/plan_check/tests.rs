@@ -461,7 +461,7 @@ fn a_data_model_names_the_cases_of_rule_12_for_its_tables() {
     assert!(error(&plan("Identity: none, the work stores no rows.\n"), checklist).is_none(), "no rows, no cases");
     assert!(error(&plan(identity), None).is_none(), "a check without a checklist judges no goal");
     // The names of the check are the names of rule 12 of the standards.
-    let standards = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../worker/prompts/standards-plan.md")).unwrap();
+    let standards = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../worker/prompts/standards-plan.md")).unwrap();
     for name in CASES {
         assert!(standards.contains(&format!("   - {name}: ")), "rule 12 names {name}");
     }
@@ -563,7 +563,7 @@ fn a_plan_of_more_lines_than_the_limit_is_an_error_that_names_the_count_and_the_
 
 #[test]
 fn the_planning_method_names_the_line_limit_that_the_check_holds() {
-    let skill = include_str!("../../../worker/skills/planning/SKILL.md");
+    let skill = include_str!("../../../../../worker/skills/planning/SKILL.md");
     assert!(skill.contains(&format!("The plan file has at most {} lines.", plan::MOST_PLAN_LINES)), "the planning method names another limit");
 }
 
@@ -571,10 +571,10 @@ fn the_planning_method_names_the_line_limit_that_the_check_holds() {
 fn the_planning_texts_name_the_size_of_a_small_plan_that_the_check_holds() {
     let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
     let word = words.get(crate::skeleton::SMALL_PLAN_TASKS).expect("a small plan has at most ten tasks");
-    let skill = include_str!("../../../worker/skills/planning/SKILL.md");
-    let skeleton = include_str!("../../../worker/prompts/plan-skeleton.md");
+    let skill = include_str!("../../../../../worker/skills/planning/SKILL.md");
+    let skeleton = include_str!("../../../../../worker/prompts/plan-skeleton.md");
     assert!(skill.contains(&format!("A plan of more than {word} tasks has it")), "the planning method names another size");
     assert!(skeleton.contains(&format!("A plan of at most {word} tasks needs no task for the user documentation alone")), "the skeleton step names another size");
-    let review = include_str!("../../../worker/prompts/review-plan.md");
+    let review = include_str!("../../../../../worker/prompts/review-plan.md");
     assert!(review.contains(&format!("the user documentation of a plan of more than {word} tasks")), "the plan review names another size");
 }

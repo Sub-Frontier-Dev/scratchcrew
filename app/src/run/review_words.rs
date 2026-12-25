@@ -52,7 +52,7 @@ pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str 
 pub fn iteration_review_line(review: &crate::config::ReviewSettings) -> String {
     use crate::config::IterationReview;
     let does = iteration_review(review);
-    let small = crate::skeleton::SMALL_PLAN_TASKS;
+    let small = scratchcrew_plan::skeleton::SMALL_PLAN_TASKS;
     match (review.iteration_review, review.final_review) {
         (IterationReview::Never, true) => "off: no reviewer reads the merged change of an iteration, and the final review is the review of the whole change".to_string(),
         (IterationReview::Never, false) => {
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn a_small_plan_goes_to_the_final_review_without_a_review_of_its_iteration() {
         use crate::config::{IterationReview, ReviewSettings};
-        let small = crate::skeleton::SMALL_PLAN_TASKS;
+        let small = scratchcrew_plan::skeleton::SMALL_PLAN_TASKS;
         let review = ReviewSettings::default();
         let cases = [(1, false), (small, false), (small + 1, true), (40, true)];
         for (tasks, expected) in cases {

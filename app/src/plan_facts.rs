@@ -12,10 +12,10 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use crate::config::Sandbox;
-use crate::plan::{Heading, numbers, parse_plan, sections};
-use crate::plan_check::Findings;
 use scratchcrew_base::code_marks;
 use scratchcrew_base::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
+use scratchcrew_plan::plan::{Heading, numbers, parse_plan, sections};
+use scratchcrew_plan::plan_check::Findings;
 
 pub const SECTION: &str = "Facts to prove";
 pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
@@ -89,7 +89,7 @@ pub fn parse(plan: &str) -> (Vec<Fact>, Vec<String>) {
                 continue;
             }
             (code_marks::Command::Unclear, _) | (_, code_marks::Command::Unclear) => {
-                errors.push(format!("The command or the expected text of the fact `{name}` of `## {SECTION}` {}", crate::plan_check::UNCLEAR_MARKS));
+                errors.push(format!("The command or the expected text of the fact `{name}` of `## {SECTION}` {}", scratchcrew_plan::plan_check::UNCLEAR_MARKS));
                 continue;
             }
             (code_marks::Command::Given(command), expected) => (command, expected.given().map(String::from)),

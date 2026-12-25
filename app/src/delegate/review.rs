@@ -9,9 +9,9 @@ use anyhow::{Context, Result, bail};
 use super::Worker;
 use super::turns::Session;
 use crate::events::Event;
-use crate::report::{self, Verdict};
 use crate::review_task::{self, OfWorker};
 use scratchcrew_base::prompts::note;
+use scratchcrew_plan::report::{self, Verdict};
 
 const ROUNDS: u32 = 2;
 

@@ -322,8 +322,8 @@ pub(crate) enum PlanAction {
         #[arg(long)]
         review: Option<PathBuf>,
         /// What to print: the findings, or the section below a plan
-        #[arg(long, value_enum, default_value_t = scratchcrew::plan_check::Form::Report)]
-        form: scratchcrew::plan_check::Form,
+        #[arg(long, value_enum, default_value_t = scratchcrew_plan::plan_check::Form::Report)]
+        form: scratchcrew_plan::plan_check::Form,
     },
     /// Make the plan for a goal in steps
     ///

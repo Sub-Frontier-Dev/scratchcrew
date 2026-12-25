@@ -26,7 +26,7 @@ pub(super) struct Parts<'a> {
 /// The note on lean tests goes to the roles that decide how many tests a change gets: the planner
 /// writes them into the tickets, and a reviewer can ask for more. A writer follows its ticket.
 fn decides_tests(role: &str) -> bool {
-    role == super::planner::ROLE || crate::report::is_reviewer(role)
+    role == super::planner::ROLE || scratchcrew_plan::report::is_reviewer(role)
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -128,7 +128,7 @@ pub(super) fn checks(worker: &Worker) -> String {
 /// The checklist lines that the task and its plan name. They mean nothing in the code once the plan is gone.
 fn checklist_names(worker: &Worker) -> Vec<String> {
     let texts = [Some(worker.task.as_path()), worker.settings.plan.as_deref()].into_iter().flatten();
-    let names: BTreeSet<String> = texts.filter_map(|file| std::fs::read_to_string(file).ok()).flat_map(|text| crate::plan::checklist_names(&text)).collect();
+    let names: BTreeSet<String> = texts.filter_map(|file| std::fs::read_to_string(file).ok()).flat_map(|text| scratchcrew_plan::plan::checklist_names(&text)).collect();
     names.into_iter().collect()
 }
 
@@ -207,7 +207,7 @@ fn base_commit(tree: &Tree) -> &'static str {
 fn background(worker: &Worker) -> Result<String> {
     let (worker_dir, answers) = (&worker.worker_dir, worker.answers());
     let plan = worker.settings.plan.as_deref();
-    if let Some(plan) = plan.filter(|_| crate::report::is_reviewer(worker.role())) {
+    if let Some(plan) = plan.filter(|_| scratchcrew_plan::report::is_reviewer(worker.role())) {
         return Ok(outline(worker_dir, plan, answers.as_deref())? + "\n");
     }
     let mut text = String::new();
@@ -237,10 +237,10 @@ fn basis(role: &str, plan: Option<&Path>) -> Option<(&'static str, String)> {
 fn outline(worker_dir: &Path, plan: &Path, answers: Option<&Path>) -> Result<String> {
     let text = read(plan)?;
     let mut out = note(worker_dir, "plan-outline", &plan.display().to_string())? + "\n\n";
-    for (line, heading) in crate::plan::heading_lines(&text) {
+    for (line, heading) in scratchcrew_plan::plan::heading_lines(&text) {
         out += &format!("- line {line}: {heading}\n");
     }
-    if let Some(specification) = crate::plan::specification(&text) {
+    if let Some(specification) = scratchcrew_plan::plan::specification(&text) {
         out += &format!("\n{}\n", specification.trim_end());
     }
     if let Some(answers) = answers.filter(|file| file.is_file()) {

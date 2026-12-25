@@ -165,7 +165,7 @@ pub fn changed_paths(change: &str) -> BTreeSet<&str> {
     files
 }
 
-pub(crate) fn numbers(line: &str) -> Vec<u64> {
+pub fn numbers(line: &str) -> Vec<u64> {
     line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
 }
 
@@ -211,7 +211,7 @@ fn number_len(text: &str) -> usize {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Heading<'a> {
+pub enum Heading<'a> {
     /// The lines before the first heading, such as the Status line.
     Start,
     Task(u64, &'a str),
@@ -219,7 +219,7 @@ pub(crate) enum Heading<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Section<'a> {
+pub struct Section<'a> {
     pub heading: Heading<'a>,
     pub text: &'a str,
 }
@@ -236,7 +236,7 @@ fn heading_of(line: &str) -> Option<Heading<'_>> {
 
 /// The sections of a plan, in order. A `## ` line inside a code block starts no section. The
 /// texts of the sections, joined, give the plan byte for byte.
-pub(crate) fn sections(text: &str) -> Vec<Section<'_>> {
+pub fn sections(text: &str) -> Vec<Section<'_>> {
     let mut out = Vec::new();
     let (mut fenced, mut heading, mut start, mut at) = (false, Heading::Start, 0, 0);
     for line in text.split_inclusive('\n') {

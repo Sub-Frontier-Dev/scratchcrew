@@ -59,7 +59,7 @@ impl Runner<'_> {
             self.memory.idle_free = memory.map(|m| m.free).or(self.memory.idle_free);
         }
         let ended: Vec<(usize, u64)> = self.memory.ended.iter().flat_map(|(group, peaks)| peaks.iter().map(|peak| (*group, *peak))).collect();
-        let writes = |group: &Vec<String>| group.iter().any(|role| crate::plan::ROLES.contains(&role.as_str()));
+        let writes = |group: &Vec<String>| group.iter().any(|role| scratchcrew_plan::plan::ROLES.contains(&role.as_str()));
         let groups: Vec<free_memory::Group> = self.memory.groups.iter().map(|group| free_memory::Group { reads: !writes(group) }).collect();
         let reading = free_memory::Reading {
             min_free: settings.min_free_mb,

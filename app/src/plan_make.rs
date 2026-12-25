@@ -13,12 +13,12 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
-use crate::plan::PlanRole;
 use crate::plan_facts::{Proofs, with_proofs};
-use crate::plan_marks::{PlanMarks, PlanSession};
-use crate::skeleton::{Choice, Form};
 use crate::stages::{STAGE_VAR, Stage};
-use crate::{plan_check, skeleton};
+use scratchcrew_plan::plan::PlanRole;
+use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
+use scratchcrew_plan::skeleton::{Choice, Form};
+use scratchcrew_plan::{plan_check, skeleton};
 
 const ROUNDS: usize = 2;
 
@@ -56,7 +56,7 @@ pub(crate) fn prompt(config: &Config, name: &str) -> Result<String> {
 }
 
 fn fields() -> String {
-    let roles = crate::plan::ROLES.iter().filter_map(|name| PlanRole::of(name));
+    let roles = scratchcrew_plan::plan::ROLES.iter().filter_map(|name| PlanRole::of(name));
     roles
         .map(|role| {
             let names: Vec<String> = plan_check::needed_fields(role).iter().map(|f| format!("`{f}:`")).collect();
@@ -132,12 +132,12 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
         .replace("{LINES}", &Choice::of(checklist).lines.to_string())
         .replace("{MOST_LINES}", &skeleton::MOST_LINES.to_string())
         .replace("{FIELDS}", &fields())
-        .replace("{MOST_PLAN_LINES}", &crate::plan::MOST_PLAN_LINES.to_string())
-        .replace("{MOST_MINUTES}", &crate::plan::SENIOR_MINUTES.to_string());
+        .replace("{MOST_PLAN_LINES}", &scratchcrew_plan::plan::MOST_PLAN_LINES.to_string())
+        .replace("{MOST_MINUTES}", &scratchcrew_plan::plan::SENIOR_MINUTES.to_string());
     let answer = ask(&step_file(goal, "one-part", &format!("{text}\n\n{given}"))?, None)?;
     let noted = PlanSession::of_answer(&answer).context("the planner named no session, so the steps cannot go on in it")?;
     let plan = crate::plan_revise::written(&answer);
-    if let Some(why) = skeleton::split_needed(&crate::plan::parse_plan(&plan)) {
+    if let Some(why) = skeleton::split_needed(&scratchcrew_plan::plan::parse_plan(&plan)) {
         return Ok(OnePart::Split { noted, why });
     }
     let check = |plan: &str| {
@@ -147,7 +147,7 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
     };
     let session = noted.id.clone();
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, found, _) = crate::plan_fix::rounds(&config.worker_dir, plan, None, crate::plan_fix::Left::Skeleton, &check, &mut correct)?;
+    let (plan, found, _) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct)?;
     Ok(OnePart::Made(Made { plan, found, parts: None, noted }))
 }
 
@@ -167,10 +167,10 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
     };
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
-    let mut design = crate::design::measure(&report);
+    let mut design = scratchcrew_plan::design::measure(&report);
     let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>| {
         let mut measures = skeleton::measure(&skeleton::parse(report), checklist, parts);
-        measures.push(design.clone().unwrap_or_else(crate::design::missing));
+        measures.push(design.clone().unwrap_or_else(scratchcrew_plan::design::missing));
         measures
     };
     let mut measures = measured(&report, parts.as_ref(), &design);
@@ -182,25 +182,25 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
         parts = skeleton::Parts::corrected(parts, skeleton::parts(&report));
-        design = crate::design::measure(&report).or(design);
+        design = scratchcrew_plan::design::measure(&report).or(design);
         measures = measured(&report, parts.as_ref(), &design);
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
     let text = prompt(config, "plan-from-skeleton.md")?
         .replace("{MEASURES}", &skeleton::report(&measures))
         .replace("{FIELDS}", &fields())
-        .replace("{MOST_PLAN_LINES}", &crate::plan::MOST_PLAN_LINES.to_string());
+        .replace("{MOST_PLAN_LINES}", &scratchcrew_plan::plan::MOST_PLAN_LINES.to_string());
     let skeleton_rows = skeleton::parse(&report);
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
     let check = |plan: &str| {
-        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&crate::plan::parse_plan(plan)), checklist, parts.as_ref());
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&scratchcrew_plan::plan::parse_plan(plan)), checklist, parts.as_ref());
         let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::Goal);
         proofs.check(plan, &mut found);
         (found, drift)
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, mut found, drift) = crate::plan_fix::rounds(&config.worker_dir, plan, None, crate::plan_fix::Left::Skeleton, &check, &mut correct)?;
+    let (plan, mut found, drift) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct)?;
     for left in drift {
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }

@@ -26,7 +26,7 @@ fn tickets_to_fix(plan: &str, found: &Findings, drift: &[Drift]) -> Option<BTree
 
 /// What a plan left, which names the note that sends its drift back to the planner.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Left {
+pub enum Left {
     /// The tickets left the skeleton of the plan.
     Skeleton,
     /// A revision left the targets that the plan met before its review.
@@ -72,7 +72,7 @@ const CORRECTIONS: usize = 2;
 /// the answer that gave the plan, if the splice refused it. A drift alone gets one round, unless it
 /// misses a target of the skeleton, which counts as an error. A refused
 /// answer leaves the plan as it was, counts as an error, and the next round asks for the whole plan.
-pub(crate) fn rounds(
+pub fn rounds(
     worker_dir: &Path,
     mut plan: String,
     mut refused: Option<Refusal>,
@@ -124,7 +124,7 @@ mod tests {
     use crate::plan::splice::tests::{CHECKLIST, PLAN, broken};
 
     fn worker_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
     }
 
     #[test]

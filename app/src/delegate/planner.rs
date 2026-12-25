@@ -5,8 +5,8 @@ use anyhow::{Context, Result};
 
 use super::Worker;
 use super::turns::Session;
-use crate::plan::{self, splice};
-use crate::{plan_check, plan_fix};
+use scratchcrew_plan::plan::{self, splice};
+use scratchcrew_plan::{plan_check, plan_fix};
 
 pub(super) const ROLE: &str = "planner";
 

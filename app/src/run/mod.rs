@@ -39,8 +39,6 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::events::Event;
 use crate::index::Indexer;
-use crate::plan::{self, PlanTask};
-use crate::report::{self, Outcome};
 use crate::review_task;
 use crate::roles::Role;
 use check_end::CheckEnd;
@@ -48,6 +46,8 @@ use decide::Decisions;
 use folder::RunFolder;
 use scratchcrew_base::clock::now;
 use scratchcrew_base::git;
+use scratchcrew_plan::plan::{self, PlanTask};
+use scratchcrew_plan::report::{self, Outcome};
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
 
 pub const ESCALATED: i32 = scratchcrew_base::exit::NO;

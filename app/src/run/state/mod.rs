@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::plan::PlanTask;
 use crate::run::check_end::{self, CheckEnd};
 use notes::{Ending, Notes};
+use scratchcrew_plan::plan::PlanTask;
 
 /// Workers for one task. The second one gets `RETRY=1`.
 pub const WORKERS: u32 = 2;
@@ -589,7 +589,7 @@ impl Task {
             }
             Some(true) => {
                 self.reviews += 1;
-                let must = crate::report::has_must_fix(findings);
+                let must = scratchcrew_plan::report::has_must_fix(findings);
                 let last = self.reviews >= REVIEWS;
                 if last && must && !self.handed_over {
                     // The role could not fix the findings in its rounds, so a stronger one gets them.

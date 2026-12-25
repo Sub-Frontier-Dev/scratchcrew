@@ -10,9 +10,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::Config;
 use scratchcrew_base::code_marks::{self, Command};
 use scratchcrew_base::prompts::Parts;
+use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::{self, PlanRole};
 use scratchcrew_plan::plan_check::unclear_check;
 

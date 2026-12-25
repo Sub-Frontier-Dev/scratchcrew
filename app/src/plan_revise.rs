@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::Config;
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::plan_make::{planner, prompt, step_file};
 use scratchcrew_base::prompts;
+use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::{Heading, sections, splice};
 use scratchcrew_plan::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use scratchcrew_plan::plan_fix;

@@ -11,9 +11,9 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use crate::config::Sandbox;
 use scratchcrew_base::code_marks;
 use scratchcrew_base::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
+use scratchcrew_config::config::Sandbox;
 use scratchcrew_plan::plan::{Heading, numbers, parse_plan, sections};
 use scratchcrew_plan::plan_check::Findings;
 

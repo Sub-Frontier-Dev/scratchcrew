@@ -78,7 +78,8 @@ mod tests {
             stopped: false,
         };
         let state = RunState { tasks: [(3, Task { state: State::Running, job: Some(job), ..Task::new("coder") })].into(), ..RunState::default() };
-        let config = crate::config::Config { worker_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..crate::config::Config::default() };
+        let config =
+            scratchcrew_config::config::Config { worker_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..scratchcrew_config::config::Config::default() };
         let mut runner = super::super::decide::tests::runner(&config, &plan, state);
         runner.look_at_long_sessions();
         runner.look_at_long_sessions();

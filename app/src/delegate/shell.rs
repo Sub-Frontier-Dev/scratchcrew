@@ -10,9 +10,9 @@ use anyhow::{Context, Result};
 
 use super::sandbox;
 use super::stop::{Guard, Leftovers};
-use crate::config::Config;
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
+use scratchcrew_config::config::Config;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct Check {

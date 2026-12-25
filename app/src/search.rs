@@ -9,8 +9,8 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 
-use crate::config::Config;
 use crate::reach::{self, Cause, Reach};
+use scratchcrew_config::config::Config;
 
 const MAX_WAITING: usize = 60;
 

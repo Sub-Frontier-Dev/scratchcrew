@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::{self, Event, Line};
 
-use crate::roles::{FINAL_REVIEWER, SECOND_REVIEWER, TASK_REVIEWER};
+use scratchcrew_config::roles::{FINAL_REVIEWER, SECOND_REVIEWER, TASK_REVIEWER};
 
 /// The variable that names the stage of a worker, for a role that works in more than one stage.
 pub const STAGE_VAR: &str = "SCRATCHCREW_STAGE";
@@ -296,7 +296,7 @@ mod tests {
             assert_eq!(Stage::of(role, None), stage, "{role}");
         }
         assert_eq!(Stage::of("planner", Some(Stage::Revision)), Stage::Revision);
-        for role in crate::roles::BUILT_IN {
+        for role in scratchcrew_config::roles::BUILT_IN {
             assert_ne!(Stage::of_role(role), Stage::Other, "{role} has a stage");
         }
     }

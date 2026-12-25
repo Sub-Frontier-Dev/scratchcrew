@@ -15,8 +15,8 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt};
-use scratchcrew::config::{BrowserSlot, Config};
 use scratchcrew::server;
+use scratchcrew_config::config::{BrowserSlot, Config};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 

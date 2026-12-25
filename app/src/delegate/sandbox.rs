@@ -9,12 +9,12 @@ use anyhow::{Context, Result, bail};
 
 use super::Worker;
 use super::stop::Leftovers;
-use crate::config;
 use crate::harness::Mode;
 use crate::room::{Folders, Room};
 use crate::sandbox::{self, Inputs, View};
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
+use scratchcrew_config::config;
 
 /// The variable with the folders that the sandbox shows at their own place.
 const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";

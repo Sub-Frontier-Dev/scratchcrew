@@ -46,9 +46,9 @@ fn each_server_gets_the_stream_limit_of_its_address_or_its_setting() {
     assert_eq!(endpoint(&config, None).idle_timeout_ms, 300_000, "a hosted service");
     config.llm.scheduler = "http://127.0.0.1:9000".into();
     assert_eq!(endpoint(&config, None).idle_timeout_ms, 1_500_000, "a request can wait for the scheduler");
-    let local = crate::config::Server { base_url: "http://127.0.0.1:8080/v1".into(), ..Default::default() };
+    let local = scratchcrew_config::config::Server { base_url: "http://127.0.0.1:8080/v1".into(), ..Default::default() };
     assert_eq!(named("local", &local).idle_timeout_ms, 1_500_000);
-    let set = crate::config::Server { base_url: "https://api.example.org/v1".into(), idle_timeout_secs: Some(90), ..Default::default() };
+    let set = scratchcrew_config::config::Server { base_url: "https://api.example.org/v1".into(), idle_timeout_secs: Some(90), ..Default::default() };
     assert_eq!(named("set", &set).idle_timeout_ms, 90_000);
 }
 
@@ -63,8 +63,8 @@ fn the_cap_of_a_read_call_is_written_only_when_it_is_set() {
 
 #[test]
 fn an_endpoint_names_the_store_field_only_when_it_stays_out() {
-    let strict: crate::config::Server = toml::from_str("base_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
-    let plain: crate::config::Server = toml::from_str("base_url = \"http://plain/v1\"\n").unwrap();
+    let strict: scratchcrew_config::config::Server = toml::from_str("base_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
+    let plain: scratchcrew_config::config::Server = toml::from_str("base_url = \"http://plain/v1\"\n").unwrap();
     assert_eq!(serde_json::to_value(named("strict", &strict)).unwrap()["send_store"], false);
     assert!(serde_json::to_value(named("plain", &plain)).unwrap().get("send_store").is_none());
     let config: Config = toml::from_str("[llm]\nbase_url = \"http://strict/v1\"\nsend_store = false\n").unwrap();
@@ -142,7 +142,7 @@ reasoning_history = "drop"
 
 #[test]
 fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
-    let (inline, read) = (crate::config::INLINE_OUTPUT_BYTES, crate::config::READ_BYTES);
+    let (inline, read) = (scratchcrew_config::config::INLINE_OUTPUT_BYTES, scratchcrew_config::config::READ_BYTES);
     for (text, written) in [
         ("", (inline, read)),
         ("[worker]\ninline_output_bytes = 64000", (64000, read)),
@@ -444,9 +444,9 @@ fn the_wait_of_a_command_reaches_crewhand_only_when_the_setting_names_it() {
     assert_eq!(without, json!({}), "a crewhand that does not know the field gets no such key");
     let with = serde_json::to_value(super::Limits { turn_timeout_secs: None, command_wait_ms: Some(180_000) }).unwrap();
     assert_eq!(with, json!({"command_wait_ms": 180_000}));
-    let config: crate::config::Config = toml::from_str("[worker]\ncommand_wait_secs = 180\n").unwrap();
+    let config: scratchcrew_config::config::Config = toml::from_str("[worker]\ncommand_wait_secs = 180\n").unwrap();
     assert_eq!(config.worker.command_wait_secs, Some(180), "the table of scratchcrew.toml sets it");
-    assert_eq!(crate::config::Config::default().worker.command_wait_secs, None);
+    assert_eq!(scratchcrew_config::config::Config::default().worker.command_wait_secs, None);
 }
 
 /// The models part of a planner with two helpers.
@@ -482,7 +482,8 @@ fn models_part() -> Part {
 fn worker_part(run: &Path, writes: bool) -> Part {
     let view = crate::sandbox::View { hidden: vec!["/home/u".into()], readable: vec!["/home/u/.cargo/bin".into()], var_tmp: Some(run.join("tmp/.var-tmp")), ..Default::default() };
     let w = if writes { worker(run, "coder") } else { Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(run, "reviewer") } };
-    let hook = crate::user_hooks::WorkerHook { event: HookEvent::AfterAnswer, command: vec!["/opt/log".into()], tools: Vec::new(), timeout_secs: 30, roles: Vec::new() };
+    let hook =
+        scratchcrew_config::user_hooks::WorkerHook { event: HookEvent::AfterAnswer, command: vec!["/opt/log".into()], tools: Vec::new(), timeout_secs: 30, roles: Vec::new() };
     let s = Setup {
         worker: &w,
         switches: &switches(),

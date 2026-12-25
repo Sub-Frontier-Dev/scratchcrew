@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
 
-use crate::config::{BrowserSlot, Config};
 use crate::fetch::{self, Page};
 use scratchcrew_base::guard::Guard;
+use scratchcrew_config::config::{BrowserSlot, Config};
 
 /// Browser tools that agents get. Everything else in Playwright MCP stays hidden,
 /// above all the tools that run code or upload files.

@@ -505,7 +505,7 @@ pub(super) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    pub(in crate::run) fn runner<'a>(config: &'a crate::config::Config, plan: &Path, state: RunState) -> Runner<'a> {
+    pub(in crate::run) fn runner<'a>(config: &'a scratchcrew_config::config::Config, plan: &Path, state: RunState) -> Runner<'a> {
         let plan_text = std::fs::read_to_string(plan).unwrap();
         let parsed = plan::parse_plan(&plan_text);
         let folder = RunFolder::of(plan);
@@ -572,7 +572,7 @@ pub(super) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\nCheck: `make test`\n\n## Task 2: two\n\nRole: coder\n").unwrap();
-        let config = crate::config::Config::default();
+        let config = scratchcrew_config::config::Config::default();
         let mut run = runner(&config, &plan, RunState::default());
         assert_eq!((run.checks_of(1), run.checks_of(2)), (vec!["make test".to_string()], vec![]), "without a check of the project");
         run.state.project_check = Some("lint --all".into());
@@ -619,7 +619,7 @@ pub(super) mod tests {
         let task = |state| Task { state, reason: Some("why".into()), ..Task::new("coder") };
         let first = Task { worktree: Some(tree), conflicts: vec!["a.txt".into()], ..task(State::Blocked) };
         let tasks = BTreeMap::from([(1, first), (2, task(State::Failed)), (3, task(State::Blocked))]);
-        let config = crate::config::Config::default();
+        let config = scratchcrew_config::config::Config::default();
         let mut run = runner(&config, &plan, RunState { plan: plan.clone(), escalations: 3, tasks: tasks.clone(), ..RunState::default() });
         run.state.save(&folder.state()).unwrap();
         let held = flock::open(&folder.lock()).unwrap();

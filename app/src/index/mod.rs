@@ -154,7 +154,7 @@ pub struct Indexer {
     pub graph: std::sync::Arc<session::Pool>,
     /// The sandbox settings of scratchcrew.toml, which the reach of the copies adds to those of the
     /// process (`copy::Reach`). None without a config.
-    pub sandbox: Option<crate::config::RoleSandbox>,
+    pub sandbox: Option<scratchcrew_config::config::RoleSandbox>,
     /// The folder where scratchcrew makes the work trees of workers (`git::worktrees_folder`). A build for
     /// workers runs only in a work tree there. None: in none.
     pub worktrees: Option<PathBuf>,
@@ -191,12 +191,12 @@ pub fn is_basic_tool(tool: &str) -> bool {
 pub struct Online {
     /// Private hosts that agents may open.
     pub allow_hosts: Vec<String>,
-    pub context7: crate::config::Context7,
+    pub context7: scratchcrew_config::config::Context7,
     pub context7_key: Option<String>,
 }
 
 impl Online {
-    pub fn of(config: &crate::config::Config) -> Online {
+    pub fn of(config: &scratchcrew_config::config::Config) -> Online {
         let key = std::env::var(&config.docs.context7_key_env).ok().filter(|key| !key.trim().is_empty());
         Online { allow_hosts: config.allow_hosts.clone(), context7: config.docs.context7, context7_key: key }
     }
@@ -251,7 +251,7 @@ impl Indexer {
 
     /// The index of the settings, with the providers `providers`. `providers::indexer` is the one
     /// caller: it adds the providers that come with scratchcrew.
-    pub fn of(config: &crate::config::Config, providers: provider::Providers) -> Result<Indexer> {
+    pub fn of(config: &scratchcrew_config::config::Config, providers: provider::Providers) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
         Ok(Indexer { sandbox: Some(config.sandbox.of_role("")), secrets: config.secret_variables(), online: Online::of(config), ..Indexer::from_env(providers)? })
     }

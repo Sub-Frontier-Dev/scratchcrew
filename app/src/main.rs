@@ -4,9 +4,9 @@
 use anyhow::Result;
 use clap::Parser;
 
-use scratchcrew::config::Config;
 use scratchcrew::ctl;
 use scratchcrew::index;
+use scratchcrew_config::config::Config;
 
 mod cli;
 mod commands;

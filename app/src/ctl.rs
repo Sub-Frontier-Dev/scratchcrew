@@ -7,8 +7,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Config, GpuChoice};
 use scratchcrew_base::paths::random_hex;
+use scratchcrew_config::config::{Config, GpuChoice};
 
 #[derive(Debug, PartialEq)]
 pub struct Gpu {

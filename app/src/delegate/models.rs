@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::config::Config;
 use crate::crewhand;
-use crate::roles::Role;
-use crate::schedule::{self, Choice};
 use scratchcrew_base::prompts::{self, Persona};
 use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_config::config::Config;
+use scratchcrew_config::roles::Role;
+use scratchcrew_config::schedule::{self, Choice};
 
 /// The worker that needs a model.
 pub(super) struct Demand<'a> {

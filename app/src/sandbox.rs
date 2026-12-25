@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
-use crate::config::RoleSandbox;
+use scratchcrew_config::config::RoleSandbox;
 
 /// The exit status of `scratchcrew sandbox check` and `scratchcrew sandbox named` when they find a hidden path.
 pub const HIDDEN: i32 = scratchcrew_base::exit::NO;

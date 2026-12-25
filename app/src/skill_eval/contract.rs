@@ -20,11 +20,11 @@ fn worker_dir() -> PathBuf {
 
 /// The default settings. Without `reviews_after`, no review of the iteration and no final review
 /// follows the tasks, so a scenario ends with the run.
-fn config(reviews_after: bool) -> crate::config::Config {
-    let mut config = crate::config::Config::default();
+fn config(reviews_after: bool) -> scratchcrew_config::config::Config {
+    let mut config = scratchcrew_config::config::Config::default();
     if !reviews_after {
         config.review.final_review = false;
-        config.review.iteration_review = crate::config::IterationReview::Never;
+        config.review.iteration_review = scratchcrew_config::config::IterationReview::Never;
     }
     config
 }

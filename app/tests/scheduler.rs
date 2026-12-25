@@ -434,9 +434,9 @@ async fn scratchcrew_asks_the_scheduler_which_model_to_use() {
     let (node, _fake) = fake_llama_swap().await;
     let (url, _stop) = start(&node, "").await;
     chat(&url, "planner", false).await;
-    let scratchcrew: scratchcrew::config::Config = toml::from_str(&format!("[llm]\nscheduler = \"{url}\"\n[roles.coder]\nstand_ins = [\"planner\"]\n")).unwrap();
+    let scratchcrew: scratchcrew_config::config::Config = toml::from_str(&format!("[llm]\nscheduler = \"{url}\"\n[roles.coder]\nstand_ins = [\"planner\"]\n")).unwrap();
     // One job: the loaded planner does it. The load of the coder would take longer.
-    let one = scratchcrew::schedule::choose(&scratchcrew, "coder", 1, false).await.unwrap();
+    let one = scratchcrew_config::schedule::choose(&scratchcrew, "coder", 1, false).await.unwrap();
     assert_eq!(one.model, "planner", "{:?}", one.note);
 }
 
@@ -449,15 +449,15 @@ async fn the_scheduler_names_the_smallest_context_of_a_model() {
          at = [{{ node = \"mini\" }}, {{ node = \"mini\", id = \"narrow\", context_window = 30000 }}]\n"
     );
     let (url, _stop) = start(&node, &extra).await;
-    let scratchcrew: scratchcrew::config::Config = toml::from_str(&format!("[llm]\nscheduler = \"{url}\"\n[roles.coder]\nmodel = \"wide\"\n")).unwrap();
+    let scratchcrew: scratchcrew_config::config::Config = toml::from_str(&format!("[llm]\nscheduler = \"{url}\"\n[roles.coder]\nmodel = \"wide\"\n")).unwrap();
     // The server may need a moment before it answers.
     chat(&url, "wide", false).await;
-    let asked = scratchcrew::schedule::choose(&scratchcrew, "coder", 1, false).await.unwrap();
+    let asked = scratchcrew_config::schedule::choose(&scratchcrew, "coder", 1, false).await.unwrap();
     assert_eq!(asked.limits.context_window, 30000, "{:?}", asked.note);
-    let sized = scratchcrew::schedule::given(&scratchcrew, "coder", "wide").await.unwrap();
+    let sized = scratchcrew_config::schedule::given(&scratchcrew, "coder", "wide").await.unwrap();
     assert_eq!(sized.limits.context_window, 30000);
     // A question for the size only loads nothing.
-    scratchcrew::schedule::given(&scratchcrew, "coder", "planner").await.unwrap();
+    scratchcrew_config::schedule::given(&scratchcrew, "coder", "planner").await.unwrap();
     assert!(fake.lock().unwrap().log.is_empty(), "{:?}", fake.lock().unwrap().log);
 }
 

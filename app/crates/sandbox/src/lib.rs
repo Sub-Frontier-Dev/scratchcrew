@@ -1,5 +1,5 @@
 //! What a command of a worker may reach. This crate owns the view of the sandbox, which says
-//! which folders a command sees, reads and writes (`sandbox`), the runner that starts a command in
+//! which folders a command sees, reads and writes (`sandbox`), the paths that a task names (`named`), the runner that starts a command in
 //! that view (`sandbox_run`), the room of a worker with its own /tmp and its caches (`room`,
 //! `own_cache`), the network of a command (`sandbox_net`), the container service of a worker
 //! (`sandbox_containers`), the fence that judges the paths of a file tool (`fence`), and the
@@ -17,6 +17,7 @@
 
 pub mod cache_layout;
 pub mod fence;
+pub mod named;
 pub mod own_cache;
 pub mod room;
 pub mod sandbox;

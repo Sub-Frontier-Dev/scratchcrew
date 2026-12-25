@@ -170,7 +170,7 @@ impl Runner<'_> {
             // A ticket names files next to the plan, such as research notes, and the review checks the change against them.
             (
                 scratchcrew_sandbox::sandbox::READ,
-                scratchcrew_sandbox::sandbox::read_for_reader(std::env::var(scratchcrew_sandbox::sandbox::READ).ok().as_deref(), &[&self.plan_file], &home_folder()),
+                scratchcrew_sandbox::named::read_for_reader(std::env::var(scratchcrew_sandbox::sandbox::READ).ok().as_deref(), &[&self.plan_file], &home_folder()),
             ),
         ];
         let child = self.spawn_delegate(REVIEW_ROLE, &review_task, model, &env, &out, &err)?;

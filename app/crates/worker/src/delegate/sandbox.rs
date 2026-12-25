@@ -14,6 +14,7 @@ use crate::harness::Mode;
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
 use scratchcrew_config::config;
+use scratchcrew_sandbox::named;
 use scratchcrew_sandbox::room::{Folders, Room};
 use scratchcrew_sandbox::sandbox::{self, Inputs, View};
 
@@ -112,7 +113,7 @@ impl Entered {
     }
 }
 
-/// The files of the task of a worker, whose folders it reads (`sandbox::shown_by_task`).
+/// The files of the task of a worker, whose folders it reads (`named::shown_by_task`).
 pub(super) fn task_files<'a>(task_file: &'a Path, settings: &'a Settings) -> Vec<&'a Path> {
     [Some(task_file), settings.plan.as_deref(), settings.ask_plan.as_deref(), settings.checklist.as_deref()].into_iter().flatten().collect()
 }
@@ -127,9 +128,9 @@ pub(super) fn refuse_hidden(vars: &Vars, role: &str, (task, files): (&Path, &[&P
     let home = scratchcrew_base::paths::home()?;
     let mut probe = vars.clone();
     show(&mut probe, repo, repo, worker_dir, scratchcrew)?;
-    show_too(&mut probe, &sandbox::shown_by_task(files, &home));
+    show_too(&mut probe, &named::shown_by_task(files, &home));
     let text = std::fs::read_to_string(task).with_context(|| format!("cannot read {}", task.display()))?;
-    let hidden = sandbox::hidden_named(&View::new(&Inputs::of(&probe, scratchcrew_index::index::copies_of)?), &text, &home, Some(repo));
+    let hidden = named::hidden_named(&View::new(&Inputs::of(&probe, scratchcrew_index::index::copies_of)?), &text, &home, Some(repo));
     if hidden.is_empty() {
         return Ok(());
     }
@@ -155,7 +156,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     // The worker reads the files that its task names, so the folders of the task, the plan and the
     // checklist come back, read only.
     let home = scratchcrew_base::paths::home()?;
-    show_too(&mut worker.vars, &sandbox::shown_by_task(&task_files(&worker.task_file, worker.settings), &home));
+    show_too(&mut worker.vars, &named::shown_by_task(&task_files(&worker.task_file, worker.settings), &home));
     hide_variables(&mut worker.vars, secrets);
     if !scratchcrew_sandbox::sandbox_run::bwrap_works() {
         return Ok(Entered { sandboxed: false, room: None });
@@ -181,9 +182,9 @@ pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String>
     let found = || -> Result<(Vec<PathBuf>, Vec<String>)> {
         let home = scratchcrew_base::paths::home()?;
         let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
-        let missing = sandbox::missing_in_work(&text, &home, &worker.repo, &worker.work);
+        let missing = named::missing_in_work(&text, &home, &worker.repo, &worker.work);
         let hidden = match sandboxed {
-            true => sandbox::hidden_named(&View::new(&Inputs::of(&worker.vars, scratchcrew_index::index::copies_of)?), &text, &home, Some(&worker.repo)),
+            true => named::hidden_named(&View::new(&Inputs::of(&worker.vars, scratchcrew_index::index::copies_of)?), &text, &home, Some(&worker.repo)),
             false => Vec::new(),
         };
         let list = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");

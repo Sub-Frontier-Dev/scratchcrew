@@ -32,25 +32,10 @@ use self::website::Web;
 use crate::clock::now_secs;
 use crate::config::Context7;
 use crate::flock::Held;
+use crate::index::Online;
 use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};
 use crate::index::{self, Catalog, Indexer};
-
-/// What the documentation index may reach, from the settings.
-#[derive(Debug, Clone, Default)]
-pub struct Online {
-    /// Private hosts that agents may open.
-    allow_hosts: Vec<String>,
-    context7: Context7,
-    context7_key: Option<String>,
-}
-
-impl Online {
-    pub fn of(config: &crate::config::Config) -> Online {
-        let key = std::env::var(&config.docs.context7_key_env).ok().filter(|key| !key.trim().is_empty());
-        Online { allow_hosts: config.allow_hosts.clone(), context7: config.docs.context7, context7_key: key }
-    }
-}
 
 /// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
 /// and 0 switches them off.

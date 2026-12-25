@@ -505,7 +505,7 @@ pub fn hidden_from(helper: Code) -> Vec<&'static str> {
         Code::Full => hidden.extend(short),
         Code::Basic => {
             hidden.extend(short);
-            hidden.extend(GRAPH_TOOLS.iter().filter(|tool| !crate::server::is_basic(tool)));
+            hidden.extend(GRAPH_TOOLS.iter().filter(|tool| !crate::index::is_basic_tool(tool)));
         }
         Code::Short => {
             hidden.extend(GRAPH_TOOLS);

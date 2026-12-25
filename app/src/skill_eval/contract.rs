@@ -68,14 +68,14 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
         Shape::StillRuns { minutes } => crate::run::wait::still_runs(PLAN, *minutes),
         Shape::Ended { tasks, minutes, reviews_after } => {
             let review = config(*reviews_after).review;
-            format!("{}\n{}\n", crate::run::summary_line(*tasks, *tasks, "merged and reviewed", *minutes), crate::ctl::after_tasks(&review, *tasks))
+            format!("{}\n{}\n", crate::run::summary_line(*tasks, *tasks, "merged and reviewed", *minutes), crate::run::review_words::after_tasks(&review, *tasks))
         }
         Shape::Handed => crate::run::decide::handed(&crate::run::folder::RunFolder::of(Path::new(PLAN)).log()),
         Shape::Workers { workers } if workers.is_empty() => "No worker runs now.\n".into(),
         Shape::Workers { workers } => workers.iter().map(|v| crate::inspect::describe(&view(v), AT, &none)).collect(),
         Shape::Worker { worker, messages } => crate::inspect::shown(&view(worker), &said(messages), AT, crate::inspect::MESSAGES, &none),
         Shape::Noted { id } => crate::inspect::noted(id),
-        Shape::Status { reviews_after } => crate::ctl::review_lines(&config(*reviews_after)).join("\n"),
+        Shape::Status { reviews_after } => crate::run::review_words::lines(&config(*reviews_after)).join("\n"),
         Shape::PlanCheck { plan } => crate::plan_check::check(files.get(plan).map_or("", String::as_str), None).report().0,
         Shape::Written => String::new(),
     }

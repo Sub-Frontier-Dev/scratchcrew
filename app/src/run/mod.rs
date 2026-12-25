@@ -17,6 +17,7 @@ pub mod notify;
 mod plan_changes;
 mod process;
 mod refresh;
+pub mod review_words;
 mod service;
 pub mod state;
 pub mod wait;
@@ -724,7 +725,7 @@ impl Runner<'_> {
             }
         }
         if escalated.is_empty() && merged == tasks.len() {
-            lines.push(crate::ctl::after_tasks(&self.config.review, tasks.len()));
+            lines.push(review_words::after_tasks(&self.config.review, tasks.len()));
         } else {
             lines.push(decide::next_step(&plan));
         }

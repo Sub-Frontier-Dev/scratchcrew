@@ -68,10 +68,10 @@ Each line goes into every request of every worker of that role. Small models fol
 
 ## 6. Mechanics of the build
 
-- `app/src/prompts.rs` joins the files of a role. It removes HTML comments, so a comment is a note for maintainers.
+- `app/crates/base/src/prompts.rs` joins the files of a role. It removes HTML comments, so a comment is a note for maintainers.
 - `roles.toml` refuses unknown keys. A new key needs a change in `prompts.rs`.
 - The skills of the roles live in `worker/skills` only. The skills in `.agents/skills` are for people and agents who change `scratchcrew`.
-- Text that code sends to a model lives in `worker/prompts` too: a review task, a correction round, a note to a stopped worker. `scratchcrew` reads the file and fills its placeholders, as `app/src/review_task.rs` does. A prompt sentence in a Rust string or a shell `printf` escapes the checks of the build. A search for a rule in `worker/prompts` misses it too. Two copies of a prompt drift apart as two copies of a rule do.
+- Text that code sends to a model lives in `worker/prompts` too: a review task, a correction round, a note to a stopped worker. `scratchcrew` reads the file and fills its placeholders, as `app/crates/worker/src/review_task.rs` does. A prompt sentence in a Rust string or a shell `printf` escapes the checks of the build. A search for a rule in `worker/prompts` misses it too. Two copies of a prompt drift apart as two copies of a rule do.
 - A format that code reads back from the answer, such as the columns of a table, comes from a constant in `app`. A placeholder fills it into the prompt, as `{COLUMNS}` and `{MEASURES}` are filled. Do not write such a format out by hand in the prompt. A number that the code decides, such as the count of rounds, comes in the same way. Where no placeholder exists yet, change the code and the prompt in one commit.
 - Text that `scratchcrew` adds to a prompt, such as findings or a note, follows section 5 too.
 - To see what reaches a model, run a script of `worker/tests` with the fake model. `worker/tests/fake_model.py` logs each request.

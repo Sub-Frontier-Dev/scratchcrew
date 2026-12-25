@@ -1,4 +1,4 @@
-<!-- The plan of one task that scratchcrew plan fixes writes (app/src/plan_fixes.rs). The part ticket is
+<!-- The plan of one task that scratchcrew plan fixes writes (app/crates/planning/src/plan_fixes.rs). The part ticket is
 the plan. Its line {READ} is the part read-plan for the work of a plan, or the part read for work
 without a plan. -->
 <!-- part ticket -->

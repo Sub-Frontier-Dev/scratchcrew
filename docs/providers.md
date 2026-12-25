@@ -2,7 +2,7 @@
 
 A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
 
-Six providers come with `scratchcrew`. Their code is in `app/src/providers`. You can add one for another language as a program of your own.
+Six providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -36,7 +36,7 @@ A folder that the answer names and that your computer does not have lies in an i
 
 This works for a role that has the container service (see [Roles that need containers](configuration.md#roles-that-need-containers)), and for a build that you start by hand. No program of the image runs, and no image is pulled. The provider accepts only an image id as the service prints it, and each call of the container program has a time limit. If no image has the folder or if the copy fails, the library has no sources, and the first message of a worker says `in the image of the build, could not be read` with the reason. If the build command fails, each provider keeps the answer of an earlier build. Without one, the `rust` provider lists the crates without sources, and the `python` provider names the reason in the note of the library `dependencies`.
 
-The code that reads an image is in `app/src/providers/image.rs`. The code that finds the image of a build, gives a library the field `fetch` and copies it out is in `app/src/providers/build_image.rs`. Both know no build tool, so a provider of another language uses them with its own question to its build tool and its own check of the copy.
+The code that reads an image is in `app/crates/providers/src/image.rs`. The code that finds the image of a build, gives a library the field `fetch` and copies it out is in `app/crates/providers/src/build_image.rs`. Both know no build tool, so a provider of another language uses them with its own question to its build tool and its own check of the copy.
 
 ## Add a language
 

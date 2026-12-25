@@ -24,7 +24,7 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 
 | Folder | Content |
 |---|---|
-| `app` | `scratchcrew`, a Rust program. It holds the logic. The language providers of the code index are in `app/src/providers`. |
+| `app` | `scratchcrew`, a Rust program. It holds the logic. The language providers of the code index are in `app/crates/providers/src`. |
 | `worker` | The prompts and skills of the workers, the sandbox wrapper, the checks and the tests |
 | `skills` | The skill that turns a strong agent into the orchestrator |
 | `deploy` | The containers: the search page, the browsers, and the image that holds everything |
@@ -67,7 +67,7 @@ The release file holds the program together with the folders `worker`, `skills`,
 
 ## Add a language
 
-A new language provider is the easiest first contribution. A provider tells scratchcrew which libraries a repository uses and where their sources are. The [provider contract](docs/providers.md) lists the calls that it answers. You can start with a small program of your own in any language. To add it to this repository, write it in Rust next to the others in `app/src/providers`, and test it on a small project of your language.
+A new language provider is the easiest first contribution. A provider tells scratchcrew which libraries a repository uses and where their sources are. The [provider contract](docs/providers.md) lists the calls that it answers. You can start with a small program of your own in any language. To add it to this repository, write it in Rust next to the others in `app/crates/providers/src`, and test it on a small project of your language.
 
 ## Changes written with the help of AI
 

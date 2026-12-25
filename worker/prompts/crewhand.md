@@ -1,5 +1,5 @@
 <!-- Texts of the system prompt of crewhand that scratchcrew replaces for its workers, by the name that crewhand
-gives each one. Each part starts with a comment line that names it. User: app/src/crewhand.rs. -->
+gives each one. Each part starts with a comment line that names it. User: app/crates/worker/src/crewhand.rs. -->
 <!-- part rule-jobs -->
 A background job sends you a message when it ends. Do not wait for it with sleep. To wait for a line of a job that runs on, such as the ready line of a server, call job_output with wait_for. Collect each job that matters with job_output before your final answer.
 

@@ -2,7 +2,7 @@
 # The runner of the commands of workers. The harness calls it with the arguments of its own
 # bwrap profile, then -- and the command, and scratchcrew delegate sets the variables. "scratchcrew sandbox run"
 # decides the mounts from the view of "scratchcrew sandbox view", and starts bwrap in the network and
-# with the memory limit of the worker (app/src/sandbox_run.rs).
+# with the memory limit of the worker (app/crates/sandbox/src/sandbox_run.rs).
 #
 # "bwrap-keep-tmp --list" prints the view, as "scratchcrew sandbox view" does.
 set -euo pipefail

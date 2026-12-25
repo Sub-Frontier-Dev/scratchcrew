@@ -1,5 +1,5 @@
 # The files that tools make as a side effect and that are never the source of a project, in the
-# form of .gitignore. scratchcrew run leaves them out of the change of a worker (app/src/git.rs, snapshot),
+# form of .gitignore. scratchcrew run leaves them out of the change of a worker (app/crates/base/src/git.rs, snapshot),
 # also when the project has no .gitignore for them yet. A file that the project tracks stays in the
 # change. Add a pattern here only for files that no project writes by hand.
 __pycache__/

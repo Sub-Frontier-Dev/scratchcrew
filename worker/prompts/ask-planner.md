@@ -1,5 +1,5 @@
 <!-- The texts of the tool ask_planner. Each part starts with a comment line that names it, and
-takes the values in braces. Users: scratchcrew ask (app/src/ask.rs), and harness::ask, which gives the
+takes the values in braces. Users: scratchcrew ask (app/crates/worker/src/ask.rs), and harness::ask, which gives the
 description to crewhand. -->
 <!-- part description -->
 Ask the planner who wrote your plan one question, and wait for the answer. Use it in these cases: a file, name or signature of the plan is missing or different. Two rules of the task contradict each other. The task leaves a choice open that changes the result. Write the facts into the question: the file and line, what the plan says, what you found, and the choices that you see. The planner does not see your work, only your question, your task and the plan. An answer takes some minutes. Do not ask for facts that you can read in the code or the code index.

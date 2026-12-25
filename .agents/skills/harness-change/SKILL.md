@@ -1,6 +1,6 @@
 ---
 name: harness-change
-description: Where a change of the harness goes, how to move logic out of shell into scratchcrew, and which checks prove it. Use before you change the start of a worker (app/src/delegate), worker/sandbox, worker/checks or the config of crewhand that scratchcrew writes, and before you add a scratchcrew command that a hook or a script calls.
+description: Where a change of the harness goes, how to move logic out of shell into scratchcrew, and which checks prove it. Use before you change the start of a worker (app/crates/worker/src/delegate), worker/sandbox, worker/checks or the config of crewhand that scratchcrew writes, and before you add a scratchcrew command that a hook or a script calls.
 ---
 
 # Changing the harness
@@ -11,8 +11,8 @@ The harness is what surrounds crewhand: `scratchcrew delegate` starts one worker
 
 Answer these questions in order. Stop at the first yes.
 
-1. Does the change parse text, JSON, TOML, YAML or Markdown? Does it decide between cases, hold a list or a default, or compute a value? Then it goes into a module of `app/src`. A step of the start or the end of a worker goes into `app/src/delegate`.
-2. Does it change the config of crewhand? Then it goes into `app/src/crewhand.rs`, or into `app/src/harness.rs`, which decides the hooks and command tools of a worker.
+1. Does the change parse text, JSON, TOML, YAML or Markdown? Does it decide between cases, hold a list or a default, or compute a value? Then it goes into a module of `app/src`. A step of the start or the end of a worker goes into `app/crates/worker/src/delegate`.
+2. Does it change the config of crewhand? Then it goes into `app/crates/worker/src/crewhand.rs`, or into `app/crates/worker/src/harness.rs`, which decides the hooks and command tools of a worker.
 3. Does it react to a tool call or a message inside the loop of a worker? Then it is a hook or a command tool of crewhand: a `scratchcrew` command that the config names, as `scratchcrew sandbox call`, `scratchcrew hook after-tool` and `scratchcrew ask` are. crewhand keeps no copy of the rule.
 4. Does it only start a process, set a variable, make a folder or pass a file? Then it is shell. It is one line or a few, and it calls `scratchcrew` for the rest.
 
@@ -20,7 +20,7 @@ Then search for an existing home. Search for the key words of the rule in `app/s
 
 ## 2. Move logic out of shell or Python
 
-Use this method when your change touches a block that parses or decides. Copy the pattern of `scratchcrew plan check` (`app/src/plan_check`) and `scratchcrew sandbox` (`app/src/sandbox.rs`).
+Use this method when your change touches a block that parses or decides. Copy the pattern of `scratchcrew plan check` (`app/crates/plan/src/plan_check`) and `scratchcrew sandbox` (`app/crates/sandbox/src/sandbox.rs`).
 
 1. Write down what the old code does, as inputs and outputs. Turn its existing tests, such as the cases in `worker/tests/plan-check.sh`, into Rust unit tests first.
 2. Write a module with one job. Its first doc comment names the rule that it owns and each user of it.
@@ -40,14 +40,14 @@ A process start of `scratchcrew` costs a few milliseconds. This is fine once per
 - No program of another language inside the script: no heredoc of Python or JavaScript, and no awk program over one line.
 - No JSON or YAML built with `printf` and inserted paths or values. No JSON read with grep or sed. The config of crewhand comes from `scratchcrew delegate`.
 - No new text protocol between processes. Examples are a first line such as `worktree: PATH`, a marker in an HTML comment, `KEY=VALUE` lines and a list joined with `:`. Each breaks on a value that holds its separator, and each needs a parser on each side. Put the value into the result file of a worker, or into the JSON output of a `scratchcrew` command.
-- No text for a model in a script: no `printf`, `echo` or heredoc that writes a task, a note or a correction. `scratchcrew` builds it from a file in `worker/prompts`, as `app/src/review_task.rs` does.
+- No text for a model in a script: no `printf`, `echo` or heredoc that writes a task, a note or a correction. `scratchcrew` builds it from a file in `worker/prompts`, as `app/crates/worker/src/review_task.rs` does.
 - No copy of a name or a list that `scratchcrew` owns: the files of the run folder, the variables of a worker, the roles, an exit status. Ask `scratchcrew` for it.
-- The environment variables of `scratchcrew delegate` are its interface (`app/src/delegate/settings.rs`). A new variable needs a reason that no existing one covers. List it in the help text in `app/src/cli.rs` and in the doc that describes it. If no nested worker may inherit it, add it to `harness::WORKER_VARS`.
+- The environment variables of `scratchcrew delegate` are its interface (`app/crates/worker/src/delegate/settings.rs`). A new variable needs a reason that no existing one covers. List it in the help text in `app/src/cli.rs` and in the doc that describes it. If no nested worker may inherit it, add it to `harness::WORKER_VARS`.
 
 ## 4. Rules for hooks and command tools
 
 - A hook or a command tool is a `scratchcrew` command. It reads the JSON of crewhand on standard input and answers in the JSON of crewhand, through serde structs (`docs/hooks.md` of crewhand). `scratchcrew sandbox call` shows the form.
-- The config names the command with absolute paths, from `app/src/harness.rs`. Never build the command line in a script.
+- The config names the command with absolute paths, from `app/crates/worker/src/harness.rs`. Never build the command line in a script.
 - Decide on purpose what happens when the command gives no answer. crewhand denies a call when a `before_tool` hook fails, so a safety rule there fails closed. An `after_tool` hook only adds a note, and its failure leaves the call as it was.
 
 ## 5. Safety checks fail closed
@@ -62,7 +62,7 @@ The sandbox, the fence, the folder rules and the limits of `scratchcrew run` gua
 
 ## 6. Stay neutral
 
-Search your diff for names of languages, frameworks, build tools and package managers. Examples are gradle, maven, npm, cargo, kotlin, pytest and quarkus. Each hit must be data in `app/src/providers` or in the lists of toolchains and caches of the sandbox. A hit in a prompt, a check, the plan format or a branch of control flow breaks the rule. The same change must work for a Lua project and for a Kotlin project.
+Search your diff for names of languages, frameworks, build tools and package managers. Examples are gradle, maven, npm, cargo, kotlin, pytest and quarkus. Each hit must be data in `app/crates/providers/src` or in the lists of toolchains and caches of the sandbox. A hit in a prompt, a check, the plan format or a branch of control flow breaks the rule. The same change must work for a Lua project and for a Kotlin project.
 
 ## 7. Prove it
 
@@ -70,13 +70,13 @@ Search your diff for names of languages, frameworks, build tools and package man
 |---|---|
 | `app` | `cargo test` and `cargo clippy --all-targets` in `app` |
 | any shell script | `shellcheck` on the script |
-| `app/src/plan_check` | `worker/tests/plan-check.sh` |
-| `app/src/report.rs`, `worker/checks` | `worker/tests/checks.sh` |
-| `app/src/plan_make.rs`, `app/src/skeleton.rs`, the plan check of a planner | `worker/tests/planner.sh` |
-| `worker/sandbox`, `app/src/fence.rs`, `app/src/sandbox.rs`, `app/src/sandbox_run.rs`, `app/src/room.rs`, `app/src/sandbox_net.rs` | `worker/tests/sandbox.sh`, `worker/tests/sandbox-room.sh`, `worker/tests/sandbox-net.sh`, `worker/tests/sandbox-keys.sh` and `worker/tests/sandbox-workers.sh` |
-| `app/src/delegate` | `worker/tests/worker-rules.sh`, `worker/tests/review-loop.sh`, `worker/tests/review-base.sh` and `worker/tests/sandbox-workers.sh` |
+| `app/crates/plan/src/plan_check` | `worker/tests/plan-check.sh` |
+| `app/crates/plan/src/report.rs`, `worker/checks` | `worker/tests/checks.sh` |
+| `app/crates/planning/src/plan_make.rs`, `app/crates/plan/src/skeleton.rs`, the plan check of a planner | `worker/tests/planner.sh` |
+| `worker/sandbox`, `app/crates/sandbox/src/fence.rs`, `app/crates/sandbox/src/sandbox.rs`, `app/crates/sandbox/src/sandbox_run.rs`, `app/crates/sandbox/src/room.rs`, `app/crates/sandbox/src/sandbox_net.rs` | `worker/tests/sandbox.sh`, `worker/tests/sandbox-room.sh`, `worker/tests/sandbox-net.sh`, `worker/tests/sandbox-keys.sh` and `worker/tests/sandbox-workers.sh` |
+| `app/crates/worker/src/delegate` | `worker/tests/worker-rules.sh`, `worker/tests/review-loop.sh`, `worker/tests/review-base.sh` and `worker/tests/sandbox-workers.sh` |
 | `scratchcrew run` | `worker/tests/run.sh` and the other `run-*.sh` scripts in that folder |
-| `app/src/ask.rs` | `worker/tests/ask-planner.sh` |
+| `app/crates/worker/src/ask.rs` | `worker/tests/ask-planner.sh` |
 | the web cache | `worker/tests/web-cache.sh` |
 
 The scripts use the fake model server `worker/tests/fake_model.py`, so they need no real model. They share their setup through `lib.sh`, `run-lib.sh` and `sandbox-lib.sh`. `model.sh` starts the fake model on a port that the server picks itself, and gives `free_port` for other servers, so that scripts can run at the same time. A new script starts its servers through it and uses no fixed port. A new behavior in the loop of a worker needs a case for the fake model.

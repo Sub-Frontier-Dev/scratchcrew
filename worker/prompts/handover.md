@@ -1,4 +1,4 @@
-<!-- For the roles that can give a task away (the setting hand_over_to, by default the coder and the frontend worker). app/src/run/state owns the rule of when the harness accepts a handover, and report.rs reads the Status line. -->
+<!-- For the roles that can give a task away (the setting hand_over_to, by default the coder and the frontend worker). app/crates/run/src/state owns the rule of when the harness accepts a handover, and report.rs reads the Status line. -->
 ## Handover
 
 If you cannot finish the ticket, you can give it to a stronger worker. Write `Status: handover` as the first line of your report. It is the last resort, and it is not for a ticket that is only hard:

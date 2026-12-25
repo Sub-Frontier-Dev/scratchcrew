@@ -59,7 +59,7 @@ The folder `app` is a Cargo workspace. Each crate is one responsibility: a group
 | `sched` | sched | base |
 | `web` | browser, fetch, reach, search | base, config |
 | `webcache` | source_fetch, webcache | base, config |
-| `sandbox` | cache_layout, fence, own_cache, room, sandbox, sandbox_containers, sandbox_net, sandbox_run | base, config |
+| `sandbox` | cache_layout, fence, named, own_cache, room, sandbox, sandbox_containers, sandbox_net, sandbox_run | base, config |
 | `index` | index, lookups, web_note | base, config, web, sandbox |
 | `providers` | providers | base, config, web, index |
 | `docs` | docs | base, config, web, index, providers |

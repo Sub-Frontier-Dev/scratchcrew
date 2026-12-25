@@ -80,7 +80,7 @@ fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> R
     command.env("START_COMMIT", &commit).env("CHANGE_BASE", format!("{commit}~1"));
     // The review task quotes the task of the worker, with the files beside it, such as a bug report.
     let home = scratchcrew_base::paths::home()?;
-    let shown = scratchcrew_sandbox::sandbox::read_for_reader(
+    let shown = scratchcrew_sandbox::named::read_for_reader(
         worker.vars.get(scratchcrew_sandbox::sandbox::READ).as_deref(),
         &super::sandbox::task_files(&worker.task_file, worker.settings),
         &home,

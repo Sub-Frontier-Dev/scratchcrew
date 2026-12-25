@@ -43,6 +43,43 @@ fn a_worker_without_a_model_server_repeats_its_step_and_does_not_count() {
 }
 
 #[test]
+fn only_ends_without_a_model_server_in_a_row_count_against_a_task() {
+    let gone = Ended { how: How::NoService, why: "the worker ended with status 4".into(), ..Ended::default() };
+    let at_the_limit = || Task { session: Some("s".into()), worktree: Some("/w".into()), service_waits: SERVICE_WAITS, ..Task::new("coder") };
+    // Each of these shows that a server answered, or is a decision on the task.
+    type Step = fn(&mut Task);
+    let served: [(&str, Step); 6] = [
+        ("a worker that finished", |task| {
+            task.worker_ended(&Ended { how: How::Done, ..Ended::default() }, true, None, notes());
+        }),
+        ("a worker that did not finish", |task| {
+            task.worker_ended(&Ended { how: How::Unfinished, why: "no report".into(), ..Ended::default() }, true, None, notes());
+        }),
+        ("a review with a verdict", |task| {
+            task.review_ended(Some(false), "", false, None, notes());
+        }),
+        ("a review without a report", |task| {
+            task.review_ended(None, "", false, None, notes());
+        }),
+        ("a retry of the orchestrator", |task| task.retry(None, None)),
+        ("a plan change", |task| task.reopen("change".into())),
+    ];
+    for (name, step) in served {
+        let mut task = at_the_limit();
+        step(&mut task);
+        assert_eq!(task.service_waits, 0, "{name}");
+        task.session = Some("s".into());
+        assert_eq!(task.worker_ended(&gone, true, None, notes()), Effect::Wait, "after {name}, the next such end is a wait again");
+        assert_eq!(task.service_waits, 1, "{name}");
+    }
+    // Without one of them, the count stays, and the next such end is a failure.
+    let mut task = at_the_limit();
+    task.check_ended(CheckEnd::Failed { status: 1 }, "make test", "1 failed", notes());
+    assert_eq!(task.service_waits, SERVICE_WAITS, "a check asks no model server");
+    assert!(!task.no_service());
+}
+
+#[test]
 fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
     let waits = || Ended { how: How::Blocked { waits_for: vec![4] }, why: "its report says blocked".into(), ..Ended::default() };
     let worked = || Task { session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("coder") };

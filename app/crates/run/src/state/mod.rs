@@ -23,8 +23,8 @@ pub const MERGE_FIXES: u32 = 2;
 pub const CHECK_KILLS: u32 = 2;
 /// Reviews without a report before it is an escalation.
 pub const REVIEW_FAILURES: u32 = 2;
-/// Workers and reviews of one task that may end without a model server before such an end counts as
-/// a failure of the task. `service` sets the pause between them.
+/// Workers and reviews of one task that may end without a model server in a row before such an end
+/// counts as a failure of the task. `service` sets the pause between them.
 pub const SERVICE_WAITS: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,7 +179,8 @@ pub struct Task {
     /// The output of the last check of the task, if it passed. Its review reads it as proof.
     #[serde(default)]
     pub passed_check: Option<PathBuf>,
-    /// Workers and reviews of the task that ended without a model server.
+    /// Workers and reviews of the task that ended without a model server, in a row: one that a
+    /// server answered, a handover and a decision of the orchestrator set the count back.
     #[serde(default)]
     pub service_waits: u32,
     pub job: Option<Job>,
@@ -300,7 +301,7 @@ impl Task {
         self.note = Some(note.replace("{ROLE}", &self.role).replace("{TEXT}", text.trim()));
         self.role = handover.to.into();
         self.handed_over = true;
-        (self.tries, self.check_fixes, self.merge_fixes, self.limit_resumes, self.review_failures) = (0, 0, 0, 0, 0);
+        (self.tries, self.check_fixes, self.merge_fixes, self.limit_resumes, self.review_failures, self.service_waits) = (0, 0, 0, 0, 0, 0);
         self.reviews = REVIEWS.saturating_sub(1);
         (self.in_session, self.raise, self.settled, self.accepted) = (false, false, false, false);
         (self.reason, self.cause) = (None, None);
@@ -414,6 +415,9 @@ impl Task {
 
     pub fn worker_ended(&mut self, end: &Ended, has_check: bool, handover: Option<&Handover>, notes: &Notes) -> Effect {
         self.job = None;
+        if end.how != How::NoService {
+            self.service_waits = 0;
+        }
         self.check_wrong = end.check_wrong.clone();
         let effect = match &end.how {
             How::Handover(text) => Some(self.handover_ended(text, handover)),
@@ -569,6 +573,7 @@ impl Task {
     /// that was handed over has one review, whose findings its new worker fixes.
     pub fn review_ended(&mut self, needs_fix: Option<bool>, findings: &str, chain: bool, handover: Option<&Handover>, notes: &Notes) -> Effect {
         self.job = None;
+        self.service_waits = 0;
         match needs_fix {
             None => {
                 self.review_failures += 1;
@@ -652,7 +657,7 @@ impl Task {
     /// change, in a new work tree from the merged work, and its change gets one review.
     pub fn reopen(&mut self, note: String) {
         (self.worktree, self.start, self.merged, self.session) = (None, None, None, None);
-        (self.tries, self.check_fixes, self.check_kills, self.merge_fixes, self.review_failures) = (0, 0, 0, 0, 0);
+        (self.tries, self.check_fixes, self.check_kills, self.merge_fixes, self.review_failures, self.service_waits) = (0, 0, 0, 0, 0, 0);
         self.reviews = REVIEWS.saturating_sub(1);
         (self.in_session, self.raise, self.settled, self.accepted, self.new_tree) = (false, false, false, false, false);
         (self.reason, self.cause) = (None, None);
@@ -695,7 +700,7 @@ impl Task {
         (self.check_fixes, self.check_kills) = (0, 0);
         self.accepted = false;
         self.reviews = 0;
-        self.review_failures = 0;
+        (self.review_failures, self.service_waits) = (0, 0);
         self.in_session = false;
         (self.reason, self.cause) = (None, None);
         self.note = Some(text);

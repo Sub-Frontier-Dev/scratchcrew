@@ -152,7 +152,7 @@ If you revised the plan, use the newest file here and in all commands below, suc
 
 ### When no model server answers
 
-A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker on the endpoint of that server for a while: one minute first, and twice as long after each further such end, up to 15 minutes. If the server asked for a longer wait, the pause lasts that long. The roles on other endpoints go on, and checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker on the endpoint that ends well ends its pause. A task whose workers and reviews ended six times this way is an escalation.
+A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker on the endpoint of that server for a while: one minute first, and twice as long after each further such end, up to 15 minutes. If the server asked for a longer wait, the pause lasts that long. The roles on other endpoints go on, and checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker on the endpoint that ends well ends its pause. A task whose workers and reviews ended this way more than six times in a row is an escalation. A worker or a review that a server answered sets the count back, and so does a decision of the orchestrator on the task.
 
 ### When a model server refuses the account
 

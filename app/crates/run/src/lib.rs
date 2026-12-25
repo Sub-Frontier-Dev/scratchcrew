@@ -108,17 +108,6 @@ fn list(numbers: impl IntoIterator<Item = u64>) -> String {
     numbers.into_iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
 }
 
-/// The folders that a review can read besides its own: what the worker of the task could read of
-/// the plan, as `scratchcrew delegate` decides it. A ticket names files next to the
-/// plan, such as research notes, and the review checks the change against them.
-fn read_for_review(plan_file: &Path, home: &Path, before: Option<&str>) -> String {
-    let folder = scratchcrew_sandbox::sandbox::readable_for(plan_file, home).display().to_string();
-    match before.filter(|b| !b.is_empty()) {
-        Some(before) => format!("{before}:{folder}"),
-        None => folder,
-    }
-}
-
 fn home_folder() -> PathBuf {
     // Without a home folder, "/" stands for it, which keeps every folder out of the reads.
     scratchcrew_base::paths::home().unwrap_or_else(|_| PathBuf::from("/"))
@@ -796,15 +785,6 @@ mod tests {
         assert_eq!(workers_line(None, &open), "workers: no cap, as the roles coder, task-reviewer set no parallel and --jobs is not given");
         assert_eq!(workers_line(Some(1), &open), "workers: at most 1 at once, as --jobs says");
         assert_eq!(workers_line(Some(0), &set), "workers: at most 1 at once, as --jobs says");
-    }
-
-    #[test]
-    fn a_review_reads_the_folder_of_the_plan_but_never_the_home_folder() {
-        let home = Path::new("/r");
-        assert_eq!(read_for_review(Path::new("/r/run/plan.md"), home, None), "/r/run");
-        assert_eq!(read_for_review(Path::new("/r/run/plan.md"), home, Some("/ref")), "/ref:/r/run");
-        assert_eq!(read_for_review(Path::new("/r/plan.md"), home, None), "/r/plan.md");
-        assert_eq!(read_for_review(Path::new("/plan.md"), home, Some("")), "/plan.md");
     }
 
     #[test]

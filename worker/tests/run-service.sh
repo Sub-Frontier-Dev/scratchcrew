@@ -53,9 +53,9 @@ done
 [ "$(cat "$dir/status" 2>/dev/null)" = 0 ] || fail "the run did not end well after the pause: $(cat "$dir/status" 2>/dev/null) $(tail -5 "$dir/out" "$dir/err" "$log")"
 grep -q '^scratchcrew run: 1 of 1 tasks are merged and reviewed' "$dir/out" || fail "the task is not merged: $(cat "$dir/out")"
 [ "$(grep -c 'senior worker starts' "$log")" = 2 ] || fail "not two starts of the worker: $(cat "$log")"
-python3 -I - "$dir/plan.run/state.json" <<'PY' || fail "the end without a model server counted as a try: $(cat "$dir/plan.run/state.json")"
+python3 -I - "$dir/plan.run/state.json" <<'PY' || fail "the end without a model server counted as a try, or its count stayed after a worker that ran: $(cat "$dir/plan.run/state.json")"
 import json, sys
 task = json.load(open(sys.argv[1]))["tasks"]["1"]
-assert (task["tries"], task["service_waits"]) == (1, 1), task
+assert (task["tries"], task["service_waits"]) == (1, 0), task
 PY
 echo "ok: without a model server, scratchcrew run pauses, starts no worker, goes on after the pause and counts no try"

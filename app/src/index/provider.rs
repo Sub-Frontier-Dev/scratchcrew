@@ -136,11 +136,20 @@ struct Answer {
     _room: Option<crate::sandbox_run::ForWorkers>,
 }
 
+/// A provider that comes with scratchcrew, as the index knows it: its name, by which the index
+/// starts it as `scratchcrew provider NAME`, and the name patterns of its build files. The index
+/// knows no language, so the code that builds an `Indexer` gives these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    pub name: &'static str,
+    pub build_files: &'static [&'static str],
+}
+
 /// A provider that the index can start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Program {
-    /// One of `crate::providers`, by its name.
-    BuiltIn(&'static str),
+    /// One that comes with scratchcrew.
+    BuiltIn(BuiltIn),
     /// A program that a person added.
     File(PathBuf),
 }
@@ -148,7 +157,7 @@ pub enum Program {
 impl Program {
     pub fn name(&self) -> String {
         match self {
-            Program::BuiltIn(name) => name.to_string(),
+            Program::BuiltIn(built_in) => built_in.name.to_string(),
             Program::File(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
@@ -156,7 +165,7 @@ impl Program {
     /// The file to start, and the arguments before those of the call.
     fn command(&self) -> Result<(PathBuf, Vec<&std::ffi::OsStr>)> {
         Ok(match self {
-            Program::BuiltIn(name) => (crate::procs::own_program()?, vec!["provider".as_ref(), name.as_ref()]),
+            Program::BuiltIn(built_in) => (crate::procs::own_program()?, vec!["provider".as_ref(), built_in.name.as_ref()]),
             Program::File(path) => (path.clone(), Vec::new()),
         })
     }
@@ -165,26 +174,18 @@ impl Program {
 /// Where the index finds its providers.
 #[derive(Debug, Clone, Default)]
 pub struct Providers {
-    /// Those that come with `scratchcrew` count too.
-    pub built_in: bool,
+    /// Those that come with `scratchcrew`. A program of a folder replaces one of the same name.
+    pub built_in: Vec<BuiltIn>,
     /// A program in a later folder replaces a provider of the same name.
     pub folders: Vec<PathBuf>,
 }
 
 impl Providers {
-    /// The providers of scratchcrew and those in the settings folder of the user. Never a folder
-    /// of an indexed repository.
-    pub fn of_user() -> Result<Providers> {
-        Ok(Providers { built_in: true, folders: vec![crate::paths::config_dir()?.join("providers")] })
-    }
-
     /// The providers, sorted by name. It looks anew each time, so a program that a person adds works
     /// without a restart.
     pub fn find(&self) -> Vec<Program> {
         let mut found: BTreeMap<String, Program> = BTreeMap::new();
-        if self.built_in {
-            found.extend(crate::providers::names().map(|name| (name.to_string(), Program::BuiltIn(name))));
-        }
+        found.extend(self.built_in.iter().map(|built_in| (built_in.name.to_string(), Program::BuiltIn(*built_in))));
         for entry in self.folders.iter().flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten()) {
             if entry.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
                 let program = Program::File(entry.path());
@@ -334,8 +335,8 @@ pub async fn is_public(provider: &Program, library: &Origin, call: &Call<'_>) ->
 /// `*.gradle.kts` or `Cargo.toml`. A provider that does not know this call prints nothing.
 pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<String>> {
     // The patterns of a provider that comes with scratchcrew are fixed data, so no process starts.
-    if let Program::BuiltIn(name) = provider {
-        return Ok(crate::providers::build_files(name).unwrap_or_default());
+    if let Program::BuiltIn(built_in) = provider {
+        return Ok(built_in.build_files.iter().map(|pattern| (*pattern).to_string()).collect());
     }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(String::from).collect())
@@ -398,7 +399,7 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(&super::Program::BuiltIn("jvm"), &answer, &cache).unwrap();
+        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[] }), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();
@@ -437,11 +438,10 @@ mod tests {
             own_caches: false,
             secrets: Vec::new(),
         };
-        for (name, pattern) in [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json")] {
-            let found = super::build_files(&super::Program::BuiltIn(name), &call).await.unwrap();
-            assert!(found.iter().any(|p| p == pattern), "{name}: {found:?}");
-        }
-        assert!(super::build_files(&super::Program::BuiltIn("no-such"), &call).await.unwrap().is_empty());
+        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"] };
+        assert_eq!(super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(), ["*.build", "Buildfile"]);
+        let none = super::BuiltIn { name: "none", build_files: &[] };
+        assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }
 }

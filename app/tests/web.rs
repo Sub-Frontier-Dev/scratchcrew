@@ -128,8 +128,7 @@ async fn setup() -> Setup {
     };
     // The graph program and the cache of the user stay out of the test.
     let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::paths::random_hex(8)));
-    let index =
-        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
+    let index = scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), ..scratchcrew::index::Indexer::of(&config, Default::default()).unwrap() };
     let app = server::App::with_index(&config, TOKEN.into(), index).unwrap();
     let address = spawn(server::router(app, CancellationToken::new())).await;
     Setup { address, pages: format!("http://{pages}"), searches, browsers: vec![first_log, second_log] }
@@ -347,8 +346,7 @@ async fn counted_site(status: u16, page: String) -> (String, Arc<AtomicUsize>) {
 async fn server_for(sites: &[String], searxng: &str) -> String {
     let config = Config { searxng_url: format!("http://{searxng}"), allow_hosts: sites.to_vec(), search_min_interval_ms: 0, notify: false, ..Config::default() };
     let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew::paths::random_hex(8)));
-    let index =
-        scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), providers: Default::default(), ..scratchcrew::index::Indexer::of(&config).unwrap() };
+    let index = scratchcrew::index::Indexer { tool: fake_graph(&folder), cache: folder.join("cache"), ..scratchcrew::index::Indexer::of(&config, Default::default()).unwrap() };
     spawn(server::router(server::App::with_index(&config, TOKEN.into(), index).unwrap(), CancellationToken::new())).await
 }
 

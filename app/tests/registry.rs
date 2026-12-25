@@ -472,7 +472,7 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     let indexer = std::sync::Arc::new(scratchcrew::index::Indexer {
         tool,
         cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![providers.0.clone()] },
+        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),

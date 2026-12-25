@@ -99,7 +99,7 @@ pub(crate) async fn stop_on_signal(cancel: CancellationToken) {
 }
 
 pub(crate) fn indexer(config: &Config) -> Result<Arc<Indexer>> {
-    Ok(Arc::new(Indexer::of(config)?))
+    Ok(Arc::new(scratchcrew::providers::indexer(config)?))
 }
 
 /// The code index of a command line that a person runs: its providers run as they are. A command
@@ -109,7 +109,7 @@ pub(crate) fn by_hand(config: &Config) -> Result<Arc<Indexer>> {
 }
 
 fn for_worker(config: &Config, for_worker: bool) -> Result<Arc<Indexer>> {
-    Ok(Arc::new(Indexer { providers_for_workers: for_worker, ..Indexer::of(config)? }))
+    Ok(Arc::new(Indexer { providers_for_workers: for_worker, ..scratchcrew::providers::indexer(config)? }))
 }
 
 pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
@@ -193,7 +193,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     tracing::info!("MCP server at http://{}/mcp", config.listen);
     // The daemon of the graph program starts now in the scope with the memory limit, before
     // a worker starts it somewhere else.
-    let graph = Indexer::of(config)?;
+    let graph = scratchcrew::providers::indexer(config)?;
     if index::enabled() {
         // The graph tools of every worker need the program, so the server does not start without it.
         graph.require()?;

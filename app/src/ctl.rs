@@ -164,7 +164,7 @@ pub async fn status(config: &Config) -> Result<()> {
     for (i, slot) in config.browsers.iter().enumerate() {
         println!("browser {}    {}  screen: {}", i + 1, word(browser_answers(&slot.mcp).await), slot.viewer);
     }
-    let graph = crate::index::Indexer::of(config)?;
+    let graph = crate::providers::indexer(config)?;
     let found = crate::index::program::check(&graph.tool);
     match (crate::index::program::problem(&graph.tool, &found), found) {
         (None, crate::index::program::Found::Ready(version)) => println!("code graph   up    {} {version}", graph.tool.display()),

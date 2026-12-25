@@ -239,7 +239,7 @@ impl Indexer {
     }
 
     /// The projects of the index and the documentation on the disk, each with its size and its users.
-    fn listing(&self, projects: &[Project], catalogs: &[(PathBuf, Catalog)], uses: &Uses, sources: &[Indexed]) -> Result<String> {
+    fn listing(self: &Arc<Self>, projects: &[Project], catalogs: &[(PathBuf, Catalog)], uses: &Uses, sources: &[Indexed]) -> Result<String> {
         let mut out = String::new();
         let mut rows: Vec<(Kind, &Project)> = projects.iter().map(|p| (kind_of(p, &self.cache, uses), p)).filter(|(k, _)| *k != Kind::Other).collect();
         rows.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
@@ -306,18 +306,18 @@ impl Indexer {
     }
 
     /// The documentations on this computer. None without the docs.
-    fn docs_on_disk(&self, catalogs: &[Catalog]) -> Vec<super::OnDisk> {
-        self.docs.map(|docs| (docs.on_disk)(self, catalogs)).unwrap_or_default()
+    fn docs_on_disk(self: &Arc<Self>, catalogs: &[Catalog]) -> Vec<super::OnDisk> {
+        self.docs.as_ref().map(|docs| docs.on_disk(self, catalogs)).unwrap_or_default()
     }
 
     /// Remove a documentation. False if a job uses it now, and without the docs.
-    fn remove_docs(&self, id: &str) -> Result<bool> {
-        self.docs.map_or(Ok(false), |docs| (docs.remove)(self, id))
+    fn remove_docs(self: &Arc<Self>, id: &str) -> Result<bool> {
+        self.docs.as_ref().map_or(Ok(false), |docs| docs.remove(self, id))
     }
 
     /// Remove the documentation that no repository uses, and what stopped jobs left. Gives a line for each,
     /// with its size unless it stays. With `dry`, nothing is removed.
-    fn clean_beside_graphs(&self, projects: &[Project], catalogs: &[Catalog], dry: bool) -> Result<Vec<(String, Option<u64>)>> {
+    fn clean_beside_graphs(self: &Arc<Self>, projects: &[Project], catalogs: &[Catalog], dry: bool) -> Result<Vec<(String, Option<u64>)>> {
         let done = if dry { "would remove" } else { "removed" };
         let mut lines = Vec::new();
         for doc in self.docs_on_disk(catalogs).iter().filter(|d| !d.is_used) {

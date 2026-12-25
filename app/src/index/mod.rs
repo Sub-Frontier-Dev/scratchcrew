@@ -167,8 +167,8 @@ pub struct Indexer {
     pub providers_for_workers: bool,
     /// What the documentation index may reach.
     pub online: Online,
-    /// What the index asks the docs. None: an index without documentation.
-    pub docs: Option<DocsHooks>,
+    /// The store of documentation. None: an index without documentation.
+    pub docs: Option<Arc<dyn DocStore>>,
 }
 
 /// A documentation on this computer, as the docs report it for the list and the cleaning of the cache.
@@ -178,14 +178,17 @@ pub struct OnDisk {
     pub is_used: bool,
 }
 
-/// What the index asks the docs, which stand above it: whether the documentation of a repository
-/// needs no job now, which documentations are on this computer, and the removal of one. The code
-/// that builds the index of the settings gives these functions.
-#[derive(Debug, Clone, Copy)]
-pub struct DocsHooks {
-    pub settled: fn(&Indexer, &Catalog) -> bool,
-    pub on_disk: fn(&Indexer, &[Catalog]) -> Vec<OnDisk>,
-    pub remove: fn(&Indexer, &str) -> Result<bool>,
+/// What the code index may ask of a store of documentation. The docs stand above the index and
+/// implement this, and the code that builds the index of the settings gives it. A new need of the
+/// index is a new method here.
+pub trait DocStore: std::fmt::Debug + Send + Sync {
+    /// True if the documentation of the repository of `catalog` needs no job now: it is complete
+    /// for these libraries, or a job fetches it.
+    fn needs_no_job(&self, index: &Arc<Indexer>, catalog: &Catalog) -> bool;
+    /// The documentations on this computer, with their size and whether one of `catalogs` uses them.
+    fn on_disk(&self, index: &Arc<Indexer>, catalogs: &[Catalog]) -> Vec<OnDisk>;
+    /// Remove a documentation. False if a job uses it now.
+    fn remove(&self, index: &Arc<Indexer>, id: &str) -> Result<bool>;
 }
 
 /// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
@@ -271,8 +274,8 @@ impl Indexer {
     }
 
     /// The index of the settings, with the providers `providers` and what it asks the docs.
-    /// `docs::indexer` is the one caller: it adds the providers that come with scratchcrew and the docs.
-    pub fn of(config: &scratchcrew_config::config::Config, providers: provider::Providers, docs: Option<DocsHooks>) -> Result<Indexer> {
+    /// `setup::index` is the one caller: it adds the providers that come with scratchcrew and the docs.
+    pub fn of(config: &scratchcrew_config::config::Config, providers: provider::Providers, docs: Option<Arc<dyn DocStore>>) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
         Ok(Indexer { sandbox: Some(config.sandbox.of_role("")), secrets: config.secret_variables(), online: Online::of(config), docs, ..Indexer::from_env(providers)? })
     }

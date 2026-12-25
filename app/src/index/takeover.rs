@@ -425,7 +425,7 @@ impl Indexer {
 
     /// Write the catalog of `tree` with the list of libraries of `list`. A library that an agent
     /// asked for from a registry belongs to the work tree that asked.
-    fn with_list(&self, tree: &Path, graph: Graph, list: Catalog, from: Origin) -> Result<(Catalog, Start)> {
+    fn with_list(self: &Arc<Self>, tree: &Path, graph: Graph, list: Catalog, from: Origin) -> Result<(Catalog, Start)> {
         let own = list.root == tree;
         let old = self.recorded(tree);
         let libraries: Vec<Entry> = list.libraries.into_iter().filter(|entry| own || !entry.resolved).collect();

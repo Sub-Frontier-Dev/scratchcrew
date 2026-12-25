@@ -3,7 +3,6 @@
 //! to the agent that asked. What it finds stays with the repository.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -11,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::choice::{self, Listed, Pick};
 use super::devdocs::{self, Doc, Fit, Wanted};
-use super::{Group, Used, groups};
+use super::{Docs, Group, Used, groups};
 use crate::index::provider::{self, Library, Origin, Program};
-use crate::index::{self, Catalog, Indexer, related, source};
+use crate::index::{self, Catalog, related, source};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_base::flock::Held;
 
@@ -122,14 +121,14 @@ fn one_registry(found: Vec<Origin>, name: &str) -> Result<Vec<Origin>> {
     Ok(found)
 }
 
-impl Indexer {
+impl Docs {
     pub(super) fn asked(&self, home: &Path) -> Asked {
         index::read_json(&self.docs().asked(home)).unwrap_or_default()
     }
 
     /// Fetch the documentation of a library and wait for it, but not longer than [`LONGEST_WAIT`].
     pub(super) async fn wait_for_asked(&self, tree: &Path, home: &Path, library: &str) -> Waited {
-        let Some(mut job) = self.start_asked(tree, library) else { return Waited::Off };
+        let Some(mut job) = self.index.start_asked(tree, library) else { return Waited::Off };
         let lock = self.docs().asked_job(home, &plain(library));
         let start = tokio::time::Instant::now();
         // A job ends at once if another one fetches the same library, and that one holds the lock.
@@ -143,7 +142,7 @@ impl Indexer {
     }
 
     /// The job: look up one library, and index its documentation.
-    pub async fn index_asked(self: &Arc<Self>, tree: &Path, library: &str) -> Result<String> {
+    pub async fn index_asked(&self, tree: &Path, library: &str) -> Result<String> {
         let (layout, home, name) = (self.docs(), index::git_home(tree)?, plain(library));
         layout.make()?;
         let lock = layout.asked_job(&home, &name).with_extension("lock");
@@ -203,7 +202,7 @@ impl Indexer {
             let origin = Origin { ecosystem: "dotnet".into(), name: "std".into(), version: version.unwrap_or("newest").into(), ..Default::default() };
             return Ok(groups(vec![origin], lists, docs));
         }
-        let (libraries, _) = self.libraries(tree, None).await;
+        let (libraries, _) = self.index.libraries(tree, None).await;
         let used: Vec<&Library> = libraries.iter().filter(|l| l.manages.is_empty() && (l.matches(name) || l.matches(library))).collect();
         if used.is_empty()
             && let Some(doc) = of_devdocs(docs, name, version)
@@ -223,12 +222,12 @@ impl Indexer {
         }
         let version = version.or(used.first().map(|l| l.version.as_str()).filter(|v| v.contains(|c: char| c.is_ascii_digit())));
         // Only the registries of the languages of the repository, else a name fits by chance.
-        let programs = self.providers_for(&libraries);
+        let programs = self.index.providers_for(&libraries);
         let (ecosystem, name) = match name.split_once(':') {
             Some((ecosystem, rest)) if ["npm", "python", "rust", "go", "maven", "nuget"].contains(&ecosystem) => (Some(ecosystem), rest),
             _ => (None, name),
         };
-        let programs = if ecosystem.is_some() { self.providers.find() } else { programs };
+        let programs = if ecosystem.is_some() { self.index.providers.find() } else { programs };
         let mut found = self.registries(&programs, tree, name, version, ecosystem).await;
         // A registry knows whole versions only, and people say "react 18".
         if let (Err(_), Some(part)) = (&found, version.filter(|v| is_part(v))) {
@@ -241,7 +240,7 @@ impl Indexer {
     async fn registries(&self, programs: &[Program], tree: &Path, name: &str, version: Option<&str>, ecosystem: Option<&str>) -> Result<Vec<Origin>> {
         let (mut found, mut failed) = (Vec::new(), Vec::new());
         for program in programs {
-            match provider::origin(program, tree, name, version, &self.call(program, tree, None).await).await {
+            match provider::origin(program, tree, name, version, &self.index.call(program, tree, None).await).await {
                 Ok(origins) => found.extend(origins.into_iter().filter(|o| ecosystem.is_none_or(|e| e == o.ecosystem))),
                 Err(e) => failed.push(format!("{e:#}").trim_start_matches("Error: ").to_string()),
             }

@@ -151,67 +151,86 @@ fn groups(libraries: Vec<Origin>, lists: &[Listed], docs: &[Doc]) -> Vec<Group> 
     found.into_iter().map(|(_, group)| group).collect()
 }
 
-/// True if the documentation of a repository needs no job now: it is complete for these
-/// libraries, or a job fetches it.
-fn settled(index: &Indexer, catalog: &Catalog) -> bool {
-    let file = index.docs().record(catalog);
-    index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&index.online)) || index::related::running(&file)
+/// The documentation of the libraries of a repository: what is fetched, where it lies, and the
+/// search in it. It works on the cache and the catalogs of one code index, which it holds.
+#[derive(Clone)]
+pub struct Docs {
+    index: Arc<Indexer>,
 }
 
-/// The documentations on this computer, with their size and whether one of `catalogs` uses them.
-fn on_disk(index: &Indexer, catalogs: &[Catalog]) -> Vec<OnDisk> {
-    let layout = index.docs();
-    let records = catalogs.iter().filter(|c| c.root.exists()).filter_map(|c| index::read_json::<Record>(&layout.record(c)));
-    let asked = layout.all_asked().into_iter().filter_map(|f| index::read_json::<Asked>(&f)).filter(|a| a.home.exists()).flat_map(|a| a.requests).flat_map(|r| r.docs);
-    let used: BTreeSet<String> = records.flat_map(|r| r.docs).chain(asked).map(|d| d.id).collect();
-    let all: Vec<(String, About)> = layout.ids().into_iter().filter_map(|id| Some((id.clone(), index.about(&id)?))).collect();
-    let of = |(id, about): &(String, About)| {
-        // What goes with a version are the sections that no other version has.
-        let others: HashSet<SectionId> = all.iter().filter(|(other, a)| other != id && a.family == about.family).flat_map(|(_, a)| a.sections.iter().copied()).collect();
-        let every = others.len() + about.sections.iter().filter(|p| !others.contains(p)).count();
-        let own = about.sections.iter().filter(|p| !others.contains(p)).count();
-        let bytes = index::copy::folder_bytes(&layout.folder(&about.family)) * own as u64 / every.max(1) as u64;
-        OnDisk { id: id.clone(), bytes, is_used: used.contains(id) }
-    };
-    all.iter().map(of).collect()
-}
+/// What the code index asks of the docs, as `index::DocStore`: the index holds it and knows no
+/// more of the docs than these three questions.
+#[derive(Debug)]
+pub struct ForIndex;
 
-/// Remove a documentation, and the sections that no other version of it has. False if a job uses it now.
-fn remove(index: &Indexer, id: &str) -> Result<bool> {
-    let layout = index.docs();
-    let about = index.about(id).with_context(|| format!("there is no documentation {id}"))?;
-    let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
-    // Without this file there is no documentation, so no search looks for sections that go now.
-    std::fs::remove_file(layout.about(id)).with_context(|| format!("cannot remove {}", layout.about(id).display()))?;
-    let (folder, others) = (layout.folder(&about.family), index.abouts(&about.family));
-    if others.is_empty() {
-        std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
-    } else {
-        let kept: BTreeSet<SectionId> = others.into_iter().flat_map(|a| a.sections).collect();
-        store::remove(&folder, &about.sections.difference(&kept).copied().collect())?;
+impl index::DocStore for ForIndex {
+    fn needs_no_job(&self, index: &Arc<Indexer>, catalog: &Catalog) -> bool {
+        Docs::of(index.clone()).settled(catalog)
     }
-    Ok(true)
+
+    fn on_disk(&self, index: &Arc<Indexer>, catalogs: &[Catalog]) -> Vec<OnDisk> {
+        Docs::of(index.clone()).on_disk(catalogs)
+    }
+
+    fn remove(&self, index: &Arc<Indexer>, id: &str) -> Result<bool> {
+        Docs::of(index.clone()).remove(id)
+    }
 }
 
-/// What the index asks the docs: whether a job is needed, which documentations are on this
-/// computer, and the removal of one.
-pub const HOOKS: index::DocsHooks = index::DocsHooks { settled, on_disk, remove };
+impl Docs {
+    pub fn of(index: Arc<Indexer>) -> Docs {
+        Docs { index }
+    }
 
-/// The index of the settings, with the providers of scratchcrew and with the docs. This is the
-/// one place that joins the code index with what stands above it. Each command that needs the
-/// index of the user calls it.
-pub fn indexer(config: &scratchcrew_config::config::Config) -> Result<Indexer> {
-    Indexer::of(config, crate::providers::of_user()?, Some(HOOKS))
-}
+    /// True if the documentation of a repository needs no job now: it is complete for these
+    /// libraries, or a job fetches it.
+    fn settled(&self, catalog: &Catalog) -> bool {
+        let file = self.docs().record(catalog);
+        index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&self.index.online)) || index::related::running(&file)
+    }
 
-impl Indexer {
+    /// The documentations on this computer, with their size and whether one of `catalogs` uses them.
+    fn on_disk(&self, catalogs: &[Catalog]) -> Vec<OnDisk> {
+        let layout = self.docs();
+        let records = catalogs.iter().filter(|c| c.root.exists()).filter_map(|c| index::read_json::<Record>(&layout.record(c)));
+        let asked = layout.all_asked().into_iter().filter_map(|f| index::read_json::<Asked>(&f)).filter(|a| a.home.exists()).flat_map(|a| a.requests).flat_map(|r| r.docs);
+        let used: BTreeSet<String> = records.flat_map(|r| r.docs).chain(asked).map(|d| d.id).collect();
+        let all: Vec<(String, About)> = layout.ids().into_iter().filter_map(|id| Some((id.clone(), self.about(&id)?))).collect();
+        let of = |(id, about): &(String, About)| {
+            // What goes with a version are the sections that no other version has.
+            let others: HashSet<SectionId> = all.iter().filter(|(other, a)| other != id && a.family == about.family).flat_map(|(_, a)| a.sections.iter().copied()).collect();
+            let every = others.len() + about.sections.iter().filter(|p| !others.contains(p)).count();
+            let own = about.sections.iter().filter(|p| !others.contains(p)).count();
+            let bytes = index::copy::folder_bytes(&layout.folder(&about.family)) * own as u64 / every.max(1) as u64;
+            OnDisk { id: id.clone(), bytes, is_used: used.contains(id) }
+        };
+        all.iter().map(of).collect()
+    }
+
+    /// Remove a documentation, and the sections that no other version of it has. False if a job uses it now.
+    fn remove(&self, id: &str) -> Result<bool> {
+        let layout = self.docs();
+        let about = self.about(id).with_context(|| format!("there is no documentation {id}"))?;
+        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
+        // Without this file there is no documentation, so no search looks for sections that go now.
+        std::fs::remove_file(layout.about(id)).with_context(|| format!("cannot remove {}", layout.about(id).display()))?;
+        let (folder, others) = (layout.folder(&about.family), self.abouts(&about.family));
+        if others.is_empty() {
+            std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
+        } else {
+            let kept: BTreeSet<SectionId> = others.into_iter().flat_map(|a| a.sections).collect();
+            store::remove(&folder, &about.sections.difference(&kept).copied().collect())?;
+        }
+        Ok(true)
+    }
+
     fn docs(&self) -> Layout {
-        Layout::new(&self.cache)
+        Layout::new(&self.index.cache)
     }
 
     /// The job: download and index the documentation of the languages and direct libraries.
-    pub async fn index_docs(self: &Arc<Self>, tree: &Path) -> Result<String> {
-        let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
+    pub async fn index_docs(&self, tree: &Path) -> Result<String> {
+        let catalog = self.index.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
         let layout = self.docs();
         let file = layout.record(&catalog);
         layout.make()?;
@@ -222,7 +241,7 @@ impl Indexer {
         let (lists, docs) = self.doc_lists(&mut problems).await?;
         let libraries = self.documented(tree, &catalog, &lists, &mut problems).await;
         let groups = groups(libraries, &lists, &docs);
-        let mut record = Record { sources: SOURCES, context7: self.online.context7, ..Record::default() };
+        let mut record = Record { sources: SOURCES, context7: self.index.online.context7, ..Record::default() };
         index::write_json(&file, &record)?;
         let (mut groups, mut running) = (groups.into_iter(), FuturesUnordered::new());
         loop {
@@ -256,8 +275,8 @@ impl Indexer {
     /// The direct libraries with their origins, and the indirect ones that the list names.
     async fn documented(&self, tree: &Path, catalog: &Catalog, lists: &[Listed], problems: &mut Vec<String>) -> Vec<Origin> {
         let mut found: Vec<Origin> = Vec::new();
-        for program in self.providers.find() {
-            match provider::origins(&program, tree, &self.call(&program, tree, None).await).await {
+        for program in self.index.providers.find() {
+            match provider::origins(&program, tree, &self.index.call(&program, tree, None).await).await {
                 Ok(list) => found.extend(list),
                 Err(e) => problems.push(format!("provider {}: {}", program.name(), index::short(&format!("{e:#}")))),
             }
@@ -411,7 +430,7 @@ impl Indexer {
         let begun = tokio::time::Instant::now();
         let library = library.map(str::trim).filter(|l| !l.is_empty());
         let found = self.search_own(catalogs, home, question, library, shown).await?;
-        let Some(library) = library.filter(|_| !found.is_enough && self.online.context7 == Context7::Full) else { return Ok(found.text) };
+        let Some(library) = library.filter(|_| !found.is_enough && self.index.online.context7 == Context7::Full) else { return Ok(found.text) };
         let tree = asked::tree_of(catalogs, home);
         let asking = self.answer_of_context7(&tree, library, question, shown);
         let other = match tokio::time::timeout(asked::LONGEST_WAIT.saturating_sub(begun.elapsed()), asking).await {
@@ -535,7 +554,7 @@ struct Pages {
     has_versions: bool,
 }
 
-impl Indexer {
+impl Docs {
     /// Download the pages of one source. `part` is a folder for the work.
     async fn read(&self, pick: &Pick, version: &str, names: &[&str], state: Option<(Source, State)>, part: &Path) -> Result<Pages> {
         Ok(match pick {
@@ -577,7 +596,7 @@ impl Indexer {
                 }
             }
             Pick::Website(url) => {
-                let site = Web::new(&self.online.allow_hosts)?.read(url, version).await?;
+                let site = Web::new(&self.index.online.allow_hosts)?.read(url, version).await?;
                 let version = site.version.unwrap_or_default();
                 let title = if version.is_empty() { format!("{} (website)", site.place) } else { format!("{} {version}", site.place) };
                 Pages { pages: site.pages, title, version, base: site.base, kind: Kind::Website, links: site.links, has_versions: site.has_versions }

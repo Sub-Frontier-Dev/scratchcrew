@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::choice::Pick;
-use super::{Group, repository};
+use super::{Docs, Group, repository};
+use crate::index;
 use crate::index::provider::{self, Origin};
-use crate::index::{self, Indexer};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_config::config::Context7;
 
@@ -278,14 +278,14 @@ fn parts(text: &str, shown: usize) -> String {
     out
 }
 
-impl Indexer {
+impl Docs {
     fn context7(&self) -> Client {
-        Client::new(self.docs().context7(), self.online.context7_key.clone())
+        Client::new(self.docs().context7(), self.index.online.context7_key.clone())
     }
 
     /// Where context7 says that the documentation of a group is, if the settings let scratchcrew ask.
     pub(super) async fn places_of_context7(&self, tree: &Path, group: &Group) -> Result<Vec<Pick>> {
-        let Some(library) = group.libraries.first().filter(|_| self.online.context7 >= Context7::Sites) else { return Ok(Vec::new()) };
+        let Some(library) = group.libraries.first().filter(|_| self.index.online.context7 >= Context7::Sites) else { return Ok(Vec::new()) };
         if !self.is_public(tree, library).await {
             return Ok(Vec::new());
         }
@@ -312,9 +312,9 @@ impl Indexer {
 
     /// True if a public registry has a library. Other names never go to context7.
     async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
-        for program in self.providers.find() {
+        for program in self.index.providers.find() {
             // A registry that does not answer says nothing, so the name stays here.
-            if provider::is_public(&program, library, &self.call(&program, tree, None).await).await.unwrap_or(false) {
+            if provider::is_public(&program, library, &self.index.call(&program, tree, None).await).await.unwrap_or(false) {
                 return true;
             }
         }

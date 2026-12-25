@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn each_note_takes_its_values_and_leaves_no_name_open() {
-        let notes = Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+        let notes = Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap();
         let files = ["src/a.rs".to_string(), "src/b.rs".to_string()];
         let table = [
             (notes.no_service(), vec!["The model server gave no answer"]),

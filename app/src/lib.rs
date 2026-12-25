@@ -8,5 +8,4 @@ pub mod ctl;
 pub mod dash;
 pub mod doctor;
 
-pub mod run;
 pub mod skill_eval;

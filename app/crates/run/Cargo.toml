@@ -1,0 +1,30 @@
+[package]
+name = "scratchcrew-run"
+description = "The run loop of scratchcrew run: the jobs of the tasks of a plan, their order and their steps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+scratchcrew-index.workspace = true
+scratchcrew-plan.workspace = true
+scratchcrew-sandbox.workspace = true
+scratchcrew-setup.workspace = true
+scratchcrew-worker.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+scratchcrew-testing.workspace = true
+toml.workspace = true

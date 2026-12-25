@@ -91,13 +91,13 @@ pub fn wait(plan: &Path, limit: Duration) -> Result<(Waited, String)> {
     Ok((waited, text))
 }
 
-pub(crate) fn still_runs(plan: &str, minutes: u64) -> String {
+pub fn still_runs(plan: &str, minutes: u64) -> String {
     format!("scratchcrew run of {plan} still runs after {minutes} minutes. Look at the workers, then wait again.\n")
 }
 
-/// What a wait shows of `state` when no wait showed any of it before.
-#[cfg(test)]
-pub(crate) fn news_of(state: &RunState, plan: &str) -> String {
+/// What a wait shows of `state` when no wait showed any of it before. The scenario tests of the
+/// orchestrate skill hold their stand-in against it, so it is no test item of this crate alone.
+pub fn news_of(state: &RunState, plan: &str) -> String {
     news(Some(state), &Shown::default(), plan)
 }
 

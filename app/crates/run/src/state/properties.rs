@@ -9,7 +9,7 @@ use proptest::prelude::*;
 
 use super::*;
 
-static NOTES: LazyLock<Notes> = LazyLock::new(|| Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).expect("the notes of the worker folder"));
+static NOTES: LazyLock<Notes> = LazyLock::new(|| Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).expect("the notes of the worker folder"));
 
 const TO_SENIOR: Handover = Handover { to: "senior", by_worker: "by worker {ROLE}: {TEXT}", by_reviews: "by reviews {ROLE}: {TEXT}", too_early: "too early for {ROLE}" };
 

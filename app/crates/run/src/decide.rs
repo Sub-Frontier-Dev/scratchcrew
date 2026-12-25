@@ -147,7 +147,7 @@ pub(super) fn lock_or_hand_over(folder: &RunFolder, decisions: &Decisions, own_o
 }
 
 /// What a call that handed its decisions to the running run prints. `log` is the log of the run.
-pub(crate) fn handed(log: &Path) -> String {
+pub fn handed(log: &Path) -> String {
     format!("scratchcrew run of this plan runs now. It applies these decisions on its next step, and its log {} names each one.\n", log.display())
 }
 
@@ -505,7 +505,7 @@ pub(super) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    pub(in crate::run) fn runner<'a>(config: &'a scratchcrew_config::config::Config, plan: &Path, state: RunState) -> Runner<'a> {
+    pub(crate) fn runner<'a>(config: &'a scratchcrew_config::config::Config, plan: &Path, state: RunState) -> Runner<'a> {
         let plan_text = std::fs::read_to_string(plan).unwrap();
         let parsed = plan::parse_plan(&plan_text);
         let folder = RunFolder::of(plan);
@@ -521,7 +521,7 @@ pub(super) mod tests {
             poll: std::time::Duration::from_millis(10),
         };
         Runner {
-            notes: std::sync::Arc::new(state::notes::Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap()),
+            notes: std::sync::Arc::new(state::notes::Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap()),
             config,
             options,
             repo: plan.parent().unwrap().into(),

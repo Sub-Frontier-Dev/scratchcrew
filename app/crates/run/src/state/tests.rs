@@ -2,7 +2,7 @@ use super::*;
 
 fn notes() -> &'static Notes {
     static NOTES: std::sync::LazyLock<Notes> =
-        std::sync::LazyLock::new(|| Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).expect("the notes of the worker folder"));
+        std::sync::LazyLock::new(|| Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).expect("the notes of the worker folder"));
     &NOTES
 }
 

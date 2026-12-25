@@ -170,7 +170,7 @@ pub async fn status(config: &Config) -> Result<()> {
         (None, scratchcrew_index::index::program::Found::Ready(version)) => println!("code graph   up    {} {version}", graph.tool.display()),
         (problem, _) => println!("code graph   {}  {}", word(false), problem.unwrap_or_default()),
     }
-    for line in crate::run::review_words::lines(config) {
+    for line in scratchcrew_run::review_words::lines(config) {
         println!("{line}");
     }
     Ok(())

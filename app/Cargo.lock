@@ -2704,6 +2704,7 @@ dependencies = [
  "scratchcrew-plan",
  "scratchcrew-planning",
  "scratchcrew-providers",
+ "scratchcrew-run",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
  "scratchcrew-serve",
@@ -2857,6 +2858,27 @@ dependencies = [
  "toml",
  "url",
  "zip",
+]
+
+[[package]]
+name = "scratchcrew-run"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "proptest",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-index",
+ "scratchcrew-plan",
+ "scratchcrew-sandbox",
+ "scratchcrew-setup",
+ "scratchcrew-testing",
+ "scratchcrew-worker",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

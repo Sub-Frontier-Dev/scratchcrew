@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
-use crate::plan_facts::{Proofs, with_proofs};
+use crate::plan_facts::{Proofs, Start, with_proofs};
 use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::PlanRole;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
@@ -72,7 +72,7 @@ pub fn make(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBu
         env.extend(session.map(|id| ("SESSION_ID", OsStr::new(id))));
         planner(Stage::Planning, task, &env)
     };
-    with_proofs(&config.sandbox, |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
+    with_proofs(&config.sandbox, Start::NewPlan, |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
 }
 
 type Ask<'a> = dyn FnMut(&Path, Option<&str>) -> Result<String> + 'a;

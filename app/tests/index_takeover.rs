@@ -65,7 +65,7 @@ impl Bed {
         Arc::new(Indexer {
             tool: self.graph.program("graph", GRAPH),
             cache: self.cache.0.clone(),
-            providers: scratchcrew::index::provider::Providers { built_in: false, folders: vec![self.providers.0.clone()] },
+            providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![self.providers.0.clone()] },
             background: None,
             answer_within: limit,
             graph: Default::default(),

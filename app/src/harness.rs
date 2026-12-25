@@ -237,7 +237,7 @@ pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path
     let run = RunDir(worker.run.clone());
     // A worker whose index notes cannot work does not start without them.
     let notes = index_notes(&run, &switches)?;
-    let indexer = if notes { Some(crate::index::Indexer::of(config)?) } else { None };
+    let indexer = if notes { Some(crate::providers::indexer(config)?) } else { None };
     if let Some(indexer) = &indexer {
         indexer.require()?;
     }

@@ -242,14 +242,11 @@ impl Indexer {
         })
     }
 
-    pub fn of(config: &crate::config::Config) -> Result<Indexer> {
+    /// The index of the settings, with the providers `providers`. `providers::indexer` is the one
+    /// caller: it adds the providers that come with scratchcrew.
+    pub fn of(config: &crate::config::Config, providers: provider::Providers) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
-        Ok(Indexer {
-            sandbox: Some(config.sandbox.of_role("")),
-            secrets: config.secret_variables(),
-            online: Online::of(config),
-            ..Indexer::from_env(provider::Providers::of_user()?)?
-        })
+        Ok(Indexer { sandbox: Some(config.sandbox.of_role("")), secrets: config.secret_variables(), online: Online::of(config), ..Indexer::from_env(providers)? })
     }
 
     /// An error that names the fix if the graph program cannot serve the code index. Work that

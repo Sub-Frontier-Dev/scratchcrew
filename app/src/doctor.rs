@@ -423,7 +423,7 @@ async fn programs(report: &mut Report, config: Option<&Config>) {
 }
 
 async fn with_settings(report: &mut Report, config: &Config) {
-    match crate::index::Indexer::of(config) {
+    match crate::providers::indexer(config) {
         Ok(indexer) => {
             let found = tokio::task::block_in_place(|| program::check(&indexer.tool));
             report.add(graph_program(crate::index::enabled(), &indexer.tool, &found));

@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::index::provider::{Library, Origin};
+use crate::index::Indexer;
+use crate::index::provider::{BuiltIn, Library, Origin, Providers};
 
 /// One language or package system.
 trait Provider: Sync {
@@ -91,9 +92,23 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|p| p.name())
 }
 
-/// The name patterns of the build files of the provider `name`. None for an unknown name.
-pub fn build_files(name: &str) -> Option<Vec<String>> {
-    ALL.iter().find(|p| p.name() == name).map(|p| p.build_files().iter().map(|pattern| pattern.to_string()).collect())
+/// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
+/// name patterns of its build files.
+pub fn built_in() -> Vec<BuiltIn> {
+    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files() }).collect()
+}
+
+/// Where the index finds its providers: those of scratchcrew, and the programs in the settings
+/// folder of the user. Never a folder of an indexed repository.
+pub fn of_user() -> Result<Providers> {
+    Ok(Providers { built_in: built_in(), folders: vec![crate::paths::config_dir()?.join("providers")] })
+}
+
+/// The index of the settings with the providers of `of_user`. This is the one place that joins
+/// the code index, which knows no language, with the providers. Each command that needs the
+/// index of the user calls it.
+pub fn indexer(config: &crate::config::Config) -> Result<Indexer> {
+    Indexer::of(config, of_user()?)
 }
 
 /// Where a call works.
@@ -187,6 +202,18 @@ fn strings(list: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_index_gets_each_provider_of_scratchcrew_with_its_build_files() {
+        let given = built_in();
+        assert_eq!(given.iter().map(|b| b.name).collect::<Vec<_>>(), names().collect::<Vec<_>>());
+        for (name, pattern) in [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json")] {
+            let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
+            assert!(found.build_files.contains(&pattern), "{name}: {:?}", found.build_files);
+        }
+        let programs = Providers { built_in: given, folders: Vec::new() }.find();
+        assert_eq!(programs.len(), ALL.len(), "the index finds each one as a program");
+    }
 
     #[test]
     fn a_word_never_leaves_its_folder() {

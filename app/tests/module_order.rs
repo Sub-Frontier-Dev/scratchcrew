@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 type Group = (&'static str, &'static [&'static str], &'static [&'static str]);
 
 /// The groups from the bottom to the top. A group may only name groups before it.
-const GROUPS: [Group; 18] = [
+const GROUPS: [Group; 19] = [
     (
         "base",
         &[
@@ -46,20 +46,21 @@ const GROUPS: [Group; 18] = [
     ("index", &["index", "lookups", "web_note"], &["base", "config", "web", "sandbox"]),
     ("providers", &["providers"], &["base", "config", "web", "index"]),
     ("docs", &["docs"], &["base", "config", "web", "index", "providers"]),
-    ("serve", &["server"], &["base", "config", "web", "webcache", "index", "providers", "docs"]),
+    ("setup", &["setup"], &["base", "config", "index", "providers", "docs"]),
+    ("serve", &["server"], &["base", "config", "web", "webcache", "index", "docs", "setup"]),
     (
         "worker",
         &["ask", "change", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "take", "workers"],
-        &["base", "plan", "config", "web", "webcache", "sandbox", "index", "providers", "docs"],
+        &["base", "plan", "config", "web", "webcache", "sandbox", "index", "setup"],
     ),
     ("planning", &["plan_facts", "plan_fixes", "plan_make", "plan_revise"], &["base", "plan", "config", "sandbox", "worker"]),
-    ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "providers", "docs", "worker"]),
-    ("ops", &["ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "providers", "docs", "worker", "run"]),
+    ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "setup", "worker"]),
+    ("ops", &["ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "setup", "worker", "run"]),
     ("skill-eval", &["skill_eval"], &["base", "plan", "config", "worker", "run"]),
     (
         "binary",
         &["cli", "commands", "offline"],
-        &["base", "plan", "config", "sched", "web", "webcache", "sandbox", "index", "providers", "docs", "serve", "worker", "planning", "run", "ops", "skill-eval"],
+        &["base", "plan", "config", "sched", "web", "webcache", "sandbox", "index", "providers", "docs", "setup", "serve", "worker", "planning", "run", "ops", "skill-eval"],
     ),
 ];
 

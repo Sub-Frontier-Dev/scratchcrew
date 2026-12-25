@@ -31,10 +31,10 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     if docs {
         let tree = index::work_tree(&path)?;
         if library.is_empty() {
-            print!("{}", indexer.index_docs(&tree).await?);
+            print!("{}", scratchcrew::docs::Docs::of(indexer.clone()).index_docs(&tree).await?);
         }
         for library in &library {
-            print!("{}", indexer.index_asked(&tree, library).await?);
+            print!("{}", scratchcrew::docs::Docs::of(indexer.clone()).index_asked(&tree, library).await?);
         }
         return Ok(());
     }
@@ -100,7 +100,7 @@ pub(crate) async fn stop_on_signal(cancel: CancellationToken) {
 }
 
 pub(crate) fn indexer(config: &Config) -> Result<Arc<Indexer>> {
-    Ok(Arc::new(scratchcrew::docs::indexer(config)?))
+    Ok(Arc::new(scratchcrew::setup::index(config)?))
 }
 
 /// The code index of a command line that a person runs: its providers run as they are. A command
@@ -110,7 +110,7 @@ pub(crate) fn by_hand(config: &Config) -> Result<Arc<Indexer>> {
 }
 
 fn for_worker(config: &Config, for_worker: bool) -> Result<Arc<Indexer>> {
-    Ok(Arc::new(Indexer { providers_for_workers: for_worker, ..scratchcrew::docs::indexer(config)? }))
+    Ok(Arc::new(Indexer { providers_for_workers: for_worker, ..scratchcrew::setup::index(config)? }))
 }
 
 pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
@@ -194,7 +194,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     tracing::info!("MCP server at http://{}/mcp", config.listen);
     // The daemon of the graph program starts now in the scope with the memory limit, before
     // a worker starts it somewhere else.
-    let graph = scratchcrew::docs::indexer(config)?;
+    let graph = scratchcrew::setup::index(config)?;
     if index::enabled() {
         // The graph tools of every worker need the program, so the server does not start without it.
         graph.require()?;
@@ -244,12 +244,12 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
 pub(crate) async fn docs(config: &Config, question: &str, library: Option<&str>, section: Option<&str>) -> Result<String> {
     let indexer = for_worker(config, false)?;
     if let Some(section) = section {
-        return indexer.docs_section(section).await;
+        return scratchcrew::docs::Docs::of(indexer).docs_section(section).await;
     }
     let tree = index::work_tree(Path::new("."))?;
     let home = index::git_home(&tree)?;
     let catalogs = indexer.lookup_catalogs(Some(&tree), &home);
-    indexer.search_docs(&catalogs, &home, question, library, scratchcrew::docs::SHOWN).await
+    scratchcrew::docs::Docs::of(indexer).search_docs(&catalogs, &home, question, library, scratchcrew::docs::SHOWN).await
 }
 
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {

@@ -63,13 +63,14 @@ The modules of `app/src` form groups. A group is one responsibility, and it beco
 | `index` | index, lookups, web_note | base, config, web, sandbox |
 | `providers` | providers | base, config, web, index |
 | `docs` | docs | base, config, web, index, providers |
-| `serve` | server | base, config, web, webcache, index, providers, docs |
-| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, providers, docs |
+| `setup` | setup | base, config, index, providers, docs |
+| `serve` | server | base, config, web, webcache, index, docs, setup |
+| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, setup |
 | `planning` | plan_facts, plan_fixes, plan_make, plan_revise | base, plan, config, sandbox, worker |
-| `run` | run | base, plan, config, sandbox, index, providers, docs, worker |
-| `ops` | ctl, dash, doctor | base, plan, config, webcache, sandbox, index, providers, docs, worker, run |
+| `run` | run | base, plan, config, sandbox, index, setup, worker |
+| `ops` | ctl, dash, doctor | base, plan, config, webcache, sandbox, index, setup, worker, run |
 | `skill-eval` | skill_eval | base, plan, config, worker, run |
-| `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, serve, worker, planning, run, ops, skill-eval |
+| `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, setup, serve, worker, planning, run, ops, skill-eval |
 
 The folder `app` is a Cargo workspace. A group that is cut out is the crate `scratchcrew-NAME` in `app/crates/NAME`, and its manifest names only the crates that its row allows. The other groups are still modules of `app/src`, and each of them becomes a crate in its turn. The package of the folder `app` itself builds the program `scratchcrew`. The version, the Rust version, the lints and the version of each crate from outside are set once, in `app/Cargo.toml`.
 

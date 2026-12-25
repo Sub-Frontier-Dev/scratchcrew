@@ -41,7 +41,7 @@ pub struct App {
 
 impl App {
     pub fn new(config: &Config, token: String) -> anyhow::Result<Arc<App>> {
-        App::with_index(config, token, crate::docs::indexer(config)?)
+        App::with_index(config, token, crate::setup::index(config)?)
     }
 
     pub fn with_index(config: &Config, token: String, index: Indexer) -> anyhow::Result<Arc<App>> {
@@ -336,13 +336,13 @@ impl App {
         let input: Input = parse(&self.worker_dir, arguments)?;
         // The pages are public, so one section needs no check of the repository.
         if let Some(section) = input.section.filter(|s| !s.trim().is_empty()) {
-            return self.index.docs_section(&section).await.map_err(|e| format!("{e:#}"));
+            return crate::docs::Docs::of(self.index.clone()).docs_section(&section).await.map_err(|e| format!("{e:#}"));
         }
         let question = input.question.filter(|q| !q.trim().is_empty()).ok_or("give question: what you want to know, in plain words")?;
         let (tree, home) = repository(caller, input.repo)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
         let shown = if wanted_code(code).contains(&"manage") { crate::docs::SHOWN } else { crate::docs::SHOWN_FOR_A_TASK };
-        self.index.search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
+        crate::docs::Docs::of(self.index.clone()).search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
     }
 
     /// The text of a failed tool call. A worker gets a note in place of a refused index job,

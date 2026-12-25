@@ -40,8 +40,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::cache_layout as cache;
-use crate::paths::hash;
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::paths::hash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -224,15 +224,15 @@ pub fn copies_of(cache: &Path, own: &[PathBuf]) -> Vec<PathBuf> {
 
 impl Indexer {
     pub fn from_env(providers: Providers) -> Result<Indexer> {
-        let home = crate::paths::home()?;
-        let cache = crate::paths::cache_dir()?;
+        let home = scratchcrew_base::paths::home()?;
+        let cache = scratchcrew_base::paths::cache_dir()?;
         let tool = program::locate(&home);
         // Only the real program, never a test program that links this library.
-        let background = crate::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || most_docs() > 0));
+        let background = scratchcrew_base::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || most_docs() > 0));
         // In the sandbox the providers are in it already. The runner says so, not a variable of the
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(crate::sandbox_run::IN_SANDBOX).is_none();
-        let worktrees = crate::git::worktrees_folder().ok();
+        let worktrees = scratchcrew_base::git::worktrees_folder().ok();
         Ok(Indexer {
             tool,
             cache,
@@ -395,9 +395,9 @@ impl Indexer {
 
     /// The lock of the builds of one work tree, between processes too. Two builds at once would drop
     /// the libraries of each other or fail on a folder that the other just made.
-    async fn hold_tree(&self, tree: &Path) -> Result<crate::flock::Held> {
-        let lock = crate::flock::open(&self.layout().build_lock(tree))?;
-        Ok(tokio::task::spawn_blocking(move || crate::flock::Held::wait(lock)).await??)
+    async fn hold_tree(&self, tree: &Path) -> Result<scratchcrew_base::flock::Held> {
+        let lock = scratchcrew_base::flock::open(&self.layout().build_lock(tree))?;
+        Ok(tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??)
     }
 
     pub fn catalog(&self, tree: &Path) -> Option<Catalog> {
@@ -458,7 +458,7 @@ impl Indexer {
         }
         let Ok(real) = folder.canonicalize() else { return false };
         let in_worktrees = self.worktrees.as_ref().and_then(|w| w.canonicalize().ok()).is_some_and(|w| real.starts_with(w));
-        let worker_tree = in_worktrees && crate::git::main_checkout(folder).is_ok_and(|main| main != real);
+        let worker_tree = in_worktrees && scratchcrew_base::git::main_checkout(folder).is_ok_and(|main| main != real);
         if !worker_tree {
             eprintln!("note: the build tool runs for workers only in a work tree of a worker, so not in {}", folder.display());
         }
@@ -525,15 +525,15 @@ impl Indexer {
         let layout = self.layout();
         let folder = layout.copy(cache::Copy::Library, &name);
         // Two workers can start at the same time.
-        let lock = crate::flock::open(&layout.lock(cache::Copy::Library, &name))?;
-        let lock = tokio::task::spawn_blocking(move || crate::flock::Held::wait(lock)).await??;
+        let lock = scratchcrew_base::flock::open(&layout.lock(cache::Copy::Library, &name))?;
+        let lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??;
         let done = layout.done(cache::Copy::Library, &name);
         let stamp = stamp(library);
         let same = std::fs::read_to_string(&done).is_ok_and(|text| text == stamp);
         if !again && same && (known.contains(&name) || self.projects().await?.contains(&name)) {
             return Ok(name);
         }
-        crate::shared_files::remove_mark(&done)?;
+        scratchcrew_base::shared_files::remove_mark(&done)?;
         let made = layout.made(&name);
         let mut from = library.clone();
         if let Some(key) = &library.fetch {
@@ -727,7 +727,7 @@ impl Indexer {
         let file = self.layout().state().join(format!("seen-{:016x}.json", hash(home.as_os_str().as_encoded_bytes())));
         let seen = (|| -> Result<std::collections::BTreeMap<String, u64>> {
             std::fs::create_dir_all(self.layout().state())?;
-            let _lock = crate::flock::Held::wait(crate::flock::open(&file.with_extension("lock"))?)?;
+            let _lock = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&file.with_extension("lock"))?)?;
             let mut seen: std::collections::BTreeMap<String, u64> = read_json(&file).unwrap_or_default();
             // The first index of a repository has no new libraries.
             let now_time = if seen.is_empty() { 0 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() };
@@ -894,7 +894,7 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    crate::shared_files::write_whole(path, &serde_json::to_vec_pretty(value)?)
+    scratchcrew_base::shared_files::write_whole(path, &serde_json::to_vec_pretty(value)?)
 }
 
 #[cfg(test)]

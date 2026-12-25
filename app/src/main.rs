@@ -42,7 +42,7 @@ async fn main() -> Result<()> {
     }
     // A step holds its lock until the process ends, so that `scratchcrew wait` sees its end.
     let is_step = matches!(&cli.command, Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } });
-    let _step = is_step.then(|| scratchcrew::steps::begin(&step_name())).and_then(|begun| {
+    let _step = is_step.then(|| scratchcrew_base::steps::begin(&step_name())).and_then(|begun| {
         begun.unwrap_or_else(|e| {
             eprintln!("scratchcrew: `scratchcrew wait` will not see this step: {e:#}");
             None
@@ -59,7 +59,7 @@ fn step_name() -> String {
 
 /// The commands that read scratchcrew.toml.
 async fn with_settings(task: Task) -> Result<()> {
-    let dir = scratchcrew::paths::config_dir()?;
+    let dir = scratchcrew_base::paths::config_dir()?;
     let config = Config::load(&dir)?;
     match task {
         Task::Artifacts { words } => out(commands::by_hand(&config)?.artifacts(&index::work_tree(".".as_ref())?, &words)?),
@@ -75,8 +75,8 @@ async fn with_settings(task: Task) -> Result<()> {
             (false, None) => scratchcrew::inspect::show(&id, messages)?,
         }),
         Task::Gitignore { list, no_global, names } => {
-            let dir = scratchcrew::gitignore::folder(&config.worker_dir);
-            out(if list { scratchcrew::gitignore::names(&dir)?.join("\n") + "\n" } else { scratchcrew::gitignore::compose(&dir, &names, !no_global)? })
+            let dir = scratchcrew_base::gitignore::folder(&config.worker_dir);
+            out(if list { scratchcrew_base::gitignore::names(&dir)?.join("\n") + "\n" } else { scratchcrew_base::gitignore::compose(&dir, &names, !no_global)? })
         }
         Task::Find { names } => out(commands::by_hand(&config)?.find(&index::work_tree(".".as_ref())?, &names).await?),
         Task::Docs { question, library, section } => out(commands::docs(&config, &question.join(" "), library.as_deref(), section.as_deref()).await?),

@@ -22,11 +22,11 @@ use tokio_util::sync::CancellationToken;
 use crate::browser::{self, Pool};
 use crate::config::Config;
 use crate::fetch::{self, Fetcher, Outcome, Page, Unread};
-use crate::guard::Guard;
 use crate::index::{self, Indexer};
 use crate::reach::{self, Reach};
-use crate::scope::{self, Caller};
 use crate::search::{self, Query, Search};
+use scratchcrew_base::guard::Guard;
+use scratchcrew_base::scope::{self, Caller};
 
 pub struct App {
     token: String,
@@ -190,7 +190,7 @@ impl App {
             };
             return self.index.index_source_for(home.as_deref(), source, input.path.as_deref(), input.upgrade).await.map_err(|e| self.failed(caller, e));
         }
-        let note = |part: &str, text: &str| crate::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
+        let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
         let allowed = match caller {
             Caller::Repo(home) => self.index.projects_of(home),
             Caller::Owner => Default::default(),
@@ -225,7 +225,7 @@ impl App {
         }
         let Input { project, name: wanted } = parse(&self.worker_dir, arguments)?;
         if let Caller::Repo(home) = caller {
-            let note = |part: &str, text: &str| crate::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
+            let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
             if let Some(refused) = other_project(&project, &self.index.projects_of(home), note) {
                 return Err(refused);
             }
@@ -263,7 +263,7 @@ impl App {
             let text = self.index.graph_text_in(work, name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"))?;
             return Ok(self.with_gaps(&[&project], name, &traced, text).await);
         };
-        let note = |part: &str, text: &str| crate::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
+        let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
         if let Some(answer) = graph_rule(name, &arguments, &self.index.projects_of(home), note) {
             return answer;
         }
@@ -310,8 +310,8 @@ impl App {
             _ => return text,
         };
         let note = match self.index.gap_note(projects, callers_of, &text).await {
-            Some(index::gaps::Note::Files(lines)) => crate::prompts::note(&self.worker_dir, "graph-gaps", &lines),
-            Some(index::gaps::Note::Unlisted(count)) => crate::prompts::note(&self.worker_dir, "graph-gaps-unlisted", &count.to_string()),
+            Some(index::gaps::Note::Files(lines)) => scratchcrew_base::prompts::note(&self.worker_dir, "graph-gaps", &lines),
+            Some(index::gaps::Note::Unlisted(count)) => scratchcrew_base::prompts::note(&self.worker_dir, "graph-gaps-unlisted", &count.to_string()),
             None => return text,
         };
         match note {
@@ -392,13 +392,13 @@ fn failed_text(worker_dir: &std::path::Path, caller: &Caller, error: anyhow::Err
     let refused = error.chain().any(|e| e.downcast_ref::<index::memory::Refused>().is_some());
     let building = error.chain().find_map(|e| e.downcast_ref::<index::takeover::Building>());
     if let (Some(building), Caller::Repo(_)) = (building, caller) {
-        return crate::prompts::note(worker_dir, "graph-building", &building.folder.display().to_string()).unwrap_or_else(|e| format!("{e:#}"));
+        return scratchcrew_base::prompts::note(worker_dir, "graph-building", &building.folder.display().to_string()).unwrap_or_else(|e| format!("{e:#}"));
     }
     if !refused || matches!(caller, Caller::Owner) {
         return format!("{error:#}");
     }
     tracing::warn!("{error:#}");
-    crate::prompts::note(worker_dir, "index-refused", "").unwrap_or_else(|e| format!("{e:#}"))
+    scratchcrew_base::prompts::note(worker_dir, "index-refused", "").unwrap_or_else(|e| format!("{e:#}"))
 }
 
 /// The error of code_libraries or code_index for a repo that is no folder of a git repository. A
@@ -571,7 +571,7 @@ fn parse<T: serde::de::DeserializeOwned>(worker_dir: &std::path::Path, arguments
     let given = serde_json::to_string(&given).unwrap_or_default();
     serde_json::from_value(Value::Object(arguments.clone())).map_err(|e| {
         let error = e.to_string();
-        crate::prompts::Parts::load(worker_dir, "notes.md").map_or(error.clone(), |notes| notes.get("bad-arguments", &[("ERROR", &error), ("GIVEN", &given)]))
+        scratchcrew_base::prompts::Parts::load(worker_dir, "notes.md").map_or(error.clone(), |notes| notes.get("bad-arguments", &[("ERROR", &error), ("GIVEN", &given)]))
     })
 }
 
@@ -849,7 +849,7 @@ mod tests {
     #[test]
     fn a_repo_that_names_a_project_of_the_code_graph_gets_the_way_to_search_it() {
         let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-        let note = |part: &str, text: &str| crate::prompts::note(&worker_dir, part, text).unwrap();
+        let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let mine: std::collections::BTreeSet<String> = ["lib-maven-g.a-2.0.0".to_string(), "src-github.com-o-r-1.0".to_string(), "repo-a".to_string()].into();
         for (given, project) in [
             ("lib-maven-g.a-2.0.0", "lib-maven-g.a-2.0.0"),
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn a_worker_reads_only_the_graph_projects_of_its_task() {
         let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-        let note = |part: &str, text: &str| crate::prompts::note(&worker_dir, part, text).unwrap();
+        let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let mine: std::collections::BTreeSet<String> = ["lib-x".to_string(), "repo-a".to_string()].into();
         let args = |v: Value| v.as_object().cloned().unwrap();
         assert_eq!(graph_rule("list_projects", &args(json!({})), &mine, note).unwrap().unwrap(), "The projects of this task are: `lib-x`, `repo-a`.");
@@ -908,7 +908,7 @@ mod tests {
     #[test]
     fn a_refusal_names_the_nearest_projects_of_a_long_list_within_its_budget() {
         let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-        let note = |part: &str, text: &str| crate::prompts::note(&worker_dir, part, text).unwrap();
+        let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let args = |v: Value| v.as_object().cloned().unwrap();
         let mut many: std::collections::BTreeSet<String> = (0..120).map(|n| format!("home-agent-.cache-scratchcrew-worktrees-coder-{n:06x}")).collect();
         many.extend((0..60).map(|n| format!("lib-jvm-io.example-library-{n}-1.0")));

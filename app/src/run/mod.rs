@@ -36,10 +36,8 @@ use anyhow::{Context, Result, bail};
 
 use std::sync::Arc;
 
-use crate::clock::now;
 use crate::config::Config;
 use crate::events::Event;
-use crate::git;
 use crate::index::Indexer;
 use crate::plan::{self, PlanTask};
 use crate::report::{self, Outcome};
@@ -48,9 +46,11 @@ use crate::roles::Role;
 use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
+use scratchcrew_base::clock::now;
+use scratchcrew_base::git;
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
 
-pub const ESCALATED: i32 = crate::exit::NO;
+pub const ESCALATED: i32 = scratchcrew_base::exit::NO;
 /// The lines from the end of the output of a check that a worker or a review gets.
 const CHECK_LINES: usize = 40;
 /// The variable of `scratchcrew delegate` that a worker must not get from the caller of `scratchcrew run`.
@@ -111,7 +111,7 @@ fn read_for_review(plan_file: &Path, home: &Path, before: Option<&str>) -> Strin
 
 fn home_folder() -> PathBuf {
     // Without a home folder, "/" stands for it, which keeps every folder out of the reads.
-    crate::paths::home().unwrap_or_else(|_| PathBuf::from("/"))
+    scratchcrew_base::paths::home().unwrap_or_else(|_| PathBuf::from("/"))
 }
 
 const PLAN_ROLES: [&str; 4] = [plan::ROLES[0], plan::ROLES[1], plan::ROLES[2], REVIEW_ROLE];
@@ -172,7 +172,7 @@ struct Runner<'a> {
     /// Since when each queued job of a task waits, so that the queue keeps the order of arrival,
     /// such as the order of the merges for the reviews. Not saved: a resume starts the order anew.
     queued_since: HashMap<(u64, u8), f64>,
-    lock: Option<crate::flock::Held>,
+    lock: Option<scratchcrew_base::flock::Held>,
     notify: notify::Notifier,
 }
 
@@ -224,7 +224,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         state,
         children: HashMap::new(),
         events: crate::events::path(),
-        exe: crate::procs::own_program()?,
+        exe: scratchcrew_base::procs::own_program()?,
         checklist,
         index,
         refresh: Default::default(),
@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn a_report_loses_the_line_of_its_work_tree() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-run-report-{}", crate::paths::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-run-report-{}", scratchcrew_base::paths::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("out.md");
         std::fs::write(&file, "worktree: /w/coder-1\nStatus: done\n").unwrap();

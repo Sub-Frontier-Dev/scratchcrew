@@ -11,8 +11,8 @@ use anyhow::{Context, Result};
 use super::sandbox;
 use super::stop::{Guard, Leftovers};
 use crate::config::Config;
-use crate::run_dir::RunDir;
-use crate::vars::Vars;
+use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_base::vars::Vars;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct Check {
@@ -70,7 +70,7 @@ struct Sandbox {
 fn set_up(config: &Config, check: &Check, left: &Leftovers) -> Result<Sandbox> {
     let find = |path: &Path| path.canonicalize().with_context(|| format!("cannot find {}", path.display()));
     let (repo, work, worker_dir) = (find(&check.repo)?, find(&check.work)?, find(&config.worker_dir)?);
-    let scratchcrew = crate::procs::own_program()?;
+    let scratchcrew = scratchcrew_base::procs::own_program()?;
     let mut vars = Vars::default();
     let run = RunDir::make()?;
     left.run(&run.0);

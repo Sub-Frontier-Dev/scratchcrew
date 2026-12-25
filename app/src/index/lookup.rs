@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn a_library_of_several_compiled_files_holds_the_types_that_they_name() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-holds-{}", crate::paths::random_hex(8)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-holds-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(&dir).unwrap();
         // A compiled library that keeps its names as plain text, as .NET does, and a jar.
         let dll = dir.join("Polly.Core.dll");

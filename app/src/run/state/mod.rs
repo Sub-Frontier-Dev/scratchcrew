@@ -437,7 +437,7 @@ impl Task {
     /// The check of the task ended so.
     pub fn check_ended(&mut self, end: CheckEnd, command: &str, output: &str, notes: &Notes) -> Effect {
         self.job = None;
-        let marked = crate::code_marks::wrap(command);
+        let marked = scratchcrew_base::code_marks::wrap(command);
         let (ending, reason) = match end {
             CheckEnd::Passed => {
                 (self.check_kills, self.check_wrong) = (0, None);

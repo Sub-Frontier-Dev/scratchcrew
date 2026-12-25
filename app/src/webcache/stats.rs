@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn counts_go_to_the_total_and_the_worker() {
-        let file = std::env::temp_dir().join(format!("scratchcrew-stats-{}.json", crate::paths::random_hex(6)));
+        let file = std::env::temp_dir().join(format!("scratchcrew-stats-{}.json", scratchcrew_base::paths::random_hex(6)));
         let stats = Stats::open(&file);
         stats.add(Some("w-1-2"), Counts { hits: 1, hit_bytes: 10, ..Counts::default() });
         stats.add(None, Counts { misses: 1, miss_bytes: 5, ..Counts::default() });

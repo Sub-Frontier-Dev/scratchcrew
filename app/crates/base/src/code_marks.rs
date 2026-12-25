@@ -90,12 +90,12 @@ fn prose(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The texts in code marks, in order, without their marks and the spaces inside them.
-pub(crate) fn spans(text: &str) -> Vec<&str> {
+pub fn spans(text: &str) -> Vec<&str> {
     prose(text).flat_map(|line| Line::of(line).texts(line).collect::<Vec<_>>()).collect()
 }
 
 /// The command of a field that names one command in code marks.
-pub(crate) fn command(text: &str) -> Command {
+pub fn command(text: &str) -> Command {
     let lines: Vec<(&str, Line)> = prose(text).map(|line| (line, Line::of(line))).collect();
     if lines.iter().any(|(_, line)| !line.strays.is_empty()) {
         return Command::Unclear;
@@ -110,14 +110,14 @@ pub(crate) fn command(text: &str) -> Command {
 
 /// Whether byte `at` of a line stands in code marks. A backtick without its pair counts as an open
 /// quote up to the end of the line, so a label after it is not read as a label.
-pub(crate) fn inside(line: &str, at: usize) -> bool {
+pub fn inside(line: &str, at: usize) -> bool {
     let marks = Line::of(line);
     marks.spans.iter().any(|span| span.start < at && at < span.end) || marks.strays.iter().any(|stray| *stray < at)
 }
 
 /// A command in code marks that `command` reads back whole: the marks are one backtick longer than
 /// the longest run of backticks in the command.
-pub(crate) fn wrap(command: &str) -> String {
+pub fn wrap(command: &str) -> String {
     let longest = command.split(|c: char| c != '`').map(str::len).max().unwrap_or_default();
     let marks = "`".repeat(longest + 1);
     if longest == 0 { format!("{marks}{command}{marks}") } else { format!("{marks} {command} {marks}") }

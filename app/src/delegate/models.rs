@@ -7,10 +7,10 @@ use anyhow::Result;
 
 use crate::config::Config;
 use crate::crewhand;
-use crate::prompts::{self, Persona};
 use crate::roles::Role;
-use crate::run_dir::RunDir;
 use crate::schedule::{self, Choice};
+use scratchcrew_base::prompts::{self, Persona};
+use scratchcrew_base::run_dir::RunDir;
 
 /// The worker that needs a model.
 pub(super) struct Demand<'a> {

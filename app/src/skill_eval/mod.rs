@@ -112,6 +112,6 @@ impl Work {
 
     /// `text` with the folders of this attempt at their placeholders.
     fn fill(&self, text: &str) -> String {
-        crate::prompts::fill(text, &[("RUN", &self.run().display().to_string()), ("REPO", &self.repo().display().to_string()), ("WORK", &self.0.display().to_string())])
+        scratchcrew_base::prompts::fill(text, &[("RUN", &self.run().display().to_string()), ("REPO", &self.repo().display().to_string()), ("WORK", &self.0.display().to_string())])
     }
 }

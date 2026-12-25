@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Catalog, Entry, Indexer, build_files, cache, read_json, write_json};
-use crate::git;
+use scratchcrew_base::git;
 
 /// How the start of a worker got a part of its index. The start event carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,8 +270,8 @@ impl Indexer {
     /// True if a build of the index of the folder runs now. A lock that cannot be looked at counts
     /// as held.
     fn builds(&self, tree: &Path) -> bool {
-        match crate::flock::open(&self.layout().build_lock(tree)) {
-            Ok(lock) => !matches!(crate::flock::held_elsewhere(&lock), Ok(false)),
+        match scratchcrew_base::flock::open(&self.layout().build_lock(tree)) {
+            Ok(lock) => !matches!(scratchcrew_base::flock::held_elsewhere(&lock), Ok(false)),
             Err(_) => true,
         }
     }
@@ -354,9 +354,9 @@ impl Indexer {
     async fn refreshed(self: &Arc<Self>, place: &Place) -> GraphPlan {
         let Some(lender) = &place.lender else { return GraphPlan::Build };
         let layout = self.layout();
-        let Ok(turn) = crate::flock::open(&layout.graph_lock(&lender.work)) else { return GraphPlan::Build };
-        let Ok(Ok(_turn)) = tokio::task::spawn_blocking(move || crate::flock::Held::wait(turn)).await else { return GraphPlan::Build };
-        let Ok(Ok(Some(_alone))) = crate::flock::open(&layout.build_lock(&lender.work)).map(crate::flock::Held::try_take) else { return GraphPlan::Build };
+        let Ok(turn) = scratchcrew_base::flock::open(&layout.graph_lock(&lender.work)) else { return GraphPlan::Build };
+        let Ok(Ok(_turn)) = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(turn)).await else { return GraphPlan::Build };
+        let Ok(Ok(Some(_alone))) = scratchcrew_base::flock::open(&layout.build_lock(&lender.work)).map(scratchcrew_base::flock::Held::try_take) else { return GraphPlan::Build };
         let plan = graph_plan(&self.facts(place, true));
         if plan != GraphPlan::Refresh {
             return plan;
@@ -386,10 +386,10 @@ impl Indexer {
 
     /// The lock of the start that makes the list of libraries of the repository of `tree`. Without
     /// it the start builds its list beside the others, as before.
-    async fn list_turn(&self, tree: &Path) -> Option<crate::flock::Held> {
+    async fn list_turn(&self, tree: &Path) -> Option<scratchcrew_base::flock::Held> {
         let home = home_of(tree)?;
-        let lock = crate::flock::open(&self.layout().list_lock(&home)).ok()?;
-        tokio::task::spawn_blocking(move || crate::flock::Held::wait(lock)).await.ok()?.ok()
+        let lock = scratchcrew_base::flock::open(&self.layout().list_lock(&home)).ok()?;
+        tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await.ok()?.ok()
     }
 
     /// A catalog of the repository of `tree` whose list of libraries fits its build files: its own
@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn a_path_of_the_checkout_becomes_the_same_file_of_the_work_tree_or_the_answer_is_refused() {
-        let root = crate::testing::Folder::new("scratchcrew-mapped");
+        let root = scratchcrew_testing::Folder::new("scratchcrew-mapped");
         let (lender, tree, twin) = (root.0.join("repo"), root.0.join("trees/coder-1"), root.0.join("repo-old"));
         for folder in [&lender, &tree, &twin] {
             std::fs::create_dir_all(folder.join("src")).unwrap();

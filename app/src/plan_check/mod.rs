@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod checklist;
 
-use crate::code_marks::{self, Command};
 use crate::plan::{self, Heading, PlanRole, PlanTask, checklist_names, parse_plan};
+use scratchcrew_base::code_marks::{self, Command};
 
-pub const ERRORS: i32 = crate::exit::NO;
+pub const ERRORS: i32 = scratchcrew_base::exit::NO;
 
 /// What to write in place of a command in code marks that `code_marks::command` cannot read whole.
 pub(crate) const UNCLEAR_MARKS: &str = "is not clear: it has more than one pair of code marks, or a backtick without its pair. \
@@ -135,7 +135,7 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
         found.shape = "no tasks.".into();
         return found;
     }
-    let home = crate::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
+    let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
     let numbers_seen: Vec<u64> = tasks.iter().map(|t| t.number).collect();
     let twice: BTreeSet<u64> = numbers_seen.iter().copied().filter(|n| numbers_seen.iter().filter(|m| *m == n).count() > 1).collect();
     for n in twice {

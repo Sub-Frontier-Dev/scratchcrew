@@ -7,8 +7,8 @@
 
 use super::*;
 
-use crate::crewhand_outcome::Server;
 use admission::Queued;
+use scratchcrew_base::crewhand_outcome::Server;
 use state::Refusal;
 
 /// The pause after the first worker without a model server, in seconds.
@@ -84,7 +84,7 @@ impl Runner<'_> {
             if let Some(pause) = self.service.gone(&endpoint, now(), server.and_then(|s| s.retry_after_secs)) {
                 self.say(&format!(
                     "{}: a worker on the endpoint {endpoint} got no answer of the model server in all its tries, so no new worker of the roles on it starts for {:.0} minutes. Its task goes on then, and this does not count as a try.",
-                    crate::clock::utc_time(crate::clock::now_secs()),
+                    scratchcrew_base::clock::utc_time(scratchcrew_base::clock::now_secs()),
                     (pause / 60.0).ceil()
                 ));
             }
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_refused_endpoint_holds_only_its_own_jobs_and_is_one_escalation_until_the_decision() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-service-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-service-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: senior\n").unwrap();

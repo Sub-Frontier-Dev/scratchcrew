@@ -258,7 +258,7 @@ pub fn search(stores: &[Store], question: &str, most: usize) -> Result<Vec<Hit>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Folder;
+    use scratchcrew_testing::Folder;
 
     fn page(path: &str, sections: &[(&str, &str)]) -> Page {
         let sections = sections.iter().map(|(trail, text)| Section { trail: trail.split(" > ").map(String::from).collect(), text: text.to_string() }).collect();

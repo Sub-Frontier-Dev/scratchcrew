@@ -7,8 +7,8 @@ use anyhow::Result;
 use super::Worker;
 use super::input;
 use super::turns::Session;
-use crate::prompts::note;
 use crate::report;
+use scratchcrew_base::prompts::note;
 
 pub(super) fn run(worker: &Worker, session: &mut Session) -> Result<()> {
     let due = worker.place.keeps_change() && session.status == 0 && session.id.is_some() && report::report_done(&session.report);

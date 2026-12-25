@@ -45,10 +45,10 @@ impl Held {
         }
     }
 
-    /// A copy of the handle, as a child that another thread forks holds it until it starts.
-    #[cfg(test)]
-    pub(crate) fn forked_copy(&self) -> File {
-        self.file.try_clone().expect("a test can copy the handle of its own lock")
+    /// A copy of the handle, as a child that another thread forks holds it until it starts. Only
+    /// tests call it, also those of other crates, so it is no test item of this crate alone.
+    pub fn forked_copy(&self) -> std::io::Result<File> {
+        self.file.try_clone()
     }
 }
 
@@ -84,10 +84,10 @@ mod tests {
         let path = dir.join("deep/a.lock");
         let waited = Held::wait(open(&path).unwrap()).unwrap();
         assert!(Held::try_take(open(&path).unwrap()).unwrap().is_none(), "a second taker does not get it while it is held");
-        let forked = waited.forked_copy();
+        let forked = waited.forked_copy().unwrap();
         drop(waited);
         let taken = Held::try_take(open(&path).unwrap()).unwrap().expect("a second taker gets the lock at once");
-        let forked_too = taken.forked_copy();
+        let forked_too = taken.forked_copy().unwrap();
         drop(taken);
         assert!(Held::wait(open(&path).unwrap()).is_ok(), "a lock from try_take is free when it is dropped too");
         drop((forked, forked_too));

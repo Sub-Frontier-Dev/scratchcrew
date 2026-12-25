@@ -205,7 +205,7 @@ for line in sys.stdin:
 
     fn program(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
         let file = dir.join(name);
-        crate::testing::script(&file, text).unwrap();
+        scratchcrew_testing::script(&file, text).unwrap();
         file
     }
 
@@ -215,7 +215,7 @@ for line in sys.stdin:
 
     #[tokio::test]
     async fn queries_go_to_one_running_process_and_a_program_without_a_server_falls_back() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-session-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-session-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let server = program(&dir, "server", SERVER);
         let pool = Pool::default();

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
-use crate::procs;
+use scratchcrew_base::procs;
 
 /// The time that the processes of a stopped worker get to end by themselves.
 pub(super) const GRACE: Duration = Duration::from_secs(10);
@@ -82,12 +82,12 @@ impl Leftovers {
             eprintln!("scratchcrew: cannot remove {}: {error}", run.display());
         }
         if let Some(tmp) = left.room.take()
-            && let Err(error) = crate::paths::cache_dir().and_then(|cache| crate::room::Room::remove(&crate::room::Folders::new(&cache), &tmp))
+            && let Err(error) = scratchcrew_base::paths::cache_dir().and_then(|cache| crate::room::Room::remove(&crate::room::Folders::new(&cache), &tmp))
         {
             eprintln!("scratchcrew: {error:#}");
         }
         if let Some((repo, work)) = left.copy.take() {
-            crate::git::remove_worktree(&repo, &work);
+            scratchcrew_base::git::remove_worktree(&repo, &work);
         }
     }
 }
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn the_leftovers_go_once_and_a_room_that_is_none_stays() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-left-{}", crate::paths::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-left-{}", scratchcrew_base::paths::random_hex(6)));
         let (run, other) = (root.join("run"), root.join("other/tmp"));
         std::fs::create_dir_all(run.join("a")).unwrap();
         std::fs::create_dir_all(&other).unwrap();

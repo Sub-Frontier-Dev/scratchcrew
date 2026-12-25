@@ -79,7 +79,7 @@ impl Runner<'_> {
             start: start.as_ref(),
             worktree_exists: start.as_ref().and_then(|s| s.worktree.as_deref()).is_some_and(|tree| Path::new(tree).is_dir()),
             session: start.as_ref().and_then(session_of),
-            group_alive: crate::procs::group_alive(job.pid),
+            group_alive: scratchcrew_base::procs::group_alive(job.pid),
         };
         recovery(found)
     }
@@ -90,9 +90,9 @@ impl Runner<'_> {
         let worker = job.worker.clone().unwrap_or_default();
         let earlier = self.state.of(n).note.clone().filter(|_| job.kind == Kind::Fix);
         let note = |dir: &Path| -> anyhow::Result<String> {
-            let note = crate::prompts::note(dir, "lost-worker", "")?;
+            let note = scratchcrew_base::prompts::note(dir, "lost-worker", "")?;
             Ok(match &earlier {
-                Some(text) => format!("{note}\n\n{}", crate::prompts::note(dir, "lost-worker-note", text)?),
+                Some(text) => format!("{note}\n\n{}", scratchcrew_base::prompts::note(dir, "lost-worker-note", text)?),
                 None => note,
             })
         };
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn the_session_of_a_lost_worker_is_the_one_that_it_continued_or_the_one_with_its_mark() {
-        let sessions = std::env::temp_dir().join(format!("scratchcrew-lost-{}", crate::paths::random_hex(6)));
+        let sessions = std::env::temp_dir().join(format!("scratchcrew-lost-{}", scratchcrew_base::paths::random_hex(6)));
         let mark = "<!-- scratchcrew run r1 -->";
         std::fs::create_dir_all(sessions.join("session-a")).unwrap();
         std::fs::write(sessions.join("session-a").join("session.jsonl"), format!("{{\"type\":\"user/message\",\"data\":{{\"content\":\"{mark}\"}}}}\n")).unwrap();

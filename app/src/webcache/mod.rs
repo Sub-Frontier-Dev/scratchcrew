@@ -30,11 +30,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
-use crate::guard;
+use scratchcrew_base::guard;
 use stats::{Counts, Stats};
 use store::{Limits, Meta, Store};
 
-pub use crate::clock::now_secs as now;
+pub use scratchcrew_base::clock::now_secs as now;
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -63,8 +63,8 @@ impl Options {
                 max_entry: settings.max_entry_mb.saturating_mul(mb),
                 max_total: settings.max_total_mb.saturating_mul(mb),
             },
-            cache_dir: crate::paths::cache_dir()?.join("web-cache"),
-            state_dir: crate::paths::state_dir()?,
+            cache_dir: scratchcrew_base::paths::cache_dir()?.join("web-cache"),
+            state_dir: scratchcrew_base::paths::state_dir()?,
             bypass_hosts: model_hosts(config),
             public_hosts: Vec::new(),
             refuse_source_downloads: settings.refuse_source_downloads,
@@ -94,7 +94,7 @@ const NO_PROXY: &str = "localhost,.localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0
 /// answer.
 pub fn worker_env(config: &Config, worker: &str) -> Vec<(String, String)> {
     let settings = &config.web_cache;
-    let bundle = crate::paths::state_dir().map(|dir| dir.join(ca::BUNDLE_FILE)).ok().filter(|_| settings.enabled);
+    let bundle = scratchcrew_base::paths::state_dir().map(|dir| dir.join(ca::BUNDLE_FILE)).ok().filter(|_| settings.enabled);
     let Some(bundle) = bundle else { return Vec::new() };
     let answers = settings.listen.parse::<std::net::SocketAddr>().is_ok_and(|address| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
     if !answers || !bundle.is_file() {
@@ -104,7 +104,7 @@ pub fn worker_env(config: &Config, worker: &str) -> Vec<(String, String)> {
     let proxy = format!("http://{worker}:x@{}", settings.listen);
     let no_proxy = std::iter::once(NO_PROXY.to_string()).chain(model_hosts(config)).collect::<Vec<_>>().join(",");
     let bundle = bundle.display().to_string();
-    let mut vars: Vec<(String, String)> = crate::vars::PROXY.iter().map(|name| (name.to_string(), proxy.clone())).collect();
+    let mut vars: Vec<(String, String)> = scratchcrew_base::vars::PROXY.iter().map(|name| (name.to_string(), proxy.clone())).collect();
     vars.extend(["NO_PROXY", "no_proxy"].map(|name| (name.to_string(), no_proxy.clone())));
     vars.extend(BUNDLE_VARIABLES.map(|name| (name.to_string(), bundle.clone())));
     vars
@@ -466,7 +466,7 @@ mod tests {
     use super::*;
 
     fn shared(public: &[&str]) -> (Shared, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-local-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-local-{}", scratchcrew_base::paths::random_hex(6)));
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();

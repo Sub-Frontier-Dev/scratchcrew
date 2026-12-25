@@ -23,7 +23,7 @@ pub struct Outcome {
     pub worker: Option<String>,
     /// What the model server said when it did not serve the last turn of the worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub server: Option<crate::crewhand_outcome::Server>,
+    pub server: Option<scratchcrew_base::crewhand_outcome::Server>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ pub struct Worker<'a> {
     pub session: Option<&'a str>,
     pub worktree: &'a str,
     pub worker: &'a str,
-    pub server: Option<&'a crate::crewhand_outcome::Server>,
+    pub server: Option<&'a scratchcrew_base::crewhand_outcome::Server>,
 }
 
 /// The roles that judge a change or a plan.
@@ -803,13 +803,14 @@ mod tests {
 
     #[test]
     fn a_result_file_is_read() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", crate::paths::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", scratchcrew_base::paths::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("result.json");
         std::fs::write(&file, r#"{"exit":0,"status":"done","done":true,"verdict":null,"findings":0,"session":"session-1","worktree":"/w","worker":"w-1"}"#).unwrap();
         let outcome = Outcome::read(&file).unwrap();
         assert_eq!((outcome.exit, outcome.done, outcome.session.as_deref(), outcome.verdict, outcome.server), (Some(0), Some(true), Some("session-1"), None, None));
-        let server = crate::crewhand_outcome::Server { endpoint: "paid".into(), http_status: Some(402), message: "Insufficient credits".into(), retry_after_secs: Some(60) };
+        let server =
+            scratchcrew_base::crewhand_outcome::Server { endpoint: "paid".into(), http_status: Some(402), message: "Insufficient credits".into(), retry_after_secs: Some(60) };
         let refused = Outcome::of("", &Worker { role: "senior", exit: 5, session: Some("s-1"), worktree: "/w", worker: "w-2", server: Some(&server) });
         std::fs::write(&file, serde_json::to_string(&refused).unwrap()).unwrap();
         let read = Outcome::read(&file).unwrap();

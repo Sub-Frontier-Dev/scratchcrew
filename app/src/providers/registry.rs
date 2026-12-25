@@ -95,7 +95,7 @@ pub fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<b
 
 /// A name next to `path` that no other call uses.
 fn beside(path: &Path) -> PathBuf {
-    path.with_file_name(format!(".{}.{}", super::files::name(path), crate::paths::random_hex(6)))
+    path.with_file_name(format!(".{}.{}", super::files::name(path), scratchcrew_base::paths::random_hex(6)))
 }
 
 /// The names in a zip archive. A name that is not readable is left out.
@@ -178,7 +178,7 @@ fn place(folder: &Path, name: &str, strip: usize, size: u64, largest: u64, conte
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Folder;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn an_archive_writes_only_below_its_folder() {

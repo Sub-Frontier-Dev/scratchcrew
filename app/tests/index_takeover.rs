@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use scratchcrew::index::takeover::{Building, Origin, Start};
 use scratchcrew::index::{Catalog, Indexer};
-use scratchcrew::testing::Folder;
+use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
 const GRAPH: &str = include_str!("data/graph.py");
@@ -258,7 +258,7 @@ async fn a_start_that_is_not_at_the_files_of_the_checkout_builds_its_own_graph()
     // A start does not wait for a whole build of the index of the checkout: it builds its own graph.
     std::fs::write(bed.repo.join("src/c.x"), "class Late {}\n").unwrap();
     git(&bed.repo, &["add", "-A"]);
-    let whole_build = scratchcrew::flock::Held::wait(scratchcrew::flock::open(&indexer.layout().build_lock(&bed.repo)).unwrap()).unwrap();
+    let whole_build = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&indexer.layout().build_lock(&bed.repo)).unwrap()).unwrap();
     assert_eq!(indexer.start(&bed.tree("coder-9", "HEAD"), None).await.unwrap().1.graph, Origin::Built, "the checkout has staged files that the work tree lacks");
     git(&bed.repo, &["commit", "--quiet", "-m", "late"]);
     assert_eq!(indexer.start(&bed.tree("coder-10", "HEAD"), None).await.unwrap().1.graph, Origin::Built, "a whole build of the checkout runs");

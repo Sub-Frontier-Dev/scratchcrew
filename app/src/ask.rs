@@ -18,7 +18,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::plan_marks::{PlanMarks, PlanSession};
-use crate::run_dir::RunDir;
+use scratchcrew_base::run_dir::RunDir;
 
 /// The settings of the room and the limits of the asking worker, beside the variables of its task
 /// (`harness::WORKER_VARS`). The planner must not inherit them: SCRATCHCREW_TMP, for example, is removed
@@ -49,9 +49,9 @@ pub fn tool_seconds(seconds: u64) -> u64 {
     (QUEUE + call_limit(seconds) * PLANNERS).as_secs() + 60
 }
 
-fn lock_until(path: &Path, deadline: Instant) -> Result<Option<crate::flock::Held>> {
+fn lock_until(path: &Path, deadline: Instant) -> Result<Option<scratchcrew_base::flock::Held>> {
     loop {
-        if let Some(held) = crate::flock::Held::try_take(crate::flock::open(path)?)? {
+        if let Some(held) = scratchcrew_base::flock::Held::try_take(scratchcrew_base::flock::open(path)?)? {
             return Ok(Some(held));
         }
         if Instant::now() >= deadline {
@@ -92,11 +92,11 @@ pub fn lock_of(answers: &Path) -> PathBuf {
     answers.with_extension("lock")
 }
 
-pub struct Texts(crate::prompts::Parts);
+pub struct Texts(scratchcrew_base::prompts::Parts);
 
 impl Texts {
     pub fn load(worker_dir: &Path) -> Result<Texts> {
-        crate::prompts::Parts::load(worker_dir, "ask-planner.md").map(Texts)
+        scratchcrew_base::prompts::Parts::load(worker_dir, "ask-planner.md").map(Texts)
     }
 
     pub fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
@@ -156,7 +156,7 @@ pub fn for_task(worker_dir: &Path, text: &str, file: &Path, task_no: Option<u64>
     }
     let mut out = full.join("\n\n");
     if !other.is_empty() {
-        let list = crate::prompts::note(worker_dir, "answers-other", &file.display().to_string())?;
+        let list = scratchcrew_base::prompts::note(worker_dir, "answers-other", &file.display().to_string())?;
         out = format!("{out}\n\n{list}\n\n{}", other.join("\n"));
     }
     Ok(out.trim().to_string())
@@ -231,7 +231,7 @@ struct Ran {
 
 /// Stops a process and every process below it, whatever groups they make.
 fn stop_tree(pid: u32) {
-    crate::procs::signal(&crate::procs::tree(pid, &crate::procs::children()), "TERM");
+    scratchcrew_base::procs::signal(&scratchcrew_base::procs::tree(pid, &scratchcrew_base::procs::children()), "TERM");
 }
 
 fn planner_command(setup: &Setup, file: &Path, session: Option<&PlanSession>) -> Command {
@@ -305,7 +305,7 @@ fn run_planner(setup: &Setup, file: &Path, session: Option<&PlanSession>, deadli
 /// asked the most already. A missing count is no question yet. A count that cannot be read is
 /// the most, so a broken file never lifts the limit.
 fn count_question(run: &RunDir, most: u32) -> Result<bool> {
-    let _held = crate::flock::Held::wait(crate::flock::open(&run.ask_count_lock())?).context("cannot take the lock of the count of questions")?;
+    let _held = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&run.ask_count_lock())?).context("cannot take the lock of the count of questions")?;
     let done = match std::fs::read_to_string(run.ask_count()) {
         Ok(text) => text.trim().parse().unwrap_or(most),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
@@ -322,7 +322,7 @@ struct TempFolder(PathBuf);
 
 impl TempFolder {
     fn new() -> Result<TempFolder> {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-ask-{}", crate::paths::random_hex(8)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-ask-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         Ok(TempFolder(folder))
     }
@@ -415,13 +415,13 @@ mod tests {
     /// A worker with a plan, its task and a fake scratchcrew that answers from the folder of the
     /// test. `planner` is the body of the planner script.
     fn worker(planner: &str) -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-ask-test-{}", crate::paths::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-ask-test-{}", scratchcrew_base::paths::random_hex(8)));
         let fake = root.join("worker");
         std::fs::create_dir_all(fake.join("prompts")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         std::fs::copy(worker_dir().join("prompts/ask-planner.md"), fake.join("prompts/ask-planner.md")).unwrap();
         let script = fake.join("scratchcrew");
-        crate::testing::script(&script, &format!("#!/bin/sh\n{planner}\n")).unwrap();
+        scratchcrew_testing::script(&script, &format!("#!/bin/sh\n{planner}\n")).unwrap();
         std::fs::write(root.join("plan.md"), "## Task 1: list\n").unwrap();
         std::fs::write(root.join("task.md"), "Task 1: list users.\n").unwrap();
         let setup = Setup {
@@ -555,10 +555,10 @@ mod tests {
 
     #[test]
     fn the_wait_for_the_answers_ends_at_the_deadline_of_the_whole_call() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-ask-lock-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-ask-lock-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("answers.lock");
-        let other = crate::flock::Held::wait(crate::flock::open(&path).unwrap()).unwrap();
+        let other = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&path).unwrap()).unwrap();
         let started = Instant::now();
         assert!(lock_until(&path, started + Duration::from_millis(500)).unwrap().is_none(), "another worker holds the answers");
         assert!(started.elapsed() < Duration::from_secs(5));

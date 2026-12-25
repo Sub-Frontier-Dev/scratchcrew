@@ -8,8 +8,8 @@
 use super::cache::{Copy, Layout};
 use super::source::{self, Indexed};
 use super::{Catalog, Indexer, project_name, read_json};
-use crate::flock::{self, Held};
 use anyhow::{Context, Result};
+use scratchcrew_base::flock::{self, Held};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -282,7 +282,7 @@ impl Indexer {
         if let Some(copy) = copy {
             #[expect(clippy::let_underscore_must_use, reason = "a copy that stays costs only its space")]
             let _ = std::fs::remove_dir_all(layout.copy(copy, &project.name));
-            crate::shared_files::remove_mark(layout.done(copy, &project.name))?;
+            scratchcrew_base::shared_files::remove_mark(layout.done(copy, &project.name))?;
         }
         if kind == Kind::Source
             && let Some(record) = sources.iter().find(|s| s.project == project.name)
@@ -293,13 +293,13 @@ impl Indexer {
             if let Some(_clone) = Held::try_take(flock::open(&layout.clone_lock(&record.base))?)? {
                 #[expect(clippy::let_underscore_must_use, reason = "a clone that stays costs only its space, and the next download checks its id")]
                 let _ = std::fs::remove_dir_all(layout.clone(&record.base));
-                crate::shared_files::remove_mark(layout.clone_id(&record.base))?;
+                scratchcrew_base::shared_files::remove_mark(layout.clone_id(&record.base))?;
             }
         }
         if kind == Kind::Repository {
             for (file, catalog) in catalogs.iter().filter(|(_, c)| c.project == project.name) {
-                crate::shared_files::remove_mark(file)?;
-                crate::shared_files::remove_mark(self.related_file(catalog))?;
+                scratchcrew_base::shared_files::remove_mark(file)?;
+                scratchcrew_base::shared_files::remove_mark(self.related_file(catalog))?;
             }
         }
         Ok(true)
@@ -343,7 +343,7 @@ impl Indexer {
             if !dry {
                 std::fs::remove_dir_all(entry.path()).with_context(|| format!("cannot remove {}", entry.path().display()))?;
                 if name == folder {
-                    crate::shared_files::remove_mark(layout.done(Copy::Library, name))?;
+                    scratchcrew_base::shared_files::remove_mark(layout.done(Copy::Library, name))?;
                 }
             }
             found.push((folder, bytes));

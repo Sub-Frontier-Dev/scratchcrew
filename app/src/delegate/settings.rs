@@ -7,8 +7,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::Refused;
-use crate::run_dir::RunDir;
 use crate::stages::{STAGE_VAR, Stage};
+use scratchcrew_base::run_dir::RunDir;
 
 /// A worker that ends within this time without a report starts again.
 const QUICK_END: Duration = Duration::from_secs(120);

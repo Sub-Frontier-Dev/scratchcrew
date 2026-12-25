@@ -134,7 +134,7 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
 
 pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()> {
     let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, project_check, resume, retry, done, note, set_check, endpoint_ok } = cli;
-    let home = scratchcrew::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
+    let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
     if let Some(hidden) = project_check.as_deref().and_then(|command| scratchcrew::plan_check::hidden_in_a_check(command, home.as_deref())) {
         anyhow::bail!("--project-check: {hidden}");
     }
@@ -174,7 +174,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
         scheduler,
         orchestrator,
         since,
-        web_cache: web_cache.or_else(|| Some(scratchcrew::paths::state_dir().ok()?.join(scratchcrew::webcache::stats::FILE))),
+        web_cache: web_cache.or_else(|| Some(scratchcrew_base::paths::state_dir().ok()?.join(scratchcrew::webcache::stats::FILE))),
         quiet: scratchcrew::workers::quiet_after()?,
     });
     let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
@@ -261,15 +261,15 @@ pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Res
 pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {
     let token = config::load_or_create_token(dir)?;
     Ok(match repo {
-        Some(repo) => scratchcrew::scope::token(&token, &index::git_home(repo)?),
+        Some(repo) => scratchcrew_base::scope::token(&token, &index::git_home(repo)?),
         None => token,
     })
 }
 
 pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Result<String> {
-    let home = scratchcrew::paths::home()?;
+    let home = scratchcrew_base::paths::home()?;
     let dir = dir.unwrap_or_else(|| home.join(".local/bin"));
-    let work = scratchcrew::cache_layout::Layout::new(&scratchcrew::paths::cache_dir()?).state().join(format!("graph-install-{}", scratchcrew::paths::random_hex(6)));
+    let work = scratchcrew::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?).state().join(format!("graph-install-{}", scratchcrew_base::paths::random_hex(6)));
     index::program::install(version.as_deref().unwrap_or(index::program::TESTED), &dir, &work, &home).await
 }
 
@@ -282,7 +282,7 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
             let revised = scratchcrew::plan_revise::revise(config, &plan, &review, checklist.as_deref())?;
             print!("{}", revised.text);
             if !revised.done {
-                std::process::exit(scratchcrew::exit::NO);
+                std::process::exit(scratchcrew_base::exit::NO);
             }
         }
         PlanAction::Fixes { report, plan, check } => {
@@ -292,7 +292,7 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
                 scratchcrew::plan_fixes::Way::Direct(text) => print!("{text}"),
                 scratchcrew::plan_fixes::Way::Planner(why) => {
                     eprintln!("scratchcrew plan fixes: {why}. Give the report to the planner: scratchcrew delegate planner {}", report.display());
-                    std::process::exit(scratchcrew::exit::NO);
+                    std::process::exit(scratchcrew_base::exit::NO);
                 }
             }
         }

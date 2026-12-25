@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::config::RoleSandbox;
 
 /// The exit status of `scratchcrew sandbox check` and `scratchcrew sandbox named` when they find a hidden path.
-pub const HIDDEN: i32 = crate::exit::NO;
+pub const HIDDEN: i32 = scratchcrew_base::exit::NO;
 
 /// Programs of the common toolchains in the home folder. A folder that does not exist is skipped.
 const TOOLCHAINS: [&str; 28] = [
@@ -127,13 +127,13 @@ pub(crate) fn var(name: &str) -> Option<String> {
 
 impl Inputs {
     pub fn from_env(copies: Copies) -> anyhow::Result<Inputs> {
-        Inputs::of(&crate::vars::Vars::default(), copies)
+        Inputs::of(&scratchcrew_base::vars::Vars::default(), copies)
     }
 
     /// The [sandbox] settings of the role whose commands run, from the file that `SETTINGS` names.
     /// A settings file that is named but cannot be read or parsed stops the sandbox: without it,
     /// hidden folders could show.
-    pub fn settings_file(vars: &crate::vars::Vars) -> anyhow::Result<RoleSandbox> {
+    pub fn settings_file(vars: &scratchcrew_base::vars::Vars) -> anyhow::Result<RoleSandbox> {
         match vars.get(SETTINGS) {
             Some(file) => {
                 let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("cannot read the sandbox settings {file}: {e}"))?;
@@ -143,9 +143,9 @@ impl Inputs {
         }
     }
 
-    pub fn of(vars: &crate::vars::Vars, copies: Copies) -> anyhow::Result<Inputs> {
+    pub fn of(vars: &scratchcrew_base::vars::Vars, copies: Copies) -> anyhow::Result<Inputs> {
         let var = |name: &str| vars.get(name);
-        let (home, cache, settings) = (crate::paths::home()?, crate::paths::cache_dir()?, crate::paths::config_dir()?);
+        let (home, cache, settings) = (scratchcrew_base::paths::home()?, scratchcrew_base::paths::cache_dir()?, scratchcrew_base::paths::config_dir()?);
         let settings_file = Inputs::settings_file(vars)?;
         let copies = copies_of(copies, &cache, &var("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default());
         Ok(Inputs {
@@ -593,7 +593,7 @@ pub fn readable_for(file: &Path, home: &Path) -> PathBuf {
 pub fn missing_in_work(text: &str, home: &Path, repo: &Path, work: &Path) -> Vec<PathBuf> {
     let (repo, work) = (real(repo), real(work));
     let mut relative: Vec<String> = Vec::new();
-    for span in crate::code_marks::spans(text) {
+    for span in scratchcrew_base::code_marks::spans(text) {
         let span = span.trim_start_matches("./");
         if !span.is_empty() && !span.starts_with(['-', '/', '~']) && !span.contains("://") && !span.contains(char::is_whitespace) {
             relative.push(span.to_string());
@@ -613,7 +613,7 @@ pub fn missing_in_work(text: &str, home: &Path, repo: &Path, work: &Path) -> Vec
         // A link can lead out of the checkout, and an ignored file can hold secrets.
         // The target counts too: a committed link can point to an ignored file.
         let there = real(&repo.join(rel));
-        let ignored = |path: &Path| crate::git::ignored(&repo, path);
+        let ignored = |path: &Path| scratchcrew_base::git::ignored(&repo, path);
         if !there.starts_with(&repo) || !there.exists() || work.join(rel).exists() || ignored(rel) || there.strip_prefix(&repo).is_ok_and(ignored) || found.contains(&there) {
             continue;
         }

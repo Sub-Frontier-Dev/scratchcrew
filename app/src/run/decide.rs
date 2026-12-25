@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use super::folder::RunFolder;
 use super::{Problem, Runner, runs, state};
-use crate::code_marks::{self, Command};
-use crate::flock::{self, Held};
-use crate::git;
 use crate::plan;
+use scratchcrew_base::code_marks::{self, Command};
+use scratchcrew_base::flock::{self, Held};
+use scratchcrew_base::git;
 use state::{Refusal, RunState, State, Task};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -55,7 +55,7 @@ impl Decisions {
     /// The decisions of the arguments of `scratchcrew run`. A note is read from its file now, so that a
     /// missing file fails before anything changes.
     pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String], endpoints_ok: Vec<String>) -> Result<Decisions> {
-        let home = crate::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
+        let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
         let notes = notes
             .iter()
             .map(|n| {
@@ -159,7 +159,7 @@ fn hand_over(folder: &RunFolder, decisions: &Decisions, tasks: &BTreeMap<u64, Ta
     if !refused.is_empty() {
         bail!("the run of this plan runs now, and it refuses: {}", refused.join("; "));
     }
-    let (file, tmp) = folder.new_decision(crate::whole(crate::clock::now() * 1e6), &crate::paths::random_hex(4));
+    let (file, tmp) = folder.new_decision(scratchcrew_base::whole(scratchcrew_base::clock::now() * 1e6), &scratchcrew_base::paths::random_hex(4));
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
     }
@@ -290,7 +290,7 @@ impl Runner<'_> {
 
     /// A merged task gets one more worker, after a plan change that reached it too late.
     fn reopen(&mut self, n: u64, role: Option<&str>, note: Option<&str>) -> Result<()> {
-        let text = crate::prompts::note(&self.config.worker_dir, "task-reopened", note.unwrap_or_default())?;
+        let text = scratchcrew_base::prompts::note(&self.config.worker_dir, "task-reopened", note.unwrap_or_default())?;
         let task = self.task(n);
         task.reopen(text);
         if let Some(role) = role {
@@ -477,7 +477,7 @@ pub(super) mod tests {
 
     #[test]
     fn decisions_go_to_a_running_run_in_whole_files_oldest_first() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-{}", scratchcrew_base::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         assert!(folder.pending_decisions().unwrap().is_empty(), "no folder of decisions yet");
@@ -568,7 +568,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_check_of_a_task_is_its_own_then_that_of_the_project() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-checks-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-checks-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\nCheck: `make test`\n\n## Task 2: two\n\nRole: coder\n").unwrap();
@@ -586,7 +586,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_new_check_of_the_project_is_refused_while_another_run_of_the_plan_runs() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-project-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-project-{}", scratchcrew_base::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let tasks = BTreeMap::from([(2, Task { state: State::Failed, ..Task::new("coder") })]);
@@ -605,7 +605,7 @@ pub(super) mod tests {
     #[test]
     fn each_answer_of_the_running_run_to_a_decision_wakes_scratchcrew_wait() {
         use super::super::wait::{Waited, wait};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-answer-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-answer-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let plan = dir.join("plan.md");
@@ -662,7 +662,7 @@ pub(super) mod tests {
     /// start with `decisions` waits at the gate. Then it frees the gate, and the lock too if it `ends`.
     /// Gives what the start took: the state of a start, or the tasks of a hand-over.
     fn start_while_the_run_saves(last: &RunState, decisions: Decisions, ends: bool) -> Result<Option<RunState>> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-start-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-start-{}", scratchcrew_base::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         RunState { tasks: BTreeMap::from([(2, Task { state: State::Running, ..Task::new("coder") })]), ..RunState::default() }.save(&folder.state()).unwrap();

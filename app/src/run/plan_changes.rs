@@ -42,7 +42,7 @@ impl Runner<'_> {
     fn plan_change_of_merged(&mut self, n: u64, answer: &str) {
         let head = answer.lines().next().unwrap_or_default().trim_start_matches(['#', ' ']).to_string();
         let change = crate::plan_change::change_of(answer).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-        let notes = match crate::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
+        let notes = match scratchcrew_base::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
             Ok(notes) => notes,
             Err(e) => return self.log(&format!("task {n}: {head} changes it after its merge, and the note for it cannot be read: {e:#}")),
         };

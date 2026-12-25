@@ -322,7 +322,7 @@ fn plain(path: &Path) -> Result<&Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Folder;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_images_come_once_each_and_at_most_a_fixed_number() {

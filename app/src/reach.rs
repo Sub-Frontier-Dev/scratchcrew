@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::prompts::Parts;
+use scratchcrew_base::prompts::Parts;
 
 /// So many failures with one cause, each for another key, close a tool. Real sites that refuse a
 /// client give pages that differ from site to site, so the same page from three sites comes from
@@ -66,7 +66,7 @@ impl Cause {
         if error.is_timeout() {
             return Cause::Timeout;
         }
-        if matches!(crate::guard::NoAddress::of(error), Some(crate::guard::NoAddress::Lookup(_))) {
+        if matches!(scratchcrew_base::guard::NoAddress::of(error), Some(scratchcrew_base::guard::NoAddress::Lookup(_))) {
             return Cause::NoName;
         }
         let mut source = std::error::Error::source(error);
@@ -83,7 +83,7 @@ impl Cause {
     pub fn of_answer(status: u16, page: &[u8]) -> Cause {
         let text = String::from_utf8_lossy(page);
         let words: Vec<&str> = text.split_whitespace().collect();
-        Cause::Answer { status, page: crate::paths::hash(words.join(" ").as_bytes()) }
+        Cause::Answer { status, page: scratchcrew_base::paths::hash(words.join(" ").as_bytes()) }
     }
 }
 

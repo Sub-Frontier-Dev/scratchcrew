@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_mark_that_is_not_there_is_fine_and_one_that_cannot_go_is_an_error() {
-        let folder = crate::testing::Folder::new("mark");
+        let folder = scratchcrew_testing::Folder::new("mark");
         let mark = folder.0.join("copy.done");
         remove_mark(&mark).expect("a mark that is not there");
         std::fs::write(&mark, "done").unwrap();

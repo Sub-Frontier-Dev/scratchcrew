@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::{Tree, Worker};
-use crate::prompts::note;
+use scratchcrew_base::prompts::note;
 
 pub(super) struct Parts<'a> {
     pub mark: Option<&'a str>,
@@ -74,7 +74,7 @@ pub(super) struct Web {
 impl Web {
     /// It only adds text and stops downloads early, so a server that does not answer gives a warning
     /// and leaves all as it is.
-    pub(super) async fn at_start(config: &crate::config::Config, vars: &crate::vars::Vars, worker_dir: &Path) -> Web {
+    pub(super) async fn at_start(config: &crate::config::Config, vars: &scratchcrew_base::vars::Vars, worker_dir: &Path) -> Web {
         // The caller sees at once that the search server is stopped, and the worker reads it.
         let search_answered = crate::search::answers(config).await;
         if !search_answered {
@@ -179,9 +179,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
 /// The name of the note that says with which command a reviewer sees the change. A task reviewer has
 /// it in its task, and a plan has no change.
 fn change_note(worker: &Worker) -> &'static str {
-    let subject = || crate::git::subject(&worker.work);
+    let subject = || scratchcrew_base::git::subject(&worker.work);
     match worker.place.tree {
-        Tree::Copy if subject().is_ok_and(|subject| subject == crate::git::STAGED) => "change-staged",
+        Tree::Copy if subject().is_ok_and(|subject| subject == scratchcrew_base::git::STAGED) => "change-staged",
         Tree::Copy => "change-range",
         Tree::Own | Tree::Given(_) | Tree::Checkout => "change-tree",
     }
@@ -277,7 +277,7 @@ mod tests {
         assert!(brief.contains("`scratchcrew plan brief /r/plan.md`") && !brief.contains("PLAN"), "{brief}");
         let task = note(&worker_dir, "task-basis", "").unwrap();
         assert!(task.contains("That task file is the specification, and its acceptance criteria are the checklist."), "{task}");
-        let persona = crate::prompts::load(&worker_dir, "final-reviewer").unwrap().text;
+        let persona = scratchcrew_base::prompts::load(&worker_dir, "final-reviewer").unwrap().text;
         assert!(!persona.contains("plan brief") && persona.contains("`## What this review checks against`"), "the persona fits work with and without a plan");
     }
 

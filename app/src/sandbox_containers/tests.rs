@@ -46,7 +46,7 @@ async fn call(socket: &Path, request: &str) -> String {
 #[tokio::test]
 async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     // The service lies outside the room, as the room ends before its cleanup.
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::paths::random_hex(6)));
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
     let dir = base.join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
@@ -116,7 +116,7 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
 
 #[tokio::test]
 async fn a_new_room_removes_what_rooms_left_that_are_gone() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::paths::random_hex(6)));
+    let dir = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
     let rooms = dir.join("rooms");
     std::fs::create_dir_all(rooms.join("room-a.1")).unwrap();
     let upstream = dir.join("service.sock");
@@ -132,7 +132,7 @@ async fn a_new_room_removes_what_rooms_left_that_are_gone() {
 
 #[tokio::test]
 async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_waits() {
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::paths::random_hex(6)));
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
     let dir = base.join("rooms").join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     // A service that takes each call and never answers, as a slow removal of many things looks.
@@ -162,7 +162,7 @@ async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_wai
 
 #[tokio::test]
 async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", crate::paths::random_hex(6)));
+    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
     let dir = base.join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));

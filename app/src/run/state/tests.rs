@@ -359,7 +359,7 @@ fn a_retry_starts_a_new_count_of_kills() {
 
 #[test]
 fn the_count_of_kills_survives_a_resume_and_an_old_state_loads() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-run-kills-{}", crate::paths::random_hex(4)));
+    let dir = std::env::temp_dir().join(format!("scratchcrew-run-kills-{}", scratchcrew_base::paths::random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
     let job =
         Job { kind: Kind::Check, pid: 1, ticks: None, started: 0.0, worker: None, out: dir.join("out"), err: dir.join("out"), result: None, new_worker: false, stopped: false };
@@ -469,7 +469,7 @@ fn a_chain_task_gets_a_second_review_only_for_a_must_fix() {
 
 #[test]
 fn a_saved_state_resumes_and_lost_jobs_start_again() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-run-state-{}", crate::paths::random_hex(4)));
+    let dir = std::env::temp_dir().join(format!("scratchcrew-run-state-{}", scratchcrew_base::paths::random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
     let job = |kind, result: Option<PathBuf>, new_worker| Job {
         kind,

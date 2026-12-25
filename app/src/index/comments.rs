@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn an_answer_gets_the_comment_in_both_forms() {
-        let file = std::env::temp_dir().join(format!("comments-{}.go", crate::paths::random_hex(6)));
+        let file = std::env::temp_dir().join(format!("comments-{}.go", scratchcrew_base::paths::random_hex(6)));
         std::fs::write(&file, "package shop\n\n// Pay pays the order.\nfunc Pay() {}\n").unwrap();
         let path = file.display();
         let text = format!("name: Pay\nfile_path: {path}\nstart_line: 4\nend_line: 4\nsource: |\n  func Pay() {{}}\ncallers: 0");

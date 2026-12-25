@@ -71,6 +71,8 @@ The modules of `app/src` form groups. A group is one responsibility, and it beco
 | `skill-eval` | skill_eval | base, plan, config, worker, run |
 | `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, serve, worker, planning, run, ops, skill-eval |
 
+The folder `app` is a Cargo workspace. A group that is cut out is the crate `scratchcrew-NAME` in `app/crates/NAME`, and its manifest names only the crates that its row allows. The other groups are still modules of `app/src`, and each of them becomes a crate in its turn. The package of the folder `app` itself builds the program `scratchcrew`. The version, the Rust version, the lints and the version of each crate from outside are set once, in `app/Cargo.toml`.
+
 `app/tests/module_order.rs` holds this table and tests it. The table there is the source, and a test fails if the table here differs. If the test of the order fails, it names the file, the line and the two groups. Then move what the module needs into a group that it may use, or let the caller pass the value in. A new module goes into the group whose responsibility it shares.
 
 The worker group has a cycle inside it: `ask`, `delegate`, `harness` and `crewhand` use each other, because a worker can start a planner. A cycle inside one group is allowed.
@@ -147,7 +149,7 @@ The checks only advise. A worker that writes gets their findings once before it 
 In `app`:
 
 ```bash
-cargo fmt --check
+cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```

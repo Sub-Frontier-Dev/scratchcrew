@@ -20,7 +20,7 @@ fn the_server_of_a_role_with_the_setting_parallel_serves_that_many_requests() {
         config.llm.base_url = "http://m/v1".into();
         config.roles.entry("senior".into()).or_default().parallel = Some(set);
         let main = choice(&config, "senior");
-        let persona = crate::prompts::load(&shipped(), "senior").unwrap();
+        let persona = scratchcrew_base::prompts::load(&shipped(), "senior").unwrap();
         let m = Models {
             config: &config,
             main: &main,
@@ -100,8 +100,8 @@ reasoning_history = "drop"
     let config: Config = toml::from_str(text).unwrap();
     let main = choice(&config, "senior");
     let helpers: Vec<Helper> = vec![("researcher".to_string(), choice(&config, "researcher"))];
-    let persona = crate::prompts::load(&shipped(), "senior").unwrap();
-    let loaded = vec![(crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    let persona = scratchcrew_base::prompts::load(&shipped(), "senior").unwrap();
+    let loaded = vec![(scratchcrew_base::prompts::load(&shipped(), "researcher").unwrap(), None)];
     let m = Models {
         config: &config,
         main: &main,
@@ -151,7 +151,7 @@ fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
     ] {
         let config: Config = toml::from_str(text).unwrap();
         let main = choice(&config, "coder");
-        let persona = crate::prompts::load(&shipped(), "coder").unwrap();
+        let persona = scratchcrew_base::prompts::load(&shipped(), "coder").unwrap();
         let m = Models {
             config: &config,
             main: &main,
@@ -178,9 +178,11 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
     config.roles.entry("scout".into()).or_default().efforts = [("low".to_string(), "low".to_string())].into();
     let main = choice(&config, "planner");
     let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
-    let persona = crate::prompts::load(&shipped(), "planner").unwrap();
-    let loaded: Vec<(Persona, Option<PathBuf>)> =
-        vec![(crate::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())), (crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    let persona = scratchcrew_base::prompts::load(&shipped(), "planner").unwrap();
+    let loaded: Vec<(Persona, Option<PathBuf>)> = vec![
+        (scratchcrew_base::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())),
+        (scratchcrew_base::prompts::load(&shipped(), "researcher").unwrap(), None),
+    ];
     let m = Models {
         config: &config,
         main: &main,
@@ -209,10 +211,10 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
     assert_eq!(part["helpers"]["max_active"], 3);
     let scout = &part["helpers"]["roles"][0];
     assert_eq!((scout["tool"].as_str(), scout["model"].as_str()), (Some("start_scout"), Some("scout")));
-    assert_eq!(scout["hide_tools"], json!(hidden_from(crate::prompts::Code::Short)));
+    assert_eq!(scout["hide_tools"], json!(hidden_from(scratchcrew_base::prompts::Code::Short)));
     assert_eq!(scout["skill_dirs"], json!(["/run/helper-skills-scout", "/run/skills"]), "its own skills first, then those of its worker");
     assert_eq!(part["helpers"]["roles"][1]["skill_dirs"], json!(["/run/skills"]), "a helper without skills of its own sees those of its worker");
-    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", crate::paths::random_hex(6)));
+    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", scratchcrew_base::paths::random_hex(6)));
     write(&file, &models(&m).unwrap()).unwrap();
     assert_eq!(main_model(&file), Some(main.model.clone()), "the dashboard names the model of the worker");
     std::fs::remove_file(&file).unwrap();
@@ -229,7 +231,7 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
 }
 
 fn run_dir(code: &str) -> PathBuf {
-    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", crate::paths::random_hex(6)));
+    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", scratchcrew_base::paths::random_hex(6)));
     std::fs::create_dir_all(&run).unwrap();
     std::fs::write(run.join("code-tools"), code).unwrap();
     run
@@ -260,7 +262,7 @@ fn switches() -> Switches {
 #[test]
 fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_opens() {
     let run = run_dir("manage");
-    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", crate::paths::random_hex(6)));
+    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", scratchcrew_base::paths::random_hex(6)));
     let inputs = crate::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
     let view = crate::sandbox::View::new(&inputs);
     let w = worker(&run, "coder");
@@ -291,7 +293,7 @@ fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_open
 fn a_worker_with_helpers_gets_the_note_after_a_run_of_lookups_for_its_main_agent_only() {
     let run = run_dir("none");
     std::fs::write(run.join("crewhand-models.json"), r#"{"agent": {"model": "m"}, "helpers": {"max_active": 2, "roles": [{"tool": "start_scout"}]}}"#).unwrap();
-    assert_eq!(crate::run_dir::RunDir(run.clone()).crewhand_models(), run.join("crewhand-models.json"), "the file of the models part");
+    assert_eq!(scratchcrew_base::run_dir::RunDir(run.clone()).crewhand_models(), run.join("crewhand-models.json"), "the file of the models part");
     let w = Worker { mode: Mode::ReadOnly, ..worker(&run, "reviewer") };
     let s = Setup {
         worker: &w,
@@ -455,9 +457,11 @@ fn models_part() -> Part {
     config.roles.entry("scout".into()).or_default().efforts = [("low".to_string(), "low".to_string())].into();
     let main = choice(&config, "planner");
     let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
-    let persona = crate::prompts::load(&shipped(), "planner").unwrap();
-    let loaded: Vec<(Persona, Option<PathBuf>)> =
-        vec![(crate::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())), (crate::prompts::load(&shipped(), "researcher").unwrap(), None)];
+    let persona = scratchcrew_base::prompts::load(&shipped(), "planner").unwrap();
+    let loaded: Vec<(Persona, Option<PathBuf>)> = vec![
+        (scratchcrew_base::prompts::load(&shipped(), "scout").unwrap(), Some("/run/helper-skills-scout".into())),
+        (scratchcrew_base::prompts::load(&shipped(), "researcher").unwrap(), None),
+    ];
     models(&Models {
         config: &config,
         main: &main,

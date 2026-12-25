@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use scratchcrew::index::Indexer;
-use scratchcrew::testing::Folder;
+use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
 /// The folder of the packages in the image. No computer has it.

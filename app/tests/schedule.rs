@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use axum::{Json, Router, routing::post};
 use scratchcrew::config::Config;
-use scratchcrew::prompts::{Code, Files, Persona};
 use scratchcrew::schedule::{Choice, choose, given};
 use scratchcrew::{crewhand, roles::Role};
+use scratchcrew_base::prompts::{Code, Files, Persona};
 use serde_json::{Value, json};
 
 /// A scheduler that gives the replies one after another and records each demand.

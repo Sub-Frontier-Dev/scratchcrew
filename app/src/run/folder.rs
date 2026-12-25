@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::flock::{self, Held};
+use scratchcrew_base::flock::{self, Held};
 
 pub struct RunFolder(PathBuf);
 
@@ -94,7 +94,7 @@ const DECISION: &str = "json";
 /// Adds one line to the log of a run, with the time of day in front. Each writer of the log calls
 /// this, so each line has the same form.
 pub fn log_line(log: &Path, line: &str) {
-    let time = crate::clock::utc_time(crate::clock::now_secs());
+    let time = scratchcrew_base::clock::utc_time(scratchcrew_base::clock::now_secs());
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
         #[expect(clippy::let_underscore_must_use, reason = "a lost line of the log costs only the log, and the run goes on")]
         let _ = writeln!(file, "{time}: {line}");
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn the_gate_is_held_by_one_side_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-gate-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-gate-{}", scratchcrew_base::paths::random_hex(6)));
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let gate = folder.take_gate().unwrap();

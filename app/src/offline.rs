@@ -12,7 +12,7 @@ pub(crate) fn without_settings(task: &Task) -> Option<Result<i32>> {
         Task::Plan { action: PlanAction::Check { plan, checklist, review, form } } => plan_check(plan, checklist.as_deref(), review.as_deref(), form),
         Task::Plan { action: PlanAction::Brief { plan } } => printed(read(plan).map(|text| scratchcrew::plan::brief(&text))),
         Task::Wait { plan: Some(plan), minutes } => printed(scratchcrew::run::wait::wait(plan, std::time::Duration::from_secs(minutes * 60)).map(|(_, text)| text)),
-        Task::Wait { plan: None, minutes } => printed(scratchcrew::steps::wait(std::time::Duration::from_secs(minutes * 60))),
+        Task::Wait { plan: None, minutes } => printed(scratchcrew_base::steps::wait(std::time::Duration::from_secs(minutes * 60))),
         Task::Change { work, repo, base } => change(work, repo, base.as_deref()),
         Task::Sandbox { action } => sandbox(action),
         Task::Hook { action } => hook(action),
@@ -109,7 +109,7 @@ fn print_paths(paths: &[PathBuf]) -> i32 {
 
 fn room(action: &RoomAction) -> Result<i32> {
     use scratchcrew::room::{Folders, Room};
-    let (folders, home) = (Folders::new(&scratchcrew::paths::cache_dir()?), scratchcrew::paths::home()?);
+    let (folders, home) = (Folders::new(&scratchcrew_base::paths::cache_dir()?), scratchcrew_base::paths::home()?);
     match action {
         RoomAction::Make { work, containers_only } => {
             let room = if *containers_only { Room::for_containers(&folders, work) } else { Room::make(&folders, &home, work) }?;
@@ -182,7 +182,7 @@ fn sandbox(action: &SandboxAction) -> Result<i32> {
 fn ask(args: &AskArgs) -> Result<i32> {
     let input: scratchcrew::ask::Input = serde_json::from_reader(std::io::stdin()).context("a call of ask_planner as JSON on standard input")?;
     let setup = scratchcrew::ask::Setup {
-        scratchcrew: scratchcrew::procs::own_program().context("cannot find the program scratchcrew")?,
+        scratchcrew: scratchcrew_base::procs::own_program().context("cannot find the program scratchcrew")?,
         worker_dir: args.worker_dir.clone(),
         repo: args.repo.clone(),
         plan: args.plan.clone(),
@@ -192,7 +192,7 @@ fn ask(args: &AskArgs) -> Result<i32> {
         task_no: args.task_no.clone().filter(|t| !t.is_empty()),
         seconds: args.seconds,
         most: args.most,
-        run: scratchcrew::run_dir::RunDir(args.run.clone()),
+        run: scratchcrew_base::run_dir::RunDir(args.run.clone()),
     };
     println!("{}", scratchcrew::ask::ask(&setup, &input.arguments.question)?);
     Ok(0)
@@ -206,17 +206,17 @@ fn hook(action: &HookAction) -> Result<i32> {
         HookAction::BeforeTool { worker_dir, run, repo } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of a before_tool hook as JSON on standard input")?;
             let setup = scratchcrew::index::notes::Setup {
-                scratchcrew: scratchcrew::procs::own_program().context("cannot find the program scratchcrew")?,
+                scratchcrew: scratchcrew_base::procs::own_program().context("cannot find the program scratchcrew")?,
                 worker_dir: worker_dir.clone(),
                 repo: repo.clone(),
                 folder,
-                run: scratchcrew::run_dir::RunDir(run.clone()),
+                run: scratchcrew_base::run_dir::RunDir(run.clone()),
                 runner: None,
             };
             // This hook only steers. A fault of its own must not stop the command of the worker.
             let decision = scratchcrew::index::hand_first::before_tool(&setup, &input).unwrap_or_else(|e| {
                 eprintln!("scratchcrew: the code index does not judge this call: {e:#}");
-                scratchcrew::before_tool::allow()
+                scratchcrew_base::before_tool::allow()
             });
             println!("{}", serde_json::to_string(&decision)?);
             Ok(0)
@@ -224,11 +224,11 @@ fn hook(action: &HookAction) -> Result<i32> {
         HookAction::AfterTool { worker_dir, run, repo, runner } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
             let setup = scratchcrew::index::notes::Setup {
-                scratchcrew: scratchcrew::procs::own_program().context("cannot find the program scratchcrew")?,
+                scratchcrew: scratchcrew_base::procs::own_program().context("cannot find the program scratchcrew")?,
                 worker_dir: worker_dir.clone(),
                 repo: repo.clone(),
                 folder,
-                run: scratchcrew::run_dir::RunDir(run.clone()),
+                run: scratchcrew_base::run_dir::RunDir(run.clone()),
                 runner: runner.clone(),
             };
             if let Some(answer) = scratchcrew::index::notes::after_tool(&setup, &input)? {
@@ -237,7 +237,7 @@ fn hook(action: &HookAction) -> Result<i32> {
             Ok(0)
         }
         HookAction::Answers { worker_dir, run, answers, task, role } => {
-            let run = scratchcrew::run_dir::RunDir(run.clone());
+            let run = scratchcrew_base::run_dir::RunDir(run.clone());
             if let Some(answer) = scratchcrew::plan_change::after_tool(&run, worker_dir, answers, (*task, role))? {
                 println!("{}", serde_json::to_string(&answer)?);
             }
@@ -245,8 +245,8 @@ fn hook(action: &HookAction) -> Result<i32> {
         }
         HookAction::Lookups { worker_dir, run } => {
             let input: scratchcrew::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
-            let layout = scratchcrew::cache_layout::Layout::new(&scratchcrew::paths::cache_dir()?);
-            let run = scratchcrew::run_dir::RunDir(run.clone());
+            let layout = scratchcrew::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?);
+            let run = scratchcrew_base::run_dir::RunDir(run.clone());
             if let Some(answer) = scratchcrew::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &input)? {
                 println!("{}", serde_json::to_string(&answer)?);
             }
@@ -269,7 +269,7 @@ fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox
     let (tool, arguments, cwd) = (call.tool.context("the tool call names no tool")?, call.arguments.unwrap_or_default(), call.cwd);
     let refusal = scratchcrew::fence::refusal(&tool, &arguments, &cwd, &inputs.home, |p| view.visible(p))
         .map(|reason| other_copy(view, &tool, &arguments, &cwd, &inputs.home, worker_dir).unwrap_or(reason));
-    println!("{}", serde_json::to_string(&scratchcrew::before_tool::of(refusal))?);
+    println!("{}", serde_json::to_string(&scratchcrew_base::before_tool::of(refusal))?);
     Ok(0)
 }
 
@@ -279,7 +279,7 @@ fn sandbox_call(view: &scratchcrew::sandbox::View, inputs: &scratchcrew::sandbox
 fn other_copy(view: &scratchcrew::sandbox::View, tool: &str, arguments: &serde_json::Value, cwd: &Path, home: &Path, worker_dir: Option<&Path>) -> Option<String> {
     let paths = scratchcrew::fence::paths_of(tool, arguments, cwd, home).ok()?;
     let project = paths.iter().filter(|p| !view.visible(p)).find_map(|p| view.copy_project(p))?;
-    scratchcrew::prompts::note(worker_dir?, "graph-other-project", &project).ok()
+    scratchcrew_base::prompts::note(worker_dir?, "graph-other-project", &project).ok()
 }
 
 /// `scratchcrew fetch-hint`. Each hint names code_index, which cannot work while scratchcrew refuses index jobs.

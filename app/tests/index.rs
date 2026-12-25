@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use scratchcrew::index::Indexer;
 use scratchcrew::index::source::Source;
-use scratchcrew::paths::random_hex;
-use scratchcrew::testing::Folder;
+use scratchcrew_base::paths::random_hex;
+use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
 /// The folders of an index test.

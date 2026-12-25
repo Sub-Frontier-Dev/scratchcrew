@@ -9,7 +9,7 @@ You need Linux, Rust, git, Python 3, bubblewrap, `passt` and `zstd`. The code of
 ```bash
 cd app
 cargo build --release
-cargo fmt
+cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```

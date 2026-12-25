@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::cache_layout::Copy;
 use crate::index::notes::{Answer, Input, mcp_tool, reads_by_hand, uses_index};
-use crate::run_dir::RunDir;
+use scratchcrew_base::run_dir::RunDir;
 
 /// The lookups in a row that bring the first note.
 pub const FIRST: u32 = 8;
@@ -104,7 +104,7 @@ pub fn after_tool(run: &RunDir, worker_dir: &Path, copies: &[PathBuf], input: &I
     }
     let lookup = is_lookup(&input.tool, &input.arguments, copies);
     let due = {
-        let _held = crate::flock::Held::wait(crate::flock::open(&run.lookups_lock())?).context("cannot take the lock of the runs of lookups")?;
+        let _held = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&run.lookups_lock())?).context("cannot take the lock of the runs of lookups")?;
         let path = run.lookups_state();
         let mut state: State = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).with_context(|| format!("cannot read the state {}", path.display()))?,
@@ -112,12 +112,12 @@ pub fn after_tool(run: &RunDir, worker_dir: &Path, copies: &[PathBuf], input: &I
             Err(e) => return Err(e).with_context(|| format!("cannot read the state {}", path.display())),
         };
         let due = state.runs.entry(input.session_id.clone()).or_default().count(lookup);
-        crate::shared_files::write_whole(&path, serde_json::to_string(&state)?.as_bytes())?;
+        scratchcrew_base::shared_files::write_whole(&path, serde_json::to_string(&state)?.as_bytes())?;
         due
     };
     let Some(count) = due else { return Ok(None) };
     let tools = helper_tools(&run.crewhand_models()).iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ");
-    let texts = crate::prompts::Parts::load(worker_dir, "lookups.md")?;
+    let texts = scratchcrew_base::prompts::Parts::load(worker_dir, "lookups.md")?;
     Ok(Some(Answer { note: texts.get("burst", &[("COUNT", &count.to_string()), ("TOOLS", &tools)]) }))
 }
 
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn the_note_names_the_helper_tools_and_the_count_survives_between_the_calls_of_the_hook() {
-        let root = crate::testing::Folder::new("lookups");
+        let root = scratchcrew_testing::Folder::new("lookups");
         let run = RunDir(root.0.join("run"));
         std::fs::create_dir_all(&run.0).unwrap();
         std::fs::write(run.crewhand_models(), r#"{"agent": {"model": "m"}, "helpers": {"max_active": 2, "roles": [{"tool": "start_code_researcher"}, {"tool": "start_scout"}]}}"#)

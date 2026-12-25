@@ -51,7 +51,7 @@ fn run(argv: &[String]) -> Result<i32> {
     let replies: Replies = serde_json::from_str(&text).context("the replies of the stand-in do not parse")?;
     std::fs::create_dir_all(work.stand_in()).with_context(|| format!("cannot make {}", work.stand_in().display()))?;
     // Calls in the background and in the foreground can come at once.
-    let _held = crate::flock::Held::wait(crate::flock::open(&work.lock())?).context("cannot lock the world of the stand-in")?;
+    let _held = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&work.lock())?).context("cannot lock the world of the stand-in")?;
     let mut world = match std::fs::read_to_string(work.world()) {
         Ok(text) => serde_json::from_str(&text).context("the world of the stand-in does not parse")?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => World { phase: START.to_string() },

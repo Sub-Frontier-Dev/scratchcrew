@@ -2,21 +2,23 @@
 
 `SKILL.md` in this folder holds the rules. It is shared with the repository crewhand. This file names what belongs to scratchcrew alone: the crate, the home of each rule and one example of each form.
 
-## The crate
+## The crates
 
-`scratchcrew` is one crate in edition 2024, in the folder `app`. It has a library (`src/lib.rs`) and a binary (`src/main.rs`) with `clap` derive. It uses tokio, axum, rmcp, reqwest, serde, serde_json, toml and anyhow. Read `app/Cargo.toml` before you add a crate. The lint table is `[lints.clippy]` in `app/Cargo.toml`, and `app/clippy.toml` holds what tests may do. The settings of rustfmt are in `app/rustfmt.toml`.
+The folder `app` is a Cargo workspace in edition 2024. Its package `scratchcrew` builds the binary (`src/main.rs`) with `clap` derive, and holds the modules that are not cut out yet (`src/lib.rs`). Each other crate is one responsibility, in `app/crates/NAME`, with the name `scratchcrew-NAME`. `app/tests/module_order.rs` holds which crate may use which, and `docs/development.md` shows that table. A crate from outside is named once, in `[workspace.dependencies]` of `app/Cargo.toml`, and a crate of the workspace takes it with `workspace = true`. Read that table before you add a crate. The lint table is `[workspace.lints.clippy]` in `app/Cargo.toml`, and `app/clippy.toml` holds what tests may do. The settings of rustfmt are in `app/rustfmt.toml`. Run `cargo fmt --all`.
+
+A crate has a small public surface. Its `lib.rs` names its modules, turns on `unreachable_pub`, and says in its first doc comment what the crate is for, which rule it owns and who uses it. An item that only its own crate uses is `pub(crate)`.
 
 ## Homes
 
 | Question | Home |
 |---|---|
-| A value of `/proc`, a signal to a process group, whether a job runs | `procs.rs` |
-| A call of git | `git.rs` |
-| A folder of scratchcrew on the computer, the home folder, a random name | `paths.rs`. It is the one reader of HOME. |
-| A file lock | `app/src/flock.rs`: `flock::open`, `flock::Held` and `flock::held_elsewhere` |
+| A value of `/proc`, a signal to a process group, whether a job runs | `procs.rs` of `scratchcrew-base` |
+| A call of git | `git.rs` of `scratchcrew-base` |
+| A folder of scratchcrew on the computer, the home folder, a random name | `paths.rs` of `scratchcrew-base`. It is the one reader of HOME. |
+| A file lock | `flock.rs` of `scratchcrew-base`: `flock::open`, `flock::Held` and `flock::held_elsewhere` |
 | The layout of a folder that `scratchcrew` keeps | `cache_layout::Layout`, `run_dir::RunDir` and `events::path` |
 | A labeled line of model text, such as `Status:` or `Check wrong:` | `label.rs`. Do not write another reader of `Label: value`. |
-| A script that a test writes and runs, and the folder of a test | `testing::script` and `testing::Folder`. A name of a folder comes from `paths::random_hex`. |
+| A script that a test writes and runs, and the folder of a test | the crate `scratchcrew-testing`: `script` and `Folder`. A name of a folder comes from `paths::random_hex`. |
 | A text that a model reads | a file in `worker/prompts` with placeholders. `plan_make::prompt` and `review_task.rs` read such files. |
 
 ## Examples of each form

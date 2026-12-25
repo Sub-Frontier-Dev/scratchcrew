@@ -453,7 +453,7 @@ async fn with_settings(report: &mut Report, config: &Config) {
 
 pub async fn run_checks() -> i32 {
     let mut report = Report::default();
-    let dir = match crate::paths::config_dir() {
+    let dir = match scratchcrew_base::paths::config_dir() {
         Ok(dir) => dir,
         Err(error) => {
             report.add(Check::fail("settings file", format!("{error:#}. Set HOME or SCRATCHCREW_CONFIG_DIR.")));

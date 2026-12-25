@@ -333,7 +333,7 @@ async fn authorize(State(me): State<Arc<Scheduler>>, request: Request, next: Nex
     if let Some(token) = &me.token {
         let sent = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
         let given = sent.and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-        if !crate::scope::same(given.as_bytes(), token.as_bytes()) {
+        if !scratchcrew_base::scope::same(given.as_bytes(), token.as_bytes()) {
             return problem(StatusCode::UNAUTHORIZED, "missing or wrong token");
         }
     }

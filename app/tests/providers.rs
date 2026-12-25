@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use scratchcrew::testing::Folder;
+use scratchcrew_testing::Folder;
 use serde_json::Value;
 
 fn provider(name: &str, project: &Folder, environment: &[(&str, &Path)]) -> Vec<Value> {

@@ -18,10 +18,11 @@ use crate::config::Config;
 use crate::plan::{Heading, sections, splice};
 use crate::plan_check::{self, REVIEW_COLUMNS, REVIEW_FINDINGS, SECTION};
 use crate::plan_facts::{Proofs, with_proofs};
+use crate::plan_fix;
 use crate::plan_make::{planner, prompt, step_file};
 use crate::plan_marks::{self, PlanMarks, PlanSession};
 use crate::skeleton;
-use crate::{plan_fix, prompts};
+use scratchcrew_base::prompts;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Revised {
@@ -166,7 +167,7 @@ mod tests {
     /// Revise a plan whose mark says `done` rounds, or that has no mark, under a limit of `most`
     /// rounds, with a planner that answers each step with the same text.
     fn revise_after(done: Option<u32>, most: u32) -> Result<Revised> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-rounds-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-rounds-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let mark = done.map(|rounds| format!("<!-- scratchcrew-revisions {rounds} -->\n")).unwrap_or_default();
@@ -199,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_line_of_the_harness_that_the_planner_echoes_changes_no_limit_of_the_plan() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-echo-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-echo-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let block = |rounds: u32| format!("<!-- scratchcrew-revisions {rounds} -->\n<!-- scratchcrew-parts 5 -->\n{SESSION}\n");
@@ -229,7 +230,7 @@ mod tests {
     }
 
     fn run_review(review_text: &str, answer: &dyn Fn(&str, Option<&str>) -> Result<String>) -> (Revised, Steps, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let old_check = Findings { warnings: vec!["OLD-CHECK".into()], ..Findings::default() }.section();
@@ -252,7 +253,7 @@ mod tests {
     fn a_revision_that_drops_a_rule_of_a_case_goes_back_to_the_planner_and_keeps_the_rule() {
         let model = |final_state: &str| format!("## Data model\n\nIdentity: one row is one playback.\nCases:\n- Repeat: one row per session.\n- Final state: {final_state}\n\n");
         let latch = "`completed` never goes back once it is true.";
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-cases-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-cases-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let (head, tasks) = PLAN.split_at(PLAN.find("## Task ").unwrap());
@@ -280,7 +281,7 @@ mod tests {
     }
 
     fn revise_with_a_new_task_after(parts: Option<usize>, correction: &str, review_text: &str) -> (Revised, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let mark = parts.map(|n| format!("<!-- scratchcrew-parts {n} -->\n")).unwrap_or_default();
@@ -341,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_checklist_whose_proof_can_drop_out_stops_the_revision_before_a_planner_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-escape-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-escape-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review, checklist) = (dir.join("plan.md"), dir.join("review.md"), dir.join("checklist.md"));
         std::fs::write(&plan, format!("{PLAN}\n{SESSION}\n")).unwrap();
@@ -407,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_review_with_a_must_fix_without_a_number_stops_the_revision_before_a_planner_runs() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         std::fs::write(&plan, PLAN).unwrap();

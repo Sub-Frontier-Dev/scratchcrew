@@ -29,13 +29,13 @@ use self::layout::Layout;
 use self::repository::State;
 use self::store::{Hit, Page, SectionId, Store};
 use self::website::Web;
-use crate::clock::now_secs;
 use crate::config::Context7;
-use crate::flock::Held;
 use crate::index::Online;
 use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};
 use crate::index::{self, Catalog, Indexer};
+use scratchcrew_base::clock::now_secs;
+use scratchcrew_base::flock::Held;
 
 /// Fewer pages are an example, a template or the way to a documentation.
 const LEAST_PAGES: usize = 3;
@@ -179,7 +179,7 @@ impl Indexer {
         let layout = self.docs();
         let file = layout.record(&catalog);
         layout.make()?;
-        let Some(_lock) = Held::try_take(crate::flock::open(&file.with_extension("lock"))?)? else {
+        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock"))?)? else {
             return Ok("Another job indexes this documentation now.\n".into());
         };
         let mut problems = Vec::new();
@@ -275,7 +275,7 @@ impl Indexer {
         let names: Vec<&str> = group.libraries.iter().flat_map(|l| [l.name.as_str(), l.name.rsplit(['.', '/']).next().unwrap_or_default()]).collect();
         let names = names.as_slice();
         let (layout, mut id, family) = (self.docs(), layout::id(pick, version), layout::family(pick));
-        let lock = crate::flock::open(&layout.lock(&family))?;
+        let lock = scratchcrew_base::flock::open(&layout.lock(&family))?;
         let _lock = tokio::task::spawn_blocking(move || Held::wait(lock)).await??;
         // A website without versions is the same for each version of each library.
         let shared = layout::id(pick, layout::NEWEST);
@@ -367,7 +367,7 @@ impl Indexer {
     pub(crate) fn remove_docs(&self, id: &str) -> Result<bool> {
         let layout = self.docs();
         let about = self.about(id).with_context(|| format!("there is no documentation {id}"))?;
-        let Some(_lock) = Held::try_take(crate::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
+        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
         // Without this file there is no documentation, so no search looks for sections that go now.
         std::fs::remove_file(layout.about(id)).with_context(|| format!("cannot remove {}", layout.about(id).display()))?;
         let (folder, others) = (layout.folder(&about.family), self.abouts(&about.family));

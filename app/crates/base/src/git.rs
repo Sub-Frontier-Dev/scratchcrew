@@ -166,7 +166,7 @@ pub fn lock(repo: &Path) -> Result<crate::flock::Held> {
 
 /// The files that tools make as a side effect, which a change never holds unless the project
 /// tracks them: data in worker/byproducts.gitignore.
-const BYPRODUCTS: &str = include_str!("../../worker/byproducts.gitignore");
+const BYPRODUCTS: &str = include_str!("../../../../worker/byproducts.gitignore");
 
 /// The whole state of a work tree, also the files that are not added, without the byproducts of
 /// tools, as one commit on `parent`. The work tree and its index stay as they are.
@@ -281,7 +281,7 @@ pub fn same_files(repo: &Path, a: &str, b: &str) -> Result<bool> {
 /// holds staged changes and the other a commit of them. With `byproducts`, the files that tools
 /// make as a side effect count as other files too. Without it they are passed over, as in the
 /// change of a worker.
-pub(crate) fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
+pub fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
     let status = output(At::Tree(tree), &["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"], None)?;
     if !only_staged(&String::from_utf8_lossy(&status)) {
         return Ok(None);
@@ -307,7 +307,7 @@ pub(crate) fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>
 }
 
 /// The folders of the submodules of a work tree, as its index names them.
-pub(crate) fn submodules(tree: &Tree) -> Result<Vec<PathBuf>> {
+pub fn submodules(tree: &Tree) -> Result<Vec<PathBuf>> {
     let staged = output(At::Tree(tree), &["ls-files", "--stage", "-z"], None)?;
     let staged = String::from_utf8_lossy(&staged);
     Ok(staged.split('\0').filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t')).map(|(_, path)| tree.work.join(path)).collect())
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn a_file_git_that_cannot_be_written_again_is_an_error_with_its_cause() {
-        let folder = crate::testing::Folder::new("git-file");
+        let folder = scratchcrew_testing::Folder::new("git-file");
         // The work folder is gone, a file stands in its place, and a full folder stands where the new file is written first.
         let gone = Tree { work: folder.0.join("gone"), git_dir: folder.0.join("git") };
         let file = folder.0.join("file");
@@ -786,7 +786,7 @@ mod tests {
         let probe = root.join("hook-ran");
         for hook in ["post-commit", "prepare-commit-msg", "pre-commit", "post-merge", "post-checkout"] {
             let file = tree.join(".hooks").join(hook);
-            crate::testing::script(&file, &format!("#!/bin/sh\necho {hook} >> {}\n", probe.display())).unwrap();
+            scratchcrew_testing::script(&file, &format!("#!/bin/sh\necho {hook} >> {}\n", probe.display())).unwrap();
         }
         std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
         let theirs = other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
@@ -827,10 +827,6 @@ mod tests {
         // scratchcrew finds the git folder from the repository, and its steps run nothing of the other one.
         let found = Tree::of(&repo, &tree).unwrap();
         snapshot(&found, &start).unwrap();
-        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
-        let _ = crate::change::of(&repo, &tree, None);
-        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
-        let _ = crate::take::changed_files(&repo, &tree);
         assert!(!marker.exists(), "a filter of the git folder of the worker ran outside the sandbox");
         std::fs::write(tree.join("a.txt"), "changed again\n").unwrap();
         #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
@@ -875,11 +871,11 @@ mod tests {
     #[test]
     fn a_work_tree_with_folders_that_a_tool_left_read_only_is_removed_with_its_branch() {
         let (root, repo, tree, _) = repo_with_tree("read-only");
-        crate::room::tests::leave_read_only_folders(&tree.join("build"));
+        scratchcrew_testing::leave_read_only_folders(&tree.join("build")).unwrap();
         remove_worktree(&repo, &tree);
         assert!(!tree.exists(), "the work tree stays behind");
         assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "its branch stays behind");
-        crate::room::tests::leave_read_only_folders(&repo.join("build"));
+        scratchcrew_testing::leave_read_only_folders(&repo.join("build")).unwrap();
         remove_worktree(&repo, &repo);
         assert!(repo.join("a.txt").is_file() && repo.join("build/rootfs/usr/sbin/file").is_file(), "the main checkout went");
         crate::shared_files::remove_tree(&root).unwrap();

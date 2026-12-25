@@ -27,7 +27,7 @@ impl Copy {
 }
 
 fn folder_id(folder: &Path) -> u64 {
-    crate::paths::hash(folder.as_os_str().as_encoded_bytes())
+    scratchcrew_base::paths::hash(folder.as_os_str().as_encoded_bytes())
 }
 
 #[derive(Debug, Clone)]

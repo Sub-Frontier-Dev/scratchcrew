@@ -7,8 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::delegate::is_worker;
-use crate::procs;
 use crate::workers::{Doing, WorkerState, WorkerView, Workers, now, quiet_after, sessions_folder};
+use scratchcrew_base::procs;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Running {
@@ -94,7 +94,7 @@ pub(crate) fn end_commands(delegate: u32) -> Vec<Running> {
 }
 
 fn minutes(seconds: f64) -> String {
-    format!("{} min", crate::whole((seconds / 60.0).round()))
+    format!("{} min", scratchcrew_base::whole((seconds / 60.0).round()))
 }
 
 pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
@@ -226,8 +226,8 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
     let (pid, run) = running_worker(id)?;
     let children = procs::children();
     let Some(top) = harness(pid, &children) else { bail!("worker {id} has no running harness") };
-    let message = crate::prompts::note(worker_dir, "stop-note", text)?;
-    std::fs::write(crate::run_dir::RunDir(run.into()).stop_note(), message)?;
+    let message = scratchcrew_base::prompts::note(worker_dir, "stop-note", text)?;
+    std::fs::write(scratchcrew_base::run_dir::RunDir(run.into()).stop_note(), message)?;
     end_commands(pid);
     procs::signal(&[top], "TERM");
     Ok(noted(id))
@@ -241,8 +241,8 @@ pub(crate) fn noted(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::thinking::Split;
     use crate::workers::{Call, Wait};
+    use scratchcrew_base::thinking::Split;
 
     #[test]
     fn the_short_list_drops_a_lost_worker_an_hour_after_its_last_sign() {

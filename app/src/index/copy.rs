@@ -129,7 +129,7 @@ pub fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
     }
     let reach = Reach::Within(room.to_path_buf());
     let name = target.file_name().context("a source without a name")?.to_string_lossy().into_owned();
-    let staging = target.with_file_name(format!(".{name}.{}", crate::paths::random_hex(4)));
+    let staging = target.with_file_name(format!(".{name}.{}", scratchcrew_base::paths::random_hex(4)));
     std::fs::create_dir_all(target.parent().context("a source without a folder")?)?;
     let kept = keep_into(source, &staging, &reach).and_then(|()| Ok(std::fs::rename(&staging, &target)?));
     if kept.is_err() {
@@ -286,13 +286,13 @@ pub fn is_large(folder: &Path) -> bool {
 /// One of the slots for large index jobs, shared by all scratchcrew processes of this computer through
 /// lock files. `SCRATCHCREW_INDEX_BIG_JOBS` sets how many run at once (1 by default). The slot is free
 /// again when the returned lock is dropped.
-pub async fn big_slot(state: &Path) -> Result<crate::flock::Held> {
+pub async fn big_slot(state: &Path) -> Result<scratchcrew_base::flock::Held> {
     let slots: usize = std::env::var("SCRATCHCREW_INDEX_BIG_JOBS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(1);
     std::fs::create_dir_all(state)?;
     let mut told = false;
     loop {
         for at in 0..slots {
-            if let Some(held) = crate::flock::Held::try_take(crate::flock::open(&state.join(format!("index-slot-{at}.lock")))?)? {
+            if let Some(held) = scratchcrew_base::flock::Held::try_take(scratchcrew_base::flock::open(&state.join(format!("index-slot-{at}.lock")))?)? {
                 return Ok(held);
             }
         }

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 
 use crate::index::notes::Answer;
-use crate::run_dir::RunDir;
+use scratchcrew_base::run_dir::RunDir;
 
 /// The longest range of tasks that two numbers can name, such as `Tasks 3-13`. A longer one is a
 /// slip, and only its two ends count.
@@ -77,7 +77,7 @@ fn read_seen(run: &RunDir) -> Option<usize> {
 }
 
 fn write_seen(run: &RunDir, count: usize) -> Result<()> {
-    crate::shared_files::write_whole(&run.answers_seen(), count.to_string().as_bytes()).with_context(|| format!("cannot write {}", run.answers_seen().display()))
+    scratchcrew_base::shared_files::write_whole(&run.answers_seen(), count.to_string().as_bytes()).with_context(|| format!("cannot write {}", run.answers_seen().display()))
 }
 
 /// A worker starts with the first `count` answers of the plan in its input.
@@ -93,7 +93,7 @@ pub fn start(run: &RunDir, count: usize) -> Result<()> {
 pub fn after_tool(run: &RunDir, worker_dir: &Path, answers: &Path, (task, role): (u64, &str)) -> Result<Option<Answer>> {
     let Ok(text) = std::fs::read_to_string(answers) else { return Ok(None) };
     let count = crate::ask::count(&text);
-    let _held = crate::flock::Held::wait(crate::flock::open(&run.answers_seen_lock())?).context("cannot take the lock of the seen answers")?;
+    let _held = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&run.answers_seen_lock())?).context("cannot take the lock of the seen answers")?;
     let Some(seen) = read_seen(run) else {
         write_seen(run, count)?;
         return Ok(None);
@@ -104,7 +104,7 @@ pub fn after_tool(run: &RunDir, worker_dir: &Path, answers: &Path, (task, role):
     let new = crate::ask::bodies_after(&text, seen).into_iter().filter(|entry| tasks_of(entry).contains(&task) && !asked_by(entry, task, role));
     let new: Vec<&str> = new.map(str::trim).collect();
     // The note first: a note that cannot be made comes at the next call.
-    let note = if new.is_empty() { None } else { Some(Answer { note: crate::prompts::note(worker_dir, "plan-change", &new.join("\n\n"))? }) };
+    let note = if new.is_empty() { None } else { Some(Answer { note: scratchcrew_base::prompts::note(worker_dir, "plan-change", &new.join("\n\n"))? }) };
     write_seen(run, count)?;
     Ok(note)
 }
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_running_worker_gets_each_new_answer_that_changes_its_task_once() {
-        let root = crate::testing::Folder::new("plan-change");
+        let root = scratchcrew_testing::Folder::new("plan-change");
         let (run, worker_dir, answers) = (RunDir(root.0.join("run")), Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), root.0.join("plan.answers.md"));
         std::fs::create_dir_all(&run.0).unwrap();
         let entry = |n: usize, task: u64, role: &str, change: &str| {

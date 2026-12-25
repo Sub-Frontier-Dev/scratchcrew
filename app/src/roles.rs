@@ -288,4 +288,48 @@ mod tests {
             assert_eq!(hand_over_to(&config, "coder"), None, "{no_worker_of_a_plan} cannot do a task of a plan");
         }
     }
+
+    fn shipped() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+    }
+
+    #[test]
+    fn only_the_roles_that_change_code_write_files() {
+        for role in BUILT_IN {
+            let writes = matches!(role, "senior" | "coder" | "frontend");
+            assert_eq!(scratchcrew_base::prompts::load(&shipped(), role).unwrap().files == scratchcrew_base::prompts::Files::Write, writes, "{role}");
+        }
+    }
+
+    #[test]
+    fn every_role_has_a_prompt() {
+        for role in BUILT_IN {
+            let persona = scratchcrew_base::prompts::load(&shipped(), role).unwrap();
+            assert!(persona.text.starts_with("You are a"), "{role}: {}", persona.text.chars().take(40).collect::<String>());
+            assert!(persona.text.contains("Status: done"), "{role} lacks the report rules");
+            assert!(!persona.text.contains("<!--"), "{role} has a comment left");
+        }
+    }
+
+    /// A small model loses the rule in a long sentence, and a reader of a change does too. The test
+    /// reads each prompt as its role gets it.
+    #[test]
+    fn no_prompt_has_an_overlong_sentence_or_the_review_of_another_role() {
+        let orchestrate = std::fs::read_to_string(shipped().join("../skills/orchestrate/SKILL.md")).unwrap();
+        let roles = BUILT_IN.map(|role| (role, scratchcrew_base::prompts::load(&shipped(), role).unwrap().text));
+        for (role, text) in roles.iter().chain([&("orchestrator", orchestrate)]) {
+            let mut code = false;
+            for line in text.lines() {
+                code ^= line.trim_start().starts_with("```");
+                let words = line.split_whitespace().count();
+                assert!(code || words <= 100, "{role}: a paragraph of {words} words: {line}");
+                let sentences = line.replace(". ", ".\n").replace(": ", ":\n").replace("? ", "?\n");
+                for sentence in sentences.lines().filter(|_| !code) {
+                    let words = sentence.split_whitespace().count();
+                    assert!(words <= 40, "{role}: a sentence of {words} words: {sentence}");
+                }
+            }
+            assert!(text.matches("## This review").count() <= 1, "{role} gets the instructions of two kinds of review");
+        }
+    }
 }

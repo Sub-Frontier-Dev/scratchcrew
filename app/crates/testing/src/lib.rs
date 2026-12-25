@@ -1,6 +1,10 @@
 //! Helpers that the tests of the crate and of `app/tests` share. It owns the rule for a script
 //! that a test writes and then runs, the folder of a test, and the port that a test needs closed.
 
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -31,7 +35,7 @@ pub struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(prefix: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("{prefix}-{}", crate::paths::random_hex(8)));
+        let path = std::env::temp_dir().join(format!("{prefix}-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(&path).expect("a folder of a test");
         Folder(path.canonicalize().expect("a folder of a test"))
     }
@@ -67,13 +71,51 @@ pub fn closed_port() -> (tokio::net::TcpSocket, u16) {
     (socket, port)
 }
 
+/// Runs git in `folder` with a fixed author and gives what it printed. A test of a crate above the
+/// git wrapper builds its repositories with it.
+pub fn git(folder: &Path, arguments: &[&str]) -> Result<String> {
+    let output = Command::new("git").arg("-C").arg(folder).args(["-c", "user.name=t", "-c", "user.email=t@example.org"]).args(arguments).output().context("cannot run git")?;
+    if !output.status.success() {
+        bail!("git {} failed: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// A repository with one commit and a linked work tree at that commit, in a folder of its own:
+/// the folder, the repository, the work tree and the commit. The test removes the folder.
+pub fn repo_with_tree(name: &str) -> Result<(PathBuf, PathBuf, PathBuf, String)> {
+    let root = std::env::temp_dir().join(format!("scratchcrew-test-git-{name}-{}", scratchcrew_base::paths::random_hex(6)));
+    let (repo, tree) = (root.join("repo"), root.join("tree"));
+    std::fs::create_dir_all(&repo)?;
+    git(&repo, &["init", "-q"])?;
+    std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n")?;
+    std::fs::write(repo.join("b.txt"), "b\n")?;
+    git(&repo, &["add", "-A"])?;
+    git(&repo, &["commit", "-qm", "start"])?;
+    let start = git(&repo, &["rev-parse", "HEAD"])?;
+    git(&repo, &["worktree", "add", "-q", "-b", "scratchcrew/tree", &tree.to_string_lossy(), &start])?;
+    Ok((root, repo, tree, start))
+}
+
+/// Folders that a command left without write permission for the user, as an unpacked file
+/// system, a Go module cache or `chmod -R a-w` leave them, each with a file inside.
+pub fn leave_read_only_folders(root: &Path) -> Result<()> {
+    for (folder, mode) in [("rootfs/usr/sbin", 0o555), ("closed", 0o000), ("a/b", 0o500), ("a", 0o500)] {
+        let folder = root.join(folder);
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("file"), "x")?;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_script_starts_at_once_while_other_threads_fork() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-script-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-script-{}", scratchcrew_base::paths::random_hex(6)));
         // Threads that fork all the time, as other tests do.
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let forks: Vec<_> = (0..4)

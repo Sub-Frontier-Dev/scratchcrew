@@ -70,7 +70,7 @@ async fn site(counts: Arc<[AtomicUsize; 3]>) -> (u16, String) {
 
 #[test]
 fn a_second_get_comes_from_the_cache() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-web-cache-{}", scratchcrew::paths::random_hex(6)));
+    let dir = std::env::temp_dir().join(format!("scratchcrew-web-cache-{}", scratchcrew_base::paths::random_hex(6)));
     std::fs::create_dir_all(&dir).unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);

@@ -134,14 +134,15 @@ pub fn path() -> Option<PathBuf> {
         Some(v) if v == "none" => None,
         Some(v) if !v.is_empty() => Some(PathBuf::from(v)),
         _ => {
-            let state = std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).or_else(|| crate::paths::home().ok().map(|h| h.join(".local/state")))?;
+            let state =
+                std::env::var_os("XDG_STATE_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).or_else(|| scratchcrew_base::paths::home().ok().map(|h| h.join(".local/state")))?;
             Some(state.join("scratchcrew/events.jsonl"))
         }
     }
 }
 
 pub fn append(path: &Path, event: Event) -> std::io::Result<()> {
-    let line = Line { time: (crate::clock::now() * 1000.0).round() / 1000.0, event };
+    let line = Line { time: (scratchcrew_base::clock::now() * 1000.0).round() / 1000.0, event };
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

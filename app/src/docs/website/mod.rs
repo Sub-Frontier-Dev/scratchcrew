@@ -19,7 +19,7 @@ use super::sections::{self, Format};
 use super::store::Page;
 use super::{LEAST_PAGES, is_thin};
 use crate::fetch::{self, Failure};
-use crate::guard::Guard;
+use scratchcrew_base::guard::Guard;
 
 /// The name that a website sees, and that its rules can name.
 const AGENT: &str = "scratchcrew";

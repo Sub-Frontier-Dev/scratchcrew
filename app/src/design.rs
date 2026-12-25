@@ -5,8 +5,8 @@
 //! cannot tell whether the precedent is the closest one, or whether a sentence is a demand: the
 //! plan review asks that.
 
-use crate::code_marks;
 use crate::skeleton::{self, Measure};
+use scratchcrew_base::code_marks;
 
 /// The heading of the section in a plan, and of the lines in a skeleton.
 pub const SECTION: &str = "Design";

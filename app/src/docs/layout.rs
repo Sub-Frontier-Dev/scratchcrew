@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use super::choice::Pick;
 use crate::index::{Catalog, project_name, related};
-use crate::paths::hash;
+use scratchcrew_base::paths::hash;
 
 pub struct Layout {
     root: PathBuf,
@@ -96,7 +96,7 @@ impl Layout {
 
     /// A folder for a download, which only one job uses.
     pub fn part(&self, id: &str) -> PathBuf {
-        self.root.join(format!(".{id}.{}", crate::paths::random_hex(6)))
+        self.root.join(format!(".{id}.{}", scratchcrew_base::paths::random_hex(6)))
     }
 }
 

@@ -166,7 +166,33 @@ pub struct Indexer {
     /// elsewhere. False in the sandbox of a worker and for `scratchcrew index` by hand.
     pub providers_for_workers: bool,
     /// What the documentation index may reach.
-    pub online: crate::docs::Online,
+    pub online: Online,
+}
+
+/// The tools of the graph program in the set "basic", which a worker gets when its role names no
+/// larger set.
+pub const BASIC_GRAPH_TOOLS: [&str; 3] = ["search_graph", "get_code_snippet", "search_code"];
+
+/// True for a tool of the graph program in the set "basic", with or without the start `mcp__web__`.
+pub fn is_basic_tool(tool: &str) -> bool {
+    BASIC_GRAPH_TOOLS.contains(&tool.trim_start_matches("mcp__web__"))
+}
+
+/// What the index of the documentation may reach, from the settings. An `Indexer` carries it
+/// for the docs, which stand above the code index.
+#[derive(Debug, Clone, Default)]
+pub struct Online {
+    /// Private hosts that agents may open.
+    pub allow_hosts: Vec<String>,
+    pub context7: crate::config::Context7,
+    pub context7_key: Option<String>,
+}
+
+impl Online {
+    pub fn of(config: &crate::config::Config) -> Online {
+        let key = std::env::var(&config.docs.context7_key_env).ok().filter(|key| !key.trim().is_empty());
+        Online { allow_hosts: config.allow_hosts.clone(), context7: config.docs.context7, context7_key: key }
+    }
 }
 
 /// The copies in the cache `cache` that the repositories of `own` use, as `sandbox::Copies` asks
@@ -221,7 +247,7 @@ impl Indexer {
         Ok(Indexer {
             sandbox: Some(config.sandbox.of_role("")),
             secrets: config.secret_variables(),
-            online: crate::docs::Online::of(config),
+            online: Online::of(config),
             ..Indexer::from_env(provider::Providers::of_user()?)?
         })
     }

@@ -88,9 +88,6 @@ pub fn model_hosts(config: &Config) -> Vec<String> {
 
 const NO_PROXY: &str = "localhost,.localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10";
 
-/// The variables that name the proxy for the commands of a worker. `sandbox_net` reads them too.
-pub(crate) const PROXY_VARIABLES: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
-
 /// The variables that give the commands of a worker the proxy, with the hosts that go without it and
 /// the CA bundle for the common clients. The id of the worker is the user name of the proxy, so that
 /// the proxy counts the hits of each worker for `scratchcrew dash`. Empty if the proxy is off or does not
@@ -107,7 +104,7 @@ pub fn worker_env(config: &Config, worker: &str) -> Vec<(String, String)> {
     let proxy = format!("http://{worker}:x@{}", settings.listen);
     let no_proxy = std::iter::once(NO_PROXY.to_string()).chain(model_hosts(config)).collect::<Vec<_>>().join(",");
     let bundle = bundle.display().to_string();
-    let mut vars: Vec<(String, String)> = PROXY_VARIABLES.iter().map(|name| (name.to_string(), proxy.clone())).collect();
+    let mut vars: Vec<(String, String)> = crate::vars::PROXY.iter().map(|name| (name.to_string(), proxy.clone())).collect();
     vars.extend(["NO_PROXY", "no_proxy"].map(|name| (name.to_string(), no_proxy.clone())));
     vars.extend(BUNDLE_VARIABLES.map(|name| (name.to_string(), bundle.clone())));
     vars

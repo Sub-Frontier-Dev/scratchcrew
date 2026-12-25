@@ -697,17 +697,10 @@ fn wanted_code(code: Option<&str>) -> Vec<&str> {
 
 /// The tools of the graph program that find and read code. The others list the graphs or query
 /// their structure, which a worker with an exact task does not need.
-const BASIC_GRAPH_TOOLS: [&str; 3] = ["search_graph", "get_code_snippet", "search_code"];
-
-/// True for a tool of the graph program in the set "basic", with or without the start `mcp__web__`.
-pub(crate) fn is_basic(tool: &str) -> bool {
-    BASIC_GRAPH_TOOLS.contains(&tool.trim_start_matches("mcp__web__"))
-}
-
 /// True if the client gets this tool of the graph program.
 fn wants_graph_tool(code: Option<&str>, tool: &str) -> bool {
     let wanted = wanted_code(code);
-    wanted.contains(&"manage") || (wanted.contains(&"basic") && is_basic(tool))
+    wanted.contains(&"manage") || (wanted.contains(&"basic") && crate::index::is_basic_tool(tool))
 }
 
 /// The code tools that a client asks for, as [`tools_for`] reads them.
@@ -904,7 +897,7 @@ mod tests {
     #[test]
     fn a_coder_gets_the_tools_that_find_and_read_code_and_no_tool_that_lists_graphs() {
         let offered = |code: &str| -> Vec<&str> { GRAPH_TOOLS.into_iter().filter(|tool| wants_graph_tool(Some(code), tool)).collect() };
-        assert_eq!(offered("basic"), BASIC_GRAPH_TOOLS);
+        assert_eq!(offered("basic"), crate::index::BASIC_GRAPH_TOOLS);
         assert_eq!(offered("manage"), GRAPH_TOOLS);
         assert_eq!(offered("manage,short"), GRAPH_TOOLS);
         assert!(offered("short").is_empty() && offered("none").is_empty());

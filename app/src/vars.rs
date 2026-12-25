@@ -5,6 +5,10 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
+/// The variables that name the proxy for the commands of a worker. The web cache sets them, and
+/// the network of the sandbox reads them.
+pub const PROXY: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
+
 #[derive(Debug, Clone, Default)]
 pub struct Vars {
     /// None: the worker does not get the variable.

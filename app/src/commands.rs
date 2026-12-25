@@ -31,10 +31,10 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
     if docs {
         let tree = index::work_tree(&path)?;
         if library.is_empty() {
-            print!("{}", scratchcrew::docs::Docs::of(indexer.clone()).index_docs(&tree).await?);
+            print!("{}", scratchcrew_docs::Docs::of(indexer.clone()).index_docs(&tree).await?);
         }
         for library in &library {
-            print!("{}", scratchcrew::docs::Docs::of(indexer.clone()).index_asked(&tree, library).await?);
+            print!("{}", scratchcrew_docs::Docs::of(indexer.clone()).index_asked(&tree, library).await?);
         }
         return Ok(());
     }
@@ -244,12 +244,12 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
 pub(crate) async fn docs(config: &Config, question: &str, library: Option<&str>, section: Option<&str>) -> Result<String> {
     let indexer = for_worker(config, false)?;
     if let Some(section) = section {
-        return scratchcrew::docs::Docs::of(indexer).docs_section(section).await;
+        return scratchcrew_docs::Docs::of(indexer).docs_section(section).await;
     }
     let tree = index::work_tree(Path::new("."))?;
     let home = index::git_home(&tree)?;
     let catalogs = indexer.lookup_catalogs(Some(&tree), &home);
-    scratchcrew::docs::Docs::of(indexer).search_docs(&catalogs, &home, question, library, scratchcrew::docs::SHOWN).await
+    scratchcrew_docs::Docs::of(indexer).search_docs(&catalogs, &home, question, library, scratchcrew_docs::SHOWN).await
 }
 
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {

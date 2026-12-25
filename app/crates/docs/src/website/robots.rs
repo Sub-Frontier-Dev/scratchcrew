@@ -4,7 +4,7 @@ use std::time::Duration;
 
 /// What the rules say to scratchcrew.
 #[derive(Debug, Default)]
-pub struct Robots {
+pub(crate) struct Robots {
     /// Starts of paths, with whether the site lets programs read them.
     rules: Vec<(String, bool)>,
     /// The time that the site wants between two requests.
@@ -23,7 +23,7 @@ struct Rules {
 
 impl Robots {
     /// The rules for `agent`, else those for all programs.
-    pub fn parse(text: &str, agent: &str) -> Robots {
+    pub(crate) fn parse(text: &str, agent: &str) -> Robots {
         let (mut groups, mut sitemaps): (Vec<Rules>, Vec<String>) = (Vec::new(), Vec::new());
         let mut names_agents = false;
         for line in text.lines() {
@@ -62,7 +62,7 @@ impl Robots {
     }
 
     /// True if the site lets scratchcrew read a path. The longest rule that fits counts.
-    pub fn allows(&self, path: &str) -> bool {
+    pub(crate) fn allows(&self, path: &str) -> bool {
         let fitting = self.rules.iter().filter(|(rule, _)| fits(rule, path));
         fitting.max_by_key(|(rule, allows)| (rule.len(), *allows)).is_none_or(|(_, allows)| *allows)
     }

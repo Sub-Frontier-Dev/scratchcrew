@@ -11,7 +11,7 @@ use scratchcrew_index::index::provider::Origin;
 /// An entry of the list `sources.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Listed {
+pub(crate) struct Listed {
     #[serde(rename = "for")]
     libraries: Vec<String>,
     devdocs: Option<String>,
@@ -24,7 +24,7 @@ pub struct Listed {
 
 impl Listed {
     /// True if the list says on purpose that the library has no pages to look for.
-    pub fn has_none(&self) -> bool {
+    pub(crate) fn has_none(&self) -> bool {
         self.none
     }
 }
@@ -36,7 +36,7 @@ struct File {
 }
 
 /// The list of a person, then the one of `scratchcrew`.
-pub fn lists(own: Option<&str>) -> Result<Vec<Listed>> {
+pub(crate) fn lists(own: Option<&str>) -> Result<Vec<Listed>> {
     let read = |text: &str, name: &str| toml::from_str::<File>(text).map(|f| f.docs).with_context(|| format!("cannot read {name}"));
     let mut all = own.map(|text| read(text, "docs.toml in the settings folder")).transpose()?.unwrap_or_default();
     all.extend(read(include_str!("sources.toml"), "the list of documentations")?);
@@ -44,7 +44,7 @@ pub fn lists(own: Option<&str>) -> Result<Vec<Listed>> {
 }
 
 /// The entry of a library, by its name or by its repository.
-pub fn listed<'a>(lists: &'a [Listed], library: &Origin) -> Option<&'a Listed> {
+pub(crate) fn listed<'a>(lists: &'a [Listed], library: &Origin) -> Option<&'a Listed> {
     let name = format!("{}:{}", library.ecosystem, library.name);
     let place = library.repository.as_deref().and_then(|r| r.strip_prefix("https://"));
     lists.iter().find(|entry| entry.libraries.iter().any(|wanted| is_like(wanted, &name) || place.is_some_and(|p| is_like(wanted, p))))
@@ -54,7 +54,7 @@ pub fn listed<'a>(lists: &'a [Listed], library: &Origin) -> Option<&'a Listed> {
 /// repository has this name, such as `gradle` for `github.com/gradle/gradle`. People chose these
 /// entries, and a package registry can have any package under a well-known name. None if no
 /// entry or more than one has the name.
-pub fn address_of(lists: &[Listed], name: &str) -> Option<String> {
+pub(crate) fn address_of(lists: &[Listed], name: &str) -> Option<String> {
     let named = |place: &&str| place.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(name));
     let mut places: Vec<&str> = lists.iter().flat_map(|entry| &entry.libraries).map(String::as_str).filter(|l| l.contains('/') && !l.contains([':', '*'])).filter(named).collect();
     places.sort_unstable();
@@ -75,7 +75,7 @@ fn is_like(pattern: &str, text: &str) -> bool {
 
 /// A documentation to download.
 #[derive(Debug, Clone)]
-pub enum Pick {
+pub(crate) enum Pick {
     DevDocs {
         doc: Doc,
         skip: Vec<String>,
@@ -95,7 +95,7 @@ pub enum Pick {
 /// DevDocs has the finished pages, so it wins if its version fits. Else the repository has the pages
 /// at the exact version, and an older or newer DevDocs is better than nothing. A website comes last,
 /// as it rarely says which version it describes.
-pub fn picks(library: &Origin, entry: Option<&Listed>, docs: &[Doc]) -> Vec<Pick> {
+pub(crate) fn picks(library: &Origin, entry: Option<&Listed>, docs: &[Doc]) -> Vec<Pick> {
     if entry.is_some_and(|e| e.has_none()) {
         return Vec::new();
     }

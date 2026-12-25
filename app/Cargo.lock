@@ -2699,6 +2699,7 @@ dependencies = [
  "rustls-native-certs",
  "scratchcrew-base",
  "scratchcrew-config",
+ "scratchcrew-docs",
  "scratchcrew-index",
  "scratchcrew-plan",
  "scratchcrew-providers",
@@ -2754,6 +2755,32 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "scratchcrew-docs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "dom_smoothie",
+ "futures-util",
+ "reqwest",
+ "ring",
+ "roxmltree",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-index",
+ "scratchcrew-providers",
+ "scratchcrew-testing",
+ "scratchcrew-web",
+ "serde",
+ "serde_json",
+ "tantivy",
+ "tokio",
+ "toml",
+ "url",
+ "zip",
 ]
 
 [[package]]

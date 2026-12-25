@@ -1,0 +1,35 @@
+[package]
+name = "scratchcrew-docs"
+description = "The documentation of the libraries of a repository: what is fetched, where it lies, and the search in it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dom_smoothie.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+roxmltree.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+scratchcrew-index.workspace = true
+scratchcrew-providers.workspace = true
+scratchcrew-web.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tantivy.workspace = true
+tokio.workspace = true
+toml.workspace = true
+url.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+scratchcrew-testing.workspace = true

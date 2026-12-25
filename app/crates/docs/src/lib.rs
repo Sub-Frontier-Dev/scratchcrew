@@ -2,6 +2,16 @@
 //! library does not answer, such as how its parts are meant to be used. A job in the background
 //! downloads the documentation of each direct library once for each version, from the first source of
 //! `choice` that has it. A search then works without the network.
+//!
+//! This crate owns the store of documentation: its layout, its search index and its sources. Its
+//! type `Docs` holds the code index whose cache and catalogs it works on. The code index below it
+//! knows nothing of it but the trait `index::DocStore`, which `ForIndex` implements. The commands
+//! `scratchcrew docs` and `scratchcrew index --docs` and the MCP server use this crate, and
+//! `setup::index` gives it to the index of the settings.
+
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
 
 mod asked;
 mod choice;

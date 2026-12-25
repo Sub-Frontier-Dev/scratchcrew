@@ -30,7 +30,7 @@ const PAUSE: u64 = 3600;
 
 /// A library in the collection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Found {
+pub(crate) struct Found {
     /// `/owner/name` of a repository, or a name below one of [`SITES`].
     id: String,
     #[serde(default)]
@@ -52,14 +52,14 @@ const SECOND_HAND: [&str; 2] = ["/websites/deepwiki", "/websites/rs_"];
 
 /// Where the documentation of a library is.
 #[derive(Debug, PartialEq)]
-pub enum Place {
+pub(crate) enum Place {
     Repository(String),
     Website(String),
 }
 
 /// An answer to a question.
 #[derive(Debug, PartialEq)]
-pub struct Answer {
+pub(crate) struct Answer {
     /// The address for people of what answered.
     pub address: String,
     /// The version that it is about, if the collection has the one of the library.
@@ -80,7 +80,7 @@ struct Refused {
     until: u64,
 }
 
-pub struct Client {
+pub(crate) struct Client {
     service: String,
     key: Option<String>,
     cache: PathBuf,
@@ -118,7 +118,7 @@ fn about<'a>(results: &'a [Found], library: &Origin) -> Vec<&'a Found> {
 
 /// Texts of which the documentation of a library holds one: its repository or its full name. A title
 /// alone is no proof, as unrelated projects share short names.
-pub fn proof(library: &Origin) -> Vec<String> {
+pub(crate) fn proof(library: &Origin) -> Vec<String> {
     let repository = library.repository.as_deref().and_then(|r| r.strip_prefix("https://"));
     let is_full = |name: &str| name.contains(['.', '/']);
     let name = Some(library.name.as_str()).filter(|n| is_full(n));
@@ -146,13 +146,13 @@ fn common(text: &str) -> Option<Url> {
 }
 
 impl Client {
-    pub fn new(cache: PathBuf, key: Option<String>) -> Client {
+    pub(crate) fn new(cache: PathBuf, key: Option<String>) -> Client {
         let service = std::env::var("SCRATCHCREW_CONTEXT7_URL").ok().filter(|v| !v.is_empty()).unwrap_or(SERVICE.into());
         Client { service, key, cache }
     }
 
     /// The places that can have the documentation of a library, best first.
-    pub async fn places(&self, library: &Origin) -> Result<Vec<Place>> {
+    pub(crate) async fn places(&self, library: &Origin) -> Result<Vec<Place>> {
         let results = self.search(library).await?;
         let mut places = Vec::new();
         // Each website costs one more request, and the first ones are the best.
@@ -168,7 +168,7 @@ impl Client {
     }
 
     /// The text that the service has for a question about a library.
-    pub async fn answer(&self, library: &Origin, question: &str) -> Result<Option<Answer>> {
+    pub(crate) async fn answer(&self, library: &Origin, question: &str) -> Result<Option<Answer>> {
         let results = self.search(library).await?;
         let Some(found) = about(&results, library).into_iter().next() else { return Ok(None) };
         let id = pinned(found, library);

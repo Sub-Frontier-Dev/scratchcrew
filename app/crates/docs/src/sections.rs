@@ -4,14 +4,14 @@
 
 /// A part of a page under one heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Section {
+pub(crate) struct Section {
     /// The headings above it and its own, from the top of the page.
     pub trail: Vec<String>,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Format {
+pub(crate) enum Format {
     Markdown,
     AsciiDoc,
     Rst,
@@ -19,7 +19,7 @@ pub enum Format {
 
 impl Format {
     /// By the ending of a file name. None for a file that is no documentation.
-    pub fn of(path: &str) -> Option<Format> {
+    pub(crate) fn of(path: &str) -> Option<Format> {
         match path.rsplit_once('.')?.1 {
             "md" | "mdx" | "markdown" => Some(Format::Markdown),
             "adoc" | "asciidoc" => Some(Format::AsciiDoc),
@@ -35,7 +35,7 @@ const LEAST: usize = 40;
 const MOST: usize = 6000;
 
 /// The sections of a page. `page` is the name of the page, for the text before its first heading.
-pub fn split(text: &str, format: Format, page: &str) -> Vec<Section> {
+pub(crate) fn split(text: &str, format: Format, page: &str) -> Vec<Section> {
     let mut page = Page { found: Vec::new(), trail: Vec::new(), name: page.to_string(), text: String::new() };
     match format {
         Format::Markdown | Format::AsciiDoc => by_mark(text, format, &mut page),

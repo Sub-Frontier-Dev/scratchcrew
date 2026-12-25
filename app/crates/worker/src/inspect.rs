@@ -97,7 +97,7 @@ fn minutes(seconds: f64) -> String {
     format!("{} min", scratchcrew_base::whole((seconds / 60.0).round()))
 }
 
-pub(crate) fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
+pub fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
     let task = match (worker.task_no, worker.task.as_str()) {
         (Some(n), _) => format!("task {n}"),
         (None, t) if !t.is_empty() => t.to_string(),
@@ -191,7 +191,7 @@ pub fn show(id: &str, messages: usize) -> Result<String> {
 }
 
 /// The line of `worker` and its last `messages` messages of `said`, at the time `at`.
-pub(crate) fn shown(worker: &WorkerView, said: &serde_json::Value, at: f64, messages: usize, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
+pub fn shown(worker: &WorkerView, said: &serde_json::Value, at: f64, messages: usize, children: &std::collections::HashMap<u32, Vec<u32>>) -> String {
     let mut out = describe(worker, at, children);
     let list = said.as_array().cloned().unwrap_or_default();
     out += &format!("The last {} of {} messages:\n", messages.min(list.len()), list.len());
@@ -234,7 +234,7 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
 }
 
 /// What `scratchcrew worker ID --note` prints after it stopped the turn of the worker `id`.
-pub(crate) fn noted(id: &str) -> String {
+pub fn noted(id: &str) -> String {
     format!("Stopped the turn of worker {id}. Its session goes on with the note.\n")
 }
 

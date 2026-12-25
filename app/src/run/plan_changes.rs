@@ -17,11 +17,11 @@ impl Runner<'_> {
     /// there, as an earlier run of the plan acted on those.
     pub(super) fn look_at_plan_changes(&mut self) {
         let Ok(text) = std::fs::read_to_string(self.answers_file()) else { return };
-        let count = crate::ask::count(&text);
+        let count = scratchcrew_worker::ask::count(&text);
         let seen = self.state.plan_answers_seen.replace(count).unwrap_or(count);
-        let entries = crate::ask::numbered_after(&text, 0);
+        let entries = scratchcrew_worker::ask::numbered_after(&text, 0);
         for (number, entry) in entries.iter().filter(|(number, _)| usize::try_from(*number).is_ok_and(|n| n > seen)) {
-            let named = crate::plan_change::fixed_tasks_of(entry).into_iter().filter(|n| self.state.tasks.contains_key(n));
+            let named = scratchcrew_worker::plan_change::fixed_tasks_of(entry).into_iter().filter(|n| self.state.tasks.contains_key(n));
             self.state.plan_changes_pending.extend(named.map(|task| (task, *number)));
         }
         for (task, number) in std::mem::take(&mut self.state.plan_changes_pending) {
@@ -41,14 +41,14 @@ impl Runner<'_> {
 
     fn plan_change_of_merged(&mut self, n: u64, answer: &str) {
         let head = answer.lines().next().unwrap_or_default().trim_start_matches(['#', ' ']).to_string();
-        let change = crate::plan_change::change_of(answer).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        let change = scratchcrew_worker::plan_change::change_of(answer).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         let notes = match scratchcrew_base::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
             Ok(notes) => notes,
             Err(e) => return self.log(&format!("task {n}: {head} changes it after its merge, and the note for it cannot be read: {e:#}")),
         };
         if self.config.run.fix_merged_after_plan_change {
             self.task(n).reopen(notes.get("task-reopened", &[("TEXT", answer)]));
-            self.event(crate::events::Event::State { id: None, task_no: n, state: State::Fix.name() });
+            self.event(scratchcrew_worker::events::Event::State { id: None, task_no: n, state: State::Fix.name() });
             self.log(&format!("task {n}: {head} changes it after its merge, so one more worker makes the change"));
             return;
         }

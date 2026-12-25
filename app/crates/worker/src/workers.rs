@@ -16,10 +16,9 @@ mod wait;
 
 pub use served::Served;
 pub use session::{Call, Doing};
-pub(crate) use session::{Request, Session, Started, parse_session, read_session_file, session_file};
-#[cfg(test)]
-pub(crate) use state::QUIET;
-pub use state::{WorkerState, quiet_after};
+pub use session::{Request, Session, Started};
+pub(crate) use session::{parse_session, read_session_file, session_file};
+pub use state::{QUIET, WorkerState, quiet_after};
 pub use wait::Wait;
 
 use crate::events::{self, Event, Line};
@@ -46,20 +45,20 @@ fn epoch(time: SystemTime) -> f64 {
     time.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-pub(crate) use scratchcrew_base::clock::now;
+pub use scratchcrew_base::clock::now;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Worker {
-    pub(crate) id: String,
+pub struct Worker {
+    pub id: String,
     pub(crate) parent: Option<String>,
     /// A worker started it with a tool, and no event tells of it.
     pub(crate) helper: bool,
-    pub(crate) role: String,
+    pub role: String,
     pub(crate) model: String,
     pub(crate) task: String,
-    pub(crate) task_no: Option<u64>,
+    pub task_no: Option<u64>,
     pub(crate) worktree: String,
-    pub(crate) plan: Option<String>,
+    pub plan: Option<String>,
     pub(crate) start: f64,
     pub(crate) end: Option<f64>,
     pub(crate) status: Option<i64>,
@@ -206,7 +205,7 @@ fn ended(worker: &mut Worker, time: f64, end: &events::End) {
 }
 
 /// The counts of the code index notes in the end event of a worker.
-pub(crate) const INDEX_COUNTS: [&str; 5] = ["index_lookups", "hand_reads", "index_notes", "notes_followed", "notes_ignored"];
+pub const INDEX_COUNTS: [&str; 5] = ["index_lookups", "hand_reads", "index_notes", "notes_followed", "notes_ignored"];
 
 impl Worker {
     fn ran_at(&self, time: f64) -> bool {
@@ -303,7 +302,7 @@ struct Read {
     session: Arc<Session>,
 }
 
-pub(crate) fn name_of(path: &str) -> String {
+pub fn name_of(path: &str) -> String {
     Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path).to_string()
 }
 
@@ -347,7 +346,7 @@ impl Workers {
         Workers { events, sessions, since, quiet, cache: Mutex::new(HashMap::new()) }
     }
 
-    pub(crate) fn quiet(&self) -> Duration {
+    pub fn quiet(&self) -> Duration {
         self.quiet
     }
 
@@ -387,7 +386,7 @@ impl Workers {
         found
     }
 
-    pub(crate) fn workers(&self) -> (Vec<Worker>, HashMap<String, Arc<Session>>) {
+    pub fn workers(&self) -> (Vec<Worker>, HashMap<String, Arc<Session>>) {
         let mut workers = from_events(self.events());
         let since = self.since.or_else(|| workers.iter().map(|w| w.start).reduce(f64::min)).unwrap_or(now() - 86400.0);
         let files = self.session_files(since - 60.0);
@@ -452,7 +451,7 @@ impl Workers {
         by_id
     }
 
-    pub(crate) fn requests<'a>(worker: &Worker, session: Option<&'a Arc<Session>>) -> Vec<&'a Request> {
+    pub fn requests<'a>(worker: &Worker, session: Option<&'a Arc<Session>>) -> Vec<&'a Request> {
         let Some(session) = session else { return Vec::new() };
         let end = worker.end.unwrap_or(f64::MAX);
         session.requests.iter().filter(|r| r.done >= worker.start - SLACK && r.sent <= end + SLACK).collect()
@@ -460,7 +459,7 @@ impl Workers {
 
     /// The view of each worker at the time `at`. A wait needs the states of the nested workers, so a
     /// worker that waits gets its view again with the wait.
-    pub(crate) fn views(workers: &[Worker], sessions: &HashMap<String, Arc<Session>>, at: f64, quiet: Duration) -> Vec<WorkerView> {
+    pub fn views(workers: &[Worker], sessions: &HashMap<String, Arc<Session>>, at: f64, quiet: Duration) -> Vec<WorkerView> {
         let mut views: Vec<WorkerView> = workers.iter().map(|w| Self::view(w, sessions.get(&w.id), at, quiet, None)).collect();
         let waits: Vec<Option<Wait>> = views.iter().zip(workers).map(|(view, worker)| wait::of(view, worker.alive(), &views)).collect();
         for ((view, worker), wait) in views.iter_mut().zip(workers).zip(waits) {

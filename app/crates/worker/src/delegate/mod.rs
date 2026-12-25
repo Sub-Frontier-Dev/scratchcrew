@@ -4,19 +4,19 @@
 //! run`, `scratchcrew plan make` and `scratchcrew ask` start it as a process of its own (`command`).
 
 mod finish;
-pub(crate) use finish::FAILED;
+pub use finish::FAILED;
 mod input;
 pub mod models;
 mod own_checks;
 mod planner;
 mod review;
 mod sandbox;
-pub(crate) mod session;
+pub mod session;
 mod settings;
 pub mod shell;
 mod stop;
-pub(crate) mod turns;
-pub(crate) use turns::{ACCOUNT_REFUSED, NO_SERVICE, unserved};
+pub mod turns;
+pub use turns::{ACCOUNT_REFUSED, NO_SERVICE, unserved};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

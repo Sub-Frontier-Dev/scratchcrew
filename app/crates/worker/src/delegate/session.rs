@@ -19,7 +19,7 @@ pub(super) struct Usage {
 
 impl Usage {
     /// The counts by their names in the event log (`events::USAGE`).
-    pub fn named(&self) -> [(&'static str, u64); 4] {
+    pub(crate) fn named(&self) -> [(&'static str, u64); 4] {
         let [requests, input, output, cached] = crate::events::USAGE;
         [(requests, self.requests), (input, self.input), (output, self.output), (cached, self.cached)]
     }
@@ -42,7 +42,7 @@ fn text(folder: &Path) -> Result<String> {
 
 /// The newest session in the folder `sessions` whose text holds `mark`. A session that cannot be
 /// read is passed over, as another worker may write it now.
-pub(crate) fn find(sessions: &Path, mark: &str) -> Option<String> {
+pub fn find(sessions: &Path, mark: &str) -> Option<String> {
     let mut folders: Vec<_> = std::fs::read_dir(sessions)
         .ok()?
         .flatten()

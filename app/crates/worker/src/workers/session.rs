@@ -20,7 +20,7 @@ pub(super) fn is_main(name: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Request {
+pub struct Request {
     pub sent: f64,
     pub done: f64,
     pub model: String,
@@ -36,7 +36,7 @@ pub(crate) struct Request {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Session {
+pub struct Session {
     pub id: String,
     pub cwd: String,
     pub created: f64,
@@ -135,7 +135,7 @@ impl Doing {
 
 /// The start of a helper, as the session of its parent records it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Started {
+pub struct Started {
     pub child: String,
     pub time: f64,
     pub tool: String,

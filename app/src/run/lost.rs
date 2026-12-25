@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::Runner;
 use super::state::{Job, Kind};
-use crate::events::Start;
+use scratchcrew_worker::events::Start;
 
 /// A start event can come a little before the job that the run recorded.
 const SLACK_SECS: f64 = 60.0;
@@ -67,14 +67,14 @@ fn recovery(found: Found) -> Recovery {
 /// holds its mark. A session folder that is gone counts as none.
 fn session_of(start: &Start) -> Option<String> {
     let sessions = Path::new(start.sessions.as_deref()?);
-    let id = start.session.clone().or_else(|| crate::delegate::session::find(sessions, start.mark.as_deref()?))?;
+    let id = start.session.clone().or_else(|| scratchcrew_worker::delegate::session::find(sessions, start.mark.as_deref()?))?;
     sessions.join(&id).is_dir().then_some(id)
 }
 
 impl Runner<'_> {
     fn recovery_of(&self, job: &Job) -> Recovery {
         let (Some(events), Some(id)) = (&self.events, &job.worker) else { return Recovery::Fresh(Why::NoEventLog) };
-        let start = crate::events::start_of(events, id, job.started - SLACK_SECS);
+        let start = scratchcrew_worker::events::start_of(events, id, job.started - SLACK_SECS);
         let found = Found {
             start: start.as_ref(),
             worktree_exists: start.as_ref().and_then(|s| s.worktree.as_deref()).is_some_and(|tree| Path::new(tree).is_dir()),

@@ -296,7 +296,7 @@ impl Runner<'_> {
         if let Some(role) = role {
             task.role = role.into();
         }
-        self.event(crate::events::Event::State { id: None, task_no: n, state: state::State::Fix.name() });
+        self.event(scratchcrew_worker::events::Event::State { id: None, task_no: n, state: state::State::Fix.name() });
         self.log(&format!("task {n}: the orchestrator opens the merged task again for one more worker"));
         Ok(())
     }

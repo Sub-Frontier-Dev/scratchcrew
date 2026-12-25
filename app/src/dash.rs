@@ -17,9 +17,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
 use crewhand_protocol::Lenient;
 use scratchcrew_base::thinking::{Lengths, Split, Thinking};
+use scratchcrew_worker::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
 use tokio_util::sync::CancellationToken;
 
 use crate::run::folder::RunFolder;
@@ -36,7 +36,7 @@ pub struct Sources {
     pub orchestrator: Option<PathBuf>,
     pub since: Option<f64>,
     pub web_cache: Option<PathBuf>,
-    /// See [`crate::workers::quiet_after`].
+    /// See [`scratchcrew_worker::workers::quiet_after`].
     pub quiet: Duration,
 }
 
@@ -415,7 +415,7 @@ mod tests {
         assert!(serde_json::from_str::<OwnRecord>("{}").unwrap().kind.0.is_none());
     }
     use crate::run::state::State;
-    use crate::workers::QUIET;
+    use scratchcrew_worker::workers::QUIET;
 
     #[test]
     fn a_task_of_the_plan_shows_the_state_that_scratchcrew_run_gave_it() {

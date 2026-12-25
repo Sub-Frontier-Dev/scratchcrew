@@ -2710,6 +2710,7 @@ dependencies = [
  "scratchcrew-testing",
  "scratchcrew-web",
  "scratchcrew-webcache",
+ "scratchcrew-worker",
  "serde",
  "serde_json",
  "tantivy",
@@ -2958,6 +2959,29 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "scratchcrew-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crewhand-protocol",
+ "regex",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-index",
+ "scratchcrew-plan",
+ "scratchcrew-sandbox",
+ "scratchcrew-setup",
+ "scratchcrew-testing",
+ "scratchcrew-web",
+ "scratchcrew-webcache",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

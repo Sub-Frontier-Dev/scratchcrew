@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::{Json, Router, routing::post};
-use scratchcrew::crewhand;
 use scratchcrew_base::prompts::{Code, Files, Persona};
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::Role;
 use scratchcrew_config::schedule::{Choice, choose, given};
+use scratchcrew_worker::crewhand;
 use serde_json::{Value, json};
 
 /// A scheduler that gives the replies one after another and records each demand.
@@ -147,7 +147,7 @@ fn persona(role: &str, code: Code) -> Persona {
 /// The models part of the config of crewhand of a planner, as `scratchcrew delegate` writes it.
 fn part(config: &Config, main: &Choice, helpers: &[crewhand::Helper], persona: &Persona, skills: Option<&Path>, loaded: &[(Persona, Option<PathBuf>)]) -> Value {
     let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
-    let m = scratchcrew::crewhand::Models {
+    let m = scratchcrew_worker::crewhand::Models {
         config,
         main,
         helpers,
@@ -160,7 +160,7 @@ fn part(config: &Config, main: &Choice, helpers: &[crewhand::Helper], persona: &
         resume_later: true,
         web: None,
     };
-    serde_json::to_value(scratchcrew::crewhand::models(&m).unwrap()).unwrap()
+    serde_json::to_value(scratchcrew_worker::crewhand::models(&m).unwrap()).unwrap()
 }
 
 #[tokio::test]

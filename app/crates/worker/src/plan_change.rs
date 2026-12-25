@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn a_running_worker_gets_each_new_answer_that_changes_its_task_once() {
         let root = scratchcrew_testing::Folder::new("plan-change");
-        let (run, worker_dir, answers) = (RunDir(root.0.join("run")), Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), root.0.join("plan.answers.md"));
+        let (run, worker_dir, answers) = (RunDir(root.0.join("run")), Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), root.0.join("plan.answers.md"));
         std::fs::create_dir_all(&run.0).unwrap();
         let entry = |n: usize, task: u64, role: &str, change: &str| {
             crate::ask::entry(n, role, Some(&task.to_string()), "Which?", &format!("Status: done\n\nAnswer: (a).\n\nPlan change: {change}"))

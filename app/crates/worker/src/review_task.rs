@@ -179,7 +179,7 @@ pub fn from_plan(plan_file: &Path, number: u64, checklist: Option<&str>) -> (Opt
 mod tests {
     use super::*;
 
-    const TEMPLATE: &str = include_str!("../../worker/prompts/task-review.md");
+    const TEMPLATE: &str = include_str!("../../../../worker/prompts/task-review.md");
 
     #[test]
     fn a_review_gets_the_checklist_lines_of_its_task_as_the_plan_check_reads_them() {
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_summary_of_the_reviews_says_what_the_caller_does() {
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         assert!(summary(&worker_dir, 1, None).unwrap().contains("Review 1 of the task-reviewer gave no report."));
         let remains = summary(&worker_dir, 2, Some("worktree: /w\nmust fix: x\nVerdict: fix first")).unwrap();
         assert!(remains.contains("After 2 reviews, these findings remain. Send the task back with them.\n\nmust fix: x"), "{remains}");

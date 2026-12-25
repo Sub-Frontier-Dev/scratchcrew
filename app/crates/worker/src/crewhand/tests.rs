@@ -4,7 +4,7 @@ use super::*;
 use crate::harness::{Mode, Switches, Worker};
 
 fn shipped() -> PathBuf {
-    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap()
+    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap()
 }
 
 fn choice(config: &Config, role: &str) -> Choice {
@@ -573,7 +573,7 @@ fn the_worker_part_is_written_as_the_stored_text() {
     let run = run_dir("manage");
     let text = neutral(&worker_part(&run, true), &run);
     std::fs::remove_dir_all(&run).unwrap();
-    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/crewhand-worker-part.json");
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/crewhand-worker-part.json");
     if std::env::var_os("SCRATCHCREW_WRITE_EXPECTED").is_some() {
         std::fs::write(&stored, &text).unwrap();
     }

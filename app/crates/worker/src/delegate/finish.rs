@@ -21,7 +21,7 @@ use scratchcrew_plan::report::{self, Outcome};
 pub(super) const USAGE: &str = "scratchcrew-usage: ";
 /// The first line that a worker that failed adds to its error output. What the harness wrote stands
 /// above it, and `scratchcrew run` reads the cause of the failure from there.
-pub(crate) const FAILED: &str = "scratchcrew-failed: ";
+pub const FAILED: &str = "scratchcrew-failed: ";
 
 /// The most changed files that a failed worker lists.
 const LISTED: usize = 40;

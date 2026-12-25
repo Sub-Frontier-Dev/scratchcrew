@@ -418,7 +418,7 @@ async fn programs(report: &mut Report, config: Option<&Config>) {
     let podman = run("podman", &["--version"]).await;
     let compose = if matches!(podman, Run::Output(_)) { run("podman", &["compose", "version"]).await } else { Run::Missing };
     report.add_all(containers(&podman, &compose));
-    let crewhand_bin = crate::harness::Switches::from_env().map_or_else(|_| "crewhand".to_string(), |switches| switches.crewhand_bin);
+    let crewhand_bin = scratchcrew_worker::harness::Switches::from_env().map_or_else(|_| "crewhand".to_string(), |switches| switches.crewhand_bin);
     report.add(crewhand(&crewhand_bin, &run(&crewhand_bin, &["--version"]).await));
 }
 

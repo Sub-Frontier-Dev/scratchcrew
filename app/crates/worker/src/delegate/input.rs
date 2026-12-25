@@ -272,7 +272,7 @@ mod tests {
             let found = basis(role, plan);
             assert_eq!(found.as_ref().map(|(name, value)| (*name, value.as_str())), expected, "{role}");
         }
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let brief = note(&worker_dir, "plan-brief", "/r/plan.md").unwrap();
         assert!(brief.contains("`scratchcrew plan brief /r/plan.md`") && !brief.contains("PLAN"), "{brief}");
         let task = note(&worker_dir, "task-basis", "").unwrap();
@@ -299,7 +299,7 @@ mod tests {
         for (role, expected) in cases {
             assert_eq!(decides_tests(role), expected, "{role}");
         }
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let text = note(&worker_dir, "tests-lean", "").unwrap();
         assert!(text.starts_with("Note of the harness:") && text.contains("setting `tests` of `[plan]`"), "{text}");
     }
@@ -321,7 +321,7 @@ mod tests {
         for (role, tree, expected) in cases {
             assert_eq!(reviews_change(role).then(|| base_commit(&tree)), expected, "{role} in {tree:?}");
         }
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let text = note(&worker_dir, "base-code", "HEAD~1").unwrap();
         assert!(text.contains("is the commit `HEAD~1`.") && text.contains("run `git show HEAD~1:<path>`.") && !text.contains("{TEXT}"), "{text}");
     }

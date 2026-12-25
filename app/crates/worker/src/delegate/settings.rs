@@ -40,7 +40,7 @@ pub(super) struct Settings {
 }
 
 impl Settings {
-    pub fn from_env() -> Result<Settings> {
+    pub(crate) fn from_env() -> Result<Settings> {
         Settings::read(|name| std::env::var(name).ok())
     }
 
@@ -76,21 +76,21 @@ impl Settings {
 
     /// The plan that the worker can ask about: PLAN, the task file that its task is cut out of, or
     /// the plan of a session that goes on.
-    pub fn asked_plan(&self, task_file: &Path) -> Option<PathBuf> {
+    pub(crate) fn asked_plan(&self, task_file: &Path) -> Option<PathBuf> {
         self.plan.clone().or_else(|| self.task_no.map(|_| task_file.to_path_buf())).or_else(|| self.ask_plan.clone())
     }
 
     /// The task of the worker in that plan.
-    pub fn plan_task(&self) -> Option<u64> {
+    pub(crate) fn plan_task(&self) -> Option<u64> {
         self.task_no.or(self.ask_task_no)
     }
 
-    pub fn any_task_no(&self) -> Option<String> {
+    pub(crate) fn any_task_no(&self) -> Option<String> {
         self.plan_task().map(|n| n.to_string())
     }
 
     /// The file with the task of the worker: the task file, or the part of it that TASK_NO names.
-    pub fn task_part(&self, task_file: &Path, run: &RunDir) -> Result<PathBuf> {
+    pub(crate) fn task_part(&self, task_file: &Path, run: &RunDir) -> Result<PathBuf> {
         let Some(number) = self.task_no else { return Ok(task_file.to_path_buf()) };
         let plan = std::fs::read_to_string(task_file).with_context(|| format!("cannot read {}", task_file.display()))?;
         let Some(part) = scratchcrew_plan::plan::task_section(&plan, number) else {

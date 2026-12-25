@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::{Doing, Session, Worker};
 
 /// A worker that lives and has no new record in its session for this long is quiet.
-pub(crate) const QUIET: Duration = Duration::from_secs(1800);
+pub const QUIET: Duration = Duration::from_secs(1800);
 /// The variable that sets the quiet time in seconds, in place of [`QUIET`].
 const QUIET_VAR: &str = "SCRATCHCREW_QUIET";
 
@@ -62,7 +62,7 @@ impl WorkerState {
 
 impl WorkerState {
     /// The process of the worker runs: it works, it is quiet, or it waits.
-    pub(crate) fn lives(&self) -> bool {
+    pub fn lives(&self) -> bool {
         match self {
             WorkerState::Running | WorkerState::Waiting | WorkerState::Quiet { .. } => true,
             WorkerState::Lost | WorkerState::Done | WorkerState::Failed => false,

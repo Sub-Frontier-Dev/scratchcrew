@@ -6,13 +6,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
-use scratchcrew::take as staging;
 use scratchcrew_config::config;
 use scratchcrew_config::config::Config;
 use scratchcrew_index::index::{self, Indexer};
 use scratchcrew_sched::config::SchedConfig;
 use scratchcrew_sched::serve::Scheduler;
 use scratchcrew_serve as server;
+use scratchcrew_worker::take as staging;
 
 use crate::cli::PlanAction;
 
@@ -168,8 +168,8 @@ pub(crate) async fn scheduler(dir: &Path, file: Option<PathBuf>) -> Result<()> {
 
 pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
     let crate::cli::DashArgs { listen, events, sessions, scheduler, orchestrator, since, web_cache } = cli;
-    let events = events.or_else(scratchcrew::events::path);
-    let sessions = sessions.or_else(scratchcrew::workers::sessions_folder).context("no sessions folder: set HOME or SCRATCHCREW_WORKER_HOME")?;
+    let events = events.or_else(scratchcrew_worker::events::path);
+    let sessions = sessions.or_else(scratchcrew_worker::workers::sessions_folder).context("no sessions folder: set HOME or SCRATCHCREW_WORKER_HOME")?;
     let dash = scratchcrew::dash::Dash::new(scratchcrew::dash::Sources {
         events,
         sessions,
@@ -177,7 +177,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
         orchestrator,
         since,
         web_cache: web_cache.or_else(|| Some(scratchcrew_base::paths::state_dir().ok()?.join(scratchcrew_webcache::webcache::stats::FILE))),
-        quiet: scratchcrew::workers::quiet_after()?,
+        quiet: scratchcrew_worker::workers::quiet_after()?,
     });
     let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!("dashboard at http://{listen}/");

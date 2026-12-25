@@ -15,7 +15,7 @@ const AT: f64 = 2_000_000_000.0;
 const PLAN: &str = "{RUN}/plan.md";
 
 fn worker_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
 }
 
 /// The default settings. Without `reviews_after`, no review of the iteration and no final review

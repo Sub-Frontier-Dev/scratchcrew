@@ -5,5 +5,5 @@
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
 fn main() {
-    std::process::exit(scratchcrew::skill_eval::main());
+    std::process::exit(scratchcrew_skill_eval::main());
 }

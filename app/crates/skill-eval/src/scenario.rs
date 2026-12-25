@@ -53,7 +53,7 @@ pub(crate) struct Replies {
 
 impl Replies {
     /// The first reply for the call `argv` in the phase `phase`.
-    pub fn reply_for(&self, phase: &str, argv: &[String]) -> Option<&Reply> {
+    pub(crate) fn reply_for(&self, phase: &str, argv: &[String]) -> Option<&Reply> {
         self.reply.iter().find(|r| r.phase.as_deref().is_none_or(|p| p == phase) && Pattern { call: r.call.clone(), with: r.with.clone() }.matches(argv))
     }
 }
@@ -195,7 +195,7 @@ pub(crate) enum Check {
 }
 
 impl Check {
-    pub fn what(&self) -> &str {
+    pub(crate) fn what(&self) -> &str {
         match self {
             Check::Called { what, .. }
             | Check::NotCalled { what, .. }
@@ -236,7 +236,7 @@ fn glob(pattern: &str, text: &str) -> bool {
 }
 
 impl Pattern {
-    pub fn matches(&self, argv: &[String]) -> bool {
+    pub(crate) fn matches(&self, argv: &[String]) -> bool {
         let words = words(argv);
         let call: Vec<&str> = self.call.split_whitespace().collect();
         if words.len() < call.len() || words.iter().zip(&call).any(|(w, c)| w != c) {
@@ -249,7 +249,7 @@ impl Pattern {
 
 impl Scenario {
     /// The scenario in `file`, with the replies, the checks and the files of `common.toml` next to it.
-    pub fn load(file: &Path) -> Result<Scenario> {
+    pub(crate) fn load(file: &Path) -> Result<Scenario> {
         let text = std::fs::read_to_string(file).with_context(|| format!("cannot read the scenario {}", file.display()))?;
         let mut scenario: Scenario = toml::from_str(&text).with_context(|| format!("invalid scenario {}", file.display()))?;
         let common_file = file.with_file_name(COMMON);
@@ -269,7 +269,7 @@ impl Scenario {
         Ok(scenario)
     }
 
-    pub fn replies(&self) -> Replies {
+    pub(crate) fn replies(&self) -> Replies {
         Replies { reply: self.reply.clone() }
     }
 }

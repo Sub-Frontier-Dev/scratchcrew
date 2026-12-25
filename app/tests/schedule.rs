@@ -177,13 +177,15 @@ async fn the_models_part_names_the_models_and_the_helpers() {
     assert_eq!(endpoint["retry"]["max"], 10);
     assert_eq!(endpoint["idle_timeout_ms"], 1_500_000);
     assert_eq!(endpoint["base_url"], "http://127.0.0.1:4000/v1");
-    // The scout shares the model of the planner, and adds its effort name to it.
-    assert_eq!(part["models"][0]["efforts"], json!({"low": "low", "max": "xhigh", "minimal": "none", "off": null}));
+    // The scout runs on the model of the planner, and each of the two has an entry with its own effort names.
+    let entry = |n: usize| (part["models"][n]["name"].as_str(), part["models"][n]["id"].as_str());
+    assert_eq!((entry(0), &part["models"][0]["efforts"]), ((Some("planner"), Some("big")), &json!({"low": "low", "max": "xhigh", "off": null})));
+    assert_eq!((entry(1), &part["models"][1]["efforts"]["minimal"]), ((Some("scout"), Some("big")), &json!("none")));
     // Without its own settings, the code researcher uses the model of the researcher.
-    assert_eq!(part["models"][1]["id"], "researcher");
-    assert_eq!((part["agent"]["model"].as_str(), part["agent"]["effort"].as_str()), (Some("big"), Some("max")));
+    assert_eq!(entry(2), (Some("code-researcher"), Some("researcher")));
+    assert_eq!((part["agent"]["model"].as_str(), part["agent"]["effort"].as_str()), (Some("planner"), Some("max")));
     let roles = &part["helpers"]["roles"];
-    assert_eq!((roles[0]["tool"].as_str(), roles[0]["model"].as_str(), roles[0]["effort"].as_str()), (Some("start_scout"), Some("big"), Some("minimal")));
+    assert_eq!((roles[0]["tool"].as_str(), roles[0]["model"].as_str(), roles[0]["effort"].as_str()), (Some("start_scout"), Some("scout"), Some("minimal")));
     assert_eq!(roles[1]["tool"], "start_code_researcher");
     assert_eq!(part["helpers"]["max_active"], 8);
     // A window below a fixed spare room of 65536 tokens still gets its history shortened.

@@ -3,15 +3,20 @@
 //! `scratchcrew plan revise` run the commands before any coder starts, in a copy of the repository and in
 //! the sandbox of the role of each task that rests on the fact. A fact that does not hold goes back to
 //! the planner as an error of the plan.
+//!
+//! A plan comes back several times: after each answer of its planner and after each review. A proof
+//! that held is kept in the cache folder for the commit of the repository, so that a later call
+//! runs only the commands that are new or that failed.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 
 use scratchcrew_base::code_marks;
-use scratchcrew_base::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
+use scratchcrew_base::git::{Tree, TreeKind, add_worktree, commit_of, remove_worktree, worktrees_folder};
 use scratchcrew_config::config::Sandbox;
 use scratchcrew_plan::plan::{Heading, numbers, parse_plan, sections};
 use scratchcrew_plan::plan_check::Findings;
@@ -24,6 +29,9 @@ pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
 const SECONDS: u64 = 120;
 /// The most facts of a plan, so that the proofs end within minutes.
 const MOST: usize = 12;
+/// How long a proof that held stays good for the same commit. The computer can change in that
+/// time, such as an image that somebody removes, so the time is short.
+const KEPT_SECONDS: u64 = 3600;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fact {
@@ -127,6 +135,50 @@ fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
     Some(format!("{why}. The end of its output: {}", if last.is_empty() { "nothing" } else { &last }))
 }
 
+/// A proof that held: the command, the settings of the sandbox that it ran in, and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeptProof {
+    sandbox: String,
+    command: String,
+    output: String,
+    at: u64,
+}
+
+/// The proofs that held for one commit of a repository, as the file in the cache folder holds them.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Kept {
+    commit: String,
+    proofs: Vec<KeptProof>,
+}
+
+impl Kept {
+    /// The proofs that still count: those of this commit that are not older than `KEPT_SECONDS`.
+    fn good(self, commit: &str, now: u64) -> Vec<KeptProof> {
+        if self.commit != commit {
+            return Vec::new();
+        }
+        self.proofs.into_iter().filter(|p| now.saturating_sub(p.at) <= KEPT_SECONDS).collect()
+    }
+
+    fn file(repo: &Path) -> Result<PathBuf> {
+        let name = scratchcrew_base::paths::hash(repo.as_os_str().as_encoded_bytes());
+        Ok(scratchcrew_base::paths::cache_dir()?.join("facts").join(format!("{name:016x}.json")))
+    }
+
+    fn read(repo: &Path, commit: &str, now: u64) -> Result<Vec<KeptProof>> {
+        let text = std::fs::read_to_string(Kept::file(repo)?)?;
+        Ok(serde_json::from_str::<Kept>(&text)?.good(commit, now))
+    }
+
+    fn write(repo: &Path, commit: &str, proofs: Vec<KeptProof>) -> Result<()> {
+        let file = Kept::file(repo)?;
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        Ok(std::fs::write(file, serde_json::to_string(&Kept { commit: commit.to_string(), proofs })?)?)
+    }
+}
+
 /// Runs a command in the sandbox of a role: `run(role, command)`.
 type Run<'a> = &'a dyn Fn(&str, &str) -> Result<Outcome>;
 
@@ -137,11 +189,38 @@ pub struct Proofs<'a> {
     sandbox: Sandbox,
     /// By the settings of the sandbox and the command: two roles with the same settings get the same answer.
     done: RefCell<HashMap<(String, String), Outcome>>,
+    /// When each proof that held ran.
+    held_at: RefCell<HashMap<(String, String), u64>>,
 }
 
 impl<'a> Proofs<'a> {
     pub fn new(sandbox: Sandbox, run: Run<'a>) -> Proofs<'a> {
-        Proofs { run, sandbox, done: RefCell::default() }
+        Proofs { run, sandbox, done: RefCell::default(), held_at: RefCell::default() }
+    }
+
+    /// The proofs with those that held in an earlier call: their commands do not run again.
+    pub fn with_kept(sandbox: Sandbox, run: Run<'a>, kept: Vec<KeptProof>) -> Proofs<'a> {
+        let proofs = Proofs::new(sandbox, run);
+        for proof in kept {
+            let key = (proof.sandbox, proof.command);
+            proofs.held_at.borrow_mut().insert(key.clone(), proof.at);
+            proofs.done.borrow_mut().insert(key, Outcome { status: 0, output: proof.output });
+        }
+        proofs
+    }
+
+    /// The proofs that held, to keep for a later call. One that ran in this call has the time `now`.
+    pub fn held(&self, now: u64) -> Vec<KeptProof> {
+        let held_at = self.held_at.borrow();
+        let mut held: Vec<KeptProof> = self
+            .done
+            .borrow()
+            .iter()
+            .filter(|(_, outcome)| outcome.status == 0)
+            .map(|(key, outcome)| KeptProof { sandbox: key.0.clone(), command: key.1.clone(), output: outcome.output.clone(), at: held_at.get(key).copied().unwrap_or(now) })
+            .collect();
+        held.sort_by(|a, b| (&a.command, &a.sandbox).cmp(&(&b.command, &b.sandbox)));
+        held
     }
 
     fn outcome(&self, role: &str, command: &str) -> Result<Outcome> {
@@ -225,7 +304,19 @@ pub fn with_proofs<T>(sandbox: &Sandbox, check: impl FnOnce(&Proofs) -> T) -> T 
         }
         copy.as_ref().map(|copy| copy.run(role, command)).context("no copy of the repository")?
     };
-    check(&Proofs::new(sandbox.clone(), &run))
+    // The proofs of an earlier call only save time, so a file that is missing or broken means none.
+    let repo = Path::new(".").canonicalize().ok();
+    let commit = repo.as_ref().and_then(|repo| commit_of(&Tree::of(repo, repo).ok()?, "HEAD").ok());
+    let now = scratchcrew_base::clock::now_secs();
+    let kept = repo.as_ref().zip(commit.as_ref()).and_then(|(repo, commit)| Kept::read(repo, commit, now).ok()).unwrap_or_default();
+    let proofs = Proofs::with_kept(sandbox.clone(), &run, kept);
+    let checked = check(&proofs);
+    if let (Some(repo), Some(commit)) = (repo, commit)
+        && let Err(error) = Kept::write(&repo, &commit, proofs.held(now))
+    {
+        eprintln!("scratchcrew: cannot keep the proofs of the facts, so a later call proves them again: {error:#}");
+    }
+    checked
 }
 
 #[cfg(test)]
@@ -294,6 +385,56 @@ mod tests {
         assert!(found.warnings[0].contains("Nobody proved the fact `broken`: no sandbox"), "{:?}", found.warnings);
         proofs.check(&text, &mut Findings::default());
         assert_eq!(runs.borrow().iter().filter(|c| *c == "old").count(), 1);
+    }
+
+    #[test]
+    fn a_proof_that_held_is_kept_for_a_later_call_and_a_failed_one_runs_again() {
+        let runs = RefCell::new(Vec::new());
+        let fixed = RefCell::new(false);
+        let run = |_: &str, command: &str| {
+            runs.borrow_mut().push(command.to_string());
+            match command {
+                "image" if !*fixed.borrow() => Ok(Outcome { status: 1, output: String::new() }),
+                "broken" => anyhow::bail!("no sandbox"),
+                _ => Ok(Outcome { status: 0, output: "ok\n".into() }),
+            }
+        };
+        let text = |more: &str| {
+            plan(&format!("{HEAD}| it builds | 1 | `build` | `ok` |\n| the image is there | 2 | `image` | status 0 |\n| a sandbox | 1 | `broken` | status 0 |\n{more}"))
+        };
+        // The first call of a plan runs each command.
+        let first = Proofs::new(Sandbox::default(), &run);
+        first.check(&text(""), &mut Findings::default());
+        let held = first.held(1000);
+        assert_eq!(held.iter().map(|p| (p.command.as_str(), p.output.as_str(), p.at)).collect::<Vec<_>>(), [("build", "ok\n", 1000)], "only the proof that held");
+        // A later call, after somebody loaded the image and the planner added a fact: the proof that
+        // held does not run, the one that failed and the one that could not start run again, and so does the new one.
+        *fixed.borrow_mut() = true;
+        runs.borrow_mut().clear();
+        let later = Proofs::with_kept(Sandbox::default(), &run, held);
+        let mut found = Findings::default();
+        later.check(&text("| a new fact | 2 | `new` | status 0 |\n"), &mut found);
+        assert_eq!(*runs.borrow(), ["image", "broken", "new"]);
+        assert_eq!(found.errors, Vec::<String>::new());
+        let times: Vec<(String, u64)> = later.held(2000).into_iter().map(|p| (p.command, p.at)).collect();
+        assert_eq!(times, [("build".to_string(), 1000), ("image".to_string(), 2000), ("new".to_string(), 2000)], "a kept proof keeps its time");
+        // A kept proof still answers to the expected text of its fact.
+        let mut found = Findings::default();
+        Proofs::with_kept(Sandbox::default(), &run, later.held(2000)).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n")), &mut found);
+        assert!(found.errors[0].contains("`build` gave no `done`"), "{:?}", found.errors);
+    }
+
+    #[test]
+    fn kept_proofs_count_for_their_commit_and_for_an_hour() {
+        let proof = |command: &str, at: u64| KeptProof { sandbox: "{}".into(), command: command.into(), output: String::new(), at };
+        let kept = || Kept { commit: "abc".into(), proofs: vec![proof("fresh", 9000), proof("at the limit", 9000 - KEPT_SECONDS), proof("old", 9000 - KEPT_SECONDS - 1)] };
+        let names = |proofs: Vec<KeptProof>| proofs.into_iter().map(|p| p.command).collect::<Vec<_>>();
+        assert_eq!(names(kept().good("abc", 9000)), ["fresh", "at the limit"]);
+        assert_eq!(names(kept().good("def", 9000)), Vec::<String>::new(), "another commit can build in another way");
+        assert_eq!(names(kept().good("abc", 100)), ["fresh", "at the limit", "old"], "a clock that went back drops nothing");
+        // The file holds what `good` reads.
+        let text = serde_json::to_string(&kept()).unwrap();
+        assert_eq!(names(serde_json::from_str::<Kept>(&text).unwrap().good("abc", 9000)), ["fresh", "at the limit"]);
     }
 
     #[test]

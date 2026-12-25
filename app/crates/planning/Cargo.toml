@@ -17,3 +17,5 @@ scratchcrew-config.workspace = true
 scratchcrew-plan.workspace = true
 scratchcrew-sandbox.workspace = true
 scratchcrew-worker.workspace = true
+serde.workspace = true
+serde_json.workspace = true

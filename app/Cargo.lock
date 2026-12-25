@@ -2843,6 +2843,8 @@ dependencies = [
  "scratchcrew-plan",
  "scratchcrew-sandbox",
  "scratchcrew-worker",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

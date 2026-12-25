@@ -4,9 +4,9 @@
 use anyhow::Result;
 use clap::Parser;
 
-use scratchcrew::ctl;
 use scratchcrew_config::config::Config;
 use scratchcrew_index::index;
+use scratchcrew_ops::ctl;
 
 mod cli;
 mod commands;
@@ -35,7 +35,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     // The doctor reads the settings file itself, so that it can say what is wrong with it.
     if matches!(cli.command, Task::Doctor) {
-        std::process::exit(scratchcrew::doctor::run_checks().await);
+        std::process::exit(scratchcrew_ops::doctor::run_checks().await);
     }
     if let Some(done) = without_settings(&cli.command) {
         std::process::exit(done?);

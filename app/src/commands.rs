@@ -170,7 +170,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
     let crate::cli::DashArgs { listen, events, sessions, scheduler, orchestrator, since, web_cache } = cli;
     let events = events.or_else(scratchcrew_worker::events::path);
     let sessions = sessions.or_else(scratchcrew_worker::workers::sessions_folder).context("no sessions folder: set HOME or SCRATCHCREW_WORKER_HOME")?;
-    let dash = scratchcrew::dash::Dash::new(scratchcrew::dash::Sources {
+    let dash = scratchcrew_ops::dash::Dash::new(scratchcrew_ops::dash::Sources {
         events,
         sessions,
         scheduler,
@@ -183,7 +183,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
     tracing::info!("dashboard at http://{listen}/");
     let cancel = CancellationToken::new();
     tokio::spawn(stop_on_signal(cancel.clone()));
-    scratchcrew::dash::serve(dash, listener, cancel).await
+    scratchcrew_ops::dash::serve(dash, listener, cancel).await
 }
 
 pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {

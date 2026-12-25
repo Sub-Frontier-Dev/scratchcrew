@@ -2701,6 +2701,7 @@ dependencies = [
  "scratchcrew-config",
  "scratchcrew-docs",
  "scratchcrew-index",
+ "scratchcrew-ops",
  "scratchcrew-plan",
  "scratchcrew-planning",
  "scratchcrew-providers",
@@ -2810,6 +2811,30 @@ dependencies = [
  "tracing",
  "url",
  "zip",
+]
+
+[[package]]
+name = "scratchcrew-ops"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "crewhand-protocol",
+ "reqwest",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-index",
+ "scratchcrew-plan",
+ "scratchcrew-run",
+ "scratchcrew-sandbox",
+ "scratchcrew-setup",
+ "scratchcrew-webcache",
+ "scratchcrew-worker",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
 ]
 
 [[package]]

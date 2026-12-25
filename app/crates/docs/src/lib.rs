@@ -443,7 +443,7 @@ impl Docs {
         let Some(library) = library.filter(|_| !found.is_enough && self.index.online.context7 == Context7::Full) else { return Ok(found.text) };
         let tree = asked::tree_of(catalogs, home);
         let asking = self.answer_of_context7(&tree, library, question, shown);
-        let other = match tokio::time::timeout(asked::LONGEST_WAIT.saturating_sub(begun.elapsed()), asking).await {
+        let other = match tokio::time::timeout(asked::longest_wait().saturating_sub(begun.elapsed()), asking).await {
             Ok(Ok(Some(text))) => text,
             Ok(Ok(None)) => return Ok(found.text),
             Ok(Err(e)) => format!("Nothing from context7 either: {}.\n", index::short(&format!("{e:#}"))),

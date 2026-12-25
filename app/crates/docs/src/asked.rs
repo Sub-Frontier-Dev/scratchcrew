@@ -18,7 +18,14 @@ use scratchcrew_index::index::{self, Catalog, related, source};
 
 /// How long a question waits for a documentation that is not here yet. The worker harness ends a tool
 /// call after 120 seconds.
-pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(110);
+const LONGEST_WAIT: Duration = Duration::from_secs(110);
+
+/// The wait of `LONGEST_WAIT`, or the seconds of `SCRATCHCREW_DOCS_WAIT`. A caller without the
+/// limit of a tool call, such as a test, sets a long time, so that its answer does not depend on
+/// how fast the computer fetches.
+pub(super) fn longest_wait() -> Duration {
+    std::env::var("SCRATCHCREW_DOCS_WAIT").ok().and_then(|v| v.trim().parse().ok()).map_or(LONGEST_WAIT, Duration::from_secs)
+}
 /// After this time, a library without documentation is looked up again: a server can have been away.
 const TRY_AGAIN: Duration = Duration::from_secs(600);
 
@@ -126,14 +133,14 @@ impl Docs {
         index::read_json(&self.docs().asked(home)).unwrap_or_default()
     }
 
-    /// Fetch the documentation of a library and wait for it, but not longer than [`LONGEST_WAIT`].
+    /// Fetch the documentation of a library and wait for it, but not longer than [`longest_wait`].
     pub(super) async fn wait_for_asked(&self, tree: &Path, home: &Path, library: &str) -> Waited {
         let Some(mut job) = self.index.start_asked(tree, library) else { return Waited::Off };
         let lock = self.docs().asked_job(home, &plain(library));
-        let start = tokio::time::Instant::now();
+        let (start, longest) = (tokio::time::Instant::now(), longest_wait());
         // A job ends at once if another one fetches the same library, and that one holds the lock.
         while !matches!(job.try_wait(), Ok(Some(_))) || related::running(&lock) {
-            if start.elapsed() > LONGEST_WAIT {
+            if start.elapsed() > longest {
                 return Waited::StillRunning;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;

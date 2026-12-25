@@ -140,7 +140,7 @@ fn revise_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const PLAN: &str = include_str!("../tests/data/plan-tickets.md");
+    const PLAN: &str = include_str!("../../../tests/data/plan-tickets.md");
     use scratchcrew_plan::plan_check::Findings;
 
     const SESSION: &str = "<!-- scratchcrew-session session-old /w/repo /w/goal.md -->";
@@ -173,7 +173,7 @@ mod tests {
         let mark = done.map(|rounds| format!("<!-- scratchcrew-revisions {rounds} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{SESSION}\n{mark}", PLAN.trim_end())).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
-        let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         config.plan.review_rounds = most;
         let answer = format!("Status: done\n\n{}\n{}", task_7(), findings(&[ROW_1, ROW_2]));
         let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()));
@@ -205,7 +205,7 @@ mod tests {
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let block = |rounds: u32| format!("<!-- scratchcrew-revisions {rounds} -->\n<!-- scratchcrew-parts 5 -->\n{SESSION}\n");
         std::fs::write(&review, REVIEW).unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let echoes = ["<!-- scratchcrew-revisions 0 -->\n", "<!-- scratchcrew-parts 99 -->\n", "<!-- scratchcrew-session session-other / /etc/x -->\n"];
         for echo in echoes {
             std::fs::write(&plan, format!("{}\n{}", PLAN.trim_end(), block(2))).unwrap();
@@ -236,7 +236,7 @@ mod tests {
         let old_check = Findings { warnings: vec!["OLD-CHECK".into()], ..Findings::default() }.section();
         std::fs::write(&plan, format!("{}\n{old_check}\n{SESSION}\n", PLAN.trim_end())).unwrap();
         std::fs::write(&review, review_text).unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let (mut steps, mut texts) = (Vec::new(), Vec::new());
         let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, session| {
             let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("plan.").trim_end_matches(".md").to_string();
@@ -259,7 +259,7 @@ mod tests {
         let (head, tasks) = PLAN.split_at(PLAN.find("## Task ").unwrap());
         std::fs::write(&plan, format!("{head}{}{tasks}\n{SESSION}\n", model(latch))).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let mut texts = Vec::new();
         let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, _| {
             let text = std::fs::read_to_string(task).unwrap();
@@ -287,7 +287,7 @@ mod tests {
         let mark = parts.map(|n| format!("<!-- scratchcrew-parts {n} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
         std::fs::write(&review, review_text).unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let added = task_7().replace("## Task 7: Session tracker", "## Task 10: Session tracker again").replace("Depends on: 1", "Depends on: 7");
         let mut texts = Vec::new();
         let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |task, _| {
@@ -348,7 +348,7 @@ mod tests {
         std::fs::write(&plan, format!("{PLAN}\n{SESSION}\n")).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
         std::fs::write(&checklist, "- C1 the scan. Check: run it against a real server where possible.\n").unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let error = revise_with(&config, &plan, &review, Some(&checklist), &no_proofs(), &mut |_, _| panic!("no planner starts")).unwrap_err().to_string();
         std::fs::remove_dir_all(dir).unwrap();
         assert!(error.contains("- C1: \"where possible\""), "{error}");
@@ -413,7 +413,7 @@ mod tests {
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         std::fs::write(&plan, PLAN).unwrap();
         std::fs::write(&review, "Status: done\n\n- must fix: the header is wrong.\n\n**Verdict:** fix first\n").unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let mut asked = 0;
         let result = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| {
             asked += 1;

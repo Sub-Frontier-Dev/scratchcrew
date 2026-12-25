@@ -2702,6 +2702,7 @@ dependencies = [
  "scratchcrew-docs",
  "scratchcrew-index",
  "scratchcrew-plan",
+ "scratchcrew-planning",
  "scratchcrew-providers",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
@@ -2820,6 +2821,18 @@ dependencies = [
  "scratchcrew-base",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scratchcrew-planning"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-plan",
+ "scratchcrew-sandbox",
+ "scratchcrew-worker",
 ]
 
 [[package]]

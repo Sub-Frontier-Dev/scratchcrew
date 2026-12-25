@@ -259,7 +259,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     }
     let id = settings.id.clone().unwrap_or_else(|| format!("w-{}-{}", scratchcrew_base::clock::now_secs(), std::process::id()));
     vars.set("SCRATCHCREW_WORKER", &id);
-    for (name, value) in crate::webcache::worker_env(config, &id) {
+    for (name, value) in scratchcrew_webcache::webcache::worker_env(config, &id) {
         vars.set(&name, value);
     }
     let is_checkout = settings.worktree.as_ref().is_some_and(|tree| tree.canonicalize().ok() == repo.canonicalize().ok());

@@ -286,7 +286,7 @@ fn other_copy(view: &scratchcrew::sandbox::View, tool: &str, arguments: &serde_j
 fn fetch_hint(command: &str) -> Result<i32> {
     let tool = scratchcrew::index::Indexer::from_env(Default::default())?.tool;
     if !scratchcrew::index::memory::refuses_jobs(&tool) {
-        for hint in scratchcrew::source_fetch::hints(command) {
+        for hint in scratchcrew_webcache::source_fetch::hints(command) {
             println!("{hint}");
         }
     }

@@ -140,8 +140,8 @@ impl Dash {
     }
 
     fn web_cache(&self, list: &mut [Value]) -> Value {
-        let Some(counts) = self.sources.web_cache.as_deref().and_then(crate::webcache::stats::read) else { return Value::Null };
-        let mut run = crate::webcache::stats::Counts::default();
+        let Some(counts) = self.sources.web_cache.as_deref().and_then(scratchcrew_webcache::webcache::stats::read) else { return Value::Null };
+        let mut run = scratchcrew_webcache::webcache::stats::Counts::default();
         for w in list.iter_mut() {
             let Some(mine) = w["id"].as_str().and_then(|id| counts.workers.get(id)) else { continue };
             let c = mine.counts;

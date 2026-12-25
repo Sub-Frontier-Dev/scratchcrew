@@ -470,18 +470,7 @@ mod tests {
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();
-        (
-            Shared {
-                store,
-                stats,
-                bypass: vec!["models.example".into()],
-                public,
-                refuse_source_downloads: true,
-                graph_tool: PathBuf::new(),
-                index_refuses_jobs: crate::index::memory::refuses_jobs,
-            },
-            dir,
-        )
+        (Shared { store, stats, bypass: vec!["models.example".into()], public, refuse_source_downloads: true, graph_tool: PathBuf::new(), index_refuses_jobs: |_| false }, dir)
     }
 
     #[tokio::test]

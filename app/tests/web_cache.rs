@@ -14,7 +14,7 @@ use hudsucker::hyper_util::rt::TokioIo;
 use hudsucker::rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use hudsucker::rustls::ServerConfig;
 use hudsucker::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-use scratchcrew::webcache::{self, Options, store::Limits};
+use scratchcrew_webcache::webcache::{self, Options, store::Limits};
 use tokio_util::sync::CancellationToken;
 
 /// A site at https://localhost:PORT. It counts the requests for each path.

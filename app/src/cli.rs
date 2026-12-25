@@ -140,7 +140,8 @@ pub(crate) enum Task {
     /// Start one worker in the repository of this folder
     ///
     /// It builds the code index, makes a work tree for a worker that writes, starts the worker and
-    /// prints its report. A worker that writes first prints "worktree: PATH".
+    /// prints its report. A worker that writes first prints "worktree: PATH". If the model server
+    /// did not take back the earlier reasoning of the worker, a last line says so.
     #[command(after_long_help = DELEGATE_VARIABLES)]
     Delegate(scratchcrew_worker::delegate::Call),
     /// Run one check command in the work tree WORK of the repository REPO, in the sandbox of a worker

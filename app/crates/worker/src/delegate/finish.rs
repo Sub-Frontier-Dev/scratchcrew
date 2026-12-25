@@ -35,6 +35,8 @@ pub(super) struct End<'a> {
     pub started: Instant,
     /// The hard limit, as a person reads it.
     pub limit: String,
+    /// The table of the settings that names the model server of the role.
+    pub server: String,
 }
 
 pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, setup: events::Setup) -> Event {
@@ -67,14 +69,15 @@ pub(super) fn finish(worker: &Worker, session: &Session, end: &End) -> Result<i3
     if session.status != 0 {
         eprintln!("{FAILED}status={}", session.status);
     }
-    print_report(worker, session, end)?;
+    let replay_note = replay_note(worker, session, end);
+    print_report(worker, session, end, replay_note.as_deref())?;
     let kept = keep_change(worker);
     let used = session.id.as_ref().and_then(|id| session::usage(end.sessions, id, end.records_before).ok());
     if let Some(used) = &used {
         let counts = used.named().map(|(name, count)| format!("{name}={count}")).join(" ");
         eprintln!("{USAGE}role={} {counts}", worker.role());
     }
-    record(worker, session, end, used)?;
+    record(worker, session, end, used, replay_note)?;
     explain(worker, session, end);
     if let Some(commit) = kept.filter(|_| session.status != 0) {
         eprintln!("changed files in {}:", worker.work.display());
@@ -84,7 +87,20 @@ pub(super) fn finish(worker: &Worker, session: &Session, end: &End) -> Result<i3
     Ok(session.status)
 }
 
-fn print_report(worker: &Worker, session: &Session, end: &End) -> Result<()> {
+/// The line for the orchestrator when the model server did not take back the earlier reasoning of
+/// the worker. The line is a hint, so a note file that cannot be read only costs the line.
+fn replay_note(worker: &Worker, session: &Session, end: &End) -> Option<String> {
+    let replay = session.replay.as_ref()?;
+    match Parts::load(&worker.worker_dir, "notes.md") {
+        Ok(notes) => crate::replay::line(&notes, worker.role(), &end.server, &worker.id, replay),
+        Err(error) => {
+            eprintln!("warning: the line on the reasoning that the model server dropped is missing: {error:#}");
+            None
+        }
+    }
+}
+
+fn print_report(worker: &Worker, session: &Session, end: &End, replay_note: Option<&str>) -> Result<()> {
     let settings = worker.settings;
     if let Some(id) = session.id.as_ref().filter(|_| worker.role() == planner::ROLE && settings.session.is_none() && session.status == 0) {
         // `scratchcrew ask` reads this line from the plan and continues the session.
@@ -97,6 +113,9 @@ fn print_report(worker: &Worker, session: &Session, end: &End) -> Result<()> {
         say(&review_task::summary(&worker.worker_dir, review.rounds, review.last.as_deref())?)?;
     }
     say(&questions(worker, end.answers_before)?)?;
+    if let Some(note) = replay_note {
+        say(&format!("\n{note}\n"))?;
+    }
     if session.status == 0 && worker.place.keeps_change() {
         say(&input::checks(worker))?;
     }
@@ -139,7 +158,7 @@ fn keep_change(worker: &Worker) -> Option<String> {
     })
 }
 
-fn record(worker: &Worker, session: &Session, end: &End, used: Option<Usage>) -> Result<()> {
+fn record(worker: &Worker, session: &Session, end: &End, used: Option<Usage>, replay_note: Option<String>) -> Result<()> {
     let mut counts = events::counts_file(&worker.run.index_counts());
     counts.extend(used.iter().flat_map(Usage::named).map(|(name, count)| (name.to_string(), count.into())));
     let word = report::status_word(&session.report);
@@ -149,13 +168,23 @@ fn record(worker: &Worker, session: &Session, end: &End, used: Option<Usage>) ->
         seconds: Some(end.started.elapsed().as_secs()),
         session: session.id.clone(),
         report: Some(word).filter(|w| !w.is_empty()),
+        reasoning_replay: replay_note.is_some().then(|| session.replay.clone()).flatten(),
+        replay_note,
         counts,
     }));
     let Some(file) = &worker.settings.result else { return Ok(()) };
     let (role, work) = (worker.role(), worker.work.display().to_string());
     let outcome = Outcome::of(
         &session.report,
-        &report::Worker { role, exit: session.status, session: session.id.as_deref(), worktree: &work, worker: &worker.id, server: session.server.as_ref() },
+        &report::Worker {
+            role,
+            exit: session.status,
+            session: session.id.as_deref(),
+            worktree: &work,
+            worker: &worker.id,
+            server: session.server.as_ref(),
+            replay: session.replay.as_ref(),
+        },
     );
     std::fs::write(file, serde_json::to_string(&outcome)?).with_context(|| format!("cannot write the result file {}", file.display()))
 }

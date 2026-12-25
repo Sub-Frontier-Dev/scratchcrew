@@ -75,6 +75,15 @@ pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
     set.or(usual).filter(|to| to != role && scratchcrew_plan::plan::ROLES.contains(&to.as_str()))
 }
 
+/// The table of the settings file that names a model server, as a person writes it: the endpoint
+/// that a role names, or `[llm]`.
+pub fn server_table(endpoint: Option<&str>) -> String {
+    match endpoint {
+        Some(name) => format!("[endpoints.{name}]"),
+        None => "[llm]".to_string(),
+    }
+}
+
 /// Whether the history of a request holds the reasoning of the earlier answers, with the words of crewhand.
 pub use crewhand_protocol::config::ReasoningHistory;
 /// One field or a list of fields for the reasoning, and the field of the output limit, with the

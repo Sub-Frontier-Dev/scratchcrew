@@ -294,6 +294,8 @@ Decide each one as soon as `scratchcrew wait` shows it.
 
 `scratchcrew wait` also shows a worker that has worked more than twice the timebox of its task. That is no escalation: look into it with `scratchcrew worker ID`, and step in only if it goes in circles, waits on a command that hangs, or misses a fact that you can give it.
 
+A line can say that the model server of a role did not take back the earlier reasoning of a worker. That is no escalation either. Name the role and its endpoint in your report to the user, and do not give the same work to that server again.
+
 Do not wait for the end of the run, because tasks that depend on it wait too.
 
 #### Give your decisions

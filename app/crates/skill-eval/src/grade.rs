@@ -22,6 +22,8 @@ pub(crate) struct Evidence {
     /// The folders of the work folder that a check names, before and after the attempt.
     pub before: BTreeMap<String, Files>,
     pub after: BTreeMap<String, Files>,
+    /// The last answer of the agent to the user.
+    pub report: String,
 }
 
 /// The end of one turn of crewhand, in its JSON output.
@@ -119,6 +121,10 @@ fn failure(check: &Check, evidence: &Evidence) -> Result<Option<String>> {
             };
             (!changed.is_empty()).then(|| format!("changed: {}", changed.join(", ")))
         }
+        Check::ReportSays { all, .. } => {
+            let report = evidence.report.to_lowercase();
+            all.iter().find(|text| !report.contains(&text.to_lowercase())).map(|text| format!("the last answer does not say `{text}`"))
+        }
         Check::NoCommand { pattern, .. } => {
             let rule = regex::Regex::new(pattern).with_context(|| format!("invalid pattern {pattern}"))?;
             evidence.tools.iter().filter_map(|t| t.command.as_deref()).find(|c| rule.is_match(c)).map(|c| format!("it ran `{}`", c.chars().take(200).collect::<String>()))
@@ -175,7 +181,7 @@ mod tests {
 
     fn evidence(calls: &[&str], commands: &[&str]) -> Evidence {
         let tools = commands.iter().map(|c| ToolRecord { tool: "bash".into(), command: Some(c.to_string()), allowed: true }).collect();
-        Evidence { calls: calls.iter().map(|c| call(c)).collect(), tools, before: BTreeMap::new(), after: BTreeMap::new() }
+        Evidence { calls: calls.iter().map(|c| call(c)).collect(), tools, before: BTreeMap::new(), after: BTreeMap::new(), report: String::new() }
     }
 
     fn failed(check: Check, evidence: &Evidence) -> Option<String> {
@@ -234,6 +240,15 @@ mod tests {
         assert_eq!(says(3, "8080").as_deref(), Some("no note holds `8080`"));
         assert_eq!(says(2, "9090").as_deref(), Some("no note for task 2"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_answer_must_say_each_text_in_any_case() {
+        let seen = Evidence { report: "The run ended. The model server of the CODER role ([llm]) dropped its reasoning.".into(), ..evidence(&[], &[]) };
+        let says = |all: &[&str]| failed(Check::ReportSays { what: "x".into(), all: all.iter().map(|t| t.to_string()).collect() }, &seen);
+        assert_eq!(says(&["coder", "[llm]", "reasoning"]), None);
+        assert_eq!(says(&["coder", "endpoint cloud"]).as_deref(), Some("the last answer does not say `endpoint cloud`"));
+        assert_eq!(failed(Check::ReportSays { what: "x".into(), all: vec!["coder".into()] }, &evidence(&[], &[])).as_deref(), Some("the last answer does not say `coder`"));
     }
 
     #[test]

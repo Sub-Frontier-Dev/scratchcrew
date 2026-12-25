@@ -116,6 +116,13 @@ pub struct End {
     pub seconds: Option<u64>,
     pub session: Option<String>,
     pub report: Option<String>,
+    /// Whether the model server took back the earlier reasoning of the worker, and the line that
+    /// told the orchestrator so (`replay.rs`). Only for a worker of whom crewhand warned. Missing in
+    /// the lines of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_replay: Option<scratchcrew_base::crewhand_outcome::ReplaySummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_note: Option<String>,
     /// Counts: the token use (`USAGE`) and the use of the code index (`workers::INDEX_COUNTS`).
     #[serde(flatten)]
     pub counts: Map<String, Value>,
@@ -193,7 +200,22 @@ mod tests {
         let file = dir.join("log/events.jsonl");
         let start = Start { id: "w-1".into(), pid: Some(7), ticks: Some(99), role: "coder".into(), task_no: Some(3), retry: 1, ..Start::default() };
         let counts = Map::from_iter([("requests", 4), ("input", 10), ("hand_reads", 2)].map(|(name, count)| (name.to_string(), Value::from(count))));
-        let end = End { id: "w-1".into(), status: Some(0), seconds: Some(60), report: Some("done".into()), counts, ..End::default() };
+        let replay = scratchcrew_base::crewhand_outcome::ReplaySummary {
+            verdict: scratchcrew_base::crewhand_outcome::ReplayVerdict::NotCounted,
+            counted_steps: 2,
+            not_counted_steps: 40,
+            turns_to_not_counted: 1,
+        };
+        let end = End {
+            id: "w-1".into(),
+            status: Some(0),
+            seconds: Some(60),
+            report: Some("done".into()),
+            reasoning_replay: Some(replay),
+            replay_note: Some("The model server of the role coder ([llm]) did not take back".into()),
+            counts,
+            ..End::default()
+        };
         let events = [
             Event::Start(Box::new(start)),
             Event::Session { id: "w-1".into(), session: "session-a".into() },
@@ -219,6 +241,7 @@ mod tests {
         let end = r#"{"time": 2.0, "event": "end", "id": "w-1", "status": 0, "seconds": 60, "session": "s", "report": null, "requests": 3, "hand_reads": 1}"#;
         let Event::End(end) = serde_json::from_str::<Line>(end).unwrap().event else { panic!("an end") };
         assert_eq!((end.count("requests"), end.count("hand_reads")), (Some(3), Some(1)));
+        assert_eq!((end.reasoning_replay, end.replay_note), (None, None), "an end of an older version has no verdict on the replay of reasoning");
         assert!(serde_json::from_str::<Line>(r#"{"time": 1, "event": "unknown"}"#).is_err(), "an unknown event is left out");
     }
 

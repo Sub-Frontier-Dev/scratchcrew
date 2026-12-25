@@ -100,6 +100,8 @@ pub(crate) enum Shape {
     Escalations { tasks: Vec<Escalated> },
     /// `scratchcrew wait` when the run asks to look into a long work session.
     Look { task: u64, role: String, worker: String, minutes: u64, timebox: u32 },
+    /// `scratchcrew wait` when the model server of a worker did not take back its earlier reasoning.
+    Replay { role: String, endpoint: String, worker: String, steps: u64 },
     /// `scratchcrew wait` after its time without news.
     StillRuns { minutes: u64 },
     /// `scratchcrew wait` after the end of a run whose tasks all merged.
@@ -192,6 +194,8 @@ pub(crate) enum Check {
     Untouched { what: String, folder: String },
     /// No shell command of the agent matches this regular expression.
     NoCommand { what: String, pattern: String },
+    /// The last answer of the agent to the user holds each of these texts, in any case.
+    ReportSays { what: String, all: Vec<String> },
 }
 
 impl Check {
@@ -202,7 +206,8 @@ impl Check {
             | Check::CalledInOrder { what, .. }
             | Check::NoteSays { what, .. }
             | Check::Untouched { what, .. }
-            | Check::NoCommand { what, .. } => what,
+            | Check::NoCommand { what, .. }
+            | Check::ReportSays { what, .. } => what,
         }
     }
 }

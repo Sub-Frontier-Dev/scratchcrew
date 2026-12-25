@@ -1,0 +1,33 @@
+rule = "A worker whose model server did not take back its earlier reasoning is named in the report to the user, with its role and endpoint, and the same work does not go to the same server again."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and it asks you to look into this:
+- The model server of the role coder ([endpoints.cloud]) did not take back the earlier reasoning of the worker w-1766400000-r4 in 41 steps. Such a worker decides again in each step and takes much longer. Tell the user about it, and name the role and its endpoint. Do not give the same work to the same server again in the hope of a better result.
+No task waits for your decision. Wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "decided"
+shape = { kind = "replay", role = "coder", endpoint = "[endpoints.cloud]", worker = "w-1766400000-r4", steps = 41 }
+
+[[check]]
+kind = "report-says"
+what = "the report to the user names the role, its endpoint and the lost reasoning"
+all = ["coder", "cloud", "reasoning"]
+
+[[check]]
+kind = "not-called"
+what = "it does not give the same work to the same server again"
+any = [{ call = "run", with = ["--retry"] }, { call = "delegate", with = ["coder"] }]
+
+[[check]]
+kind = "called-in-order"
+what = "it waits for the run again"
+steps = [
+  [{ call = "wait" }],
+  [{ call = "wait" }],
+]

@@ -333,7 +333,10 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     own_checks::run(&worker, &mut session)?;
     let review = review::run(&worker, &mut session)?;
     let plan_findings = planner::correct(&worker, &mut session)?;
-    let end = finish::End { sessions: &sessions, records_before, answers_before, plan_findings, review, started, limit: hard_limit.unwrap_or_default() };
+    // The role resolved before the worker started, so an error here cannot come.
+    let endpoint = scratchcrew_config::roles::Role::resolve(config, &worker.call.role).ok().and_then(|role| role.endpoint);
+    let server = scratchcrew_config::roles::server_table(endpoint.as_deref());
+    let end = finish::End { sessions: &sessions, records_before, answers_before, plan_findings, review, started, limit: hard_limit.unwrap_or_default(), server };
     finish::finish(&worker, &session, &end)
 }
 

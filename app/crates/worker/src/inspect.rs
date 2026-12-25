@@ -119,6 +119,9 @@ pub fn describe(worker: &WorkerView, at: f64, children: &std::collections::HashM
         worker.split.phrase(),
         worker.context_used * 100.0
     );
+    if let Some(note) = &worker.replay_note {
+        out += &format!("    {note}\n");
+    }
     if let Some(pid) = worker.pid.filter(|_| worker.state.lives()) {
         for command in commands_in(pid, children) {
             out += &format!("    a command runs for {}: {}\n", minutes(command.seconds), command.text);
@@ -243,6 +246,16 @@ mod tests {
     use super::*;
     use crate::workers::{Call, Wait};
     use scratchcrew_base::thinking::Split;
+
+    #[test]
+    fn a_worker_whose_server_dropped_its_reasoning_shows_the_line_under_its_own() {
+        let view = |note: Option<&str>| WorkerView { id: "w-7".into(), role: "coder".into(), replay_note: note.map(str::to_string), ..WorkerView::default() };
+        let told = describe(&view(Some("The model server of the role coder ([llm]) did not take back the earlier reasoning.")), 0.0, &Default::default());
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(lines.len(), 2, "{told}");
+        assert_eq!(lines.get(1).copied(), Some("    The model server of the role coder ([llm]) did not take back the earlier reasoning."));
+        assert_eq!(describe(&view(None), 0.0, &Default::default()).lines().count(), 1);
+    }
 
     #[test]
     fn the_short_list_drops_a_lost_worker_an_hour_after_its_last_sign() {

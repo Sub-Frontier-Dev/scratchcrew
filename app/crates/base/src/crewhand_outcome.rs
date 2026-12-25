@@ -3,7 +3,7 @@
 //! worker keeps what the model server said, and `run::service` pauses the endpoint that did not serve.
 
 use crewhand_protocol::run::{Exit, Status};
-pub use crewhand_protocol::run::{Outcome, Server};
+pub use crewhand_protocol::run::{Outcome, ReplaySummary, ReplayVerdict, Server};
 
 /// The outcome in the standard output of crewhand. None for an output without one, as after a
 /// crash, a stop that left nothing or a wrong config.

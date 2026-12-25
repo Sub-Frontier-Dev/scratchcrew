@@ -280,9 +280,9 @@ pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Res
 /// ends with the status NO.
 pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
     match action {
-        PlanAction::Make { goal, checklist, notes } => print!("{}", scratchcrew::plan_make::make(config, &goal, &checklist, &notes)?),
+        PlanAction::Make { goal, checklist, notes } => print!("{}", scratchcrew_planning::plan_make::make(config, &goal, &checklist, &notes)?),
         PlanAction::Revise { plan, review, checklist } => {
-            let revised = scratchcrew::plan_revise::revise(config, &plan, &review, checklist.as_deref())?;
+            let revised = scratchcrew_planning::plan_revise::revise(config, &plan, &review, checklist.as_deref())?;
             print!("{}", revised.text);
             if !revised.done {
                 std::process::exit(scratchcrew_base::exit::NO);
@@ -290,10 +290,10 @@ pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
         }
         PlanAction::Fixes { report, plan, check } => {
             let repository = std::env::current_dir().context("cannot read the current folder")?;
-            let work = scratchcrew::plan_fixes::Work::of(plan.as_deref(), check.as_deref())?;
-            match scratchcrew::plan_fixes::fixes(config, &repository, &report, &work)? {
-                scratchcrew::plan_fixes::Way::Direct(text) => print!("{text}"),
-                scratchcrew::plan_fixes::Way::Planner(why) => {
+            let work = scratchcrew_planning::plan_fixes::Work::of(plan.as_deref(), check.as_deref())?;
+            match scratchcrew_planning::plan_fixes::fixes(config, &repository, &report, &work)? {
+                scratchcrew_planning::plan_fixes::Way::Direct(text) => print!("{text}"),
+                scratchcrew_planning::plan_fixes::Way::Planner(why) => {
                     eprintln!("scratchcrew plan fixes: {why}. Give the report to the planner: scratchcrew delegate planner {}", report.display());
                     std::process::exit(scratchcrew_base::exit::NO);
                 }

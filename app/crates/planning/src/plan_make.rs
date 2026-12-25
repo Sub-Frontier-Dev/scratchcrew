@@ -258,7 +258,7 @@ mod tests {
         std::fs::write(&goal, "Build it.").unwrap();
         std::fs::write(&checklist, checklist_text).unwrap();
         let notes: Vec<PathBuf> = notes.map(|text| std::fs::write(&notes_file, text).map(|_| notes_file.clone()).unwrap()).into_iter().collect();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let (mut steps, mut texts) = (Vec::new(), Vec::new());
         let out = make_with(&config, &goal, &checklist, &notes, &no_proofs(), &mut |task, session| {
             let step = task.file_name().unwrap().to_string_lossy().trim_start_matches("goal.").trim_end_matches(".md").to_string();
@@ -280,7 +280,7 @@ mod tests {
         let (goal, checklist) = (dir.join("goal.md"), dir.join("checklist.md"));
         std::fs::write(&goal, "Build it.").unwrap();
         std::fs::write(&checklist, "- C1 the build. Check: `make`\n- C2 old CPUs. Check: it runs on an emulated CPU if an emulator is installed here.\n").unwrap();
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         let mut asked = 0;
         let error = make_with(&config, &goal, &checklist, &[], &no_proofs(), &mut |_, _| {
             asked += 1;

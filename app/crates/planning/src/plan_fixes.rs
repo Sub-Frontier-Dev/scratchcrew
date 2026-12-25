@@ -140,7 +140,7 @@ mod tests {
         let (report, plan_file) = (dir.join("review.md"), dir.join("plan.md"));
         std::fs::write(&report, review).unwrap();
         std::fs::write(&plan_file, PLAN).unwrap();
-        let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..Config::default() };
+        let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         config.review.direct_fixes = most;
         let way = Work::of(plan.then_some(plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work));
         std::fs::remove_dir_all(dir).unwrap();

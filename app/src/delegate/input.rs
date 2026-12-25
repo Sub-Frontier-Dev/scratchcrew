@@ -46,7 +46,7 @@ pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
     let record = worker.run.index_start().display().to_string();
     command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work, "--start".into(), record]));
     if let Some(closed) = &web.closed {
-        command.env(crate::reach::CLOSED_VAR, closed);
+        command.env(scratchcrew_web::reach::CLOSED_VAR, closed);
     }
     let done = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot run scratchcrew index")?;
     if !done.status.success() {
@@ -76,26 +76,26 @@ impl Web {
     /// and leaves all as it is.
     pub(super) async fn at_start(config: &scratchcrew_config::config::Config, vars: &scratchcrew_base::vars::Vars, worker_dir: &Path) -> Web {
         // The caller sees at once that the search server is stopped, and the worker reads it.
-        let search_answered = crate::search::answers(config).await;
+        let search_answered = scratchcrew_web::search::answers(config).await;
         if !search_answered {
             eprintln!("warning: the search server at {} does not answer a search, so web_search of this worker fails. Start it with: scratchcrew up", config.searxng_url);
         }
         let report = match (vars.get("SCRATCHCREW_URL"), vars.get("SCRATCHCREW_TOKEN")) {
-            (Some(url), Some(token)) => crate::reach::report(&url, &token).await.unwrap_or_else(|error| {
+            (Some(url), Some(token)) => scratchcrew_web::reach::report(&url, &token).await.unwrap_or_else(|error| {
                 eprintln!("warning: the scratchcrew server does not say which web tools work: {error:#}");
-                crate::reach::Report::default()
+                scratchcrew_web::reach::Report::default()
             }),
             // Without the token the worker has no web tools.
             _ => return Web { closed: None, section: None },
         };
-        let section = match crate::reach::Texts::load(worker_dir) {
+        let section = match scratchcrew_web::reach::Texts::load(worker_dir) {
             Ok(texts) => texts.start(&report, search_answered),
             Err(error) => {
                 eprintln!("warning: no note on the web tools: {error:#}");
                 None
             }
         };
-        Web { closed: crate::reach::var_of(&report), section }
+        Web { closed: scratchcrew_web::reach::var_of(&report), section }
     }
 }
 

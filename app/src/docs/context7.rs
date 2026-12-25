@@ -213,7 +213,7 @@ impl Client {
     }
 
     async fn ask(&self, url: Url) -> Result<String> {
-        if crate::reach::refusal_for(url.as_str()).is_some() {
+        if scratchcrew_web::reach::refusal_for(url.as_str()).is_some() {
             anyhow::bail!("context7 was not asked, as the way to the web is closed");
         }
         let refusal = self.cache.join("refused.json");

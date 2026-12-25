@@ -591,7 +591,7 @@ impl Indexer {
             out += &format!("Problem: {problem}\n");
         }
         for library in libraries.iter().filter(|l| l.direct || l.standard) {
-            if let Some(why) = missing_note(library, crate::reach::for_child().is_some()) {
+            if let Some(why) = missing_note(library, scratchcrew_web::reach::for_child().is_some()) {
                 out += &format!("Not found: {} {} ({why})\n", library.name, library.version);
             }
         }
@@ -645,7 +645,7 @@ impl Indexer {
             managed: managed.into_iter().collect(),
             build_files,
             build_tool: build_in.is_some(),
-            web_closed: crate::reach::for_child().is_some(),
+            web_closed: scratchcrew_web::reach::for_child().is_some(),
             asked,
             fresh,
             ..Default::default()
@@ -817,7 +817,7 @@ fn missing_note(library: &Library, web_closed: bool) -> Option<String> {
 }
 
 fn entry_of(library: &Library) -> Entry {
-    let note = match (missing_note(library, crate::reach::for_child().is_some()), &library.source, &library.fetch) {
+    let note = match (missing_note(library, scratchcrew_web::reach::for_child().is_some()), &library.source, &library.fetch) {
         (Some(why), ..) => Some(why),
         (None, None, None) => Some("the provider names no sources".into()),
         _ => None,

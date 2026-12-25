@@ -116,8 +116,8 @@ impl Indexer {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(errors);
-        if let Some(closed) = crate::reach::for_child() {
-            command.env(crate::reach::CLOSED_VAR, closed);
+        if let Some(closed) = scratchcrew_web::reach::for_child() {
+            command.env(scratchcrew_web::reach::CLOSED_VAR, closed);
         }
         // The job outlives the worker that started it.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);

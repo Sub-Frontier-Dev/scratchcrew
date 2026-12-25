@@ -248,7 +248,7 @@ pub fn refusal_for(url: &str) -> Option<Closed> {
 /// The evidence if a request of this process to a site that it cannot name does not go out, as for
 /// a program that downloads by itself, such as a build tool or an installer. A site that answered
 /// before cannot let such a request through, because nothing says that the program asks that site.
-pub(crate) fn refusal_for_unnamed_site() -> Option<Closed> {
+pub fn refusal_for_unnamed_site() -> Option<Closed> {
     refusal_at(None)
 }
 
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn the_texts_name_the_cause_and_the_way_instead() {
-        let texts = Texts::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+        let texts = Texts::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap();
         let closed = Closed { cause: Cause::Answer { status: 403, page: 7 }, calls: 5, keys: 3, reached: vec![] };
         let answer = texts.web_closed("web_fetch", &closed);
         assert_eq!(

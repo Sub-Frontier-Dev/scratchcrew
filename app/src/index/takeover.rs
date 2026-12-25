@@ -305,7 +305,7 @@ impl Indexer {
         let (graph, from) = self.graph_at_start(tree).await?;
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let digest = self.list_key(tree).await;
-        let wanted = Wanted { build_files: digest.as_deref(), build_tool: build_in.is_some(), web_closed: crate::reach::for_child().is_some() };
+        let wanted = Wanted { build_files: digest.as_deref(), build_tool: build_in.is_some(), web_closed: scratchcrew_web::reach::for_child().is_some() };
         if let Some(list) = self.list_for(tree, wanted) {
             return self.with_list(tree, graph, list, from);
         }

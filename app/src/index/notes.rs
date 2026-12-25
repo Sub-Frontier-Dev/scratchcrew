@@ -536,8 +536,8 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     let folder = setup.folder.display().to_string();
     let mut sandbox: Vec<String> = crate::sandbox_run::PROFILE.map(String::from).to_vec();
     sandbox.extend(["--bind".into(), folder.clone(), folder.clone(), "--".into(), setup.scratchcrew.display().to_string(), "index".into(), "--build".into()]);
-    let closed = crate::reach::report_of_worker().as_ref().and_then(crate::reach::var_of);
-    let web = (crate::reach::CLOSED_VAR, closed.as_deref());
+    let closed = scratchcrew_web::reach::report_of_worker().as_ref().and_then(scratchcrew_web::reach::var_of);
+    let web = (scratchcrew_web::reach::CLOSED_VAR, closed.as_deref());
     run(runner, &sandbox, &setup.folder, &[("SCRATCHCREW_NO_GRAPH", Some("1")), web], INDEX_LIMIT);
     let Some(made) = run(&setup.scratchcrew, &for_worker("index", &[folder]), &setup.folder, &[("SCRATCHCREW_NO_GRAPH", None), web], INDEX_LIMIT) else { return String::new() };
     let mut lines: Vec<&str> = made.lines().filter(|l| [NEW_PROJECTS, "Library projects", "Not indexed", "Problem"].iter().any(|p| l.starts_with(p))).collect();

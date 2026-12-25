@@ -2702,6 +2702,7 @@ dependencies = [
  "scratchcrew-plan",
  "scratchcrew-sched",
  "scratchcrew-testing",
+ "scratchcrew-web",
  "serde",
  "serde_json",
  "tantivy",
@@ -2787,6 +2788,29 @@ dependencies = [
  "anyhow",
  "scratchcrew-base",
  "tokio",
+]
+
+[[package]]
+name = "scratchcrew-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "dom_smoothie",
+ "futures-util",
+ "htmd",
+ "moka",
+ "rand 0.10.5",
+ "reqwest",
+ "rmcp",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-testing",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

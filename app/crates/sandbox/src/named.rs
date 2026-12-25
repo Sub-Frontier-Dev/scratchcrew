@@ -113,17 +113,19 @@ pub fn missing_in_work(text: &str, home: &Path, repo: &Path, work: &Path) -> Vec
     found
 }
 
-/// The paths that a text names, that exist, and that the sandbox hides, except those in `skip`: the
-/// work tree has the files of the checkout, and `missing_in_work` handles the rest.
-pub fn hidden_named(view: &View, text: &str, home: &Path, skip: Option<&Path>) -> Vec<PathBuf> {
-    let skip = skip.map(real);
+/// The paths that a text names, that exist, and that the sandbox hides, except those below a folder
+/// of `skip`. The caller skips the checkout, because the work tree has its files and
+/// `missing_in_work` handles the rest. It also skips the folder of the work trees: a text such as a
+/// review names the work tree of a worker as the place of the work, and never as a file to read.
+pub fn hidden_named(view: &View, text: &str, home: &Path, skip: &[&Path]) -> Vec<PathBuf> {
+    let skip: Vec<PathBuf> = skip.iter().map(|folder| real(folder)).collect();
     let mut out = Vec::new();
     for path in named_paths(text, home) {
         if !path.exists() {
             continue;
         }
         let path = real(&path);
-        if skip.as_ref().is_some_and(|s| path.starts_with(s)) || view.visible(&path) || out.contains(&path) {
+        if skip.iter().any(|folder| path.starts_with(folder)) || view.visible(&path) || out.contains(&path) {
             continue;
         }
         out.push(path);
@@ -213,14 +215,27 @@ mod tests {
         given.own = format!("{}/work", home.display());
         let view = View::new(&given);
         let text = format!("Read `{0}/ref`, then ~/.ssh. See {0}/repo/src/a.kt and {0}/work, not {0}/missing or https://host/x.\n/etc/hostname", home.display());
-        assert_eq!(hidden_named(&view, &text, &home, Some(&home.join("repo"))), vec![home.join(".ssh"), home.join("ref")]);
+        assert_eq!(hidden_named(&view, &text, &home, &[&home.join("repo")]), vec![home.join(".ssh"), home.join("ref")]);
         // A link in a folder that the worker sees counts by its hidden target. A file to be written
         // does not exist yet, so it is never hidden.
         fs::create_dir_all(home.join("work/run")).unwrap();
         fs::write(home.join(".ssh/id"), "key").unwrap();
         std::os::unix::fs::symlink(home.join(".ssh/id"), home.join("work/run/key")).unwrap();
         let text = format!("Read {0}/work/run/key and write {0}/ref/new.md.", home.display());
-        assert_eq!(hidden_named(&view, &text, &home, Some(&home.join("repo"))), vec![home.join(".ssh/id")]);
+        assert_eq!(hidden_named(&view, &text, &home, &[&home.join("repo")]), vec![home.join(".ssh/id")]);
+        // A review names the work tree of the worker, the one of its reviewer and a file in one of
+        // them. They are places of work in the folder of the work trees, and no files to read.
+        for tree in ["trees/coder-1/build", "trees/task-reviewer-2"] {
+            fs::create_dir_all(home.join(tree)).unwrap();
+        }
+        fs::write(home.join("trees/coder-1/build/report.xml"), "x").unwrap();
+        let review = format!(
+            "worktree: {0}/trees/task-reviewer-2\nThe folder `{0}/trees/coder-1/build/` is hidden from me, so I did not read {0}/trees/coder-1/build/report.xml. See {0}/ref.",
+            home.display()
+        );
+        let (repo, trees) = (home.join("repo"), home.join("trees"));
+        assert_eq!(hidden_named(&view, &review, &home, &[&repo, &trees]), vec![home.join("ref")]);
+        assert_eq!(hidden_named(&view, &review, &home, &[&repo]).len(), 4, "without the folder of the work trees, each of its paths counts");
         let named = named_paths("(/a/b), \"/c\" x/d ~/e. ~", &home);
         assert_eq!(named, vec![PathBuf::from("/a/b"), PathBuf::from("/c"), home.join("e")]);
     }

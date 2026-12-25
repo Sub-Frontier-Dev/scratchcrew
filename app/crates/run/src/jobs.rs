@@ -167,7 +167,11 @@ impl Runner<'_> {
             ("SCRATCHCREW_WORKER", task.worker.clone().unwrap_or_default()),
             ("START_COMMIT", commit),
             ("CHANGE_BASE", start),
-            ("SCRATCHCREW_SANDBOX_READ", read_for_review(&self.plan_file, &home_folder(), std::env::var("SCRATCHCREW_SANDBOX_READ").ok().as_deref())),
+            // A ticket names files next to the plan, such as research notes, and the review checks the change against them.
+            (
+                scratchcrew_sandbox::sandbox::READ,
+                scratchcrew_sandbox::sandbox::read_for_reader(std::env::var(scratchcrew_sandbox::sandbox::READ).ok().as_deref(), &[&self.plan_file], &home_folder()),
+            ),
         ];
         let child = self.spawn_delegate(REVIEW_ROLE, &review_task, model, &env, &out, &err)?;
         self.log(&format!("task {n}: review {} starts as {id}", task.reviews + 1));

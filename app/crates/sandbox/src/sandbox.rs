@@ -109,6 +109,9 @@ pub fn gets_containers(variable: Option<&str>, setting: bool) -> bool {
 /// Without it, a command gets the default settings, and so no container service.
 pub const SETTINGS: &str = "SCRATCHCREW_SANDBOX_SETTINGS";
 
+/// The variable with more files and folders that the commands read, joined with `:`.
+pub const READ: &str = "SCRATCHCREW_SANDBOX_READ";
+
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
     pub home: PathBuf,
@@ -164,7 +167,7 @@ impl Inputs {
             copies,
             settings,
             settings_file,
-            read: var("SCRATCHCREW_SANDBOX_READ").unwrap_or_default(),
+            read: var(READ).unwrap_or_default(),
             write: var("SCRATCHCREW_SANDBOX_WRITE").unwrap_or_default(),
             hide: var("SCRATCHCREW_SANDBOX_HIDE").unwrap_or_default(),
             containers: var(CONTAINERS),
@@ -577,10 +580,26 @@ pub fn named_paths(text: &str, home: &Path) -> Vec<PathBuf> {
 /// programs, sockets and secrets, so it never comes back whole.
 const SHARED: [&str; 4] = ["/tmp", "/var/tmp", "/dev/shm", "/run/user"];
 
-/// What the worker can read of a file that its task, plan or checklist is: the folder of the file,
-/// because the file names its neighbours. Where that folder would show far more (`/`, a folder that
-/// holds the home folder, a shared folder, the top of a checkout), only the file.
-pub fn readable_for(file: &Path, home: &Path) -> PathBuf {
+/// What the files of a task show to its worker, read-only: its task, plan and checklist. This is
+/// the one rule of it. `scratchcrew delegate` shows them to the worker, and a review of the work
+/// shows the same to its reviewer through `read_for_reader`.
+pub fn shown_by_task(files: &[&Path], home: &Path) -> Vec<PathBuf> {
+    files.iter().map(|file| readable_for(file, home)).collect()
+}
+
+/// The value of `READ` for a worker that reads the work of another, such as a reviewer: `before`,
+/// the value of its caller, and what the files of the task of that work show. No more, so the
+/// reviewer sees no folder that the worker of the task did not see.
+pub fn read_for_reader(before: Option<&str>, task_files: &[&Path], home: &Path) -> String {
+    let before = before.filter(|b| !b.is_empty()).map(str::to_string);
+    let shown = shown_by_task(task_files, home).into_iter().map(|p| p.display().to_string());
+    before.into_iter().chain(shown).collect::<Vec<_>>().join(":")
+}
+
+/// What a worker can read of one file of its task: the folder of the file, because the file names
+/// its neighbours. Where that folder would show far more (`/`, a folder that holds the home folder,
+/// a shared folder, the top of a checkout), only the file.
+fn readable_for(file: &Path, home: &Path) -> PathBuf {
     let file = real(file);
     let home = real(home);
     match file.parent() {
@@ -957,6 +976,17 @@ mod tests {
         assert_eq!(readable_for(&home.join("repo/plan.md"), &home), home.join("repo/plan.md"), "the top of a checkout");
         fs::create_dir_all(home.join("repo/run")).unwrap();
         assert_eq!(readable_for(&home.join("repo/run/plan.md"), &home), home.join("repo/run"), "a folder inside it");
+    }
+
+    #[test]
+    fn a_reader_of_the_work_of_a_task_reads_what_the_files_of_the_task_show() {
+        let home = Path::new("/r");
+        assert_eq!(read_for_reader(None, &[Path::new("/r/run/plan.md")], home), "/r/run");
+        assert_eq!(read_for_reader(Some("/ref"), &[Path::new("/r/run/plan.md")], home), "/ref:/r/run");
+        assert_eq!(read_for_reader(None, &[Path::new("/r/plan.md")], home), "/r/plan.md", "never the home folder");
+        assert_eq!(read_for_reader(Some(""), &[Path::new("/plan.md")], home), "/plan.md");
+        assert_eq!(read_for_reader(None, &[Path::new("/r/run/task.md"), Path::new("/var/tmp/list.md")], home), "/r/run:/var/tmp/list.md");
+        assert_eq!(read_for_reader(Some("/ref"), &[], home), "/ref");
     }
 
     #[test]

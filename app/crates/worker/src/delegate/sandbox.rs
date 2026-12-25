@@ -119,7 +119,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     let home = scratchcrew_base::paths::home()?;
     let settings = worker.settings;
     let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
-    show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
+    show_too(&mut worker.vars, &sandbox::shown_by_task(&files.into_iter().flatten().map(PathBuf::as_path).collect::<Vec<_>>(), &home));
     hide_variables(&mut worker.vars, secrets);
     if !scratchcrew_sandbox::sandbox_run::bwrap_works() {
         return Ok(Entered { sandboxed: false, room: None });

@@ -276,6 +276,8 @@ When a `must fix` remains after the second review of a task of a coder or a fron
 
 A worker that has run for more than twice the planned time of its task is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID` and step in only if it goes in circles.
 
+The model server of a role can drop the reasoning of earlier answers that the harness sends back. The model then does not see what it thought before, decides again in each step, and the work takes much longer. The harness measures this from the token counts of the server. `scratchcrew wait` shows such a worker once, after it ended, with its role, its endpoint and the count of steps. `scratchcrew delegate` prints the same line after the report, and `scratchcrew workers` shows it under the worker. It is no escalation, and the run goes on. A further try on the same server gives the same result, so choose another server or model for the role.
+
 Give a decision with `--resume`:
 
 ```bash

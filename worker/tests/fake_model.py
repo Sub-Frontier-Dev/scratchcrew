@@ -166,6 +166,18 @@ def reply(body):
                                 "function": {"name": "bash", "arguments": json.dumps({"description": "show env", "command": command})}}]}, tools
     if "RUN-TEST" in users:
         return run_test(messages, system, users, last), tools
+    if "REASONING-DROPPED" in users:
+        # Any role: five steps that each reason, on a server that counts none of the reasoning that
+        # goes back. Its prompt tokens are the bytes of the request without reasoning, by four.
+        steps = sum(1 for m in messages if m.get("role") == "tool")
+        plain = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+        prompt = len(json.dumps(dict(body, messages=plain), separators=(",", ":"))) // 4
+        if steps >= 5:
+            return {"content": "Status: done\n\nRead the file five times.\n\nNot done: none\nNot checked: none", "prompt_tokens": prompt}, tools
+        thought = f"Step {steps}: I weigh the repository again before the next read. " * 50
+        return {"tool_calls": [{"id": f"call_{steps}", "type": "function",
+                                "function": {"name": "read", "arguments": json.dumps({"file_path": "src/UserRepository.kt"})}}],
+                "reasoning_content": thought, "reasoning_tokens": len(thought) // 4, "prompt_tokens": prompt}, tools
     if "PROBE-WRITE:" in users:
         # Any role: write each path of the task with the file tool, one after another, and report
         # what the tool said.
@@ -345,7 +357,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         message, tools = reply(body)
         prompt = message.pop("prompt_tokens", 10)
-        usage = {"prompt_tokens": prompt, "completion_tokens": 10, "total_tokens": prompt + 10}
+        reasoning = message.pop("reasoning_tokens", 0)
+        usage = {"prompt_tokens": prompt, "completion_tokens": 10 + reasoning, "total_tokens": prompt + 10 + reasoning,
+                 "completion_tokens_details": {"reasoning_tokens": reasoning}}
         with open(LOG, "a") as log:
             log.write(json.dumps({"model": body.get("model"), "tools": tools,
                                   "messages": len(body.get("messages", [])),
@@ -367,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         delta = {"role": "assistant"}
+        if "reasoning_content" in message:
+            delta["reasoning_content"] = message["reasoning_content"]
         if "tool_calls" in message:
             delta["tool_calls"] = [{"index": 0, **call} for call in message["tool_calls"]]
         else:

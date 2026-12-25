@@ -148,6 +148,8 @@ These tickets of your last answer would lose or double a ticket of the plan, so 
 Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
 - `scratchcrew worker {WORKER} --end-command` ends a command that hangs.
 - `scratchcrew worker {WORKER} --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
+<!-- part reasoning-not-kept -->
+The model server of the role {ROLE} ({ENDPOINT}) did not take back the earlier reasoning of the worker {WORKER} in {STEPS} steps. Such a worker decides again in each step and takes much longer. Tell the user about it, and name the role and its endpoint. Do not give the same work to the same server again in the hope of a better result.
 <!-- part checklist-escapes -->
 The checklist lets the proof of these lines drop out on this computer, so that a review can end with them not checked:
 {TEXT}

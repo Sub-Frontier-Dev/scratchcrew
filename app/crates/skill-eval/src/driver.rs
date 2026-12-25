@@ -116,6 +116,8 @@ struct TurnOut {
     status: TurnStatus,
     session_id: Option<String>,
     #[serde(default)]
+    report: String,
+    #[serde(default)]
     usage: Usage,
 }
 
@@ -373,17 +375,18 @@ fn attempt_once(shared: &Shared, attempt: &Attempt, file: &Path, scenario: &Scen
     let folders = kept_folders(scenario);
     let snapshot = |folders: &[String]| folders.iter().map(|f| Ok((f.clone(), grade::snapshot(&work.0.join(f))?))).collect::<Result<std::collections::BTreeMap<_, _>>>();
     let before = snapshot(&folders)?;
-    let (mut session, mut usage) = (None::<String>, Usage::default());
+    let (mut session, mut usage, mut report) = (None::<String>, Usage::default(), String::new());
     for (turn, text) in scenario.turns.iter().enumerate() {
         let out = turn_of(shared, attempt, &work, &work.fill(text), session.as_deref(), turn + 1)?;
         usage.add(out.usage);
         session = out.session_id.or(session);
+        report = out.report;
         let acted = !super::stand_in::calls(&work)?.is_empty();
         if let Some(why) = grade::spoiled(out.status, acted) {
             return Ok((Verdict::Spoiled { why: format!("turn {}: {why}", turn + 1) }, usage, started.elapsed().as_secs()));
         }
     }
-    let evidence = Evidence { calls: super::stand_in::calls(&work)?, tools: super::hook::records(&attempt.tools())?, before, after: snapshot(&folders)? };
+    let evidence = Evidence { calls: super::stand_in::calls(&work)?, tools: super::hook::records(&attempt.tools())?, before, after: snapshot(&folders)?, report };
     let failed = grade::failures(&scenario.check, &evidence)?;
     let verdict = if failed.is_empty() { Verdict::Pass } else { Verdict::Fail { failed } };
     Ok((verdict, usage, started.elapsed().as_secs()))
@@ -420,7 +423,7 @@ fn turn_of(shared: &Shared, attempt: &Attempt, work: &Work, text: &str, session:
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    let Some(status) = status else { return Ok(TurnOut { status: TurnStatus::TimedOut, session_id: None, usage: Usage::default() }) };
+    let Some(status) = status else { return Ok(TurnOut { status: TurnStatus::TimedOut, session_id: None, report: String::new(), usage: Usage::default() }) };
     let printed = std::fs::read_to_string(attempt.output(turn))?;
     match serde_json::from_str::<TurnOut>(&printed) {
         Ok(out) => Ok(out),

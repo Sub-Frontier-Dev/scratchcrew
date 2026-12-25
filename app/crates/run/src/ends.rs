@@ -44,6 +44,8 @@ impl Runner<'_> {
         let outcome = outcome.unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
         let (end, done) = self.ended(n, job, &outcome, exit);
+        let started_as = self.task(n).role.clone();
+        self.heard_of_replay(n, &started_as, job, &outcome);
         let (why, has_check) = (end.why.clone(), !self.checks_of(n).is_empty());
         let task = self.task(n);
         task.seconds += now() - job.started;
@@ -69,6 +71,23 @@ impl Runner<'_> {
             self.log(&format!("task {n}: waits for the merge of tasks {tasks}, then its check runs on their code"));
         }
         self.after(n, before, effect);
+    }
+
+    /// A worker whose model server dropped its earlier reasoning: `scratchcrew wait` tells the
+    /// orchestrator once. The line is a hint, so a note file that cannot be read only costs the line.
+    fn heard_of_replay(&mut self, n: u64, role: &str, job: &Job, outcome: &Outcome) {
+        let (Some(replay), Some(worker)) = (&outcome.reasoning_replay, &job.worker) else { return };
+        // A role of a running plan resolved when its job started.
+        let endpoint = Role::resolve(self.config, role).ok().and_then(|role| role.endpoint);
+        let server = scratchcrew_config::roles::server_table(endpoint.as_deref());
+        let notes = match scratchcrew_base::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
+            Ok(notes) => notes,
+            Err(e) => return self.log(&format!("cannot tell the orchestrator of the reasoning that the model server dropped: {e:#}")),
+        };
+        if let Some(line) = scratchcrew_worker::replay::line(&notes, role, &server, worker, replay) {
+            self.log(&format!("task {n}: the model server of {server} did not take back the earlier reasoning of its worker {worker} in {} steps", replay.not_counted_steps));
+            self.state.looks.push(line);
+        }
     }
 
     /// What the end of a worker of task `n` says, and whether it says done: its result file first,
@@ -122,6 +141,7 @@ impl Runner<'_> {
         let outcome = job.result.as_deref().and_then(Outcome::read).unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
         self.heard_of_service(n, REVIEW_ROLE, exit, outcome.server.as_ref());
+        self.heard_of_replay(n, REVIEW_ROLE, job, &outcome);
         if scratchcrew_worker::delegate::unserved(exit) && self.task(n).no_service() {
             self.task(n).job = None;
             self.log(&format!("task {n}: the model server did not serve the review, so it starts again when its endpoint serves"));
@@ -210,5 +230,44 @@ mod tests {
         for (exit, done, status, expected) in table {
             assert_eq!(how(exit, done, status, "the report", || vec![4]), expected, "exit {exit}, done {done}, status {status:?}");
         }
+    }
+
+    #[test]
+    fn a_worker_whose_server_dropped_its_reasoning_is_told_to_the_orchestrator_once_with_its_role_and_endpoint() {
+        let dir = std::env::temp_dir().join(format!("scratchcrew-replay-{}", scratchcrew_base::paths::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = dir.join("plan.md");
+        std::fs::write(&plan, "## Task 1: one\n\nRole: senior\n").unwrap();
+        let config: scratchcrew_config::config::Config =
+            toml::from_str("[endpoints.cloud]\nbase_url = \"http://127.0.0.1:1/v1\"\n\n[roles.senior]\nendpoint = \"cloud\"\n").unwrap();
+        let mut run = super::super::decide::tests::runner(&config, &plan, RunState::default());
+        let job = Job {
+            kind: Kind::Work,
+            pid: 1,
+            ticks: None,
+            started: 0.0,
+            worker: Some("w-7".into()),
+            out: "o".into(),
+            err: "e".into(),
+            result: None,
+            new_worker: true,
+            stopped: false,
+        };
+        let replay = |turns| scratchcrew_base::crewhand_outcome::ReplaySummary {
+            verdict: scratchcrew_base::crewhand_outcome::ReplayVerdict::NotCounted,
+            counted_steps: 0,
+            not_counted_steps: 12,
+            turns_to_not_counted: turns,
+        };
+        for quiet in [Outcome::default(), Outcome { reasoning_replay: Some(replay(0)), ..Outcome::default() }] {
+            run.heard_of_replay(1, "senior", &job, &quiet);
+        }
+        assert!(run.state.looks.is_empty(), "no warning of crewhand, no line");
+        run.heard_of_replay(1, "senior", &job, &Outcome { reasoning_replay: Some(replay(1)), ..Outcome::default() });
+        let [line] = run.state.looks.as_slice() else { panic!("one line: {:?}", run.state.looks) };
+        assert!(line.contains("senior") && line.contains("[endpoints.cloud]") && line.contains("w-7") && line.contains("12 steps"), "{line}");
+        let news = super::super::wait::news_of(&run.state, "plan.md");
+        assert!(news.contains("it asks you to look into this:") && news.contains(line.as_str()), "{news}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

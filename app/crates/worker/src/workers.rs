@@ -78,6 +78,9 @@ pub struct Worker {
     pub(crate) counted: Option<(u64, u64, u64, u64)>,
     /// How the worker used the code index, from the end event. See [`INDEX_COUNTS`].
     pub(crate) index: Option<Value>,
+    /// The line that told the orchestrator that the model server dropped the earlier reasoning of
+    /// the worker, from the end event (`replay.rs`).
+    pub(crate) replay_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -117,6 +120,8 @@ pub struct WorkerView {
     pub context_window: Option<u64>,
     pub context_used: f64,
     pub index: Option<Value>,
+    /// The line that told the orchestrator that the model server dropped the earlier reasoning.
+    pub replay_note: Option<String>,
     pub last_tools: Vec<String>,
     pub last_request: Option<f64>,
 }
@@ -192,6 +197,7 @@ fn ended(worker: &mut Worker, time: f64, end: &events::End) {
     worker.end = Some(time);
     worker.status = end.status.map(i64::from);
     worker.report = end.report.clone();
+    worker.replay_note = end.replay_note.clone();
     if worker.session.is_none() {
         worker.session = end.session.clone();
     }
@@ -526,6 +532,7 @@ impl Workers {
                 _ => 0.0,
             },
             index: worker.index.clone(),
+            replay_note: worker.replay_note.clone(),
             last_tools: last.map(|r| r.tools.clone()).unwrap_or_default(),
             last_request: last.map(|r| r.done),
         }

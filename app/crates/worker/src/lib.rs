@@ -22,6 +22,7 @@ pub mod events;
 pub mod harness;
 pub mod inspect;
 pub mod plan_change;
+pub mod replay;
 pub mod review_task;
 pub mod stages;
 pub mod take;

@@ -14,7 +14,7 @@ use super::stop::{GRACE, Leftovers};
 use super::{Worker, session};
 use crate::harness::Launch;
 use crewhand_protocol::run::Exit;
-use scratchcrew_base::crewhand_outcome::{self, Server};
+use scratchcrew_base::crewhand_outcome::{self, ReplaySummary, Server};
 use scratchcrew_base::procs;
 use scratchcrew_base::prompts::note;
 use scratchcrew_base::run_dir::RunDir;
@@ -57,6 +57,7 @@ struct Turn {
     report: String,
     time: Duration,
     server: Option<Server>,
+    replay: Option<ReplaySummary>,
 }
 
 impl Turn {
@@ -100,14 +101,14 @@ impl Harness<'_> {
         let output = std::fs::read(&report).with_context(|| format!("cannot read {}", report.display()))?;
         let outcome = crewhand_outcome::read(&String::from_utf8_lossy(&output));
         let status = crewhand_outcome::status_with(status, outcome.as_ref());
-        let (report, error, session, server) = outcome.map(|o| (o.report, o.error, o.session_id, o.server)).unwrap_or_default();
+        let (report, error, session, server, replay) = outcome.map(|o| (o.report, o.error, o.session_id, o.server, o.reasoning_replay)).unwrap_or_default();
         if let Some(error) = &error {
             // The error output of the worker names the cause, as crewhand says it without JSON.
             eprintln!("crewhand: {error}. The session {} stays.", session.as_deref().unwrap_or("(none)"));
         }
         // As in the text output of crewhand, the report ends with a newline, and the sections after it start there.
         let report = if report.is_empty() { report } else { format!("{report}\n") };
-        Ok(Turn { status, report, time: started.elapsed(), server })
+        Ok(Turn { status, report, time: started.elapsed(), server, replay })
     }
 
     fn wait(&self, mut child: Child) -> Result<i32> {
@@ -154,6 +155,9 @@ pub(super) struct Session<'a> {
     pub report: String,
     /// What the model server said when it did not serve the last turn.
     pub server: Option<Server>,
+    /// Whether the model server took back the earlier reasoning, over the whole session, as the
+    /// last turn that names it says.
+    pub replay: Option<ReplaySummary>,
 }
 
 impl<'a> Session<'a> {
@@ -188,7 +192,7 @@ impl<'a> Session<'a> {
             ),
             (Some(_), None) => {}
         }
-        Ok(Session { harness, role, id, status: turn.status, report: turn.report, server: turn.server })
+        Ok(Session { harness, role, id, status: turn.status, report: turn.report, server: turn.server, replay: turn.replay })
     }
 
     /// Sends one more message to the session. Its answer becomes the report. False: there is no
@@ -197,6 +201,7 @@ impl<'a> Session<'a> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
         (self.status, self.report, self.server) = (turn.status, turn.report, turn.server);
+        self.replay = turn.replay.or(self.replay.take());
         Ok(self.status == 0)
     }
 
@@ -211,7 +216,7 @@ impl<'a> Session<'a> {
     /// the orchestrator (`scratchcrew worker ID --note`) stops a turn too, and is then the next message.
     fn resume(&mut self, worker: &Worker) -> Result<()> {
         for resume in 1..=RESUMES {
-            let turn = Turn { status: self.status, report: self.report.clone(), time: Duration::ZERO, server: None };
+            let turn = Turn { status: self.status, report: self.report.clone(), time: Duration::ZERO, server: None, replay: None };
             if self.status == 0 || self.id.is_none() || !turn.broke_off() {
                 return Ok(());
             }
@@ -264,7 +269,7 @@ mod tests {
 
     #[test]
     fn only_an_end_without_a_result_is_tried_again() {
-        let turn = |status, report: &str| Turn { status, report: report.into(), time: Duration::ZERO, server: None }.broke_off();
+        let turn = |status, report: &str| Turn { status, report: report.into(), time: Duration::ZERO, server: None, replay: None }.broke_off();
         for (status, report) in [(0, ""), (0, " \n\t\n"), (1, ""), (143, "")] {
             assert!(turn(status, report), "{status} {report:?}");
         }
@@ -302,6 +307,11 @@ mod tests {
         assert_eq!(sh("kill -TERM $$", None).status, 143, "a signal is an error status");
         assert_eq!(sh("printf '{\"status\":\"completed\",\"report\":\"in time\"}'", Some(Duration::from_secs(30))).report, "in time\n");
         assert_eq!(sh("echo plain text; exit 4", None).report, "", "an output that is no outcome is no report");
+        let dropped =
+            r#"printf '{"status":"completed","report":"done","reasoning_replay":{"verdict":"not-counted","counted_steps":1,"not_counted_steps":9,"turns_to_not_counted":1}}'"#;
+        let replay = ReplaySummary { verdict: scratchcrew_base::crewhand_outcome::ReplayVerdict::NotCounted, counted_steps: 1, not_counted_steps: 9, turns_to_not_counted: 1 };
+        assert_eq!(sh(dropped, None).replay, Some(replay), "the verdict on the replay of reasoning");
+        assert_eq!(sh("printf '{\"status\":\"completed\",\"report\":\"x\"}'", None).replay, None, "an outcome without it");
         let unknown = sh("printf '{\"status\":\"paused\",\"report\":\"half\"}'; exit 0", None);
         assert_eq!((unknown.status, unknown.report.as_str()), (1, "half\n"), "a status that this version does not know is a failed turn with its report");
     }

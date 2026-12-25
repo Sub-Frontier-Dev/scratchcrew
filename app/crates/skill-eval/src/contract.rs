@@ -65,6 +65,17 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
             let state = RunState { looks: vec![scratchcrew_run::long::look_line(&notes, *task, role, worker, *minutes, *timebox)], ..RunState::default() };
             scratchcrew_run::wait::news_of(&state, PLAN)
         }
+        Shape::Replay { role, endpoint, worker, steps } => {
+            let notes = scratchcrew_base::prompts::Parts::load(&worker_dir(), "notes.md").unwrap();
+            let replay = scratchcrew_base::crewhand_outcome::ReplaySummary {
+                verdict: scratchcrew_base::crewhand_outcome::ReplayVerdict::NotCounted,
+                counted_steps: 0,
+                not_counted_steps: *steps,
+                turns_to_not_counted: 1,
+            };
+            let line = scratchcrew_worker::replay::line(&notes, role, endpoint, worker, &replay).unwrap();
+            scratchcrew_run::wait::news_of(&RunState { looks: vec![line], ..RunState::default() }, PLAN)
+        }
         Shape::StillRuns { minutes } => scratchcrew_run::wait::still_runs(PLAN, *minutes),
         Shape::Ended { tasks, minutes, reviews_after } => {
             let review = config(*reviews_after).review;
@@ -93,6 +104,7 @@ fn each_canned_output_is_what_the_real_command_prints_for_its_state() {
                 Shape::Status { .. } => real.lines().for_each(|line| assert!(reply.out.contains(line), "{name}, reply {}: status lacks the line\n{line}", i + 1)),
                 Shape::Escalations { .. }
                 | Shape::Look { .. }
+                | Shape::Replay { .. }
                 | Shape::StillRuns { .. }
                 | Shape::Ended { .. }
                 | Shape::Handed

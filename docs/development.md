@@ -65,7 +65,7 @@ The folder `app` is a Cargo workspace. Each crate is one responsibility: a group
 | `docs` | docs | base, config, web, index, providers |
 | `setup` | setup | base, config, index, providers, docs |
 | `serve` | server | base, config, web, webcache, index, docs, setup |
-| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, setup |
+| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, replay, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, setup |
 | `planning` | plan_facts, plan_fixes, plan_make, plan_revise | base, plan, config, sandbox, worker |
 | `run` | run | base, plan, config, sandbox, index, setup, worker |
 | `ops` | ctl, dash, doctor | base, plan, config, webcache, sandbox, index, setup, worker, run |

@@ -53,7 +53,7 @@ const GROUPS: [Group; 19] = [
     ("serve", &["server"], &["base", "config", "web", "webcache", "index", "docs", "setup"]),
     (
         "worker",
-        &["ask", "change", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "take", "workers"],
+        &["ask", "change", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "replay", "review_task", "stages", "take", "workers"],
         &["base", "plan", "config", "web", "webcache", "sandbox", "index", "setup"],
     ),
     ("planning", &["plan_facts", "plan_fixes", "plan_make", "plan_revise"], &["base", "plan", "config", "sandbox", "worker"]),

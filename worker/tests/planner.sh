@@ -56,7 +56,9 @@ grep -q 'not met: coder tasks with more than 3 files: 2' "$dir/make.err" || fail
 grep -q '^## Task 3: count users' <<<"$out" || fail "the tickets are not the report: $out"
 grep -q '^## Plan check' <<<"$out" && ! grep -q '^- error' <<<"$out" || fail "the plan of scratchcrew plan make has errors: $out"
 grep -q '^<!-- scratchcrew-session session-' <<<"$out" || fail "the plan of scratchcrew plan make names no session: $out"
-grep -q 'gave no `tool 4`. The end of its output: tool 3' "$dir/log.jsonl" || fail "a wrong fact did not go back to the planner"
+grep -q 'ran with the exit status 0, but its output does not hold `tool 4`. The end of its output: tool 3. The whole output is in' "$dir/log.jsonl" \
+  || fail "a wrong fact did not go back to the planner"
+[ "$(cat "$dir"/fact-*.out)" = "tool 3" ] || fail "the whole output of the wrong fact is not beside the goal: $(ls "$dir")"
 grep -q '^| the folder is a copy ' <<<"$out" && ! grep -q 'the tool is new' <<<"$out" || fail "the plan does not hold the corrected facts: $out"
 ! grep -q 'Nobody proved the fact' <<<"$out" || fail "the proof of a fact did not run: $out"
 [ -z "$(find "$dir" -name 'fact-made' -not -path '*/.git/*')" ] || fail "the command of a fact changed the repository, or its copy stayed"

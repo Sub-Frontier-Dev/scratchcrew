@@ -3,9 +3,11 @@
 //! the form of the design. `plan_make` measures it in the skeleton, before the planner fixes the
 //! files and the tasks, and `plan_check` refuses a plan for a goal without the section. A script
 //! cannot tell whether the precedent is the closest one, or whether a sentence is a demand: the
-//! plan review asks that.
+//! plan review asks that. A script can tell which files of product code a skeleton creates, so it
+//! asks for each of them under `New:`. Then no new type reaches the tickets without the question
+//! of what the precedent does without it.
 
-use crate::skeleton::{self, Measure};
+use crate::skeleton::{self, Measure, Row};
 use scratchcrew_base::code_marks;
 
 /// The heading of the section in a plan, and of the lines in a skeleton.
@@ -127,6 +129,41 @@ pub fn measure(text: &str) -> Option<Measure> {
     })
 }
 
+/// The text below `New:` of a design, or None for a text without a design or without the line.
+fn new_text(text: &str) -> Option<String> {
+    let lines = body(text)?;
+    let (at, value) = field(&lines, NEW)?;
+    Some(std::iter::once(value).chain(lines.iter().skip(at + 1).copied()).collect::<Vec<_>>().join("\n"))
+}
+
+/// The files of product code that the rows of a skeleton create and that the text below `New:` of
+/// `design` does not name, by their path or by their name without its ending. `exists` says
+/// whether a file is in the project already. A test or a document is no product code. A design
+/// without a precedent is a new product, where each file is new, so it has no such files.
+pub fn unlisted_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool) -> Vec<String> {
+    // The line of the precedent alone decides, also in a design whose other lines miss their form.
+    let no_precedent = body(design).is_some_and(|lines| field(&lines, PRECEDENT).is_some_and(|(_, value)| is_none(value)));
+    let Some(listed) = new_text(design).filter(|_| !no_precedent) else { return Vec::new() };
+    let named = |file: &str| {
+        let stem = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or(file);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        // A name of one word must stand as a word: `Api` is not named by `SonarrApi`.
+        listed.contains(file) || if stem.chars().all(word) { listed.split(|c| !word(c)).any(|w| w == stem) } else { listed.contains(stem) }
+    };
+    let created: std::collections::BTreeSet<&String> = rows.iter().flat_map(|row| &row.files).collect();
+    // A task that changes no file says `none` in its cell.
+    created.into_iter().filter(|file| !is_none(file) && !skeleton::proves(file) && !exists(file) && !named(file)).cloned().collect()
+}
+
+/// The measure of the new files of product code of a skeleton. None for a skeleton without a design.
+pub fn measure_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool) -> Option<Measure> {
+    body(design)?;
+    let unlisted = unlisted_files(design, rows, exists);
+    let target = format!("none: an item of `{NEW}:` names each one, with the sentence that demands it and its `{WITHOUT}`, or the change does without the file");
+    let what = if unlisted.is_empty() { NONE.to_string() } else { format!("`{}`", unlisted.join("`, `")) };
+    Some(Measure { met: unlisted.is_empty(), what: format!("new files of product code that no item of `{NEW}:` names: {what}"), target })
+}
+
 /// The measure of a skeleton that states no design.
 pub fn missing() -> Measure {
     Measure { met: false, what: format!("no lines `{SECTION}:` above the parts"), target: format!("`{PRECEDENT}:`, `{SHAPE}:` and `{NEW}:`, as the planning method says") }
@@ -204,6 +241,79 @@ mod tests {
                 Some(text) => assert!(errors.iter().any(|e| e.contains(text)), "{plan}: {errors:?}"),
             }
         }
+    }
+
+    #[test]
+    fn each_new_file_of_product_code_of_a_skeleton_is_named_under_new() {
+        let skeleton = |new: &str, rows: &[&str]| {
+            let head = format!("| {} |\n|---|---|---|---|---|---|---|\n", skeleton::COLUMNS.join(" | "));
+            let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+            format!("Design:\n- Precedent: `src/main/media/EmbyClient.kt`\n- Shape: a second client beside the first.\n- New:{new}\n\n{head}{rows}")
+        };
+        let item = |name: &str| format!("\n  - {name}: \"The user must be able to choose the version of the server.\" Without it: the precedent has one fixed version.");
+        let exists = |file: &str| file.ends_with("EmbyClient.kt") || file.ends_with("Config.kt") || file.ends_with("application.yml");
+        let unlisted = |text: &str| unlisted_files(text, &skeleton::parse(text), exists);
+        // A small change: one new type that the design names, and the files of the project that it changes.
+        let lean = skeleton(
+            &item("`ServerV2Client`"),
+            &[
+                "1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt`, `src/main/resources/application.yml` | C1 | none",
+                "2 | Tests | coder | 20 | `src/test/media/ServerV2ClientTest.kt`, `src/test/media/FakeServer.kt`, `docs/server-v2.md` | C2 | 1",
+            ],
+        );
+        assert_eq!(unlisted(&lean), Vec::<String>::new(), "a named type, changed files, tests and documents");
+        // The same change with a layer of types that the design names nowhere.
+        let heavy = skeleton(
+            &item("`ServerV2Client`"),
+            &[
+                "1 | Base | senior | 40 | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt` | C1 | none",
+                "2 | Settings | coder | 20 | `src/main/resources/application-v2.yml`, `src/main/media/Api.kt` | C2 | 1",
+            ],
+        );
+        assert_eq!(
+            unlisted(&heavy),
+            [
+                "src/main/media/AbstractServerClient.kt",
+                "src/main/media/Api.kt",
+                "src/main/media/ServerApi.kt",
+                "src/main/media/ServerV1Client.kt",
+                "src/main/resources/application-v2.yml"
+            ],
+            "each new file of product code that no item names, and `Api` is not named by `ServerApi`"
+        );
+        let measure = measure_files(&heavy, &skeleton::parse(&heavy), exists).unwrap();
+        assert!(!measure.met && measure.what.contains("`src/main/media/Api.kt`"), "{}", measure.what);
+        // An item names a file by its path, by its type in the text of the item, or by a name that is no single word.
+        let named = format!(
+            "{}{}{}",
+            item("`src/main/media/Api.kt` and `ServerApi`"),
+            item("the base `AbstractServerClient` with `ServerV1Client`, and `application-v2`"),
+            item("`ServerV2Client`")
+        );
+        let all = skeleton(
+            &named,
+            &[
+                "1 | Base | senior | 40 | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Api.kt`, `src/main/resources/application-v2.yml` | C1 | none",
+            ],
+        );
+        assert_eq!(unlisted(&all), Vec::<String>::new());
+        assert!(measure_files(&all, &skeleton::parse(&all), exists).unwrap().met);
+        // A new product has no precedent, and each of its files is new. That holds also while
+        // another line of its design misses its form, and when the line names a folder to look at.
+        let table = lean.split_once("\n\n").unwrap().1;
+        for design in [
+            "Design:\n- Precedent: none, a new product\n- Shape: three services.\n- New: none\n\n",
+            "Design:\n- Precedent: none - the project holds only `SPEC.md`, and `../other` gives its conventions\n- New:\n  - `Build`: no quote\n\n",
+        ] {
+            assert_eq!(unlisted(&format!("{design}{table}")), Vec::<String>::new(), "{design}");
+        }
+        // A task without a file names `none`, which is no file.
+        let end = skeleton(&item("`ServerV2Client`"), &["1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt` | C1 | none", "2 | End | senior | 20 | `none` | C2 | 1"]);
+        assert_eq!(unlisted(&end), Vec::<String>::new());
+        // `New: none` with a precedent names nothing, and a text without a design has no measure.
+        let none = skeleton(" none", &["1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt` | C1 | none"]);
+        assert_eq!(unlisted(&none), ["src/main/media/ServerV2Client.kt"]);
+        assert!(measure_files("| Task |\n", &[], exists).is_none());
     }
 
     #[test]

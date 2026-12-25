@@ -93,7 +93,7 @@ memory_max_mb = 8192             # stop a command that needs more memory
 
 Three rules help:
 
-- A worker that needs a folder cannot ask for it. If a task names a file that the sandbox hides, scratchcrew does not start the worker and names the file. Put the file beside the task file, or add its folder to `read`, and start the worker again.
+- A worker that needs a folder cannot ask for it. If a task names a file that the sandbox hides, scratchcrew does not start the worker and names the file. Put the file beside the task file, or add its folder to `read`, and start the worker again. A worker that continues a session starts in any case and gets a note that names the file, because its note can quote another worker. A work tree of a worker never counts as such a file.
 - Keep the plan and the notes of a run in a folder without secrets. Workers can read the folder that holds their task, and so can the reviewer of their work.
 - Give containers only to the roles that run tests with them.
 

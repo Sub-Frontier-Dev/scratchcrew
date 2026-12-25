@@ -1,0 +1,19 @@
+[package]
+name = "scratchcrew-setup"
+description = "The one place that joins the code index with the providers and the docs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+scratchcrew-docs.workspace = true
+scratchcrew-index.workspace = true
+scratchcrew-providers.workspace = true

@@ -23,7 +23,6 @@ pub mod plan_revise;
 pub mod review_task;
 pub mod run;
 pub mod server;
-pub mod setup;
 pub mod skill_eval;
 pub mod stages;
 pub mod take;

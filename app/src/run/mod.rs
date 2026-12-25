@@ -202,7 +202,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
     let checklist = options.checklist.as_ref().map(|f| std::fs::read_to_string(f).with_context(|| format!("cannot read {}", f.display()))).transpose()?;
     // The workers of the run need the code index, so the run does not start without it.
     let index = if scratchcrew_index::index::enabled() {
-        let indexer = crate::setup::index(config)?;
+        let indexer = scratchcrew_setup::index(config)?;
         indexer.require()?;
         let patterns = indexer.build_file_patterns(&repo).await;
         Some((Arc::new(indexer), patterns))

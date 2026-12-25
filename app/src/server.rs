@@ -41,7 +41,7 @@ pub struct App {
 
 impl App {
     pub fn new(config: &Config, token: String) -> anyhow::Result<Arc<App>> {
-        App::with_index(config, token, crate::setup::index(config)?)
+        App::with_index(config, token, scratchcrew_setup::index(config)?)
     }
 
     pub fn with_index(config: &Config, token: String, index: Indexer) -> anyhow::Result<Arc<App>> {

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-pub struct Dotnet;
+pub(crate) struct Dotnet;
 
 const SKIP: [&str; 3] = ["node_modules", "bin", "obj"];
 /// Solutions keep projects deep, such as `src/Company/Product/Layer/Name/Name.csproj`.

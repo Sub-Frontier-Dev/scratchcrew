@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, maven, safe, toolchain};
-use crate::providers::{Place, files, registry, set, tool, xml};
+use crate::{Place, files, registry, set, tool, xml};
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
@@ -48,7 +48,7 @@ fn now() -> u64 {
 
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Coordinate {
+pub(crate) struct Coordinate {
     pub group: String,
     pub artifact: String,
     pub version: String,
@@ -62,23 +62,23 @@ impl std::fmt::Display for Coordinate {
 
 impl Coordinate {
     /// None if a part cannot be a part of a path.
-    pub fn new(group: &str, artifact: &str, version: &str) -> Option<Coordinate> {
+    pub(crate) fn new(group: &str, artifact: &str, version: &str) -> Option<Coordinate> {
         [group, artifact, version].iter().all(|f| safe(f)).then(|| Coordinate { group: group.into(), artifact: artifact.into(), version: version.into() })
     }
 
     /// From an element of a pom file with `groupId`, `artifactId` and `version`.
-    pub fn of(node: roxmltree::Node) -> Option<Coordinate> {
+    pub(crate) fn of(node: roxmltree::Node) -> Option<Coordinate> {
         Coordinate::new(&xml::text(node, "groupId"), &xml::text(node, "artifactId"), &xml::text(node, "version"))
     }
 
-    pub fn key(&self) -> (String, String) {
+    pub(crate) fn key(&self) -> (String, String) {
         (self.group.clone(), self.artifact.clone())
     }
 }
 
 /// One library of a build, with the archives that the build tool has.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Artifact {
+pub(crate) struct Artifact {
     #[serde(flatten)]
     pub at: Coordinate,
     #[serde(default)]
@@ -95,7 +95,7 @@ fn not_empty<'a, D: Deserializer<'a>>(from: D) -> Result<Option<PathBuf>, D::Err
 
 /// The Gradle that ran a build.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Distribution {
+pub(crate) struct Distribution {
     pub version: String,
     pub home: PathBuf,
 }
@@ -103,7 +103,7 @@ pub struct Distribution {
 /// What a build told.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Build {
+pub(crate) struct Build {
     stamp: String,
     pub jdk: Option<PathBuf>,
     pub gradle: Option<Distribution>,
@@ -148,7 +148,7 @@ impl Build {
     }
 
     /// The last build of this repository.
-    pub fn saved(at: &Place) -> Result<Option<Build>> {
+    pub(crate) fn saved(at: &Place) -> Result<Option<Build>> {
         let file = Build::file(at);
         if !file.is_file() {
             return Ok(None);
@@ -157,12 +157,12 @@ impl Build {
     }
 
     /// True if the build files of `root` are those of this build.
-    pub fn fits(&self, root: &Path) -> Result<bool> {
+    pub(crate) fn fits(&self, root: &Path) -> Result<bool> {
         Ok(self.stamp == stamp(root)?)
     }
 
     /// True if a new build would tell the same: same build files, and the archives are still there.
-    pub fn is_current(&self, root: &Path) -> Result<bool> {
+    pub(crate) fn is_current(&self, root: &Path) -> Result<bool> {
         Ok(self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
     }
 
@@ -172,14 +172,14 @@ impl Build {
 
     /// How the last build of the build files of `folder` failed, if that failure still counts while
     /// the way to the web is `closed` or not. A file that cannot be read is no failure, so the build runs.
-    pub fn failed(folder: &Path, at: &Place, closed: bool) -> Option<String> {
+    pub(crate) fn failed(folder: &Path, at: &Place, closed: bool) -> Option<String> {
         let failure: Failure = serde_json::from_str(&std::fs::read_to_string(Build::failure_file(at)).ok()?).ok()?;
         failure.holds(&stamp(folder).ok()?, now(), closed).then_some(failure.text)
     }
 
     /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or
     /// not. Without it, the next call only runs the build again.
-    pub fn keep_failure(folder: &Path, at: &Place, text: &str, offline: bool) {
+    pub(crate) fn keep_failure(folder: &Path, at: &Place, text: &str, offline: bool) {
         let kept = stamp(folder)
             .and_then(|stamp| Ok(serde_json::to_string(&Failure { stamp, at: now(), text: text.into(), offline })?))
             .and_then(|json| Ok(std::fs::write(Build::failure_file(at), json)?));
@@ -190,7 +190,7 @@ impl Build {
 
     /// Run the build tool in `folder` and keep the answer. `offline`: the build tool downloads
     /// nothing and takes only what its caches hold.
-    pub fn run(tool: Tool, folder: &Path, at: &Place, offline: bool) -> Result<Build> {
+    pub(crate) fn run(tool: Tool, folder: &Path, at: &Place, offline: bool) -> Result<Build> {
         let stamp = stamp(folder)?;
         let made = match tool {
             Tool::Gradle => gradle(folder, &at.state, offline)?,
@@ -363,7 +363,7 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
-        let at = crate::providers::Place { tree: tree.clone(), state: state.clone(), cache: root.0.join("cache"), build_in: Some(tree.clone()) };
+        let at = crate::Place { tree: tree.clone(), state: state.clone(), cache: root.0.join("cache"), build_in: Some(tree.clone()) };
         assert_eq!(super::Build::failed(&tree, &at, false), None);
         super::Build::keep_failure(&tree, &at, "the build script fails at line 3", false);
         assert_eq!(super::Build::failed(&tree, &at, false).as_deref(), Some("the build script fails at line 3"));

@@ -9,14 +9,14 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 
-use crate::providers::{files, registry, set, tool};
+use crate::{files, registry, set, tool};
 
 fn javap() -> String {
     set("JAVA_HOME").map_or("javap".into(), |home| Path::new(&home).join("bin/javap").display().to_string())
 }
 
 /// True if this computer can write signatures.
-pub fn possible() -> bool {
+pub(crate) fn possible() -> bool {
     tool::which(&javap()).is_some()
 }
 
@@ -37,7 +37,7 @@ fn is_nameless(class: &str) -> bool {
 
 /// Write one file for each class, with its public and protected members. `archive` is a compiled
 /// archive, or the "lib" folder of Gradle or Maven.
-pub fn write(archive: &Path, target: &Path) -> Result<()> {
+pub(crate) fn write(archive: &Path, target: &Path) -> Result<()> {
     let (path, mut names) = if archive.is_dir() {
         let of = |tool: &str| {
             [archive.to_path_buf(), archive.join("plugins")]

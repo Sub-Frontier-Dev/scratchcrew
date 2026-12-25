@@ -17,6 +17,7 @@ license = "AGPL-3.0-only"
 # Each crate from outside once, with its version and its features. A crate of the workspace names
 # the ones that it uses with `workspace = true`.
 [workspace.dependencies]
+scratchcrew-providers = { path = "crates/providers" }
 scratchcrew-index = { path = "crates/index" }
 scratchcrew-sandbox = { path = "crates/sandbox" }
 scratchcrew-webcache = { path = "crates/webcache" }
@@ -99,6 +100,7 @@ publish = false
 workspace = true
 
 [dependencies]
+scratchcrew-providers.workspace = true
 scratchcrew-index.workspace = true
 scratchcrew-sandbox.workspace = true
 scratchcrew-webcache.workspace = true

@@ -12,5 +12,5 @@ use scratchcrew_index::index::Indexer;
 /// The index of the settings, with the providers that come with scratchcrew, those of the user,
 /// and the docs as its store of documentation.
 pub fn index(config: &Config) -> Result<Indexer> {
-    Indexer::of(config, crate::providers::of_user()?, Some(Arc::new(crate::docs::ForIndex)))
+    Indexer::of(config, scratchcrew_providers::of_user()?, Some(Arc::new(crate::docs::ForIndex)))
 }

@@ -10,7 +10,7 @@ use toml::Value;
 
 use super::build::Coordinate;
 use super::{build_files, maven};
-use crate::providers::{files, xml};
+use crate::{files, xml};
 
 /// The properties of a pom file, which fill the marks `${name}` of its versions.
 struct Properties(BTreeMap<String, String>);
@@ -38,7 +38,7 @@ impl Properties {
 }
 
 /// The libraries that platform files manage. A file that is gone or broken manages nothing.
-pub fn managed(poms: &BTreeSet<PathBuf>) -> BTreeSet<Coordinate> {
+pub(crate) fn managed(poms: &BTreeSet<PathBuf>) -> BTreeSet<Coordinate> {
     let mut found = BTreeSet::new();
     for text in poms.iter().filter_map(|p| files::text(p).ok()) {
         if let Some(pom) = xml::parse(&text) {
@@ -51,7 +51,7 @@ pub fn managed(poms: &BTreeSet<PathBuf>) -> BTreeSet<Coordinate> {
 
 /// The platform files that the pom files of a Maven project import or inherit from their parents, such
 /// as the platform of Spring Boot.
-pub fn imported(folder: &Path, store: &Path) -> Result<BTreeSet<PathBuf>> {
+pub(crate) fn imported(folder: &Path, store: &Path) -> Result<BTreeSet<PathBuf>> {
     let mut found = BTreeSet::new();
     let mut todo: Vec<PathBuf> = build_files(folder)?.into_iter().filter(|p| files::name(p) == "pom.xml").collect();
     while let Some(path) = todo.pop() {
@@ -71,7 +71,7 @@ pub fn imported(folder: &Path, store: &Path) -> Result<BTreeSet<PathBuf>> {
 
 /// The libraries and plugins of the version catalogs of a Gradle build. A plugin is its marker:
 /// `id:id.gradle.plugin:version`.
-pub fn libraries(tree: &Path) -> Result<BTreeSet<Coordinate>> {
+pub(crate) fn libraries(tree: &Path) -> Result<BTreeSet<Coordinate>> {
     let catalogs = build_files(tree)?.into_iter().filter(|p| files::name(p).ends_with(".versions.toml"));
     Ok(catalogs.flat_map(|path| entries(&files::toml(&path))).collect())
 }

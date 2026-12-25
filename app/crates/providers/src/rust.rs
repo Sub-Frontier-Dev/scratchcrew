@@ -16,7 +16,7 @@ use super::{Place, Provider, at_version, build_image, files, is_word, origin, se
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
-pub struct Rust;
+pub(crate) struct Rust;
 
 const SKIP: [&str; 3] = ["target", "node_modules", "vendor"];
 const INCLUDE: [&str; 3] = [".rs", ".md", "Cargo.toml"];

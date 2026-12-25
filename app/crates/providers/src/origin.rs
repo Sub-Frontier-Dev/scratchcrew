@@ -3,7 +3,7 @@
 use scratchcrew_index::index::provider::Origin;
 
 /// An origin from the address of the code, and from the addresses of the documentation, best first.
-pub fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {
+pub(crate) fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {
     let pages: Vec<&str> = pages.into_iter().flatten().map(str::trim).filter(|p| p.starts_with("https://") || p.starts_with("http://")).collect();
     // Some packages name only a home page, and it is the repository.
     let repository = code.and_then(repository).or_else(|| pages.iter().find_map(|p| repository(p)));

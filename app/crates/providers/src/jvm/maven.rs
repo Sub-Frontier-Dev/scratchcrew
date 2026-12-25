@@ -10,7 +10,7 @@ use regex::Regex;
 
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
-use crate::providers::{Place, files, origin, registry, set, xml};
+use crate::{Place, files, origin, registry, set, xml};
 use scratchcrew_index::index::provider::Origin;
 
 const CENTRAL: &str = "https://repo1.maven.org/maven2";
@@ -18,13 +18,13 @@ const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";
 const PLUGINS: &str = "https://plugins.gradle.org/m2";
 
 /// The place of a file of a library below the root of a repository.
-pub fn path(root: &Path, at: &Coordinate, end: &str) -> PathBuf {
+pub(crate) fn path(root: &Path, at: &Coordinate, end: &str) -> PathBuf {
     root.join(at.group.replace('.', "/")).join(&at.artifact).join(&at.version).join(format!("{}-{}{end}", at.artifact, at.version))
 }
 
 /// The local repository of Maven: `SCRATCHCREW_M2`, else the last `-Dmaven.repo.local` in `MAVEN_ARGS`,
 /// which Maven reads and scratchcrew adds for the build tools of workers, else `~/.m2/repository`.
-pub fn store() -> Result<PathBuf> {
+pub(crate) fn store() -> Result<PathBuf> {
     if let Some(folder) = set("SCRATCHCREW_M2") {
         return Ok(folder.into());
     }
@@ -51,7 +51,7 @@ fn words(line: &str) -> Vec<String> {
     words
 }
 
-pub struct Repositories {
+pub(crate) struct Repositories {
     urls: Vec<String>,
     cache: PathBuf,
     problems: Vec<String>,
@@ -60,7 +60,7 @@ pub struct Repositories {
 impl Repositories {
     /// Maven Central, the repositories that the build files name, then those of Google (Android) and of
     /// the Gradle plugins.
-    pub fn of(at: &Place) -> Result<Repositories> {
+    pub(crate) fn of(at: &Place) -> Result<Repositories> {
         let cache = at.cache.join("maven");
         let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
             Some(list) => list.split_whitespace().map(String::from).collect(),
@@ -81,7 +81,7 @@ impl Repositories {
     }
 
     /// One file of a library, from the first repository that has it, into the cache.
-    pub fn file(&mut self, at: &Coordinate, end: &str) -> Option<PathBuf> {
+    pub(crate) fn file(&mut self, at: &Coordinate, end: &str) -> Option<PathBuf> {
         let local = path(&self.cache, at, end);
         if local.is_file() {
             return Some(local);
@@ -108,7 +108,7 @@ impl Repositories {
     }
 
     /// The compiled archive of a library. An Android library keeps it in a file `classes.jar`.
-    pub fn compiled(&mut self, at: &Coordinate) -> Result<Option<PathBuf>> {
+    pub(crate) fn compiled(&mut self, at: &Coordinate) -> Result<Option<PathBuf>> {
         if let Some(jar) = self.file(at, ".jar") {
             return Ok(Some(jar));
         }
@@ -123,7 +123,7 @@ impl Repositories {
     }
 
     /// The newest stable version that the first repository with this library knows.
-    pub fn newest(&mut self, group: &str, artifact: &str) -> Option<String> {
+    pub(crate) fn newest(&mut self, group: &str, artifact: &str) -> Option<String> {
         for url in &self.urls {
             let body = match registry::get(&format!("{url}/{}/{artifact}/maven-metadata.xml", group.replace('.', "/"))) {
                 Ok(Some(body)) => body,
@@ -145,7 +145,7 @@ impl Repositories {
     }
 
     /// Where this call looked, for an error message.
-    pub fn tried(&self) -> String {
+    pub(crate) fn tried(&self) -> String {
         let problems =
             if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems.get(..self.problems.len().min(3)).unwrap_or_default().join("; ")) };
         format!(" Tried: {}.{problems}", self.urls.join(", "))
@@ -178,7 +178,7 @@ fn order(version: &str) -> Vec<Part> {
 }
 
 /// The names of the modules of a parent file.
-pub fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<Vec<String>> {
+pub(crate) fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<Vec<String>> {
     let Some(file) = places.file(parent, ".pom") else { return Ok(Vec::new()) };
     let text = files::text(&file)?;
     let found =
@@ -188,7 +188,7 @@ pub fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<Vec<Str
 
 /// True if a public repository has a library, whose name joins its group and its artifact with a dot. An
 /// artifact can have dots too.
-pub fn is_public(name: &str, version: &str) -> Result<bool> {
+pub(crate) fn is_public(name: &str, version: &str) -> Result<bool> {
     let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
         Some(list) => list.split_whitespace().map(String::from).collect(),
         None => [CENTRAL, GOOGLE, PLUGINS].map(String::from).to_vec(),
@@ -211,7 +211,7 @@ const MOST_PARENTS: usize = 6;
 
 /// The repository and the home page that the pom file of a library names, or the next parent that names
 /// one.
-pub fn origin(places: &mut Repositories, at: &Coordinate) -> Result<Origin> {
+pub(crate) fn origin(places: &mut Repositories, at: &Coordinate) -> Result<Origin> {
     let (mut next, mut found) = (Some(at.clone()), Origin::default());
     for _ in 0..MOST_PARENTS {
         let Some(file) = next.take().and_then(|at| places.file(&at, ".pom")) else { break };
@@ -235,7 +235,7 @@ pub fn origin(places: &mut Repositories, at: &Coordinate) -> Result<Origin> {
 }
 
 /// The library behind a Gradle plugin id. Its marker file names it.
-pub fn plugin(places: &mut Repositories, id: &str, version: Option<String>) -> Result<Option<Coordinate>> {
+pub(crate) fn plugin(places: &mut Repositories, id: &str, version: Option<String>) -> Result<Option<Coordinate>> {
     let artifact = format!("{id}.gradle.plugin");
     let Some(version) = version.or_else(|| places.newest(id, &artifact)) else { return Ok(None) };
     let Some(file) = places.file(&Coordinate { group: id.into(), artifact, version }, ".pom") else { return Ok(None) };
@@ -244,28 +244,28 @@ pub fn plugin(places: &mut Repositories, id: &str, version: Option<String>) -> R
 }
 
 /// Names that the registries do not have, so that the next call does not ask again.
-pub struct Absent {
+pub(crate) struct Absent {
     file: PathBuf,
     names: BTreeSet<String>,
 }
 
 impl Absent {
     /// A list that is missing or broken is empty: the next calls fill it again.
-    pub fn read(at: &Place) -> Absent {
+    pub(crate) fn read(at: &Place) -> Absent {
         let file = at.cache.join("maven-absent.json");
         let names = files::text(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         Absent { file, names }
     }
 
-    pub fn has(&self, at: &Coordinate) -> bool {
+    pub(crate) fn has(&self, at: &Coordinate) -> bool {
         self.names.contains(&at.to_string())
     }
 
-    pub fn add(&mut self, at: &Coordinate) {
+    pub(crate) fn add(&mut self, at: &Coordinate) {
         self.names.insert(at.to_string());
     }
 
-    pub fn write(&self) -> Result<()> {
+    pub(crate) fn write(&self) -> Result<()> {
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         }

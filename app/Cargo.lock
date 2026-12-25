@@ -2701,6 +2701,7 @@ dependencies = [
  "scratchcrew-config",
  "scratchcrew-index",
  "scratchcrew-plan",
+ "scratchcrew-providers",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
  "scratchcrew-testing",
@@ -2789,6 +2790,30 @@ dependencies = [
  "scratchcrew-base",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scratchcrew-providers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "flate2",
+ "regex",
+ "reqwest",
+ "ring",
+ "roxmltree",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-index",
+ "scratchcrew-testing",
+ "scratchcrew-web",
+ "serde",
+ "serde_json",
+ "tar",
+ "toml",
+ "url",
+ "zip",
 ]
 
 [[package]]

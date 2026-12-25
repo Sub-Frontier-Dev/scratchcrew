@@ -18,7 +18,7 @@ use super::registry::{self, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-pub struct Python;
+pub(crate) struct Python;
 
 const SKIP: [&str; 6] = ["target", "node_modules", "dist", "build", "venv", "__pycache__"];
 const INCLUDE: [&str; 3] = [".py", ".pyi", ".md"];

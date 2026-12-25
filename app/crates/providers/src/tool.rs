@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 const LONGEST: Duration = Duration::from_secs(1500);
 
 /// The full path of a program on `PATH`.
-pub fn which(name: &str) -> Option<PathBuf> {
+pub(crate) fn which(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let runs = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     if name.contains('/') {
@@ -20,18 +20,18 @@ pub fn which(name: &str) -> Option<PathBuf> {
 }
 
 /// What a program prints, started outside the repository. Nothing if it fails.
-pub fn ask(program: &Path, arguments: &[&str], variables: &[(&str, &str)]) -> String {
+pub(crate) fn ask(program: &Path, arguments: &[&str], variables: &[(&str, &str)]) -> String {
     let done = Command::new(program).args(arguments).envs(variables.iter().copied()).current_dir("/").stdin(Stdio::null()).output();
     done.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 /// Run a program to its end, with a time limit, and give its output.
-pub fn run(command: &mut Command) -> Result<Output> {
+pub(crate) fn run(command: &mut Command) -> Result<Output> {
     run_within(command, LONGEST)
 }
 
 /// Run a program to its end, but not longer than `limit`, and give its output.
-pub fn run_within(command: &mut Command, limit: Duration) -> Result<Output> {
+pub(crate) fn run_within(command: &mut Command, limit: Duration) -> Result<Output> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("cannot run {name}"))?;
     let (out, errors) = (reader(child.stdout.take()), reader(child.stderr.take()));
@@ -69,6 +69,6 @@ pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std
 }
 
 /// The lines of an output that are not empty: errors first, then the rest.
-pub fn lines(output: &Output) -> Vec<String> {
+pub(crate) fn lines(output: &Output) -> Vec<String> {
     [&output.stderr, &output.stdout].iter().flat_map(|text| String::from_utf8_lossy(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
 }

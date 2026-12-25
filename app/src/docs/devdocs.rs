@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::sections::{self, Format};
 use super::store::Page;
-use crate::providers::registry;
+use scratchcrew_providers::registry;
 
 /// One documentation of the collection.
 #[derive(Debug, Clone, Deserialize)]

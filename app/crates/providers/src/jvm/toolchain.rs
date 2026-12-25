@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::build::Build;
 use super::{Tool, build_files, safe, sources};
-use crate::providers::{files, numbers, registry, set, strings, tool};
+use crate::{files, numbers, registry, set, strings, tool};
 use scratchcrew_index::index::provider::Library;
 
 fn sdkman() -> Option<PathBuf> {
@@ -30,7 +30,7 @@ fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
 }
 
 /// A build tool without wrapper: from PATH, else the current one of SDKMAN.
-pub fn program_of(name: &str, of: Tool) -> PathBuf {
+pub(crate) fn program_of(name: &str, of: Tool) -> PathBuf {
     if tool::which(name).is_some() {
         return name.into();
     }
@@ -100,7 +100,7 @@ fn newest_temurin(list: &str, wanted: u64) -> Option<&str> {
         .max_by_key(|n| numbers(n))
 }
 
-pub fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
+pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
     let pinned = pinned_java(tree)?;
     let of_build = build.and_then(|b| b.jdk.clone()).and_then(|home| Some((major(&release(&home)?)?, home))).filter(|(have, _)| pinned.is_none_or(|p| p == *have));
     let wanted = pinned.or(of_build.as_ref().map(|(have, _)| *have));
@@ -171,7 +171,7 @@ pub(super) fn wrapper_download(of: Tool, tree: &Path) -> Result<Option<String>> 
 
 /// The API of Gradle or Maven itself, from the installed distribution. Build files use it, and it needs
 /// no working build.
-pub fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
+pub(crate) fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
     let used = build.and_then(|b| b.gradle.as_ref()).filter(|_| of == Tool::Gradle);
     let current = || installed(of.name(), "current").map(|p| files::name(&p));
     let mut version = wrapper_version(tree, of)?.or_else(|| used.map(|u| u.version.clone())).or_else(current);

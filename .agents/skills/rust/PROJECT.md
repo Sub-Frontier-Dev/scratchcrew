@@ -4,9 +4,9 @@
 
 ## The crates
 
-The folder `app` is a Cargo workspace in edition 2024. Its package `scratchcrew` builds the binary (`src/main.rs`) with `clap` derive, and holds the modules that are not cut out yet (`src/lib.rs`). Each other crate is one responsibility, in `app/crates/NAME`, with the name `scratchcrew-NAME`. `app/tests/module_order.rs` holds which crate may use which, and `docs/development.md` shows that table. A crate from outside is named once, in `[workspace.dependencies]` of `app/Cargo.toml`, and a crate of the workspace takes it with `workspace = true`. Read that table before you add a crate. The lint table is `[workspace.lints.clippy]` in `app/Cargo.toml`, and `app/clippy.toml` holds what tests may do. The settings of rustfmt are in `app/rustfmt.toml`. Run `cargo fmt --all`.
+The folder `app` is a Cargo workspace in edition 2024. Its package `scratchcrew` is the command line: `src/main.rs` with `clap` derive, and the modules `cli`, `commands` and `offline`. Each other crate is one responsibility, in `app/crates/NAME`, with the name `scratchcrew-NAME`. `app/tests/crate_order.rs` holds which crate may use which, and `docs/development.md` shows that table. A crate from outside is named once, in `[workspace.dependencies]` of `app/Cargo.toml`, and a crate of the workspace takes it with `workspace = true`. Read that table before you add a crate. The lint tables are `[workspace.lints]` in `app/Cargo.toml`, and `app/clippy.toml` holds what tests may do. The settings of rustfmt are in `app/rustfmt.toml`. Run `cargo fmt --all`.
 
-A crate has a small public surface. Its `lib.rs` names its modules, turns on `unreachable_pub`, and says in its first doc comment what the crate is for, which rule it owns and who uses it. An item that only its own crate uses is `pub(crate)`.
+A crate has a small public surface. Its `lib.rs` names its modules and says in its first doc comment what the crate is for, which rule it owns and who uses it. An item that only its own crate uses is `pub(crate)`: the lint `unreachable_pub` of the workspace holds that.
 
 ## Homes
 
@@ -23,7 +23,7 @@ A crate has a small public surface. Its `lib.rs` names its modules, turns on `un
 
 ## Examples of each form
 
-- An error message that names the next step: the messages in `app/src/index/source.rs`.
+- An error message that names the next step: the messages in `app/crates/index/src/index/source.rs`.
 - An invariant in an `expect`: `expect("each task of the plan has a state")`.
 - A byte index that cannot panic: `plan.rs` uses `rest.get(..name.len())`.
 - A poisoned lock that does not stop the program: `browser.rs`.

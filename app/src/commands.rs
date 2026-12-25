@@ -268,7 +268,7 @@ pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {
     })
 }
 
-pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Result<String> {
+pub(crate) async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Result<String> {
     let home = scratchcrew_base::paths::home()?;
     let dir = dir.unwrap_or_else(|| home.join(".local/bin"));
     let work =
@@ -278,7 +278,7 @@ pub async fn install_graph(version: Option<String>, dir: Option<PathBuf>) -> Res
 
 /// The plan commands that read scratchcrew.toml: make a plan, or revise it. A revision that is not done
 /// ends with the status NO.
-pub fn plan(config: &Config, action: PlanAction) -> Result<()> {
+pub(crate) fn plan(config: &Config, action: PlanAction) -> Result<()> {
     match action {
         PlanAction::Make { goal, checklist, notes } => print!("{}", scratchcrew_planning::plan_make::make(config, &goal, &checklist, &notes)?),
         PlanAction::Revise { plan, review, checklist } => {

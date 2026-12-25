@@ -1,6 +1,6 @@
 [workspace]
-# The binary package is this folder. Each other crate is one responsibility, in `crates`.
-# `tests/module_order.rs` holds which crate may use which.
+# The package of this folder is the command line and builds the program. Each other crate is one
+# responsibility, in `crates`. `tests/crate_order.rs` holds which crate may use which.
 members = ["crates/*"]
 # A cargo command without a package name covers each crate.
 default-members = [".", "crates/*"]
@@ -74,6 +74,10 @@ tokio-rustls = "0.26"
 
 # The fixed rules of the code, beside the default lints of clippy. CI refuses each hit.
 # .agents/skills/rust/SKILL.md gives the reason of each rule. clippy.toml holds what tests may do.
+[workspace.lints.rust]
+# A crate shows only what another crate uses. An item for its own crate is pub(crate).
+unreachable_pub = "deny"
+
 [workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
@@ -108,59 +112,41 @@ publish = false
 workspace = true
 
 [dependencies]
-scratchcrew-skill-eval.workspace = true
-scratchcrew-ops.workspace = true
-scratchcrew-run.workspace = true
-scratchcrew-planning.workspace = true
-scratchcrew-worker.workspace = true
-scratchcrew-serve.workspace = true
-scratchcrew-setup.workspace = true
-scratchcrew-docs.workspace = true
-scratchcrew-providers.workspace = true
-scratchcrew-index.workspace = true
-scratchcrew-sandbox.workspace = true
-scratchcrew-webcache.workspace = true
-scratchcrew-web.workspace = true
-scratchcrew-sched.workspace = true
-scratchcrew-config.workspace = true
-scratchcrew-plan.workspace = true
-scratchcrew-base.workspace = true
-scratchcrew-testing.workspace = true
 anyhow.workspace = true
-axum.workspace = true
-base64.workspace = true
 clap.workspace = true
 crewhand-protocol.workspace = true
-dom_smoothie.workspace = true
-flate2.workspace = true
-futures-util.workspace = true
-htmd.workspace = true
-libc.workspace = true
-http-body-util.workspace = true
-hudsucker.workspace = true
-hyper-rustls.workspace = true
-moka.workspace = true
-rand.workspace = true
-regex.workspace = true
-reqwest.workspace = true
-ring.workspace = true
-rmcp.workspace = true
-roxmltree.workspace = true
-rustls-native-certs.workspace = true
-serde.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+scratchcrew-docs.workspace = true
+scratchcrew-index.workspace = true
+scratchcrew-ops.workspace = true
+scratchcrew-plan.workspace = true
+scratchcrew-planning.workspace = true
+scratchcrew-providers.workspace = true
+scratchcrew-run.workspace = true
+scratchcrew-sandbox.workspace = true
+scratchcrew-sched.workspace = true
+scratchcrew-serve.workspace = true
+scratchcrew-setup.workspace = true
+scratchcrew-web.workspace = true
+scratchcrew-webcache.workspace = true
+scratchcrew-worker.workspace = true
 serde_json.workspace = true
-tantivy.workspace = true
-tar.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-url.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hudsucker.workspace = true
 proptest.workspace = true
 reqwest.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+rmcp.workspace = true
+scratchcrew-testing.workspace = true
 tokio-rustls.workspace = true
+toml.workspace = true
+zip.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,7 +1,7 @@
 <!-- A web tool of scratchcrew serve can fail for a reason that does not depend on its arguments.
 These are its answers then, and the section of the first message of a worker that names such tools.
 Each part starts with a comment line that names it, and takes the values in braces. User:
-app/src/reach.rs. -->
+app/crates/web/src/reach.rs. -->
 <!-- part web-closed -->
 {TOOL} did not try this address: {EVIDENCE}. So a filter or the network closes the web here, at least for sites that no call reached before. Such an address fails the same way, and so does a command that downloads from it. Do not try new addresses. {REACHED} {INSTEAD}
 <!-- part command-closed -->

@@ -1,5 +1,5 @@
 <!-- The rest of the standards: roles that plan, review or work without exact steps. A coder gets what applies of
-these rules through the ticket. The rules 9 and 12 are cited by number in other texts and in app/src/plan_check. -->
+these rules through the ticket. The rules 9 and 12 are cited by number in other texts and in app/crates/plan/src/plan_check. -->
 ## Standards of the plan and the checks
 
 These rules go on from the standards of the code.

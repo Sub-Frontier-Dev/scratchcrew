@@ -1,6 +1,6 @@
 <!-- The notes of the code index after a tool call of a worker of crewhand. Each part starts with a
 comment line that names it, and takes the values in braces. User: scratchcrew hook after-tool
-(app/src/index/notes.rs). -->
+(app/crates/index/src/index/notes.rs). -->
 <!-- part how -->
 To find a name, call mcp__web__code_lookup with the name. It searches all projects at once. Then read it with mcp__web__get_code_snippet.
 <!-- part order -->

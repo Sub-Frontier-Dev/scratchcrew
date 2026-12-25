@@ -104,7 +104,7 @@ scratchcrew finds the pages of a website in its sitemap, in its files for langua
 
 The comments in the code stand next to the definitions in the code index, so there is no second index of them.
 
-Most packages name their repository or their website. For the others, scratchcrew has a [list](../app/src/docs/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first. An entry looks like this:
+Most packages name their repository or their website. For the others, scratchcrew has a [list](../app/crates/docs/src/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first. An entry looks like this:
 
 ```toml
 [[docs]]

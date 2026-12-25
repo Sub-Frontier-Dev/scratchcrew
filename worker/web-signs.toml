@@ -1,6 +1,6 @@
 # Signs in the output of a command that a request to the web failed on the way, at a name, a
 # connection, a proxy or a filter, and not at the site. Each sign is a piece of text, matched as it
-# is. User: scratchcrew hook web (app/src/web_note.rs), which adds its note only while the
+# is. User: scratchcrew hook web (app/crates/index/src/web_note.rs), which adds its note only while the
 # scratchcrew server counts the way to the web as closed.
 signs = [
   "Could not resolve host",

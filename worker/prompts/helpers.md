@@ -1,4 +1,4 @@
-<!-- The end of the prompt of each role that has helpers (app/src/crewhand.rs fills LIST with the start
+<!-- The end of the prompt of each role that has helpers (app/crates/worker/src/crewhand.rs fills LIST with the start
 tool and the use of each helper role). The helpers run on smaller models, and the reading that
 they do stays out of the context of their parent, which each later request of the parent sends
 again. See docs/development.md. -->

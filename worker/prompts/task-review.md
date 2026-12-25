@@ -1,4 +1,4 @@
-<!-- The task of a task-reviewer. app/src/review_task.rs fills it, for the review loop of
+<!-- The task of a task-reviewer. app/crates/worker/src/review_task.rs fills it, for the review loop of
 scratchcrew delegate and for scratchcrew run. Each part starts with a comment line that names it, and only the
 parts that apply are used. -->
 <!-- part intro -->

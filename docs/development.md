@@ -8,7 +8,7 @@ This page is for people who change scratchcrew. It shows the parts, how a worker
 |---|---|
 | `app/` | `scratchcrew`, a Rust program. It holds the logic: the start of a worker, plans, reports, settings, the sandbox view, merges, the task runner, the code index and the web tools. |
 | `worker/` | The prompts and skills of the workers, the sandbox wrapper, the checks, and the tests |
-| `app/src/providers/` | One [provider](providers.md) for each language, for the [code index](code-index.md) |
+| `app/crates/providers/src/` | One [provider](providers.md) for each language, for the [code index](code-index.md) |
 | `skills/orchestrate/` | The skill that turns a strong agent into the orchestrator |
 | `deploy/` | The containers for the search page and the browsers |
 | `examples/` | Settings that you can copy |
@@ -27,7 +27,7 @@ scratchcrew run  ->  scratchcrew delegate  ->  crewhand
 4. It runs crewhand with the task on standard input. A model that breaks off without a report starts again or goes on in its session.
 5. When crewhand ends, it checks that the report has a status line, runs the review loop if it was asked to, writes the result file and an event, and keeps the change of the worker under a ref of your repository.
 
-The code is in `app/src/delegate`, with one file for each of these steps. `scratchcrew delegate --help` lists the variables that set up a worker.
+The code is in `app/crates/worker/src/delegate`, with one file for each of these steps. `scratchcrew delegate --help` lists the variables that set up a worker.
 
 ## Where each kind of logic lives
 
@@ -36,9 +36,9 @@ Each kind of logic has one home. Put it there.
 | Logic | Home |
 |---|---|
 | Parsing or deciding: plans, reports, settings, the sandbox view, merges, task states | `app/src` |
-| The start of one worker, its turns and its result | `app/src/delegate` |
+| The start of one worker, its turns and its result | `app/crates/worker/src/delegate` |
 | A rule that acts inside the loop of a worker | A hook or a command tool of crewhand. It is a `scratchcrew` command that the configuration of crewhand names. |
-| The configuration of crewhand | `app/src/crewhand.rs` and `app/src/harness.rs` |
+| The configuration of crewhand | `app/crates/worker/src/crewhand.rs` and `app/crates/worker/src/harness.rs` |
 | Text that a model reads | A file in `worker/prompts`. The code fills placeholders in the file. |
 | Knowledge of a language, a framework or a build tool | Data that names it: the providers, and the lists of toolchains and caches of the sandbox |
 
@@ -46,11 +46,11 @@ Prompts, checks, the plan format and all control flow stay neutral. The same cha
 
 Each rule, parser, format and default exists in one place. The module that owns a rule says so in its first doc comment. Data that passes between processes is JSON of one typed struct. A check that guards files, the sandbox or a limit fails closed: a missing or unknown value gives the safe answer.
 
-## The groups of the modules
+## The crates
 
-The modules of `app/src` form groups. A group is one responsibility, and it becomes one crate of the workspace. A module uses the modules of its own group and of the groups that its row allows. It uses no other group. So a change of the run loop cannot reach into the rules of a plan, the code index knows no language, and no cycle goes through the whole program.
+The folder `app` is a Cargo workspace. Each crate is one responsibility: a group of modules in `app/crates/NAME`, with the name `scratchcrew-NAME`. A crate uses the crates that its row allows, and no other. So a change of the run loop cannot reach into the rules of a plan, the code index knows no language and no documentation, and no cycle goes through the whole program. The row `binary` is the package of the folder `app` itself. It holds the command line and builds the program `scratchcrew`.
 
-| Group | Modules | May use |
+| Crate | Modules | May use |
 |---|---|---|
 | `base` | before_tool, clock, code_marks, crewhand_outcome, exit, flock, free_memory, git, gitignore, guard, paths, procs, prompts, run_dir, scope, shared_files, steps, thinking, vars | none |
 | `testing` | testing | base |
@@ -72,11 +72,13 @@ The modules of `app/src` form groups. A group is one responsibility, and it beco
 | `skill-eval` | skill_eval | base, plan, config, worker, run |
 | `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, setup, serve, worker, planning, run, ops, skill-eval |
 
-The folder `app` is a Cargo workspace. A group that is cut out is the crate `scratchcrew-NAME` in `app/crates/NAME`, and its manifest names only the crates that its row allows. The other groups are still modules of `app/src`, and each of them becomes a crate in its turn. The package of the folder `app` itself builds the program `scratchcrew`. The version, the Rust version, the lints and the version of each crate from outside are set once, in `app/Cargo.toml`.
+The version, the Rust version, the lints and the version of each crate from outside are set once, in `app/Cargo.toml`. Each crate takes them with `workspace = true`.
 
-`app/tests/module_order.rs` holds this table and tests it. The table there is the source, and a test fails if the table here differs. If the test of the order fails, it names the file, the line and the two groups. Then move what the module needs into a group that it may use, or let the caller pass the value in. A new module goes into the group whose responsibility it shares.
+`app/tests/crate_order.rs` holds this table and tests it. The table there is the source, and a test fails if the table here differs. Cargo refuses a cycle between crates. The test refuses a dependency that is no cycle but that the table does not allow. Its message names the manifest and the two crates. Then move what the crate needs into a crate that it may use, or let the caller pass the value in. A new module goes into the crate whose responsibility it shares.
 
-The worker group has a cycle inside it: `ask`, `delegate`, `harness` and `crewhand` use each other, because a worker can start a planner. A cycle inside one group is allowed.
+A crate shows only what another crate uses: the lint `unreachable_pub` is on for each crate, and an item for its own crate is `pub(crate)`. The first doc comment of each `lib.rs` says what the crate is for, which rule it owns and who uses it.
+
+The worker crate has a cycle inside it: `ask`, `delegate`, `harness` and `crewhand` use each other, because a worker can start a planner. A cycle inside one crate is allowed.
 
 ## Roles and prompts
 
@@ -116,7 +118,7 @@ Workers read the folders `.agents/skills` and `.scratchcrew/skills`. They do not
 
 1. Write the prompt file `worker/prompts/NAME.md`.
 2. Add a table `[NAME]` to `roles.toml` with its files and skills. The file tools of a role can only read, unless its table says `files = "write"`.
-3. Add the name to the list of built-in roles in `app/src/roles.rs`. Say there which role it takes its settings from when `scratchcrew.toml` has no table for it.
+3. Add the name to the list of built-in roles in `app/crates/config/src/roles.rs`. Say there which role it takes its settings from when `scratchcrew.toml` has no table for it.
 4. Add the name to the role table in the [concepts](concepts.md#roles) page, and the skill [orchestrate](../skills/orchestrate/SKILL.md).
 5. Run `cargo test`. It checks that each built-in role has a prompt that holds the report rules.
 
@@ -173,7 +175,7 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 
 Run `shellcheck` on each changed shell script. A test never makes the kernel stop a process, and never fills the memory or the disk.
 
-The skill `skills/orchestrate` has scenario tests in `skills/orchestrate/eval`. They put a real model into one situation of a run, with a stand-in of `scratchcrew`, and check what it does. They need a real model, so they do not run in CI. Their program, `skill-eval`, and its contract test with the real outputs are in `app/src/skill_eval`, and `cargo test` runs the contract test. See [the scenario tests](../skills/orchestrate/eval/README.md).
+The skill `skills/orchestrate` has scenario tests in `skills/orchestrate/eval`. They put a real model into one situation of a run, with a stand-in of `scratchcrew`, and check what it does. They need a real model, so they do not run in CI. Their program, `skill-eval`, and its contract test with the real outputs are in `app/crates/skill-eval/src`, and `cargo test` runs the contract test. See [the scenario tests](../skills/orchestrate/eval/README.md).
 
 ## The files that parts exchange
 

@@ -2705,6 +2705,7 @@ dependencies = [
  "scratchcrew-providers",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
+ "scratchcrew-setup",
  "scratchcrew-testing",
  "scratchcrew-web",
  "scratchcrew-webcache",
@@ -2871,6 +2872,18 @@ dependencies = [
  "tokio-util",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "scratchcrew-setup"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-docs",
+ "scratchcrew-index",
+ "scratchcrew-providers",
 ]
 
 [[package]]

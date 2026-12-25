@@ -41,7 +41,7 @@ base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 # The types of the data that crewhand reads and writes. `rev` is the one place that names the state
 # of crewhand that scratchcrew is built and tested with.
-crewhand-protocol = { git = "https://github.com/Sub-Frontier-Dev/crewhand", rev = "d230c9480e82a2eeb1324126220c32e0be25509f" }
+crewhand-protocol = { git = "https://github.com/Sub-Frontier-Dev/crewhand", rev = "27b0879c0585cb125009fe58f0549afe15308c47" }
 dom_smoothie = "0.20"
 flate2 = "1.1"
 futures-util = "0.3.34"

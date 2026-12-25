@@ -575,7 +575,7 @@ dependencies = [
 [[package]]
 name = "crewhand-protocol"
 version = "0.1.0"
-source = "git+https://github.com/Sub-Frontier-Dev/crewhand?rev=d230c9480e82a2eeb1324126220c32e0be25509f#d230c9480e82a2eeb1324126220c32e0be25509f"
+source = "git+https://github.com/Sub-Frontier-Dev/crewhand?rev=27b0879c0585cb125009fe58f0549afe15308c47#27b0879c0585cb125009fe58f0549afe15308c47"
 dependencies = [
  "serde",
  "serde_json",
@@ -650,7 +650,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]

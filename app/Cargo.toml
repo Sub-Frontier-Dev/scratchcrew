@@ -17,7 +17,6 @@ license = "AGPL-3.0-only"
 # Each crate from outside once, with its version and its features. A crate of the workspace names
 # the ones that it uses with `workspace = true`.
 [workspace.dependencies]
-scratchcrew-skill-eval = { path = "crates/skill-eval" }
 scratchcrew-ops = { path = "crates/ops" }
 scratchcrew-run = { path = "crates/run" }
 scratchcrew-planning = { path = "crates/planning" }

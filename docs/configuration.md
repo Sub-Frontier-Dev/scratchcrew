@@ -127,6 +127,8 @@ The setting holds for each command that runs in the sandbox of the role: the com
 
 A container can read and change every file of your user. Give this setting only to the roles that need it. See [isolation](isolation.md).
 
+Each worker of a role that the setting does not name learns at its start that its commands have no container service. It then reads the code in place of a build or a test that runs in a container. So a role that only reads, such as a researcher, stays a role that only reads.
+
 ### Large outputs and files
 
 A worker reads the output of a tool call whole up to `inline_output_bytes`. A longer output stays in a file, and the worker reads a digest and the path of the file. A `read` of a file without a line limit gives the first `read_bytes` bytes. Each later request of a worker carries all that it read, so a worker should read a long file in parts.

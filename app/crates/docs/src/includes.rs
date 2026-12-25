@@ -7,7 +7,7 @@ use super::sections::Format;
 
 /// A line of a page that stands for a part of another file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Include {
+pub(crate) struct Include {
     /// As the page writes it. It can be relative to the page, to the repository or to a folder that only
     /// the build of the documentation knows.
     pub path: String,
@@ -15,7 +15,7 @@ pub struct Include {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Part {
+pub(crate) enum Part {
     All,
     /// Between two marks in comments of the file, such as `tag::name[]` or `<name>`.
     Region(String),
@@ -27,7 +27,7 @@ pub enum Part {
 const MOST_LINES: usize = 150;
 
 /// The include of a line. None for a usual line.
-pub fn parse(line: &str, format: Format) -> Option<Include> {
+pub(crate) fn parse(line: &str, format: Format) -> Option<Include> {
     let line = line.trim();
     match format {
         Format::AsciiDoc => {
@@ -75,7 +75,7 @@ fn ranges(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// The part of a file, without its marks and without the indent that all its lines share.
-pub fn cut(text: &str, part: &Part) -> String {
+pub(crate) fn cut(text: &str, part: &Part) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let chosen: Vec<&str> = match part {
         Part::All => lines,
@@ -125,12 +125,12 @@ fn mark(line: &str) -> Option<(bool, &str)> {
 }
 
 /// The files of a repository, to find the one that a page means.
-pub struct Files<'a> {
+pub(crate) struct Files<'a> {
     by_name: BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Files<'a> {
-    pub fn of(paths: &'a [String]) -> Files<'a> {
+    pub(crate) fn of(paths: &'a [String]) -> Files<'a> {
         let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for path in paths {
             by_name.entry(path.rsplit('/').next().unwrap_or(path)).or_default().push(path);
@@ -141,7 +141,7 @@ impl<'a> Files<'a> {
     /// The file that `include` of `page` means: at the path from the page, else the one whose path ends so,
     /// else the one of this name whose folders are most like the page. None for a path with a variable of
     /// the build, which mostly stands for a text that each page repeats.
-    pub fn find(&self, page: &str, include: &Include) -> Option<&'a str> {
+    pub(crate) fn find(&self, page: &str, include: &Include) -> Option<&'a str> {
         if include.path.contains(['{', '$']) || include.path.contains("://") {
             return None;
         }

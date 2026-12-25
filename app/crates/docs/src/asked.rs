@@ -27,14 +27,14 @@ const JAVA_NAMES: &str = "A library of Java or Kotlin needs its group and artifa
 
 /// What the agents of a repository asked for.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Asked {
+pub(crate) struct Asked {
     /// The shared git folder of the repository.
     pub home: PathBuf,
     pub requests: Vec<Request>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Request {
+pub(crate) struct Request {
     /// The library as the agent named it, in small letters.
     pub library: String,
     pub docs: Vec<Used>,
@@ -46,14 +46,14 @@ pub struct Request {
 
 impl Request {
     /// True if the answer still counts, so that nothing needs to be looked up.
-    pub fn is_settled(&self) -> bool {
+    pub(crate) fn is_settled(&self) -> bool {
         !self.docs.is_empty() || now_secs().saturating_sub(self.at) < TRY_AGAIN.as_secs()
     }
 }
 
 /// How a wait for a documentation ended.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Waited {
+pub(crate) enum Waited {
     Finished,
     StillRunning,
     /// No job can start, as documentation is off.
@@ -61,12 +61,12 @@ pub enum Waited {
 }
 
 /// The form of a name that a request is kept under.
-pub fn plain(library: &str) -> String {
+pub(crate) fn plain(library: &str) -> String {
     library.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// `name`, `name 1.2`, `name@1.2` or `group:artifact:1.2` as a name and a version.
-pub fn name_and_version(library: &str) -> (&str, Option<&str>) {
+pub(crate) fn name_and_version(library: &str) -> (&str, Option<&str>) {
     let is_version = |text: &str| text.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit());
     match library.trim().rsplit_once([' ', '@', ':']).filter(|(name, version)| !name.is_empty() && is_version(version)) {
         Some((name, version)) => (name.trim(), Some(version)),

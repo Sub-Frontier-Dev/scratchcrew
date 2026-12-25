@@ -39,7 +39,7 @@ const MOST_MOVES: usize = 3;
 const DEEPEST: usize = 3;
 
 /// The documentation of a website.
-pub struct Site {
+pub(crate) struct Site {
     /// A name for people, such as `docs.shop.example/pay`.
     pub place: String,
     pub pages: Vec<Page>,
@@ -60,14 +60,14 @@ struct Answer {
     body: String,
 }
 
-pub struct Web {
+pub(crate) struct Web {
     client: reqwest::Client,
     guard: Arc<Guard>,
 }
 
 impl Web {
     /// `allow_hosts` are the private hosts that agents may open.
-    pub fn new(allow_hosts: &[String]) -> Result<Web> {
+    pub(crate) fn new(allow_hosts: &[String]) -> Result<Web> {
         let guard = Arc::new(Guard::new(allow_hosts));
         Ok(Web { client: fetch::client(&guard, AGENT).context("cannot make a client for websites")?, guard })
     }
@@ -106,7 +106,7 @@ impl Web {
 
     /// Read the documentation of a library from the address that its package names, in the version that
     /// fits best.
-    pub async fn read(&self, address: &str, version: &str) -> Result<Site> {
+    pub(crate) async fn read(&self, address: &str, version: &str) -> Result<Site> {
         let mut start = self.start(address).await?;
         if !addresses::is_docs(&start.url)
             && let Some(link) = addresses::docs_link(&start.url, &links(&start))

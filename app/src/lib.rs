@@ -9,7 +9,6 @@ pub mod change;
 pub mod ctl;
 pub mod dash;
 pub mod delegate;
-pub mod docs;
 pub mod doctor;
 pub mod events;
 

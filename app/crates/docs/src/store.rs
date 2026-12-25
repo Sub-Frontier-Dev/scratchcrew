@@ -27,14 +27,14 @@ const EMPTY_WORDS: [&str; 40] = [
 
 /// A page of a documentation.
 #[derive(Debug, Clone)]
-pub struct Page {
+pub(crate) struct Page {
     /// Its path below the address of the documentation, without a version.
     pub path: String,
     pub sections: Vec<Section>,
 }
 
 /// The checksum of a section: the same text under the same headings of the same page has the same one.
-pub type SectionId = u64;
+pub(crate) type SectionId = u64;
 /// An agent copies the id of a section from an answer, so it stays short. With so many bits, two
 /// sections of one documentation do not meet.
 const ID_BITS: u32 = 48;
@@ -98,13 +98,13 @@ fn finish(mut writer: IndexWriter) -> Result<()> {
 }
 
 /// True if a folder holds an index that this scratchcrew can read.
-pub fn is_usable(folder: &Path) -> bool {
+pub(crate) fn is_usable(folder: &Path) -> bool {
     open(folder).is_ok()
 }
 
 /// Add the pages of a version to the index in a folder, or make the index. Sections that it has already
 /// stay as they are. Gives the ids of all sections of the version. Only one job at a time may write.
-pub fn add(folder: &Path, pages: &[Page]) -> Result<BTreeSet<SectionId>> {
+pub(crate) fn add(folder: &Path, pages: &[Page]) -> Result<BTreeSet<SectionId>> {
     let index = if is_usable(folder) {
         open(folder)?
     } else {
@@ -135,7 +135,7 @@ pub fn add(folder: &Path, pages: &[Page]) -> Result<BTreeSet<SectionId>> {
 }
 
 /// Remove sections that no version has any more.
-pub fn remove(folder: &Path, sections: &BTreeSet<SectionId>) -> Result<()> {
+pub(crate) fn remove(folder: &Path, sections: &BTreeSet<SectionId>) -> Result<()> {
     let index = open(folder)?;
     let field = fields(&index.schema())?.id;
     let writer = writer(&index)?;
@@ -146,7 +146,7 @@ pub fn remove(folder: &Path, sections: &BTreeSet<SectionId>) -> Result<()> {
 }
 
 /// The sections of an open index that a search covers.
-pub struct Store {
+pub(crate) struct Store {
     searcher: Searcher,
     fields: Fields,
     sections: HashSet<SectionId>,
@@ -154,7 +154,7 @@ pub struct Store {
 
 /// A section that a search found.
 #[derive(Debug, Clone)]
-pub struct Hit {
+pub(crate) struct Hit {
     pub id: SectionId,
     pub trail: String,
     pub text: String,
@@ -163,7 +163,7 @@ pub struct Hit {
 }
 
 impl Store {
-    pub fn open(folder: &Path, sections: HashSet<SectionId>) -> Result<Store> {
+    pub(crate) fn open(folder: &Path, sections: HashSet<SectionId>) -> Result<Store> {
         let index = open(folder)?;
         let reader: tantivy::IndexReader = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().context("cannot read the index")?;
         Ok(Store { fields: fields(&index.schema())?, searcher: reader.searcher(), sections })
@@ -176,7 +176,7 @@ impl Store {
         Ok(Hit { id, trail: text(self.fields.trail), text: text(self.fields.text), path: text(self.fields.path), score })
     }
 
-    pub fn section(&self, id: SectionId) -> Result<Hit> {
+    pub(crate) fn section(&self, id: SectionId) -> Result<Hit> {
         let wanted = TermQuery::new(Term::from_field_u64(self.fields.id, id), IndexRecordOption::Basic);
         let found = self.searcher.search(&wanted, &DocSetCollector).context("the search in the documentation failed")?;
         let at = found.into_iter().next().filter(|_| self.sections.contains(&id)).context("the documentation has no such section")?;
@@ -231,7 +231,7 @@ fn asked(question: &str) -> Vec<String> {
 }
 
 /// The best sections of all stores for a question, best first.
-pub fn search(stores: &[Store], question: &str, most: usize) -> Result<Vec<Hit>> {
+pub(crate) fn search(stores: &[Store], question: &str, most: usize) -> Result<Vec<Hit>> {
     let words = asked(question);
     if words.is_empty() || most == 0 {
         return Ok(Vec::new());

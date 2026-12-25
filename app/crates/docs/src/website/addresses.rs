@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use url::Url;
 
-use crate::docs::devdocs::{Fit, fit};
-use crate::docs::repository;
+use crate::devdocs::{Fit, fit};
+use crate::repository;
 
 /// Parts of a path below which everything is documentation.
 const WHOLE: [&str; 8] = ["doc", "docs", "documentation", "manual", "book", "reference", "userguide", "user-guide"];
@@ -87,7 +87,7 @@ fn is_docs_host(url: &Url) -> bool {
 }
 
 /// True if an address names the documentation itself, and not only the home page of a project.
-pub fn is_docs(url: &Url) -> bool {
+pub(crate) fn is_docs(url: &Url) -> bool {
     is_docs_host(url) || parts(url.path()).any(|p| is_one_of(&WHOLE, p) || is_one_of(&BESIDE, p) || version_of(p).is_some())
 }
 
@@ -104,7 +104,7 @@ fn owner(url: &Url) -> String {
 }
 
 /// The documentation that a home page links to, from its links with their texts.
-pub fn docs_link(home: &Url, links: &[(Url, String)]) -> Option<Url> {
+pub(crate) fn docs_link(home: &Url, links: &[(Url, String)]) -> Option<Url> {
     let rank = |(url, text): &(Url, String)| -> Option<usize> {
         let is_named = ["docs", "documentation", "read the docs", "user guide", "reference documentation"].contains(&text.trim().to_lowercase().as_str());
         let is_own = owner(url) == owner(home);
@@ -125,7 +125,7 @@ pub fn docs_link(home: &Url, links: &[(Url, String)]) -> Option<Url> {
 
 /// The start of the paths of a documentation, from the address of one of its pages. All versions lie
 /// below it.
-pub fn scope(start: &Url) -> String {
+pub(crate) fn scope(start: &Url) -> String {
     let mut all: Vec<&str> = parts(start.path()).collect();
     if !start.path().ends_with('/') && all.last().is_some_and(|last| last.contains('.') && version_of(last).is_none()) {
         all.pop();
@@ -159,7 +159,7 @@ fn is_page(path: &str) -> bool {
 
 /// The pages to read, and the version that their addresses name.
 #[derive(Debug, Default, PartialEq)]
-pub struct Chosen {
+pub(crate) struct Chosen {
     pub pages: Vec<Url>,
     pub version: Option<String>,
     /// True if some pages are only for a certain version.
@@ -167,7 +167,7 @@ pub struct Chosen {
 }
 
 /// The pages below `scope` on the host of `start` that fit a version of the library best.
-pub fn choose(all: &[Url], start: &Url, scope: &str, version: &str) -> Chosen {
+pub(crate) fn choose(all: &[Url], start: &Url, scope: &str, version: &str) -> Chosen {
     let mut pages: BTreeMap<String, Url> = BTreeMap::new();
     for url in all {
         let is_inside = host(url) == host(start) && (url.path().starts_with(scope) || format!("{}/", url.path()) == scope);

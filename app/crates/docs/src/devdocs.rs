@@ -12,7 +12,7 @@ use scratchcrew_providers::registry;
 
 /// One documentation of the collection.
 #[derive(Debug, Clone, Deserialize)]
-pub struct Doc {
+pub(crate) struct Doc {
     /// Its name with the version, such as `python~3.14`.
     pub slug: String,
     /// The version that the slug names, or an empty text if the collection keeps only the newest one.
@@ -33,17 +33,17 @@ struct Links {
 
 impl Doc {
     /// The name without the version.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.slug.split('~').next().unwrap_or(&self.slug)
     }
 
     /// The repository with the code of what it describes, if scratchcrew can read it.
-    pub fn repository(&self) -> Option<&str> {
+    pub(crate) fn repository(&self) -> Option<&str> {
         self.links.as_ref()?.code.as_deref().map(|url| url.trim_end_matches('/')).filter(|url| url.starts_with("https://github.com/"))
     }
 
     /// The version that its pages describe.
-    pub fn describes(&self) -> &str {
+    pub(crate) fn describes(&self) -> &str {
         [&self.release, &self.version].into_iter().flatten().map(String::as_str).find(|v| !v.is_empty()).unwrap_or_default()
     }
 
@@ -55,7 +55,7 @@ impl Doc {
 
 /// How well pages for one version fit another version of a library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Fit {
+pub(crate) enum Fit {
     /// Another major version, or unknown.
     Other,
     /// The same major version.
@@ -64,7 +64,7 @@ pub enum Fit {
     Minor,
 }
 
-pub fn fit(pages: &str, library: &str) -> Fit {
+pub(crate) fn fit(pages: &str, library: &str) -> Fit {
     let numbers = |version: &str| -> Vec<u64> { version.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).take(2).filter_map(|n| n.parse().ok()).collect() };
     match (&numbers(pages)[..], &numbers(library)[..]) {
         ([a, b], [c, d]) if a == c && b == d => Fit::Minor,
@@ -89,14 +89,14 @@ fn place() -> Place {
 }
 
 /// All documentations of the collection.
-pub fn list() -> Result<Vec<Doc>> {
+pub(crate) fn list() -> Result<Vec<Doc>> {
     let url = place().list;
     registry::json(&url)?.with_context(|| format!("DevDocs has no list at {url}"))
 }
 
 /// The documentation of a project, by the address of its repository or by its name in the collection, in
 /// the version that fits a library best.
-pub fn choose<'a>(docs: &'a [Doc], wanted: Wanted, version: &str) -> Option<(&'a Doc, Fit)> {
+pub(crate) fn choose<'a>(docs: &'a [Doc], wanted: Wanted, version: &str) -> Option<(&'a Doc, Fit)> {
     // An older version can name an earlier address of the repository, so its name decides.
     let name = match wanted {
         Wanted::Repository(url) => docs.iter().find(|doc| doc.is_of(url))?.name(),
@@ -108,7 +108,7 @@ pub fn choose<'a>(docs: &'a [Doc], wanted: Wanted, version: &str) -> Option<(&'a
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Wanted<'a> {
+pub(crate) enum Wanted<'a> {
     Repository(&'a str),
     Name(&'a str),
 }
@@ -125,7 +125,7 @@ struct Title {
 }
 
 /// The pages of a documentation. Those whose path starts with a text of `skip` stay out.
-pub fn read(doc: &Doc, skip: &[String]) -> Result<Vec<Page>> {
+pub(crate) fn read(doc: &Doc, skip: &[String]) -> Result<Vec<Page>> {
     let base = format!("{}/{}", place().pages, doc.slug);
     let absent = || format!("DevDocs has no pages of {}", doc.slug);
     let titles: Titles = registry::json(&format!("{base}/index.json"))?.with_context(absent)?;
@@ -141,7 +141,7 @@ fn page(path: &str, name: &str, html: &str) -> Page {
 
 /// The pages of an archive with HTML, such as a Javadoc archive. Only the pages of classes and
 /// packages count, not the lists of names beside them.
-pub fn read_archive(archive: &std::path::Path) -> Result<Vec<Page>> {
+pub(crate) fn read_archive(archive: &std::path::Path) -> Result<Vec<Page>> {
     const LISTS: [&str; 9] = ["index", "allclasses", "allpackages", "overview", "help-doc", "constant-values", "deprecated-list", "serialized-form", "package-tree"];
     let open = || format!("cannot read {}", archive.display());
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).with_context(open)?).with_context(open)?;

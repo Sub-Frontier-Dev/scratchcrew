@@ -336,13 +336,13 @@ impl App {
         let input: Input = parse(&self.worker_dir, arguments)?;
         // The pages are public, so one section needs no check of the repository.
         if let Some(section) = input.section.filter(|s| !s.trim().is_empty()) {
-            return crate::docs::Docs::of(self.index.clone()).docs_section(&section).await.map_err(|e| format!("{e:#}"));
+            return scratchcrew_docs::Docs::of(self.index.clone()).docs_section(&section).await.map_err(|e| format!("{e:#}"));
         }
         let question = input.question.filter(|q| !q.trim().is_empty()).ok_or("give question: what you want to know, in plain words")?;
         let (tree, home) = repository(caller, input.repo)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
-        let shown = if wanted_code(code).contains(&"manage") { crate::docs::SHOWN } else { crate::docs::SHOWN_FOR_A_TASK };
-        crate::docs::Docs::of(self.index.clone()).search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
+        let shown = if wanted_code(code).contains(&"manage") { scratchcrew_docs::SHOWN } else { scratchcrew_docs::SHOWN_FOR_A_TASK };
+        scratchcrew_docs::Docs::of(self.index.clone()).search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
     }
 
     /// The text of a failed tool call. A worker gets a note in place of a refused index job,

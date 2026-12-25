@@ -18,7 +18,7 @@ const MOST_PAGES: usize = 12_000;
 const LARGEST_PAGE: u64 = 8_000_000;
 
 /// The state of a repository that describes a version best.
-pub struct State {
+pub(crate) struct State {
     /// None if the repository has no tag for the version, and this is its newest state.
     pub tag: Option<String>,
     /// The start of the commit of the newest state.
@@ -26,7 +26,7 @@ pub struct State {
 }
 
 /// What a download gave.
-pub struct Found {
+pub(crate) struct Found {
     pub pages: Vec<Page>,
     /// The address for people before the path of a page.
     pub base: String,
@@ -36,7 +36,7 @@ pub struct Found {
 
 /// The tag of a version. Projects write `1.2.0`, `v1.2.0`, `name-1.2.0` or `v1.2` for `1.2.0`. In a
 /// repository with several libraries, `names` picks the tag of the right one.
-pub fn tag_for<'a>(tags: &'a [String], version: &str, names: &[&str]) -> Option<&'a str> {
+pub(crate) fn tag_for<'a>(tags: &'a [String], version: &str, names: &[&str]) -> Option<&'a str> {
     // Older versions of some Java projects end in a word that the tag can have or not.
     let version = version.trim_start_matches('v').trim_end_matches(".RELEASE").trim_end_matches(".Final").trim_end_matches(".GA");
     if !version.starts_with(|c: char| c.is_ascii_digit()) {
@@ -86,7 +86,7 @@ fn is_docs_folder(name: &str) -> bool {
 }
 
 /// The name of a repository for people. A name such as `docs` tells nothing without its owner.
-pub fn title(place: &str) -> &str {
+pub(crate) fn title(place: &str) -> &str {
     let (above, name) = place.rsplit_once('/').unwrap_or(("", place));
     if is_docs_folder(name) { place.get(above.rfind('/').map_or(0, |at| at + 1)..).unwrap_or(place) } else { name }
 }
@@ -130,7 +130,7 @@ pub(super) fn is_language(name: &str) -> bool {
 /// pages below folders that have the name of a documentation. If these are only notes for
 /// contributors, it is the pages at the top. A folder for a language of people counts only for English, if
 /// English has one beside it.
-pub fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
+pub(crate) fn pages<'a>(paths: &'a [String], folders: &[String]) -> Vec<&'a str> {
     let all: Vec<&str> = paths.iter().map(String::as_str).filter(|p| Format::of(p).is_some()).collect();
     let listed: Vec<&str> = all.iter().copied().filter(|p| folders.iter().any(|f| p.strip_prefix(f.trim_matches('/')).is_some_and(|rest| rest.starts_with('/')))).collect();
     if !listed.is_empty() {
@@ -206,7 +206,7 @@ fn page(path: &str, text: &str, format: Format, read: impl Fn(&Include) -> Optio
 }
 
 /// Ask a repository for the state of a version, without a download. `home` is a folder for git.
-pub async fn state(source: &Source, version: &str, names: &[&str], home: &Path) -> Result<State> {
+pub(crate) async fn state(source: &Source, version: &str, names: &[&str], home: &Path) -> Result<State> {
     let listed = source::git(source, home, None, &["ls-remote", "--", &source.url, "HEAD", "refs/tags/*"]).await?;
     let lines: Vec<(&str, &str)> = listed.lines().filter_map(|l| l.split_once('\t')).collect();
     // A name with ^{} repeats the tag before it.
@@ -216,7 +216,7 @@ pub async fn state(source: &Source, version: &str, names: &[&str], home: &Path) 
 }
 
 /// Download the documentation of one state into the empty folder `work`, and read it.
-pub async fn fetch(source: &Source, state: &State, folders: &[String], work: &Path) -> Result<Found> {
+pub(crate) async fn fetch(source: &Source, state: &State, folders: &[String], work: &Path) -> Result<Found> {
     let home = work.parent().unwrap_or(work);
     let at = work.to_string_lossy().into_owned();
     let git = async |arguments: &[&str]| source::git(source, home, Some(work), &[&["-C", &at], arguments].concat()).await;

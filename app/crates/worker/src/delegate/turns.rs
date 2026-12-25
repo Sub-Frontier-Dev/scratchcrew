@@ -24,10 +24,10 @@ use scratchcrew_plan::report;
 /// The status of a worker that its hard limit stopped, as `timeout` gives it.
 pub(super) const LIMIT_REACHED: i32 = Exit::TimedOut.code();
 /// The status of crewhand when the model server gave no answer in all its tries. The session stays.
-pub(crate) const NO_SERVICE: i32 = Exit::NoService.code();
+pub const NO_SERVICE: i32 = Exit::NoService.code();
 /// The status of crewhand when the model server refused the request for reasons of the account. The
 /// session stays.
-pub(crate) const ACCOUNT_REFUSED: i32 = Exit::Refused.code();
+pub const ACCOUNT_REFUSED: i32 = Exit::Refused.code();
 /// The status of crewhand for a config that it refuses.
 const CONFIG_REFUSED: i32 = Exit::Usage.code();
 /// The status when crewhand itself cannot start, as a shell gives it.
@@ -70,11 +70,11 @@ impl Turn {
 
 /// True for a status of crewhand whose model server did not serve the turn: no answer in all
 /// tries, or a refusal for reasons of the account. Such an end is no fault of the task.
-pub(crate) fn unserved(status: i32) -> bool {
+pub fn unserved(status: i32) -> bool {
     matches!(status, NO_SERVICE | ACCOUNT_REFUSED)
 }
 
-pub(crate) fn status_of(status: ExitStatus) -> i32 {
+pub fn status_of(status: ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
@@ -159,7 +159,7 @@ pub(super) struct Session<'a> {
 impl<'a> Session<'a> {
     /// The first turn. A model can stop within seconds, mid thought, with no report and no error.
     /// Such a quick end starts again.
-    pub fn start(harness: &'a Harness<'a>, worker: &'a Worker<'a>, sessions: &Path, mark: Option<&str>, input: &str) -> Result<Session<'a>> {
+    pub(crate) fn start(harness: &'a Harness<'a>, worker: &'a Worker<'a>, sessions: &Path, mark: Option<&str>, input: &str) -> Result<Session<'a>> {
         let (role, settings) = (worker.role(), worker.settings);
         let mut tries = 1;
         let turn = loop {
@@ -193,7 +193,7 @@ impl<'a> Session<'a> {
 
     /// Sends one more message to the session. Its answer becomes the report. False: there is no
     /// session, or the turn ended with an error.
-    pub fn go_on(&mut self, message: &str) -> Result<bool> {
+    pub(crate) fn go_on(&mut self, message: &str) -> Result<bool> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
         (self.status, self.report, self.server) = (turn.status, turn.report, turn.server);
@@ -201,7 +201,7 @@ impl<'a> Session<'a> {
     }
 
     /// Asks the session until it has a report, or until the tries are used up.
-    pub fn keep_going(&mut self, worker: &Worker) -> Result<()> {
+    pub(crate) fn keep_going(&mut self, worker: &Worker) -> Result<()> {
         self.resume(worker)?;
         self.nudge(worker)?;
         self.ask_for_report(worker)
@@ -253,7 +253,7 @@ impl<'a> Session<'a> {
     }
 
     /// Takes an earlier report back, after a message that brought no better one.
-    pub fn keep(&mut self, report: String) {
+    pub(crate) fn keep(&mut self, report: String) {
         (self.status, self.report, self.server) = (0, report, None);
     }
 }

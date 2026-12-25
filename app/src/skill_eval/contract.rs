@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::driver::eval_folder;
 use super::scenario::{Escalated, Said, Scenario, Shape, View};
 use crate::run::state::{RunState, Task};
-use crate::workers::WorkerView;
+use scratchcrew_worker::workers::WorkerView;
 
 /// The time of the views of workers.
 const AT: f64 = 2_000_000_000.0;
@@ -72,9 +72,9 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
         }
         Shape::Handed => crate::run::decide::handed(&crate::run::folder::RunFolder::of(Path::new(PLAN)).log()),
         Shape::Workers { workers } if workers.is_empty() => "No worker runs now.\n".into(),
-        Shape::Workers { workers } => workers.iter().map(|v| crate::inspect::describe(&view(v), AT, &none)).collect(),
-        Shape::Worker { worker, messages } => crate::inspect::shown(&view(worker), &said(messages), AT, crate::inspect::MESSAGES, &none),
-        Shape::Noted { id } => crate::inspect::noted(id),
+        Shape::Workers { workers } => workers.iter().map(|v| scratchcrew_worker::inspect::describe(&view(v), AT, &none)).collect(),
+        Shape::Worker { worker, messages } => scratchcrew_worker::inspect::shown(&view(worker), &said(messages), AT, scratchcrew_worker::inspect::MESSAGES, &none),
+        Shape::Noted { id } => scratchcrew_worker::inspect::noted(id),
         Shape::Status { reviews_after } => crate::run::review_words::lines(&config(*reviews_after)).join("\n"),
         Shape::PlanCheck { plan } => scratchcrew_plan::plan_check::check(files.get(plan).map_or("", String::as_str), None).report().0,
         Shape::Written => String::new(),

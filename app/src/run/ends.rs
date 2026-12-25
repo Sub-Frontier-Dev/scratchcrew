@@ -122,7 +122,7 @@ impl Runner<'_> {
         let outcome = job.result.as_deref().and_then(Outcome::read).unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
         self.heard_of_service(n, REVIEW_ROLE, exit, outcome.server.as_ref());
-        if crate::delegate::unserved(exit) && self.task(n).no_service() {
+        if scratchcrew_worker::delegate::unserved(exit) && self.task(n).no_service() {
             self.task(n).job = None;
             self.log(&format!("task {n}: the model server did not serve the review, so it starts again when its endpoint serves"));
             return;
@@ -166,7 +166,7 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
         How::Handover(report.to_string())
     } else if status == Some(report::Status::Blocked) {
         How::Blocked { waits_for: waits_for() }
-    } else if crate::delegate::unserved(exit) {
+    } else if scratchcrew_worker::delegate::unserved(exit) {
         How::NoService
     } else if exit == state::AT_LIMIT {
         How::AtLimit
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn each_end_of_a_worker_is_one_variant_and_the_order_of_the_signs_decides() {
-        let unserved = (1..256).find(|exit| crate::delegate::unserved(*exit)).expect("a status for no model server");
+        let unserved = (1..256).find(|exit| scratchcrew_worker::delegate::unserved(*exit)).expect("a status for no model server");
         let (handover, blocked) = (How::Handover("the report".into()), How::Blocked { waits_for: vec![4] });
         let table = [
             (0, true, Some(Status::Done), How::Done),

@@ -102,11 +102,11 @@ pub(super) struct Entered {
 }
 
 impl Entered {
-    pub fn vars(&self, vars: &Vars) -> Result<Vars> {
+    pub(crate) fn vars(&self, vars: &Vars) -> Result<Vars> {
         self.room.as_ref().map_or_else(|| Ok(vars.clone()), |room| in_room(vars, room))
     }
 
-    pub fn lasting_tmp(&self) -> Option<PathBuf> {
+    pub(crate) fn lasting_tmp(&self) -> Option<PathBuf> {
         self.room.as_ref().map(|room| room.tmp.clone())
     }
 }

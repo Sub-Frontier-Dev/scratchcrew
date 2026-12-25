@@ -57,7 +57,7 @@ fn printed(text: Result<String>) -> Result<i32> {
 
 /// The change of a work tree as JSON.
 fn change(work: &Path, repo: &Path, base: Option<&str>) -> Result<i32> {
-    printed(scratchcrew::change::of(repo, work, base).and_then(|change| Ok(serde_json::to_string(&change)? + "\n")))
+    printed(scratchcrew_worker::change::of(repo, work, base).and_then(|change| Ok(serde_json::to_string(&change)? + "\n")))
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -181,8 +181,8 @@ fn sandbox(action: &SandboxAction) -> Result<i32> {
 /// The tool ask_planner of a worker of crewhand: the call as JSON on standard input, the answer of
 /// the planner as text on standard output.
 fn ask(args: &AskArgs) -> Result<i32> {
-    let input: scratchcrew::ask::Input = serde_json::from_reader(std::io::stdin()).context("a call of ask_planner as JSON on standard input")?;
-    let setup = scratchcrew::ask::Setup {
+    let input: scratchcrew_worker::ask::Input = serde_json::from_reader(std::io::stdin()).context("a call of ask_planner as JSON on standard input")?;
+    let setup = scratchcrew_worker::ask::Setup {
         scratchcrew: scratchcrew_base::procs::own_program().context("cannot find the program scratchcrew")?,
         worker_dir: args.worker_dir.clone(),
         repo: args.repo.clone(),
@@ -195,7 +195,7 @@ fn ask(args: &AskArgs) -> Result<i32> {
         most: args.most,
         run: scratchcrew_base::run_dir::RunDir(args.run.clone()),
     };
-    println!("{}", scratchcrew::ask::ask(&setup, &input.arguments.question)?);
+    println!("{}", scratchcrew_worker::ask::ask(&setup, &input.arguments.question)?);
     Ok(0)
 }
 
@@ -239,7 +239,7 @@ fn hook(action: &HookAction) -> Result<i32> {
         }
         HookAction::Answers { worker_dir, run, answers, task, role } => {
             let run = scratchcrew_base::run_dir::RunDir(run.clone());
-            if let Some(answer) = scratchcrew::plan_change::after_tool(&run, worker_dir, answers, (*task, role))? {
+            if let Some(answer) = scratchcrew_worker::plan_change::after_tool(&run, worker_dir, answers, (*task, role))? {
                 println!("{}", serde_json::to_string(&answer)?);
             }
             Ok(0)

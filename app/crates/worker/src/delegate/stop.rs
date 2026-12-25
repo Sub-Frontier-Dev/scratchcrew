@@ -38,7 +38,7 @@ impl Drop for Guard {
 
 impl Leftovers {
     /// The leftovers of this process, which a signal that stops it removes too.
-    pub fn watch() -> Arc<Leftovers> {
+    pub(crate) fn watch() -> Arc<Leftovers> {
         let left = Arc::new(Leftovers::default());
         let signals = [(SignalKind::terminate(), 15), (SignalKind::interrupt(), 2), (SignalKind::hangup(), 1)];
         for (kind, number) in signals {
@@ -49,21 +49,21 @@ impl Leftovers {
         left
     }
 
-    pub fn run(&self, folder: &Path) {
+    pub(crate) fn run(&self, folder: &Path) {
         self.lock().run = Some(folder.to_path_buf());
     }
 
-    pub fn room(&self, tmp: &Path) {
+    pub(crate) fn room(&self, tmp: &Path) {
         self.lock().room = Some(tmp.to_path_buf());
     }
 
-    pub fn copy(&self, repo: &Path, work: &Path) {
+    pub(crate) fn copy(&self, repo: &Path, work: &Path) {
         self.lock().copy = Some((repo.to_path_buf(), work.to_path_buf()));
     }
 
     /// Waits for the end of scratchcrew if a signal stops it. A step that comes after the end of a child
     /// calls this first, so that a worker that is being stopped starts nothing new.
-    pub fn hold(&self) {
+    pub(crate) fn hold(&self) {
         while self.stopping.load(Ordering::SeqCst) {
             std::thread::park();
         }

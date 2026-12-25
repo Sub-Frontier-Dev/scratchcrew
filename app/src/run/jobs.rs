@@ -11,14 +11,14 @@ impl Runner<'_> {
     }
 
     pub(super) fn spawn_delegate(&self, role: &str, task_file: &Path, model: Option<String>, env: &[(&str, String)], out: &Path, err: &Path) -> Result<Child> {
-        let mut command = crate::delegate::command(&self.exe, role, task_file);
+        let mut command = scratchcrew_worker::delegate::command(&self.exe, role, task_file);
         // A group of its own, so that the end of the shell that runs scratchcrew run does not end the
         // worker. --resume takes a worker that still runs back.
         command.process_group(0);
         if let Some(model) = model {
             command.arg(model);
         }
-        for name in crate::harness::WORKER_VARS.iter().chain([&OWN_TOO]) {
+        for name in scratchcrew_worker::harness::WORKER_VARS.iter().chain([&OWN_TOO]) {
             command.env_remove(name);
         }
         command.current_dir(&self.repo).stdin(Stdio::null()).stdout(File::create(out)?).stderr(File::create(err)?);
@@ -185,7 +185,7 @@ impl Runner<'_> {
             join,
             checklist,
             earlier: task.review.as_deref().map(report_text),
-            answers: crate::ask::read_for_task(&self.config.worker_dir, &self.plan_file.with_extension("answers.md"), Some(&self.plan_text), Some(n))?,
+            answers: scratchcrew_worker::ask::read_for_task(&self.config.worker_dir, &self.plan_file.with_extension("answers.md"), Some(&self.plan_text), Some(n))?,
             task: plan::section(&self.plan_text, n),
             report: task.report.as_deref().map(report_text).unwrap_or_default(),
             check: task.passed_check.as_deref().map(|out| review_task::Check::new(self.check_line(n), &tail(out, CHECK_LINES))),

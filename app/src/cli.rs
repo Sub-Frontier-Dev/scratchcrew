@@ -141,11 +141,11 @@ pub(crate) enum Task {
     /// It builds the code index, makes a work tree for a worker that writes, starts the worker and
     /// prints its report. A worker that writes first prints "worktree: PATH".
     #[command(after_long_help = DELEGATE_VARIABLES)]
-    Delegate(scratchcrew::delegate::Call),
+    Delegate(scratchcrew_worker::delegate::Call),
     /// Run one check command in the work tree WORK of the repository REPO, in the sandbox of a worker
     /// of the role ROLE that writes. `scratchcrew run` and the facts of `scratchcrew plan make` call it
     #[command(hide = true)]
-    Check(scratchcrew::delegate::shell::Check),
+    Check(scratchcrew_worker::delegate::shell::Check),
     /// Bring the changes of a worker into this repository
     ///
     /// The changes stay in the work tree, without a commit.
@@ -179,7 +179,7 @@ pub(crate) enum Task {
         /// The id of the worker, as scratchcrew workers shows it
         id: String,
         /// How many of its last messages to show
-        #[arg(long, default_value_t = scratchcrew::inspect::MESSAGES)]
+        #[arg(long, default_value_t = scratchcrew_worker::inspect::MESSAGES)]
         messages: usize,
         /// End the commands that the worker runs now. It sees them fail and goes on
         #[arg(long, conflicts_with = "note")]

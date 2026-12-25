@@ -13,12 +13,12 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::plan_facts::{Proofs, with_proofs};
-use crate::stages::{STAGE_VAR, Stage};
 use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::PlanRole;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 use scratchcrew_plan::skeleton::{Choice, Form};
 use scratchcrew_plan::{plan_check, skeleton};
+use scratchcrew_worker::stages::{STAGE_VAR, Stage};
 
 const ROUNDS: usize = 2;
 
@@ -37,7 +37,7 @@ pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Resu
 }
 
 fn planner_command(scratchcrew: &Path, stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Command {
-    let mut command = crate::delegate::command(scratchcrew, "planner", task);
+    let mut command = scratchcrew_worker::delegate::command(scratchcrew, "planner", task);
     command.envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
     command
 }

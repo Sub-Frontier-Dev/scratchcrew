@@ -281,7 +281,7 @@ mod tests {
     use super::*;
 
     fn shipped() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
     }
 
     fn worker(run: &Path, role: &str) -> Worker {

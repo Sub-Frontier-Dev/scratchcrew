@@ -409,7 +409,7 @@ mod tests {
     }
 
     fn worker_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
     }
 
     /// A worker with a plan, its task and a fake scratchcrew that answers from the folder of the
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_task_reads_its_own_answers_and_lists_the_others() {
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let text = [
             entry(1, "senior", Some("1"), "Which version?", "Use 3.40.2."),
             entry(2, "coder", Some("5"), "Is the table named plays?\nOr play_records?", "Name it plays_v2."),

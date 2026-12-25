@@ -4,25 +4,13 @@
 // The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
-pub mod ask;
-pub mod change;
 pub mod ctl;
 pub mod dash;
-pub mod delegate;
 pub mod doctor;
-pub mod events;
 
-pub mod crewhand;
-pub mod harness;
-pub mod inspect;
-pub mod plan_change;
 pub mod plan_facts;
 pub mod plan_fixes;
 pub mod plan_make;
 pub mod plan_revise;
-pub mod review_task;
 pub mod run;
 pub mod skill_eval;
-pub mod stages;
-pub mod take;
-pub mod workers;

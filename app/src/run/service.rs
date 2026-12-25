@@ -63,7 +63,7 @@ impl Runner<'_> {
     /// The endpoint of the jobs of `role`. None for a role that the config does not hold: the start
     /// of its job fails with that error.
     fn endpoint_of(&self, role: &str) -> Option<String> {
-        Role::resolve(self.config, role).ok().map(|role| crate::crewhand::endpoint_name(&role).to_string())
+        Role::resolve(self.config, role).ok().map(|role| scratchcrew_worker::crewhand::endpoint_name(&role).to_string())
     }
 
     /// Keeps in `queue` the checks, which need no model server, and the jobs whose endpoint has no
@@ -80,7 +80,7 @@ impl Runner<'_> {
         let Some(endpoint) = server.map(|s| s.endpoint.clone()).or_else(|| self.endpoint_of(role)) else { return };
         if exit == 0 {
             self.service.answered(&endpoint);
-        } else if exit == crate::delegate::NO_SERVICE {
+        } else if exit == scratchcrew_worker::delegate::NO_SERVICE {
             if let Some(pause) = self.service.gone(&endpoint, now(), server.and_then(|s| s.retry_after_secs)) {
                 self.say(&format!(
                     "{}: a worker on the endpoint {endpoint} got no answer of the model server in all its tries, so no new worker of the roles on it starts for {:.0} minutes. Its task goes on then, and this does not count as a try.",
@@ -88,7 +88,7 @@ impl Runner<'_> {
                     (pause / 60.0).ceil()
                 ));
             }
-        } else if exit == crate::delegate::ACCOUNT_REFUSED {
+        } else if exit == scratchcrew_worker::delegate::ACCOUNT_REFUSED {
             self.refused(n, role, &endpoint, server);
         }
     }
@@ -166,9 +166,9 @@ mod tests {
         };
         assert_eq!(started(&run), [1, 2, 3, 4, 5]);
         let server = Server { endpoint: "paid".into(), http_status: Some(402), message: "Insufficient credits.".into(), retry_after_secs: None };
-        run.heard_of_service(2, "senior", crate::delegate::ACCOUNT_REFUSED, Some(&server));
+        run.heard_of_service(2, "senior", scratchcrew_worker::delegate::ACCOUNT_REFUSED, Some(&server));
         assert_eq!(started(&run), [1, 3, 4], "the checks and the jobs of the other endpoint go on");
-        run.heard_of_service(5, "senior", crate::delegate::ACCOUNT_REFUSED, Some(&server));
+        run.heard_of_service(5, "senior", scratchcrew_worker::delegate::ACCOUNT_REFUSED, Some(&server));
         assert_eq!((run.state.escalations, run.state.refused["paid"].task), (1, 2), "a second refusal of the endpoint waits for the same decision");
         assert_eq!(
             run.state.refusal_lines(),
@@ -177,7 +177,7 @@ mod tests {
             ]
         );
         // Without an outcome of the harness, the endpoint of the role counts, and no status is named.
-        run.heard_of_service(1, "coder", crate::delegate::NO_SERVICE, None);
+        run.heard_of_service(1, "coder", scratchcrew_worker::delegate::NO_SERVICE, None);
         assert_eq!(started(&run), [3], "the review uses the endpoint of the coder");
         run.heard_of_service(4, REVIEW_ROLE, 0, None);
         assert_eq!(started(&run), [1, 3, 4], "an answer of the endpoint ends its pause");
@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(started(&run), [1, 2, 3, 4, 5]);
         let again = run.decide(&Decisions { endpoints_ok: vec!["paid".into()], ..Decisions::default() }).unwrap_err();
         assert_eq!(again.to_string(), "--endpoint-ok paid: the endpoint paid refused no worker of this run");
-        run.heard_of_service(2, "senior", crate::delegate::ACCOUNT_REFUSED, None);
+        run.heard_of_service(2, "senior", scratchcrew_worker::delegate::ACCOUNT_REFUSED, None);
         assert_eq!(run.state.escalations, 2, "a refusal after the decision is a new escalation");
         assert!(run.state.refusal_lines()[0].contains("for reasons of the account: the harness named no answer of the server."), "{:?}", run.state.refusal_lines());
         std::fs::remove_dir_all(dir).unwrap();

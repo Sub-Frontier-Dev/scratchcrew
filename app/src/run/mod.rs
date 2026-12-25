@@ -36,8 +36,6 @@ use anyhow::{Context, Result, bail};
 
 use std::sync::Arc;
 
-use crate::events::Event;
-use crate::review_task;
 use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
@@ -48,6 +46,8 @@ use scratchcrew_config::roles::Role;
 use scratchcrew_index::index::Indexer;
 use scratchcrew_plan::plan::{self, PlanTask};
 use scratchcrew_plan::report::{self, Outcome};
+use scratchcrew_worker::events::Event;
+use scratchcrew_worker::review_task;
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
 
 pub const ESCALATED: i32 = scratchcrew_base::exit::NO;
@@ -86,7 +86,7 @@ fn failure(err: &Path) -> String {
 
 fn cause_in(text: &str) -> Option<&str> {
     let lines: Vec<&str> = text.lines().collect();
-    let mark = lines.iter().rposition(|line| line.starts_with(crate::delegate::FAILED))?;
+    let mark = lines.iter().rposition(|line| line.starts_with(scratchcrew_worker::delegate::FAILED))?;
     lines.iter().take(mark).rev().map(|line| line.trim()).find(|line| !line.is_empty())
 }
 
@@ -223,7 +223,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         folder,
         state,
         children: HashMap::new(),
-        events: crate::events::path(),
+        events: scratchcrew_worker::events::path(),
         exe: scratchcrew_base::procs::own_program()?,
         checklist,
         index,
@@ -279,7 +279,7 @@ impl Runner<'_> {
 
     fn event(&self, event: Event) {
         if let Some(path) = &self.events
-            && let Err(error) = crate::events::append(path, event)
+            && let Err(error) = scratchcrew_worker::events::append(path, event)
         {
             self.log(&format!("cannot write the event log {}: {error}", path.display()));
         }
@@ -528,7 +528,7 @@ impl Runner<'_> {
     pub(super) fn start_of(&self, n: u64, tree: &Path) -> Result<String> {
         match &self.state.of(n).start {
             Some(start) => Ok(start.clone()),
-            None => crate::take::change_base(&self.repo, &git::Tree::of(&self.repo, tree)?),
+            None => scratchcrew_worker::take::change_base(&self.repo, &git::Tree::of(&self.repo, tree)?),
         }
     }
 
@@ -744,7 +744,7 @@ impl Runner<'_> {
     fn stages_line(&self) -> Option<String> {
         let (log, folder) = (self.events.as_deref()?, self.plan_file.parent()?);
         // The line only informs, so a folder that cannot be read leaves it out with a warning.
-        crate::stages::of_folder(log, folder).unwrap_or_else(|error| {
+        scratchcrew_worker::stages::of_folder(log, folder).unwrap_or_else(|error| {
             eprintln!("warning: no times of the stages: {error:#}");
             None
         })

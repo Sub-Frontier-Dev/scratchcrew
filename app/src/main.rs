@@ -15,7 +15,7 @@ mod offline;
 use cli::{Cli, GraphAction, PlanAction, Task};
 use commands::build_index;
 use offline::without_settings;
-use scratchcrew::delegate;
+use scratchcrew_worker::delegate;
 
 /// Print the text of a command.
 fn out(text: String) -> Result<()> {
@@ -67,12 +67,12 @@ async fn with_settings(task: Task) -> Result<()> {
             let wanted = index::clean::Wanted { unused, libraries: library, sources: source, force };
             out(commands::by_hand(&config)?.clean(&wanted, dry_run).await?)
         }
-        Task::Workers { all: _, stages: Some(folder) } => out(scratchcrew::stages::of_run_folder(&folder)?),
-        Task::Workers { all, stages: None } => out(scratchcrew::inspect::list(all)?),
+        Task::Workers { all: _, stages: Some(folder) } => out(scratchcrew_worker::stages::of_run_folder(&folder)?),
+        Task::Workers { all, stages: None } => out(scratchcrew_worker::inspect::list(all)?),
         Task::Worker { id, messages, end_command, note } => out(match (end_command, note) {
-            (true, _) => scratchcrew::inspect::end_command(&id)?,
-            (false, Some(note)) => scratchcrew::inspect::note(&config.worker_dir, &id, &note)?,
-            (false, None) => scratchcrew::inspect::show(&id, messages)?,
+            (true, _) => scratchcrew_worker::inspect::end_command(&id)?,
+            (false, Some(note)) => scratchcrew_worker::inspect::note(&config.worker_dir, &id, &note)?,
+            (false, None) => scratchcrew_worker::inspect::show(&id, messages)?,
         }),
         Task::Gitignore { list, no_global, names } => {
             let dir = scratchcrew_base::gitignore::folder(&config.worker_dir);

@@ -75,6 +75,7 @@ impl Bed {
             caches: Default::default(),
             secrets: Vec::new(),
             online: Default::default(),
+            docs: None,
         })
     }
 

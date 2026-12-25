@@ -311,6 +311,7 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     });
     let catalog = indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
     let text = catalog.text();

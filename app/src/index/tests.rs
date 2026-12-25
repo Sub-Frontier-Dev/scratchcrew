@@ -53,6 +53,7 @@ async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     };
     let listed = indexer.all_projects(true).await.unwrap();
     let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
@@ -317,6 +318,7 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     };
     for (file, list) in [("a", catalog(&main, "main", "lib-a")), ("b", catalog(&linked, "linked", "lib-b")), ("c", catalog(&other, "other", "lib-c"))] {
         super::write_json(&folder.join(format!("cache/repos/{file}.json")), &list).unwrap();

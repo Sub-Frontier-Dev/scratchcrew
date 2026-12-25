@@ -29,10 +29,10 @@ use self::layout::Layout;
 use self::repository::State;
 use self::store::{Hit, Page, SectionId, Store};
 use self::website::Web;
-use crate::index::Online;
 use crate::index::provider::{self, Origin};
 use crate::index::source::{self, Source};
 use crate::index::{self, Catalog, Indexer};
+use crate::index::{OnDisk, Online};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_base::flock::Held;
 use scratchcrew_config::config::Context7;
@@ -120,13 +120,6 @@ impl Record {
     }
 }
 
-/// A documentation on this computer.
-pub(crate) struct OnDisk {
-    pub id: String,
-    pub bytes: u64,
-    pub is_used: bool,
-}
-
 /// Libraries that share their documentation, such as the modules of one framework.
 struct Group {
     picks: Vec<Pick>,
@@ -158,19 +151,62 @@ fn groups(libraries: Vec<Origin>, lists: &[Listed], docs: &[Doc]) -> Vec<Group> 
     found.into_iter().map(|(_, group)| group).collect()
 }
 
+/// True if the documentation of a repository needs no job now: it is complete for these
+/// libraries, or a job fetches it.
+fn settled(index: &Indexer, catalog: &Catalog) -> bool {
+    let file = index.docs().record(catalog);
+    index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&index.online)) || index::related::running(&file)
+}
+
+/// The documentations on this computer, with their size and whether one of `catalogs` uses them.
+fn on_disk(index: &Indexer, catalogs: &[Catalog]) -> Vec<OnDisk> {
+    let layout = index.docs();
+    let records = catalogs.iter().filter(|c| c.root.exists()).filter_map(|c| index::read_json::<Record>(&layout.record(c)));
+    let asked = layout.all_asked().into_iter().filter_map(|f| index::read_json::<Asked>(&f)).filter(|a| a.home.exists()).flat_map(|a| a.requests).flat_map(|r| r.docs);
+    let used: BTreeSet<String> = records.flat_map(|r| r.docs).chain(asked).map(|d| d.id).collect();
+    let all: Vec<(String, About)> = layout.ids().into_iter().filter_map(|id| Some((id.clone(), index.about(&id)?))).collect();
+    let of = |(id, about): &(String, About)| {
+        // What goes with a version are the sections that no other version has.
+        let others: HashSet<SectionId> = all.iter().filter(|(other, a)| other != id && a.family == about.family).flat_map(|(_, a)| a.sections.iter().copied()).collect();
+        let every = others.len() + about.sections.iter().filter(|p| !others.contains(p)).count();
+        let own = about.sections.iter().filter(|p| !others.contains(p)).count();
+        let bytes = index::copy::folder_bytes(&layout.folder(&about.family)) * own as u64 / every.max(1) as u64;
+        OnDisk { id: id.clone(), bytes, is_used: used.contains(id) }
+    };
+    all.iter().map(of).collect()
+}
+
+/// Remove a documentation, and the sections that no other version of it has. False if a job uses it now.
+fn remove(index: &Indexer, id: &str) -> Result<bool> {
+    let layout = index.docs();
+    let about = index.about(id).with_context(|| format!("there is no documentation {id}"))?;
+    let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
+    // Without this file there is no documentation, so no search looks for sections that go now.
+    std::fs::remove_file(layout.about(id)).with_context(|| format!("cannot remove {}", layout.about(id).display()))?;
+    let (folder, others) = (layout.folder(&about.family), index.abouts(&about.family));
+    if others.is_empty() {
+        std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
+    } else {
+        let kept: BTreeSet<SectionId> = others.into_iter().flat_map(|a| a.sections).collect();
+        store::remove(&folder, &about.sections.difference(&kept).copied().collect())?;
+    }
+    Ok(true)
+}
+
+/// What the index asks the docs: whether a job is needed, which documentations are on this
+/// computer, and the removal of one.
+pub const HOOKS: index::DocsHooks = index::DocsHooks { settled, on_disk, remove };
+
+/// The index of the settings, with the providers of scratchcrew and with the docs. This is the
+/// one place that joins the code index with what stands above it. Each command that needs the
+/// index of the user calls it.
+pub fn indexer(config: &scratchcrew_config::config::Config) -> Result<Indexer> {
+    Indexer::of(config, crate::providers::of_user()?, Some(HOOKS))
+}
+
 impl Indexer {
     fn docs(&self) -> Layout {
         Layout::new(&self.cache)
-    }
-
-    /// Start the job for the documentation of a repository, if it has not finished for these libraries.
-    pub fn start_docs(&self, catalog: &Catalog) {
-        let Some(program) = self.background.as_ref().filter(|_| index::most_docs() > 0) else { return };
-        let file = self.docs().record(catalog);
-        if index::read_json::<Record>(&file).is_some_and(|r| r.is_settled(&self.online)) || index::related::running(&file) {
-            return;
-        }
-        self.start_job(program, &["--docs"], &catalog.root, "docs.log");
     }
 
     /// The job: download and index the documentation of the languages and direct libraries.
@@ -343,41 +379,6 @@ impl Indexer {
             tokio::task::spawn_blocking(move || store::remove(&folder, &gone)).await??;
         }
         Ok(())
-    }
-
-    /// The documentations on this computer, with their size and whether one of `catalogs` uses them.
-    pub(crate) fn docs_on_disk(&self, catalogs: &[Catalog]) -> Vec<OnDisk> {
-        let layout = self.docs();
-        let records = catalogs.iter().filter(|c| c.root.exists()).filter_map(|c| index::read_json::<Record>(&layout.record(c)));
-        let asked = layout.all_asked().into_iter().filter_map(|f| index::read_json::<Asked>(&f)).filter(|a| a.home.exists()).flat_map(|a| a.requests).flat_map(|r| r.docs);
-        let used: BTreeSet<String> = records.flat_map(|r| r.docs).chain(asked).map(|d| d.id).collect();
-        let all: Vec<(String, About)> = layout.ids().into_iter().filter_map(|id| Some((id.clone(), self.about(&id)?))).collect();
-        let of = |(id, about): &(String, About)| {
-            // What goes with a version are the sections that no other version has.
-            let others: HashSet<SectionId> = all.iter().filter(|(other, a)| other != id && a.family == about.family).flat_map(|(_, a)| a.sections.iter().copied()).collect();
-            let every = others.len() + about.sections.iter().filter(|p| !others.contains(p)).count();
-            let own = about.sections.iter().filter(|p| !others.contains(p)).count();
-            let bytes = index::copy::folder_bytes(&layout.folder(&about.family)) * own as u64 / every.max(1) as u64;
-            OnDisk { id: id.clone(), bytes, is_used: used.contains(id) }
-        };
-        all.iter().map(of).collect()
-    }
-
-    /// Remove a documentation, and the sections that no other version of it has. False if a job uses it now.
-    pub(crate) fn remove_docs(&self, id: &str) -> Result<bool> {
-        let layout = self.docs();
-        let about = self.about(id).with_context(|| format!("there is no documentation {id}"))?;
-        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&layout.lock(&about.family))?)? else { return Ok(false) };
-        // Without this file there is no documentation, so no search looks for sections that go now.
-        std::fs::remove_file(layout.about(id)).with_context(|| format!("cannot remove {}", layout.about(id).display()))?;
-        let (folder, others) = (layout.folder(&about.family), self.abouts(&about.family));
-        if others.is_empty() {
-            std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
-        } else {
-            let kept: BTreeSet<SectionId> = others.into_iter().flat_map(|a| a.sections).collect();
-            store::remove(&folder, &about.sections.difference(&kept).copied().collect())?;
-        }
-        Ok(true)
     }
 
     fn about(&self, id: &str) -> Option<About> {

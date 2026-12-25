@@ -482,6 +482,7 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     });
     let name = "io.quarkus:quarkus-smallrye-openapi-deployment:3.15.1";
     let catalog = indexer.build(&repo.0, &[name.to_string()], None).await.unwrap();

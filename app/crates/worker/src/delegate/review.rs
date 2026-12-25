@@ -78,6 +78,14 @@ fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> R
     let mut command: Command = super::command(&scratchcrew_base::procs::own_program()?, scratchcrew_config::roles::TASK_REVIEWER, &file);
     worker.vars.give(&mut command);
     command.env("START_COMMIT", &commit).env("CHANGE_BASE", format!("{commit}~1"));
+    // The review task quotes the task of the worker, with the files beside it, such as a bug report.
+    let home = scratchcrew_base::paths::home()?;
+    let shown = scratchcrew_sandbox::sandbox::read_for_reader(
+        worker.vars.get(scratchcrew_sandbox::sandbox::READ).as_deref(),
+        &super::sandbox::task_files(&worker.task_file, worker.settings),
+        &home,
+    );
+    command.env(scratchcrew_sandbox::sandbox::READ, shown);
     let done = command.current_dir(&worker.repo).stdin(Stdio::null()).output().context("cannot start the reviewer")?;
     worker.left.hold();
     let errors = String::from_utf8_lossy(&done.stderr);

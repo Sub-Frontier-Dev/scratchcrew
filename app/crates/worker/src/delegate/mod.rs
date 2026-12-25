@@ -264,14 +264,15 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     }
     let is_checkout = settings.worktree.as_ref().is_some_and(|tree| tree.canonicalize().ok() == repo.canonicalize().ok());
     let place = Place::of(&call.role, prompts::load(&worker_dir, &call.role)?.files, settings.worktree.as_deref(), is_checkout);
+    // Each step that runs a command for the worker has the settings of its role, also the index at its start.
+    sandbox::of_role(&mut vars, &run, &config.sandbox, &call.role)?;
+    let (task, plan) = (settings.task_part(&task_file, &run)?, settings.asked_plan(&task_file));
+    sandbox::refuse_hidden(&vars, &call.role, (&task, &sandbox::task_files(&task_file, &settings)), &repo, &worker_dir, &scratchcrew)?;
     let work = work_folder(call, &place, &settings, &repo, left)?;
     if place.mode == Mode::WorkspaceWrite {
         say(&format!("worktree: {}\n", work.display()))?;
     }
     vars.set("SCRATCHCREW_CODE", harness::code_tools(&run)?);
-    // Each step that runs a command for the worker has the settings of its role, also the index at its start.
-    sandbox::of_role(&mut vars, &run, &config.sandbox, &call.role)?;
-    let (task, plan) = (settings.task_part(&task_file, &run)?, settings.asked_plan(&task_file));
     let worker = Worker { call, settings: &settings, place, worker_dir, scratchcrew, repo, work, id, run, vars, task_file, task, plan, left };
     live(config, worker, &chosen, &web, started).await
 }

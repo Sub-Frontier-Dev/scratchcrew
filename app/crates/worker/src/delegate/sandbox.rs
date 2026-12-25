@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use super::Worker;
+use super::settings::Settings;
 use super::stop::Leftovers;
 use crate::harness::Mode;
 use scratchcrew_base::run_dir::RunDir;
@@ -111,15 +112,50 @@ impl Entered {
     }
 }
 
+/// The files of the task of a worker, whose folders it reads (`sandbox::shown_by_task`).
+pub(super) fn task_files<'a>(task_file: &'a Path, settings: &'a Settings) -> Vec<&'a Path> {
+    [Some(task_file), settings.plan.as_deref(), settings.ask_plan.as_deref(), settings.checklist.as_deref()].into_iter().flatten().collect()
+}
+
+/// Refuses the start of a worker whose task names a file that exists and that its sandbox hides,
+/// before the work tree and the first request: the worker could not read the file. `vars` hold the
+/// settings of the role. The work tree does not exist yet, and a file of the checkout never counts.
+pub(super) fn refuse_hidden(vars: &Vars, role: &str, (task, files): (&Path, &[&Path]), repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
+    if !checks_named_files(role) || !scratchcrew_sandbox::sandbox_run::bwrap_works() {
+        return Ok(());
+    }
+    let home = scratchcrew_base::paths::home()?;
+    let mut probe = vars.clone();
+    show(&mut probe, repo, repo, worker_dir, scratchcrew)?;
+    show_too(&mut probe, &sandbox::shown_by_task(files, &home));
+    let text = std::fs::read_to_string(task).with_context(|| format!("cannot read {}", task.display()))?;
+    let hidden = sandbox::hidden_named(&View::new(&Inputs::of(&probe, scratchcrew_index::index::copies_of)?), &text, &home, Some(repo));
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<String> = hidden.iter().map(|p| p.display().to_string()).collect();
+    Err(super::Refused(format!(
+        "the task names files that the sandbox of the {role} worker hides, so the worker did not start:\n{}\nPut each file into the folder of the task file, or add it to read in [sandbox] of scratchcrew.toml or to {}, and start the worker again.",
+        paths.join("\n"),
+        sandbox::READ
+    ))
+    .into())
+}
+
+/// The task of a task-reviewer comes from the harness and quotes the report of a worker, which can
+/// name any path. So it gets the note of `file_notes` in place of a refusal. Its reviewer sees the
+/// files of the task of that worker already.
+fn checks_named_files(role: &str) -> bool {
+    role != scratchcrew_config::roles::TASK_REVIEWER
+}
+
 /// Sets up the sandbox of a worker. Without a working bwrap the worker runs no command at all.
 pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> {
     show(&mut worker.vars, &worker.work, &worker.repo, &worker.worker_dir, &worker.scratchcrew)?;
     // The worker reads the files that its task names, so the folders of the task, the plan and the
     // checklist come back, read only.
     let home = scratchcrew_base::paths::home()?;
-    let settings = worker.settings;
-    let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
-    show_too(&mut worker.vars, &sandbox::shown_by_task(&files.into_iter().flatten().map(PathBuf::as_path).collect::<Vec<_>>(), &home));
+    show_too(&mut worker.vars, &sandbox::shown_by_task(&task_files(&worker.task_file, worker.settings), &home));
     hide_variables(&mut worker.vars, secrets);
     if !scratchcrew_sandbox::sandbox_run::bwrap_works() {
         return Ok(Entered { sandboxed: false, room: None });

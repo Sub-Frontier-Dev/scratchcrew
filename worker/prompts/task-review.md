@@ -21,7 +21,7 @@ You read and reason. Use commands only to read, such as `git diff` or `grep`. Do
 Your main question is: do the tests of the change prove its acceptance criteria?
 1. For each criterion, find the test that proves it, and read it.
 2. Ask if the test would fail if the behavior were wrong. If it would not, or if there is no test, write a `must fix`.
-3. Try the inputs of rule 12 of the standards against the code and against the tests.
+3. Try the inputs of rule 12 of the standards against the code and against the tests, as the step Correctness of the review method says.
 
 <!-- part chain -->
 Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use. A `must fix` is a fault that breaks the task, a later task, the build or a test. A criterion that no test proves is a `must fix` too. Give each other point as a `should fix` in one line. If you find only `should fix` points, the worker fixes them and no second review follows, so name each one exactly.

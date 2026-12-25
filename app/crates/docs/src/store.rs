@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
@@ -88,8 +89,20 @@ fn open(folder: &Path) -> Result<Index> {
     Ok(index)
 }
 
+/// How long a writer waits for the lock of the index, and how often it asks. The lock of the
+/// family keeps a second job away, so a busy lock here is a copy of the file of the writer
+/// before, which a child of another thread holds until it starts its program.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_STEP: Duration = Duration::from_millis(20);
+
 fn writer(index: &Index) -> Result<IndexWriter> {
-    index.writer_with_num_threads(1, WRITER_BYTES).context("cannot open the index to write")
+    let started = Instant::now();
+    loop {
+        match index.writer_with_num_threads(1, WRITER_BYTES) {
+            Err(tantivy::TantivyError::LockFailure(tantivy::directory::error::LockError::LockBusy, _)) if started.elapsed() < LOCK_WAIT => std::thread::sleep(LOCK_STEP),
+            other => return other.context("cannot open the index to write"),
+        }
+    }
 }
 
 fn finish(mut writer: IndexWriter) -> Result<()> {
@@ -263,6 +276,29 @@ mod tests {
     fn page(path: &str, sections: &[(&str, &str)]) -> Page {
         let sections = sections.iter().map(|(trail, text)| Section { trail: trail.split(" > ").map(String::from).collect(), text: text.to_string() }).collect();
         Page { path: path.into(), sections }
+    }
+
+    #[test]
+    fn a_writer_waits_for_a_lock_that_a_copy_of_its_file_still_holds() {
+        let folder = Folder::new("scratchcrew-docs-lock");
+        let first = add(&folder.0, &[page("a.md", &[("A", "one")])]).unwrap();
+        let lock = folder.0.join(".tantivy-writer.lock");
+        // The search index frees its lock by closing its file. A child that another thread forks
+        // in that moment holds a copy of the file until it starts its program, and the lock with it.
+        let writes: [(&str, &dyn Fn() -> Result<()>); 3] = [
+            ("add", &|| add(&folder.0, &[page("b.md", &[("B", "two")])]).map(drop)),
+            ("remove", &|| remove(&folder.0, &first)),
+            ("add after a removal", &|| add(&folder.0, &[page("c.md", &[("C", "three")])]).map(drop)),
+        ];
+        for (name, write) in writes {
+            let held = scratchcrew_base::flock::Held::try_take(scratchcrew_base::flock::open(&lock).unwrap()).unwrap().expect("no writer holds the lock");
+            let copy = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(held);
+            });
+            write().unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            copy.join().unwrap();
+        }
     }
 
     fn store(folder: &Folder, pages: &[Page]) -> Store {

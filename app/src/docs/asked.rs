@@ -129,7 +129,7 @@ impl Indexer {
 
     /// Start the job that fetches the documentation of one library. None if it cannot start.
     pub(crate) fn start_asked(&self, tree: &Path, library: &str) -> Option<std::process::Child> {
-        let program = self.background.as_ref().filter(|_| super::most() > 0)?;
+        let program = self.background.as_ref().filter(|_| crate::index::most_docs() > 0)?;
         // One argument, so that a name that starts with a hyphen is no option.
         self.start_job(program, &["--docs", &format!("--library={library}")], tree, "docs.log")
     }

@@ -2703,6 +2703,7 @@ dependencies = [
  "scratchcrew-sched",
  "scratchcrew-testing",
  "scratchcrew-web",
+ "scratchcrew-webcache",
  "serde",
  "serde_json",
  "tantivy",
@@ -2809,6 +2810,26 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "scratchcrew-webcache"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "http-body-util",
+ "hudsucker",
+ "hyper-rustls",
+ "rustls-native-certs",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
  "tracing",
  "url",
 ]

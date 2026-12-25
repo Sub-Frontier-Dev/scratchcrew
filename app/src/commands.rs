@@ -175,7 +175,7 @@ pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {
         scheduler,
         orchestrator,
         since,
-        web_cache: web_cache.or_else(|| Some(scratchcrew_base::paths::state_dir().ok()?.join(scratchcrew::webcache::stats::FILE))),
+        web_cache: web_cache.or_else(|| Some(scratchcrew_base::paths::state_dir().ok()?.join(scratchcrew_webcache::webcache::stats::FILE))),
         quiet: scratchcrew::workers::quiet_after()?,
     });
     let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
@@ -220,12 +220,12 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
         let listen = &config.web_cache.listen;
         let proxy_listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
         let graph_tool = index::Indexer::from_env(Default::default())?.tool;
-        let options = scratchcrew::webcache::Options::from_config(config, graph_tool, index::memory::refuses_jobs)?;
+        let options = scratchcrew_webcache::webcache::Options::from_config(config, graph_tool, index::memory::refuses_jobs)?;
         tracing::info!("web cache proxy at http://{listen}");
         // A failed proxy stops only itself. Workers that start later get no proxy then.
         let stop = cancel.child_token();
         Some(tokio::spawn(async move {
-            if let Err(e) = scratchcrew::webcache::serve(options, proxy_listener, stop).await {
+            if let Err(e) = scratchcrew_webcache::webcache::serve(options, proxy_listener, stop).await {
                 tracing::error!("{e:#}");
             }
         }))

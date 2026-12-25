@@ -28,7 +28,8 @@ pub enum Way {
 /// The work that the review read, and the command that proves it.
 #[derive(Debug)]
 pub enum Work<'a> {
-    /// The work of a plan. Without a command, the check of the last task of the plan proves the whole work.
+    /// The work of a plan. Without a command, the check of the last task of the plan proves the
+    /// whole work, after the checks of the tasks whose files the findings name.
     Plan { file: &'a Path, text: String, check: Option<&'a str> },
     /// Work without a plan, such as the one task of a small goal. Only the caller knows its proof.
     Alone { check: &'a str },
@@ -43,7 +44,11 @@ impl<'a> Work<'a> {
         }
     }
 
-    fn check(&self) -> Result<String> {
+    /// The command that proves the fixes of findings that name `files`. The last task of a plan
+    /// proves the whole, but it does not have to run what an earlier task proves, such as a test
+    /// that needs a service. So the checks of the tasks that change one of `files` run first, each
+    /// once, in the order of the plan.
+    fn check(&self, files: &BTreeSet<String>) -> Result<String> {
         let (file, text) = match self {
             Work::Plan { check: Some(check), .. } | Work::Alone { check } => return Ok((*check).to_string()),
             Work::Plan { file, text, check: None } => (file, text),
@@ -53,7 +58,19 @@ impl<'a> Work<'a> {
             bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", file.display());
         };
         let unclear = || format!("{}: {} Or give the command that proves the work with --check.", file.display(), unclear_check(last).unwrap_or_default());
-        last.check.given().map(String::from).with_context(unclear)
+        let whole = last.check.given().with_context(unclear)?;
+        let touched = tasks.iter().filter(|task| task.number != last.number && task.changed_files().iter().any(|changed| files.contains(*changed)));
+        let mut commands: Vec<&str> = Vec::new();
+        for command in touched.filter_map(|task| task.check.given()).chain([whole]) {
+            if !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+        Ok(match commands.as_slice() {
+            [one] => (*one).to_string(),
+            // Each command in a shell of its own, so that an `||` or a `cd` of one does not reach the next.
+            many => many.iter().map(|command| format!("( {command} )")).collect::<Vec<_>>().join(" && "),
+        })
     }
 }
 
@@ -90,7 +107,7 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> 
     if let Some(why) = planner_needed(findings, files.len(), config.review.direct_fixes) {
         return Ok(Way::Planner(why));
     }
-    let check = work.check()?;
+    let check = work.check(&files)?;
     let full = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf()).display().to_string();
     let listed: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
     let texts = Parts::load(&config.worker_dir, "fix-ticket.md")?;
@@ -134,15 +151,22 @@ mod tests {
     /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most
     /// findings, on the work of `PLAN` or, without `plan`, on work without a plan.
     fn run_on(review: &str, most: u32, plan: bool, check: Option<&str>) -> Result<Way> {
+        run_with(review, most, plan.then_some(PLAN), check)
+    }
+
+    /// The same with the text of the plan, or without a plan.
+    fn run_with(review: &str, most: u32, plan: Option<&str>, check: Option<&str>) -> Result<Way> {
         let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/a.txt"), "a\n").unwrap();
+        for file in ["src/a.txt", "src/b.txt", "src/c.txt"] {
+            std::fs::write(dir.join(file), "a\n").unwrap();
+        }
         let (report, plan_file) = (dir.join("review.md"), dir.join("plan.md"));
         std::fs::write(&report, review).unwrap();
-        std::fs::write(&plan_file, PLAN).unwrap();
+        std::fs::write(&plan_file, plan.unwrap_or(PLAN)).unwrap();
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         config.review.direct_fixes = most;
-        let way = Work::of(plan.then_some(plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work));
+        let way = Work::of(plan.map(|_| plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work));
         std::fs::remove_dir_all(dir).unwrap();
         way
     }
@@ -170,6 +194,36 @@ mod tests {
             let Way::Direct(plan) = run(review, 6, Some(command)).unwrap() else { panic!() };
             assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
         }
+    }
+
+    #[test]
+    fn the_check_of_the_fixes_runs_the_checks_of_the_tasks_whose_files_the_findings_name() {
+        let ticket = |n: u32, title: &str, files: &str, check: &str, depends: &str| {
+            format!(
+                "## Task {n}: {title}\n\nRole: senior, about 20 minutes.\nGoal: the part.\nRead first: `SPEC.md`\nConstraints:\n- {files}: change only this file\nAcceptance criteria:\n1. It works.\n{check}Depends on: {depends}\n\n"
+            )
+        };
+        let plan = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n".to_string()
+            + &ticket(1, "Base", "`src/a.txt`", "Check: `make unit || make unit`\n", "none")
+            + &ticket(2, "Live", "`src/b.txt`", "Check: `LIVE=1 make live`\n", "Task 1")
+            + &ticket(3, "Notes", "`src/c.txt`", "", "Task 1")
+            + &ticket(4, "Again", "`src/c.txt`", "Check: `make unit || make unit`\n", "Task 1")
+            + &ticket(5, "End", "`README.md`", "Check: `make all`\n", "Task 2, Task 3, Task 4");
+        let check_for = |review: &str, given: Option<&str>| {
+            let Way::Direct(fix) = run_with(review, 6, Some(&plan), given).unwrap() else { panic!("a small report goes to one worker") };
+            assert_eq!(scratchcrew_plan::plan_check::check(&fix, None).errors, Vec::<String>::new(), "{fix}");
+            plan::parse_plan(&fix)[0].check.given().map(String::from).unwrap()
+        };
+        // A finding in the file of a task with a check of its own: that check runs before the one of the last task.
+        assert_eq!(check_for("1. `must fix`, `src/b.txt:3`: wrong.\n", None), "( LIVE=1 make live ) && ( make all )");
+        // Several tasks in the order of the plan, each command once, and a task without a check adds none.
+        assert_eq!(
+            check_for("1. `must fix`, `src/c.txt:1`, `src/b.txt:3` and `src/a.txt:2`: wrong.\n", None),
+            "( make unit || make unit ) && ( LIVE=1 make live ) && ( make all )"
+        );
+        assert_eq!(check_for("1. `must fix`, `src/c.txt:1`: wrong.\n", None), "( make unit || make unit ) && ( make all )");
+        // The command of the caller stays the one command.
+        assert_eq!(check_for("1. `must fix`, `src/b.txt:3`: wrong.\n", Some("make mine")), "make mine");
     }
 
     /// Work without a plan, such as the one task of a small goal: the plan of one task has no

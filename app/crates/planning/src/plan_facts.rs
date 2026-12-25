@@ -120,18 +120,61 @@ pub struct Outcome {
     pub output: String,
 }
 
-/// Why the outcome does not prove the fact, or None if it does.
-fn disproved(fact: &Fact, outcome: &Outcome) -> Option<String> {
-    let last: Vec<&str> = outcome.output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let last = last.get(last.len().saturating_sub(4)..).unwrap_or_default().join(" / ");
-    let last: String = last.chars().skip(last.chars().count().saturating_sub(400)).collect();
-    let why = match (&fact.expected, outcome.status) {
-        (_, TIME_OVER) => format!("did not end within {SECONDS} seconds"),
-        (Some(text), 0) if !outcome.output.contains(text.as_str()) => format!("gave no `{text}`"),
-        (_, 0) => return None,
-        (_, status) => format!("ended with the exit status {status}"),
+/// Words that mark a line of an output as the place of a failure, in any case of letters.
+const FAILURE_WORDS: [&str; 10] = ["error", "fail", "exception", "panic", "cannot", "could not", "not found", "denied", "fatal", "traceback"];
+/// The most lines of an output that an error of the plan shows, and the most characters of each.
+const SHOWN_LINES: usize = 6;
+const SHOWN_CHARS: usize = 200;
+
+/// The lines of an output for the planner: the first ones that look like a failure, because the
+/// cause comes before what follows from it. An output without such a line gives its last lines.
+fn shown(output: &str) -> (&'static str, Vec<String>) {
+    let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let cut = |line: &&str| line.chars().take(SHOWN_CHARS).collect::<String>();
+    let mut failures: Vec<String> = Vec::new();
+    for line in lines.iter().filter(|line| FAILURE_WORDS.iter().any(|word| line.to_ascii_lowercase().contains(word))).map(cut) {
+        if !failures.contains(&line) && failures.len() < SHOWN_LINES {
+            failures.push(line);
+        }
+    }
+    if failures.is_empty() {
+        ("The end of its output", lines.get(lines.len().saturating_sub(SHOWN_LINES)..).unwrap_or_default().iter().map(cut).collect())
+    } else {
+        ("The first lines of its output that look like a failure", failures)
+    }
+}
+
+/// How an outcome fails to prove its fact. The two kinds need different corrections: a command
+/// that failed can be a wrong command, and one that ran without the expected text says that the
+/// fact or the text is wrong.
+#[derive(Debug, PartialEq)]
+enum Disproof {
+    TimeOver,
+    Failed(i32),
+    NoExpected(String),
+}
+
+fn disproof(fact: &Fact, outcome: &Outcome) -> Option<Disproof> {
+    match (&fact.expected, outcome.status) {
+        (_, TIME_OVER) => Some(Disproof::TimeOver),
+        (Some(text), 0) if !outcome.output.contains(text.as_str()) => Some(Disproof::NoExpected(text.clone())),
+        (_, 0) => None,
+        (_, status) => Some(Disproof::Failed(status)),
+    }
+}
+
+/// Why the outcome does not prove the fact, for the planner, or None if it does. `kept` is the
+/// file that holds the whole output.
+fn disproved(fact: &Fact, outcome: &Outcome, kept: Option<&Path>) -> Option<String> {
+    let why = match disproof(fact, outcome)? {
+        Disproof::TimeOver => format!("did not end within {SECONDS} seconds"),
+        Disproof::Failed(status) => format!("failed with the exit status {status}"),
+        Disproof::NoExpected(text) => format!("ran with the exit status 0, but its output does not hold `{text}`"),
     };
-    Some(format!("{why}. The end of its output: {}", if last.is_empty() { "nothing" } else { &last }))
+    let (what, lines) = shown(&outcome.output);
+    let lines = if lines.is_empty() { "nothing".to_string() } else { lines.join(" / ") };
+    let whole = kept.map(|file| format!(" The whole output is in `{}`.", file.display())).unwrap_or_default();
+    Some(format!("{why}. {what}: {lines}.{whole}"))
 }
 
 /// A proof that held: the command and the settings of the sandbox that it ran in.
@@ -184,11 +227,14 @@ pub struct Proofs<'a> {
     sandbox: Sandbox,
     /// By the settings of the sandbox and the command: two roles with the same settings get the same answer.
     done: RefCell<HashMap<(String, String), Outcome>>,
+    /// The folder for the whole output of each command that did not prove its fact. The planner
+    /// reads it there. None keeps no output.
+    outputs: Option<PathBuf>,
 }
 
 impl<'a> Proofs<'a> {
     pub fn new(sandbox: Sandbox, run: Run<'a>) -> Proofs<'a> {
-        Proofs { run, sandbox, done: RefCell::default() }
+        Proofs { run, sandbox, done: RefCell::default(), outputs: None }
     }
 
     /// The proofs with those that held in an earlier call: their commands do not run again.
@@ -223,6 +269,13 @@ impl<'a> Proofs<'a> {
         Ok(outcome)
     }
 
+    /// Writes the whole output of a command that did not prove its fact, and gives its file. An
+    /// output that cannot be kept is no reason to stop: the error then shows its lines alone.
+    fn keep_output(&self, command: &str, output: &str) -> Option<PathBuf> {
+        let file = self.outputs.as_ref()?.join(format!("fact-{:016x}.out", scratchcrew_base::paths::hash(command.as_bytes())));
+        std::fs::write(&file, output).ok().map(|()| file)
+    }
+
     /// Proves the facts of the plan, and adds what does not hold to its findings. A fact holds for
     /// each ticket that rests on it, so its command runs in the sandbox of the role of each of these
     /// tickets. A fact that names no task of the plan is an error already and runs nowhere. A command
@@ -238,10 +291,14 @@ impl<'a> Proofs<'a> {
                 match self.outcome(role, &fact.command) {
                     Err(error) => found.warnings.push(format!("Nobody proved the fact `{}`: {error:#}", fact.text)),
                     Ok(outcome) => {
-                        let Some(why) = disproved(fact, &outcome) else { continue };
+                        if disproof(fact, &outcome).is_none() {
+                            continue;
+                        }
+                        let kept = self.keep_output(&fact.command, &outcome.output);
+                        let Some(why) = disproved(fact, &outcome, kept.as_deref()) else { continue };
                         found.tickets.extend(&fact.tasks);
                         found.errors.push(format!(
-                            "The fact `{}` does not hold here, in the sandbox of the role {role}: `{}` {why}. If the fact is wrong, correct it and \
+                            "The fact `{}` does not hold here, in the sandbox of the role {role}: `{}` {why} If the fact is wrong, correct it and \
                              each ticket that rests on it. If only the command is wrong, correct the command.",
                             fact.text, fact.command
                         ));
@@ -294,7 +351,8 @@ pub enum Start {
 
 /// Runs `check` with the proofs of the repository in the current folder, in the sandboxes that
 /// `sandbox` gives the roles. Without a copy of the repository, each fact becomes a warning.
-pub fn with_proofs<T>(sandbox: &Sandbox, start: Start, check: impl FnOnce(&Proofs) -> T) -> T {
+/// `outputs` is the folder of the task of the planner, which it reads.
+pub fn with_proofs<T>(sandbox: &Sandbox, start: Start, outputs: Option<&Path>, check: impl FnOnce(&Proofs) -> T) -> T {
     let copy = RefCell::new(None);
     let run = |role: &str, command: &str| {
         let mut copy = copy.borrow_mut();
@@ -310,7 +368,7 @@ pub fn with_proofs<T>(sandbox: &Sandbox, start: Start, check: impl FnOnce(&Proof
         Start::NewPlan => Vec::new(),
         Start::SamePlan => repo.as_ref().zip(commit.as_ref()).and_then(|(repo, commit)| Kept::read(repo, commit).ok()).unwrap_or_default(),
     };
-    let proofs = Proofs::with_kept(sandbox.clone(), &run, kept);
+    let proofs = Proofs { outputs: outputs.map(Path::to_path_buf), ..Proofs::with_kept(sandbox.clone(), &run, kept) };
     let checked = check(&proofs);
     if let (Some(repo), Some(commit)) = (repo, commit)
         && let Err(error) = Kept::write(&repo, &commit, proofs.held())
@@ -380,7 +438,11 @@ mod tests {
         let mut found = Findings::default();
         proofs.check(&text, &mut found);
         assert_eq!(found.errors.len(), 3, "{:?}", found.errors);
-        assert!(found.errors[0].contains("`old` gave no `tool 4`. The end of its output: tool 3"), "{:?}", found.errors);
+        assert!(
+            found.errors[0].contains("`old` ran with the exit status 0, but its output does not hold `tool 4`. The end of its output: tool 3. If the fact is wrong"),
+            "{:?}",
+            found.errors
+        );
         assert!(found.errors[1].contains("exit status 127") && found.errors[2].contains("within 120 seconds"), "{:?}", found.errors);
         assert_eq!(found.tickets, BTreeSet::from([2]));
         assert!(found.warnings[0].contains("Nobody proved the fact `broken`: no sandbox"), "{:?}", found.warnings);
@@ -421,7 +483,7 @@ mod tests {
         // A kept proof still answers to the expected text of its fact.
         let mut found = Findings::default();
         Proofs::with_kept(Sandbox::default(), &run, later.held()).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n")), &mut found);
-        assert!(found.errors[0].contains("`build` gave no `done`"), "{:?}", found.errors);
+        assert!(found.errors[0].contains("`build` ran with the exit status 0, but its output does not hold `done`"), "{:?}", found.errors);
     }
 
     #[test]
@@ -436,6 +498,47 @@ mod tests {
         assert_eq!(names(serde_json::from_str::<Kept>(old).unwrap().good("abc")), ["build"]);
         let text = serde_json::to_string(&kept()).unwrap();
         assert_eq!(names(serde_json::from_str::<Kept>(&text).unwrap().good("abc")), ["build", "image"]);
+    }
+
+    #[test]
+    fn the_error_of_a_fact_shows_where_its_command_failed_and_keeps_the_whole_output() {
+        // A build prints its cause first and many lines of advice after it.
+        let build = "Starting the build\n> Task :compile FAILED\nFAILURE: Build failed with an exception.\n* What went wrong:\nCould not resolve the library a:b:1.\n\
+                     * Try:\n> Run with --stacktrace option to get the stack trace.\n> Run with --info to get more log output.\n> Get more help at the site.\nBUILD FAILED in 14s\n2 actionable tasks: 1 executed";
+        let run = |_: &str, command: &str| match command {
+            "build" => Ok(Outcome { status: 1, output: build.into() }),
+            "quiet" => Ok(Outcome { status: 3, output: "one\ntwo\n".into() }),
+            "silent" => Ok(Outcome { status: 0, output: String::new() }),
+            _ => Ok(Outcome { status: 0, output: "tool 4\n".into() }),
+        };
+        let folder = std::env::temp_dir().join(format!("scratchcrew-facts-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let proofs = Proofs { outputs: Some(folder.clone()), ..Proofs::new(Sandbox::default(), &run) };
+        let text = plan(&format!(
+            "{HEAD}| it builds | 1 | `build` | status 0 |\n| no word of a failure | 1 | `quiet` | status 0 |\n| no output | 1 | `silent` | `ready` |\n| the tool | 1 | `tool` | `tool 4` |\n"
+        ));
+        let mut found = Findings::default();
+        proofs.check(&text, &mut found);
+        assert_eq!(found.errors.len(), 3, "{:?}", found.errors);
+        let lines = "The first lines of its output that look like a failure: > Task :compile FAILED / FAILURE: Build failed with an exception. / Could not resolve the library a:b:1. / BUILD FAILED in 14s.";
+        assert!(found.errors[0].contains(&format!("`build` failed with the exit status 1. {lines} The whole output is in `")), "{}", found.errors[0]);
+        assert!(found.errors[1].contains("`quiet` failed with the exit status 3. The end of its output: one / two. The whole output is in `"), "{}", found.errors[1]);
+        assert!(
+            found.errors[2].contains("`silent` ran with the exit status 0, but its output does not hold `ready`. The end of its output: nothing. The whole output is in `"),
+            "{}",
+            found.errors[2]
+        );
+        // The file of each failed command holds the output as it came, and a proof that held keeps none.
+        let kept: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap()).collect();
+        assert_eq!(kept.len(), 3);
+        assert!(kept.iter().any(|whole| whole == build), "{kept:?}");
+        let named = found.errors[0].split('`').rev().nth(1).unwrap();
+        assert_eq!(std::fs::read_to_string(named).unwrap(), build, "the error names the file of its own command");
+        // Without a folder, the error shows its lines alone.
+        let mut found = Findings::default();
+        Proofs::new(Sandbox::default(), &run).check(&text, &mut found);
+        assert!(found.errors[0].contains("BUILD FAILED in 14s. If the fact is wrong"), "{}", found.errors[0]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -454,7 +557,7 @@ mod tests {
         assert_eq!(*runs.borrow(), ["coder: run", "coder: both", "senior: both"], "a fact of no task of the plan runs in no sandbox");
         assert_eq!(found.errors.len(), 2, "{:?}", found.errors);
         assert!(found.errors[0].contains("names no task"), "{:?}", found.errors);
-        assert!(found.errors[1].contains("`both start one` does not hold here, in the sandbox of the role senior: `both` ended with the exit status 125"), "{:?}", found.errors);
+        assert!(found.errors[1].contains("`both start one` does not hold here, in the sandbox of the role senior: `both` failed with the exit status 125. The first lines of its output that look like a failure: Error: cannot set up namespace."), "{:?}", found.errors);
         assert_eq!(found.tickets, BTreeSet::from([1, 2]));
         // Two roles with the same settings have the same sandbox, so the command runs once.
         runs.borrow_mut().clear();

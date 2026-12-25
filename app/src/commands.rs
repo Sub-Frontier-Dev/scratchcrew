@@ -7,11 +7,11 @@ use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
 use scratchcrew::index::{self, Indexer};
-use scratchcrew::sched::config::SchedConfig;
-use scratchcrew::sched::serve::Scheduler;
 use scratchcrew::{server, take as staging};
 use scratchcrew_config::config;
 use scratchcrew_config::config::Config;
+use scratchcrew_sched::config::SchedConfig;
+use scratchcrew_sched::serve::Scheduler;
 
 use crate::cli::PlanAction;
 
@@ -162,7 +162,7 @@ pub(crate) async fn scheduler(dir: &Path, file: Option<PathBuf>) -> Result<()> {
     tracing::info!("scheduler at http://{listen}/v1");
     let cancel = CancellationToken::new();
     tokio::spawn(stop_on_signal(cancel.clone()));
-    scratchcrew::sched::serve::serve(scheduler, listener, cancel).await
+    scratchcrew_sched::serve::serve(scheduler, listener, cancel).await
 }
 
 pub(crate) async fn dash(cli: crate::cli::DashArgs) -> Result<()> {

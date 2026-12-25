@@ -37,7 +37,6 @@ pub mod sandbox;
 pub mod sandbox_containers;
 pub mod sandbox_net;
 pub mod sandbox_run;
-pub mod sched;
 pub mod search;
 pub mod server;
 pub mod skill_eval;

@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, State as AxState};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use scratchcrew::sched::brain::{Brain, Demand, StandIn, State, Swap, Take};
-use scratchcrew::sched::config::SchedConfig;
-use scratchcrew::sched::serve::{Scheduler, serve};
+use scratchcrew_sched::brain::{Brain, Demand, StandIn, State, Swap, Take};
+use scratchcrew_sched::config::SchedConfig;
+use scratchcrew_sched::serve::{Scheduler, serve};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 

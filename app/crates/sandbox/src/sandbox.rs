@@ -1000,6 +1000,13 @@ mod tests {
         let view = View::new(&given);
         let text = format!("Read `{0}/ref`, then ~/.ssh. See {0}/repo/src/a.kt and {0}/work, not {0}/missing or https://host/x.\n/etc/hostname", home.display());
         assert_eq!(hidden_named(&view, &text, &home, Some(&home.join("repo"))), vec![home.join(".ssh"), home.join("ref")]);
+        // A link in a folder that the worker sees counts by its hidden target. A file to be written
+        // does not exist yet, so it is never hidden.
+        fs::create_dir_all(home.join("work/run")).unwrap();
+        fs::write(home.join(".ssh/id"), "key").unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/id"), home.join("work/run/key")).unwrap();
+        let text = format!("Read {0}/work/run/key and write {0}/ref/new.md.", home.display());
+        assert_eq!(hidden_named(&view, &text, &home, Some(&home.join("repo"))), vec![home.join(".ssh/id")]);
         let named = named_paths("(/a/b), \"/c\" x/d ~/e. ~", &home);
         assert_eq!(named, vec![PathBuf::from("/a/b"), PathBuf::from("/c"), home.join("e")]);
     }

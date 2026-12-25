@@ -47,8 +47,9 @@ Variables that \"scratchcrew run\" sets for its workers:
   SCRATCHCREW_STAGE=STAGE        The stage of the worker in the event log, such as revision. scratchcrew plan
                                  make, plan revise and ask_planner set it for their planner.
 
-Exit status: 0 if the worker ended well, 2 for a wrong call, 124 at the hard limit. At its end, a
-line \"scratchcrew-usage: ...\" on the error output gives the tokens of the worker.";
+Exit status: 0 if the worker ended well, 2 for a wrong call, such as a task that names a file that
+the sandbox of the worker hides, 124 at the hard limit. At its end, a line \"scratchcrew-usage: ...\"
+on the error output gives the tokens of the worker.";
 
 #[derive(Parser)]
 #[command(

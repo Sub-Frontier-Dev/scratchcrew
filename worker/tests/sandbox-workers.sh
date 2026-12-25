@@ -15,7 +15,9 @@ echo 'class A' >"$fake/repo/src/A.kt"
 git -C "$fake/repo" init -q
 git -C "$fake/repo" add .
 git -C "$fake/repo" -c user.name=test -c user.email=test@localhost commit -qm start
-printf '## Task\n\nPROBE-BASH: %s; cat src/A.kt; echo probe-ran\nPROBE-READ: %s\n' "$secrets" "$fake/.ssh/id_ed25519" >"$dir/probe.md"
+# The task does not name the secrets, else it would not start: the model makes their paths up.
+# shellcheck disable=SC2016 # $HOME is for the shell of the worker
+printf '## Task\n\nPROBE-BASH: %s; cat src/A.kt; echo probe-ran\nPROBE-READ: =%s\n' "${secrets//\~/\$HOME}" "$fake/.ssh/id_ed25519" >"$dir/probe.md"
 for role in coder planner; do
   out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
     SCRATCHCREW_INDEX=0 SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate "$role" "$dir/probe.md" 2>"$dir/err") || fail "the $role failed: $(tail -3 "$dir/err")"
@@ -63,20 +65,6 @@ for target in "$fake/repo/.git/hooks/post-merge" "$fake/repo/.git/hooks/post-mer
   [ ! -e "$target" ] || fail "the file tool of a worker wrote $target: $out"
 done
 echo "ok: a worker cannot write the shared git folder"
-
-# A folder that the task names and that the sandbox hides gives a warning to the caller. With
-# the read setting, the warning goes away and the command reads the folder.
-mkdir -p "$fake/reference" && echo REF-SOURCE >"$fake/reference/README.md"
-printf '## Task\n\nRead the source in %s/reference.\nPROBE-BASH: cat %s/reference/README.md; echo done\nPROBE-READ: %s\n' "$fake" "$fake" "$fake/repo/src/A.kt" >"$fake/run/ref.md"
-out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
-  SCRATCHCREW_INDEX=0 SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate coder "$fake/run/ref.md" 2>"$dir/err") || fail "the coder failed: $(tail -3 "$dir/err")"
-grep -q "sandbox hides these paths" "$dir/err" && grep -qx "$fake/reference" "$dir/err" || fail "no warning for a hidden folder of the task: $(tail -3 "$dir/err")"
-! grep -q REF-SOURCE <<<"$out" || fail "the hidden folder reached the command"
-out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
-  SCRATCHCREW_SANDBOX_READ="$fake/reference" SCRATCHCREW_INDEX=0 SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate coder "$fake/run/ref.md" 2>"$dir/err") || fail "the coder failed: $(tail -3 "$dir/err")"
-! grep -q "sandbox hides" "$dir/err" || fail "a warning for a folder of the read setting: $(grep -A3 "sandbox hides" "$dir/err")"
-grep -q REF-SOURCE <<<"$out" || fail "the folder of the read setting does not reach the command: $out"
-echo "ok: a hidden folder that the task names gives a warning, and the read setting shows it"
 
 # A file that the task names in code marks and that is not committed is not in the work tree of
 # the worker. It comes back readable at its place in the checkout, and the worker learns where.

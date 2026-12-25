@@ -168,7 +168,7 @@ Note of the harness: these files that the task names are not committed, so they 
 <!-- part hidden-paths -->
 Note of the harness: the sandbox hides these paths that the task names, so you cannot read them:
 {TEXT}
-Do not look for them in other places or on the web. If the task needs them, report the task as blocked and name the paths.
+Do not look for them in other places or on the web. Do the task without them, and name them under `Not checked:`.
 <!-- part review-failed -->
 Review {TEXT} of the task-reviewer gave no report. Start a task-reviewer for this change yourself.
 <!-- part review-remains -->

@@ -197,7 +197,9 @@ def reply(body):
             return {"tool_calls": [{"id": "call_1", "type": "function",
                                     "function": {"name": "bash", "arguments": json.dumps({"description": "probe", "command": command})}}]}, tools
         if len(results) == 1:
-            path = users.split("PROBE-READ:", 1)[1].split("\n", 1)[0].strip()
+            # A "=" in front hides the path from the check of the paths that a task names, as a model
+            # can make up a path that its task does not name.
+            path = users.split("PROBE-READ:", 1)[1].split("\n", 1)[0].strip().lstrip("=")
             return {"tool_calls": [{"id": "call_2", "type": "function",
                                     "function": {"name": "read", "arguments": json.dumps({"file_path": path})}}]}, tools
         return {"content": "Status: done\n\nBash: " + results[0].replace("\n", " ")[:2000] + "\n\nRead: "

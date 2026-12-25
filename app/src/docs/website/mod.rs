@@ -18,8 +18,8 @@ use self::robots::Robots;
 use super::sections::{self, Format};
 use super::store::Page;
 use super::{LEAST_PAGES, is_thin};
-use crate::fetch::{self, Failure};
 use scratchcrew_base::guard::Guard;
+use scratchcrew_web::fetch::{self, Failure};
 
 /// The name that a website sees, and that its rules can name.
 const AGENT: &str = "scratchcrew";
@@ -73,7 +73,7 @@ impl Web {
     }
 
     async fn get(&self, url: &str) -> Result<Answer> {
-        if crate::reach::refusal_for(url).is_some() {
+        if scratchcrew_web::reach::refusal_for(url).is_some() {
             anyhow::bail!("{url} was not asked, as the way to the web is closed");
         }
         let (url, response) = fetch::follow(&self.client, &self.guard, url, |request| request).await.map_err(|failure| match failure {

@@ -172,7 +172,7 @@ impl Provider for Jvm {
         if tool.is_none() && files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
             return Ok(Vec::new());
         }
-        let closed = crate::reach::refusal_for_unnamed_site().is_some();
+        let closed = scratchcrew_web::reach::refusal_for_unnamed_site().is_some();
         let (build, failure) = match &at.build_in {
             Some(folder) => build_for(Build::saved(at)?, folder, at, closed)?,
             None => (Build::saved(at)?, None),

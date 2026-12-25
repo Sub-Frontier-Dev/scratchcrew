@@ -396,7 +396,7 @@ impl Provider for Dotnet {
         // NuGet has no offline mode, and while the way to the web is closed, the packages of the last
         // restore stay.
         if let Some(build) = &at.build_in
-            && crate::reach::refusal_for_unnamed_site().is_none()
+            && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
             failure = restore(build)?;
             if failure.is_none() {

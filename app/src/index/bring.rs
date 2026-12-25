@@ -83,13 +83,13 @@ pub(super) fn bring_libraries(libraries: &[(&'static str, String)], session: &st
     let mut notes: Vec<String> = Vec::new();
     let mut coming = Vec::new();
     let mut unheld = Vec::new();
-    let closed = if libraries.is_empty() { None } else { crate::reach::report_of_worker().as_ref().and_then(crate::reach::var_of) };
+    let closed = if libraries.is_empty() { None } else { scratchcrew_web::reach::report_of_worker().as_ref().and_then(scratchcrew_web::reach::var_of) };
     for (provider, library) in libraries {
         let args = for_worker("index", &[setup.folder.display().to_string(), "--library".into(), library.clone(), "--provider".into(), provider.to_string(), "--json".into()]);
         let mut command = Command::new(&setup.scratchcrew);
         command.args(&args).current_dir(&setup.folder).env_remove("SCRATCHCREW_NO_GRAPH");
         if let Some(closed) = &closed {
-            command.env(crate::reach::CLOSED_VAR, closed);
+            command.env(scratchcrew_web::reach::CLOSED_VAR, closed);
         }
         let output = setup.run.index_later(&scratchcrew_base::paths::random_hex(6));
         match later::start(&mut command, &output, library, session, BRING_WAIT) {

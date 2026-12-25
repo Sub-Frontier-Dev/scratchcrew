@@ -281,7 +281,7 @@ impl Provider for Go {
         // While the way to the web is closed, the download could only fail, and the modules that the
         // cache holds come in without it.
         if let Some(build) = &at.build_in
-            && crate::reach::refusal_for_unnamed_site().is_none()
+            && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
             for manifest in files::find(build, &SKIP, files::DEPTH, &|n| n == "go.mod")? {
                 let done = tool::run(Command::new(go()).args(["mod", "download"]).current_dir(manifest.parent().unwrap_or(build)))?;

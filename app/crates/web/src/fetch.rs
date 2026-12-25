@@ -53,7 +53,7 @@ pub struct Fetcher {
 }
 
 /// A client that reaches only the addresses that `guard` allows, and leaves redirects to [`follow`].
-pub(crate) fn client(guard: &Arc<Guard>, agent: &str) -> reqwest::Result<reqwest::Client> {
+pub fn client(guard: &Arc<Guard>, agent: &str) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -120,7 +120,7 @@ impl Fetcher {
 }
 
 /// Why an address gave no answer.
-pub(crate) enum Failure {
+pub enum Failure {
     /// An address rule refuses it, or it does not exist.
     Refused(String),
     /// The name of its host does not resolve.
@@ -140,7 +140,7 @@ impl Failure {
 
 /// Ask an address, and follow its redirects. Each one passes the address rules again. `ready` adds the
 /// headers of a request. The client must not follow redirects itself.
-pub(crate) async fn follow(
+pub async fn follow(
     client: &reqwest::Client,
     guard: &Guard,
     address: &str,
@@ -169,7 +169,7 @@ pub(crate) async fn follow(
 }
 
 /// The content type and the text of an answer, up to `most` bytes. An error if it is no text.
-pub(crate) async fn text_of(url: &url::Url, response: reqwest::Response, most: usize) -> Result<(String, String), String> {
+pub async fn text_of(url: &url::Url, response: reqwest::Response, most: usize) -> Result<(String, String), String> {
     let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/html").to_ascii_lowercase();
     if !["text/", "json", "xml", "javascript"].iter().any(|t| kind.contains(t)) {
         return Err(format!("{url} is not a text page (content type {kind})"));
@@ -210,7 +210,7 @@ fn error_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
-pub(crate) fn markdown(html: &str) -> String {
+pub fn markdown(html: &str) -> String {
     htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "noscript", "svg", "template", "iframe", "head"])
         .build()

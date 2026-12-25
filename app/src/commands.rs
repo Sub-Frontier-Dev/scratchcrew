@@ -189,7 +189,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     let token = config::load_or_create_token(dir)?;
     let app = server::App::new(config, token)?;
     // The downloads of this process, such as those of the documentation, obey the same way to the web.
-    scratchcrew::reach::serve(app.web.clone());
+    scratchcrew_web::reach::serve(app.web.clone());
     let listener = tokio::net::TcpListener::bind(&config.listen).await.with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!("MCP server at http://{}/mcp", config.listen);
     // The daemon of the graph program starts now in the scope with the memory limit, before
@@ -208,7 +208,7 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
         }
     }
     // The probe at each worker start sees only the health page, so one JSON search runs here.
-    if !scratchcrew::search::json_works(config).await {
+    if !scratchcrew_web::search::json_works(config).await {
         tracing::warn!(
             "the search server at {} does not answer a search in JSON, so web_search of the workers fails. Check its settings (search.formats) and its limiter",
             config.searxng_url

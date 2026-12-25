@@ -143,7 +143,7 @@ async fn agent(address: &str, name: &str) -> RunningService<RoleClient, ()> {
 async fn call(agent: &RunningService<RoleClient, ()>, name: &str, arguments: Value) -> (bool, String) {
     let request = CallToolRequestParams::new(name.to_string()).with_arguments(serde_json::from_value(arguments).unwrap());
     let result = agent.call_tool(request).await.unwrap();
-    (result.is_error != Some(true), scratchcrew::browser::text_of(&result))
+    (result.is_error != Some(true), scratchcrew_web::browser::text_of(&result))
 }
 
 #[tokio::test]
@@ -444,18 +444,18 @@ async fn the_start_of_a_worker_reads_the_closed_tools_of_the_server() {
     let (searxng, _) = counted_site(503, "Service Unavailable".into()).await;
     let address = server_for(&[], &searxng).await;
     let mcp = format!("http://{address}/mcp");
-    let texts = scratchcrew::reach::Texts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
-    let open = scratchcrew::reach::report(&mcp, TOKEN).await.unwrap();
+    let texts = scratchcrew_web::reach::Texts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+    let open = scratchcrew_web::reach::report(&mcp, TOKEN).await.unwrap();
     assert_eq!(texts.start(&open, true), None, "all tools work");
     let a = agent(&address, "a").await;
     for query in ["one", "two", "three"] {
         call(&a, "web_search", json!({"query": query})).await;
     }
-    let closed = scratchcrew::reach::report(&mcp, TOKEN).await.unwrap();
+    let closed = scratchcrew_web::reach::report(&mcp, TOKEN).await.unwrap();
     let section = texts.start(&closed, true).expect("a section on the closed search");
     assert!(section.contains("- web_search: the last 3 searches failed the same way, with the answer 503"), "{section}");
     assert!(!section.contains("web_fetch"), "{section}");
-    assert!(scratchcrew::reach::report(&mcp, "wrong").await.is_err(), "the report needs the token");
+    assert!(scratchcrew_web::reach::report(&mcp, "wrong").await.is_err(), "the report needs the token");
 }
 
 #[tokio::test]

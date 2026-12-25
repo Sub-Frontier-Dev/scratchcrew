@@ -35,14 +35,14 @@ fn failed_on_the_way(output: &str, command: &str, signs: &[String]) -> bool {
 
 /// Whether the output holds the status of an answer of the closed way as a word of its own, such as
 /// the bare status that a download prints.
-fn shows_status(output: &str, cause: crate::reach::Cause) -> bool {
-    let crate::reach::Cause::Answer { status, .. } = cause else { return false };
+fn shows_status(output: &str, cause: scratchcrew_web::reach::Cause) -> bool {
+    let scratchcrew_web::reach::Cause::Answer { status, .. } = cause else { return false };
     output.split(|c: char| !c.is_ascii_digit()).any(|word| word == status.to_string())
 }
 
 /// The note for one tool call, or None. `report` asks the scratchcrew server, only for an output
 /// with a sign or a command that names a web address.
-pub fn after_tool(worker_dir: &Path, input: &Input, report: impl FnOnce() -> Option<crate::reach::Report>) -> Result<Option<Answer>> {
+pub fn after_tool(worker_dir: &Path, input: &Input, report: impl FnOnce() -> Option<scratchcrew_web::reach::Report>) -> Result<Option<Answer>> {
     if !input.ran || !matches!(input.tool.as_str(), "bash" | "job_output") {
         return Ok(None);
     }
@@ -55,7 +55,7 @@ pub fn after_tool(worker_dir: &Path, input: &Input, report: impl FnOnce() -> Opt
     if !signed && !shows_status(&input.result, closed.cause) {
         return Ok(None);
     }
-    Ok(Some(Answer { note: crate::reach::Texts::load(worker_dir)?.command_closed(&closed) }))
+    Ok(Some(Answer { note: scratchcrew_web::reach::Texts::load(worker_dir)?.command_closed(&closed) }))
 }
 
 #[cfg(test)]
@@ -90,20 +90,20 @@ mod tests {
             ran: true,
         };
         let closed = || {
-            let web = crate::reach::Closed { cause: crate::reach::Cause::NoName, calls: 3, keys: 3, reached: vec![] };
-            Some(crate::reach::Report { web: Some(web), search: None })
+            let web = scratchcrew_web::reach::Closed { cause: scratchcrew_web::reach::Cause::NoName, calls: 3, keys: 3, reached: vec![] };
+            Some(scratchcrew_web::reach::Report { web: Some(web), search: None })
         };
         let failed = input("bash", "curl: (6) Could not resolve host: example.org");
         let note = after_tool(&worker_dir, &failed, closed).unwrap().expect("a note while the web is closed").note;
         assert!(note.starts_with("This command failed on the way to the web, and the way is closed here: the last 3 calls of web_fetch"), "{note}");
-        assert!(after_tool(&worker_dir, &failed, || Some(crate::reach::Report::default())).unwrap().is_none(), "the web is open");
+        assert!(after_tool(&worker_dir, &failed, || Some(scratchcrew_web::reach::Report::default())).unwrap().is_none(), "the web is open");
         assert!(after_tool(&worker_dir, &failed, || None).unwrap().is_none(), "the server does not answer");
         assert!(after_tool(&worker_dir, &input("read", "Could not resolve host"), closed).unwrap().is_none(), "no command");
         let ask = |command: &str, result: &str| Input { arguments: serde_json::json!({"command": command}), ..input("bash", result) };
         assert!(after_tool(&worker_dir, &ask("ls", "ok"), || panic!("no question to the server without a sign or an address")).unwrap().is_none());
         let blocked = || {
-            let web = crate::reach::Closed { cause: crate::reach::Cause::Answer { status: 403, page: 1 }, calls: 3, keys: 3, reached: vec![] };
-            Some(crate::reach::Report { web: Some(web), search: None })
+            let web = scratchcrew_web::reach::Closed { cause: scratchcrew_web::reach::Cause::Answer { status: 403, page: 1 }, calls: 3, keys: 3, reached: vec![] };
+            Some(scratchcrew_web::reach::Report { web: Some(web), search: None })
         };
         let bare = ask("curl -s -o x.tar.gz -w '%{http_code}' https://example.org/x.tar.gz", "403\nexit=0");
         assert!(after_tool(&worker_dir, &bare, blocked).unwrap().is_some(), "the bare status of the closed way");

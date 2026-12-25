@@ -136,7 +136,7 @@ pub fn read(doc: &Doc, skip: &[String]) -> Result<Vec<Page>> {
 }
 
 fn page(path: &str, name: &str, html: &str) -> Page {
-    Page { path: path.to_string(), sections: sections::split(&crate::fetch::markdown(html), Format::Markdown, name) }
+    Page { path: path.to_string(), sections: sections::split(&scratchcrew_web::fetch::markdown(html), Format::Markdown, name) }
 }
 
 /// The pages of an archive with HTML, such as a Javadoc archive. Only the pages of classes and

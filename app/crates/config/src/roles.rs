@@ -53,9 +53,11 @@ pub struct RoleSettings {
     /// Whether the reasoning of earlier answers goes back to the model. Without it, the default of
     /// the harness.
     pub reasoning_history: Option<ReasoningHistory>,
-    /// The field that the reasoning of earlier answers goes back in, such as `reasoning_content`.
-    /// Without it, the field that the server used.
-    pub reasoning_field: Option<String>,
+    /// The field that the reasoning of earlier answers goes back in, such as `reasoning_content`,
+    /// or a list of fields. Without it, the field that the server used.
+    pub reasoning_field: Option<ReasoningFields>,
+    /// The request field of `max_tokens`. Without it, the field of the harness.
+    pub max_tokens_field: Option<MaxTokensField>,
     /// At the end of a turn, a worker of this role compacts a history of more tokens, while the server
     /// still holds its prompt cache. Only a worker whose session goes on after a pause does it.
     pub compact_at_end_tokens: Option<u32>,
@@ -75,6 +77,9 @@ pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
 
 /// Whether the history of a request holds the reasoning of the earlier answers, with the words of crewhand.
 pub use crewhand_protocol::config::ReasoningHistory;
+/// One field or a list of fields for the reasoning, and the field of the output limit, with the
+/// words of crewhand.
+pub use crewhand_protocol::config::{MaxTokensField, ReasoningFields};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Role {
@@ -94,7 +99,8 @@ pub struct Role {
     pub parallel: Option<u32>,
     pub endpoint: Option<String>,
     pub reasoning_history: Option<ReasoningHistory>,
-    pub reasoning_field: Option<String>,
+    pub reasoning_field: Option<ReasoningFields>,
+    pub max_tokens_field: Option<MaxTokensField>,
     pub compact_at_end_tokens: Option<u32>,
 }
 
@@ -176,6 +182,7 @@ impl Role {
             endpoint: set.endpoint,
             reasoning_history: set.reasoning_history,
             reasoning_field: set.reasoning_field,
+            max_tokens_field: set.max_tokens_field,
             compact_at_end_tokens: set.compact_at_end_tokens,
         })
     }

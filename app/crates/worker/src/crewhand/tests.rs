@@ -85,12 +85,14 @@ base_url = "http://sub/v1/"
 api_key_env = "SUB_KEY"
 headers = { "User-Agent" = "scratchcrew-worker/1" }
 session_header = "x-session"
+record_headers = ["x-request-id"]
 
 [roles.senior]
 model = "lead-model"
 endpoint = "sub"
 reasoning_history = "keep"
 reasoning_field = "reasoning_content"
+max_tokens_field = "max_tokens"
 compact_at_end_tokens = 65536
 
 [roles.researcher]
@@ -123,7 +125,20 @@ reasoning_history = "drop"
     assert_eq!(part["endpoints"].as_array().unwrap().len(), 1, "only the servers that its models use");
     let by_id = |id: &str| part["models"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
     assert_eq!((by_id("lead-model")["endpoint"].as_str(), by_id("lead-model")["reasoning_history"].as_str()), (Some("sub"), Some("keep")));
-    assert_eq!(by_id("lead-model")["reasoning_field"], "reasoning_content");
+    assert_eq!(by_id("lead-model")["reasoning_field"], "reasoning_content", "one word stays one word");
+    assert_eq!(by_id("lead-model")["max_tokens_field"], "max_tokens");
+    assert_eq!(sub["record_headers"], json!(["x-request-id"]));
+    assert!(sub.get("session_body_fields").is_none() && sub.get("session_scope").is_none(), "a setting that is not given is not written");
+    let listed: Config = toml::from_str(
+        "[llm]\nsession_header = [\"x-a\", \"x-b\"]\nsession_body_fields = [\"prompt_cache_key\"]\nsession_scope = \"root\"\n[roles.coder]\nreasoning_field = [\"reasoning_content\", \"reasoning\"]\n",
+    )
+    .unwrap();
+    let written = serde_json::to_value(endpoint(&listed, None)).unwrap();
+    assert_eq!((&written["session_header"], &written["session_body_fields"], &written["session_scope"]), (&json!(["x-a", "x-b"]), &json!(["prompt_cache_key"]), &json!("root")));
+    let coder = serde_json::to_value(super::model("coder", &Role::resolve(&listed, "coder").unwrap(), false)).unwrap();
+    assert_eq!(coder["reasoning_field"], json!(["reasoning_content", "reasoning"]), "a list stays a list");
+    let wrong = toml::from_str::<Config>("[roles.coder]\nreasoning_field = [\"thoughts\"]\n").unwrap_err().to_string();
+    assert!(wrong.contains("unknown variant `thoughts`"), "{wrong}");
     assert_eq!(by_id("lead-model")["compaction"]["end_above_tokens"], 65536);
     assert!(by_id("helper-model")["compaction"].get("end_above_tokens").is_none(), "only the role that sets it");
     let helper_persona = |part: &Value| part["helpers"]["roles"][0]["persona"].as_str().unwrap().to_string();
@@ -454,7 +469,18 @@ fn models_part() -> Part {
     let mut config = Config::default();
     config.llm.base_url = "http://m/v1/".into();
     config.llm.api_key_env = "KEY".into();
+    // Each setting that passes on to crewhand, so that the test below sees that crewhand has it.
+    config.llm.session_header = Some(scratchcrew_config::config::OneOrMany::Several(vec!["x-session-affinity".into(), "x-session-id".into()]));
+    config.llm.session_body_fields = vec!["prompt_cache_key".into()];
+    config.llm.session_scope = Some(scratchcrew_config::config::SessionScope::Root);
+    config.llm.record_headers = vec!["x-request-id".into()];
     config.roles.entry("scout".into()).or_default().efforts = [("low".to_string(), "low".to_string())].into();
+    let planner = config.roles.entry("planner".into()).or_default();
+    planner.reasoning_field = Some(scratchcrew_config::roles::ReasoningFields::Several(vec![
+        crewhand_protocol::config::ReasoningForm::ReasoningContent,
+        crewhand_protocol::config::ReasoningForm::Reasoning,
+    ]));
+    planner.max_tokens_field = Some(scratchcrew_config::roles::MaxTokensField::MaxTokens);
     let main = choice(&config, "planner");
     let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
     let persona = scratchcrew_base::prompts::load(&shipped(), "planner").unwrap();

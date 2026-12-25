@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::roles::RoleSettings;
+/// The settings that pass on to crewhand as they are, with the words of crewhand.
+pub use crewhand_protocol::config::{OneOrMany, SessionScope};
 use scratchcrew_base::paths::{home, random_hex};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -375,8 +377,15 @@ pub struct Llm {
     pub headers: BTreeMap<String, String>,
     /// Fields of each request body, such as the order of the providers of a router.
     pub extra_body: serde_json::Map<String, serde_json::Value>,
-    /// A header that gets the session of each request, for a server that routes by session.
-    pub session_header: Option<String>,
+    /// Headers that get the session of each request, for a server that routes by session. One name
+    /// or a list.
+    pub session_header: Option<OneOrMany<String>>,
+    /// Fields of each request body that get the session, such as a cache key.
+    pub session_body_fields: Vec<String>,
+    /// Whose session a helper of a worker names: its own, or that of the worker that started it.
+    pub session_scope: Option<SessionScope>,
+    /// Headers of each answer that the session of a worker records.
+    pub record_headers: Vec<String>,
     /// Whether each request says `"store": false`. Off for a server that refuses a field that it does not know.
     pub send_store: bool,
     /// How long a stream of this server may send nothing before the worker asks again. Without
@@ -393,7 +402,10 @@ pub struct Server {
     pub api_key_env: String,
     pub headers: BTreeMap<String, String>,
     pub extra_body: serde_json::Map<String, serde_json::Value>,
-    pub session_header: Option<String>,
+    pub session_header: Option<OneOrMany<String>>,
+    pub session_body_fields: Vec<String>,
+    pub session_scope: Option<SessionScope>,
+    pub record_headers: Vec<String>,
     /// Whether each request says `"store": false`. Off for a server that refuses a field that it does not know.
     pub send_store: bool,
     pub idle_timeout_secs: Option<u64>,
@@ -407,6 +419,9 @@ impl Default for Server {
             headers: BTreeMap::new(),
             extra_body: serde_json::Map::new(),
             session_header: None,
+            session_body_fields: Vec::new(),
+            session_scope: None,
+            record_headers: Vec::new(),
             send_store: true,
             idle_timeout_secs: None,
         }
@@ -453,6 +468,9 @@ impl Default for Llm {
             headers: BTreeMap::new(),
             extra_body: serde_json::Map::new(),
             session_header: None,
+            session_body_fields: Vec::new(),
+            session_scope: None,
+            record_headers: Vec::new(),
             send_store: true,
             idle_timeout_secs: None,
         }

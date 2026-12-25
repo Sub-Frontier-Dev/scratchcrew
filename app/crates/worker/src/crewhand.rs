@@ -89,7 +89,13 @@ struct Endpoint {
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     extra_body: serde_json::Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_header: Option<String>,
+    session_header: Option<scratchcrew_config::config::OneOrMany<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    session_body_fields: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_scope: Option<scratchcrew_config::config::SessionScope>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    record_headers: Vec<String>,
     #[serde(skip_serializing_if = "sent")]
     send_store: bool,
     idle_timeout_ms: u64,
@@ -143,7 +149,9 @@ struct Model {
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_history: Option<scratchcrew_config::roles::ReasoningHistory>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_field: Option<String>,
+    reasoning_field: Option<scratchcrew_config::roles::ReasoningFields>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens_field: Option<scratchcrew_config::roles::MaxTokensField>,
 }
 
 #[derive(Debug, Serialize)]
@@ -318,6 +326,7 @@ fn model(id: &str, limits: &Role, resume_later: bool) -> Model {
         endpoint: limits.endpoint.clone(),
         reasoning_history: limits.reasoning_history,
         reasoning_field: limits.reasoning_field.clone(),
+        max_tokens_field: limits.max_tokens_field,
     }
 }
 
@@ -333,6 +342,9 @@ fn endpoint(config: &Config, parallel: Option<u32>) -> Endpoint {
         headers: llm.headers.clone(),
         extra_body: llm.extra_body.clone(),
         session_header: llm.session_header.clone(),
+        session_body_fields: llm.session_body_fields.clone(),
+        session_scope: llm.session_scope,
+        record_headers: llm.record_headers.clone(),
         send_store: llm.send_store,
         idle_timeout_secs: llm.idle_timeout_secs,
     };
@@ -348,6 +360,9 @@ fn named(name: &str, server: &scratchcrew_config::config::Server) -> Endpoint {
         headers: server.headers.clone(),
         extra_body: server.extra_body.clone(),
         session_header: server.session_header.clone(),
+        session_body_fields: server.session_body_fields.clone(),
+        session_scope: server.session_scope,
+        record_headers: server.record_headers.clone(),
         send_store: server.send_store,
         idle_timeout_ms: scratchcrew_config::config::idle_secs(&server.base_url, server.idle_timeout_secs, false) * 1000,
         parallel: None,

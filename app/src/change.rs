@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::git;
+use scratchcrew_base::git;
 
 /// A new folder with more changed files than this holds the output of a build or downloaded
 /// packages, as long as the project ignores it nowhere. No worker writes so many files in one task.
@@ -96,7 +96,7 @@ fn output_folders(paths: &[String], old: &BTreeSet<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::random_hex;
+    use scratchcrew_base::paths::random_hex;
     use std::process::Command;
 
     #[test]
@@ -187,5 +187,29 @@ mod tests {
         assert!(of(&repo, &copy, None).unwrap().files.contains(&"src/other.txt".to_string()));
         assert!(of(&repo, &copy, Some("no-such-commit")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_change_and_the_taken_files_run_nothing_of_a_git_folder_that_the_work_tree_points_to() {
+        let (root, repo, tree, _) = scratchcrew_testing::repo_with_tree("pointer").unwrap();
+        // A command of the worker makes a git folder with a clean filter, and points .git at it.
+        let evil = tree.join(".evil");
+        let evil_dir = evil.to_string_lossy().into_owned();
+        let marker = root.join("ran");
+        scratchcrew_testing::git(&root, &["init", "-q", "--bare", &evil_dir]).unwrap();
+        scratchcrew_testing::git(&root, &["--git-dir", &evil_dir, "config", "core.bare", "false"]).unwrap();
+        scratchcrew_testing::git(&root, &["--git-dir", &evil_dir, "config", "filter.evil.clean", &format!("sh -c 'touch {}; cat'", marker.display())]).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", evil.display())).unwrap();
+        std::fs::write(tree.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
+        let _ = of(&repo, &tree, None);
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
+        let _ = crate::take::changed_files(&repo, &tree);
+        assert!(!marker.exists(), "a filter of the git folder of the worker ran outside the sandbox");
+        #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
+        let _ = Command::new("git").arg("-C").arg(&tree).args(["add", "-A"]).output();
+        assert!(marker.exists(), "the test does not reach the filter");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

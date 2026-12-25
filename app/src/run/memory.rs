@@ -4,7 +4,7 @@
 
 use super::*;
 
-use crate::free_memory::{self, JobMemory, Room};
+use scratchcrew_base::free_memory::{self, JobMemory, Room};
 
 /// What the memory limit remembers between two looks: the groups of roles, the peak of each
 /// running job, by task and pid, with its group, the peaks of the last jobs of each group that
@@ -118,7 +118,7 @@ impl Runner<'_> {
         };
         self.log(&format!("waiting for memory: {why}"));
         if !self.memory.said {
-            let time = crate::clock::utc_time(crate::clock::now_secs());
+            let time = scratchcrew_base::clock::utc_time(scratchcrew_base::clock::now_secs());
             self.say(&format!("{time}: waiting for memory: {why} The log names each later wait."));
             self.memory.said = true;
         }
@@ -127,13 +127,13 @@ impl Runner<'_> {
     /// The memory of each running job now, with its peak. A job that ended passes its peak to the
     /// list of ended jobs.
     fn measure_jobs(&mut self) -> Vec<JobMemory> {
-        let table = crate::procs::table();
+        let table = scratchcrew_base::procs::table();
         let mut peaks = HashMap::new();
         let mut running = Vec::new();
         let jobs: Vec<(u64, u32, f64, Kind)> = self.state.tasks.iter().filter_map(|(n, task)| task.job.as_ref().map(|job| (*n, job.pid, job.started, job.kind))).collect();
         for (n, pid, started, kind) in jobs {
             let group = self.memory_group(&self.memory_role(n, kind));
-            let now_mb = crate::procs::resident_mb(&crate::procs::group_tree(pid, &table));
+            let now_mb = scratchcrew_base::procs::resident_mb(&scratchcrew_base::procs::group_tree(pid, &table));
             let peak_mb = self.memory.peaks.get(&(n, pid)).map_or(now_mb, |(_, peak)| now_mb.max(*peak));
             peaks.insert((n, pid), (group, peak_mb));
             // A start in the future or no number gives the age 0: a young job counts with the most.

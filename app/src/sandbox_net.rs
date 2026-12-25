@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use url::{Host, Url};
 
-use crate::procs;
 use crate::sandbox::{Network, View};
+use scratchcrew_base::procs;
 
 const DNS: u16 = 53;
 
@@ -137,7 +137,7 @@ pub fn open(view: &View, until: u32) -> Result<Option<u32>> {
         Network::Host => return Ok(None),
         Network::Own => {}
     }
-    let proxies: Vec<String> = crate::vars::PROXY.iter().filter_map(|name| std::env::var(name).ok()).collect();
+    let proxies: Vec<String> = scratchcrew_base::vars::PROXY.iter().filter_map(|name| std::env::var(name).ok()).collect();
     // Without the file, no name server on the loopback needs a forward, and the namespace stays closed.
     let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let containers = match view.containers {

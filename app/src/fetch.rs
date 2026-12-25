@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use reqwest::header;
 
-use crate::guard::{Guard, NoAddress, PublicResolver, Unchecked};
 use crate::reach::{self, Cause};
+use scratchcrew_base::guard::{Guard, NoAddress, PublicResolver, Unchecked};
 
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
@@ -358,7 +358,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_request_names_its_cause_from_the_typed_error() {
-        let (_held, port) = crate::testing::closed_port();
+        let (_held, port) = scratchcrew_testing::closed_port();
         let fetcher = Fetcher::new(Arc::new(Guard::new(&[format!("127.0.0.1:{port}")]))).unwrap();
         let Ok(Outcome::NeedsBrowser { reach, .. }) = fetcher.read(&format!("http://127.0.0.1:{port}/page")).await else { panic!("a refused connection") };
         assert_eq!(reach, reach::Outcome::Failed(Cause::Refused));

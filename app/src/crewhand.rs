@@ -15,10 +15,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::config::Config;
-use crate::prompts::{Code, Files, Parts, Persona};
 use crate::roles::Role;
-use crate::run_dir::RunDir;
 use crate::schedule::Choice;
+use scratchcrew_base::prompts::{Code, Files, Parts, Persona};
+use scratchcrew_base::run_dir::RunDir;
 
 const PROVIDER: &str = "router";
 
@@ -522,7 +522,7 @@ pub fn hidden_from(helper: Code) -> Vec<&'static str> {
 fn helper_list(worker_dir: &Path, helpers: &[(Persona, Option<PathBuf>)]) -> Result<String> {
     let list: Vec<String> =
         helpers.iter().map(|(helper, _)| format!("- `{}`: {}", start_tool(&helper.role), helper.helper_use.as_deref().unwrap_or("work of this role"))).collect();
-    Ok(crate::prompts::Parts::load(worker_dir, "helpers.md")?.get("helpers", &[("LIST", &list.join("\n"))]))
+    Ok(scratchcrew_base::prompts::Parts::load(worker_dir, "helpers.md")?.get("helpers", &[("LIST", &list.join("\n"))]))
 }
 
 pub fn persona_text(worker_dir: &Path, main: &Persona, helpers: &[(Persona, Option<PathBuf>)]) -> Result<String> {
@@ -536,7 +536,7 @@ pub fn timeout_secs(text: &str) -> Result<Option<u64>> {
     let units = [('s', 1.0), ('m', 60.0), ('h', 3600.0), ('d', 86_400.0)];
     let (number, factor) = units.iter().find_map(|(unit, factor)| Some((text.strip_suffix(*unit)?, *factor))).unwrap_or((text, 1.0));
     let value: f64 = number.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0).with_context(|| format!("the hard limit {text} is no duration of timeout"))?;
-    Ok((value > 0.0).then(|| crate::whole((value * factor).ceil())))
+    Ok((value > 0.0).then(|| scratchcrew_base::whole((value * factor).ceil())))
 }
 
 pub struct Setup<'a> {

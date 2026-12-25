@@ -27,12 +27,12 @@ use anyhow::{Context, Result};
 
 use crate::config::{Config, ORCHESTRATOR_KEYS};
 use crate::events::{self, Event};
-use crate::git::{self, TreeKind};
 use crate::harness::{self, Mode};
-use crate::prompts::{self, Files};
-use crate::run_dir::RunDir;
-use crate::vars::Vars;
 use crate::{review_task, roles};
+use scratchcrew_base::git::{self, TreeKind};
+use scratchcrew_base::prompts::{self, Files};
+use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_base::vars::Vars;
 use settings::Settings;
 use stop::{Guard, Leftovers};
 use turns::{Harness, Session};
@@ -202,12 +202,12 @@ fn first_vars(config: &Config, repo: &Path, scratchcrew: &Path) -> Result<Vars> 
     for name in harness::WORKER_VARS {
         vars.remove(name);
     }
-    let dir = crate::paths::config_dir()?;
+    let dir = scratchcrew_base::paths::config_dir()?;
     let file = crate::config::token_file(&dir);
     if file.is_file() {
         // It opens the code index of this repository only.
         let token = crate::config::load_or_create_token(&dir)?;
-        vars.set("SCRATCHCREW_TOKEN", crate::scope::token(&token, &crate::index::git_home(repo)?));
+        vars.set("SCRATCHCREW_TOKEN", scratchcrew_base::scope::token(&token, &crate::index::git_home(repo)?));
     } else {
         eprintln!("warning: no {}, so the worker has no web tools. Run: scratchcrew serve", file.display());
         vars.remove("SCRATCHCREW_TOKEN");
@@ -238,7 +238,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     let settings = Settings::from_env()?;
     let (task_file, repo) = checked(call, &settings)?;
     let worker_dir = config.worker_dir.canonicalize().with_context(|| format!("no folder of the worker files {}", config.worker_dir.display()))?;
-    let scratchcrew = crate::procs::own_program().context("cannot name the program scratchcrew")?;
+    let scratchcrew = scratchcrew_base::procs::own_program().context("cannot name the program scratchcrew")?;
     let mut vars = first_vars(config, &repo, &scratchcrew)?;
     let run = RunDir::make()?;
     left.run(&run.0);
@@ -256,7 +256,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
     for key in ORCHESTRATOR_KEYS.iter().filter(|name| !keys.iter().any(|key| key == *name)) {
         vars.remove(key);
     }
-    let id = settings.id.clone().unwrap_or_else(|| format!("w-{}-{}", crate::clock::now_secs(), std::process::id()));
+    let id = settings.id.clone().unwrap_or_else(|| format!("w-{}-{}", scratchcrew_base::clock::now_secs(), std::process::id()));
     vars.set("SCRATCHCREW_WORKER", &id);
     for (name, value) in crate::webcache::worker_env(config, &id) {
         vars.set(&name, value);

@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_link_to_a_folder_is_not_entered_by_the_stamp() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", crate::paths::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(root.join("work/sub")).unwrap();
         std::fs::create_dir_all(root.join("outside")).unwrap();
         std::fs::write(root.join("outside/pom.xml"), "x").unwrap();
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn two_folders_with_the_same_build_files_have_the_same_digest() {
-        let root = crate::testing::Folder::new("scratchcrew-digest");
+        let root = scratchcrew_testing::Folder::new("scratchcrew-digest");
         let patterns = ["pom.xml".to_string()];
         for name in ["one", "two"] {
             std::fs::create_dir_all(root.0.join(name).join("sub")).unwrap();

@@ -31,7 +31,7 @@ fn numbers(version: &str) -> Vec<u64> {
 }
 
 fn cargo_home() -> Result<PathBuf> {
-    Ok(set("CARGO_HOME").map(PathBuf::from).unwrap_or(crate::paths::home()?.join(".cargo")))
+    Ok(set("CARGO_HOME").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".cargo")))
 }
 
 /// A library with the import line of a crate: the crate name with "_" for "-", then the module
@@ -289,7 +289,7 @@ fn standard_library(tree: &Path) -> Result<Library> {
     let channel = pinned_channel(tree)?;
     let root = match &channel {
         Some(channel) => {
-            let store = set("RUSTUP_HOME").map(PathBuf::from).unwrap_or(crate::paths::home()?.join(".rustup")).join("toolchains");
+            let store = set("RUSTUP_HOME").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".rustup")).join("toolchains");
             match files::entries(&store, |n| is_toolchain(n, channel)).into_iter().next() {
                 Some(root) => root,
                 None => {

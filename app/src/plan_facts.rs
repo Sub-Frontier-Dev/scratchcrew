@@ -11,11 +11,11 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use crate::code_marks;
 use crate::config::Sandbox;
-use crate::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
 use crate::plan::{Heading, numbers, parse_plan, sections};
 use crate::plan_check::Findings;
+use scratchcrew_base::code_marks;
+use scratchcrew_base::git::{TreeKind, add_worktree, remove_worktree, worktrees_folder};
 
 pub const SECTION: &str = "Facts to prove";
 pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
@@ -209,7 +209,7 @@ impl Copy {
     /// Runs a command as `scratchcrew check` runs the check of a task of `role`.
     pub fn run(&self, role: &str, command: &str) -> Result<Outcome> {
         let mut limited = Command::new("timeout");
-        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(crate::procs::own_program()?).args(["check", "--role", role]);
+        limited.args(["--kill-after=10", &SECONDS.to_string()]).arg(scratchcrew_base::procs::own_program()?).args(["check", "--role", role]);
         limited.args([&self.repo, &self.work]).arg("--").arg(command);
         let out = limited.stdin(Stdio::null()).output().context("cannot run timeout")?;
         let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

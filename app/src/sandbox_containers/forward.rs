@@ -37,7 +37,7 @@ pub async fn start(ctx: &Socket, kind: Kind, id: &str, fixed: &[Fixed]) -> Resul
     for one in fixed {
         let mut child = tokio::process::Command::new("nsenter")
             .args(["--target", &net.to_string(), "--user", "--net", "--preserve-credentials", "--"])
-            .arg(crate::procs::own_program()?)
+            .arg(scratchcrew_base::procs::own_program()?)
             .args(["sandbox", "room", "forward"])
             .arg(&ctx.tmp)
             .args([kind.name(), id, &one.port.to_string(), &one.container.to_string()])
@@ -78,7 +78,7 @@ pub async fn seen(ctx: &Socket, kind: Kind, id: &str) {
     if ports.is_empty() {
         return;
     }
-    let program = match crate::procs::own_program() {
+    let program = match scratchcrew_base::procs::own_program() {
         Ok(program) => program,
         Err(e) => return eprintln!("cannot wait for the ports of the {} {id}: {e:#}", kind.name()),
     };
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn the_wait_for_ports_ends_when_each_accepts_or_names_those_that_did_not() {
         // The late port is held all the time, so no other listener can get it before it opens.
-        let (held, late_port) = crate::testing::closed_port();
+        let (held, late_port) = scratchcrew_testing::closed_port();
         let opener = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(400));
             let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();

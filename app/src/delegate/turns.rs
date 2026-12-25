@@ -12,13 +12,14 @@ use regex::Regex;
 
 use super::stop::{GRACE, Leftovers};
 use super::{Worker, session};
-use crate::crewhand_outcome::{self, Server};
 use crate::harness::Launch;
-use crate::prompts::note;
-use crate::run_dir::RunDir;
-use crate::vars::Vars;
-use crate::{procs, report};
+use crate::report;
 use crewhand_protocol::run::Exit;
+use scratchcrew_base::crewhand_outcome::{self, Server};
+use scratchcrew_base::procs;
+use scratchcrew_base::prompts::note;
+use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_base::vars::Vars;
 
 /// The status of a worker that its hard limit stopped, as `timeout` gives it.
 pub(super) const LIMIT_REACHED: i32 = Exit::TimedOut.code();
@@ -281,7 +282,7 @@ mod tests {
     }
 
     fn sh(script: &str, limit: Option<Duration>) -> Turn {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-turn-{}", crate::paths::random_hex(6)));
+        let folder = std::env::temp_dir().join(format!("scratchcrew-turn-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&folder).unwrap();
         let launch = Launch { program: "sh".into(), args: vec!["-c".into(), script.into()], resume: "--resume".into() };
         let (vars, run, left) = (Vars::default(), RunDir(folder.clone()), Leftovers::default());

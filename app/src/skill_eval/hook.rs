@@ -55,7 +55,7 @@ fn run() -> Result<()> {
     let file = std::env::var(TOOLS_VAR).with_context(|| format!("{TOOLS_VAR} is not set"))?;
     let line = serde_json::to_string(&record)? + "\n";
     std::fs::OpenOptions::new().create(true).append(true).open(&file)?.write_all(line.as_bytes()).with_context(|| format!("cannot write {file}"))?;
-    let output = crate::before_tool::of((!allowed).then(|| DENIED.to_string()));
+    let output = scratchcrew_base::before_tool::of((!allowed).then(|| DENIED.to_string()));
     println!("{}", serde_json::to_string(&output)?);
     Ok(())
 }

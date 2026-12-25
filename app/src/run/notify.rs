@@ -83,7 +83,7 @@ fn watch(mut child: Child, input: &str, name: &str, log: &Path, limit: Duration)
             Ok(Some(status)) if status.success() => break None,
             Ok(Some(status)) => break Some(format!("ended with {status}")),
             Ok(None) if start.elapsed() >= limit => {
-                crate::procs::signal_group(child.id(), "KILL");
+                scratchcrew_base::procs::signal_group(child.id(), "KILL");
                 #[expect(clippy::let_underscore_must_use, reason = "the group got SIGKILL, so the wait ends at once and its status says nothing new")]
                 let _ = child.wait();
                 break Some(format!("did not end within {} s, so it was stopped", limit.as_secs()));
@@ -107,14 +107,14 @@ mod tests {
     use super::*;
 
     fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-notify-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-notify-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn program(dir: &Path, name: &str, body: &str) -> Vec<String> {
         let file = dir.join(name);
-        crate::testing::script(&file, &format!("#!/bin/sh\n{body}\n")).unwrap();
+        scratchcrew_testing::script(&file, &format!("#!/bin/sh\n{body}\n")).unwrap();
         vec![file.display().to_string()]
     }
 

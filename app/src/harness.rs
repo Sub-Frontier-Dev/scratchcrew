@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::prompts::{self, Files};
-use crate::run_dir::RunDir;
-use crate::vars::Vars;
+use scratchcrew_base::prompts::{self, Files};
+use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_base::vars::Vars;
 
 /// The default time limit of one answer of the planner to `ask_planner`.
 pub const ASK_SECONDS: u64 = 900;
@@ -205,7 +205,7 @@ pub fn setup_crewhand(setup: &crate::crewhand::Setup) -> Result<Launch> {
 /// The process of a harness that this module started, by its command line: crewhand with the config of
 /// a run folder.
 pub fn is_harness(args: &[String]) -> bool {
-    args.windows(2).any(|w| matches!(w, [flag, file] if flag == "-c" && Path::new(file).file_name().is_some_and(|n| n == crate::run_dir::CREWHAND_CONFIG)))
+    args.windows(2).any(|w| matches!(w, [flag, file] if flag == "-c" && Path::new(file).file_name().is_some_and(|n| n == scratchcrew_base::run_dir::CREWHAND_CONFIG)))
 }
 
 /// Refuses a worker that writes in the sandbox from a work folder that holds its own git folder,
@@ -233,7 +233,7 @@ pub fn check_work_folder(worker: &Worker, work: &Path) -> Result<()> {
 pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path, vars: &Vars) -> Result<Launch> {
     check_work_folder(worker, work)?;
     let switches = Switches::from_env()?;
-    let scratchcrew = crate::procs::own_program().context("cannot name the program scratchcrew")?;
+    let scratchcrew = scratchcrew_base::procs::own_program().context("cannot name the program scratchcrew")?;
     let run = RunDir(worker.run.clone());
     // A worker whose index notes cannot work does not start without them.
     let notes = index_notes(&run, &switches)?;
@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_writes_in_the_sandbox_needs_a_work_tree_with_its_git_folder_outside() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-check-work-{}", crate::paths::random_hex(4)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-check-work-{}", scratchcrew_base::paths::random_hex(4)));
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |folder: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(folder).args(args).status().unwrap().success());
@@ -324,7 +324,7 @@ mod tests {
     }
 
     fn run_dir(code: &str) -> PathBuf {
-        let run = std::env::temp_dir().join(format!("scratchcrew-harness-{}", crate::paths::random_hex(6)));
+        let run = std::env::temp_dir().join(format!("scratchcrew-harness-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(run.join("code-tools"), code).unwrap();
         run

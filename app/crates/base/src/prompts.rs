@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn each_note_comes_from_the_notes_file_with_its_value() {
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         assert!(note(&worker_dir, "tool-as-text", "web_search").unwrap().contains("There is no tool named `web_search`."));
         let fix = note(&worker_dir, "review-fix", "must fix: x {TEXT}").unwrap();
         assert!(fix.ends_with("Status line.\n\nmust fix: x {TEXT}"), "{fix}");
@@ -202,25 +202,7 @@ mod tests {
     }
 
     fn shipped() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
-    }
-
-    #[test]
-    fn only_the_roles_that_change_code_write_files() {
-        for role in crate::roles::BUILT_IN {
-            let writes = matches!(role, "senior" | "coder" | "frontend");
-            assert_eq!(load(&shipped(), role).unwrap().files == Files::Write, writes, "{role}");
-        }
-    }
-
-    #[test]
-    fn every_role_has_a_prompt() {
-        for role in crate::roles::BUILT_IN {
-            let persona = load(&shipped(), role).unwrap();
-            assert!(persona.text.starts_with("You are a"), "{role}: {}", persona.text.chars().take(40).collect::<String>());
-            assert!(persona.text.contains("Status: done"), "{role} lacks the report rules");
-            assert!(!persona.text.contains("<!--"), "{role} has a comment left");
-        }
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
     }
 
     #[test]
@@ -262,28 +244,6 @@ mod tests {
         }
         for name in ["task-reviewer", "reviewer", "final-reviewer"] {
             assert!(!load(&shipped(), name).unwrap().text.contains(RULE), "{name} runs the change that it reviews");
-        }
-    }
-
-    /// A small model loses the rule in a long sentence, and a reader of a change does too. The test
-    /// reads each prompt as its role gets it.
-    #[test]
-    fn no_prompt_has_an_overlong_sentence_or_the_review_of_another_role() {
-        let orchestrate = fs::read_to_string(shipped().join("../skills/orchestrate/SKILL.md")).unwrap();
-        let roles = crate::roles::BUILT_IN.map(|role| (role, load(&shipped(), role).unwrap().text));
-        for (role, text) in roles.iter().chain([&("orchestrator", orchestrate)]) {
-            let mut code = false;
-            for line in text.lines() {
-                code ^= line.trim_start().starts_with("```");
-                let words = line.split_whitespace().count();
-                assert!(code || words <= 100, "{role}: a paragraph of {words} words: {line}");
-                let sentences = line.replace(". ", ".\n").replace(": ", ":\n").replace("? ", "?\n");
-                for sentence in sentences.lines().filter(|_| !code) {
-                    let words = sentence.split_whitespace().count();
-                    assert!(words <= 40, "{role}: a sentence of {words} words: {sentence}");
-                }
-            }
-            assert!(text.matches("## This review").count() <= 1, "{role} gets the instructions of two kinds of review");
         }
     }
 

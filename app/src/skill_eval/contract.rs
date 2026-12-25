@@ -61,7 +61,7 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
             crate::run::wait::news_of(&state, PLAN)
         }
         Shape::Look { task, role, worker, minutes, timebox } => {
-            let notes = crate::prompts::Parts::load(&worker_dir(), "notes.md").unwrap();
+            let notes = scratchcrew_base::prompts::Parts::load(&worker_dir(), "notes.md").unwrap();
             let state = RunState { looks: vec![crate::run::long::look_line(&notes, *task, role, worker, *minutes, *timebox)], ..RunState::default() };
             crate::run::wait::news_of(&state, PLAN)
         }

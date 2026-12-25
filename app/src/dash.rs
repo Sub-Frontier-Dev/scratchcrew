@@ -17,9 +17,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::thinking::{Lengths, Split, Thinking};
 use crate::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
 use crewhand_protocol::Lenient;
+use scratchcrew_base::thinking::{Lengths, Split, Thinking};
 use tokio_util::sync::CancellationToken;
 
 use crate::plan::parse_plan;
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_waits_for_its_review_does_not_count_as_running_and_a_quiet_one_does() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", crate::paths::random_hex(4)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", scratchcrew_base::paths::random_hex(4)));
         // The session of w-3 ends in a call of a build that has no result yet.
         let quiet = dir.join("sessions/--w3--/session-3");
         std::fs::create_dir_all(&quiet).unwrap();

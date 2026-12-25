@@ -34,7 +34,7 @@ fn limits() -> impl Strategy<Value = Limits> {
     let memory = prop_oneof![
         Just(Room::Off),
         Just(Room::Unread),
-        (0..6000u64).prop_map(|mb| Room::Read { mb, now: crate::free_memory::Free { free: mb, keep: 0, swap: 0, pressure: None }, estimates: Vec::new() }),
+        (0..6000u64).prop_map(|mb| Room::Read { mb, now: scratchcrew_base::free_memory::Free { free: mb, keep: 0, swap: 0, pressure: None }, estimates: Vec::new() }),
     ];
     let roles = proptest::collection::vec(proptest::option::of(0..5u32), ROLES.len());
     (0..7u32, 0..4u32, roles, memory).prop_map(|(jobs, checks, caps, memory)| Limits {

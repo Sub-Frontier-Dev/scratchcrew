@@ -36,7 +36,7 @@ mod tests {
     use super::super::state::QUIET;
     use super::super::{Doing, Request, Session, Worker, WorkerState, Workers};
     use super::*;
-    use crate::procs::Life;
+    use scratchcrew_base::procs::Life;
 
     fn worker(id: &str, role: &str, parent: Option<&str>, start: f64, end: Option<f64>) -> Worker {
         Worker { id: id.into(), role: role.into(), parent: parent.map(String::from), start, end, ..Worker::default() }

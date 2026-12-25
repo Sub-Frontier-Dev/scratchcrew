@@ -13,8 +13,8 @@ use anyhow::{Context, Result};
 use crate::plan::splice::Refusal;
 use crate::plan::{names_tasks, parse_plan, splice};
 use crate::plan_check::{self, Findings};
-use crate::prompts;
 use crate::skeleton::Drift;
+use scratchcrew_base::prompts;
 
 /// The tickets that a correction asks for: each ticket with an error or with a drift from the
 /// skeleton. None asks for the whole plan: when two tasks share a number, or when no task has a

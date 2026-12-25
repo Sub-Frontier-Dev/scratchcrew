@@ -168,7 +168,7 @@ impl Indexer {
     pub fn record_source(&self, home: &Path, place: &str, reference: Option<&str>, upgrade: bool) -> Result<String> {
         let file = self.links_file(home);
         std::fs::create_dir_all(self.layout().repos())?;
-        let _lock = crate::flock::Held::wait(crate::flock::open(&file.with_extension("lock"))?)?;
+        let _lock = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&file.with_extension("lock"))?)?;
         let mut links = read_json::<Links>(&file).unwrap_or_else(|| Links { home: home.to_path_buf(), sources: Vec::new() });
         let recorded = links.record(place, reference, upgrade);
         write_json(&file, &links)?;

@@ -41,7 +41,7 @@ fn setting(name: &str) -> Option<String> {
 fn module_cache() -> Result<PathBuf> {
     Ok(match setting("GOMODCACHE") {
         Some(folder) => folder.into(),
-        None => set("GOPATH").map(PathBuf::from).unwrap_or(crate::paths::home()?.join("go")).join("pkg/mod"),
+        None => set("GOPATH").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join("go")).join("pkg/mod"),
     })
 }
 

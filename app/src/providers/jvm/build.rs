@@ -199,7 +199,7 @@ impl Build {
         let build = Build { stamp, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
-        crate::shared_files::remove_mark(Build::failure_file(at))?;
+        scratchcrew_base::shared_files::remove_mark(Build::failure_file(at))?;
         Ok(build)
     }
 }
@@ -358,7 +358,7 @@ mod tests {
             assert!(!failure.holds("a1", 999, closed), "a failure from the future is a wrong clock");
         }
         // The file of a failure: kept, read back for the same build files, and gone after a build.
-        let root = crate::testing::Folder::new("jvm-failed");
+        let root = scratchcrew_testing::Folder::new("jvm-failed");
         let (tree, state) = (root.0.join("tree"), root.0.join("state"));
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();

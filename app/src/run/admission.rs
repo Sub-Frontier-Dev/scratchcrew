@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::state::Kind;
-use crate::free_memory::Room;
+use scratchcrew_base::free_memory::Room;
 
 /// The order of the queue. An earlier class starts first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -126,7 +126,7 @@ mod tests {
     }
 
     fn read(mb: u64) -> Room {
-        Room::Read { mb, now: crate::free_memory::Free { free: mb, keep: 0, swap: 0, pressure: None }, estimates: Vec::new() }
+        Room::Read { mb, now: scratchcrew_base::free_memory::Free { free: mb, keep: 0, swap: 0, pressure: None }, estimates: Vec::new() }
     }
 
     fn limits(jobs: u32, memory: u64) -> Limits {

@@ -13,7 +13,7 @@ use crate::index::provider::Library;
 use crate::providers::{files, numbers, registry, set, strings, tool};
 
 fn sdkman() -> Option<PathBuf> {
-    let own = || crate::paths::home().ok().map(|h| h.join(".sdkman"));
+    let own = || scratchcrew_base::paths::home().ok().map(|h| h.join(".sdkman"));
     set("SDKMAN_DIR").map(PathBuf::from).or_else(own).filter(|home| home.join("bin/sdkman-init.sh").is_file())
 }
 
@@ -80,7 +80,7 @@ fn java_homes() -> Result<Vec<PathBuf>> {
     let mut homes: Vec<PathBuf> = sdkman().into_iter().flat_map(|s| all(s.join("candidates/java"))).collect();
     homes.extend(set("JAVA_HOME").map(PathBuf::from));
     homes.extend(tool::which("javac").and_then(|p| p.canonicalize().ok()).and_then(|p| Some(p.parent()?.parent()?.to_path_buf())));
-    homes.extend(all(crate::paths::home()?.join(".gradle/jdks")).chain(all("/usr/lib/jvm".into())));
+    homes.extend(all(scratchcrew_base::paths::home()?.join(".gradle/jdks")).chain(all("/usr/lib/jvm".into())));
     homes.retain(|h| release(h).is_some());
     Ok(homes)
 }
@@ -147,7 +147,7 @@ fn wrapper_version(tree: &Path, of: Tool) -> Result<Option<String>> {
 
 /// The folders where the wrapper of a build tool can keep one version.
 fn unpacked(of: Tool, version: &str) -> Result<Vec<PathBuf>> {
-    let home = crate::paths::home()?;
+    let home = scratchcrew_base::paths::home()?;
     let below = |folders: Vec<PathBuf>, wanted: &dyn Fn(&str) -> bool| folders.iter().flat_map(|f| files::entries(f, wanted)).collect::<Vec<_>>();
     Ok(match of {
         Tool::Gradle => {

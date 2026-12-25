@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use scratchcrew::paths::random_hex;
 use scratchcrew::take::take;
+use scratchcrew_base::paths::random_hex;
 
 fn git(folder: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git").arg("-C").arg(folder).args(["-c", "user.name=t", "-c", "user.email=t@example.org"]).args(arguments).output().unwrap();

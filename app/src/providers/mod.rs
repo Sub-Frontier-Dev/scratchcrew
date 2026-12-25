@@ -101,7 +101,7 @@ pub fn built_in() -> Vec<BuiltIn> {
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings
 /// folder of the user. Never a folder of an indexed repository.
 pub fn of_user() -> Result<Providers> {
-    Ok(Providers { built_in: built_in(), folders: vec![crate::paths::config_dir()?.join("providers")] })
+    Ok(Providers { built_in: built_in(), folders: vec![scratchcrew_base::paths::config_dir()?.join("providers")] })
 }
 
 /// The index of the settings with the providers of `of_user`. This is the one place that joins

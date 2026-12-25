@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(serde_json::to_value(&state).unwrap()["state"], state.word(), "{state:?}");
         }
     }
-    use crate::procs::Life;
+    use scratchcrew_base::procs::Life;
 
     #[test]
     fn silence_makes_a_live_worker_quiet_and_only_a_gone_process_makes_it_lost() {

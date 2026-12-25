@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::provider::{self, Library};
 use super::{Catalog, Entry, Indexer, git_home, hash, read_json, short, write_json};
-use crate::flock::Held;
+use scratchcrew_base::flock::Held;
 
 /// How many related libraries a repository gets at most. `SCRATCHCREW_INDEX_RELATED` sets
 /// another number, and 0 switches the job off.
@@ -31,7 +31,7 @@ pub struct Related {
 pub(crate) fn running(file: &Path) -> bool {
     match std::fs::File::open(file.with_extension("lock")) {
         // A lock that cannot be looked at counts as held: the job reads as pending, not as done.
-        Ok(lock) => !matches!(crate::flock::held_elsewhere(&lock), Ok(false)),
+        Ok(lock) => !matches!(scratchcrew_base::flock::held_elsewhere(&lock), Ok(false)),
         Err(_) => false,
     }
 }
@@ -104,7 +104,7 @@ impl Indexer {
         let log = self.layout().state().join(log);
         let errors = std::fs::create_dir_all(self.layout().state())
             .map_err(anyhow::Error::from)
-            .and_then(|()| crate::shared_files::open(std::fs::OpenOptions::new().create(true).append(true), &log))
+            .and_then(|()| scratchcrew_base::shared_files::open(std::fs::OpenOptions::new().create(true).append(true), &log))
             .map_or_else(|_| Stdio::null(), Stdio::from);
         let mut command = std::process::Command::new(program);
         command
@@ -131,11 +131,11 @@ impl Indexer {
         let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
         let file = self.related_file(&catalog);
         std::fs::create_dir_all(self.cache.join("related"))?;
-        let Some(_lock) = Held::try_take(crate::flock::open(&file.with_extension("lock"))?)? else {
+        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock"))?)? else {
             return Ok("Another job indexes these related libraries now.\n".into());
         };
         std::fs::create_dir_all(self.layout().state())?;
-        let all = crate::flock::open(&self.layout().state().join("related.lock"))?;
+        let all = scratchcrew_base::flock::open(&self.layout().state().join("related.lock"))?;
         let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
         let (mut found, mut problems) = (Vec::new(), Vec::new());
         for program in self.providers.find() {
@@ -199,16 +199,16 @@ mod tests {
 
     #[test]
     fn a_job_runs_while_it_holds_its_lock_and_not_after() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", scratchcrew_base::paths::random_hex(6)));
         let file = dir.join("repo.json");
         assert!(!running(&file), "no lock file: no job");
-        let job = Held::try_take(crate::flock::open(&file.with_extension("lock")).unwrap()).unwrap().unwrap();
+        let job = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock")).unwrap()).unwrap().unwrap();
         assert!(running(&file));
         assert!(running(&file), "a look leaves the lock with the job");
-        let forked = job.forked_copy();
+        let forked = job.forked_copy().unwrap();
         drop(job);
         assert!(!running(&file), "the job ended, also while a copy of its handle lives");
-        assert!(Held::try_take(crate::flock::open(&file.with_extension("lock")).unwrap()).unwrap().is_some(), "after a look, the next job takes the lock at once");
+        assert!(Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock")).unwrap()).unwrap().is_some(), "after a look, the next job takes the lock at once");
         drop(forked);
         std::fs::remove_dir_all(dir).unwrap();
     }

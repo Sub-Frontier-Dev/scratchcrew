@@ -15,17 +15,17 @@ fn field_mb(meminfo: &str, name: &str) -> Option<u64> {
     crate::procs::kb_field(meminfo, name).map(|kb| kb / 1024)
 }
 
-pub(crate) fn total_mb(meminfo: &str) -> Option<u64> {
+pub fn total_mb(meminfo: &str) -> Option<u64> {
     field_mb(meminfo, "MemTotal")
 }
 
-pub(crate) fn available_mb(meminfo: &str) -> Option<u64> {
+pub fn available_mb(meminfo: &str) -> Option<u64> {
     field_mb(meminfo, "MemAvailable")
 }
 
 /// The free memory in MB that `scratchcrew run` keeps: the setting, or a share of the total memory. None
 /// without both. 0 turns the rule off.
-pub(crate) fn min_free_mb(setting: Option<u64>, total: Option<u64>) -> Option<u64> {
+pub fn min_free_mb(setting: Option<u64>, total: Option<u64>) -> Option<u64> {
     setting.or_else(|| total.map(|mb| mb * FREE_SHARE / 100))
 }
 
@@ -48,10 +48,10 @@ const SWAP_SHARE: u64 = 50;
 /// A third of it counts for the time in which all of them waited. A busy computer that swaps to
 /// zram stays well below it.
 const MOST_PRESSURE: f64 = 30.0;
-pub(crate) const ENDED: usize = 32;
+pub const ENDED: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Free {
+pub struct Free {
     pub free: u64,
     pub keep: u64,
     pub swap: u64,
@@ -60,7 +60,7 @@ pub(crate) struct Free {
 
 /// The free memory, the free swap, the memory that `scratchcrew run` keeps and the memory pressure. None
 /// if meminfo does not give the free and the total memory.
-pub(crate) fn memory(setting: Option<u64>) -> Option<Free> {
+pub fn memory(setting: Option<u64>) -> Option<Free> {
     let own = own_memory()?;
     Some(Free { free: own.available_mb, keep: min_free_mb(setting, Some(own.total_mb))?, swap: own.swap_mb, pressure: own.pressure })
 }
@@ -68,7 +68,7 @@ pub(crate) fn memory(setting: Option<u64>) -> Option<Free> {
 /// The memory pressure of the kernel (PSI): the share of the last 10 seconds in percent in which
 /// some processes, or all of them, waited for memory.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Pressure {
+pub struct Pressure {
     pub some: f64,
     pub full: f64,
 }
@@ -83,7 +83,7 @@ impl Pressure {
     }
 
     /// Too high for a new job to start, at the setting `most` or its default. 0 turns it off.
-    pub(crate) fn high(&self, most: Option<f64>) -> bool {
+    pub fn high(&self, most: Option<f64>) -> bool {
         let most = most.unwrap_or(MOST_PRESSURE);
         most > 0.0 && (self.some > most || self.full > most / 3.0)
     }
@@ -92,7 +92,7 @@ impl Pressure {
 /// The total and the free memory and the free swap in MB of one place: the computer, or a cgroup
 /// with a limit, and its memory pressure.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Memory {
+pub struct Memory {
     pub total_mb: u64,
     pub available_mb: u64,
     pub swap_mb: u64,
@@ -116,7 +116,7 @@ impl Memory {
     }
 }
 
-pub(crate) fn own_memory() -> Option<Memory> {
+pub fn own_memory() -> Option<Memory> {
     let meminfo = crate::procs::meminfo()?;
     let swap_mb = field_mb(&meminfo, "SwapFree").unwrap_or(0);
     let pressure = std::fs::read_to_string("/proc/pressure/memory").ok().as_deref().and_then(Pressure::parse);
@@ -148,7 +148,7 @@ fn limit_of(folder: &Path) -> Option<Memory> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct JobMemory {
+pub struct JobMemory {
     pub age: Duration,
     pub now_mb: u64,
     pub peak_mb: u64,
@@ -158,14 +158,14 @@ pub(crate) struct JobMemory {
 
 /// The roles whose jobs are measured together.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Group {
+pub struct Group {
     /// Its jobs only read and run no build of their own, such as a review. The settings
     /// `job_memory_mb` and `job_start_mb` are for jobs with a build and not for it.
     pub reads: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Basis {
+pub enum Basis {
     Setting,
     /// The typical memory of the jobs of the group: the median of the running jobs past the ramp,
     /// else of the peaks of the jobs that ended.
@@ -185,7 +185,7 @@ impl std::fmt::Display for Basis {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Estimate {
+pub struct Estimate {
     pub mb: u64,
     pub basis: Basis,
 }
@@ -233,7 +233,7 @@ fn room_mb(now: &Free, growth: u64, most_pressure: Option<f64>) -> u64 {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Reading<'a> {
+pub struct Reading<'a> {
     pub min_free: Option<u64>,
     pub job_memory: Option<u64>,
     /// The setting `job_start_mb`.
@@ -250,7 +250,7 @@ pub(crate) struct Reading<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Room {
+pub enum Room {
     /// A setting of 0 turned the rule off.
     Off,
     /// The free memory could not be read: no new job fits. The admission still starts one job when
@@ -261,7 +261,7 @@ pub(crate) enum Room {
     Read { mb: u64, now: Free, estimates: Vec<Estimate> },
 }
 
-pub(crate) fn room(reading: &Reading) -> Room {
+pub fn room(reading: &Reading) -> Room {
     if reading.min_free == Some(0) || reading.job_memory == Some(0) {
         return Room::Off;
     }

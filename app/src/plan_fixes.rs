@@ -10,11 +10,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::code_marks::{self, Command};
 use crate::config::Config;
 use crate::plan::{self, PlanRole};
 use crate::plan_check::unclear_check;
-use crate::prompts::Parts;
+use scratchcrew_base::code_marks::{self, Command};
+use scratchcrew_base::prompts::Parts;
 
 /// Who turns the findings of a review into work.
 #[derive(Debug, PartialEq)]
@@ -134,7 +134,7 @@ mod tests {
     /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most
     /// findings, on the work of `PLAN` or, without `plan`, on work without a plan.
     fn run_on(review: &str, most: u32, plan: bool, check: Option<&str>) -> Result<Way> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.txt"), "a\n").unwrap();
         let (report, plan_file) = (dir.join("review.md"), dir.join("plan.md"));

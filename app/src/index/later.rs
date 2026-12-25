@@ -45,7 +45,7 @@ pub(super) fn start(command: &mut Command, output: &Path, library: &str, session
                     library: library.to_string(),
                     session: session.to_string(),
                     pid,
-                    ticks: crate::procs::start_ticks(pid),
+                    ticks: scratchcrew_base::procs::start_ticks(pid),
                     output: output.to_path_buf(),
                 }));
             }
@@ -62,7 +62,7 @@ fn read(output: &Path) -> String {
 }
 
 fn runs(coming: &Coming) -> bool {
-    coming.ticks.is_some() && crate::procs::start_ticks(coming.pid) == coming.ticks
+    coming.ticks.is_some() && scratchcrew_base::procs::start_ticks(coming.pid) == coming.ticks
 }
 
 /// Takes the libraries of `session` whose program has ended out of `coming`, each with its output.
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn a_short_program_answers_at_once_and_a_long_one_is_collected_later() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-later-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-later-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let Some(Started::Done(text)) = start(&mut shell("echo quick"), &dir.join("a.out"), "a", "s1", Duration::from_secs(5)) else { panic!("a short program ends in its time") };
         assert_eq!(text, "quick\n");

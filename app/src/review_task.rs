@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::{plan, prompts};
+use crate::plan;
+use scratchcrew_base::prompts;
 
 #[derive(Debug, Default)]
 pub struct Parts {
@@ -64,7 +65,7 @@ pub fn text(template: &str, parts: &Parts) -> String {
             },
             "task" => prompts::fill(body, &[("TASK", parts.task.trim_end()), ("REPORT", parts.report.trim_end())]),
             "check" => match &parts.check {
-                Some(check) => prompts::fill(body, &[("COMMAND", &crate::code_marks::wrap(&check.command)), ("OUTPUT", check.output.trim_end())]),
+                Some(check) => prompts::fill(body, &[("COMMAND", &scratchcrew_base::code_marks::wrap(&check.command)), ("OUTPUT", check.output.trim_end())]),
                 None => continue,
             },
             _ => continue,

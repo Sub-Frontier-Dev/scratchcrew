@@ -38,7 +38,7 @@ pub fn limit_from(setting: Option<&str>, total: Option<u64>) -> Option<u64> {
 }
 
 pub fn limit_mb() -> Option<u64> {
-    let total = crate::free_memory::own_memory().map(|m| m.total_mb);
+    let total = scratchcrew_base::free_memory::own_memory().map(|m| m.total_mb);
     let setting = std::env::var("SCRATCHCREW_INDEX_MEMORY_MB").ok();
     if let Some(value) = setting.as_deref().filter(|v| !v.trim().is_empty() && v.trim().parse::<u64>().is_err()) {
         tracing::warn!("SCRATCHCREW_INDEX_MEMORY_MB={value} is no number of MB, so the graph program gets the default limit");
@@ -173,10 +173,10 @@ pub fn ensure_daemon(tool: &Path, state: &Path) -> Daemon {
 
 /// Wait for the lock of the start of the daemon in the folder `state`. A file lock holds for all
 /// scratchcrew processes.
-fn lock_start(state: &Path) -> anyhow::Result<crate::flock::Held> {
+fn lock_start(state: &Path) -> anyhow::Result<scratchcrew_base::flock::Held> {
     use anyhow::Context;
     let path = state.join("graph-daemon.lock");
-    crate::flock::Held::wait(crate::flock::open(&path)?).with_context(|| format!("cannot lock {}", path.display()))
+    scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&path)?).with_context(|| format!("cannot lock {}", path.display()))
 }
 
 pub fn scope_args(mb: u64) -> Vec<String> {
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_job_that_cannot_take_the_lock_of_the_daemon_start_is_refused() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-lock-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-lock-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         // A file where the folder of the lock must be: the lock cannot be made.
         std::fs::write(dir.join("not-a-folder"), "").unwrap();

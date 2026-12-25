@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::choice::{self, Listed, Pick};
 use super::devdocs::{self, Doc, Fit, Wanted};
 use super::{Group, Used, groups};
-use crate::clock::now_secs;
-use crate::flock::Held;
 use crate::index::provider::{self, Library, Origin, Program};
 use crate::index::{self, Catalog, Indexer, related, source};
+use scratchcrew_base::clock::now_secs;
+use scratchcrew_base::flock::Held;
 
 /// How long a question waits for a documentation that is not here yet. The worker harness ends a tool
 /// call after 120 seconds.
@@ -154,7 +154,7 @@ impl Indexer {
         let (layout, home, name) = (self.docs(), index::git_home(tree)?, plain(library));
         layout.make()?;
         let lock = layout.asked_job(&home, &name).with_extension("lock");
-        let Some(_lock) = Held::try_take(crate::flock::open(&lock)?)? else {
+        let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&lock)?)? else {
             return Ok("Another job indexes this documentation now.\n".into());
         };
         let (docs, problem) = match self.fetch_asked(tree, library).await {
@@ -166,7 +166,7 @@ impl Indexer {
             None => format!("Documentation: {}\n", docs.iter().filter_map(|d| self.about(&d.id)).map(|a| a.title).collect::<Vec<_>>().join(", ")),
         };
         let file = layout.asked(&home);
-        let turn = crate::flock::open(&file.with_extension("lock"))?;
+        let turn = scratchcrew_base::flock::open(&file.with_extension("lock"))?;
         let _turn = tokio::task::spawn_blocking(move || Held::wait(turn)).await??;
         let mut asked = self.asked(&home);
         asked.home = home;
@@ -261,7 +261,7 @@ impl Indexer {
 
     /// The lists of sources, and what DevDocs has.
     pub(super) async fn doc_lists(&self, problems: &mut Vec<String>) -> Result<(Vec<Listed>, Vec<Doc>)> {
-        let own = crate::paths::config_dir()?.join("docs.toml");
+        let own = scratchcrew_base::paths::config_dir()?.join("docs.toml");
         let own = own.is_file().then(|| std::fs::read_to_string(&own).with_context(|| format!("cannot read {}", own.display()))).transpose()?;
         let lists = choice::lists(own.as_deref())?;
         // Without the list of DevDocs, the repositories still have most pages.

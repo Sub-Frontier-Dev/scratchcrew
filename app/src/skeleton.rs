@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::code_marks;
 use crate::plan::graph::{Graph, Node};
 use crate::plan::{self, PlanRole, PlanTask, checklist_names};
+use scratchcrew_base::code_marks;
 
 /// The columns of the table, in the order that the prompt asks for. The table is read by the
 /// names of its header row, so another order works too.

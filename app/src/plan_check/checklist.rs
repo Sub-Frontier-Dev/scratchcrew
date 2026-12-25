@@ -53,7 +53,7 @@ pub fn refuse_escapes(worker_dir: &Path, checklist: &str) -> Result<()> {
         return Ok(());
     }
     let lines: Vec<String> = found.iter().map(|(name, words)| format!("- {name}: \"{words}\"")).collect();
-    bail!("{}", crate::prompts::note(worker_dir, "checklist-escapes", &lines.join("\n"))?.trim_end())
+    bail!("{}", scratchcrew_base::prompts::note(worker_dir, "checklist-escapes", &lines.join("\n"))?.trim_end())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

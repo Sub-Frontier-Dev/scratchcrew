@@ -1,14 +1,24 @@
-[package]
-name = "scratchcrew"
+[workspace]
+# The binary package is this folder. Each other crate is one responsibility, in `crates`.
+# `tests/module_order.rs` holds which crate may use which.
+members = ["crates/*"]
+# A cargo command without a package name covers each crate.
+default-members = [".", "crates/*"]
+# A git work tree of another commit below the build folder is no part of this workspace.
+exclude = ["target"]
+
+# What the crates of the workspace have in common.
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Runs coding agents: web tools, a code index, a sandbox, plans, and the choice of models"
-license = "AGPL-3.0-only"
-repository = "https://github.com/Sub-Frontier-Dev/scratchcrew"
 rust-version = "1.100.1"
-publish = false
+license = "AGPL-3.0-only"
 
-[dependencies]
+# Each crate from outside once, with its version and its features. A crate of the workspace names
+# the ones that it uses with `workspace = true`.
+[workspace.dependencies]
+scratchcrew-base = { path = "crates/base" }
+scratchcrew-testing = { path = "crates/testing" }
 anyhow = "1"
 axum = "0.8"
 base64 = "0.23"
@@ -43,16 +53,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-
-[dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-reqwest = "0.13"
-tokio = { version = "1", features = ["test-util"] }
 tokio-rustls = "0.26"
 
 # The fixed rules of the code, beside the default lints of clippy. CI refuses each hit.
 # .agents/skills/rust/SKILL.md gives the reason of each rule. clippy.toml holds what tests may do.
-[lints.clippy]
+[workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 cast_possible_truncation = "deny"
@@ -71,3 +77,58 @@ unimplemented = "deny"
 unreachable = "deny"
 unwrap_used = "deny"
 wildcard_enum_match_arm = "deny"
+
+[package]
+name = "scratchcrew"
+description = "Runs coding agents: web tools, a code index, a sandbox, plans, and the choice of models"
+repository = "https://github.com/Sub-Frontier-Dev/scratchcrew"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+scratchcrew-base.workspace = true
+scratchcrew-testing.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+crewhand-protocol.workspace = true
+dom_smoothie.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+htmd.workspace = true
+libc.workspace = true
+http-body-util.workspace = true
+hudsucker.workspace = true
+hyper-rustls.workspace = true
+moka.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rmcp.workspace = true
+roxmltree.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tantivy.workspace = true
+tar.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls.workspace = true

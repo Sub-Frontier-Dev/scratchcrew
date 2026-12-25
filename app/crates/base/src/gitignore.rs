@@ -77,7 +77,7 @@ mod tests {
     use super::*;
 
     fn shipped() -> PathBuf {
-        folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"))
+        folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"))
     }
 
     #[test]

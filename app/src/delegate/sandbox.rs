@@ -12,9 +12,9 @@ use super::stop::Leftovers;
 use crate::config;
 use crate::harness::Mode;
 use crate::room::{Folders, Room};
-use crate::run_dir::RunDir;
 use crate::sandbox::{self, Inputs, View};
-use crate::vars::Vars;
+use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_base::vars::Vars;
 
 /// The variable with the folders that the sandbox shows at their own place.
 const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";
@@ -25,7 +25,7 @@ const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";
 pub(super) fn show(vars: &mut Vars, work: &Path, repo: &Path, worker_dir: &Path, scratchcrew: &Path) -> Result<()> {
     let scratchcrew = sandbox::real(scratchcrew);
     let folder = scratchcrew.parent().context("the program scratchcrew has no folder")?;
-    let own = [&sandbox::real(work), &crate::git::git_dir(repo)?, worker_dir, folder].map(|p| p.display().to_string());
+    let own = [&sandbox::real(work), &scratchcrew_base::git::git_dir(repo)?, worker_dir, folder].map(|p| p.display().to_string());
     vars.set(OWN, own.join(":"));
     vars.set("SCRATCHCREW_SANDBOX_BIN", scratchcrew.display().to_string());
     Ok(())
@@ -86,7 +86,7 @@ fn room(vars: &Vars, scratchcrew: &Path, args: &[&str], work: &Path, left: &Left
 
 /// The variables of a command that writes in this room.
 pub(super) fn in_room(vars: &Vars, room: &Room) -> Result<Vars> {
-    let (folders, home) = (Folders::new(&crate::paths::cache_dir()?), crate::paths::home()?);
+    let (folders, home) = (Folders::new(&scratchcrew_base::paths::cache_dir()?), scratchcrew_base::paths::home()?);
     let mut all = vars.clone();
     for (name, value) in room.variables(&folders, &home, |name| vars.get(name)) {
         all.set(&name, value);
@@ -116,7 +116,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     show(&mut worker.vars, &worker.work, &worker.repo, &worker.worker_dir, &worker.scratchcrew)?;
     // The worker reads the files that its task names, so the folders of the task, the plan and the
     // checklist come back, read only.
-    let home = crate::paths::home()?;
+    let home = scratchcrew_base::paths::home()?;
     let settings = worker.settings;
     let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
     show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
@@ -143,7 +143,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
 /// gets a warning on each path that the sandbox hides, so that it can add the path to its settings.
 pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String> {
     let found = || -> Result<(Vec<PathBuf>, Vec<String>)> {
-        let home = crate::paths::home()?;
+        let home = scratchcrew_base::paths::home()?;
         let text = std::fs::read_to_string(&worker.task).with_context(|| format!("cannot read {}", worker.task.display()))?;
         let missing = sandbox::missing_in_work(&text, &home, &worker.repo, &worker.work);
         let hidden = match sandboxed {
@@ -153,14 +153,14 @@ pub(super) fn file_notes(worker: &mut Worker, sandboxed: bool) -> Option<String>
         let list = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
         let mut notes = Vec::new();
         if !missing.is_empty() {
-            notes.push(crate::prompts::note(&worker.worker_dir, "missing-files", &list(&missing))?);
+            notes.push(scratchcrew_base::prompts::note(&worker.worker_dir, "missing-files", &list(&missing))?);
         }
         if !hidden.is_empty() {
             eprintln!(
                 "warning: the sandbox hides these paths that the task names. Add them to read in [sandbox] of scratchcrew.toml or to SCRATCHCREW_SANDBOX_READ:\n{}",
                 list(&hidden)
             );
-            notes.push(crate::prompts::note(&worker.worker_dir, "hidden-paths", &list(&hidden))?);
+            notes.push(scratchcrew_base::prompts::note(&worker.worker_dir, "hidden-paths", &list(&hidden))?);
         }
         Ok((missing, notes))
     };

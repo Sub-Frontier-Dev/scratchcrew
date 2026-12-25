@@ -266,7 +266,7 @@ pub fn line(summary: &Summary) -> String {
 /// The line of the run in `folder`, from the event log `log`. None if the log names no worker of it.
 pub fn of_folder(log: &Path, folder: &Path) -> Result<Option<String>> {
     let folder = folder.canonicalize().with_context(|| format!("cannot find the folder {}", folder.display()))?;
-    Ok(summary(&events::read(log, 0.0), &folder, crate::clock::now()).as_ref().map(line))
+    Ok(summary(&events::read(log, 0.0), &folder, scratchcrew_base::clock::now()).as_ref().map(line))
 }
 
 /// The line of the run in `folder`, from the event log of this user.

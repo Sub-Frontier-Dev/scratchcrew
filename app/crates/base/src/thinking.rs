@@ -9,14 +9,14 @@ use serde_json::Value;
 
 /// The thinking in the output of one answer. An estimate says so, because it cannot be exact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Thinking {
+pub struct Thinking {
     pub tokens: u64,
     pub estimated: bool,
 }
 
 /// The lengths in characters of the thinking and of the other parts of one answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Lengths {
+pub struct Lengths {
     pub reasoning: usize,
     pub other: usize,
 }
@@ -96,7 +96,7 @@ enum Block {
 }
 
 /// The length of the input of a call, as the text that holds it.
-pub(crate) fn json_len(value: &Value) -> usize {
+pub fn json_len(value: &Value) -> usize {
     match value {
         Value::Null => 0,
         Value::String(text) => text.chars().count(),
@@ -130,7 +130,7 @@ impl Split {
         format!(", of it thinking {mark}{} ({}%{note})", self.thinking, (self.thinking as f64 / self.output_split as f64 * 100.0).round())
     }
 
-    pub(crate) fn add(&mut self, output: u64, thinking: Thinking) {
+    pub fn add(&mut self, output: u64, thinking: Thinking) {
         self.output_split += output;
         self.thinking += thinking.tokens;
         if thinking.estimated {

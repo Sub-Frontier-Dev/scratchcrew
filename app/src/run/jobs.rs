@@ -36,7 +36,7 @@ impl Runner<'_> {
 
     pub(super) fn start_worker(&mut self, n: u64, kind: Kind, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, if kind == Kind::Fix { "fix" } else { "work" });
-        let id = format!("w-{}-r{k}", crate::clock::now_secs());
+        let id = format!("w-{}-r{k}", scratchcrew_base::clock::now_secs());
         let task = self.state.of(n).clone();
         // A check and a review follow the worker, and their findings go back into its session.
         let mut env: Vec<(&str, String)> = vec![("RESULT", result.display().to_string()), ("SCRATCHCREW_WORKER_ID", id.clone()), ("RESUME_LATER", "1".into())];
@@ -90,9 +90,9 @@ impl Runner<'_> {
         let waited = &self.state.of(n).waits_for;
         if waited.contains(&moved) {
             let tasks = waited.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
-            return Ok((crate::prompts::note(&self.config.worker_dir, "waited", &tasks)?, format!("tasks {tasks}, which it waited for,")));
+            return Ok((scratchcrew_base::prompts::note(&self.config.worker_dir, "waited", &tasks)?, format!("tasks {tasks}, which it waited for,")));
         }
-        Ok((crate::prompts::note(&self.config.worker_dir, "base-moved", &moved.to_string())?, format!("the fixed task {moved}")))
+        Ok((scratchcrew_base::prompts::note(&self.config.worker_dir, "base-moved", &moved.to_string())?, format!("the fixed task {moved}")))
     }
 
     pub(super) fn start_check(&mut self, n: u64) -> Result<()> {
@@ -114,7 +114,7 @@ impl Runner<'_> {
             let (theirs, files) = git::merge_into_worktree(&git::Tree::of(&self.repo, &tree)?, &theirs, &base)?;
             let (note, what) = match moved {
                 Some(moved) => self.moved_note(n, moved)?,
-                None => (crate::prompts::note(&self.config.worker_dir, "merged-work", "")?, "the work of other tasks".to_string()),
+                None => (scratchcrew_base::prompts::note(&self.config.worker_dir, "merged-work", "")?, "the work of other tasks".to_string()),
             };
             self.task(n).merged_work = true;
             self.log(&format!(
@@ -154,7 +154,7 @@ impl Runner<'_> {
 
     pub(super) fn start_review(&mut self, n: u64, model: Option<String>) -> Result<()> {
         let (k, out, err, result) = self.files(n, "review");
-        let id = format!("w-{}-r{k}", crate::clock::now_secs());
+        let id = format!("w-{}-r{k}", scratchcrew_base::clock::now_secs());
         let task = self.state.of(n).clone();
         let commit = task.merged.clone().context("the task has no merged change")?;
         // The merged change is one commit on the start of the task, which the merge recorded.
@@ -195,6 +195,6 @@ impl Runner<'_> {
             return Ok(text);
         }
         // The ticket still names its first role, so the reviewer must hear who did the work.
-        Ok(format!("{text}\n\n{}\n", crate::prompts::note(&self.config.worker_dir, "handover-review", &task.role)?))
+        Ok(format!("{text}\n\n{}\n", scratchcrew_base::prompts::note(&self.config.worker_dir, "handover-review", &task.role)?))
     }
 }

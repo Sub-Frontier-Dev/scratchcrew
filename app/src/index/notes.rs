@@ -24,7 +24,7 @@ use serde_json::Value;
 use super::bring::{arrival_note, bring_libraries, index_answers};
 use super::build_files::build_stamp;
 use super::later::{self, Coming};
-use crate::run_dir::RunDir;
+use scratchcrew_base::run_dir::RunDir;
 
 /// Compiler messages that name something unknown. The group is the name.
 static UNKNOWN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -222,7 +222,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
 /// that the repository keeps for the work tree. A work tree that git cannot answer for counts as
 /// changed.
 fn changed_before(repo: &Path, folder: &Path, patterns: &[String]) -> bool {
-    use crate::git::{At, Tree, output};
+    use scratchcrew_base::git::{At, Tree, output};
     let status = Tree::of(repo, folder).and_then(|tree| output(At::Tree(&tree), &["status", "--porcelain", "--untracked-files=all"], None));
     status.map_or(true, |out| {
         String::from_utf8_lossy(&out).lines().any(|line| {
@@ -357,7 +357,7 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
             _ => {
-                crate::procs::signal(&crate::procs::tree(child.id(), &crate::procs::children()), "KILL");
+                scratchcrew_base::procs::signal(&scratchcrew_base::procs::tree(child.id(), &scratchcrew_base::procs::children()), "KILL");
                 #[expect(clippy::let_underscore_must_use, reason = "the program is stopped, and the wait only collects its exit")]
                 let _ = child.wait();
                 break None;
@@ -369,11 +369,11 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
 }
 
 /// The texts of the notes, from `worker/prompts/index-notes.md`.
-pub(super) struct Texts(crate::prompts::Parts);
+pub(super) struct Texts(scratchcrew_base::prompts::Parts);
 
 impl Texts {
     pub(super) fn load(worker_dir: &Path) -> Result<Texts> {
-        crate::prompts::Parts::load(worker_dir, "index-notes.md").map(Texts)
+        scratchcrew_base::prompts::Parts::load(worker_dir, "index-notes.md").map(Texts)
     }
 
     pub(super) fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
@@ -516,7 +516,7 @@ fn report_due(reported: &mut BTreeMap<String, String>, session: &str, lines: &[&
 /// a time runs in the work folder: the build lock is held for the whole build.
 fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     let Some(runner) = &setup.runner else { return String::new() };
-    let Ok(_held) = crate::flock::open(&setup.run.index_build_lock()).and_then(|f| crate::flock::Held::wait(f).map_err(Into::into)) else {
+    let Ok(_held) = scratchcrew_base::flock::open(&setup.run.index_build_lock()).and_then(|f| scratchcrew_base::flock::Held::wait(f).map_err(Into::into)) else {
         // Without the lock, a second build could run in the same folder: this call builds none.
         return String::new();
     };
@@ -565,7 +565,7 @@ fn bring(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<Str
 /// The state of a worker under its lock: `change` changes it, and the state and the counts are
 /// written before the lock is free again.
 pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T) -> Result<T> {
-    let _held = crate::flock::Held::wait(crate::flock::open(&setup.run.index_state_lock())?).context("cannot take the lock of the code index notes")?;
+    let _held = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&setup.run.index_state_lock())?).context("cannot take the lock of the code index notes")?;
     let path = setup.run.index_state();
     let mut state: State = match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text).with_context(|| format!("cannot read the state {}", path.display()))?,
@@ -573,8 +573,8 @@ pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T)
         Err(e) => return Err(e).with_context(|| format!("cannot read the state {}", path.display())),
     };
     let out = change(&mut state);
-    crate::shared_files::write_whole(&path, serde_json::to_string(&state)?.as_bytes())?;
-    crate::shared_files::write_whole(&setup.run.index_counts(), serde_json::to_string(&state.counts)?.as_bytes())?;
+    scratchcrew_base::shared_files::write_whole(&path, serde_json::to_string(&state)?.as_bytes())?;
+    scratchcrew_base::shared_files::write_whole(&setup.run.index_counts(), serde_json::to_string(&state.counts)?.as_bytes())?;
     Ok(out)
 }
 
@@ -654,7 +654,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_changed_build_file_counts_without_git_trusting_the_work_tree() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-git-{}", crate::paths::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-notes-git-{}", scratchcrew_base::paths::random_hex(6)));
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success(), "{args:?}");
@@ -774,11 +774,11 @@ pub(super) mod tests {
     }
 
     pub(crate) fn worker() -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", crate::paths::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(root.join("work")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         let scratchcrew = root.join("scratchcrew");
-        crate::testing::script(
+        scratchcrew_testing::script(
             &scratchcrew,
             "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && [ \"$6\" = --json ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) reached='\"outcome\":\"failed\",\"reason\":\"not found\"' ;; *absent*) reached='\"outcome\":\"not_here\",\"reason\":\"in the image of the build, could not be read: no image was found\"' ;; *) reached=\"\\\"outcome\\\":\\\"held\\\",\\\"projects\\\":[{\\\"project\\\":\\\"lib-$3\\\"}]\" ;; esac; printf '{\"libraries\":[{\"name\":\"%s\",\"reached\":{%s}}]}\\n' \"$3\" \"$reached\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
@@ -892,7 +892,7 @@ pub(super) mod tests {
                 baseline(&setup, vec!["Cargo.toml".into()], None).unwrap();
             }
             let runner = root.join("runner");
-            crate::testing::script(&runner, &format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();
+            scratchcrew_testing::script(&runner, &format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();
             setup.runner = Some(runner);
             std::fs::write(setup.folder.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
             after_tool(&setup, &input).unwrap();

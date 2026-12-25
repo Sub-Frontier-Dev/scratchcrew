@@ -4,8 +4,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::git::{At, Tree, output};
 use crate::index::work_tree;
+use scratchcrew_base::git::{At, Tree, output};
 
 fn line(at: At, arguments: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output(at, arguments, None)?).trim().to_string())

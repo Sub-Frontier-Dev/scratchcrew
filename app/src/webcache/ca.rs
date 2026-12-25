@@ -36,7 +36,7 @@ fn create(key_path: &Path, cert_path: &Path) -> Result<()> {
     let key = KeyPair::generate()?;
     let mut params = CertificateParams::default();
     let mut name = DistinguishedName::new();
-    name.push(DnType::CommonName, format!("scratchcrew web cache {}", crate::paths::random_hex(4)));
+    name.push(DnType::CommonName, format!("scratchcrew web cache {}", scratchcrew_base::paths::random_hex(4)));
     params.distinguished_name = name;
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
@@ -88,7 +88,7 @@ fn pem(cert: &CertificateDer<'_>) -> String {
 
 /// Workers can read the file at any moment, so it changes in one step.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temp = path.with_extension(format!("part-{}", crate::paths::random_hex(4)));
+    let temp = path.with_extension(format!("part-{}", scratchcrew_base::paths::random_hex(4)));
     std::fs::write(&temp, bytes).with_context(|| format!("cannot write {}", temp.display()))?;
     std::fs::rename(&temp, path).with_context(|| format!("cannot write {}", path.display()))
 }
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn the_authority_is_made_once_and_its_key_is_private() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-ca-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-ca-{}", scratchcrew_base::paths::random_hex(6)));
         let first = load_or_create(&dir).unwrap();
         let again = load_or_create(&dir).unwrap();
         assert_eq!(first.cert_pem, again.cert_pem);

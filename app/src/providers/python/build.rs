@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_copy_counts_only_for_the_package_of_its_key() {
-        let target = crate::testing::Folder::new("scratchcrew-python-unit");
+        let target = scratchcrew_testing::Folder::new("scratchcrew-python-unit");
         target.file("six-1.17.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: six\nVersion: 1.17.0\n");
         let key = |name: &str, version: &str, info: &str| build_image::Key {
             image: "sha256:b01dface".into(),

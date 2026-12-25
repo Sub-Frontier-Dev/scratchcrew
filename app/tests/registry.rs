@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use scratchcrew::testing::Folder;
+use scratchcrew_testing::Folder;
 use serde_json::Value;
 
 /// The archives and the address of a folder of a registry.

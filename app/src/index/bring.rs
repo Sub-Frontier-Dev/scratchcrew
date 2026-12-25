@@ -91,7 +91,7 @@ pub(super) fn bring_libraries(libraries: &[(&'static str, String)], session: &st
         if let Some(closed) = &closed {
             command.env(crate::reach::CLOSED_VAR, closed);
         }
-        let output = setup.run.index_later(&crate::paths::random_hex(6));
+        let output = setup.run.index_later(&scratchcrew_base::paths::random_hex(6));
         match later::start(&mut command, &output, library, session, BRING_WAIT) {
             Some(Started::Done(made)) => {
                 let reached = outcome(library, &made);

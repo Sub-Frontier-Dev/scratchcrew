@@ -2697,6 +2697,8 @@ dependencies = [
  "rmcp",
  "roxmltree",
  "rustls-native-certs",
+ "scratchcrew-base",
+ "scratchcrew-testing",
  "serde",
  "serde_json",
  "tantivy",
@@ -2709,6 +2711,35 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "zip",
+]
+
+[[package]]
+name = "scratchcrew-base"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "clap",
+ "crewhand-protocol",
+ "libc",
+ "rand 0.10.5",
+ "reqwest",
+ "ring",
+ "scratchcrew-testing",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "url",
+]
+
+[[package]]
+name = "scratchcrew-testing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "scratchcrew-base",
+ "tokio",
 ]
 
 [[package]]

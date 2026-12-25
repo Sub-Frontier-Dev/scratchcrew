@@ -27,7 +27,7 @@ const ROUNDS: usize = 2;
 /// still holds the prompt cache, so no step sets `RESUME_LATER`: a compaction would save nothing and
 /// the planner would lose the reasoning behind the tickets.
 pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
-    let mut command = planner_command(&crate::procs::own_program()?, stage, task, env);
+    let mut command = planner_command(&scratchcrew_base::procs::own_program()?, stage, task, env);
     let out = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot start the planner")?;
     let report = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() {
@@ -252,7 +252,7 @@ mod tests {
 
     /// Runs make for `checklist`, with a file of notes of the text `notes`.
     fn run_in(checklist_text: &str, notes: Option<&str>, answer: &dyn Fn(&str) -> String) -> (String, Steps, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (goal, checklist, notes_file) = (dir.join("goal.md"), dir.join("checklist.md"), dir.join("research.md"));
         std::fs::write(&goal, "Build it.").unwrap();
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_checklist_whose_proof_can_drop_out_stops_the_plan_before_a_planner_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let (goal, checklist) = (dir.join("goal.md"), dir.join("checklist.md"));
         std::fs::write(&goal, "Build it.").unwrap();

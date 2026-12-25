@@ -121,7 +121,7 @@ struct Home {
 
 impl Home {
     fn make() -> Home {
-        let root = std::env::temp_dir().join(format!("scratchcrew-path-properties-{}", scratchcrew::paths::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-path-properties-{}", scratchcrew_base::paths::random_hex(6)));
         let home = root.join("home");
         for folder in ["home/work/src", "home/secret/keys", "outside"] {
             std::fs::create_dir_all(root.join(folder)).expect("a folder of the test");

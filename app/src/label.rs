@@ -68,7 +68,7 @@ fn after_sentence(line: &str, at: usize) -> bool {
     let Some(before) = line.get(..at) else { return false };
     let before = before.trim_end_matches(['*', '_']);
     let ends_sentence = before.trim_end().ends_with(['.', ';', '\u{2014}', '\u{2013}', '!', '?']) && before.ends_with(char::is_whitespace);
-    ends_sentence && !crate::code_marks::inside(line, at)
+    ends_sentence && !scratchcrew_base::code_marks::inside(line, at)
 }
 
 /// The labels of `names` inside a line, each at the start of a word after the end of a sentence

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::prompts::{fill, parts};
+use scratchcrew_base::prompts::{fill, parts};
 
 /// The texts of the notes, read once, so that a step of a task reads no file.
 pub struct Notes {
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_notes_file_without_a_part_stops_the_run_before_it_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-run-notes-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-run-notes-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(dir.join("prompts")).unwrap();
         std::fs::write(dir.join("prompts/notes.md"), "<!-- part run-no-service -->\ntext\n").unwrap();
         let error = Notes::load(&dir).err().map(|e| format!("{e:#}")).unwrap_or_default();

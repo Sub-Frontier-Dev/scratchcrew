@@ -9,7 +9,7 @@ use crewhand_protocol::session::{Assistant, Called, Content, Head, Line, Part, R
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::thinking::Thinking;
+use scratchcrew_base::thinking::Thinking;
 
 /// The start of the folder name of the session of a main agent, as crewhand names it. The session of
 /// a helper has a plain id.

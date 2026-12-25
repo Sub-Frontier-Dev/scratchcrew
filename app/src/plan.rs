@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::code_marks::{self, Command};
+use scratchcrew_base::code_marks::{self, Command};
 
 pub mod graph;
 pub mod splice;

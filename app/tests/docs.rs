@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use scratchcrew::testing::Folder;
+use scratchcrew_testing::Folder;
 
 struct Setup {
     repo: Folder,

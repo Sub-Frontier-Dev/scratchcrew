@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::flock::{self, Held};
+use scratchcrew_base::flock::{self, Held};
 
 pub struct OwnCache {
     pub name: &'static str,

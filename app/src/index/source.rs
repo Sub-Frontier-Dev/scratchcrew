@@ -173,7 +173,7 @@ pub async fn check(source: &mut Source) -> Result<()> {
         Ok(ip) => vec![ip],
         Err(_) => tokio::net::lookup_host((host.as_str(), port)).await.with_context(|| format!("cannot find {host}"))?.map(|a| a.ip()).collect(),
     };
-    if addresses.is_empty() || addresses.iter().any(|ip| !crate::guard::is_public(*ip)) {
+    if addresses.is_empty() || addresses.iter().any(|ip| !scratchcrew_base::guard::is_public(*ip)) {
         bail!("refused: {host} is a private or local address");
     }
     let listed: Vec<String> = addresses.iter().map(|ip| if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() }).collect();
@@ -309,8 +309,8 @@ impl Indexer {
         };
         let layout = self.layout();
         // Two workers can ask at the same time.
-        let lock = crate::flock::open(&layout.lock(super::cache::Copy::Source, &name))?;
-        let lock = tokio::task::spawn_blocking(move || crate::flock::Held::wait(lock)).await??;
+        let lock = scratchcrew_base::flock::open(&layout.lock(super::cache::Copy::Source, &name))?;
+        let lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??;
         let done_file = layout.done(super::cache::Copy::Source, &name);
         let done: Option<Done> = super::read_json(&done_file).filter(|d: &Done| d.place == source.place);
         let known = done.is_some() && self.projects().await?.contains(&name);
@@ -335,15 +335,15 @@ impl Indexer {
 
     /// Fetch a source that has no current copy, copy its text files and index them. `lock` is the
     /// lock of the project, which this holds until the copy is done.
-    async fn make_copy(&self, source: &Source, remote: &Remote, name: &str, label: &str, done_file: &Path, lock: crate::flock::Held) -> Result<String> {
+    async fn make_copy(&self, source: &Source, remote: &Remote, name: &str, label: &str, done_file: &Path, lock: scratchcrew_base::flock::Held) -> Result<String> {
         let layout = self.layout();
-        crate::shared_files::remove_mark(done_file)?;
+        scratchcrew_base::shared_files::remove_mark(done_file)?;
         // The clone of the whole repository stays, for the folders that a lookup indexes later.
         // All folders of one source share it, so it has a lock of its own.
         let base = project(&source.place, label);
         let clone = layout.clone(&base);
-        let clone_lock = crate::flock::open(&layout.clone_lock(&base))?;
-        let clone_lock = tokio::task::spawn_blocking(move || crate::flock::Held::wait(clone_lock)).await??;
+        let clone_lock = scratchcrew_base::flock::open(&layout.clone_lock(&base))?;
+        let clone_lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(clone_lock)).await??;
         let target = layout.copy(super::cache::Copy::Source, name);
         let made = self.download(source, remote, &clone, &target).await;
         // Only a source that is indexed one folder at a time needs its clone for later folders. Its
@@ -507,7 +507,7 @@ impl Indexer {
         // The file of the commit, as the layout names it: `<base>.clone-id` next to `<base>.clone`.
         let fetched = clone.with_extension("clone-id");
         if std::fs::read_to_string(&fetched).ok().as_deref() != Some(remote.id.as_str()) || !clone.join(".git").is_dir() {
-            crate::shared_files::remove_mark(&fetched)?;
+            scratchcrew_base::shared_files::remove_mark(&fetched)?;
             #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
             let _ = std::fs::remove_dir_all(clone);
             std::fs::create_dir_all(clone)?;
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_text_hit_keeps_a_path_with_spaces_and_letters_that_are_not_ascii() {
-        let repo = std::env::temp_dir().join(format!("scratchcrew-hits-{}", crate::paths::random_hex(6)));
+        let repo = std::env::temp_dir().join(format!("scratchcrew-hits-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(repo.join("my mod/größe")).unwrap();
         std::fs::write(repo.join("my mod/größe/Helper.cs"), "class Helper {}\nHelper h;\n").unwrap();
         let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap().success());

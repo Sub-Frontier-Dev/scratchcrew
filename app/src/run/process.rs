@@ -3,13 +3,13 @@
 
 use super::*;
 
-pub(super) use crate::procs::start_ticks;
+pub(super) use scratchcrew_base::procs::start_ticks;
 
 /// True if the job runs: its leader, or another process of its group. A worker leads a group of
 /// its own, and its harness or a build can outlive the leader. The one rule for `reap`, `prepare`
 /// and `--done`. A job that may run counts as running, so that no second job starts beside it.
 pub(super) fn job_runs(job: &Job) -> bool {
-    !crate::procs::life(job.pid, job.ticks).gone()
+    !scratchcrew_base::procs::life(job.pid, job.ticks).gone()
 }
 
 pub(super) fn runs(job: Option<&Job>) -> bool {
@@ -17,7 +17,7 @@ pub(super) fn runs(job: Option<&Job>) -> bool {
 }
 
 pub(super) fn kill_group(pid: u32) {
-    crate::procs::signal_group(pid, "TERM");
+    scratchcrew_base::procs::signal_group(pid, "TERM");
 }
 
 #[cfg(test)]

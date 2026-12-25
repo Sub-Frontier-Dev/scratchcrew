@@ -37,9 +37,9 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-paged-{}", crate::paths::random_hex(6)));
+    let dir = std::env::temp_dir().join(format!("scratchcrew-paged-{}", scratchcrew_base::paths::random_hex(6)));
     let tool = dir.join("graph");
-    crate::testing::script(&tool, PAGED).unwrap();
+    scratchcrew_testing::script(&tool, PAGED).unwrap();
     let indexer = super::Indexer {
         tool,
         cache: dir.join("cache"),
@@ -62,7 +62,7 @@ async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
     assert_eq!(indexer.projects().await.unwrap().len(), 5);
     // A program that ignores the offset says has_more on each call. The list ends all the same.
     let stuck = dir.join("stuck");
-    crate::testing::script(&stuck, &PAGED.replacen("import json, sys", "import json, sys\nsys.argv[1:] = [\"stuck\"]", 1)).unwrap();
+    scratchcrew_testing::script(&stuck, &PAGED.replacen("import json, sys", "import json, sys\nsys.argv[1:] = [\"stuck\"]", 1)).unwrap();
     let indexer = super::Indexer { tool: stuck, graph: Default::default(), ..indexer };
     let names: Vec<String> = indexer.all_projects(false).await.unwrap().into_iter().map(|p| p.name).collect();
     assert_eq!(names, ["p0", "p1"]);
@@ -91,7 +91,7 @@ async fn a_second_large_job_waits_for_the_slot_of_the_first() {
     });
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert!(!waiting.is_finished(), "the second job got a slot while the first held it");
-    let forked = first.forked_copy();
+    let forked = first.forked_copy().unwrap();
     drop(first);
     let second =
         tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.expect("the slot is free when it is dropped, also while a copy of its handle lives").unwrap();
@@ -145,7 +145,7 @@ struct Reaches {
 
 impl Reaches {
     fn new() -> Reaches {
-        let root = std::env::temp_dir().join(format!("scratchcrew-reach-{}", crate::paths::random_hex(8)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-reach-{}", scratchcrew_base::paths::random_hex(8)));
         let home = root.join("home");
         let (cache, tree, secret) = (home.join(".cache/scratchcrew"), home.join(".cache/scratchcrew-worktrees/mine"), home.join(".ssh"));
         let (other, project, registry, m2) = (home.join(".cache/scratchcrew-worktrees/other"), home.join("Documents/project"), home.join(".cargo/registry"), home.join(".m2"));
@@ -223,7 +223,7 @@ fn a_copy_refuses_what_a_worker_may_not_read() {
 #[test]
 fn a_copy_refuses_the_folders_that_each_command_gets_its_own_of() {
     let t = Reaches::new();
-    let shm = std::path::Path::new("/dev/shm").join(format!("scratchcrew-reach-{}", crate::paths::random_hex(8)));
+    let shm = std::path::Path::new("/dev/shm").join(format!("scratchcrew-reach-{}", scratchcrew_base::paths::random_hex(8)));
     if std::fs::create_dir_all(&shm).is_err() {
         eprintln!("no /dev/shm here, so the test does not run");
         return;
@@ -261,7 +261,7 @@ fn a_copy_takes_what_a_worker_may_read() {
 
 #[test]
 fn a_copy_over_its_limit_fails_and_says_why() {
-    let folder = std::env::temp_dir().join(format!("scratchcrew-copy-{}", crate::paths::random_hex(8)));
+    let folder = std::env::temp_dir().join(format!("scratchcrew-copy-{}", scratchcrew_base::paths::random_hex(8)));
     for name in ["a.x", "b.x", "c.x"] {
         std::fs::create_dir_all(folder.join("in")).unwrap();
         std::fs::write(folder.join("in").join(name), "0123456789").unwrap();
@@ -292,7 +292,7 @@ fn artifacts_have_all_words_and_short_names_come_first() {
 #[test]
 fn a_worker_sees_only_the_projects_of_its_repository() {
     use std::fs::{create_dir_all, write};
-    let folder = std::env::temp_dir().join(format!("scratchcrew-projects-{}", crate::paths::random_hex(8)));
+    let folder = std::env::temp_dir().join(format!("scratchcrew-projects-{}", scratchcrew_base::paths::random_hex(8)));
     let (main, linked, other) = (folder.join("main"), folder.join("linked"), folder.join("other"));
     create_dir_all(main.join(".git/worktrees/linked")).unwrap();
     create_dir_all(other.join(".git")).unwrap();

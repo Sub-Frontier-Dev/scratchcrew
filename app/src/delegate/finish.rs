@@ -12,9 +12,10 @@ use super::turns::{LIMIT_REACHED, Session};
 use super::{Worker, input, planner, say, session};
 use crate::events::{self, Event};
 use crate::plan_marks::PlanSession;
-use crate::prompts::Parts;
 use crate::report::{self, Outcome};
-use crate::{git, review_task};
+use crate::review_task;
+use scratchcrew_base::git;
+use scratchcrew_base::prompts::Parts;
 
 /// The start of the line on standard error with the token use of a worker.
 pub(super) const USAGE: &str = "scratchcrew-usage: ";
@@ -42,7 +43,7 @@ pub(super) fn start_event(worker: &Worker, sessions: &Path, mark: Option<&str>, 
     Event::Start(Box::new(events::Start {
         id: worker.id.clone(),
         pid: Some(pid),
-        ticks: crate::procs::start_ticks(pid),
+        ticks: scratchcrew_base::procs::start_ticks(pid),
         run: text(&worker.run.0),
         parent: settings.parent.clone(),
         role: worker.role().to_string(),

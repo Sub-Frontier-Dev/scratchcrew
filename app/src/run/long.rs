@@ -6,7 +6,7 @@
 
 use super::Runner;
 use super::state::{Job, Kind};
-use crate::clock::now;
+use scratchcrew_base::clock::now;
 
 const LONG: f64 = 2.0;
 
@@ -14,11 +14,11 @@ const LONG: f64 = 2.0;
 /// of `timebox` minutes. A check or a review is no work session.
 fn long_minutes(job: &Job, at: f64, timebox: u32) -> Option<u64> {
     let minutes = (at - job.started) / 60.0;
-    (matches!(job.kind, Kind::Work | Kind::Fix) && minutes > LONG * f64::from(timebox)).then_some(crate::whole(minutes))
+    (matches!(job.kind, Kind::Work | Kind::Fix) && minutes > LONG * f64::from(timebox)).then_some(scratchcrew_base::whole(minutes))
 }
 
 /// The line that asks the orchestrator to look into the worker `worker` of task `n`.
-pub(crate) fn look_line(notes: &crate::prompts::Parts, n: u64, role: &str, worker: &str, minutes: u64, timebox: u32) -> String {
+pub(crate) fn look_line(notes: &scratchcrew_base::prompts::Parts, n: u64, role: &str, worker: &str, minutes: u64, timebox: u32) -> String {
     let values = [("TASK", n.to_string()), ("ROLE", role.to_string()), ("WORKER", worker.to_string()), ("MINUTES", minutes.to_string()), ("BOX", timebox.to_string())];
     let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
     notes.get("long-session", &values).trim().to_string()
@@ -39,7 +39,7 @@ impl Runner<'_> {
         if long.is_empty() {
             return;
         }
-        let notes = match crate::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
+        let notes = match scratchcrew_base::prompts::Parts::load(&self.config.worker_dir, "notes.md") {
             Ok(notes) => notes,
             Err(e) => return self.log(&format!("cannot ask the orchestrator to look into a long session: {e:#}")),
         };
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn a_long_session_gets_one_line_for_the_orchestrator_with_the_commands_for_its_worker() {
         use super::super::state::{RunState, State, Task};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", crate::paths::random_hex(6)));
+        let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "# Plan\n\n## Task 3: Simplify\n\nRole: coder, about 15 minutes.\nGoal: x\nDepends on: none\n").unwrap();

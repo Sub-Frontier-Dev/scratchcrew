@@ -30,7 +30,7 @@ fn stat_fields(pid: u32) -> Option<Vec<String>> {
 }
 
 /// The start of a process in clock ticks after boot. None for a process that is gone or a zombie.
-pub(crate) fn start_ticks(pid: u32) -> Option<u64> {
+pub fn start_ticks(pid: u32) -> Option<u64> {
     let fields = stat_fields(pid)?;
     if fields.first().map(String::as_str) == Some("Z") {
         return None;
@@ -40,7 +40,7 @@ pub(crate) fn start_ticks(pid: u32) -> Option<u64> {
 
 /// Whether a process that scratchcrew started, and recorded by its pid and its start, still runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Life {
+pub enum Life {
     Lives,
     Gone,
     /// The record cannot tell, such as a record without the start of the process, or no record at all.
@@ -51,7 +51,7 @@ pub(crate) enum Life {
 impl Life {
     /// Only a process that is surely gone counts as gone. The callers act on a gone process: they start
     /// its work again, and a second start beside a process that runs throws work away.
-    pub(crate) fn gone(self) -> bool {
+    pub fn gone(self) -> bool {
         match self {
             Life::Gone => true,
             Life::Lives | Life::Unknown => false,
@@ -62,7 +62,7 @@ impl Life {
 /// The one answer to "does the process that scratchcrew started still run", for the jobs of `scratchcrew run`
 /// and the states of the workers. The process can lead a group of its own, and a process of that
 /// group, such as the harness of a worker, can outlive it.
-pub(crate) fn life(pid: u32, ticks: Option<u64>) -> Life {
+pub fn life(pid: u32, ticks: Option<u64>) -> Life {
     life_of(ticks, start_ticks(pid), || group_alive(pid))
 }
 
@@ -79,7 +79,7 @@ fn life_of(recorded: Option<u64>, now: Option<u64>, group_lives: impl FnOnce() -
     }
 }
 
-pub(crate) fn cmdline(pid: u32) -> Vec<String> {
+pub fn cmdline(pid: u32) -> Vec<String> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
 }
@@ -87,12 +87,12 @@ pub(crate) fn cmdline(pid: u32) -> Vec<String> {
 /// One reading of the processes that run now: the children of each process, and the members of
 /// each process group.
 #[derive(Debug, Default)]
-pub(crate) struct Table {
+pub struct Table {
     pub(crate) children: HashMap<u32, Vec<u32>>,
     pub(crate) groups: HashMap<u32, Vec<u32>>,
 }
 
-pub(crate) fn table() -> Table {
+pub fn table() -> Table {
     let mut found = Table::default();
     for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
@@ -105,11 +105,11 @@ pub(crate) fn table() -> Table {
     found
 }
 
-pub(crate) fn children() -> HashMap<u32, Vec<u32>> {
+pub fn children() -> HashMap<u32, Vec<u32>> {
     table().children
 }
 
-pub(crate) fn tree(pid: u32, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
+pub fn tree(pid: u32, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
     let mut all = vec![pid];
     let mut at = 0;
     while let Some(parent) = all.get(at).copied() {
@@ -121,7 +121,7 @@ pub(crate) fn tree(pid: u32, children: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
 
 /// The processes of a job that leads the process group `pgid`: each member of the group, and each
 /// process below one of them. A build that starts a group of its own stays part of the job.
-pub(crate) fn group_tree(pgid: u32, table: &Table) -> Vec<u32> {
+pub fn group_tree(pgid: u32, table: &Table) -> Vec<u32> {
     let mut all = vec![pgid];
     all.extend(table.groups.get(&pgid).into_iter().flatten().filter(|pid| **pid != pgid));
     let mut seen: std::collections::HashSet<u32> = all.iter().copied().collect();
@@ -135,20 +135,20 @@ pub(crate) fn group_tree(pgid: u32, table: &Table) -> Vec<u32> {
 }
 
 /// The value in kB of a line `Name: N kB` of a file of `/proc`, such as meminfo or status.
-pub(crate) fn kb_field(text: &str, name: &str) -> Option<u64> {
+pub fn kb_field(text: &str, name: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.strip_prefix(name).is_some_and(|rest| rest.starts_with(':')))?;
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// The resident memory of these processes together, in MB. A process that ended meanwhile, and a
 /// kernel thread, count 0.
-pub(crate) fn resident_mb(pids: &[u32]) -> u64 {
+pub fn resident_mb(pids: &[u32]) -> u64 {
     let kb = |pid: &u32| std::fs::read_to_string(format!("/proc/{pid}/status")).ok().and_then(|text| kb_field(&text, "VmRSS"));
     pids.iter().filter_map(kb).sum::<u64>() / 1024
 }
 
 /// How long a process has run, in seconds.
-pub(crate) fn age_seconds(pid: u32) -> Option<f64> {
+pub fn age_seconds(pid: u32) -> Option<f64> {
     let ticks = start_ticks(pid)? as f64;
     let uptime: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
     Some((uptime - ticks / ticks_per_second()).max(0.0))
@@ -163,34 +163,34 @@ fn ticks_per_second() -> f64 {
     })
 }
 
-pub(crate) fn meminfo() -> Option<String> {
+pub fn meminfo() -> Option<String> {
     std::fs::read_to_string("/proc/meminfo").ok()
 }
 
 /// The network namespace of a process, as the kernel names it, such as `net:[4026531833]`.
-pub(crate) fn net_namespace(pid: u32) -> Option<PathBuf> {
+pub fn net_namespace(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/ns/net")).ok()
 }
 
 /// The user id map of a process. Empty until the process or its parent writes it.
-pub(crate) fn uid_map(pid: u32) -> Option<String> {
+pub fn uid_map(pid: u32) -> Option<String> {
     std::fs::read_to_string(format!("/proc/{pid}/uid_map")).ok()
 }
 
-pub(crate) fn local_port_range() -> Option<String> {
+pub fn local_port_range() -> Option<String> {
     std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").ok()
 }
 
-pub(crate) fn group_alive(pgid: u32) -> bool {
+pub fn group_alive(pgid: u32) -> bool {
     Command::new("kill").args(["-0", "--", &format!("-{pgid}")]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-pub(crate) fn signal_group(pgid: u32, name: &str) {
+pub fn signal_group(pgid: u32, name: &str) {
     #[expect(clippy::let_underscore_must_use, reason = "a group that is gone already is no error: the signal had nothing to stop")]
     let _ = Command::new("kill").arg(format!("-{name}")).args(["--", &format!("-{pgid}")]).stderr(Stdio::null()).status();
 }
 
-pub(crate) fn signal(pids: &[u32], name: &str) {
+pub fn signal(pids: &[u32], name: &str) {
     if pids.is_empty() {
         return;
     }

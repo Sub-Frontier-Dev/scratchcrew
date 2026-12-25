@@ -1,0 +1,16 @@
+[package]
+name = "scratchcrew-testing"
+description = "Helpers that the tests of the crates and of app/tests share."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+scratchcrew-base.workspace = true
+anyhow.workspace = true
+tokio.workspace = true

@@ -165,7 +165,7 @@ impl Program {
     /// The file to start, and the arguments before those of the call.
     fn command(&self) -> Result<(PathBuf, Vec<&std::ffi::OsStr>)> {
         Ok(match self {
-            Program::BuiltIn(built_in) => (crate::procs::own_program()?, vec!["provider".as_ref(), built_in.name.as_ref()]),
+            Program::BuiltIn(built_in) => (scratchcrew_base::procs::own_program()?, vec!["provider".as_ref(), built_in.name.as_ref()]),
             Program::File(path) => (path.clone(), Vec::new()),
         })
     }
@@ -199,8 +199,8 @@ impl Providers {
 async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>, writes: &[&Path]) -> Result<Answer> {
     let layout = crate::cache_layout::Layout::new(&call.root);
     // The folders of the workers can hold a link that a command left on the way.
-    crate::shared_files::make_folders(&layout.state(), &call.state)?;
-    crate::shared_files::make_folders(&layout.shared(), &call.cache)?;
+    scratchcrew_base::shared_files::make_folders(&layout.state(), &call.state)?;
+    scratchcrew_base::shared_files::make_folders(&layout.shared(), &call.cache)?;
     let (program, mut line) = provider.command()?;
     line.extend(arguments);
     // The sandbox, and with it the room of the run, lasts until the provider ends.
@@ -376,7 +376,7 @@ mod tests {
     fn a_source_in_the_room_of_a_provider_is_kept_before_the_room_goes() {
         // The build tool of a worker downloads into the own cache of its room, which it sees at
         // /tmp, and the room goes when the provider ends, before scratchcrew copies the sources.
-        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::paths::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", scratchcrew_base::paths::random_hex(6)));
         let room = root.join("rooms/coder-x.abc");
         let (tmp, var_tmp, cache) = (room.join("tmp"), room.join("var-tmp"), root.join("shared/jvm"));
         let jar = tmp.join("gradle-home/caches/files-2.1/g/a/1.0/f00d/a-1.0-sources.jar");
@@ -426,7 +426,7 @@ mod tests {
     #[tokio::test]
     async fn the_build_files_of_a_provider_of_scratchcrew_need_no_process_and_no_room() {
         // A call for workers would make a room in `root`, which does not exist and stays so.
-        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", crate::paths::random_hex(6)));
+        let root = std::env::temp_dir().join(format!("scratchcrew-provider-{}", scratchcrew_base::paths::random_hex(6)));
         let tree = PathBuf::from("/w/tree");
         let call = super::Call {
             state: root.join("s"),

@@ -2700,6 +2700,7 @@ dependencies = [
  "scratchcrew-base",
  "scratchcrew-config",
  "scratchcrew-plan",
+ "scratchcrew-sched",
  "scratchcrew-testing",
  "serde",
  "serde_json",
@@ -2760,6 +2761,23 @@ dependencies = [
  "scratchcrew-base",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "scratchcrew-sched"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "reqwest",
+ "scratchcrew-base",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

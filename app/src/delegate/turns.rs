@@ -13,13 +13,13 @@ use regex::Regex;
 use super::stop::{GRACE, Leftovers};
 use super::{Worker, session};
 use crate::harness::Launch;
-use crate::report;
 use crewhand_protocol::run::Exit;
 use scratchcrew_base::crewhand_outcome::{self, Server};
 use scratchcrew_base::procs;
 use scratchcrew_base::prompts::note;
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
+use scratchcrew_plan::report;
 
 /// The status of a worker that its hard limit stopped, as `timeout` gives it.
 pub(super) const LIMIT_REACHED: i32 = Exit::TimedOut.code();

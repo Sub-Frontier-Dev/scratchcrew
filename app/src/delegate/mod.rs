@@ -119,7 +119,7 @@ impl Place {
         if files == Files::Write {
             return Place { mode: Mode::WorkspaceWrite, tree: tree.unwrap_or(Tree::Own) };
         }
-        if crate::report::is_reviewer(role) {
+        if scratchcrew_plan::report::is_reviewer(role) {
             // The repository itself is the same as no work tree. That of a worker stays as it is.
             return match tree.filter(|_| !is_checkout) {
                 Some(tree) => Place { mode: Mode::ReadOnly, tree },

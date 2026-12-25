@@ -15,14 +15,14 @@ use scratchcrew_base::code_marks::{self, Command};
 pub const ERRORS: i32 = scratchcrew_base::exit::NO;
 
 /// What to write in place of a command in code marks that `code_marks::command` cannot read whole.
-pub(crate) const UNCLEAR_MARKS: &str = "is not clear: it has more than one pair of code marks, or a backtick without its pair. \
+pub const UNCLEAR_MARKS: &str = "is not clear: it has more than one pair of code marks, or a backtick without its pair. \
      Write the whole command in one pair of code marks. If the command holds a backtick, open and close the marks with two \
      backticks and a space, as in `` grep -F '`name`' notes.md ``.";
 
 const CODER: [&str; 8] = ["Role", "Goal", "Read first", "Use", "Change", "Steps", "Acceptance criteria", "Depends on"];
 const SENIOR: [&str; 6] = ["Role", "Goal", "Read first", "Constraints", "Acceptance criteria", "Depends on"];
 
-pub(crate) fn needed_fields(role: PlanRole) -> &'static [&'static str] {
+pub fn needed_fields(role: PlanRole) -> &'static [&'static str] {
     match role {
         PlanRole::Coder | PlanRole::Frontend => &CODER,
         PlanRole::Senior => &SENIOR,
@@ -466,9 +466,9 @@ fn check_documents(tasks: &[PlanTask], found: &mut Findings) {
     }
 }
 
-pub(crate) const REVIEW_FINDINGS: &str = "Review findings";
-pub(crate) const REVIEW_COLUMNS: [&str; 3] = ["Finding", "Fixed in", "Test"];
-pub(crate) const SECTION: &str = "Plan check";
+pub const REVIEW_FINDINGS: &str = "Review findings";
+pub const REVIEW_COLUMNS: [&str; 3] = ["Finding", "Fixed in", "Test"];
+pub const SECTION: &str = "Plan check";
 
 /// Errors of a revision after a plan review: each must fix of `review` needs a row in the table of
 /// `## Review findings`, with the task that fixes it and the test that proves the fix.
@@ -616,7 +616,7 @@ fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings) {
 
 /// The error of a task whose `Check` line holds no command that can be read whole. `scratchcrew run`
 /// refuses such a plan too, so that no check runs cut.
-pub(crate) fn unclear_check(task: &PlanTask) -> Option<String> {
+pub fn unclear_check(task: &PlanTask) -> Option<String> {
     let line = task.fields.get("Check").map(|value| value.replace('\n', " ")).unwrap_or_default();
     (task.check == Command::Unclear).then(|| format!("Task {}: the command of the line \"Check: {line}\" {UNCLEAR_MARKS}", task.number))
 }

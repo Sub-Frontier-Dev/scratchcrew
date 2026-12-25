@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::plan;
 use scratchcrew_base::prompts;
+use scratchcrew_plan::plan;
 
 #[derive(Debug, Default)]
 pub struct Parts {
@@ -113,7 +113,7 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
         (Some(plan), Some(number)) => from_plan(plan, number, checklist.as_deref()),
         _ => (None, Vec::new()),
     };
-    let own = |text: &str| crate::report::without_worktree_line(text).to_string();
+    let own = |text: &str| scratchcrew_plan::report::without_worktree_line(text).to_string();
     let parts = Parts {
         check: None,
         merged: false,
@@ -133,9 +133,9 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
 /// the review gave no report, findings remain, or it ships. `review` is the last review.
 pub fn summary(worker_dir: &Path, rounds: u32, review: Option<&str>) -> Result<String> {
     let rounds = rounds.to_string();
-    let body = match review.map(crate::report::without_worktree_line).filter(|r| !r.trim().is_empty()) {
+    let body = match review.map(scratchcrew_plan::report::without_worktree_line).filter(|r| !r.trim().is_empty()) {
         None => prompts::note(worker_dir, "review-failed", &rounds)?,
-        Some(text) if crate::report::needs_fix(text) => format!("{}\n\n{}", prompts::note(worker_dir, "review-remains", &rounds)?, text.trim_end()),
+        Some(text) if scratchcrew_plan::report::needs_fix(text) => format!("{}\n\n{}", prompts::note(worker_dir, "review-remains", &rounds)?, text.trim_end()),
         Some(text) => {
             // A review without findings can have no verdict line. That is no error.
             let verdict = text.lines().rfind(|l| l.to_lowercase().contains("verdict"));
@@ -158,7 +158,7 @@ pub fn group_start(plan_file: &Path, group: &[u64]) -> Option<String> {
 }
 
 pub fn checklist_lines(checklist: &str, names: &[String]) -> Vec<String> {
-    crate::plan_check::checklist::entries(checklist).into_iter().filter(|e| names.contains(&e.name)).map(|e| e.line).collect()
+    scratchcrew_plan::plan_check::checklist::entries(checklist).into_iter().filter(|e| names.contains(&e.name)).map(|e| e.line).collect()
 }
 
 pub fn template(worker_dir: &Path) -> Result<String> {

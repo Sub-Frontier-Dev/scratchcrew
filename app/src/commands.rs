@@ -135,7 +135,7 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
 pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()> {
     let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, project_check, resume, retry, done, note, set_check, endpoint_ok } = cli;
     let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
-    if let Some(hidden) = project_check.as_deref().and_then(|command| scratchcrew::plan_check::hidden_in_a_check(command, home.as_deref())) {
+    if let Some(hidden) = project_check.as_deref().and_then(|command| scratchcrew_plan::plan_check::hidden_in_a_check(command, home.as_deref())) {
         anyhow::bail!("--project-check: {hidden}");
     }
     let options = scratchcrew::run::Options {

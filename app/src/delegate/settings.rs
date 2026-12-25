@@ -93,7 +93,7 @@ impl Settings {
     pub fn task_part(&self, task_file: &Path, run: &RunDir) -> Result<PathBuf> {
         let Some(number) = self.task_no else { return Ok(task_file.to_path_buf()) };
         let plan = std::fs::read_to_string(task_file).with_context(|| format!("cannot read {}", task_file.display()))?;
-        let Some(part) = crate::plan::task_section(&plan, number) else {
+        let Some(part) = scratchcrew_plan::plan::task_section(&plan, number) else {
             return Err(Refused(format!("no section '## Task {number}' in {}", task_file.display())).into());
         };
         let file = run.task_part();

@@ -22,9 +22,9 @@ use crewhand_protocol::Lenient;
 use scratchcrew_base::thinking::{Lengths, Split, Thinking};
 use tokio_util::sync::CancellationToken;
 
-use crate::plan::parse_plan;
 use crate::run::folder::RunFolder;
 use crate::run::state::RunState;
+use scratchcrew_plan::plan::parse_plan;
 
 const PAGE: &str = include_str!("dash.html");
 /// The window for the tokens per second of the whole run.

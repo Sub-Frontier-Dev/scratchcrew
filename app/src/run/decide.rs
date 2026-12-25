@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use super::folder::RunFolder;
 use super::{Problem, Runner, runs, state};
-use crate::plan;
 use scratchcrew_base::code_marks::{self, Command};
 use scratchcrew_base::flock::{self, Held};
 use scratchcrew_base::git;
+use scratchcrew_plan::plan;
 use state::{Refusal, RunState, State, Task};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -205,7 +205,7 @@ pub(super) fn unclear_check(tasks: &BTreeMap<u64, plan::PlanTask>, state: &RunSt
     let replaced = |n: u64| decisions.set_checks.iter().any(|c| c.task == n) || state.tasks.get(&n).is_some_and(|t| t.check_command.is_some());
     let needed = |n: u64| !decisions.done.contains(&n) && state.tasks.get(&n).is_none_or(|t| t.state != State::Merged);
     let task = tasks.values().find(|t| t.check == Command::Unclear && !replaced(t.number) && needed(t.number))?;
-    Some(format!("{} Or set the check with --set-check {}=COMMAND.", crate::plan_check::unclear_check(task)?, task.number))
+    Some(format!("{} Or set the check with --set-check {}=COMMAND.", scratchcrew_plan::plan_check::unclear_check(task)?, task.number))
 }
 
 fn parse_set_check(text: &str, home: Option<&str>) -> Result<SetCheck> {
@@ -214,7 +214,7 @@ fn parse_set_check(text: &str, home: Option<&str>) -> Result<SetCheck> {
     if command.is_empty() {
         bail!("--set-check {text}: the command is empty");
     }
-    if let Some(hidden) = crate::plan_check::hidden_in_a_check(command, home) {
+    if let Some(hidden) = scratchcrew_plan::plan_check::hidden_in_a_check(command, home) {
         bail!("--set-check {}: {hidden} Write a longer check into the command itself, such as `python3 -c '...'`.", number.trim());
     }
     Ok(SetCheck { task: number.trim().parse().with_context(|| format!("--set-check {text}: not a task number"))?, command: command.to_string() })

@@ -11,10 +11,10 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::config::Config;
-use crate::plan::{self, PlanRole};
-use crate::plan_check::unclear_check;
 use scratchcrew_base::code_marks::{self, Command};
 use scratchcrew_base::prompts::Parts;
+use scratchcrew_plan::plan::{self, PlanRole};
+use scratchcrew_plan::plan_check::unclear_check;
 
 /// Who turns the findings of a review into work.
 #[derive(Debug, PartialEq)]
@@ -82,7 +82,7 @@ fn named_files(text: &str, repository: &Path) -> BTreeSet<String> {
 /// The way for the findings of `report` on `work` in `repository`.
 pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> Result<Way> {
     let review = std::fs::read_to_string(report).with_context(|| format!("cannot read {}", report.display()))?;
-    let findings = crate::report::findings(&review);
+    let findings = scratchcrew_plan::report::findings(&review);
     if findings == 0 {
         bail!("{} names no `must fix` and no `should fix` finding, so there is nothing to fix", report.display());
     }
@@ -155,7 +155,7 @@ mod tests {
     fn the_plan_of_one_task_passes_the_plan_check_and_holds_the_check_of_the_last_task() {
         let review = "1. `must fix`, `src/a.txt:3`: the line is wrong.\n2. `should fix`, `src/a.txt:9` and `src/gone.txt`: no test.\n3. nit: a name.\n";
         let Way::Direct(plan) = run(review, 6, None).unwrap() else { panic!("two findings go to one worker") };
-        let found = crate::plan_check::check(&plan, None);
+        let found = scratchcrew_plan::plan_check::check(&plan, None);
         assert_eq!(found.errors, Vec::<String>::new(), "{plan}");
         let tasks = plan::parse_plan(&plan);
         assert_eq!(tasks.len(), 1);
@@ -179,7 +179,7 @@ mod tests {
         let review = "1. `must fix`, `src/a.txt:3`: the line is wrong.\n2. nit: a name.\n";
         for command in ["make test", "grep -F '`a`' src/a.txt", "sh -c 'echo {CHECK}'"] {
             let Way::Direct(plan) = run_on(review, 6, false, Some(command)).unwrap() else { panic!("one finding goes to one worker") };
-            assert_eq!(crate::plan_check::check(&plan, None).errors, Vec::<String>::new(), "{plan}");
+            assert_eq!(scratchcrew_plan::plan_check::check(&plan, None).errors, Vec::<String>::new(), "{plan}");
             assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
             assert!(plan.starts_with("# Plan\n\n## Task 1: "), "no shared sections: {plan}");
             assert!(plan.contains("/review.md` and the files that the findings name: `src/a.txt`\n") && !plan.contains("the plan `"), "{plan}");

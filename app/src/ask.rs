@@ -17,8 +17,8 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::plan_marks::{PlanMarks, PlanSession};
 use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 
 /// The settings of the room and the limits of the asking worker, beside the variables of its task
 /// (`harness::WORKER_VARS`). The planner must not inherit them: SCRATCHCREW_TMP, for example, is removed
@@ -121,7 +121,7 @@ pub fn question_task(texts: &Texts, setup: &Setup, task: &str, question: &str, c
 /// The answer in the output of a planner: without the line of the work folder that
 /// `scratchcrew delegate` prints first, and without the session line below its report.
 pub fn answer_of(output: &str) -> String {
-    crate::plan_marks::without_line(crate::report::without_worktree_line(output)).trim().to_string()
+    scratchcrew_plan::plan_marks::without_line(scratchcrew_plan::report::without_worktree_line(output)).trim().to_string()
 }
 
 /// One entry of the answers file. `count` finds the entries by their heading.
@@ -165,7 +165,7 @@ pub fn for_task(worker_dir: &Path, text: &str, file: &Path, task_no: Option<u64>
 pub fn read_for_task(worker_dir: &Path, file: &Path, plan: Option<&str>, task_no: Option<u64>) -> Result<Option<String>> {
     let Ok(text) = std::fs::read_to_string(file) else { return Ok(None) };
     let depends = match (plan, task_no) {
-        (Some(plan), Some(n)) => crate::plan::parse_plan(plan).into_iter().find(|t| t.number == n).map(|t| t.depends).unwrap_or_default(),
+        (Some(plan), Some(n)) => scratchcrew_plan::plan::parse_plan(plan).into_iter().find(|t| t.number == n).map(|t| t.depends).unwrap_or_default(),
         _ => Vec::new(),
     };
     for_task(worker_dir, &text, file, task_no, &depends).map(Some)

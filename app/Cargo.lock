@@ -2698,6 +2698,7 @@ dependencies = [
  "roxmltree",
  "rustls-native-certs",
  "scratchcrew-base",
+ "scratchcrew-plan",
  "scratchcrew-testing",
  "serde",
  "serde_json",
@@ -2731,6 +2732,18 @@ dependencies = [
  "tokio",
  "toml",
  "url",
+]
+
+[[package]]
+name = "scratchcrew-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "regex",
+ "scratchcrew-base",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

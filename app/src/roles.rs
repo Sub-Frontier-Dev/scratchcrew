@@ -70,7 +70,7 @@ pub struct RoleSettings {
 pub fn hand_over_to(config: &Config, role: &str) -> Option<String> {
     let usual = matches!(role, "coder" | "frontend").then(|| "senior".to_string());
     let set = config.roles.get(role).and_then(|r| r.hand_over_to.clone());
-    set.or(usual).filter(|to| to != role && crate::plan::ROLES.contains(&to.as_str()))
+    set.or(usual).filter(|to| to != role && scratchcrew_plan::plan::ROLES.contains(&to.as_str()))
 }
 
 /// Whether the history of a request holds the reasoning of the earlier answers, with the words of crewhand.

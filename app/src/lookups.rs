@@ -15,9 +15,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::cache_layout::Copy;
 use crate::index::notes::{Answer, Input, mcp_tool, reads_by_hand, uses_index};
 use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_sandbox::cache_layout::Copy;
 
 /// The lookups in a row that bring the first note.
 pub const FIRST: u32 = 8;

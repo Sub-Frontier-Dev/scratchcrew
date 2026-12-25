@@ -544,7 +544,7 @@ pub struct Setup<'a> {
     pub switches: &'a crate::harness::Switches,
     pub scratchcrew: &'a Path,
     pub url: String,
-    pub view: Option<&'a crate::sandbox::View>,
+    pub view: Option<&'a scratchcrew_sandbox::sandbox::View>,
     pub work: &'a Path,
     /// SCRATCHCREW_SANDBOX_OWN of the worker.
     pub own: &'a str,
@@ -556,9 +556,9 @@ pub struct Setup<'a> {
 
 /// The folders that the file tools find at their own place: those that the sandbox shows the
 /// commands at their place (SCRATCHCREW_SANDBOX_OWN), and the folders of its view.
-fn own_places(own: &str, view: Option<&crate::sandbox::View>) -> Vec<PathBuf> {
+fn own_places(own: &str, view: Option<&scratchcrew_sandbox::sandbox::View>) -> Vec<PathBuf> {
     let mut places: Vec<PathBuf> = std::env::split_paths(own).filter(|p| p.is_absolute()).collect();
-    places.extend(view.map(crate::sandbox::View::places).unwrap_or_default());
+    places.extend(view.map(scratchcrew_sandbox::sandbox::View::places).unwrap_or_default());
     places
 }
 
@@ -586,7 +586,7 @@ fn sandbox(s: &Setup, worker_dir: &Path) -> Result<Sandbox> {
         .unwrap_or_default();
     Ok(Sandbox {
         runner,
-        failure_signatures: vec![RUNNER_FAILURE, crate::sandbox_run::FAILURE],
+        failure_signatures: vec![RUNNER_FAILURE, scratchcrew_sandbox::sandbox_run::FAILURE],
         tmp_dir: w.tmp.clone(),
         var_tmp_dir,
         own_places: own_places(s.own, s.view),

@@ -55,27 +55,28 @@ pub enum Reach {
     /// no worker can change (`caches`), such as a registry of Cargo. All else is refused: the room or
     /// work tree of another worker, and every hidden folder. Each list holds the real places of its
     /// folders too.
-    Workers { view: Box<crate::sandbox::View>, shared: Vec<PathBuf>, caches: Vec<PathBuf>, covered: Vec<PathBuf> },
+    Workers { view: Box<scratchcrew_sandbox::sandbox::View>, shared: Vec<PathBuf>, caches: Vec<PathBuf>, covered: Vec<PathBuf> },
     /// A source repository that scratchcrew cloned: each file lies in this folder.
     Within(PathBuf),
 }
 
 fn with_real(list: Vec<PathBuf>) -> Vec<PathBuf> {
-    let real: Vec<PathBuf> = list.iter().map(|f| crate::sandbox::real(f)).collect();
+    let real: Vec<PathBuf> = list.iter().map(|f| scratchcrew_sandbox::sandbox::real(f)).collect();
     list.into_iter().chain(real).collect()
 }
 
 impl Reach {
-    pub fn workers(view: crate::sandbox::View, cache: &Path, tree: &Path, written: &[PathBuf], caches: &[PathBuf], covered: &[PathBuf]) -> Reach {
-        let folders = crate::room::Folders::new(cache);
+    pub fn workers(view: scratchcrew_sandbox::sandbox::View, cache: &Path, tree: &Path, written: &[PathBuf], caches: &[PathBuf], covered: &[PathBuf]) -> Reach {
+        let folders = scratchcrew_sandbox::room::Folders::new(cache);
         let mut changed = folders.written_by_commands();
         changed.push(tree.to_path_buf());
         changed.extend(written.iter().cloned());
         let changed = with_real(changed);
         // A folder of packages that a worker can change, or a link that it left on the way there,
         // is no safe place: a provider names one with the variables of the room.
-        let caches: Vec<PathBuf> = caches.iter().filter(|c| !changed.iter().any(|f| c.starts_with(f) || crate::sandbox::real(c).starts_with(f))).cloned().collect();
-        let shared: Vec<PathBuf> = changed.into_iter().filter(|f| !f.starts_with(folders.rooms()) && !f.starts_with(crate::sandbox::real(&folders.rooms()))).collect();
+        let caches: Vec<PathBuf> = caches.iter().filter(|c| !changed.iter().any(|f| c.starts_with(f) || scratchcrew_sandbox::sandbox::real(c).starts_with(f))).cloned().collect();
+        let shared: Vec<PathBuf> =
+            changed.into_iter().filter(|f| !f.starts_with(folders.rooms()) && !f.starts_with(scratchcrew_sandbox::sandbox::real(&folders.rooms()))).collect();
         Reach::Workers { view: Box::new(view), shared: with_real(shared), caches: with_real(caches), covered: with_real(covered.to_vec()) }
     }
 
@@ -93,7 +94,7 @@ impl Reach {
 
     fn allows(&self, real: &Path) -> bool {
         match self {
-            Reach::Within(root) => real.starts_with(crate::sandbox::real(root)),
+            Reach::Within(root) => real.starts_with(scratchcrew_sandbox::sandbox::real(root)),
             Reach::Workers { view, shared, caches, covered } => {
                 shared.iter().chain(caches).any(|f| real.starts_with(f)) || (view.visible(real) && !covered.iter().any(|c| real.starts_with(c)))
             }

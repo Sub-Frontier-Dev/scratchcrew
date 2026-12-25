@@ -39,9 +39,9 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cache_layout as cache;
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::paths::hash;
+use scratchcrew_sandbox::cache_layout as cache;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -231,7 +231,7 @@ impl Indexer {
         let background = scratchcrew_base::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || most_docs() > 0));
         // In the sandbox the providers are in it already. The runner says so, not a variable of the
         // room, which processes outside the sandbox get too.
-        let providers_for_workers = std::env::var_os(crate::sandbox_run::IN_SANDBOX).is_none();
+        let providers_for_workers = std::env::var_os(scratchcrew_sandbox::sandbox_run::IN_SANDBOX).is_none();
         let worktrees = scratchcrew_base::git::worktrees_folder().ok();
         Ok(Indexer {
             tool,
@@ -469,7 +469,7 @@ impl Indexer {
         let named = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
         // Only the provider that names an own cache of a room among its folders opens it.
         // A provider that gave no answer could open one, so it gets them all.
-        let opens = |found: &Option<Vec<PathBuf>>| found.as_ref().is_none_or(|folders| folders.iter().any(|c| crate::room::in_own_cache(c)));
+        let opens = |found: &Option<Vec<PathBuf>>| found.as_ref().is_none_or(|folders| folders.iter().any(|c| scratchcrew_sandbox::room::in_own_cache(c)));
         let own_caches = named.iter().any(|(name, found)| *name == provider.name() && opens(found));
         let caches = named.into_iter().flat_map(|(_, found)| found.unwrap_or_default()).collect();
         Call { caches, own_caches, ..self.plain_call(provider, tree, build_in) }
@@ -759,9 +759,9 @@ impl Indexer {
 
     pub(crate) async fn reach_for(&self, tree: &Path) -> Result<copy::Reach> {
         let caches: Vec<PathBuf> = self.caches(tree).await.into_iter().flat_map(|(_, found)| found.unwrap_or_default()).collect();
-        let inputs = crate::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref(), copies_of)?;
-        let view = crate::sandbox::View::new(&inputs);
-        let covered: Vec<PathBuf> = crate::sandbox::COVERED.iter().map(PathBuf::from).collect();
+        let inputs = scratchcrew_sandbox::sandbox::Inputs::reader_of(&self.cache, tree, self.sandbox.as_ref(), copies_of)?;
+        let view = scratchcrew_sandbox::sandbox::View::new(&inputs);
+        let covered: Vec<PathBuf> = scratchcrew_sandbox::sandbox::COVERED.iter().map(PathBuf::from).collect();
         Ok(copy::Reach::workers(view, &self.cache, tree, &inputs.written(), &caches, &covered))
     }
 

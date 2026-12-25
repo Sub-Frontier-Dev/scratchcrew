@@ -11,9 +11,9 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::index::program::{self, Found};
-use crate::sandbox::View;
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::{self, Role};
+use scratchcrew_sandbox::sandbox::View;
 
 const FAILED: i32 = 1;
 
@@ -368,7 +368,7 @@ async fn run(program: &str, args: &[&str]) -> Run {
 
 fn try_own_network() -> Result<(), String> {
     let mut holder = std::process::Command::new("sleep").arg("30").stdin(std::process::Stdio::null()).spawn().map_err(|error| format!("cannot start sleep: {error}"))?;
-    let made = crate::sandbox_net::open(&View::default(), holder.id());
+    let made = scratchcrew_sandbox::sandbox_net::open(&View::default(), holder.id());
     #[expect(clippy::let_underscore_must_use, reason = "the namespace ends with the process that it waits for, and a holder that ended is no problem")]
     let _ = holder.kill();
     #[expect(clippy::let_underscore_must_use, reason = "the namespace ends with the process that it waits for, and a holder that ended is no problem")]
@@ -411,7 +411,7 @@ async fn programs(report: &mut Report, config: Option<&Config>) {
     if needs_systemd_run(config) {
         report.add(systemd_run(&run("systemd-run", &["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=64M", "--", "true"]).await));
     }
-    let mut probe = crate::sandbox_run::PROFILE.to_vec();
+    let mut probe = scratchcrew_sandbox::sandbox_run::PROFILE.to_vec();
     probe.push("true");
     report.add(bubblewrap(&run("bwrap", &probe).await));
     report.add(own_network(&tokio::task::spawn_blocking(try_own_network).await.unwrap_or_else(|error| Err(error.to_string()))));

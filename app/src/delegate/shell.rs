@@ -32,24 +32,24 @@ pub struct Check {
 /// Runs the commands and gives the exit status of the first that fails, or 0. A sandbox that cannot be
 /// set up as the role demands runs no command, and says why, as a command that cannot start.
 pub fn run(config: &Config, check: &Check) -> Result<i32> {
-    if !crate::sandbox_run::bwrap_works() {
-        eprintln!("{}bwrap does not work here, so the check does not run. scratchcrew doctor says how to fix it", crate::sandbox_run::FAILURE);
-        return Ok(crate::sandbox_run::CANNOT_START);
+    if !scratchcrew_sandbox::sandbox_run::bwrap_works() {
+        eprintln!("{}bwrap does not work here, so the check does not run. scratchcrew doctor says how to fix it", scratchcrew_sandbox::sandbox_run::FAILURE);
+        return Ok(scratchcrew_sandbox::sandbox_run::CANNOT_START);
     }
     let left = Leftovers::watch();
     let _guard = Guard(left.clone());
     let sandbox = match set_up(config, check, &left) {
         Ok(sandbox) => sandbox,
         Err(error) => {
-            eprintln!("{}{error:#}, so the check does not run", crate::sandbox_run::FAILURE);
-            return Ok(crate::sandbox_run::CANNOT_START);
+            eprintln!("{}{error:#}, so the check does not run", scratchcrew_sandbox::sandbox_run::FAILURE);
+            return Ok(scratchcrew_sandbox::sandbox_run::CANNOT_START);
         }
     };
     let mut status = 0;
     for line in &check.commands {
         let mut command = Command::new(&sandbox.wrapper);
         sandbox.vars.give(&mut command);
-        command.args(crate::sandbox_run::PROFILE).arg("--bind").args([&sandbox.work, &sandbox.work]).arg("--chdir").arg(&sandbox.work);
+        command.args(scratchcrew_sandbox::sandbox_run::PROFILE).arg("--bind").args([&sandbox.work, &sandbox.work]).arg("--chdir").arg(&sandbox.work);
         command.args(["--", "bash", "-o", "errexit", "-o", "pipefail", "-c", line]).current_dir(&sandbox.work);
         status = super::turns::status_of(command.status().with_context(|| format!("cannot run {}", sandbox.wrapper.display()))?);
         if status != 0 {

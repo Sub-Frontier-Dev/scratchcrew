@@ -61,7 +61,7 @@ impl Layout {
     }
 
     /// The catalog of the index of a repository or of one of its work trees.
-    pub(crate) fn catalog(&self, tree: &Path) -> PathBuf {
+    pub fn catalog(&self, tree: &Path) -> PathBuf {
         self.repos().join(format!("{:016x}.json", folder_id(tree)))
     }
 
@@ -71,12 +71,12 @@ impl Layout {
     }
 
     /// The lock of a start that builds the graph of the checkout for the work trees that read it.
-    pub(crate) fn graph_lock(&self, tree: &Path) -> PathBuf {
+    pub fn graph_lock(&self, tree: &Path) -> PathBuf {
         self.state().join(format!("graph-{:016x}.lock", folder_id(tree)))
     }
 
     /// The lock of a start that makes the list of libraries of a repository, by its shared git folder.
-    pub(crate) fn list_lock(&self, home: &Path) -> PathBuf {
+    pub fn list_lock(&self, home: &Path) -> PathBuf {
         self.state().join(format!("list-{:016x}.lock", folder_id(home)))
     }
 

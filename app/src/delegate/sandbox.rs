@@ -10,11 +10,11 @@ use anyhow::{Context, Result, bail};
 use super::Worker;
 use super::stop::Leftovers;
 use crate::harness::Mode;
-use crate::room::{Folders, Room};
-use crate::sandbox::{self, Inputs, View};
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
 use scratchcrew_config::config;
+use scratchcrew_sandbox::room::{Folders, Room};
+use scratchcrew_sandbox::sandbox::{self, Inputs, View};
 
 /// The variable with the folders that the sandbox shows at their own place.
 const OWN: &str = "SCRATCHCREW_SANDBOX_OWN";
@@ -121,7 +121,7 @@ pub(super) fn enter(worker: &mut Worker, secrets: &[String]) -> Result<Entered> 
     let files = [Some(&worker.task_file), settings.plan.as_ref(), settings.ask_plan.as_ref(), settings.checklist.as_ref()];
     show_too(&mut worker.vars, &files.into_iter().flatten().map(|file| sandbox::readable_for(file, &home)).collect::<Vec<_>>());
     hide_variables(&mut worker.vars, secrets);
-    if !crate::sandbox_run::bwrap_works() {
+    if !scratchcrew_sandbox::sandbox_run::bwrap_works() {
         return Ok(Entered { sandboxed: false, room: None });
     }
     network(&mut worker.vars, &worker.scratchcrew)?;

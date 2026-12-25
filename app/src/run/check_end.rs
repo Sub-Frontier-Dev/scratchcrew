@@ -7,7 +7,7 @@ use std::fmt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
-use crate::sandbox_run;
+use scratchcrew_sandbox::sandbox_run;
 
 /// The signals that stop a process from outside, by their names: the kernel when the memory is full,
 /// a memory limit of the sandbox, a person or a service manager. A program never brings them on itself

@@ -263,8 +263,8 @@ fn switches() -> Switches {
 fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_opens() {
     let run = run_dir("manage");
     let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", scratchcrew_base::paths::random_hex(6)));
-    let inputs = crate::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
-    let view = crate::sandbox::View::new(&inputs);
+    let inputs = scratchcrew_sandbox::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
+    let view = scratchcrew_sandbox::sandbox::View::new(&inputs);
     let w = worker(&run, "coder");
     let s = Setup {
         worker: &w,
@@ -348,10 +348,10 @@ fn the_hooks_of_the_user_for_the_role_come_before_the_fence() {
 #[test]
 fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     let run = run_dir("manage");
-    let view = crate::sandbox::View {
+    let view = scratchcrew_sandbox::sandbox::View {
         hidden: vec!["/home/u".into()],
         readable: vec!["/home/u/.cargo/bin".into()],
-        writable: vec![crate::sandbox::Writable { folder: "/home/u/.cache/scratchcrew/cargo/registry".into(), place: Some("/home/u/.cargo/registry".into()) }],
+        writable: vec![scratchcrew_sandbox::sandbox::Writable { folder: "/home/u/.cache/scratchcrew/cargo/registry".into(), place: Some("/home/u/.cargo/registry".into()) }],
         var_tmp: Some(run.join("tmp/.var-tmp")),
         ..Default::default()
     };
@@ -480,7 +480,12 @@ fn models_part() -> Part {
 
 /// The worker part of a worker in `run`: one that writes in the sandbox, or one that only reads without it.
 fn worker_part(run: &Path, writes: bool) -> Part {
-    let view = crate::sandbox::View { hidden: vec!["/home/u".into()], readable: vec!["/home/u/.cargo/bin".into()], var_tmp: Some(run.join("tmp/.var-tmp")), ..Default::default() };
+    let view = scratchcrew_sandbox::sandbox::View {
+        hidden: vec!["/home/u".into()],
+        readable: vec!["/home/u/.cargo/bin".into()],
+        var_tmp: Some(run.join("tmp/.var-tmp")),
+        ..Default::default()
+    };
     let w = if writes { worker(run, "coder") } else { Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(run, "reviewer") } };
     let hook =
         scratchcrew_config::user_hooks::WorkerHook { event: HookEvent::AfterAnswer, command: vec!["/opt/log".into()], tools: Vec::new(), timeout_secs: 30, roles: Vec::new() };

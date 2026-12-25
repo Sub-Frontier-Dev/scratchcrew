@@ -160,6 +160,8 @@ The revised plan also misses targets that the plan met before its review. Each l
 {TEXT}
 <!-- part tests-lean -->
 Note of the harness: the user chose lean tests for this work (setting `tests` of `[plan]`). A change gets the tests of the behavior that it changes, in the form of the tests that the project has and with its helpers. Do not plan and do not ask for a new kind of test tooling, such as a fake of a server, a test against a real service, or a new kind of fixture, unless the specification says that it must exist. A test that is missing beyond that is no finding. A wrong test stays a finding, and so does changed behavior without any test.
+<!-- part no-containers -->
+Note of the harness: your commands have no container service. A command that starts a container fails for you, and so does a build or test tool of the project that runs in one. Read the code instead, and name what you could not run under `Not checked:`.
 <!-- part missing-files -->
 Note of the harness: these files that the task names are not committed, so they are not in your work tree. Read them at these full paths (read-only):
 {TEXT}

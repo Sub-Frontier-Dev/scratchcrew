@@ -21,6 +21,14 @@ pub(super) struct Parts<'a> {
     pub runs_product: bool,
     /// The setting `tests` of `[plan]`.
     pub tests: scratchcrew_config::config::Tests,
+    /// The commands of this worker get no container service.
+    pub without_containers: bool,
+}
+
+/// A worker whose commands get no container service hears it at its start. Else the error of a
+/// container client reads like a fault of the setup, and the worker tries to fix it.
+pub(super) fn without_containers(own: bool) -> bool {
+    !own
 }
 
 /// The note on lean tests goes to the roles that decide how many tests a change gets: the planner
@@ -166,6 +174,9 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
     if parts.tests == scratchcrew_config::config::Tests::Lean && decides_tests(worker.role()) {
         text += &format!("{}\n\n", note(&worker.worker_dir, "tests-lean", "")?);
     }
+    if parts.without_containers {
+        text += &format!("{}\n\n", note(&worker.worker_dir, "no-containers", "")?);
+    }
     text += &format!("## Task\n\n{}", read(&worker.task)?);
     if let Some(note) = &worker.settings.note {
         text += &format!("\n\n{}", read(note)?);
@@ -302,6 +313,18 @@ mod tests {
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let text = note(&worker_dir, "tests-lean", "").unwrap();
         assert!(text.starts_with("Note of the harness:") && text.contains("setting `tests` of `[plan]`"), "{text}");
+    }
+
+    #[test]
+    fn a_worker_without_the_container_service_hears_it() {
+        // The variable of the caller wins over the setting of the role, as in the view of the sandbox.
+        let cases = [(None, false, true), (None, true, false), (Some("1"), false, false), (Some("0"), true, true), (Some("yes"), true, true)];
+        for (variable, setting, expected) in cases {
+            assert_eq!(without_containers(scratchcrew_sandbox::sandbox::gets_containers(variable, setting)), expected, "{variable:?} {setting}");
+        }
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
+        let text = note(&worker_dir, "no-containers", "").unwrap();
+        assert!(text.starts_with("Note of the harness:") && text.contains("`Not checked:`"), "{text}");
     }
 
     #[test]

@@ -95,6 +95,16 @@ pub enum Network {
     Host,
 }
 
+/// The variable that gives the commands the container service ("1") or keeps it from them, in place
+/// of the setting `containers` of the role.
+pub const CONTAINERS: &str = "SCRATCHCREW_SANDBOX_CONTAINERS";
+
+/// Whether the commands get the container service: the variable `CONTAINERS` if it is set, else the
+/// setting of the role.
+pub fn gets_containers(variable: Option<&str>, setting: bool) -> bool {
+    variable.map_or(setting, |c| c == "1")
+}
+
 /// The variable with the file of the [sandbox] settings of the role whose commands run (`config::RoleSandbox`).
 /// Without it, a command gets the default settings, and so no container service.
 pub const SETTINGS: &str = "SCRATCHCREW_SANDBOX_SETTINGS";
@@ -157,7 +167,7 @@ impl Inputs {
             read: var("SCRATCHCREW_SANDBOX_READ").unwrap_or_default(),
             write: var("SCRATCHCREW_SANDBOX_WRITE").unwrap_or_default(),
             hide: var("SCRATCHCREW_SANDBOX_HIDE").unwrap_or_default(),
-            containers: var("SCRATCHCREW_SANDBOX_CONTAINERS"),
+            containers: var(CONTAINERS),
             host_network: var("SCRATCHCREW_SANDBOX_HOST_NETWORK"),
             hide_home: var("SCRATCHCREW_SANDBOX_HOME"),
             runtime: var("XDG_RUNTIME_DIR").map(PathBuf::from),
@@ -330,7 +340,7 @@ impl View {
         reads.extend(split(&inputs.read).map(String::from));
         writes.extend(split(&inputs.write).map(String::from));
         hides.extend(split(&inputs.hide).map(String::from));
-        let containers = inputs.containers.as_deref().map_or(set.containers, |c| c == "1");
+        let containers = gets_containers(inputs.containers.as_deref(), set.containers);
         let hide_home = inputs.hide_home.as_deref().map_or(set.hide_home.unwrap_or(true), |h| h != "0");
         // Only "1" shares the network of the computer: any other value keeps the own network.
         let network = match inputs.host_network.as_deref().map_or(set.host_network, |h| h == "1") {

@@ -100,6 +100,22 @@ impl Indexer {
 
     /// Start `scratchcrew index` with the arguments of a job, in the background. Its errors go to a log.
     /// Only a caller that waits for the job needs the answer.
+    /// Start the job for the documentation of a repository, if the docs say that it is not
+    /// complete for these libraries. An indexer without the docs starts none.
+    pub fn start_docs(&self, catalog: &Catalog) {
+        let (Some(program), Some(docs)) = (self.background.as_ref().filter(|_| super::most_docs() > 0), self.docs) else { return };
+        if !(docs.settled)(self, catalog) {
+            self.start_job(program, &["--docs"], &catalog.root, "docs.log");
+        }
+    }
+
+    /// Start the job that fetches the documentation of one library. None if it cannot start.
+    pub fn start_asked(&self, tree: &Path, library: &str) -> Option<std::process::Child> {
+        let program = self.background.as_ref().filter(|_| super::most_docs() > 0)?;
+        // One argument, so that a name that starts with a hyphen is no option.
+        self.start_job(program, &["--docs", &format!("--library={library}")], tree, "docs.log")
+    }
+
     pub(crate) fn start_job(&self, program: &Path, job: &[&str], root: &Path, log: &str) -> Option<std::process::Child> {
         let log = self.layout().state().join(log);
         let errors = std::fs::create_dir_all(self.layout().state())

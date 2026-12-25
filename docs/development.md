@@ -64,9 +64,9 @@ The modules of `app/src` form groups. A group is one responsibility, and it beco
 | `providers` | providers | base, config, web, index |
 | `docs` | docs | base, config, web, index, providers |
 | `serve` | server | base, config, web, webcache, index, providers, docs |
-| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, providers |
+| `worker` | ask, change, crewhand, delegate, events, harness, inspect, plan_change, review_task, stages, take, workers | base, plan, config, web, webcache, sandbox, index, providers, docs |
 | `planning` | plan_facts, plan_fixes, plan_make, plan_revise | base, plan, config, sandbox, worker |
-| `run` | run | base, plan, config, sandbox, index, providers, worker |
+| `run` | run | base, plan, config, sandbox, index, providers, docs, worker |
 | `ops` | ctl, dash, doctor | base, plan, config, webcache, sandbox, index, providers, docs, worker, run |
 | `skill-eval` | skill_eval | base, plan, config, worker, run |
 | `binary` | cli, commands, offline | base, plan, config, sched, web, webcache, sandbox, index, providers, docs, serve, worker, planning, run, ops, skill-eval |

@@ -305,6 +305,16 @@ impl Indexer {
         Ok(true)
     }
 
+    /// The documentations on this computer. None without the docs.
+    fn docs_on_disk(&self, catalogs: &[Catalog]) -> Vec<super::OnDisk> {
+        self.docs.map(|docs| (docs.on_disk)(self, catalogs)).unwrap_or_default()
+    }
+
+    /// Remove a documentation. False if a job uses it now, and without the docs.
+    fn remove_docs(&self, id: &str) -> Result<bool> {
+        self.docs.map_or(Ok(false), |docs| (docs.remove)(self, id))
+    }
+
     /// Remove the documentation that no repository uses, and what stopped jobs left. Gives a line for each,
     /// with its size unless it stays. With `dry`, nothing is removed.
     fn clean_beside_graphs(&self, projects: &[Project], catalogs: &[Catalog], dry: bool) -> Result<Vec<(String, Option<u64>)>> {

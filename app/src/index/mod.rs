@@ -167,6 +167,25 @@ pub struct Indexer {
     pub providers_for_workers: bool,
     /// What the documentation index may reach.
     pub online: Online,
+    /// What the index asks the docs. None: an index without documentation.
+    pub docs: Option<DocsHooks>,
+}
+
+/// A documentation on this computer, as the docs report it for the list and the cleaning of the cache.
+pub struct OnDisk {
+    pub id: String,
+    pub bytes: u64,
+    pub is_used: bool,
+}
+
+/// What the index asks the docs, which stand above it: whether the documentation of a repository
+/// needs no job now, which documentations are on this computer, and the removal of one. The code
+/// that builds the index of the settings gives these functions.
+#[derive(Debug, Clone, Copy)]
+pub struct DocsHooks {
+    pub settled: fn(&Indexer, &Catalog) -> bool,
+    pub on_disk: fn(&Indexer, &[Catalog]) -> Vec<OnDisk>,
+    pub remove: fn(&Indexer, &str) -> Result<bool>,
 }
 
 /// How many documentations a repository gets at most. `SCRATCHCREW_INDEX_DOCS` sets another number,
@@ -218,6 +237,7 @@ pub fn copies_of(cache: &Path, own: &[PathBuf]) -> Vec<PathBuf> {
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     };
     index.copies_for(own)
 }
@@ -246,14 +266,15 @@ impl Indexer {
             caches: Default::default(),
             secrets: Vec::new(),
             online: Default::default(),
+            docs: None,
         })
     }
 
-    /// The index of the settings, with the providers `providers`. `providers::indexer` is the one
-    /// caller: it adds the providers that come with scratchcrew.
-    pub fn of(config: &scratchcrew_config::config::Config, providers: provider::Providers) -> Result<Indexer> {
+    /// The index of the settings, with the providers `providers` and what it asks the docs.
+    /// `docs::indexer` is the one caller: it adds the providers that come with scratchcrew and the docs.
+    pub fn of(config: &scratchcrew_config::config::Config, providers: provider::Providers, docs: Option<DocsHooks>) -> Result<Indexer> {
         // The lists of the sandbox are the same for each role.
-        Ok(Indexer { sandbox: Some(config.sandbox.of_role("")), secrets: config.secret_variables(), online: Online::of(config), ..Indexer::from_env(providers)? })
+        Ok(Indexer { sandbox: Some(config.sandbox.of_role("")), secrets: config.secret_variables(), online: Online::of(config), docs, ..Indexer::from_env(providers)? })
     }
 
     /// An error that names the fix if the graph program cannot serve the code index. Work that

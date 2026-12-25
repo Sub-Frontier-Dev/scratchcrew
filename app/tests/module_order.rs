@@ -50,10 +50,10 @@ const GROUPS: [Group; 18] = [
     (
         "worker",
         &["ask", "change", "crewhand", "delegate", "events", "harness", "inspect", "plan_change", "review_task", "stages", "take", "workers"],
-        &["base", "plan", "config", "web", "webcache", "sandbox", "index", "providers"],
+        &["base", "plan", "config", "web", "webcache", "sandbox", "index", "providers", "docs"],
     ),
     ("planning", &["plan_facts", "plan_fixes", "plan_make", "plan_revise"], &["base", "plan", "config", "sandbox", "worker"]),
-    ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "providers", "worker"]),
+    ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "providers", "docs", "worker"]),
     ("ops", &["ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "providers", "docs", "worker", "run"]),
     ("skill-eval", &["skill_eval"], &["base", "plan", "config", "worker", "run"]),
     (

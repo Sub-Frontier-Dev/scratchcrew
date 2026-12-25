@@ -180,6 +180,7 @@ for line in sys.stdin:
             caches: Default::default(),
             secrets: Vec::new(),
             online: Default::default(),
+            docs: None,
         };
         let line = Some(Note::Files("  src/bad.rs, lines 3-3".into()));
         assert_eq!(indexer.gap_note(&["p"], None, "  p.src.bad.after Function src/bad.rs 5-5").await, line);

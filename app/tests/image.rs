@@ -264,6 +264,7 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     });
     let catalog = indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
     let text = catalog.text();
@@ -304,6 +305,7 @@ async fn a_read_that_fails_gives_the_same_note_as_a_crate_without_an_image() {
         caches: Default::default(),
         secrets: Vec::new(),
         online: Default::default(),
+        docs: None,
     });
     indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
     // The image is gone, and the build learned its folders before: the read fails.

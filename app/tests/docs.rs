@@ -65,6 +65,8 @@ impl Setup {
         command.args(arguments).current_dir(&self.repo.0);
         command.env("SCRATCHCREW_CONFIG_DIR", &self.settings.0).env("SCRATCHCREW_CACHE_DIR", &self.cache.0).env("SCRATCHCREW_GRAPH_BIN", self.graph.0.join("graph"));
         command.env("SCRATCHCREW_DEVDOCS_URL", format!("file://{}", self.devdocs.0.display())).env("SCRATCHCREW_INDEX_MEMORY_MB", "0").env("SCRATCHCREW_INDEX_RELATED", "0");
+        // No limit of a tool call holds here, so an answer waits for its job however slow the computer is.
+        command.env("SCRATCHCREW_DOCS_WAIT", "3600");
         command.env("SCRATCHCREW_INDEX_DOCS", most_docs).envs(variables.iter().copied());
         let output = command.output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -85,6 +87,23 @@ fn a_library_gets_the_documentation_of_its_version_and_a_search_finds_it() {
     assert!(!answer.contains("voucher") && !answer.contains("Note:"), "{answer}");
     assert!(setup.run(&["docs", "refund", "--library", "bakery"]).contains("no documentation of bakery"));
     assert!(setup.run(&["docs", "refund", "--library", "shop 2"]).contains("no documentation of shop 2"));
+}
+
+#[test]
+fn a_question_waits_for_the_documentation_of_its_library_only_as_long_as_the_limit_says() {
+    let setup = Setup::new("1.9.3");
+    let ask = |wait: &str, library: &str| setup.run_on("9", &["docs", "how long until it is hot", "--library", library], &[("SCRATCHCREW_DOCS_WAIT", wait)]);
+    // With no time to wait, the answer says so and names no documentation. The job goes on.
+    for library in ["Bakery Tools", "no-such-library"] {
+        let early = ask("0", library);
+        assert!(early.contains(&format!("The documentation of {library} is being downloaded now, and this takes longer than usual. Ask again in a minute.")), "{early}");
+    }
+    // With time, the same question gets the documentation, or the reason why there is none.
+    let answer = ask("3600", "Bakery Tools");
+    assert!(answer.contains("From bakery_tools 3.0") && answer.contains("ten minutes"), "{answer}");
+    assert!(ask("3600", "no-such-library").contains("There is no documentation of no-such-library here."));
+    // A value that is no number keeps the usual limit, which is far more than this job needs here.
+    assert!(ask("soon", "Bakery Tools").contains("ten minutes"));
 }
 
 #[test]

@@ -20,7 +20,7 @@ pub(super) struct Parts<'a> {
     /// The setting `iteration_runs_product` of `[review]`.
     pub runs_product: bool,
     /// The setting `tests` of `[plan]`.
-    pub tests: crate::config::Tests,
+    pub tests: scratchcrew_config::config::Tests,
 }
 
 /// The note on lean tests goes to the roles that decide how many tests a change gets: the planner
@@ -74,7 +74,7 @@ pub(super) struct Web {
 impl Web {
     /// It only adds text and stops downloads early, so a server that does not answer gives a warning
     /// and leaves all as it is.
-    pub(super) async fn at_start(config: &crate::config::Config, vars: &scratchcrew_base::vars::Vars, worker_dir: &Path) -> Web {
+    pub(super) async fn at_start(config: &scratchcrew_config::config::Config, vars: &scratchcrew_base::vars::Vars, worker_dir: &Path) -> Web {
         // The caller sees at once that the search server is stopped, and the worker reads it.
         let search_answered = crate::search::answers(config).await;
         if !search_answered {
@@ -163,7 +163,7 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
     if reviews_change(worker.role()) {
         text += &format!("{}\n\n", note(&worker.worker_dir, "base-code", base_commit(&worker.place.tree))?);
     }
-    if parts.tests == crate::config::Tests::Lean && decides_tests(worker.role()) {
+    if parts.tests == scratchcrew_config::config::Tests::Lean && decides_tests(worker.role()) {
         text += &format!("{}\n\n", note(&worker.worker_dir, "tests-lean", "")?);
     }
     text += &format!("## Task\n\n{}", read(&worker.task)?);
@@ -189,7 +189,7 @@ fn change_note(worker: &Worker) -> &'static str {
 
 /// The reviewers of a change in code. The reviewers of a plan see no change.
 fn reviews_change(role: &str) -> bool {
-    matches!(role, "reviewer" | crate::roles::TASK_REVIEWER | crate::roles::FINAL_REVIEWER)
+    matches!(role, "reviewer" | scratchcrew_config::roles::TASK_REVIEWER | scratchcrew_config::roles::FINAL_REVIEWER)
 }
 
 /// The commit with the code of before the change, by the name that git takes in the work folder of
@@ -227,8 +227,8 @@ fn background(worker: &Worker) -> Result<String> {
 /// brief of the plan, or the task file of work without a plan, such as the one task of a small goal.
 fn basis(role: &str, plan: Option<&Path>) -> Option<(&'static str, String)> {
     match (role, plan) {
-        ("reviewer" | crate::roles::FINAL_REVIEWER, Some(plan)) => Some(("plan-brief", plan.display().to_string())),
-        (crate::roles::FINAL_REVIEWER, None) => Some(("task-basis", String::new())),
+        ("reviewer" | scratchcrew_config::roles::FINAL_REVIEWER, Some(plan)) => Some(("plan-brief", plan.display().to_string())),
+        (scratchcrew_config::roles::FINAL_REVIEWER, None) => Some(("task-basis", String::new())),
         _ => None,
     }
 }

@@ -290,7 +290,7 @@ mod tests {
     }
 
     fn shipped() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
     }
 
     #[test]

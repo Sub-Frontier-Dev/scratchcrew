@@ -29,8 +29,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::Config;
 use scratchcrew_base::guard;
+use scratchcrew_config::config::Config;
 use stats::{Counts, Stats};
 use store::{Limits, Meta, Store};
 

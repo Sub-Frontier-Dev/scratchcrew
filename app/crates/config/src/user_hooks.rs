@@ -44,7 +44,7 @@ impl WorkerHook {
         WORKER_HOOK_SECS
     }
 
-    pub(crate) fn applies_to(&self, role: &str) -> bool {
+    pub fn applies_to(&self, role: &str) -> bool {
         self.roles.is_empty() || self.roles.iter().any(|r| r == role)
     }
 }

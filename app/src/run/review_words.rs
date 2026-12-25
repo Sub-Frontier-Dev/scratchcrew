@@ -2,7 +2,7 @@
 //! `scratchcrew status`, and the line at the end of a run that names the next step. This module owns
 //! these texts. Users: `scratchcrew run` at its end and `scratchcrew status`.
 
-use crate::config::Config;
+use scratchcrew_config::config::Config;
 
 /// The lines of `scratchcrew status` that the settings of `config` decide alone.
 pub fn lines(config: &Config) -> [String; 5] {
@@ -15,14 +15,16 @@ pub fn lines(config: &Config) -> [String; 5] {
     ]
 }
 
-pub fn tests(tests: crate::config::Tests) -> &'static str {
+pub fn tests(tests: scratchcrew_config::config::Tests) -> &'static str {
     match tests {
-        crate::config::Tests::Full => "full: the planner and the reviewers ask for the tests that the specification needs",
-        crate::config::Tests::Lean => "lean: the tests of the changed behavior, as the project writes its tests, and no new test tooling unless the specification demands it",
+        scratchcrew_config::config::Tests::Full => "full: the planner and the reviewers ask for the tests that the specification needs",
+        scratchcrew_config::config::Tests::Lean => {
+            "lean: the tests of the changed behavior, as the project writes its tests, and no new test tooling unless the specification demands it"
+        }
     }
 }
 
-pub fn task_reviews(review: &crate::config::ReviewSettings) -> &'static str {
+pub fn task_reviews(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
     if review.task_reviews {
         "on: scratchcrew run has a task-reviewer review the change of each task after its check"
     } else {
@@ -30,7 +32,7 @@ pub fn task_reviews(review: &crate::config::ReviewSettings) -> &'static str {
     }
 }
 
-pub fn final_review(review: &crate::config::ReviewSettings) -> &'static str {
+pub fn final_review(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
     if review.final_review {
         "on: start one final-reviewer after the last iteration"
     } else {
@@ -40,7 +42,7 @@ pub fn final_review(review: &crate::config::ReviewSettings) -> &'static str {
 
 /// What the review of an iteration does, for the line of `scratchcrew status` and the last line of `scratchcrew
 /// run`. `scratchcrew delegate` tells the reviewer itself.
-pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str {
+pub fn iteration_review(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
     match (review.iteration_runs_product, review.final_review) {
         (true, _) => "runs the product too: the acceptance tests, the commands of the checklist and scenarios of its own",
         (false, true) => "reads the merged change against the plan and the specification and runs nothing. The final review runs the product",
@@ -49,8 +51,8 @@ pub fn iteration_review(review: &crate::config::ReviewSettings) -> &'static str 
 }
 
 /// When the review of an iteration runs and what it does, for the line of `scratchcrew status`.
-pub fn iteration_review_line(review: &crate::config::ReviewSettings) -> String {
-    use crate::config::IterationReview;
+pub fn iteration_review_line(review: &scratchcrew_config::config::ReviewSettings) -> String {
+    use scratchcrew_config::config::IterationReview;
     let does = iteration_review(review);
     let small = scratchcrew_plan::skeleton::SMALL_PLAN_TASKS;
     match (review.iteration_review, review.final_review) {
@@ -64,7 +66,7 @@ pub fn iteration_review_line(review: &crate::config::ReviewSettings) -> String {
 }
 
 /// The step after the tasks of a plan of this many tasks are merged, for the last line of `scratchcrew run`.
-pub fn after_tasks(review: &crate::config::ReviewSettings, tasks: usize) -> String {
+pub fn after_tasks(review: &scratchcrew_config::config::ReviewSettings, tasks: usize) -> String {
     if review.reviews_iteration(tasks) {
         return format!("Next: the review of the iteration, with the plan and the staged change. It {}.", iteration_review(review));
     }
@@ -76,8 +78,8 @@ pub fn after_tasks(review: &crate::config::ReviewSettings, tasks: usize) -> Stri
     }
 }
 
-fn plan_review(plan: &crate::config::PlanSettings) -> String {
-    let alternative = crate::roles::SECOND_REVIEWER;
+fn plan_review(plan: &scratchcrew_config::config::PlanSettings) -> String {
+    let alternative = scratchcrew_config::roles::SECOND_REVIEWER;
     let who = match (plan.second_reviewer, plan.second_reviewer_every_round) {
         (true, true) => format!("plan-reviewer and {alternative} at the same time in every round"),
         (true, false) => format!("plan-reviewer and {alternative} at the same time in the first round, then the plan-reviewer alone"),
@@ -93,7 +95,7 @@ mod tests {
 
     #[test]
     fn the_status_names_the_reviewers_of_a_plan_and_its_rounds() {
-        let mut plan = crate::config::PlanSettings::default();
+        let mut plan = scratchcrew_config::config::PlanSettings::default();
         assert_eq!(plan_review(&plan), "plan-reviewer only, at most 5 rounds of review and revision of one plan");
         plan.second_reviewer_every_round = true;
         assert!(plan_review(&plan).starts_with("plan-reviewer only, as second_reviewer_every_round needs second_reviewer"));
@@ -104,34 +106,34 @@ mod tests {
         );
         plan.second_reviewer_every_round = true;
         assert!(plan_review(&plan).starts_with("plan-reviewer and reviewer-alternative at the same time in every round,"));
-        let config: crate::config::Config = toml::from_str("[plan]\nsecond_reviewer = true\nsecond_reviewer_every_round = true\n").unwrap();
+        let config: scratchcrew_config::config::Config = toml::from_str("[plan]\nsecond_reviewer = true\nsecond_reviewer_every_round = true\n").unwrap();
         assert!(config.plan.second_reviewer_every_round, "the table of scratchcrew.toml sets it");
-        assert!(!crate::config::PlanSettings::default().second_reviewer_every_round, "off by default");
+        assert!(!scratchcrew_config::config::PlanSettings::default().second_reviewer_every_round, "off by default");
     }
 
     #[test]
     fn the_status_says_which_reviews_are_on() {
-        let mut review = crate::config::ReviewSettings::default();
+        let mut review = scratchcrew_config::config::ReviewSettings::default();
         assert!(task_reviews(&review).starts_with("on:") && final_review(&review).starts_with("on:"), "on by default");
         (review.task_reviews, review.final_review) = (false, false);
         assert!(task_reviews(&review).starts_with("off:") && final_review(&review).starts_with("off:"));
-        let config: crate::config::Config = toml::from_str("[review]\ntask_reviews = false\nfinal_review = false\n").unwrap();
+        let config: scratchcrew_config::config::Config = toml::from_str("[review]\ntask_reviews = false\nfinal_review = false\n").unwrap();
         assert!(!config.review.task_reviews && !config.review.final_review, "the table of scratchcrew.toml sets them");
     }
 
     #[test]
     fn the_tests_are_full_unless_the_setting_asks_for_lean_ones() {
-        let config = crate::config::Config::default();
-        assert_eq!(config.plan.tests, crate::config::Tests::Full);
+        let config = scratchcrew_config::config::Config::default();
+        assert_eq!(config.plan.tests, scratchcrew_config::config::Tests::Full);
         assert!(tests(config.plan.tests).starts_with("full:"));
-        let config: crate::config::Config = toml::from_str("[plan]\ntests = \"lean\"\n").unwrap();
+        let config: scratchcrew_config::config::Config = toml::from_str("[plan]\ntests = \"lean\"\n").unwrap();
         assert!(tests(config.plan.tests).starts_with("lean:"), "the table of scratchcrew.toml sets it");
-        assert!(toml::from_str::<crate::config::Config>("[plan]\ntests = \"none\"\n").is_err(), "an unknown word is an error");
+        assert!(toml::from_str::<scratchcrew_config::config::Config>("[plan]\ntests = \"none\"\n").is_err(), "an unknown word is an error");
     }
 
     #[test]
     fn a_small_plan_goes_to_the_final_review_without_a_review_of_its_iteration() {
-        use crate::config::{IterationReview, ReviewSettings};
+        use scratchcrew_config::config::{IterationReview, ReviewSettings};
         let small = scratchcrew_plan::skeleton::SMALL_PLAN_TASKS;
         let review = ReviewSettings::default();
         let cases = [(1, false), (small, false), (small + 1, true), (40, true)];
@@ -156,14 +158,14 @@ mod tests {
         let alone = ReviewSettings { final_review: false, ..never };
         assert!(after_tasks(&alone, 40).starts_with("Next: your report."), "{}", after_tasks(&alone, 40));
 
-        let config: crate::config::Config = toml::from_str("[review]\niteration_review = \"always\"\n").unwrap();
+        let config: scratchcrew_config::config::Config = toml::from_str("[review]\niteration_review = \"always\"\n").unwrap();
         assert_eq!(config.review.iteration_review, IterationReview::Always, "the table of scratchcrew.toml sets it");
-        assert!(toml::from_str::<crate::config::Config>("[review]\niteration_review = \"sometimes\"\n").is_err(), "an unknown word is an error");
+        assert!(toml::from_str::<scratchcrew_config::config::Config>("[review]\niteration_review = \"sometimes\"\n").is_err(), "an unknown word is an error");
     }
 
     #[test]
     fn the_review_of_an_iteration_runs_the_product_only_when_the_setting_asks() {
-        let mut review = crate::config::ReviewSettings::default();
+        let mut review = scratchcrew_config::config::ReviewSettings::default();
         assert!(iteration_review(&review).contains("runs nothing"), "off by default");
         review.iteration_runs_product = true;
         assert!(iteration_review(&review).starts_with("runs the product"));
@@ -171,7 +173,7 @@ mod tests {
         assert!(iteration_review(&review).starts_with("runs the product"));
         review.iteration_runs_product = false;
         assert!(iteration_review(&review).contains("no review runs the product"), "{}", iteration_review(&review));
-        let config: crate::config::Config = toml::from_str("[review]\niteration_runs_product = true\n").unwrap();
+        let config: scratchcrew_config::config::Config = toml::from_str("[review]\niteration_runs_product = true\n").unwrap();
         assert!(config.review.iteration_runs_product, "the table of scratchcrew.toml sets it");
     }
 }

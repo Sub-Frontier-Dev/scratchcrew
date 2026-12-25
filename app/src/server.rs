@@ -20,13 +20,13 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::browser::{self, Pool};
-use crate::config::Config;
 use crate::fetch::{self, Fetcher, Outcome, Page, Unread};
 use crate::index::{self, Indexer};
 use crate::reach::{self, Reach};
 use crate::search::{self, Query, Search};
 use scratchcrew_base::guard::Guard;
 use scratchcrew_base::scope::{self, Caller};
+use scratchcrew_config::config::Config;
 
 pub struct App {
     token: String,

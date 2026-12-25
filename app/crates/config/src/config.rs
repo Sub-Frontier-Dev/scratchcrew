@@ -537,8 +537,8 @@ impl Default for Config {
             challenge_settle_secs: Config::DEFAULT_CHALLENGE_SETTLE_SECS,
             search_min_interval_ms: Config::DEFAULT_SEARCH_MIN_INTERVAL_MS,
             notify: true,
-            deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../deploy"),
-            worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"),
+            deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deploy"),
+            worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"),
             llm: Llm::default(),
             roles: BTreeMap::new(),
             endpoints: BTreeMap::new(),
@@ -655,7 +655,7 @@ mod tests {
     fn unknown_setting_is_an_error() {
         assert!(toml::from_str::<Config>("alow_hosts = []").is_err());
         // Each settings file that the repository offers to copy is read without an error.
-        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples");
         let offered: Vec<PathBuf> =
             std::fs::read_dir(&examples).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("scratchcrew-"))).collect();
         assert!(offered.len() >= 4, "{offered:?}");

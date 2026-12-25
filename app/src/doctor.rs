@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::config::Config;
 use crate::index::program::{self, Found};
-use crate::roles::{self, Role};
 use crate::sandbox::View;
+use scratchcrew_config::config::Config;
+use scratchcrew_config::roles::{self, Role};
 
 const FAILED: i32 = 1;
 
@@ -259,8 +259,8 @@ fn endpoints(config: &Config) -> (Vec<Endpoint>, Vec<Check>) {
 }
 
 /// What the documentation index may ask context7, as this sends names of libraries to others.
-fn context7_check(docs: &crate::config::DocsSettings, has_key: bool) -> Check {
-    use crate::config::Context7;
+fn context7_check(docs: &scratchcrew_config::config::DocsSettings, has_key: bool) -> Check {
+    use scratchcrew_config::config::Context7;
     let key = if has_key { "with a key" } else { "without a key, so it allows only few requests" };
     let note = match docs.context7 {
         Context7::Off => "off. A library that no other source describes stays without documentation. See context7 in docs/code-index.md".into(),

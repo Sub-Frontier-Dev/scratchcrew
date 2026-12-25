@@ -225,7 +225,7 @@ fn helper_id(session: &str) -> String {
 
 /// The role of a helper from the tool that started it. A tool of no built-in role stands for itself.
 fn helper_role(tool: &str) -> String {
-    let role = crate::roles::BUILT_IN.iter().find(|role| crate::crewhand::start_tool(role) == tool);
+    let role = scratchcrew_config::roles::BUILT_IN.iter().find(|role| crate::crewhand::start_tool(role) == tool);
     role.map_or_else(|| tool.to_string(), |role| role.to_string())
 }
 

@@ -12,9 +12,9 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::Config;
 use crate::plan_facts::{Proofs, with_proofs};
 use crate::stages::{STAGE_VAR, Stage};
+use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::PlanRole;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 use scratchcrew_plan::skeleton::{Choice, Form};

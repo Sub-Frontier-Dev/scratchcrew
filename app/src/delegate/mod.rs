@@ -25,14 +25,15 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use crate::config::{Config, ORCHESTRATOR_KEYS};
 use crate::events::{self, Event};
 use crate::harness::{self, Mode};
-use crate::{review_task, roles};
+use crate::review_task;
 use scratchcrew_base::git::{self, TreeKind};
 use scratchcrew_base::prompts::{self, Files};
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
+use scratchcrew_config::config::{Config, ORCHESTRATOR_KEYS};
+use scratchcrew_config::roles;
 use settings::Settings;
 use stop::{Guard, Leftovers};
 use turns::{Harness, Session};
@@ -203,10 +204,10 @@ fn first_vars(config: &Config, repo: &Path, scratchcrew: &Path) -> Result<Vars> 
         vars.remove(name);
     }
     let dir = scratchcrew_base::paths::config_dir()?;
-    let file = crate::config::token_file(&dir);
+    let file = scratchcrew_config::config::token_file(&dir);
     if file.is_file() {
         // It opens the code index of this repository only.
-        let token = crate::config::load_or_create_token(&dir)?;
+        let token = scratchcrew_config::config::load_or_create_token(&dir)?;
         vars.set("SCRATCHCREW_TOKEN", scratchcrew_base::scope::token(&token, &crate::index::git_home(repo)?));
     } else {
         eprintln!("warning: no {}, so the worker has no web tools. Run: scratchcrew serve", file.display());

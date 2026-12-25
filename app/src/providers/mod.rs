@@ -107,7 +107,7 @@ pub fn of_user() -> Result<Providers> {
 /// The index of the settings with the providers of `of_user`. This is the one place that joins
 /// the code index, which knows no language, with the providers. Each command that needs the
 /// index of the user calls it.
-pub fn indexer(config: &crate::config::Config) -> Result<Indexer> {
+pub fn indexer(config: &scratchcrew_config::config::Config) -> Result<Indexer> {
     Indexer::of(config, of_user()?)
 }
 

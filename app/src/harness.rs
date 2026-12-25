@@ -230,7 +230,7 @@ pub fn check_work_folder(worker: &Worker, work: &Path) -> Result<()> {
 
 /// Writes the config of crewhand for this worker into its run folder, and gives the command line that
 /// starts it. `vars` are the variables that crewhand gets.
-pub async fn launch(config: &crate::config::Config, worker: &Worker, work: &Path, vars: &Vars) -> Result<Launch> {
+pub async fn launch(config: &scratchcrew_config::config::Config, worker: &Worker, work: &Path, vars: &Vars) -> Result<Launch> {
     check_work_folder(worker, work)?;
     let switches = Switches::from_env()?;
     let scratchcrew = scratchcrew_base::procs::own_program().context("cannot name the program scratchcrew")?;

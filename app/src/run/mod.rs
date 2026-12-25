@@ -36,16 +36,16 @@ use anyhow::{Context, Result, bail};
 
 use std::sync::Arc;
 
-use crate::config::Config;
 use crate::events::Event;
 use crate::index::Indexer;
 use crate::review_task;
-use crate::roles::Role;
 use check_end::CheckEnd;
 use decide::Decisions;
 use folder::RunFolder;
 use scratchcrew_base::clock::now;
 use scratchcrew_base::git;
+use scratchcrew_config::config::Config;
+use scratchcrew_config::roles::Role;
 use scratchcrew_plan::plan::{self, PlanTask};
 use scratchcrew_plan::report::{self, Outcome};
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
@@ -116,7 +116,7 @@ fn home_folder() -> PathBuf {
 
 const PLAN_ROLES: [&str; 4] = [plan::ROLES[0], plan::ROLES[1], plan::ROLES[2], REVIEW_ROLE];
 
-const REVIEW_ROLE: &str = crate::roles::TASK_REVIEWER;
+const REVIEW_ROLE: &str = scratchcrew_config::roles::TASK_REVIEWER;
 
 /// The most workers at once by default: the sum of the `parallel` settings of the roles. A role
 /// without one sets no limit. The plan does not size itself by workers: ready tasks wait here, and
@@ -662,7 +662,7 @@ impl Runner<'_> {
                 *counts.entry(role.clone()).or_default() += 1;
             }
             for (role, count) in counts {
-                let choice = crate::schedule::choose(self.config, &role, count, false).await?;
+                let choice = scratchcrew_config::schedule::choose(self.config, &role, count, false).await?;
                 models.insert(role, choice.model);
             }
         }

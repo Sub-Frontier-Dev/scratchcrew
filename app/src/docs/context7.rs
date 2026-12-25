@@ -13,10 +13,10 @@ use url::Url;
 
 use super::choice::Pick;
 use super::{Group, repository};
-use crate::config::Context7;
 use crate::index::provider::{self, Origin};
 use crate::index::{self, Indexer};
 use scratchcrew_base::clock::now_secs;
+use scratchcrew_config::config::Context7;
 
 const SERVICE: &str = "https://context7.com";
 const LONGEST: Duration = Duration::from_secs(15);

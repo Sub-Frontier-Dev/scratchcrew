@@ -14,11 +14,11 @@ use crewhand_protocol::config::{Permission, Runner, RunnerName};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::config::Config;
-use crate::roles::Role;
-use crate::schedule::Choice;
 use scratchcrew_base::prompts::{Code, Files, Parts, Persona};
 use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_config::config::Config;
+use scratchcrew_config::roles::Role;
+use scratchcrew_config::schedule::Choice;
 
 const PROVIDER: &str = "router";
 
@@ -141,7 +141,7 @@ struct Model {
     #[serde(skip_serializing_if = "Option::is_none")]
     endpoint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_history: Option<crate::roles::ReasoningHistory>,
+    reasoning_history: Option<scratchcrew_config::roles::ReasoningHistory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_field: Option<String>,
 }
@@ -327,7 +327,7 @@ fn endpoint(config: &Config, parallel: Option<u32>) -> Endpoint {
         field: THINKING_BUDGET_FIELD,
         by_effort: [("minimal", b.minimal), ("low", b.low), ("medium", b.medium), ("high", b.high)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
     });
-    let server = crate::config::Server {
+    let server = scratchcrew_config::config::Server {
         base_url: llm.base_url.clone(),
         api_key_env: llm.api_key_env.clone(),
         headers: llm.headers.clone(),
@@ -336,11 +336,11 @@ fn endpoint(config: &Config, parallel: Option<u32>) -> Endpoint {
         send_store: llm.send_store,
         idle_timeout_secs: llm.idle_timeout_secs,
     };
-    let idle_timeout_ms = crate::config::idle_secs(&llm.base_url, llm.idle_timeout_secs, !llm.scheduler.is_empty()) * 1000;
+    let idle_timeout_ms = scratchcrew_config::config::idle_secs(&llm.base_url, llm.idle_timeout_secs, !llm.scheduler.is_empty()) * 1000;
     Endpoint { parallel, thinking_budget, idle_timeout_ms, ..named(PROVIDER, &server) }
 }
 
-fn named(name: &str, server: &crate::config::Server) -> Endpoint {
+fn named(name: &str, server: &scratchcrew_config::config::Server) -> Endpoint {
     Endpoint {
         name: name.to_string(),
         base_url: server.base_url.trim_end_matches('/').to_string(),
@@ -349,7 +349,7 @@ fn named(name: &str, server: &crate::config::Server) -> Endpoint {
         extra_body: server.extra_body.clone(),
         session_header: server.session_header.clone(),
         send_store: server.send_store,
-        idle_timeout_ms: crate::config::idle_secs(&server.base_url, server.idle_timeout_secs, false) * 1000,
+        idle_timeout_ms: scratchcrew_config::config::idle_secs(&server.base_url, server.idle_timeout_secs, false) * 1000,
         parallel: None,
         retry: Retry { max: RETRIES, first_delay_ms: RETRY_FIRST_DELAY_MS, max_delay_ms: RETRY_MAX_DELAY_MS },
         thinking_budget: None,
@@ -549,7 +549,7 @@ pub struct Setup<'a> {
     /// SCRATCHCREW_SANDBOX_OWN of the worker.
     pub own: &'a str,
     /// The hooks of the user in `[hooks]` of scratchcrew.toml.
-    pub user_hooks: &'a [crate::user_hooks::WorkerHook],
+    pub user_hooks: &'a [scratchcrew_config::user_hooks::WorkerHook],
     /// The setting `command_wait_secs` of `[worker]`.
     pub command_wait_secs: Option<u32>,
 }

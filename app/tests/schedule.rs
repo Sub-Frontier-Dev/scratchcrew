@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::{Json, Router, routing::post};
-use scratchcrew::config::Config;
-use scratchcrew::schedule::{Choice, choose, given};
-use scratchcrew::{crewhand, roles::Role};
+use scratchcrew::crewhand;
 use scratchcrew_base::prompts::{Code, Files, Persona};
+use scratchcrew_config::config::Config;
+use scratchcrew_config::roles::Role;
+use scratchcrew_config::schedule::{Choice, choose, given};
 use serde_json::{Value, json};
 
 /// A scheduler that gives the replies one after another and records each demand.
@@ -264,7 +265,7 @@ async fn thinking_budgets_go_into_the_endpoint_only_when_set() {
     let endpoint = part(&config, &planner, &[], &main, None, &[])["endpoint"].clone();
     assert!(endpoint.get("thinking_budget").is_none());
 
-    config.llm.thinking_budgets = Some(scratchcrew::config::ThinkingBudgets { minimal: 500, low: 1000, medium: 3000, high: 6000 });
+    config.llm.thinking_budgets = Some(scratchcrew_config::config::ThinkingBudgets { minimal: 500, low: 1000, medium: 3000, high: 6000 });
     let endpoint = part(&config, &planner, &[], &main, None, &[])["endpoint"].clone();
     assert_eq!(endpoint["thinking_budget"], json!({"field": "thinking_token_budget", "by_effort": {"minimal": 500, "low": 1000, "medium": 3000, "high": 6000}}));
 }

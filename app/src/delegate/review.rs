@@ -75,7 +75,7 @@ fn review(worker: &Worker, report: &str, earlier: Option<&str>, round: u32) -> R
     std::fs::write(&file, review_task::of_worker(&worker.worker_dir, &of)?).with_context(|| format!("cannot write {}", file.display()))?;
     eprintln!("the harness reviews the change of the {} worker (review {round} of {ROUNDS})", worker.role());
     worker.left.hold();
-    let mut command: Command = super::command(&scratchcrew_base::procs::own_program()?, crate::roles::TASK_REVIEWER, &file);
+    let mut command: Command = super::command(&scratchcrew_base::procs::own_program()?, scratchcrew_config::roles::TASK_REVIEWER, &file);
     worker.vars.give(&mut command);
     command.env("START_COMMIT", &commit).env("CHANGE_BASE", format!("{commit}~1"));
     let done = command.current_dir(&worker.repo).stdin(Stdio::null()).output().context("cannot start the reviewer")?;

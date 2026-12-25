@@ -151,10 +151,8 @@ impl App {
         #[derive(Deserialize)]
         struct Input {
             url: String,
-            #[serde(default)]
-            start: usize,
-            max_chars: Option<usize>,
-            find: Option<String>,
+            #[serde(flatten)]
+            asked: fetch::Asked,
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
         // A worker that guesses the paths of source files gets errors, so the note goes on an error too.
@@ -163,13 +161,9 @@ impl App {
             .filter(|_| !index::memory::refuses_jobs(&self.index.tool))
             .map_or(String::new(), |fetch| format!("\n\n{}", fetch.hint()));
         let page = self.read_page(&input.url).await.map_err(|e| format!("{e}{hint}"))?;
-        let max = input.max_chars.unwrap_or(12_000).clamp(500, 40_000);
-        let (piece, next) = match input.find.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
-            Some(word) => (fetch::find(&page.text, word, max), None),
-            None => fetch::part(&page.text, input.start, max),
-        };
+        let (piece, more) = fetch::piece(&page, &input.asked);
         let body = format!("URL: {}\nTitle: {}\n\n{piece}", page.url, page.title);
-        let more = next.map_or(String::new(), |n| format!("\nMore text follows. Call web_fetch again with start={n}."));
+        let more = more.map_or(String::new(), |note| format!("\n{note}"));
         Ok(format!("Read with: {}\n{}{more}{hint}", page.via, browser::marked(&body)))
     }
 
@@ -650,12 +644,14 @@ fn own_tools() -> Vec<Tool> {
         ),
         tool(
             "web_fetch",
-            "Read one web page as Markdown. Uses a real browser by itself when the site needs one. If you look for one name on a long page, set find.",
+            "Read one web page as Markdown. Uses a real browser by itself when the site needs one. If you look for one name on a long page, set find. A file, such as source code, comes with line numbers: read a part of it with offset and limit.",
             json!({"type": "object", "required": ["url"], "properties": {
                 "url": {"type": "string", "description": "full address with http or https"},
                 "start": {"type": "integer", "description": "character to start at, for long pages"},
                 "find": {"type": "string", "description": "show only the places with this word or phrase, with their positions"},
-                "max_chars": {"type": "integer", "description": "default 12000"}
+                "max_chars": {"type": "integer", "description": "default 12000"},
+                "offset": {"type": "integer", "description": "first line, from 1. The answer then numbers its lines"},
+                "limit": {"type": "integer", "description": "most lines"}
             }}),
         ),
         tool(

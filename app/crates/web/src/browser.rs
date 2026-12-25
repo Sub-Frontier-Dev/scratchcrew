@@ -404,7 +404,7 @@ impl Pool {
             let base = final_url.clone();
             let (_, text) = tokio::task::spawn_blocking(move || fetch::extract(&html, &base)).await.map_err(|e| e.to_string())?;
             if fetch::challenge_marker(&title, &text).is_none() {
-                return Ok(Some(Page { url: final_url, title, text, via: "browser" }));
+                return Ok(Some(Page { url: final_url, title, text, via: "browser", form: fetch::Form::Markdown }));
             }
             if attempt == 0 {
                 tokio::time::sleep(self.settle).await;

@@ -320,7 +320,7 @@ fn named_test(file: &str) -> bool {
 
 /// True for a file that proves or describes a change and holds none of its behavior: a test or a
 /// document, by its folder, its name or its type.
-fn proves(file: &str) -> bool {
+pub(crate) fn proves(file: &str) -> bool {
     let path = std::path::Path::new(file);
     let document = path.extension().and_then(|e| e.to_str()).is_some_and(|e| DOCUMENT_TYPES.iter().any(|d| e.eq_ignore_ascii_case(d)));
     let in_tests = path.parent().is_some_and(|folder| folder.components().any(|c| c.as_os_str().to_str().is_some_and(|c| TEST_FOLDERS.contains(&c))));

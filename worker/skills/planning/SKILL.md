@@ -94,12 +94,12 @@ Write the section `## Design` before you decide the files and the tasks. It says
 
 - `Precedent:` the one or two places in the project that already do the same kind of work, with their files in code marks. Examples are a second variant of the same kind of backend, another setting of the same kind, or another command. Read them in the code. Write `none` and the reason for a new product, or if the project has nothing of the kind.
 - `Shape:` the change in a few sentences, in the terms of the precedent: what it copies, and where it differs. The tasks and their files do not belong here.
-- `New:` a list with one item for each type, setting or mechanism of the product that the change adds and the precedent does not have. One more variant in the form of the precedent is not new. Tests and documents are not listed. Write `none` if the change adds no such thing, and for a new product. Each item has three pieces:
+- `New:` a list with one item for each type, setting or mechanism of the product that the change adds and the precedent does not have. Each file of product code that the change creates belongs to an item: name the file or its type there. One more variant in the form of the precedent is an item too. Tests and documents are not listed. Write `none` if the change adds no such thing, and for a new product. Each item has three pieces:
   - the name,
   - in double quotes, word for word, the one sentence of the specification that demands it,
   - after the words `Without it:`, how the shape of the precedent meets that sentence without the new thing, and what is lost.
 
-A script refuses an item that misses one of the three pieces. The plan review reads each sentence in the specification.
+A script refuses an item that misses one of the three pieces. It also refuses a skeleton that creates a file of product code that no item names. The plan review reads each sentence in the specification.
 
 A sentence demands a thing only if the specification cannot be met without it. A wish demands nothing. A sentence with "ideally", "prefer", "if possible" or "as little as possible" asks for the best that the shape of the project allows. So does a summary of the goal by the person who wrote your task: quote the specification itself.
 

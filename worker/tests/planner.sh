@@ -51,6 +51,7 @@ grep -q '^- form: several parts: the checklist has 2 lines, which one coder task
   || fail "the plan does not name its form: $out"
 grep -q 'the skeleton misses its targets, round 1 of 2' "$dir/make.err" || fail "the skeleton did not go back: $(tail -5 "$dir/make.err")"
 grep -q 'not met: coder tasks with more than 3 files: 2' "$dir/make.err" || fail "the numbers of the skeleton are missing: $(cat "$dir/make.err")"
+grep -q 'not met: new files of product code that no item of `New:` names: `a.kt`, `b.kt`, `c.kt`, `d.kt`' "$dir/make.err" || fail "the new files that the design does not name are missing: $(cat "$dir/make.err")"
 ! grep -q 'round 2 of 2' "$dir/make.err" || fail "a corrected skeleton went back again"
 ! grep -q '^worktree: ' <<<"$out" || fail "scratchcrew plan make names the main checkout as a work tree: $(head -1 <<<"$out")"
 grep -q '^## Task 3: count users' <<<"$out" || fail "the tickets are not the report: $out"

@@ -11,7 +11,7 @@ The skeleton is one Markdown table with these columns, one row for each task:
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
 
-First write the design, as the part Design of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again.
+First write the design, as the part Design of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again. It also names each file of product code that your table creates and that no item of `New:` names.
 
 Then count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts:` above the table, and under it one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items. Two parts that name the same file are not apart, so the script counts them as one. A part that names only tests or documents counts as none. Code that tests stand on, such as the setup of an environment, is work: a part that is mostly such code counts.
 
@@ -36,6 +36,7 @@ For a plan with many parts, cut it as the planning method says: one base that fi
 - many tasks busy at once, as far as the independent parts allow
 - at most one task for each independent part, plus a few tasks that serve all parts, such as a base, a join or a spike. The plan can have half as many of these as it has parts, and always two
 - a design with a precedent in the project or `none`, a short shape, and for each new thing the quoted sentence that demands it and what the precedent does without it
+- no new file of product code that the list under `New:` does not name
 
 The tickets of the next step keep these targets. A plan that misses a target that its skeleton met is an error.
 

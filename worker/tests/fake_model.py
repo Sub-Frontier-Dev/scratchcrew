@@ -235,7 +235,9 @@ def reply(body):
         if "The fact `the tool is new` does not hold here" in last:
             return {"content": "Status: done\n\n" + facts}, tools
         if "Change the skeleton" in last:
-            return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
+            # The corrected skeleton names its one new file of product code under New.
+            named = head.replace("New: none", "New:\n- `UserService`: \"The service gives the number of the users.\" Without it: the repository has no caller that counts, so each caller counts by itself.")
+            return {"content": named + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
         # The first message of a new session ends with notes of the harness, so the step is in users.
         if "# The plan: one task" in users and "Your plan does not fit one task" not in users:
             return {"content": GOOD_PLAN}, tools

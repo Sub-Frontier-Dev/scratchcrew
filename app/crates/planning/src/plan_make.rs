@@ -168,12 +168,16 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
     let session = noted.id.clone();
     let mut parts = skeleton::parts(&report);
     let mut design = scratchcrew_plan::design::measure(&report);
-    let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>| {
-        let mut measures = skeleton::measure(&skeleton::parse(report), checklist, parts);
+    // The answer to a correction can hold the table alone, so the design of the last answer that stated one counts.
+    let mut design_text = report.clone();
+    let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>, design_text: &str| {
+        let rows = skeleton::parse(report);
+        let mut measures = skeleton::measure(&rows, checklist, parts);
         measures.push(design.clone().unwrap_or_else(scratchcrew_plan::design::missing));
+        measures.extend(scratchcrew_plan::design::measure_files(design_text, &rows, |file| Path::new(file).exists()));
         measures
     };
-    let mut measures = measured(&report, parts.as_ref(), &design);
+    let mut measures = measured(&report, parts.as_ref(), &design, &design_text);
     for round in 1..=ROUNDS {
         if measures.iter().all(|m| m.met) {
             break;
@@ -182,8 +186,11 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
         parts = skeleton::Parts::corrected(parts, skeleton::parts(&report));
-        design = scratchcrew_plan::design::measure(&report).or(design);
-        measures = measured(&report, parts.as_ref(), &design);
+        if let Some(again) = scratchcrew_plan::design::measure(&report) {
+            design = Some(again);
+            design_text = report.clone();
+        }
+        measures = measured(&report, parts.as_ref(), &design, &design_text);
     }
     eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
     let text = prompt(config, "plan-from-skeleton.md")?

@@ -24,22 +24,50 @@ pub struct Parts {
     pub check: Option<Check>,
 }
 
-/// The check of a task that the harness ran on the change, and that passed.
-#[derive(Debug, Default)]
+/// The check of a task that the harness ran on the change, and how it ended.
+#[derive(Debug, Default, Clone)]
 pub struct Check {
     pub command: String,
     /// The end of what the command printed.
     pub output: String,
+    pub end: Ended,
+}
+
+/// How a check that the harness ran before the review ended. Each end has its part of the template.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    #[default]
+    Passed,
+    Failed {
+        status: i32,
+    },
+    TimedOut {
+        minutes: u64,
+    },
+    /// It could not start, or a signal from outside stopped it. It says nothing about the code.
+    NoVerdict,
 }
 
 impl Check {
     /// The most bytes of the output that a review reads. The end holds the result of a test run.
     const MOST_OUTPUT: usize = 4000;
 
-    pub fn new(command: String, output: &str) -> Check {
+    pub fn new(command: String, output: &str, end: Ended) -> Check {
         let start = output.ceil_char_boundary(output.len().saturating_sub(Self::MOST_OUTPUT));
-        Check { command, output: output.get(start..).unwrap_or_default().to_string() }
+        Check { command, output: output.get(start..).unwrap_or_default().to_string(), end }
     }
+}
+
+/// The sentence of the part `check` on how the check ended, from its own part of the template.
+fn ended(template: &str, end: Ended) -> String {
+    let (part, fills) = match end {
+        Ended::Passed => ("check-passed", vec![]),
+        Ended::Failed { status } => ("check-failed", vec![("STATUS", status.to_string())]),
+        Ended::TimedOut { minutes } => ("check-timed-out", vec![("MINUTES", minutes.to_string())]),
+        Ended::NoVerdict => ("check-no-verdict", vec![]),
+    };
+    let fills: Vec<(&str, &str)> = fills.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    prompts::parts(template).into_iter().find(|(name, _)| *name == part).map(|(_, body)| prompts::fill(body, &fills).trim().to_string()).unwrap_or_default()
 }
 
 pub fn text(template: &str, parts: &Parts) -> String {
@@ -65,7 +93,10 @@ pub fn text(template: &str, parts: &Parts) -> String {
             },
             "task" => prompts::fill(body, &[("TASK", parts.task.trim_end()), ("REPORT", parts.report.trim_end())]),
             "check" => match &parts.check {
-                Some(check) => prompts::fill(body, &[("COMMAND", &scratchcrew_base::code_marks::wrap(&check.command)), ("OUTPUT", check.output.trim_end())]),
+                Some(check) => prompts::fill(
+                    body,
+                    &[("COMMAND", &scratchcrew_base::code_marks::wrap(&check.command)), ("END", &ended(template, check.end)), ("OUTPUT", check.output.trim_end())],
+                ),
                 None => continue,
             },
             _ => continue,
@@ -99,6 +130,8 @@ pub struct OfWorker<'a> {
     pub plan: Option<&'a Path>,
     pub task_no: Option<u64>,
     pub checklist: Option<&'a Path>,
+    /// The check of the task that the harness ran before this review.
+    pub check: Option<Check>,
 }
 
 pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
@@ -115,7 +148,7 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
     };
     let own = |text: &str| scratchcrew_plan::report::without_worktree_line(text).to_string();
     let parts = Parts {
-        check: None,
+        check: of.check.clone(),
         merged: false,
         of_plan: of.plan.is_some(),
         chain: false,
@@ -202,11 +235,27 @@ mod tests {
 
     #[test]
     fn the_check_of_a_review_keeps_the_end_of_a_long_output() {
-        assert_eq!(Check::new("c".into(), "3 tests\n").output, "3 tests\n");
-        assert_eq!(Check::new("c".into(), "").output, "");
+        assert_eq!(Check::new("c".into(), "3 tests\n", Ended::Passed).output, "3 tests\n");
+        assert_eq!(Check::new("c".into(), "", Ended::Passed).output, "");
         let long = "é".repeat(3000) + "BUILD SUCCESSFUL";
-        let kept = Check::new("c".into(), &long).output;
+        let kept = Check::new("c".into(), &long, Ended::Passed).output;
         assert!(kept.len() <= Check::MOST_OUTPUT && kept.ends_with("BUILD SUCCESSFUL") && kept.starts_with('é'), "{}", kept.len());
+    }
+
+    #[test]
+    fn the_check_of_a_review_says_how_it_ended() {
+        let of = |end| text(TEMPLATE, &Parts { check: Some(Check::new("make test".into(), "1 failed\n", end)), ..Parts::default() });
+        let cases = [
+            (Ended::Failed { status: 2 }, "It failed with exit status 2. A failed test"),
+            (Ended::TimedOut { minutes: 30 }, "It ran longer than 30 minutes, so the harness stopped it."),
+            (Ended::NoVerdict, "It could not run to its end because of the computer, so it says nothing about the code."),
+            (Ended::Passed, "It passed."),
+        ];
+        for (end, said) in cases {
+            let review = of(end);
+            assert!(review.contains(&format!("ran this command on the change: `make test`. {said}")), "{end:?}: {review}");
+            assert!(review.ends_with("```\n1 failed\n```\n") && !review.contains("{END}") && !review.contains("<!--"), "{end:?}: {review}");
+        }
     }
 
     #[test]
@@ -229,16 +278,16 @@ mod tests {
                 answers: Some("## Answer 1".into()),
                 task: "Use `{REPORT}` as a name.".into(),
                 report: "Status: done".into(),
-                check: Some(Check::new("make test".into(), "12 tests, 0 failed\n")),
+                check: Some(Check::new("make test".into(), "12 tests, 0 failed\n", Ended::Passed)),
             },
         );
-        assert!(full.ends_with("ran this command on the change, and it passed: `make test`. The end of its output:\n\n```\n12 tests, 0 failed\n```\n\nThis output is the proof that the command ran and passed. Do not ask the worker to show it again.\n"), "{full}");
+        assert!(
+            full.ends_with("ran this command on the change: `make test`. It passed. This output is the proof that the command ran and passed, so do not ask the worker to show it again. The end of its output:\n\n```\n12 tests, 0 failed\n```\n"),
+            "{full}"
+        );
         assert!(full.contains("A claim in the report is not proof. The change is merged already"), "{full}");
         for text in [&full, &plain] {
-            assert!(
-                text.contains("Review only this change.") && text.contains("Ask if the test would fail if the behavior were wrong."),
-                "the method is in every review task: {text}"
-            );
+            assert!(text.contains("Review only this change.") && text.contains("ask if it would fail if the behavior were wrong."), "the method is in every review task: {text}");
         }
         assert!(full.contains("This task joins the tasks 2, 3 of the plan. Their changes and this one together: `git diff abc123 HEAD`."));
         assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));

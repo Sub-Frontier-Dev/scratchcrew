@@ -60,6 +60,23 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
     Ok(status)
 }
 
+/// The time limit of a check that runs before the review of a worker: the default limit of a
+/// check of `scratchcrew run`, whose flag `--check-minutes` sets it there.
+pub const CHECK_MINUTES: u64 = 30;
+
+/// The exit status of `timeout` when the time limit stopped the command.
+pub const TIME_OVER: i32 = 124;
+
+/// Runs `scratchcrew check` as the check of a task of `role` runs: `command` in the work tree `work`
+/// of `repo`, stopped after `seconds`. Gives the exit status and all that it printed.
+pub fn limited(role: &str, (repo, work): (&Path, &Path), command: &str, seconds: u64) -> Result<(std::process::ExitStatus, String)> {
+    let mut limited = Command::new("timeout");
+    limited.args(["--kill-after=10", &seconds.to_string()]).arg(scratchcrew_base::procs::own_program()?).args(["check", "--role", role]);
+    limited.args([repo, work]).arg("--").arg(command);
+    let out = limited.stdin(std::process::Stdio::null()).output().context("cannot run timeout")?;
+    Ok((out.status, format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
+}
+
 /// The sandbox of the commands of a check: its runner, its work tree and the variables of its room.
 struct Sandbox {
     wrapper: PathBuf,

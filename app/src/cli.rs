@@ -15,7 +15,8 @@ Variables that a person may set:
                                  each ticket has the fields of its role. A plan with errors goes back once.
   REVIEW=1                       For a senior, coder or frontend worker: a task-reviewer reviews the change, and
                                  the same worker fixes the findings. At most two reviews. The result is under
-                                 \"Review of the harness\".
+                                 \"Review of the harness\". If the task has a line \"Check:\" with a command, the
+                                 harness runs it once before the first review, and the reviewer reads its result.
   SESSION_ID=ID                  Continue a stored session of the same work folder (experimental).
   RETRY=1                        Mark a second try at a task: the worker gets the next higher effort level.
   JOBS=N                         Tell a scheduler how many workers of this role start now.
@@ -640,7 +641,7 @@ pub(crate) struct RunArgs {
     #[arg(long, default_value_t = 2)]
     pub(crate) checks: u32,
     /// Stop a check command after this many minutes
-    #[arg(long, default_value_t = 30)]
+    #[arg(long, default_value_t = scratchcrew_worker::delegate::shell::CHECK_MINUTES)]
     pub(crate) check_minutes: u64,
     /// A check of the whole project, such as a linter, that runs after the Check of each task, in
     /// the same sandbox and before the merge. The run keeps it: a --resume without it keeps it, and

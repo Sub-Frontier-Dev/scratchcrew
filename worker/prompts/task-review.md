@@ -16,11 +16,13 @@ Review only this change.
 Other tasks build other parts of the application at the same time, and those parts may not exist yet. Do not judge or test them.
 
 <!-- part method -->
-You read and reason. Use commands only to read, such as `git diff` or `grep`. Do not build, do not run tests, and do not start the application. The worker ran its tests, and the check of the task runs them too.
+You read and reason. Use commands only to read, such as `git diff` or `grep`. Do not build, do not run tests, and do not start the application. The worker ran its tests, and the check of the task runs them too. If the harness ran the check, its result is at the end of this task.
 
-Your main question is: do the tests of the change prove its acceptance criteria?
-1. For each criterion, find the test that proves it, and read it.
-2. Ask if the test would fail if the behavior were wrong. If it would not, or if there is no test, write a `must fix`.
+Your main question is: do the tests of the change prove its acceptance criteria? Take each criterion in turn:
+1. Find the test that proves it. If there is none, write a `must fix` of its own that names the criterion. This holds also when its evidence line says `not verified`, and when another finding names the same code. Then go on to the next criterion.
+2. Read the test, and ask if it would fail if the behavior were wrong. If it would not, write a `must fix`.
+   - Answer by reading: the test fails on the code of before the change if it asserts the value that the change fixes, with an input that reaches the changed line. Do not trace the old code or a run of the test by hand.
+   - If reading cannot tell, write a `should fix` that names the test and why reading cannot tell.
 3. Try the inputs of rule 12 of the standards against the code and against the tests, as the step Correctness of the review method says.
 
 <!-- part chain -->
@@ -62,10 +64,16 @@ The worker got these findings and changed its work. Check each one first.
 <!-- part check -->
 ## The check of the harness
 
-After the work, the harness ran this command on the change, and it passed: {COMMAND}. The end of its output:
+After the work, the harness ran this command on the change: {COMMAND}. {END} The end of its output:
 
 ```
 {OUTPUT}
 ```
-
-This output is the proof that the command ran and passed. Do not ask the worker to show it again.
+<!-- part check-passed -->
+It passed. This output is the proof that the command ran and passed, so do not ask the worker to show it again.
+<!-- part check-failed -->
+It failed with exit status {STATUS}. A failed test or a failed build of the change is a `must fix`.
+<!-- part check-timed-out -->
+It ran longer than {MINUTES} minutes, so the harness stopped it. Its output shows how far it came.
+<!-- part check-no-verdict -->
+It could not run to its end because of the computer, so it says nothing about the code.

@@ -370,8 +370,11 @@ Goal: what must be true at the end
 Context: files, symbols, library projects, facts that you already know and where you read them
 Constraints: what must not change
 Acceptance criteria: numbered facts, each with a command and the result that counts as a pass
+Check: `<the one command that proves the acceptance criteria>`
 Report: changed files, output of the check, open problems
 ```
+
+A task that changes code has the line `Check`. The harness runs it before the review of the change, and the reviewer reads its result.
 
 The workers have their own rules and skills, so do not repeat them. If it helps, name a skill in the task: `debugging` or `writing-tests` for `coder` and `frontend`, and also `reviewing-changes`, `researching` or `planning` for `senior`.
 

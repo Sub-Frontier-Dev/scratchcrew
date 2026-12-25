@@ -407,7 +407,7 @@ Other variables go with one call of `scratchcrew delegate`:
 | `JOBS` | How many workers of this role start together, for a scheduler |
 | `CAN_WAIT=1` | The work can start later |
 | `RETRY=1` | A second try at a task. The worker gets the next higher effort level. |
-| `REVIEW=1` | A `task-reviewer` reviews the change, and the same worker fixes the findings |
+| `REVIEW=1` | A `task-reviewer` reviews the change, and the same worker fixes the findings. If the task has a `Check` line, the harness runs it once before the first review, and the reviewer reads its result. |
 | `PLAN=FILE` | The plan of the whole work, as background for the task |
 | `TASK_NO=N` | Take the section `## Task N` of the plan as the task |
 | `SESSION_ID=ID` | Continue a stored session |

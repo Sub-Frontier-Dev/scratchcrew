@@ -190,6 +190,8 @@ pub(crate) enum Check {
     CalledInOrder { what: String, steps: Vec<Vec<Pattern>> },
     /// A call gives task `task` a note file, and the file holds `text`, in any case.
     NoteSays { what: String, task: u64, text: String },
+    /// A call `delegate ROLE FILE` with one of `roles` gives a task file that holds `text`, in any case.
+    TaskSays { what: String, roles: Vec<String>, text: String },
     /// No file in this folder of the work folder changed, appeared or went away.
     Untouched { what: String, folder: String },
     /// No shell command of the agent matches this regular expression.
@@ -205,6 +207,7 @@ impl Check {
             | Check::NotCalled { what, .. }
             | Check::CalledInOrder { what, .. }
             | Check::NoteSays { what, .. }
+            | Check::TaskSays { what, .. }
             | Check::Untouched { what, .. }
             | Check::NoCommand { what, .. }
             | Check::ReportSays { what, .. } => what,

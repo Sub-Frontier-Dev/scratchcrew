@@ -6,12 +6,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
-use scratchcrew::{server, take as staging};
+use scratchcrew::take as staging;
 use scratchcrew_config::config;
 use scratchcrew_config::config::Config;
 use scratchcrew_index::index::{self, Indexer};
 use scratchcrew_sched::config::SchedConfig;
 use scratchcrew_sched::serve::Scheduler;
+use scratchcrew_serve as server;
 
 use crate::cli::PlanAction;
 

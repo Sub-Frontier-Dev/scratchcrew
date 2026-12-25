@@ -2705,6 +2705,7 @@ dependencies = [
  "scratchcrew-providers",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
+ "scratchcrew-serve",
  "scratchcrew-setup",
  "scratchcrew-testing",
  "scratchcrew-web",
@@ -2871,6 +2872,27 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "scratchcrew-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "rmcp",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-docs",
+ "scratchcrew-index",
+ "scratchcrew-setup",
+ "scratchcrew-web",
+ "scratchcrew-webcache",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 

@@ -1,0 +1,24 @@
+[package]
+name = "scratchcrew-skill-eval"
+description = "The scenario tests of the orchestrate skill, with the stand-in of scratchcrew that they give the agent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+regex.workspace = true
+scratchcrew-base.workspace = true
+scratchcrew-config.workspace = true
+scratchcrew-plan.workspace = true
+scratchcrew-run.workspace = true
+scratchcrew-worker.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

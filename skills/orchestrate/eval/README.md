@@ -10,7 +10,7 @@ The skill in `skills/orchestrate/SKILL.md` tells the orchestrating model what to
 - Each scenario has a world: a run folder with a plan, a specification and reports, and a repository. The world has phases. A reply can move the world to the next phase, for example from an escalation to the end of the run after a decision.
 - After the last turn, the checks of the scenario judge the calls and the commands. The checks of `common.toml` hold in every scenario: the agent changes no file of the repository, and it waits with `scratchcrew wait`, not with a sleep or a loop.
 
-The tests live here, next to the skill that they test. The program lives in `app/src/skill_eval`, because all logic of the project is in `app`. Its unit tests run in CI with `cargo test`. One of them is the contract test: it prints each canned reply with the real code of `scratchcrew` for the state that the reply names, and compares. So a change of an output of `scratchcrew` breaks the test, and the scenario gets the new text.
+The tests live here, next to the skill that they test. The program lives in the crate `app/crates/skill-eval`, because all logic of the project is in `app`. Its unit tests run in CI with `cargo test`. One of them is the contract test: it prints each canned reply with the real code of `scratchcrew` for the state that the reply names, and compares. So a change of an output of `scratchcrew` breaks the test, and the scenario gets the new text.
 
 ## Run them
 
@@ -54,4 +54,4 @@ A scenario is a TOML file in `scenarios`. It tests one rule of the skill. It has
 
 A reply with the shape `written` stands for a text that a model writes, such as the report of a worker behind `scratchcrew delegate` or the plan of `scratchcrew plan make`. The contract test has nothing to compare it with.
 
-Write `out` by hand or leave it wrong, and run `cargo test skill_eval`. The contract test prints the real text for the shape.
+Write `out` by hand or leave it wrong, and run `cargo test -p scratchcrew-skill-eval`. The contract test prints the real text for the shape.

@@ -28,7 +28,7 @@ const SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// The folder of the scenarios and the config of the agent, in this repository.
 pub(crate) fn eval_folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/orchestrate/eval")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/orchestrate/eval")
 }
 
 #[derive(Debug, Parser)]

@@ -2710,6 +2710,7 @@ dependencies = [
  "scratchcrew-sched",
  "scratchcrew-serve",
  "scratchcrew-setup",
+ "scratchcrew-skill-eval",
  "scratchcrew-testing",
  "scratchcrew-web",
  "scratchcrew-webcache",
@@ -2967,6 +2968,23 @@ dependencies = [
  "scratchcrew-docs",
  "scratchcrew-index",
  "scratchcrew-providers",
+]
+
+[[package]]
+name = "scratchcrew-skill-eval"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "regex",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-plan",
+ "scratchcrew-run",
+ "scratchcrew-worker",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

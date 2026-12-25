@@ -2,7 +2,14 @@
 //! `skill-eval`. Started as `scratchcrew`, it is the stand-in that replays the outputs of a scenario
 //! (`stand_in`). Else it runs crewhand as the orchestrator against that stand-in (`driver`) and
 //! grades the calls (`grade`). The contract test keeps each canned output equal to what the real
-//! command prints for the same state. This module owns the layout of the folder of an attempt.
+//! command prints for the same state. This crate owns the layout of the folder of an attempt.
+//!
+//! It uses the worker and the run loop only to hold its canned outputs against the real ones. No
+//! other crate uses it: its program `skill-eval` is a tool for the people who change the skill.
+
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
 
 #[cfg(test)]
 mod contract;

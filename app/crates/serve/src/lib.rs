@@ -1,4 +1,13 @@
 //! The MCP server that agents talk to.
+//!
+//! This crate owns the server of `scratchcrew serve`: which tools a worker gets by its token and
+//! its role, and the call of each tool. It joins the web tools, the code index and the docs, and
+//! decides nothing that belongs to one of them. The web cache gives it the rule of the source
+//! downloads. Its one user is the command `scratchcrew serve`.
+
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -836,7 +845,7 @@ mod tests {
             #[serde(alias = "text")]
             name: String,
         }
-        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let arguments = |value: Value| value.as_object().unwrap().clone();
         let missing = parse::<Input>(&worker_dir, arguments(json!({"project": "lib-a-1"}))).unwrap_err();
         assert!(missing.contains("missing field `name`") && missing.contains(r#"["project"]"#) && missing.contains("schema"), "{missing}");
@@ -849,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_repo_that_names_a_project_of_the_code_graph_gets_the_way_to_search_it() {
-        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let mine: std::collections::BTreeSet<String> = ["lib-maven-g.a-2.0.0".to_string(), "src-github.com-o-r-1.0".to_string(), "repo-a".to_string()].into();
         for (given, project) in [
@@ -871,7 +880,7 @@ mod tests {
 
     #[test]
     fn a_worker_reads_only_the_graph_projects_of_its_task() {
-        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let mine: std::collections::BTreeSet<String> = ["lib-x".to_string(), "repo-a".to_string()].into();
         let args = |v: Value| v.as_object().cloned().unwrap();
@@ -908,7 +917,7 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_nearest_projects_of_a_long_list_within_its_budget() {
-        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&worker_dir, part, text).unwrap();
         let args = |v: Value| v.as_object().cloned().unwrap();
         let mut many: std::collections::BTreeSet<String> = (0..120).map(|n| format!("home-agent-.cache-scratchcrew-worktrees-coder-{n:06x}")).collect();
@@ -962,7 +971,7 @@ mod tests {
 
     #[test]
     fn a_worker_gets_a_note_in_place_of_a_refused_index_job() {
-        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let worker = Caller::Repo("/w/.git".into());
         let refused = || anyhow::Error::from(Refused("stop it with `codebase-memory-mcp daemon stop`".into()));
         let note = failed_text(&worker_dir, &worker, refused());

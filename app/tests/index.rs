@@ -62,6 +62,26 @@ fn indexed(graph: &Folder) -> Vec<String> {
 /// Builds of one work tree at the same time each add their library to its list. None drops what
 /// another added: neither a library that the build names but takes only on request, nor one from
 /// a package registry.
+/// The indexer of a test: the graph program of the test, its cache, and the providers of one
+/// folder or none. A test names only what it needs more.
+fn indexer_of(graph: &Folder, cache: &Folder, providers: Option<&Folder>) -> Indexer {
+    Indexer {
+        tool: graph.program("graph", GRAPH),
+        cache: cache.0.clone(),
+        providers: providers.map(|folder| scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![folder.0.clone()] }).unwrap_or_default(),
+        background: None,
+        answer_within: None,
+        graph: Default::default(),
+        providers_for_workers: false,
+        sandbox: None,
+        worktrees: None,
+        caches: Default::default(),
+        secrets: Vec::new(),
+        online: Default::default(),
+        docs: None,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
@@ -77,21 +97,7 @@ async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
             named.join("\n")
         ),
     );
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let wanted = ["one", "two", "far", "near", "other"];
     let builds = wanted.map(|name| {
         let (indexer, tree) = (indexer.clone(), repo.0.clone());
@@ -118,21 +124,7 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
         let answer = format!(r#"{{"ecosystem":"{name}","name":"'"$3"'","version":"1","source":"{}"}}"#, library.0.display());
         providers.program(name, &format!("#!/bin/sh\nif [ \"$1\" = resolve ]; then echo '{answer}'; fi\nexit 0\n"));
     }
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let projects = |catalog: &scratchcrew::index::Catalog| catalog.libraries.iter().filter_map(|e| e.project.clone()).collect::<Vec<_>>();
     let one = indexer.build_from(&repo.0, &["qc".to_string()], Some("x"), None).await.unwrap();
     assert_eq!(projects(&one), ["lib-x-qc-1"]);
@@ -183,21 +175,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
         ),
     );
     providers.program("broken", "#!/bin/sh\necho 'it is broken' >&2\nexit 3\n");
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
 
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     let mut names = indexed(&graph);
@@ -263,21 +241,7 @@ async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_in
     zip.finish().unwrap();
     let line = format!(r#"{{"ecosystem":"x","name":"deep","version":"1","direct":false,"source":"{}"}}"#, archive.display());
     providers.program("x", &format!("#!/bin/sh\ncat <<'END'\n{line}\nEND\n"));
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
 
@@ -299,21 +263,7 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
     // A library that other libraries use, so the first index leaves it out.
     let line = format!(r#"{{"ecosystem":"x","name":"deep","version":"1","direct":false,"source":"{}"}}"#, archive.display());
     providers.program("x", &format!("#!/bin/sh\ncat <<'END'\n{line}\nEND\n"));
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
 
@@ -347,21 +297,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
         "x",
         &format!("#!/bin/sh\ncase \"$1\" in\nlist) cat {};;\nrelated) cat {};;\nbuild-files) printf 'build.x\\n*.lock\\nbad/path\\n';;\nesac\n", list.display(), related.display()),
     );
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(catalog.fresh.is_empty(), "the first index has no new libraries: {:?}", catalog.fresh);
     assert!(catalog.related.is_empty() && !catalog.text().contains("related libraries"));
@@ -422,21 +358,7 @@ async fn a_lookup_indexes_the_folder_of_a_partly_indexed_source_that_holds_the_n
     git(&work.0, &["tag", "-a", "v1", "-m", "first"]);
     git(&remote.0, &["clone", "--quiet", "--bare", &work.0.to_string_lossy(), "r.git"]);
     let url = format!("file://{}", remote.0.join("r.git").display());
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, None));
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
     let core = scratchcrew::index::source::with_path(whole, Some("core")).unwrap();
     indexer.index_source(&core).await.unwrap();
@@ -484,21 +406,7 @@ async fn a_lookup_of_the_server_answers_in_time_and_the_command_line_waits_for_t
     git(&work.0, &["tag", "-a", "v1", "-m", "first"]);
     git(&remote.0, &["clone", "--quiet", "--bare", &work.0.to_string_lossy(), "r.git"]);
     let url = format!("file://{}", remote.0.join("r.git").display());
-    let server = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: Default::default(),
-        background: None,
-        answer_within: Some(std::time::Duration::ZERO),
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let server = Arc::new(Indexer { answer_within: Some(std::time::Duration::ZERO), ..indexer_of(&graph, &cache, None) });
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
     server.index_source(&scratchcrew::index::source::with_path(whole, Some("core")).unwrap()).await.unwrap();
     let answer = server.fill("Helper", &server.sources()).await.expect("a folder to index").expect_err("no time to wait");
@@ -548,21 +456,7 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     let bare = remote.0.join("r.git");
     git(&remote.0, &["clone", "--quiet", "--bare", &work.0.to_string_lossy(), "r.git"]);
 
-    let indexer = Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    };
+    let indexer = indexer_of(&graph, &cache, None);
     let source = |reference: Option<&str>| Source {
         url: format!("file://{}", bare.display()),
         place: "example.org/team/server".into(),
@@ -656,21 +550,7 @@ async fn a_small_public_repository_is_indexed_at_a_tag() {
         return;
     }
     let (graph, cache) = (Folder::empty(), Folder::empty());
-    let indexer = Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    };
+    let indexer = indexer_of(&graph, &cache, None);
     let said = indexer.source("github.com/jonschlinkert/is-number@7.0.0", None).await.unwrap();
     assert!(said.contains("project `src-github.com-jonschlinkert-is-number-7.0.0`") && said.contains("98e8ff1da1a89f93d1397a24d7413ed15421c139"), "{said}");
     assert!(cache.0.join("src/src-github.com-jonschlinkert-is-number-7.0.0/index.js").is_file());
@@ -682,21 +562,7 @@ async fn a_small_public_repository_is_indexed_at_a_tag() {
 #[tokio::test]
 async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else() {
     let (graph, cache, repo, elsewhere) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(indexer_of(&graph, &cache, None));
     let lib = |name: &str| {
         cache.file(&format!("lib/{name}/A.java"), "class A {}");
         cache.file(&format!("lib/{name}.done"), "stamp");
@@ -792,21 +658,7 @@ async fn a_provider_for_workers_runs_in_their_sandbox_and_writes_through_no_link
         std::os::unix::fs::symlink(repo.0.join("kept"), cache.0.join("shared/x/shown")).unwrap();
         let line = format!(r#"{{"ecosystem":"x","name":"lib","version":"1","direct":true,"source":"{}","include":[".x"]}}"#, library.0.display());
         providers.program("x", &format!("#!/bin/sh\necho pwned > \"$SCRATCHCREW_CACHE/crates/pwned\" 2>/dev/null\necho pwned > \"$SCRATCHCREW_CACHE/shown/pwned\" 2>/dev/null\n[ \"$1\" = list ] && echo '{line}'\nexit 0\n"));
-        let indexer = Arc::new(Indexer {
-            tool: graph.program("graph", GRAPH),
-            cache: cache.0.clone(),
-            providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-            background: None,
-            answer_within: None,
-            graph: Default::default(),
-            providers_for_workers: for_workers,
-            sandbox: None,
-            worktrees: None,
-            caches: Default::default(),
-            secrets: Vec::new(),
-            online: Default::default(),
-            docs: None,
-        });
+        let indexer = Arc::new(Indexer { providers_for_workers: for_workers, ..indexer_of(&graph, &cache, Some(&providers)) });
         indexer.build(&repo.0, &[], None).await.unwrap();
         assert_eq!(indexed(&graph), ["lib-x-lib-1"], "for workers: {for_workers}");
         assert_eq!(victim.0.join("pwned").exists(), !for_workers, "for workers: {for_workers}, the write through the link");
@@ -839,20 +691,11 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
         "#!/bin/sh\n[ \"$1\" = list ] || exit 0\necho \"${SCRATCHCREW_BUILD_IN:-none}\" > \"$SCRATCHCREW_STATE/build\"\necho \"${CARGO_MANIFEST_DIR:-hidden}\" > \"$SCRATCHCREW_STATE/secret\"\necho pwned > \"$SCRATCHCREW_CACHE/checkout/pwned\" 2>/dev/null\nexit 0\n",
     );
     let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
         providers_for_workers: true,
-        sandbox: None,
         worktrees: Some(repo.join("worktrees")),
-        caches: Default::default(),
         // Any variable that this test process has.
         secrets: vec!["CARGO_MANIFEST_DIR".into()],
-        online: Default::default(),
-        docs: None,
+        ..indexer_of(&graph, &cache, Some(&providers))
     });
     let written = |name: &str| {
         let state = std::fs::read_dir(cache.0.join("state/x")).unwrap().next().unwrap().unwrap().path();
@@ -885,21 +728,7 @@ async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() 
         std::fs::create_dir_all(cache.0.join("state")).unwrap();
         std::os::unix::fs::symlink(&outside.0, cache.0.join("state/x")).unwrap();
         providers.program("x", "#!/bin/sh\nexit 0\n");
-        let indexer = Arc::new(Indexer {
-            tool: graph.program("graph", GRAPH),
-            cache: cache.0.clone(),
-            providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-            background: None,
-            answer_within: None,
-            graph: Default::default(),
-            providers_for_workers: for_workers,
-            sandbox: None,
-            worktrees: None,
-            caches: Default::default(),
-            secrets: Vec::new(),
-            online: Default::default(),
-            docs: None,
-        });
+        let indexer = Arc::new(Indexer { providers_for_workers: for_workers, ..indexer_of(&graph, &cache, Some(&providers)) });
         let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
         assert!(catalog.text().contains("link or a file"), "for workers: {for_workers}: {}", catalog.text());
         assert_eq!(std::fs::read_dir(&outside.0).unwrap().count(), 0, "for workers: {for_workers}, a folder was made through the link");
@@ -948,21 +777,7 @@ async fn the_build_code_of_a_worker_sees_no_home_folder_in_the_sandbox_of_the_pr
     git(&repo, &["worktree", "add", "-q", tree.to_str().unwrap()]);
     // A build file of the worker runs as the build tool does, and keeps what it sees of the home folder.
     providers.program("x", "#!/bin/sh\n[ -n \"$SCRATCHCREW_BUILD_IN\" ] || exit 0\nls -A \"$HOME\" > \"$SCRATCHCREW_BUILD_IN/seen\"\nexit 0\n");
-    let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: true,
-        sandbox: None,
-        worktrees: Some(root.0.join("worktrees")),
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    });
+    let indexer = Arc::new(Indexer { providers_for_workers: true, worktrees: Some(root.0.join("worktrees")), ..indexer_of(&graph, &cache, Some(&providers)) });
     indexer.build(&tree, &[], Some(&tree)).await.unwrap();
     let seen = std::fs::read_to_string(tree.join("seen")).expect("the build ran");
     for name in &private {

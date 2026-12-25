@@ -88,7 +88,7 @@ Keep the files of the run, such as `spec.md`, the goal, the checklist, the resea
 
 - Workers can read the folder of their task file, but nothing else of your home folder.
 - If workers must read a folder outside the repository, such as a reference project, add it to `read` in `[sandbox]` of `scratchcrew.toml` before you start them.
-- If a task names a hidden file, `scratchcrew delegate` does not start the worker and names the file.
+- If a task names a hidden file, `scratchcrew delegate` does not start the worker and names the file. A worker that continues a session starts and gets a note on the file.
 - Then move the file into the run folder, or add its folder, and start the worker again.
 
 #### Research

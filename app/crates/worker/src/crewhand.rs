@@ -137,6 +137,8 @@ struct ThinkingBudget {
 
 #[derive(Debug, Serialize)]
 struct Model {
+    /// The name that the agent or the helper role of this entry uses for it.
+    name: String,
     id: String,
     context_window: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -314,10 +316,11 @@ fn sent(send_store: &bool) -> bool {
     *send_store
 }
 
-fn model(id: &str, limits: &Role, resume_later: bool) -> Model {
+fn model(name: &str, id: &str, limits: &Role, resume_later: bool) -> Model {
     let (headroom_tokens, summary_max_tokens) = compaction_tokens(limits);
     let end_above_tokens = limits.compact_at_end_tokens.filter(|_| resume_later);
     Model {
+        name: name.to_string(),
         id: id.to_string(),
         context_window: limits.context_window,
         max_tokens: limits.max_tokens,
@@ -372,15 +375,15 @@ fn named(name: &str, server: &scratchcrew_config::config::Server) -> Endpoint {
 }
 
 pub fn models(m: &Models) -> Result<Part> {
-    let shared = shared_models(m.main, m.helpers);
-    let models = shared.iter().map(|(id, limits)| model(id, limits, m.resume_later)).collect();
-    let mut used: Vec<&str> = shared.iter().filter_map(|(_, limits)| limits.endpoint.as_deref()).collect();
+    let entries = role_entries(&m.persona.role, m.main, m.helpers);
+    let models = entries.iter().map(|(name, choice)| model(name, &choice.model, &choice.limits, m.resume_later)).collect();
+    let mut used: Vec<&str> = entries.iter().filter_map(|(_, choice)| choice.limits.endpoint.as_deref()).collect();
     used.sort_unstable();
     used.dedup();
     let endpoints: Vec<Endpoint> = used.iter().filter_map(|name| m.config.endpoints.get(*name).map(|server| named(name, server))).collect();
     let writes = m.persona.files == Files::Write;
     let agent = Agent {
-        model: m.main.model.clone(),
+        model: m.persona.role.clone(),
         effort: m.main.limits.effort.clone(),
         persona: persona_text(m.worker_dir, m.persona, m.loaded)?,
         skill_dirs: m.main_skills.map(Path::to_path_buf).into_iter().collect(),
@@ -391,9 +394,10 @@ pub fn models(m: &Models) -> Result<Part> {
         .helpers
         .iter()
         .zip(m.loaded)
-        .map(|((role, choice), (persona, skills))| HelperRole {
+        .zip(entries.iter().skip(1))
+        .map(|(((role, choice), (persona, skills)), (entry, _))| HelperRole {
             tool: start_tool(role),
-            model: choice.model.clone(),
+            model: entry.clone(),
             effort: choice.limits.effort.clone(),
             persona: m.web.map_or_else(|| persona.text.clone(), |web| format!("{}\n\n{web}", persona.text)),
             hide_tools: hidden_from(persona.code),
@@ -457,21 +461,17 @@ pub const RETRY_MAX_DELAY_MS: u64 = 60_000;
 /// The field of the request that carries the thinking budget, with `[llm] thinking_budgets`.
 pub const THINKING_BUDGET_FIELD: &str = "thinking_token_budget";
 
-/// One entry for each model of a worker and its helpers. Roles that share a model add their
-/// effort names to it, and the first role gives the other limits.
-pub fn shared_models<'a>(main: &'a Choice, helpers: &'a [Helper]) -> Vec<(&'a str, Role)> {
-    let mut shared: Vec<(&str, Role)> = vec![(&main.model, main.limits.clone())];
-    for (_, helper) in helpers {
-        match shared.iter_mut().find(|(model, _)| *model == helper.model) {
-            Some((_, limits)) => {
-                for (name, word) in &helper.limits.efforts {
-                    limits.efforts.entry(name.clone()).or_insert_with(|| word.clone());
-                }
-            }
-            None => shared.push((&helper.model, helper.limits.clone())),
-        }
+/// One model entry for the worker and one for each role of its helpers, in that order, each with
+/// the limits of its own role. The name of an entry is its role. A helper is an agent of its own,
+/// so it does not take the window or the output limit of the worker that starts it, also when both
+/// run on one model. A helper of the role of its worker gets a name of its own.
+pub fn role_entries<'a>(main_role: &str, main: &'a Choice, helpers: &'a [Helper]) -> Vec<(String, &'a Choice)> {
+    let mut entries = vec![(main_role.to_string(), main)];
+    for (role, helper) in helpers {
+        let name = if role == main_role { format!("{role}-helper") } else { role.clone() };
+        entries.push((name, helper));
     }
-    shared
+    entries
 }
 
 pub type Helper = (String, Choice);

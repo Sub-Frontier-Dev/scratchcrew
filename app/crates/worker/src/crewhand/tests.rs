@@ -135,7 +135,7 @@ reasoning_history = "drop"
     .unwrap();
     let written = serde_json::to_value(endpoint(&listed, None)).unwrap();
     assert_eq!((&written["session_header"], &written["session_body_fields"], &written["session_scope"]), (&json!(["x-a", "x-b"]), &json!(["prompt_cache_key"]), &json!("root")));
-    let coder = serde_json::to_value(super::model("coder", &Role::resolve(&listed, "coder").unwrap(), false)).unwrap();
+    let coder = serde_json::to_value(super::model("coder", "coder-model", &Role::resolve(&listed, "coder").unwrap(), false)).unwrap();
     assert_eq!(coder["reasoning_field"], json!(["reasoning_content", "reasoning"]), "a list stays a list");
     let wrong = toml::from_str::<Config>("[roles.coder]\nreasoning_field = [\"thoughts\"]\n").unwrap_err().to_string();
     assert!(wrong.contains("unknown variant `thoughts`"), "{wrong}");
@@ -153,6 +153,31 @@ reasoning_history = "drop"
     let unknown: Config = toml::from_str("[roles.coder]\nendpoint = \"nowhere\"\n").unwrap();
     let error = format!("{:#}", Role::resolve(&unknown, "coder").unwrap_err());
     assert!(error.contains("nowhere") && error.contains("[endpoints"), "{error}");
+}
+
+#[test]
+fn each_role_gets_its_own_model_entry_also_on_one_model() {
+    let config: Config = toml::from_str(
+        "[roles.planner]\nmodel = \"big\"\nmax_tokens = 128000\ncontext_window = 500000\n\
+         [roles.researcher]\nmodel = \"big\"\nmax_tokens = 16000\ncontext_window = 200000\n\
+         [roles.scout]\nmodel = \"small\"\nmax_tokens = 8000\n",
+    )
+    .unwrap();
+    let main = choice(&config, "planner");
+    let helpers: Vec<Helper> = ["researcher", "scout", "planner"].iter().map(|role| (role.to_string(), choice(&config, role))).collect();
+    let entries = role_entries("planner", &main, &helpers);
+    let written: Vec<Value> = entries.iter().map(|(name, choice)| serde_json::to_value(super::model(name, &choice.model, &choice.limits, false)).unwrap()).collect();
+    let short = |m: &Value| (m["name"].as_str().unwrap().to_string(), m["id"].as_str().unwrap().to_string(), m["max_tokens"].as_u64(), m["context_window"].as_u64());
+    assert_eq!(
+        written.iter().map(short).collect::<Vec<_>>(),
+        [
+            ("planner".to_string(), "big".to_string(), Some(128_000), Some(500_000)),
+            ("researcher".to_string(), "big".to_string(), Some(16_000), Some(200_000)),
+            ("scout".to_string(), "small".to_string(), Some(8000), written[2]["context_window"].as_u64()),
+            ("planner-helper".to_string(), "big".to_string(), Some(128_000), Some(500_000)),
+        ],
+        "a helper keeps the limits of its role, and a helper of the role of its worker has a name of its own"
+    );
 }
 
 #[test]

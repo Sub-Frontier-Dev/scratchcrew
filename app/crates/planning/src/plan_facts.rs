@@ -29,9 +29,10 @@ pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
 const SECONDS: u64 = 120;
 /// The most facts of a plan, so that the proofs end within minutes.
 const MOST: usize = 12;
-/// How long a proof that held stays good for the same commit. The computer can change in that
-/// time, such as an image that somebody removes, so the time is short.
-const KEPT_SECONDS: u64 = 3600;
+/// How long a proof that held stays good for the same commit, from the time when its command
+/// ran. The computer can change in that time, such as an image that somebody removes. The plan of
+/// a goal with its reviews and revisions takes up to two hours, and each of its calls reads the proofs.
+const KEPT_SECONDS: u64 = 7200;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fact {
@@ -191,11 +192,14 @@ pub struct Proofs<'a> {
     done: RefCell<HashMap<(String, String), Outcome>>,
     /// When each proof that held ran.
     held_at: RefCell<HashMap<(String, String), u64>>,
+    /// The time of now in seconds. A call of the plan check lasts for many minutes, so each proof
+    /// asks for it when its command ended.
+    clock: fn() -> u64,
 }
 
 impl<'a> Proofs<'a> {
     pub fn new(sandbox: Sandbox, run: Run<'a>) -> Proofs<'a> {
-        Proofs { run, sandbox, done: RefCell::default(), held_at: RefCell::default() }
+        Proofs { run, sandbox, done: RefCell::default(), held_at: RefCell::default(), clock: scratchcrew_base::clock::now_secs }
     }
 
     /// The proofs with those that held in an earlier call: their commands do not run again.
@@ -209,15 +213,15 @@ impl<'a> Proofs<'a> {
         proofs
     }
 
-    /// The proofs that held, to keep for a later call. One that ran in this call has the time `now`.
-    pub fn held(&self, now: u64) -> Vec<KeptProof> {
+    /// The proofs that held, to keep for a later call, each with the time when its command ran.
+    pub fn held(&self) -> Vec<KeptProof> {
         let held_at = self.held_at.borrow();
         let mut held: Vec<KeptProof> = self
             .done
             .borrow()
             .iter()
             .filter(|(_, outcome)| outcome.status == 0)
-            .map(|(key, outcome)| KeptProof { sandbox: key.0.clone(), command: key.1.clone(), output: outcome.output.clone(), at: held_at.get(key).copied().unwrap_or(now) })
+            .map(|(key, outcome)| KeptProof { sandbox: key.0.clone(), command: key.1.clone(), output: outcome.output.clone(), at: held_at.get(key).copied().unwrap_or_default() })
             .collect();
         held.sort_by(|a, b| (&a.command, &a.sandbox).cmp(&(&b.command, &b.sandbox)));
         held
@@ -229,6 +233,7 @@ impl<'a> Proofs<'a> {
             return Ok(known.clone());
         }
         let outcome = (self.run)(role, command)?;
+        self.held_at.borrow_mut().insert(key.clone(), (self.clock)());
         self.done.borrow_mut().insert(key, outcome.clone());
         Ok(outcome)
     }
@@ -312,7 +317,7 @@ pub fn with_proofs<T>(sandbox: &Sandbox, check: impl FnOnce(&Proofs) -> T) -> T 
     let proofs = Proofs::with_kept(sandbox.clone(), &run, kept);
     let checked = check(&proofs);
     if let (Some(repo), Some(commit)) = (repo, commit)
-        && let Err(error) = Kept::write(&repo, &commit, proofs.held(now))
+        && let Err(error) = Kept::write(&repo, &commit, proofs.held())
     {
         eprintln!("scratchcrew: cannot keep the proofs of the facts, so a later call proves them again: {error:#}");
     }
@@ -389,10 +394,15 @@ mod tests {
 
     #[test]
     fn a_proof_that_held_is_kept_for_a_later_call_and_a_failed_one_runs_again() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // The time of the test: a command takes time, and its proof gets the time of its end.
+        static NOW: AtomicU64 = AtomicU64::new(1000);
+        let clock: fn() -> u64 = || NOW.load(Ordering::Relaxed);
         let runs = RefCell::new(Vec::new());
         let fixed = RefCell::new(false);
         let run = |_: &str, command: &str| {
             runs.borrow_mut().push(command.to_string());
+            NOW.fetch_add(600, Ordering::Relaxed);
             match command {
                 "image" if !*fixed.borrow() => Ok(Outcome { status: 1, output: String::new() }),
                 "broken" => anyhow::bail!("no sandbox"),
@@ -403,24 +413,36 @@ mod tests {
             plan(&format!("{HEAD}| it builds | 1 | `build` | `ok` |\n| the image is there | 2 | `image` | status 0 |\n| a sandbox | 1 | `broken` | status 0 |\n{more}"))
         };
         // The first call of a plan runs each command.
-        let first = Proofs::new(Sandbox::default(), &run);
+        let first = Proofs { clock, ..Proofs::new(Sandbox::default(), &run) };
         first.check(&text(""), &mut Findings::default());
-        let held = first.held(1000);
-        assert_eq!(held.iter().map(|p| (p.command.as_str(), p.output.as_str(), p.at)).collect::<Vec<_>>(), [("build", "ok\n", 1000)], "only the proof that held");
+        let held = first.held();
+        assert_eq!(
+            held.iter().map(|p| (p.command.as_str(), p.output.as_str(), p.at)).collect::<Vec<_>>(),
+            [("build", "ok\n", 1600)],
+            "only the proof that held, with the time when its command ended"
+        );
         // A later call, after somebody loaded the image and the planner added a fact: the proof that
         // held does not run, the one that failed and the one that could not start run again, and so does the new one.
         *fixed.borrow_mut() = true;
         runs.borrow_mut().clear();
-        let later = Proofs::with_kept(Sandbox::default(), &run, held);
+        NOW.store(5000, Ordering::Relaxed);
+        let later = Proofs { clock, ..Proofs::with_kept(Sandbox::default(), &run, held) };
         let mut found = Findings::default();
         later.check(&text("| a new fact | 2 | `new` | status 0 |\n"), &mut found);
         assert_eq!(*runs.borrow(), ["image", "broken", "new"]);
         assert_eq!(found.errors, Vec::<String>::new());
-        let times: Vec<(String, u64)> = later.held(2000).into_iter().map(|p| (p.command, p.at)).collect();
-        assert_eq!(times, [("build".to_string(), 1000), ("image".to_string(), 2000), ("new".to_string(), 2000)], "a kept proof keeps its time");
+        let times: Vec<(String, u64)> = later.held().into_iter().map(|p| (p.command, p.at)).collect();
+        assert_eq!(
+            times,
+            [("build".to_string(), 1600), ("image".to_string(), 5600), ("new".to_string(), 6800)],
+            "a kept proof keeps its time, and each new one has the time of its own end, not that of the start of the call"
+        );
+        // A call that lasts longer than the proofs are kept: what it proved near its end still counts in the next call.
+        let late = Kept { commit: "abc".into(), proofs: later.held() }.good("abc", 5000 + KEPT_SECONDS + 700);
+        assert_eq!(late.into_iter().map(|p| p.command).collect::<Vec<_>>(), ["new"]);
         // A kept proof still answers to the expected text of its fact.
         let mut found = Findings::default();
-        Proofs::with_kept(Sandbox::default(), &run, later.held(2000)).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n")), &mut found);
+        Proofs::with_kept(Sandbox::default(), &run, later.held()).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n")), &mut found);
         assert!(found.errors[0].contains("`build` gave no `done`"), "{:?}", found.errors);
     }
 

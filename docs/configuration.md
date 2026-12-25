@@ -145,7 +145,7 @@ After a review, `scratchcrew run` sends the findings into the session of the wor
 
 ### Reasoning in the history
 
-A model that reasons sends its reasoning in a field of its answer. `reasoning_history = "keep"` sends the reasoning of earlier answers back with each request. `"drop"` leaves it out and makes each request smaller. Some APIs ask for it back when a request has tools. `reasoning_field` names the field that it goes back in, such as `reasoning_content`.
+A model that reasons sends its reasoning in a field of its answer. `reasoning_history = "keep"` sends the reasoning of earlier answers back with each request. `"drop"` leaves it out and makes each request smaller. Some APIs ask for it back when a request has tools. `reasoning_field` names the field that it goes back in, such as `reasoning_content`. A list, such as `["reasoning_content", "reasoning"]`, sends it in each field, for a router whose servers read different fields.
 
 ### Hooks of your own for workers
 
@@ -214,13 +214,16 @@ The server of every role that names no endpoint of its own.
 | `thinking_budgets` | none | A table with `minimal`, `low`, `medium` and `high`, in tokens |
 | `headers` | none | More HTTP headers, such as a `User-Agent` that a server asks for |
 | `extra_body` | none | Fields for each request body, such as `provider = { order = ["NAME"] }` for a router that should send all requests of a model to one provider, so that its prompt cache holds |
-| `session_header` | none | A header that gets the session of each request, for a server that routes by session |
+| `session_header` | none | A header that gets the session of each request, for a server that routes by session. A list, such as `["x-session-affinity", "x-session-id"]`, names several headers that each get it. |
+| `session_body_fields` | none | Fields of each request body that get the session, such as `["prompt_cache_key"]`, for a server that reads a cache key there. A field that the request already uses is refused. |
+| `session_scope` | `"own"` | Whose session a helper of a worker names: `"own"`, or `"root"` for the session of the worker that started it, so that a router keeps a worker and its helpers on one server. The file `docs/config.md` of crewhand says what each choice does to the prompt cache. |
+| `record_headers` | none | Headers of each answer, such as the id of a request, that the session of a worker records. They help to find out which server answered. |
 | `send_store` | `true` | Each request says `"store": false`, so that the server keeps no copy of the conversation. Set it to `false` for a server that refuses a field that it does not know |
 | `idle_timeout_secs` | 300 for `https`, else 1500 | How long a stream may send nothing before the worker asks again. A server behind a scheduler gets the longer value, because a request can wait for its model. |
 
 ### `[endpoints.NAME]`
 
-Another model server. It takes `base_url`, `api_key_env`, `headers`, `extra_body`, `session_header`, `send_store` and `idle_timeout_secs`, with the same meaning as in `[llm]`.
+Another model server. It takes `base_url`, `api_key_env`, `headers`, `extra_body`, `session_header`, `session_body_fields`, `session_scope`, `record_headers`, `send_store` and `idle_timeout_secs`, with the same meaning as in `[llm]`.
 
 ### `[roles.NAME]`
 
@@ -242,7 +245,8 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 | `time_limit_minutes` | `45` | The planned time of one task. When it has passed, a note tells the worker the time. It does not stop the worker. |
 | `hard_limit_minutes` | none | Stop a worker after this time. Its session stays, so that it can continue. |
 | `reasoning_history` | `"keep"` | `"keep"` or `"drop"` |
-| `reasoning_field` | the field of the server | The field that the reasoning goes back in |
+| `reasoning_field` | the field of the server | The field that the reasoning goes back in, or a list of fields that each get it |
+| `max_tokens_field` | the field of the harness | The request field of `max_tokens`: `"max_tokens"` or `"max_completion_tokens"`. Set it for a server that ignores the field that the harness sends, so that `max_tokens` has an effect. |
 | `compact_at_end_tokens` | none | Compact a longer history at the end of a turn |
 
 The harness makes a long history shorter before the context window is full. For this, scratchcrew keeps one eighth of the window free, and 65,536 tokens at most.

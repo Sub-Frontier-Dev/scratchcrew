@@ -24,7 +24,7 @@ If the design is wrong, report that first and leave out readability and comments
    - If the change adds a data store, are the tables normalized? They need keys, foreign keys, unique constraints and an index for each query, and no value that repeats in every row.
    - Is it more general than the task needs? The code must solve the problem of now.
 2. **Correctness.** Look for a wrong result, a crash, a missed case, or a caller that now breaks.
-   - Try the inputs of rule 12 of the standards on each piece of logic that stores, matches or counts data.
+   - Try the inputs of rule 12 of the standards on each piece of logic that the change adds or changes and that stores, matches or counts data. One input that fails is a finding for its kind. Then go on to the next kind, and do not look for more inputs of the same kind.
    - Try also zero, the last item, an error path, non-ASCII text, output in the order of a hash map, and two requests at the same time.
    - An expected error must not become a crash, such as a forced read of an empty value.
 3. **Task fit.** A part of the task is missing, or the change does more than the task asks. Check each changed file and each new behavior against rule 5 of the standards. A change that is not asked is a `should fix` whose fix removes it. If you cannot tell whether it is asked, name it in the report as a question, not as a finding.

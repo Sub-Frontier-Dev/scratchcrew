@@ -11,7 +11,7 @@ const MOST_BETWEEN: usize = 20;
 
 /// An answer of `get_code_snippet` with the comment above the definition, read from the file that the
 /// answer names. The answer stays as it is if there is none.
-pub fn added(answer: String) -> String {
+pub(crate) fn added(answer: String) -> String {
     if let Ok(Value::Object(mut fields)) = serde_json::from_str(&answer) {
         let found = fields.get("file_path").and_then(Value::as_str).zip(fields.get("start_line").and_then(Value::as_u64));
         let Some(comment) = found.and_then(|(file, line)| read(file, line)) else { return answer };

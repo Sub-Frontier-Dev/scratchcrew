@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn a_failed_request_on_the_way_is_found_in_the_output_only() {
-        let signs = signs(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker")).unwrap();
+        let signs = signs(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap();
         for (output, command, found) in [
             ("curl: (6) Could not resolve host: example.org", "curl -sSf https://example.org/a.tar.gz", true),
             ("fatal: unable to access 'https://example.org/r/': The requested URL returned error: 403", "git clone https://example.org/r", true),
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn no_note_without_a_closed_web_or_for_other_tools() {
-        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker");
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let input = |tool: &str, result: &str| Input {
             session_id: "a".into(),
             tool: tool.into(),

@@ -6,10 +6,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
-use scratchcrew::index::{self, Indexer};
 use scratchcrew::{server, take as staging};
 use scratchcrew_config::config;
 use scratchcrew_config::config::Config;
+use scratchcrew_index::index::{self, Indexer};
 use scratchcrew_sched::config::SchedConfig;
 use scratchcrew_sched::serve::Scheduler;
 
@@ -127,7 +127,7 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
             print!("{}", catalog.change_text());
         }
         Some(Err(e)) => println!("A build file changed, and the code index failed: {e:#}\nRun: scratchcrew index --build"),
-        None if files.iter().any(|f| scratchcrew::index::provider::is_build_file(&patterns, f)) => println!("A build file changed. Run now: scratchcrew index --build"),
+        None if files.iter().any(|f| scratchcrew_index::index::provider::is_build_file(&patterns, f)) => println!("A build file changed. Run now: scratchcrew index --build"),
         None => {}
     }
     Ok(())

@@ -2699,6 +2699,7 @@ dependencies = [
  "rustls-native-certs",
  "scratchcrew-base",
  "scratchcrew-config",
+ "scratchcrew-index",
  "scratchcrew-plan",
  "scratchcrew-sandbox",
  "scratchcrew-sched",
@@ -2752,6 +2753,30 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "scratchcrew-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crewhand-protocol",
+ "libc",
+ "regex",
+ "reqwest",
+ "ring",
+ "scratchcrew-base",
+ "scratchcrew-config",
+ "scratchcrew-sandbox",
+ "scratchcrew-testing",
+ "scratchcrew-web",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
+ "url",
+ "zip",
 ]
 
 [[package]]

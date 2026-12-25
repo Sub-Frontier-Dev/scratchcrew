@@ -90,7 +90,7 @@ pub struct Call {
 impl Call {
     fn of(called: &Called) -> Call {
         let arguments = serde_json::from_str(&called.arguments).unwrap_or_else(|_no_json| Value::String(called.arguments.clone()));
-        let command = crate::index::notes::command_of(&arguments);
+        let command = scratchcrew_index::index::notes::command_of(&arguments);
         let line = command.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
         let mut call: String = line.chars().take(CALL_SHOWN).collect();
         if line.chars().count() > CALL_SHOWN || command.trim().lines().count() > 1 {

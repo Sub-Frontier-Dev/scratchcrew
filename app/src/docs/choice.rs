@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::devdocs::{self, Doc, Fit, Wanted};
-use crate::index::provider::Origin;
+use scratchcrew_index::index::provider::Origin;
 
 /// An entry of the list `sources.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]

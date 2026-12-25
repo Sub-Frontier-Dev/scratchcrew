@@ -28,7 +28,7 @@ pub struct Related {
     pub entries: Vec<Entry>,
 }
 
-pub(crate) fn running(file: &Path) -> bool {
+pub fn running(file: &Path) -> bool {
     match std::fs::File::open(file.with_extension("lock")) {
         // A lock that cannot be looked at counts as held: the job reads as pending, not as done.
         Ok(lock) => !matches!(scratchcrew_base::flock::held_elsewhere(&lock), Ok(false)),
@@ -38,7 +38,7 @@ pub(crate) fn running(file: &Path) -> bool {
 
 /// The name of what a background job finds for a catalog. The same direct libraries in the same
 /// repository share it, so a new work tree of a worker finds it ready.
-pub(crate) fn key(catalog: &Catalog) -> String {
+pub fn key(catalog: &Catalog) -> String {
     let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
     let mut direct: Vec<&str> = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.as_deref()).collect();
     direct.sort_unstable();

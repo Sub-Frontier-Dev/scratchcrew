@@ -62,7 +62,7 @@ pub(crate) struct Uses {
 }
 
 impl Uses {
-    pub fn of(catalogs: &[Catalog]) -> Uses {
+    pub(crate) fn of(catalogs: &[Catalog]) -> Uses {
         let mut uses = Uses::default();
         for catalog in catalogs {
             uses.repositories.insert(catalog.project.clone());
@@ -77,7 +77,7 @@ impl Uses {
         uses
     }
 
-    pub fn with_links(mut self, links: &[super::links::Links]) -> Uses {
+    pub(crate) fn with_links(mut self, links: &[super::links::Links]) -> Uses {
         for record in links {
             for link in &record.sources {
                 let key = (link.place.clone(), link.reference.clone());

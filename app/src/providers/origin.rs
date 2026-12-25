@@ -1,6 +1,6 @@
 //! Where a library comes from. Packages write the address of their repository in many forms.
 
-use crate::index::provider::Origin;
+use scratchcrew_index::index::provider::Origin;
 
 /// An origin from the address of the code, and from the addresses of the documentation, best first.
 pub fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {

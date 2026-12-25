@@ -96,8 +96,8 @@ impl Switches {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         let on = |name: &str| var(name).is_none_or(|v| v != "0");
         Ok(Switches {
-            index: crate::index::enabled(),
-            build: crate::index::build_allowed(),
+            index: scratchcrew_index::index::enabled(),
+            build: scratchcrew_index::index::build_allowed(),
             ask: on("SCRATCHCREW_ASK"),
             ask_seconds: var("SCRATCHCREW_ASK_SECONDS"),
             crewhand_bin: var("CREWHAND_BIN").unwrap_or_else(|| "crewhand".into()),
@@ -217,7 +217,7 @@ pub fn check_work_folder(worker: &Worker, work: &Path) -> Result<()> {
     if !worker.sandboxed || worker.mode != Mode::WorkspaceWrite {
         return Ok(());
     }
-    let (work, git) = (scratchcrew_sandbox::sandbox::real(work), scratchcrew_sandbox::sandbox::real(&crate::index::git_home(work)?));
+    let (work, git) = (scratchcrew_sandbox::sandbox::real(work), scratchcrew_sandbox::sandbox::real(&scratchcrew_index::index::git_home(work)?));
     if git.starts_with(&work) {
         bail!(
             "the work folder {} holds its git folder, so a {} worker in the sandbox cannot write there. Give it a git work tree (git worktree add), as scratchcrew does without WORKTREE.",
@@ -243,8 +243,10 @@ pub async fn launch(config: &scratchcrew_config::config::Config, worker: &Worker
     }
     let url = vars.get("SCRATCHCREW_URL").unwrap_or_else(|| config.mcp_url());
     let own = vars.get("SCRATCHCREW_SANDBOX_OWN").unwrap_or_default();
-    let view =
-        worker.sandboxed.then(|| scratchcrew_sandbox::sandbox::Inputs::of(vars, crate::index::copies_of).map(|i| scratchcrew_sandbox::sandbox::View::new(&i))).transpose()?;
+    let view = worker
+        .sandboxed
+        .then(|| scratchcrew_sandbox::sandbox::Inputs::of(vars, scratchcrew_index::index::copies_of).map(|i| scratchcrew_sandbox::sandbox::View::new(&i)))
+        .transpose()?;
     let setup = crate::crewhand::Setup {
         worker,
         switches: &switches,
@@ -266,10 +268,10 @@ pub async fn launch(config: &scratchcrew_config::config::Config, worker: &Worker
                 work.display()
             );
         }
-        let notes = crate::index::notes::Setup { scratchcrew, worker_dir: PathBuf::new(), repo: worker.repo.clone(), folder: work.to_path_buf(), run, runner: None };
+        let notes = scratchcrew_index::index::notes::Setup { scratchcrew, worker_dir: PathBuf::new(), repo: worker.repo.clone(), folder: work.to_path_buf(), run, runner: None };
         // Without a work tree of git the catalog is unknown, and the rule "code index first" stays as it is.
-        let catalog = crate::index::work_tree(work).ok().map(|tree| indexer.list_file(&tree));
-        crate::index::notes::baseline(&notes, patterns, catalog)?;
+        let catalog = scratchcrew_index::index::work_tree(work).ok().map(|tree| indexer.list_file(&tree));
+        scratchcrew_index::index::notes::baseline(&notes, patterns, catalog)?;
     }
     Ok(launch)
 }

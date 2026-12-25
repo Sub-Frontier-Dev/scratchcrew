@@ -15,9 +15,7 @@ pub mod events;
 
 pub mod crewhand;
 pub mod harness;
-pub mod index;
 pub mod inspect;
-pub mod lookups;
 pub mod plan_change;
 pub mod plan_facts;
 pub mod plan_fixes;
@@ -31,5 +29,4 @@ pub mod setup;
 pub mod skill_eval;
 pub mod stages;
 pub mod take;
-pub mod web_note;
 pub mod workers;

@@ -10,8 +10,8 @@ use regex::Regex;
 
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
-use crate::index::provider::Origin;
 use crate::providers::{Place, files, origin, registry, set, xml};
+use scratchcrew_index::index::provider::Origin;
 
 const CENTRAL: &str = "https://repo1.maven.org/maven2";
 const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";

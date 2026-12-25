@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::index::provider::{BuiltIn, Library, Origin, Providers};
+use scratchcrew_index::index::provider::{BuiltIn, Library, Origin, Providers};
 
 /// One language or package system.
 trait Provider: Sync {

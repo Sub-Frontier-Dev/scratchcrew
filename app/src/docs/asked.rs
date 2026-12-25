@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::choice::{self, Listed, Pick};
 use super::devdocs::{self, Doc, Fit, Wanted};
 use super::{Docs, Group, Used, groups};
-use crate::index::provider::{self, Library, Origin, Program};
-use crate::index::{self, Catalog, related, source};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_base::flock::Held;
+use scratchcrew_index::index::provider::{self, Library, Origin, Program};
+use scratchcrew_index::index::{self, Catalog, related, source};
 
 /// How long a question waits for a documentation that is not here yet. The worker harness ends a tool
 /// call after 120 seconds.

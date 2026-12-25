@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result};
 use regex::Regex;
 
-use crate::index::notes::Answer;
 use scratchcrew_base::run_dir::RunDir;
+use scratchcrew_index::index::notes::Answer;
 
 /// The longest range of tasks that two numbers can name, such as `Tasks 3-13`. A longer one is a
 /// slip, and only its two ends count.

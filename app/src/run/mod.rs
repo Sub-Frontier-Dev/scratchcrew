@@ -37,7 +37,6 @@ use anyhow::{Context, Result, bail};
 use std::sync::Arc;
 
 use crate::events::Event;
-use crate::index::Indexer;
 use crate::review_task;
 use check_end::CheckEnd;
 use decide::Decisions;
@@ -46,6 +45,7 @@ use scratchcrew_base::clock::now;
 use scratchcrew_base::git;
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::Role;
+use scratchcrew_index::index::Indexer;
 use scratchcrew_plan::plan::{self, PlanTask};
 use scratchcrew_plan::report::{self, Outcome};
 use state::{Effect, Ended, How, Job, Kind, RunState, State, Task};
@@ -166,7 +166,7 @@ struct Runner<'a> {
     checklist: Option<String>,
     index: Option<(Arc<Indexer>, Vec<String>)>,
     /// The rebuild of the index of the repository after a merge that changed a build file.
-    refresh: refresh::Refresh<Option<Result<crate::index::Catalog>>>,
+    refresh: refresh::Refresh<Option<Result<scratchcrew_index::index::Catalog>>>,
     memory: memory::Memory,
     service: service::Service,
     /// Since when each queued job of a task waits, so that the queue keeps the order of arrival,
@@ -201,7 +201,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
     let repo = repo?;
     let checklist = options.checklist.as_ref().map(|f| std::fs::read_to_string(f).with_context(|| format!("cannot read {}", f.display()))).transpose()?;
     // The workers of the run need the code index, so the run does not start without it.
-    let index = if crate::index::enabled() {
+    let index = if scratchcrew_index::index::enabled() {
         let indexer = crate::setup::index(config)?;
         indexer.require()?;
         let patterns = indexer.build_file_patterns(&repo).await;
@@ -385,7 +385,7 @@ impl Runner<'_> {
         }
     }
 
-    fn refreshed(&mut self, result: Option<Result<crate::index::Catalog>>) {
+    fn refreshed(&mut self, result: Option<Result<scratchcrew_index::index::Catalog>>) {
         match result {
             Some(Ok(catalog)) => {
                 let fresh = if catalog.fresh.is_empty() { "no new library".to_string() } else { format!("new library projects: {}", catalog.fresh.join(", ")) };
@@ -474,7 +474,7 @@ impl Runner<'_> {
             Ok(Ok((commit, files))) => {
                 self.mark_moved(n);
                 if let Some((_, patterns)) = &self.index
-                    && files.iter().any(|f| crate::index::provider::is_build_file(patterns, f))
+                    && files.iter().any(|f| scratchcrew_index::index::provider::is_build_file(patterns, f))
                 {
                     self.refresh.ask();
                 }

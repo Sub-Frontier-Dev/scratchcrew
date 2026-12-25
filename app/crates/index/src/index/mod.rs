@@ -12,7 +12,7 @@ mod build_files;
 mod catalog;
 pub mod clean;
 mod comments;
-pub(crate) mod copy;
+pub mod copy;
 pub mod gaps;
 pub mod hand_first;
 mod later;
@@ -413,7 +413,7 @@ impl Indexer {
     }
 
     /// The file of the catalog of a work tree.
-    pub(crate) fn list_file(&self, tree: &Path) -> PathBuf {
+    pub fn list_file(&self, tree: &Path) -> PathBuf {
         self.layout().catalog(tree)
     }
 
@@ -489,7 +489,7 @@ impl Indexer {
         worker_tree
     }
 
-    pub(crate) async fn call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
+    pub async fn call<'a>(&self, provider: &Program, tree: &'a Path, build_in: Option<&'a Path>) -> Call<'a> {
         let named = if self.providers_for_workers { self.caches(tree).await } else { Vec::new() };
         // Only the provider that names an own cache of a room among its folders opens it.
         // A provider that gave no answer could open one, so it gets them all.
@@ -896,7 +896,7 @@ fn matching(catalog: &Catalog, words: &[String]) -> String {
     out
 }
 
-pub(crate) fn short(text: &str) -> String {
+pub fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(200) {
         Some((cut, _)) => format!("{}...", line.get(..cut).unwrap_or(&line)),
@@ -910,11 +910,11 @@ fn stamp(library: &Library) -> String {
     format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude))
 }
 
-pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }

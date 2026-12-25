@@ -469,10 +469,10 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     for name in scratchcrew::providers::names() {
         providers.program(name, &format!("#!/bin/sh\nexec '{}' provider {name} \"$@\"\n", env!("CARGO_BIN_EXE_scratchcrew")));
     }
-    let indexer = std::sync::Arc::new(scratchcrew::index::Indexer {
+    let indexer = std::sync::Arc::new(scratchcrew_index::index::Indexer {
         tool,
         cache: cache.0.clone(),
-        providers: scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
+        providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         background: None,
         answer_within: None,
         graph: Default::default(),

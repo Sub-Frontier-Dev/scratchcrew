@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::registry::{self, Checksum};
 use super::{Place, Provider, at_version, files, is_word, origin, set, strings};
-use crate::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub struct Node;
 

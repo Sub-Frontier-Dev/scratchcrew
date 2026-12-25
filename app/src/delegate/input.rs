@@ -44,7 +44,7 @@ pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
     worker.vars.give(&mut command);
     let work = worker.work.display().to_string();
     let record = worker.run.index_start().display().to_string();
-    command.args(crate::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work, "--start".into(), record]));
+    command.args(scratchcrew_index::index::notes::for_worker("index", &[work.clone(), "--build-in".into(), work, "--start".into(), record]));
     if let Some(closed) = &web.closed {
         command.env(scratchcrew_web::reach::CLOSED_VAR, closed);
     }
@@ -56,7 +56,7 @@ pub(super) fn index(worker: &Worker, web: &Web) -> Result<String> {
 }
 
 /// What `index` took over and what it built, for the start event. None without a code index.
-pub(super) fn index_start(worker: &Worker) -> Option<crate::index::takeover::Start> {
+pub(super) fn index_start(worker: &Worker) -> Option<scratchcrew_index::index::takeover::Start> {
     // A start whose index failed wrote no record, and its event names none.
     serde_json::from_slice(&std::fs::read(worker.run.index_start()).ok()?).ok()
 }

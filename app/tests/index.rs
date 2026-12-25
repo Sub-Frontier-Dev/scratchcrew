@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use scratchcrew::index::Indexer;
-use scratchcrew::index::source::Source;
 use scratchcrew_base::paths::random_hex;
+use scratchcrew_index::index::Indexer;
+use scratchcrew_index::index::source::Source;
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ fn indexer_of(graph: &Folder, cache: &Folder, providers: Option<&Folder>) -> Ind
     Indexer {
         tool: graph.program("graph", GRAPH),
         cache: cache.0.clone(),
-        providers: providers.map(|folder| scratchcrew::index::provider::Providers { built_in: Vec::new(), folders: vec![folder.0.clone()] }).unwrap_or_default(),
+        providers: providers.map(|folder| scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![folder.0.clone()] }).unwrap_or_default(),
         background: None,
         answer_within: None,
         graph: Default::default(),
@@ -125,7 +125,7 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
         providers.program(name, &format!("#!/bin/sh\nif [ \"$1\" = resolve ]; then echo '{answer}'; fi\nexit 0\n"));
     }
     let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
-    let projects = |catalog: &scratchcrew::index::Catalog| catalog.libraries.iter().filter_map(|e| e.project.clone()).collect::<Vec<_>>();
+    let projects = |catalog: &scratchcrew_index::index::Catalog| catalog.libraries.iter().filter_map(|e| e.project.clone()).collect::<Vec<_>>();
     let one = indexer.build_from(&repo.0, &["qc".to_string()], Some("x"), None).await.unwrap();
     assert_eq!(projects(&one), ["lib-x-qc-1"]);
     let error = indexer.build_from(&repo.0, &["qc".to_string()], Some("z"), None).await.unwrap_err();
@@ -309,7 +309,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     let text = catalog.text();
     assert!(text.contains("Projects of related libraries (other modules of your libraries, and the libraries that they use): lib-x-core-deployment-1, lib-x-core-spi-1"), "{text}");
     assert!(text.contains("call code_lookup with the name"), "{text}");
-    let home = scratchcrew::index::git_home(&repo.0).unwrap();
+    let home = scratchcrew_index::index::git_home(&repo.0).unwrap();
     assert!(indexer.projects_of(&home).contains("lib-x-core-spi-1"), "a worker may read the related projects");
 
     // One lookup searches all projects, in any case, and gives the import line.
@@ -360,7 +360,7 @@ async fn a_lookup_indexes_the_folder_of_a_partly_indexed_source_that_holds_the_n
     let url = format!("file://{}", remote.0.join("r.git").display());
     let indexer = Arc::new(indexer_of(&graph, &cache, None));
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
-    let core = scratchcrew::index::source::with_path(whole, Some("core")).unwrap();
+    let core = scratchcrew_index::index::source::with_path(whole, Some("core")).unwrap();
     indexer.index_source(&core).await.unwrap();
     assert!(cache.0.join("src/src-example.org-team-tool-v1.clone/extra/tools/Helper.cs").is_file(), "the clone stays");
 
@@ -408,7 +408,7 @@ async fn a_lookup_of_the_server_answers_in_time_and_the_command_line_waits_for_t
     let url = format!("file://{}", remote.0.join("r.git").display());
     let server = Arc::new(Indexer { answer_within: Some(std::time::Duration::ZERO), ..indexer_of(&graph, &cache, None) });
     let whole = Source { url, place: "example.org/team/tool".into(), reference: Some("v1".into()), pins: Vec::new(), path: None };
-    server.index_source(&scratchcrew::index::source::with_path(whole, Some("core")).unwrap()).await.unwrap();
+    server.index_source(&scratchcrew_index::index::source::with_path(whole, Some("core")).unwrap()).await.unwrap();
     let answer = server.fill("Helper", &server.sources()).await.expect("a folder to index").expect_err("no time to wait");
     assert!(answer.contains("is being indexed now"), "{answer}");
     // The server keeps running, so the index of the folder goes on after the answer. The command
@@ -479,15 +479,15 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     assert_eq!(indexed(&graph), ["src-example.org-team-server-v1.0"]);
 
     // One folder of a repository is its own project, for a repository that is too large as a whole.
-    let folder = scratchcrew::index::source::with_path(source(Some("v1.0")), Some("/src/")).unwrap();
+    let folder = scratchcrew_index::index::source::with_path(source(Some("v1.0")), Some("/src/")).unwrap();
     let said = indexer.index_source(&folder).await.unwrap();
     assert!(said.contains("folder src at tag v1.0: project `src-example.org-team-server-v1.0-src`"), "{said}");
     assert!(cache.0.join("src/src-example.org-team-server-v1.0-src/Server.cs").is_file());
-    let missing = scratchcrew::index::source::with_path(source(Some("v1.0")), Some("docs")).unwrap();
+    let missing = scratchcrew_index::index::source::with_path(source(Some("v1.0")), Some("docs")).unwrap();
     let refused = format!("{:#}", indexer.index_source(&missing).await.unwrap_err());
     assert!(refused.contains("has no folder docs") && refused.contains("src"), "{refused}");
     for bad in ["../etc", "a/../b", "a b"] {
-        assert!(scratchcrew::index::source::with_path(source(None), Some(bad)).is_err(), "{bad}");
+        assert!(scratchcrew_index::index::source::with_path(source(None), Some(bad)).is_err(), "{bad}");
     }
 
     // Without a ref: the default branch, and the answer names its commit.
@@ -513,7 +513,7 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
 
     // Removing a source at one ref leaves its other refs. The folder project keeps the clone of
     // the ref until the last project of that ref goes.
-    let clean = |sources: &[&str]| scratchcrew::index::clean::Wanted { sources: sources.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+    let clean = |sources: &[&str]| scratchcrew_index::index::clean::Wanted { sources: sources.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     let indexer = Arc::new(indexer);
     let clone = cache.0.join("src/src-example.org-team-server-v1.0.clone");
     std::fs::create_dir_all(&clone).unwrap();
@@ -593,7 +593,7 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
     std::fs::create_dir_all(lib0.join("lib-maven-e.f-1.made")).unwrap();
     let fetching = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lib0.join("lib-maven-e.f-1.lock")).unwrap();
     fetching.lock().unwrap();
-    let unused = scratchcrew::index::clean::Wanted { unused: true, ..Default::default() };
+    let unused = scratchcrew_index::index::clean::Wanted { unused: true, ..Default::default() };
     let said = indexer.clean(&unused, false).await.unwrap();
     assert!(said.contains("kept lib-maven-a.b-0.9: an index job uses it now"), "{said}");
     assert!(lib0.join("lib-maven-a.b-0.9").exists() && lib0.join("lib-maven-e.f-1.made").exists(), "{said}");
@@ -607,7 +607,7 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
 
     // A job that stopped left the copy of a library without its graph.
     cache.file("lib/lib-maven-g.h-1.0/B.java", "class B {}");
-    let dry = scratchcrew::index::clean::Wanted { unused: true, ..Default::default() };
+    let dry = scratchcrew_index::index::clean::Wanted { unused: true, ..Default::default() };
     let said = indexer.clean(&dry, true).await.unwrap();
     let announced: Vec<String> = said.lines().filter_map(|l| l.strip_prefix("would remove ")).map(String::from).collect();
     assert!(announced.iter().any(|l| l.starts_with("lib-maven-g.h-1.0 (a job that stopped left it")) && lib0.join("lib-maven-g.h-1.0").exists(), "{said}");
@@ -625,10 +625,10 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
     // library and the gone tree again. The used library, the repository and a graph of a person stay.
     assert_eq!(deleted, ["tree-gone", "lib-maven-a.b-0.9", "tree-gone"]);
 
-    let named = scratchcrew::index::clean::Wanted { libraries: vec!["a.b@1.0".into(), "c.d".into()], ..Default::default() };
+    let named = scratchcrew_index::index::clean::Wanted { libraries: vec!["a.b@1.0".into(), "c.d".into()], ..Default::default() };
     let said = indexer.clean(&named, false).await.unwrap();
     assert!(said.contains("kept lib-maven-a.b-1.0: used by") && said.contains("kept lib-maven-c.d-2.0"), "{said}");
-    let forced = scratchcrew::index::clean::Wanted { force: true, ..named };
+    let forced = scratchcrew_index::index::clean::Wanted { force: true, ..named };
     let said = indexer.clean(&forced, false).await.unwrap();
     assert!(said.contains("removed lib-maven-a.b-1.0") && said.contains("removed lib-maven-c.d-2.0"), "{said}");
     assert!(cache.0.join("lib").read_dir().unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".done")));

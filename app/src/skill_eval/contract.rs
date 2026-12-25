@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::driver::eval_folder;
 use super::scenario::{Escalated, Said, Scenario, Shape, View};
-use crate::run::state::{RunState, Task};
+use scratchcrew_run::state::{RunState, Task};
 use scratchcrew_worker::workers::WorkerView;
 
 /// The time of the views of workers.
@@ -58,24 +58,24 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
     match shape {
         Shape::Escalations { tasks } => {
             let state = RunState { tasks: tasks.iter().map(|e| (e.task, task(e))).collect(), escalations: tasks.len() as u64, ..RunState::default() };
-            crate::run::wait::news_of(&state, PLAN)
+            scratchcrew_run::wait::news_of(&state, PLAN)
         }
         Shape::Look { task, role, worker, minutes, timebox } => {
             let notes = scratchcrew_base::prompts::Parts::load(&worker_dir(), "notes.md").unwrap();
-            let state = RunState { looks: vec![crate::run::long::look_line(&notes, *task, role, worker, *minutes, *timebox)], ..RunState::default() };
-            crate::run::wait::news_of(&state, PLAN)
+            let state = RunState { looks: vec![scratchcrew_run::long::look_line(&notes, *task, role, worker, *minutes, *timebox)], ..RunState::default() };
+            scratchcrew_run::wait::news_of(&state, PLAN)
         }
-        Shape::StillRuns { minutes } => crate::run::wait::still_runs(PLAN, *minutes),
+        Shape::StillRuns { minutes } => scratchcrew_run::wait::still_runs(PLAN, *minutes),
         Shape::Ended { tasks, minutes, reviews_after } => {
             let review = config(*reviews_after).review;
-            format!("{}\n{}\n", crate::run::summary_line(*tasks, *tasks, "merged and reviewed", *minutes), crate::run::review_words::after_tasks(&review, *tasks))
+            format!("{}\n{}\n", scratchcrew_run::summary_line(*tasks, *tasks, "merged and reviewed", *minutes), scratchcrew_run::review_words::after_tasks(&review, *tasks))
         }
-        Shape::Handed => crate::run::decide::handed(&crate::run::folder::RunFolder::of(Path::new(PLAN)).log()),
+        Shape::Handed => scratchcrew_run::decide::handed(&scratchcrew_run::folder::RunFolder::of(Path::new(PLAN)).log()),
         Shape::Workers { workers } if workers.is_empty() => "No worker runs now.\n".into(),
         Shape::Workers { workers } => workers.iter().map(|v| scratchcrew_worker::inspect::describe(&view(v), AT, &none)).collect(),
         Shape::Worker { worker, messages } => scratchcrew_worker::inspect::shown(&view(worker), &said(messages), AT, scratchcrew_worker::inspect::MESSAGES, &none),
         Shape::Noted { id } => scratchcrew_worker::inspect::noted(id),
-        Shape::Status { reviews_after } => crate::run::review_words::lines(&config(*reviews_after)).join("\n"),
+        Shape::Status { reviews_after } => scratchcrew_run::review_words::lines(&config(*reviews_after)).join("\n"),
         Shape::PlanCheck { plan } => scratchcrew_plan::plan_check::check(files.get(plan).map_or("", String::as_str), None).report().0,
         Shape::Written => String::new(),
     }

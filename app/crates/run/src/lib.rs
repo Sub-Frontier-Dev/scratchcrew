@@ -2,6 +2,17 @@
 //! `scratchcrew delegate`, checks and merges their changes, reviews them next to the work that
 //! builds on them, and turns findings into fixes. The orchestrator gets the milestones
 //! and the decisions that are left.
+//!
+//! This crate owns the state machine of a task (`state`), the admission of jobs (`admission`),
+//! the folder of a run with its lock and its state file (`folder`), the decisions of the
+//! orchestrator (`decide`), and what the status and the end of a run say about the reviews
+//! (`review_words`). It starts workers through the worker crate and decides nothing about what a
+//! worker gets. The commands `scratchcrew run` and `scratchcrew wait`, the dashboard and the
+//! scenario tests of the orchestrate skill use it.
+
+// The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
+#![cfg_attr(not(test), deny(clippy::too_many_lines))]
+#![deny(unreachable_pub)]
 
 mod admission;
 pub mod check_end;
@@ -10,7 +21,7 @@ mod ends;
 pub mod folder;
 mod handover;
 mod jobs;
-pub(crate) mod long;
+pub mod long;
 mod lost;
 mod memory;
 pub mod notify;
@@ -525,7 +536,7 @@ impl Runner<'_> {
 
     /// The commit that the change of task `n` in `tree` starts from: the start that the run recorded
     /// for it, or else the start of its work tree.
-    pub(super) fn start_of(&self, n: u64, tree: &Path) -> Result<String> {
+    pub(crate) fn start_of(&self, n: u64, tree: &Path) -> Result<String> {
         match &self.state.of(n).start {
             Some(start) => Ok(start.clone()),
             None => scratchcrew_worker::take::change_base(&self.repo, &git::Tree::of(&self.repo, tree)?),
@@ -752,7 +763,7 @@ impl Runner<'_> {
 }
 
 /// The first line of the summary of a run, which `scratchcrew wait` finds as the last stop of a run.
-pub(crate) fn summary_line(merged: usize, tasks: usize, done: &str, minutes: f64) -> String {
+pub fn summary_line(merged: usize, tasks: usize, done: &str, minutes: f64) -> String {
     let unit = if minutes == 1.0 { "minute" } else { "minutes" };
     format!("scratchcrew run: {merged} of {tasks} tasks are {done}, after {minutes} {unit}. The changes are staged in the repository, and nothing is committed.")
 }

@@ -33,7 +33,7 @@ impl Service {
     /// A worker on `endpoint` ended without a model server at the time `at`, and the server asked
     /// for a wait of `asked` seconds. Some: a new pause of that many seconds starts. None: a pause
     /// of the endpoint runs already, and this worker started before it.
-    pub fn gone(&mut self, endpoint: &str, at: f64, asked: Option<u64>) -> Option<f64> {
+    pub(crate) fn gone(&mut self, endpoint: &str, at: f64, asked: Option<u64>) -> Option<f64> {
         let pause = self.pauses.entry(endpoint.to_string()).or_default();
         if at < pause.until {
             return None;
@@ -45,16 +45,16 @@ impl Service {
     }
 
     /// A worker on `endpoint` ended well, so its model server serves again.
-    pub fn answered(&mut self, endpoint: &str) {
+    pub(crate) fn answered(&mut self, endpoint: &str) {
         self.pauses.remove(endpoint);
     }
 
-    pub fn waits(&self, endpoint: &str, at: f64) -> bool {
+    pub(crate) fn waits(&self, endpoint: &str, at: f64) -> bool {
         self.pauses.get(endpoint).is_some_and(|pause| at < pause.until)
     }
 
     /// True while the pause of any endpoint runs. The run does not end then: its jobs start after it.
-    pub fn any_waits(&self, at: f64) -> bool {
+    pub(crate) fn any_waits(&self, at: f64) -> bool {
         self.pauses.values().any(|pause| at < pause.until)
     }
 }

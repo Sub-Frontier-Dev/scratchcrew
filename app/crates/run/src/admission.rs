@@ -9,7 +9,7 @@ use scratchcrew_base::free_memory::Room;
 
 /// The order of the queue. An earlier class starts first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Class {
+pub(crate) enum Class {
     Check,
     /// A fix, or the review of a task that other tasks wait for.
     Urgent,
@@ -18,7 +18,7 @@ pub enum Class {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Queued {
+pub(crate) struct Queued {
     pub task: u64,
     pub kind: Kind,
     /// The role of the worker. None for a check, which is a command and no worker.
@@ -34,14 +34,14 @@ pub struct Queued {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Running {
+pub(crate) struct Running {
     pub workers: u32,
     pub checks: u32,
     pub by_role: HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone)]
-pub struct Limits {
+pub(crate) struct Limits {
     pub jobs: u32,
     pub checks: u32,
     pub roles: HashMap<String, u32>,
@@ -51,20 +51,20 @@ pub struct Limits {
 
 /// The jobs that start now, and whether a job stays in the queue only because of the memory.
 #[derive(Debug, Default)]
-pub struct Admitted {
+pub(crate) struct Admitted {
     pub jobs: Vec<Queued>,
     pub held: bool,
 }
 
 #[cfg(test)]
-pub fn choose(queue: Vec<Queued>, running: Running, limits: &Limits) -> Vec<Queued> {
+pub(crate) fn choose(queue: Vec<Queued>, running: Running, limits: &Limits) -> Vec<Queued> {
     admit(queue, running, limits).jobs
 }
 
 /// A job that does not fit into the memory waits, and a smaller job behind it can start: a review
 /// that only reads does not wait for the memory of a build. One job always starts when none runs,
 /// so that a run goes on.
-pub fn admit(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> Admitted {
+pub(crate) fn admit(mut queue: Vec<Queued>, mut running: Running, limits: &Limits) -> Admitted {
     queue.sort_by(|a, b| a.class.cmp(&b.class).then(a.since.total_cmp(&b.since)).then(a.task.cmp(&b.task)));
     let idle = running.workers + running.checks == 0;
     let mut left = match &limits.memory {

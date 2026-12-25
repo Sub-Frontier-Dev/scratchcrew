@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::run::check_end::{self, CheckEnd};
+use crate::check_end::{self, CheckEnd};
 use notes::{Ending, Notes};
 use scratchcrew_plan::plan::PlanTask;
 

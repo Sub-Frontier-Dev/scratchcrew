@@ -127,7 +127,7 @@ pub(crate) enum Shape {
 pub(crate) struct Escalated {
     pub task: u64,
     pub role: String,
-    pub state: crate::run::state::State,
+    pub state: scratchcrew_run::state::State,
     pub reason: String,
     #[serde(default)]
     pub report: Option<String>,

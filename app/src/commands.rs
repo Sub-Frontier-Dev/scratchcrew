@@ -140,7 +140,7 @@ pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()>
     if let Some(hidden) = project_check.as_deref().and_then(|command| scratchcrew_plan::plan_check::hidden_in_a_check(command, home.as_deref())) {
         anyhow::bail!("--project-check: {hidden}");
     }
-    let options = scratchcrew::run::Options {
+    let options = scratchcrew_run::Options {
         plan,
         checklist,
         jobs,
@@ -148,10 +148,10 @@ pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()>
         check_minutes,
         project_check,
         resume,
-        decisions: scratchcrew::run::decide::Decisions::from_args(&retry, done, &note, &set_check, endpoint_ok)?,
+        decisions: scratchcrew_run::decide::Decisions::from_args(&retry, done, &note, &set_check, endpoint_ok)?,
         poll: std::time::Duration::from_millis(1000),
     };
-    let status = scratchcrew::run::run(config, options).await?;
+    let status = scratchcrew_run::run(config, options).await?;
     std::process::exit(status)
 }
 

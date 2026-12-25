@@ -18,7 +18,7 @@ fn long_minutes(job: &Job, at: f64, timebox: u32) -> Option<u64> {
 }
 
 /// The line that asks the orchestrator to look into the worker `worker` of task `n`.
-pub(crate) fn look_line(notes: &scratchcrew_base::prompts::Parts, n: u64, role: &str, worker: &str, minutes: u64, timebox: u32) -> String {
+pub fn look_line(notes: &scratchcrew_base::prompts::Parts, n: u64, role: &str, worker: &str, minutes: u64, timebox: u32) -> String {
     let values = [("TASK", n.to_string()), ("ROLE", role.to_string()), ("WORKER", worker.to_string()), ("MINUTES", minutes.to_string()), ("BOX", timebox.to_string())];
     let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
     notes.get("long-session", &values).trim().to_string()
@@ -78,8 +78,10 @@ mod tests {
             stopped: false,
         };
         let state = RunState { tasks: [(3, Task { state: State::Running, job: Some(job), ..Task::new("coder") })].into(), ..RunState::default() };
-        let config =
-            scratchcrew_config::config::Config { worker_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), ..scratchcrew_config::config::Config::default() };
+        let config = scratchcrew_config::config::Config {
+            worker_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"),
+            ..scratchcrew_config::config::Config::default()
+        };
         let mut runner = super::super::decide::tests::runner(&config, &plan, state);
         runner.look_at_long_sessions();
         runner.look_at_long_sessions();

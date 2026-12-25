@@ -22,9 +22,9 @@ use scratchcrew_base::thinking::{Lengths, Split, Thinking};
 use scratchcrew_worker::workers::{INDEX_COUNTS, Worker, WorkerState, WorkerView, Workers, name_of, now};
 use tokio_util::sync::CancellationToken;
 
-use crate::run::folder::RunFolder;
-use crate::run::state::RunState;
 use scratchcrew_plan::plan::parse_plan;
+use scratchcrew_run::folder::RunFolder;
+use scratchcrew_run::state::RunState;
 
 const PAGE: &str = include_str!("dash.html");
 /// The window for the tokens per second of the whole run.
@@ -414,7 +414,7 @@ mod tests {
         assert!(other.kind.0.as_deref() == Some("user") && other.message.0.is_none());
         assert!(serde_json::from_str::<OwnRecord>("{}").unwrap().kind.0.is_none());
     }
-    use crate::run::state::State;
+    use scratchcrew_run::state::State;
     use scratchcrew_worker::workers::QUIET;
 
     #[test]
@@ -435,11 +435,11 @@ mod tests {
             events.push_str(&format!("{{\"time\":1003,\"event\":\"end\",\"id\":\"w-{n}\",\"status\":0,\"report\":\"done\"}}\n"));
         }
         std::fs::write(dir.join("events.jsonl"), events).unwrap();
-        let mut state = crate::run::state::RunState::default();
+        let mut state = scratchcrew_run::state::RunState::default();
         for (n, task_state) in [(1, State::Merged), (2, State::Fix), (3, State::Reviewing)] {
-            state.tasks.insert(n, crate::run::state::Task { state: task_state, ..crate::run::state::Task::new("coder") });
+            state.tasks.insert(n, scratchcrew_run::state::Task { state: task_state, ..scratchcrew_run::state::Task::new("coder") });
         }
-        state.save(&crate::run::folder::RunFolder::of(&plan).state()).unwrap();
+        state.save(&scratchcrew_run::folder::RunFolder::of(&plan).state()).unwrap();
         let dash = Dash::new(Sources {
             events: Some(dir.join("events.jsonl")),
             sessions: dir.join("sessions"),
@@ -453,7 +453,7 @@ mod tests {
         let shown: Vec<(u64, String)> =
             run["plan"]["tasks"].as_array().unwrap().iter().map(|t| (t["number"].as_u64().unwrap(), t["state"].as_str().unwrap().to_string())).collect();
         // Without the state of the run, the plan guesses from the workers.
-        std::fs::remove_file(crate::run::folder::RunFolder::of(&plan).state()).unwrap();
+        std::fs::remove_file(scratchcrew_run::folder::RunFolder::of(&plan).state()).unwrap();
         let guessed = dash.snapshot()["plan"]["tasks"][1]["state"].clone();
         #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
         let _ = std::fs::remove_dir_all(&dir);

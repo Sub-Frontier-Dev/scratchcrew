@@ -340,7 +340,7 @@ The last line of `scratchcrew run` names the next step. If it names the final re
 
 ### 6. Fix tasks
 
-First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`. For work without a plan, such as a small goal, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
+First ask `scratchcrew` if one worker can fix the findings: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`. With `--plan`, the check of the fix task runs the checks of the tasks whose files the findings name, and then the check of the last task. So you do not run those checks again yourself. For work without a plan, such as a small goal, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
 
 - Exit status 0: the report is small, and `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed.
 - Exit status 3: the report is too large for one worker, and the reason is on standard error. Give the report to the `planner`: `scratchcrew delegate planner <review-report-file> > fixes.md`. It turns the findings into fix tasks.

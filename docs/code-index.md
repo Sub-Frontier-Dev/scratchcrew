@@ -112,6 +112,8 @@ for = ["npm:acme-shop"]
 website = "https://docs.shop.example/guide/"
 ```
 
+An address must not hold a user or a password. scratchcrew refuses such an entry, because it has no setting for the login of a website.
+
 ### context7
 
 [context7](https://context7.com) is a service with the documentation of many libraries. scratchcrew can ask it about a library for which no other source has more than a short text. This is off by default, because a service of others then learns something about your project. You choose how much:

@@ -80,7 +80,7 @@ pub fn parse(raw: &str) -> Result<Source> {
         None => raw,
     };
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if authority.contains('@') {
+    if has_login(raw) {
         bail!("no user name, password or ssh address. {use_https}");
     }
     if path.contains(['?', '#', '\\']) || rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -121,6 +121,15 @@ pub fn parse(raw: &str) -> Result<Source> {
         repo = short.to_string();
     }
     Ok(Source { url, place: format!("{host}/{repo}"), reference, pins: Vec::new(), path: None })
+}
+
+/// True if an address holds a user or a password. scratchcrew reads no such address, because an address
+/// becomes a part of names, errors and texts for workers. A browser also reads an address with too few
+/// or too many slashes after its scheme, so the reading of the standard counts too.
+pub fn has_login(address: &str) -> bool {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    host.contains('@') || url::Url::parse(address.trim()).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
 }
 
 /// The repository path and the ref of a page address, such as `/owner/repo/tree/v1`
@@ -635,6 +644,27 @@ fn hint_for(said: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_address_with_a_user_or_a_password_has_a_login_in_each_form_that_a_browser_reads() {
+        for (address, login) in [
+            ("https://reader:word@host.example/a", true),
+            ("https://reader@host.example/a", true),
+            ("https://:word@host.example/a", true),
+            ("https://host.example@other.example/a", true),
+            ("https:reader:word@host.example/a", true),
+            ("https:///reader:word@host.example/a", true),
+            ("https:\\reader:word@host.example/a", true),
+            (" https://reader:word@host.example/a", true),
+            ("reader@host.example:a/b", true),
+            ("https://host.example/a", false),
+            ("https://host.example/@scope/a", false),
+            ("https://host.example/a?by=x@y.example", false),
+            ("host.example/a/b@v1", false),
+        ] {
+            assert_eq!(has_login(address), login, "{address}");
+        }
+    }
 
     #[test]
     fn a_repository_that_does_not_exist_gets_one_clear_answer() {

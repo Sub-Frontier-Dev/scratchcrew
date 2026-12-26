@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
@@ -60,7 +61,7 @@ impl Setup {
         self.run_on(most_docs, arguments, &[])
     }
 
-    fn run_on(&self, most_docs: &str, arguments: &[&str], variables: &[(&str, &str)]) -> String {
+    fn command(&self, most_docs: &str, arguments: &[&str], variables: &[(&str, &str)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.args(arguments).current_dir(&self.repo.0);
         command.env("SCRATCHCREW_CONFIG_DIR", &self.settings.0).env("SCRATCHCREW_CACHE_DIR", &self.cache.0).env("SCRATCHCREW_GRAPH_BIN", self.graph.0.join("graph"));
@@ -68,10 +69,20 @@ impl Setup {
         // No limit of a tool call holds here, so an answer waits for its job however slow the computer is.
         command.env("SCRATCHCREW_DOCS_WAIT", "3600");
         command.env("SCRATCHCREW_INDEX_DOCS", most_docs).envs(variables.iter().copied());
-        let output = command.output().unwrap();
+        command
+    }
+
+    fn run_on(&self, most_docs: &str, arguments: &[&str], variables: &[(&str, &str)]) -> String {
+        let output = self.command(most_docs, arguments, variables).output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(output.status.success(), "{arguments:?}: {text}{}", String::from_utf8_lossy(&output.stderr));
         text
+    }
+
+    /// All that a command says, also if it fails.
+    fn told(&self, arguments: &[&str]) -> String {
+        let output = self.command("9", arguments, &[]).output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
     }
 }
 
@@ -201,14 +212,64 @@ impl Setup {
     }
 
     fn use_kiosk(&self, version: &str, is_public: bool) {
+        self.use_kiosk_with(version, is_public, "");
+    }
+
+    /// `more` are further fields of the origin of the library.
+    fn use_kiosk_with(&self, version: &str, is_public: bool, more: &str) {
         let library = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}","direct":true,"missing":"a test"}}"#);
-        let origin = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}"}}"#);
+        let origin = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}"{more}}}"#);
         let script = format!("#!/bin/sh\ncase \"$1\" in list) echo '{library}' ;; origins | origin) echo '{origin}' ;; public) echo {is_public} ;; esac\n");
         self.settings.program("providers/fake", &script);
     }
 
     fn online(&self, service: &Service, arguments: &[&str]) -> String {
         self.run_on("9", arguments, &[("SCRATCHCREW_CONTEXT7_URL", &format!("http://{}", service.address)), ("KIOSK_KEY", "open-sesame")])
+    }
+}
+
+/// The names and the texts of all files below a folder.
+fn all_files(folder: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        let text = if path.is_file() { String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned() } else { String::new() };
+        found.push((path.display().to_string(), text));
+        if path.is_dir() {
+            found.extend(all_files(&path));
+        }
+    }
+    found
+}
+
+#[test]
+fn an_address_with_a_login_is_refused_before_a_name_or_a_text_holds_it() {
+    let service = Service::start(kiosk);
+    let address = |login: &str| format!("http://{login}{}/docs/", service.address);
+    let own = |key: &str, address: String| (format!("[[docs]]\nfor = [\"maven:com.kiosk.kiosk\"]\n{key} = \"{address}\"\n"), String::new());
+    let package = |key: &str, address: String| (String::new(), format!(r#","{key}":"{address}""#));
+    for (case, (entry, of_package), refused) in [
+        ("an own website with a password", own("website", address("reader:pass-word@")), true),
+        ("an own website with a user alone", own("website", address("pass-word@")), true),
+        ("an own repository", own("repository", "https://reader:pass-word@git.example/shop/kiosk".into()), true),
+        ("a website of a package", package("pages", address("reader:pass-word@")), true),
+        ("a repository of a package", package("repository", "https://reader:pass-word@git.example/shop/kiosk".into()), true),
+        ("an own website without a login", own("website", address("")), false),
+        ("a website of a package without a login", package("pages", address("")), false),
+    ] {
+        let setup = Setup::of_kiosk(&service, "off", true);
+        setup.use_kiosk_with("3.1.0", true, &of_package);
+        if !entry.is_empty() {
+            setup.settings.file("docs.toml", &entry);
+        }
+        let told = setup.told(&["index", "--docs"]);
+        assert!(!told.contains("pass-word"), "{case}: {told}");
+        assert_eq!(told.contains("a user or a password in its address"), refused, "{case}: {told}");
+        assert_eq!(told.contains("/docs (website)"), !refused, "{case}: {told}");
+        assert!(!refused || told.contains("maven:com.kiosk.kiosk"), "{case} does not name its source: {told}");
+        for (name, text) in all_files(&setup.cache.0) {
+            assert!(!name.contains("pass-word") && !text.contains("pass-word"), "{case}: {name}");
+        }
     }
 }
 

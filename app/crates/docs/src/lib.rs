@@ -334,6 +334,7 @@ impl Docs {
     /// Index one documentation, once for all repositories. Gives its id. With `proof`, its pages must
     /// hold one of these texts.
     async fn documentation(&self, pick: &Pick, group: &Group, proof: &[String]) -> Result<(String, Kind)> {
+        pick.check(group.libraries.first())?;
         let version = group.libraries.first().map(|l| l.version.as_str()).unwrap_or_default();
         // In a repository with several libraries, the tag can carry the last part of the name of one.
         let names: Vec<&str> = group.libraries.iter().flat_map(|l| [l.name.as_str(), l.name.rsplit(['.', '/']).next().unwrap_or_default()]).collect();

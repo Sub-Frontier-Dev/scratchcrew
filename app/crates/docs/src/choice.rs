@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use super::devdocs::{self, Doc, Fit, Wanted};
 use scratchcrew_index::index::provider::Origin;
+use scratchcrew_index::index::source;
 
 /// An entry of the list `sources.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -35,10 +36,25 @@ struct File {
     docs: Vec<Listed>,
 }
 
+/// An error for an address with a user or a password. It names the library and not the address.
+fn without_login(address: Option<&str>, library: &str) -> Result<()> {
+    if address.is_some_and(source::has_login) {
+        bail!(
+            "the documentation of {library} has a user or a password in its address. scratchcrew does not read such an address, and it has no setting for the login of a website"
+        );
+    }
+    Ok(())
+}
+
 /// The list of a person, then the one of `scratchcrew`.
 pub(crate) fn lists(own: Option<&str>) -> Result<Vec<Listed>> {
     let read = |text: &str, name: &str| toml::from_str::<File>(text).map(|f| f.docs).with_context(|| format!("cannot read {name}"));
     let mut all = own.map(|text| read(text, "docs.toml in the settings folder")).transpose()?.unwrap_or_default();
+    for entry in &all {
+        for address in [&entry.website, &entry.repository] {
+            without_login(address.as_deref(), &entry.libraries.join(", ")).context("cannot use docs.toml in the settings folder")?;
+        }
+    }
     all.extend(read(include_str!("sources.toml"), "the list of documentations")?);
     Ok(all)
 }
@@ -88,6 +104,19 @@ pub(crate) enum Pick {
     Archive(PathBuf),
     /// The address of one page of an official website. It mostly describes only the newest version.
     Website(String),
+}
+
+impl Pick {
+    /// An error if the address holds a user or a password. A pick has to pass this before its address
+    /// gets into a name.
+    pub(crate) fn check(&self, library: Option<&Origin>) -> Result<()> {
+        let address = match self {
+            Pick::Repository { url, .. } | Pick::Website(url) => Some(url.as_str()),
+            Pick::DevDocs { .. } | Pick::Archive(_) => None,
+        };
+        let name = library.map_or("a library".to_string(), |library| format!("{}:{}", library.ecosystem, library.name));
+        without_login(address, &name)
+    }
 }
 
 /// The documentations that a library can have, best first. The first one that can be read counts.
@@ -180,6 +209,16 @@ mod tests {
         let own = "[[docs]]\nfor = [\"github.com/one/guide\", \"npm:guide*\"]\nnone = true\n[[docs]]\nfor = [\"gitlab.com/two/guide\"]\nnone = true\n";
         let two = lists(Some(own)).unwrap();
         assert_eq!(address_of(&two, "guide"), None, "two repositories with the name");
+    }
+
+    #[test]
+    fn an_own_entry_with_a_login_is_an_error_that_names_the_entry_and_not_the_address() {
+        for key in ["website", "repository"] {
+            let own = format!("[[docs]]\nfor = ['npm:good']\nnone = true\n[[docs]]\nfor = ['npm:shop', 'npm:pay']\n{key} = 'https://reader:pass-word@host.example/a'\n");
+            let error = format!("{:#}", lists(Some(&own)).unwrap_err());
+            assert!(error.contains("docs.toml") && error.contains("npm:shop, npm:pay"), "{error}");
+            assert!(!error.contains("reader") && !error.contains("pass-word") && !error.contains("host.example"), "{error}");
+        }
     }
 
     #[test]

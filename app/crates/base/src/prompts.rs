@@ -163,6 +163,8 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
 }
 
 pub struct Parts {
+    /// The name of the file, for the warning about a part that it does not hold.
+    file: String,
     parts: Vec<(String, String)>,
 }
 
@@ -170,12 +172,12 @@ impl Parts {
     pub fn load(worker_dir: &Path, name: &str) -> Result<Parts> {
         let file = worker_dir.join("prompts").join(name);
         let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
-        Ok(Parts::of(&text))
+        Ok(Parts::of(name, &text))
     }
 
-    /// The parts of the text of a file.
-    pub fn of(text: &str) -> Parts {
-        Parts { parts: parts(text).into_iter().map(|(n, b)| (n.to_string(), b.trim().to_string())).collect() }
+    /// The parts of the text of the file `name`.
+    pub fn of(name: &str, text: &str) -> Parts {
+        Parts { file: name.to_string(), parts: parts(text).into_iter().map(|(n, b)| (n.to_string(), b.trim().to_string())).collect() }
     }
 
     /// The part `name`, with each value at its place in braces, written as it prints.
@@ -185,8 +187,14 @@ impl Parts {
         self.get(name, &values)
     }
 
+    /// The part `name`, with each value at its place in braces. A part that the file does not hold
+    /// gives an empty text and a warning: a folder of prompts of another version must not stop a
+    /// worker, and it must not stay unseen.
     pub fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
-        let body = self.parts.iter().find(|(n, _)| n == name).map_or("", |(_, b)| b.as_str());
+        let Some((_, body)) = self.parts.iter().find(|(n, _)| n == name) else {
+            eprintln!("scratchcrew: the prompt file {} has no part `{name}`, so a text for a worker is empty", self.file);
+            return String::new();
+        };
         fill(body, values).trim().to_string()
     }
 }
@@ -203,6 +211,16 @@ pub fn note(worker_dir: &Path, name: &str, text: &str) -> Result<String> {
 mod tests {
     use super::*;
     use scratchcrew_testing::Folder;
+
+    #[test]
+    fn a_part_that_the_file_does_not_hold_gives_an_empty_text_and_the_others_their_own() {
+        let parts = Parts::of("some.md", "<!-- part one -->\nThe first, with {VALUE}.\n<!-- part two -->\n\nThe second.\n");
+        assert_eq!(parts.get("one", &[("VALUE", "a value")]), "The first, with a value.");
+        assert_eq!(parts.say("two", &[]), "The second.");
+        for missing in ["three", "", "One", "one "] {
+            assert_eq!(parts.get(missing, &[("VALUE", "a value")]), "", "{missing:?}");
+        }
+    }
 
     #[test]
     fn each_note_comes_from_the_notes_file_with_its_value() {

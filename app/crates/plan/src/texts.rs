@@ -13,7 +13,7 @@ pub struct Texts(Parts);
 
 impl Texts {
     pub fn built_in() -> Texts {
-        Texts(Parts::of(FILE))
+        Texts(Parts::of("plan-check.md", FILE))
     }
 
     /// The part `name`, with each value at its place in braces.

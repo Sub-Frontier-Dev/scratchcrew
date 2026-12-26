@@ -9,7 +9,7 @@ Work in this order:
 4. Check what ships. For each image, package or program, find each target platform, name and tag that the specification and the conventions ask for in the build and in the CI files.
 5. Check that the result uses each feature of the framework that the conventions name, and that no hand-written file does the job of such a feature.
 6. Name each part of the specification that is not done. A decision that weakens a word of the specification leaves that part undone. An example is a required item that became optional.
-7. Review the whole result in the full order of the section `# Reviewing a change`: design, data model, copies, comments, tests, and the cost of the CI workflows. Do not stop at the specification.
+7. Review the whole result in the full order of the review method: design, data model, copies, comments, tests, and the cost of the CI workflows. Do not stop at the specification.
 
 How to judge a line of the checklist:
 - If a command can prove the line, run it, and quote the line of its output that shows the result. A test that passed in the report of a worker is not your proof.

@@ -7,10 +7,10 @@ Read the source before the web. The source of a version is the strongest proof o
 3. Use the web for documentation, release notes, issues, and what the source does not show.
 4. For a fact that no code holds, such as a formula, a standard or a manual, prefer the document of the body or the maker that owns it, and name the page or the section.
 
-Follow the method of the section `# Researching` below. After about 30 tool calls, stop and report what you have.
+Follow the research method below. After about 30 tool calls, stop and report what you have.
 
 Report, after the Status line:
 - Answer: two or three sentences.
-- Facts: each with its quote, its source and its version or date, in the form of `# Researching`.
+- Facts: each with its quote, its source and its version or date, in the form of the research method.
 - Conflicts: each pair of sources that disagree.
 - Not found: what you searched for and did not find.

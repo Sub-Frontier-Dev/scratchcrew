@@ -3,7 +3,7 @@ name: researching
 description: Answers a question with facts from primary sources, each with an exact quote and its URL or file:line. Use when a task needs facts from the web or from documentation, such as an API, a version, a standard or a known problem.
 ---
 
-# Researching
+# The research method
 
 1. Split the question into the facts that you need.
 2. Search. Prefer primary sources: official documentation, source code, standards, release notes and papers. For a library, a framework, a server or a tool, take the sources in the order of the section Code index: its source before the web. Use blogs and forums only to find a primary source. If a fact rests only on such a page, say so.

@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::sections::{self, Format};
 use super::store::Page;
-use scratchcrew_providers::registry;
+use scratchcrew_providers::registry::{self, Address};
 
 /// One documentation of the collection.
 #[derive(Debug, Clone, Deserialize)]
@@ -77,14 +77,14 @@ pub(crate) fn fit(pages: &str, library: &str) -> Fit {
 
 /// Where DevDocs lies. A test names a folder with the same files.
 struct Place {
-    list: String,
-    pages: String,
+    list: Address,
+    pages: Address,
 }
 
 fn place() -> Place {
     match std::env::var("SCRATCHCREW_DEVDOCS_URL").ok().filter(|v| !v.is_empty()) {
-        Some(url) => Place { list: format!("{url}/docs.json"), pages: url },
-        None => Place { list: "https://devdocs.io/docs.json".into(), pages: "https://documents.devdocs.io".into() },
+        Some(url) => Place { list: Address::new(&url).at("docs.json"), pages: Address::new(&url) },
+        None => Place { list: Address::new("https://devdocs.io/docs.json"), pages: Address::new("https://documents.devdocs.io") },
     }
 }
 
@@ -126,10 +126,10 @@ struct Title {
 
 /// The pages of a documentation. Those whose path starts with a text of `skip` stay out.
 pub(crate) fn read(doc: &Doc, skip: &[String]) -> Result<Vec<Page>> {
-    let base = format!("{}/{}", place().pages, doc.slug);
+    let base = place().pages.at(&doc.slug);
     let absent = || format!("DevDocs has no pages of {}", doc.slug);
-    let titles: Titles = registry::json(&format!("{base}/index.json"))?.with_context(absent)?;
-    let pages: BTreeMap<String, String> = registry::json(&format!("{base}/db.json"))?.with_context(absent)?;
+    let titles: Titles = registry::json(&base.at("index.json"))?.with_context(absent)?;
+    let pages: BTreeMap<String, String> = registry::json(&base.at("db.json"))?.with_context(absent)?;
     let names: BTreeMap<&str, &str> = titles.entries.iter().rev().map(|t| (t.path.as_str(), t.name.as_str())).collect();
     let pages = pages.iter().filter(|(path, _)| !skip.iter().any(|s| path.starts_with(s)));
     Ok(pages.map(|(path, html)| page(path, names.get(path.as_str()).copied().unwrap_or(path), html)).collect())

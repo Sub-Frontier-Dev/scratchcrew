@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use super::registry::{self, Checksum};
+use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
@@ -358,11 +358,11 @@ fn chosen(releases: Vec<Release>, version: Option<&str>) -> Option<Release> {
 }
 
 /// The index of crates.io, the folders of a crate in it, and the address of its releases.
-fn places(name: &str) -> (String, String, String) {
-    let index = set("SCRATCHCREW_CRATES_INDEX").unwrap_or("https://index.crates.io".into()).trim_end_matches('/').to_string();
+fn places(name: &str) -> (Address, String, Address) {
+    let index = Address::new(&set("SCRATCHCREW_CRATES_INDEX").unwrap_or("https://index.crates.io".into()));
     let lower = name.to_lowercase();
     let prefix = prefix(&lower);
-    let address = format!("{index}/{prefix}/{lower}");
+    let address = index.at(format!("{prefix}/{lower}"));
     (index, prefix, address)
 }
 
@@ -379,11 +379,12 @@ fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Libr
         Some(version) => format!("crates.io has no version {version} of {name}"),
         None => format!("crates.io has no usable version of {name}"),
     })?;
-    let IndexConfig { dl } = registry::json(&format!("{index}/config.json"))?.with_context(|| format!("{index} has no config.json"))?;
+    let IndexConfig { dl } = registry::json(&index.at("config.json"))?.with_context(|| format!("{index} has no config.json"))?;
     let template = if dl.contains('{') { dl } else { format!("{dl}/{{crate}}/{{version}}/download") };
     let url = [("{crate}", release.name.as_str()), ("{version}", &release.vers), ("{prefix}", &prefix), ("{lowerprefix}", &prefix), ("{sha256-checksum}", &release.cksum)]
         .iter()
         .fold(template, |url, (mark, value)| url.replace(mark, value));
+    let url = Address::new(&url);
     let folder = cache.join(format!("{}-{}", release.name, release.vers));
     let archive = cache.join(format!("{}-{}.crate", release.name, release.vers));
     let checksum = (!release.cksum.is_empty()).then(|| Checksum::Sha256(release.cksum.clone()));

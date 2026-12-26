@@ -14,7 +14,7 @@ use toml::{Table, Value};
 
 use self::build::Seen;
 use self::installed::Package;
-use super::registry::{self, Checksum};
+use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -195,9 +195,9 @@ struct Info {
 }
 
 /// What PyPI says about a package, in one version or in the newest one. The address comes with it.
-fn about(package: &str, version: Option<&str>) -> Result<(String, Option<About>)> {
-    let index = set("SCRATCHCREW_PYPI_URL").unwrap_or("https://pypi.org".into());
-    let url = format!("{}/pypi/{package}/{}json", index.trim_end_matches('/'), version.map(|v| format!("{v}/")).unwrap_or_default());
+fn about(package: &str, version: Option<&str>) -> Result<(Address, Option<About>)> {
+    let index = Address::new(&set("SCRATCHCREW_PYPI_URL").unwrap_or("https://pypi.org".into()));
+    let url = index.at(format!("pypi/{package}/{}json", version.map(|v| format!("{v}/")).unwrap_or_default()));
     let about = registry::json(&url)?;
     Ok((url, about))
 }
@@ -360,8 +360,9 @@ impl Provider for Python {
         let Some(offered) = chosen(&about.urls).filter(|_| safe(&version)) else { bail!("PyPI has no files for {package} {version}: {url}") };
         let cache = at.cache.join("pypi");
         let archive = cache.join(&offered.filename);
-        if !registry::download(&offered.url, &archive, offered.digests.sha256.clone().map(Checksum::Sha256).as_ref())? {
-            bail!("PyPI has no archive of {package} {version}: {}", offered.url);
+        let url = Address::new(&offered.url);
+        if !registry::download(&url, &archive, offered.digests.sha256.clone().map(Checksum::Sha256).as_ref())? {
+            bail!("PyPI has no archive of {package} {version}: {url}");
         }
         let name = plain(package);
         let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &version) };

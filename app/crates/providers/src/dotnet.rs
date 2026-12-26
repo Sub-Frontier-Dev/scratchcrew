@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::registry::Address;
 use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -46,8 +47,8 @@ fn package_folder() -> Result<PathBuf> {
     Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".nuget/packages")))
 }
 
-fn nuget() -> String {
-    set("SCRATCHCREW_NUGET_URL").unwrap_or("https://api.nuget.org/v3-flatcontainer".into()).trim_end_matches('/').to_string()
+fn nuget() -> Address {
+    Address::new(&set("SCRATCHCREW_NUGET_URL").unwrap_or("https://api.nuget.org/v3-flatcontainer".into()))
 }
 
 /// The file that `dotnet restore` writes for a project, `obj/project.assets.json`.
@@ -257,7 +258,7 @@ fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Ref
     let mut found: Vec<PathBuf> = files::entries(&cache, |n| n.starts_with(&start)).into_iter().filter(|p| p.is_dir()).collect();
     found.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
     if found.is_empty() && at.build_in.is_some() {
-        let Versions { versions } = registry::json(&format!("{}/{lower}/index.json", nuget()))?.with_context(|| format!("nuget.org has no package {pack}"))?;
+        let Versions { versions } = registry::json(&nuget().at(format!("{lower}/index.json")))?.with_context(|| format!("nuget.org has no package {pack}"))?;
         let newest = versions.into_iter().rfind(|v| v.starts_with(&format!("{framework}.")) && safe(v) && !v.contains('-'));
         if let Some(version) = newest {
             found.extend(package(&lower, &version, &cache)?);
@@ -274,7 +275,7 @@ fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Ref
 fn package(lower: &str, version: &str, cache: &Path) -> Result<Option<PathBuf>> {
     let name = format!("{lower}.{version}");
     let archive = cache.join(format!("{name}.nupkg"));
-    if !registry::download(&format!("{}/{lower}/{version}/{name}.nupkg", nuget()), &archive, None)? {
+    if !registry::download(&nuget().at(format!("{lower}/{version}/{name}.nupkg")), &archive, None)? {
         return Ok(None);
     }
     registry::unpack(&archive, &cache.join(name), 0, registry::LARGEST).map(Some)
@@ -451,7 +452,7 @@ impl Provider for Dotnet {
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
         let lower = name.to_lowercase();
-        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&format!("{}/{lower}/{}/{lower}.nuspec", nuget(), version.to_lowercase()))?.is_some())
+        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
     }
 
     /// From the package folder of NuGet, else from nuget.org. The name is `Name`, `Name@version` or
@@ -463,13 +464,13 @@ impl Provider for Dotnet {
             return Ok(None);
         }
         let (projects, lower) = (projects(&at.tree)?, name.to_lowercase());
-        let address = format!("{}/{lower}/", nuget());
+        let address = nuget().at(&lower);
         let version = match version {
             Some(version) => version.to_string(),
             None => match pinned(&at.tree, name)? {
                 Some(version) => version,
                 None => {
-                    let Some(Versions { versions }) = registry::json(&format!("{address}index.json"))? else { bail!("nuget.org has no package {name}: {address}") };
+                    let Some(Versions { versions }) = registry::json(&address.at("index.json"))? else { bail!("nuget.org has no package {name}: {address}") };
                     let usable: Vec<String> = versions.into_iter().filter(|v| safe(v)).collect();
                     let newest = usable.iter().rfind(|v| !v.contains('-')).or(usable.last());
                     newest.with_context(|| format!("nuget.org has no usable version of {name}: {address}"))?.clone()

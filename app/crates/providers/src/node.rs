@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use super::registry::{self, Checksum};
+use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, at_version, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -290,17 +290,18 @@ impl Provider for Node {
         }
         let folder = at.cache.join("npm").join(format!("{flat}@{}", about.version));
         let archive = folder.with_file_name(format!("{}.tgz", files::name(&folder)));
-        if !registry::download(&about.dist.tarball, &archive, about.dist.checksum()?.as_ref())? {
-            bail!("the npm registry has no archive of {name}: {}", about.dist.tarball);
+        let tarball = Address::new(&about.dist.tarball);
+        if !registry::download(&tarball, &archive, about.dist.checksum()?.as_ref())? {
+            bail!("the npm registry has no archive of {name}: {tarball}");
         }
         Ok(Some(library(name, &about.version, &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
     }
 }
 
 /// Where the npm registry describes a version of a package.
-fn address(name: &str, version: &str) -> String {
-    let registry = set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into());
-    format!("{}/{}/{version}", registry.trim_end_matches('/'), name.replace('/', "%2f"))
+fn address(name: &str, version: &str) -> Address {
+    let registry = Address::new(&set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into()));
+    registry.at(format!("{}/{version}", name.replace('/', "%2f")))
 }
 
 #[cfg(test)]

@@ -282,6 +282,28 @@ fn a_registry_is_not_asked_in_vain_and_no_password_of_its_address_is_kept() {
 }
 
 #[test]
+fn no_error_of_a_provider_holds_the_password_of_a_registry() {
+    for (provider, setting, name) in [
+        ("jvm", "SCRATCHCREW_MAVEN_REPOSITORIES", "io.q:left:1.0"),
+        ("node", "SCRATCHCREW_NPM_REGISTRY", "left"),
+        ("python", "SCRATCHCREW_PYPI_URL", "left"),
+        ("rust", "SCRATCHCREW_CRATES_INDEX", "left"),
+        ("go", "GOPROXY", "example.com/left"),
+        ("dotnet", "SCRATCHCREW_NUGET_URL", "left"),
+    ] {
+        for status in ["404 Not Found", "403 Forbidden", "503 Service Unavailable"] {
+            let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+            let (url, calls) = answers(status);
+            let address = url.replace("http://", "http://reader:pass-word@");
+            let answer = resolve(provider, &tree, &cache, &[name], &[(setting, &address)]);
+            assert!(!answer.ok && calls.load(Ordering::SeqCst) > 0, "{provider}, {status}: {}", answer.errors);
+            assert!(answer.errors.contains(&url), "{provider}, {status} does not name the registry: {}", answer.errors);
+            assert!(!answer.errors.contains("reader") && !answer.errors.contains("pass-word"), "{provider}, {status}: {}", answer.errors);
+        }
+    }
+}
+
+#[test]
 fn node_gets_a_package_from_the_npm_registry() {
     let (tree, cache, registry) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
     let address = registry.url();

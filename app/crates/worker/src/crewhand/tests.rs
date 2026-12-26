@@ -33,6 +33,7 @@ fn the_server_of_a_role_with_the_setting_parallel_serves_that_many_requests() {
             planned_minutes: 20,
             worker_dir: &shipped(),
             resume_later: true,
+            after_wait: false,
             web: None,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
@@ -116,6 +117,7 @@ reasoning_history = "drop"
         planned_minutes: 20,
         worker_dir: &shipped(),
         resume_later: true,
+        after_wait: false,
         web: None,
     };
     let part = serde_json::to_value(models(&m).unwrap()).unwrap();
@@ -136,7 +138,7 @@ reasoning_history = "drop"
     .unwrap();
     let written = serde_json::to_value(endpoint(&listed, None)).unwrap();
     assert_eq!((&written["session_header"], &written["session_body_fields"], &written["session_scope"]), (&json!(["x-a", "x-b"]), &json!(["prompt_cache_key"]), &json!("root")));
-    let coder = serde_json::to_value(super::model("coder", "coder-model", &Role::resolve(&listed, "coder").unwrap(), false)).unwrap();
+    let coder = serde_json::to_value(super::model("coder", "coder-model", &Role::resolve(&listed, "coder").unwrap(), super::Waits { later: false, before: false })).unwrap();
     assert_eq!(coder["reasoning_field"], json!(["reasoning_content", "reasoning"]), "a list stays a list");
     let wrong = toml::from_str::<Config>("[roles.coder]\nreasoning_field = [\"thoughts\"]\n").unwrap_err().to_string();
     assert!(wrong.contains("unknown variant `thoughts`"), "{wrong}");
@@ -150,6 +152,15 @@ reasoning_history = "drop"
     let lead = at_once["models"].as_array().unwrap().iter().find(|m| m["id"] == "lead-model").unwrap();
     assert!(lead["compaction"].get("end_above_tokens").is_none(), "no compaction at the end of a turn that the next one follows at once");
     assert_eq!(lead["compaction"]["headroom_tokens"], by_id("lead-model")["compaction"]["headroom_tokens"], "the compaction of a full window stays");
+    assert!(by_id("lead-model")["compaction"].get("start_above_tokens").is_none(), "no compaction at the start of a turn that follows no wait");
+    let waited = serde_json::to_value(models(&Models { resume_later: false, after_wait: true, ..m }).unwrap()).unwrap();
+    let of = |id: &str| waited["models"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap()["compaction"].clone();
+    assert_eq!(
+        (of("lead-model")["start_above_tokens"].as_u64(), of("lead-model").get("end_above_tokens")),
+        (Some(65536), None),
+        "after a wait the same limit holds at the start of the turn"
+    );
+    assert!(of("helper-model").get("start_above_tokens").is_none(), "only the role that sets it");
     assert_eq!((by_id("helper-model").get("endpoint"), by_id("helper-model")["reasoning_history"].as_str()), (None, Some("drop")));
     let unknown: Config = toml::from_str("[roles.coder]\nendpoint = \"nowhere\"\n").unwrap();
     let error = format!("{:#}", Role::resolve(&unknown, "coder").unwrap_err());
@@ -182,6 +193,7 @@ fn each_server_gets_the_smallest_parallel_of_the_roles_that_use_it() {
             planned_minutes: 20,
             worker_dir: &shipped(),
             resume_later: false,
+            after_wait: false,
             web: None,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
@@ -214,7 +226,10 @@ fn each_role_gets_its_own_model_entry_also_on_one_model() {
     let main = choice(&config, "planner");
     let helpers: Vec<Helper> = ["researcher", "scout", "planner"].iter().map(|role| (role.to_string(), choice(&config, role))).collect();
     let entries = role_entries("planner", &main, &helpers);
-    let written: Vec<Value> = entries.iter().map(|(name, choice)| serde_json::to_value(super::model(name, &choice.model, &choice.limits, false)).unwrap()).collect();
+    let written: Vec<Value> = entries
+        .iter()
+        .map(|(name, choice)| serde_json::to_value(super::model(name, &choice.model, &choice.limits, super::Waits { later: false, before: false })).unwrap())
+        .collect();
     let short = |m: &Value| (m["name"].as_str().unwrap().to_string(), m["id"].as_str().unwrap().to_string(), m["max_tokens"].as_u64(), m["context_window"].as_u64());
     assert_eq!(
         written.iter().map(short).collect::<Vec<_>>(),
@@ -251,6 +266,7 @@ fn a_worker_reads_a_digest_of_an_output_over_the_setting_inline_output_bytes() {
             planned_minutes: 20,
             worker_dir: &shipped(),
             resume_later: true,
+            after_wait: false,
             web: None,
         };
         let part = serde_json::to_value(models(&m).unwrap()).unwrap();
@@ -282,6 +298,7 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
         planned_minutes: 20,
         worker_dir: &shipped(),
         resume_later: true,
+        after_wait: false,
         web: None,
     };
     let part = serde_json::to_value(models(&m).unwrap()).unwrap();
@@ -571,6 +588,7 @@ fn models_part() -> Part {
         planned_minutes: 20,
         worker_dir: &shipped(),
         resume_later: true,
+        after_wait: false,
         web: None,
     })
     .unwrap()

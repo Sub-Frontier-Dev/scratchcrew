@@ -251,6 +251,7 @@ async fn work(config: &Config, call: &Call, left: &Leftovers) -> Result<i32> {
         can_wait: settings.can_wait,
         retry: settings.retry,
         resume_later: settings.resume_later || settings.review,
+        after_wait: settings.after_wait,
     };
     let web = input::Web::at_start(config, &vars, &worker_dir).await;
     let chosen = models::prepare(config, &demand, &worker_dir, &run, web.section.as_deref()).await?;

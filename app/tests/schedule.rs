@@ -158,6 +158,7 @@ fn part(config: &Config, main: &Choice, helpers: &[crewhand::Helper], persona: &
         planned_minutes: 45,
         worker_dir: &worker_dir,
         resume_later: true,
+        after_wait: false,
         web: None,
     };
     serde_json::to_value(scratchcrew_worker::crewhand::models(&m).unwrap()).unwrap()

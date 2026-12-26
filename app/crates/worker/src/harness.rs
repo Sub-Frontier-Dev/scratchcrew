@@ -17,7 +17,7 @@ pub const ASK_SECONDS: u64 = 900;
 /// The variables that set up the task of one worker (`delegate::settings`). Whoever starts another
 /// one, such as `scratchcrew run` or a review, must not pass them on. `SCRATCHCREW_WORKER` is not in the list: a
 /// nested worker reads it to name its parent.
-pub const WORKER_VARS: [&str; 18] = [
+pub const WORKER_VARS: [&str; 19] = [
     "TASK_NO",
     "PLAN",
     "CHECKLIST",
@@ -35,6 +35,7 @@ pub const WORKER_VARS: [&str; 18] = [
     "ASK_PLAN",
     "ASK_TASK_NO",
     "RESUME_LATER",
+    "AFTER_WAIT",
     crate::stages::STAGE_VAR,
 ];
 

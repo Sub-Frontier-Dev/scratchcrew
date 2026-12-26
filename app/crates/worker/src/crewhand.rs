@@ -163,6 +163,8 @@ struct Compaction {
     summary_max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     end_above_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_above_tokens: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -301,6 +303,7 @@ pub struct Models<'a> {
     pub planned_minutes: u32,
     pub worker_dir: &'a Path,
     pub resume_later: bool,
+    pub after_wait: bool,
     /// The section on the web tools that do not work. A helper starts with the task of its worker,
     /// not with the first message that holds it, so its persona gets it.
     pub web: Option<&'a str>,
@@ -312,21 +315,33 @@ pub struct Models<'a> {
 /// next turn follows at once still has it, and a compaction there saves nothing and takes away the
 /// reasoning that the next step builds on. So only a caller that knows that a pause follows turns
 /// it on (`resume_later`).
+///
+/// A caller that cannot know of the pause in advance, such as a planner whose plan a review can
+/// follow, says so at the next turn (`after_wait`). The same limit then compacts the history before
+/// the message of that turn. Without it a history just below the window gets its summary in the
+/// middle of the new job, and the worker thinks and reads again.
+#[derive(Clone, Copy)]
+struct Waits {
+    later: bool,
+    before: bool,
+}
+
 /// crewhand sends the field by default, so the config names the setting only when it is off.
 fn sent(send_store: &bool) -> bool {
     *send_store
 }
 
-fn model(name: &str, id: &str, limits: &Role, resume_later: bool) -> Model {
+fn model(name: &str, id: &str, limits: &Role, waits: Waits) -> Model {
     let (headroom_tokens, summary_max_tokens) = compaction_tokens(limits);
-    let end_above_tokens = limits.compact_at_end_tokens.filter(|_| resume_later);
+    let end_above_tokens = limits.compact_at_end_tokens.filter(|_| waits.later);
+    let start_above_tokens = limits.compact_at_end_tokens.filter(|_| waits.before);
     Model {
         name: name.to_string(),
         id: id.to_string(),
         context_window: limits.context_window,
         max_tokens: limits.max_tokens,
         efforts: efforts(limits),
-        compaction: Compaction { headroom_tokens, summary_max_tokens, end_above_tokens },
+        compaction: Compaction { headroom_tokens, summary_max_tokens, end_above_tokens, start_above_tokens },
         endpoint: limits.endpoint.clone(),
         reasoning_history: limits.reasoning_history,
         reasoning_field: limits.reasoning_field.clone(),
@@ -377,7 +392,8 @@ fn named(name: &str, server: &scratchcrew_config::config::Server) -> Endpoint {
 
 pub fn models(m: &Models) -> Result<Part> {
     let entries = role_entries(&m.persona.role, m.main, m.helpers);
-    let models = entries.iter().map(|(name, choice)| model(name, &choice.model, &choice.limits, m.resume_later)).collect();
+    let waits = Waits { later: m.resume_later, before: m.after_wait };
+    let models = entries.iter().map(|(name, choice)| model(name, &choice.model, &choice.limits, waits)).collect();
     let mut used: Vec<&str> = entries.iter().filter_map(|(_, choice)| choice.limits.endpoint.as_deref()).collect();
     used.sort_unstable();
     used.dedup();

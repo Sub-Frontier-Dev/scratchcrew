@@ -25,6 +25,9 @@ pub(super) struct Demand<'a> {
     /// The session can go on after a wait, such as a check or a review, so a long history is
     /// compacted at the end of the turn (`compact_at_end_tokens` of the role).
     pub resume_later: bool,
+    /// The session goes on after a wait with a new job, so a long history is compacted before the
+    /// message of the turn (`compact_at_end_tokens` of the role).
+    pub after_wait: bool,
 }
 
 pub(super) struct Chosen {
@@ -112,6 +115,7 @@ pub(super) async fn prepare(config: &Config, demand: &Demand<'_>, worker_dir: &P
         planned_minutes: role.time_limit_minutes.unwrap_or(crewhand::PLANNED_MINUTES),
         worker_dir,
         resume_later: demand.resume_later,
+        after_wait: demand.after_wait,
         web,
     })?;
     crewhand::write(&run.crewhand_models(), &part)?;

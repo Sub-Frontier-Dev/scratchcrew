@@ -39,21 +39,30 @@ pub(crate) fn written(plan: &str) -> String {
 }
 
 pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
+    let mut first = true;
     let mut ask = |task: &Path, session: Option<&PlanSession>| {
         let mut env: Vec<(&str, &OsStr)> = Vec::new();
         match session {
             Some(session) => {
                 env.extend([("SESSION_ID", OsStr::new(&session.id)), ("WORKTREE", OsStr::new(&session.folder))]);
                 env.extend(checklist.map(|c| ("CHECKLIST", c.as_os_str())));
+                env.extend(after_wait(first));
             }
             // A new planner gets the plan. Without CHECKLIST, `scratchcrew delegate` does not check the
             // sections that it writes as if they were a whole plan.
             None => env.push(("PLAN", plan.as_os_str())),
         }
+        first = false;
         planner(scratchcrew_worker::stages::Stage::Revision, task, &env)
     };
     let texts = Texts::built_in();
     with_proofs(&config.sandbox, Start::SamePlan, plan.parent(), |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask, &texts))
+}
+
+/// A review came between the plan and its revision. Only the first step of the revision follows
+/// that wait. A correction follows its step within seconds and builds on its reasoning.
+fn after_wait(first: bool) -> Option<(&'static str, &'static OsStr)> {
+    first.then(|| ("AFTER_WAIT", OsStr::new("1")))
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {

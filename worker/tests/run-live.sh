@@ -28,7 +28,7 @@ Depends on: Task 1
 ## Task 3: slow part
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=three.txt RUN-SLOW
+Goal: RUN-TEST WRITE=three.txt RUN-AFTER=go decided
 Check: `test -f three.txt`
 Depends on: Task 1
 PLAN
@@ -54,6 +54,7 @@ grep -q 'runs now. It applies these decisions on its next step' "$dir/out14" || 
 # The answer of the running run to the decision wakes the wait, while task 3 still works.
 in_repo wait "$dir/plan8.md" --minutes 3 >"$dir/wait2" 2>&1 || fail "the second scratchcrew wait failed: $(cat "$dir/wait2")"
 grep -q '^- decision taken: task 2 is ' "$dir/wait2" || fail "scratchcrew wait did not show the answer to the decision: $(cat "$dir/wait2")"
+echo decided >"$dir/go"
 in_repo wait "$dir/plan8.md" --minutes 3 >"$dir/wait3" 2>&1 || fail "the third scratchcrew wait failed: $(cat "$dir/wait3")"
 wait "$runner" || fail "the run did not merge each task: $(tail -5 "$dir/out12")"
 runner=""

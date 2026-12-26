@@ -29,7 +29,7 @@ Depends on: Task 1
 ## Task 3: slow part
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=slow.txt RUN-SLOW
+Goal: RUN-TEST WRITE=slow.txt RUN-AFTER=plan9.run/log.txt task 2: merged 1 files
 Check: `test -f slow.txt && test -f fast.txt`
 Depends on: Task 1
 EOF

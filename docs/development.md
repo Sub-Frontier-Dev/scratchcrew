@@ -161,6 +161,8 @@ The tests of `app` use fake search, web and browser servers.
 
 The scripts in `worker/tests` run real workers of crewhand against a fake model server, `fake_model.py`, so they need no real model. They need `crewhand` (name it with `CREWHAND_BIN`), git, python3, bubblewrap and a built `scratchcrew` (name it with `SCRATCHCREW_BIN`).
 
+A script that needs two tasks of a run in a certain order names the event, not a number of seconds. The goal of the task holds `RUN-AFTER=FILE TEXT`, and the worker writes only when that file in the test folder holds the text. The file is the log of the run, or a file that the script writes.
+
 | Changed part | Scripts |
 |---|---|
 | `scratchcrew plan check` | `plan-check.sh` |

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -102,9 +103,23 @@ MALFORMED_SEEN = set()
 LOST_SEEN = set()
 
 
+def wait_for(path, text):
+    """Waits until a file of the folder of LOG holds a text. After a minute the worker goes on, so that
+    the script fails at the line that it checks."""
+    path = os.path.join(os.path.dirname(os.path.abspath(LOG)), path)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        if os.path.exists(path):
+            with open(path) as file:
+                if text in file.read():
+                    return
+        time.sleep(0.1)
+
+
 def run_test(messages, system, users, last):
-    """For worker/tests/run.sh: a worker writes the file of its task after a short wait, and a fix
-    adds a line. The first review of a task with RUN-FIX asks for a fix, and each other review ships."""
+    """For the scripts worker/tests/run*.sh: a worker writes the file of its task, and a fix adds a
+    line. With RUN-AFTER=FILE TEXT, up to the end of the line, the worker writes only when FILE in the
+    test folder holds TEXT, such as a line of the log of the run. So a script sets the order of two tasks. The first review of a task with RUN-FIX asks for a fix, and each other review ships."""
     if "You are a reviewer" in system:
         if "RUN-FIX" in users and "## Findings of the earlier review" not in users:
             return {"content": "Status: done\n\nFindings:\n1. `must fix` RUN-FINDING: the file lacks the line fixed.\n\nVerdict: `fix first: 1`"}
@@ -135,8 +150,10 @@ def run_test(messages, system, users, last):
         elif fixing:
             command = f"echo fixed >> {target}"
         else:
-            # With RUN-SLOW, the task works long enough for the base to get its review and fix.
-            command = f"sleep {30 if 'RUN-SLOW' in users else 4}; echo '{line}' > {target}"
+            after = re.search(r"RUN-AFTER=(\S+) (.+)", users)
+            if after:
+                wait_for(after.group(1), after.group(2).strip())
+            command = f"echo '{line}' > {target}"
         return {"tool_calls": [{"id": "call_1", "type": "function",
                                 "function": {"name": "bash", "arguments": json.dumps({"description": "write", "command": command})}}]}
     said = "Resolved the conflict." if resolving else "Fixed RUN-FINDING." if fixing else f"Wrote {target}."

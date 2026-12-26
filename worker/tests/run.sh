@@ -28,14 +28,14 @@ Depends on: none
 ## Task 2: part a
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=a.txt RUN-FIX
+Goal: RUN-TEST WRITE=a.txt RUN-FIX RUN-AFTER=go killed
 Check: `test -f base.txt && test -f a.txt`
 Depends on: Task 1
 
 ## Task 3: part b
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=b.txt
+Goal: RUN-TEST WRITE=b.txt RUN-AFTER=go killed
 Check: `test -f base.txt && test -f b.txt`
 Depends on: Task 1
 
@@ -67,6 +67,7 @@ sleep 1
 kill -9 -- "-$runner"
 wait "$runner" 2>/dev/null || true
 runner=""
+echo killed >"$dir/go"
 status=0
 run --resume >"$dir/out2" 2>"$dir/err2" || status=$?
 [ "$status" = 0 ] || fail "the run ended with status $status: $(cat "$dir/out2" "$dir/err2")"

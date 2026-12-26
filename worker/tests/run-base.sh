@@ -22,7 +22,7 @@ Depends on: none
 ## Task 2: part
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=part.txt RUN-SLOW
+Goal: RUN-TEST WRITE=part.txt RUN-AFTER=plan6.run/log.txt task 1: merged and reviewed
 Check: `test -f part.txt && grep -q fixed base.sh`
 Depends on: Task 1
 EOF

@@ -21,7 +21,7 @@ Depends on: none
 ## Task 2: slow part
 
 Role: coder, size S.
-Goal: RUN-TEST WRITE=two.txt RUN-SLOW
+Goal: RUN-TEST WRITE=two.txt RUN-AFTER=plan7.run/log.txt task 3: waits for the merge of tasks 2
 Check: `test -f two.txt`
 Depends on: Task 1
 

@@ -105,7 +105,7 @@ The files of `worker/prompts` reach these roles:
 | `task-review.md` | The task of a `task-reviewer`, filled by `scratchcrew` |
 | `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
 | `plan-one-part.md`, `plan-one-part-split.md`, `plan-notes.md` | The planner of `scratchcrew plan make` for a goal of one part: the step that writes the plan of one task, the step that goes on with the skeleton when that task does not fit, and the frame of each file of research notes. Filled by `scratchcrew` |
-| `code-index.md` | Every role that plans, researches or reviews. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
+| `code-index.md` | Every role that plans, researches or reviews, and the senior. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
 | `handover.md` | The coder and the frontend worker: when and how to hand a task over to a stronger role. |
 | `helper-facts.md` | The scout, the researcher and the code researcher. A helper reports facts with their sources, and the worker that asked decides. |

@@ -9,7 +9,7 @@ again. See docs/development.md. -->
 
 A helper is a work horse on a smaller model, in a context of its own. It finds, counts and quotes. It does not decide. Each request that you send carries all that you read so far, and what a helper reads stays out of it. So give a helper the reading whose answer you need, and not its text.
 
-Ask a helper only for a fact that a source proves: a name, a value, a place, a count, a quote, a formula or a step of a procedure. The source can be the code, a file of your task, the documentation or the source of a library, a standard, a manual, a paper or a page on the web.
+Ask a helper only for a fact that a source proves: a name, a value, a place, a count, a quote, a formula or a step of a procedure. The source can be the code, a file of your task, the documentation or the source of a library, a standard, a manual, a paper or a page on the web. Examples of such questions:
 - `Does the class RestClientBuilder exist in version 4.1 of the library, and in which file?`
 - `Which tests call the method save? Give each file and line.`
 - `What is the formula of the haversine distance, and which source states it?`

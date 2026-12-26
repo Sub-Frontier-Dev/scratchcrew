@@ -7,7 +7,7 @@
 
 ## Write the findings
 
-If the task starts with `Automatic checks`, check each line of it and report it as a finding.
+If the task starts with `Automatic checks`, check each line of that section and report each line as a finding.
 
 Write one finding for each problem: label, `file:line`, the problem, why it matters or the case that shows it, and the smallest fix. Name the problem in the code and never the author. Give the direction. Show code in a short example that makes the fix clear. Compare:
 

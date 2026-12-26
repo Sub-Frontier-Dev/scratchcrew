@@ -152,15 +152,6 @@ reasoning_history = "drop"
     let lead = at_once["models"].as_array().unwrap().iter().find(|m| m["id"] == "lead-model").unwrap();
     assert!(lead["compaction"].get("end_above_tokens").is_none(), "no compaction at the end of a turn that the next one follows at once");
     assert_eq!(lead["compaction"]["headroom_tokens"], by_id("lead-model")["compaction"]["headroom_tokens"], "the compaction of a full window stays");
-    assert!(by_id("lead-model")["compaction"].get("start_above_tokens").is_none(), "no compaction at the start of a turn that follows no wait");
-    let waited = serde_json::to_value(models(&Models { resume_later: false, after_wait: true, ..m }).unwrap()).unwrap();
-    let of = |id: &str| waited["models"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap()["compaction"].clone();
-    assert_eq!(
-        (of("lead-model")["start_above_tokens"].as_u64(), of("lead-model").get("end_above_tokens")),
-        (Some(65536), None),
-        "after a wait the same limit holds at the start of the turn"
-    );
-    assert!(of("helper-model").get("start_above_tokens").is_none(), "only the role that sets it");
     assert_eq!((by_id("helper-model").get("endpoint"), by_id("helper-model")["reasoning_history"].as_str()), (None, Some("drop")));
     let unknown: Config = toml::from_str("[roles.coder]\nendpoint = \"nowhere\"\n").unwrap();
     let error = format!("{:#}", Role::resolve(&unknown, "coder").unwrap_err());
@@ -553,8 +544,12 @@ fn the_wait_of_a_command_reaches_crewhand_only_when_the_setting_names_it() {
     assert_eq!(scratchcrew_config::config::Config::default().worker.command_wait_secs, None);
 }
 
-/// The models part of a planner with two helpers.
+/// The models part of a planner with two helpers, for a turn that a wait follows and that follows one.
 fn models_part() -> Part {
+    models_part_with(true, true)
+}
+
+fn models_part_with(resume_later: bool, after_wait: bool) -> Part {
     let mut config = Config::default();
     config.llm.base_url = "http://m/v1/".into();
     config.llm.api_key_env = "KEY".into();
@@ -570,6 +565,8 @@ fn models_part() -> Part {
         crewhand_protocol::config::ReasoningForm::Reasoning,
     ]));
     planner.max_tokens_field = Some(scratchcrew_config::roles::MaxTokensField::MaxTokens);
+    planner.model = Some("planner-model".into());
+    planner.compact_at_end_tokens = Some(65536);
     let main = choice(&config, "planner");
     let helpers: Vec<Helper> = ["scout", "researcher"].iter().map(|r| (r.to_string(), choice(&config, r))).collect();
     let persona = scratchcrew_base::prompts::load(&shipped(), "planner").unwrap();
@@ -587,11 +584,24 @@ fn models_part() -> Part {
         loaded: &loaded,
         planned_minutes: 20,
         worker_dir: &shipped(),
-        resume_later: true,
-        after_wait: false,
+        resume_later,
+        after_wait,
         web: None,
     })
     .unwrap()
+}
+
+#[test]
+fn the_limit_of_a_role_holds_at_the_end_or_the_start_of_a_turn_by_the_wait_that_its_caller_names() {
+    for (resume_later, after_wait) in [(false, false), (true, false), (false, true), (true, true)] {
+        let part = serde_json::to_value(models_part_with(resume_later, after_wait)).unwrap();
+        let models = part["models"].as_array().unwrap();
+        let limits = |m: &Value| (m["compaction"]["end_above_tokens"].as_u64(), m["compaction"]["start_above_tokens"].as_u64());
+        let planner = models.iter().find(|m| m["id"] == "planner-model").expect("the model of the planner");
+        assert_eq!(limits(planner), (resume_later.then_some(65536), after_wait.then_some(65536)), "a wait after the turn {resume_later}, before it {after_wait}");
+        let others: Vec<_> = models.iter().filter(|m| m["id"] != "planner-model").map(limits).collect();
+        assert!(!others.is_empty() && others.iter().all(|l| *l == (None, None)), "a role without the setting gets no limit: {others:?}");
+    }
 }
 
 /// The worker part of a worker in `run`: one that writes in the sandbox, or one that only reads without it.

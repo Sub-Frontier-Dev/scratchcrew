@@ -41,28 +41,29 @@ pub(crate) fn written(plan: &str) -> String {
 pub fn revise(config: &Config, plan: &Path, review: &Path, checklist: Option<&Path>) -> Result<Revised> {
     let mut first = true;
     let mut ask = |task: &Path, session: Option<&PlanSession>| {
-        let mut env: Vec<(&str, &OsStr)> = Vec::new();
-        match session {
-            Some(session) => {
-                env.extend([("SESSION_ID", OsStr::new(&session.id)), ("WORKTREE", OsStr::new(&session.folder))]);
-                env.extend(checklist.map(|c| ("CHECKLIST", c.as_os_str())));
-                env.extend(after_wait(first));
-            }
-            // A new planner gets the plan. Without CHECKLIST, `scratchcrew delegate` does not check the
-            // sections that it writes as if they were a whole plan.
-            None => env.push(("PLAN", plan.as_os_str())),
-        }
-        first = false;
+        let env = step_env(session, plan, checklist, std::mem::take(&mut first));
         planner(scratchcrew_worker::stages::Stage::Revision, task, &env)
     };
     let texts = Texts::built_in();
     with_proofs(&config.sandbox, Start::SamePlan, plan.parent(), |proofs| revise_with(config, plan, review, checklist, proofs, &mut ask, &texts))
 }
 
-/// A review came between the plan and its revision. Only the first step of the revision follows
-/// that wait. A correction follows its step within seconds and builds on its reasoning.
-fn after_wait(first: bool) -> Option<(&'static str, &'static OsStr)> {
-    first.then(|| ("AFTER_WAIT", OsStr::new("1")))
+/// The settings of one step of a revision. A review came between the plan and its revision, so the
+/// first step follows a wait when it goes on in the session of the planner. A correction follows
+/// its step within seconds and builds on its reasoning, and a new planner has no history.
+fn step_env<'a>(session: Option<&'a PlanSession>, plan: &'a Path, checklist: Option<&'a Path>, first: bool) -> Vec<(&'static str, &'a OsStr)> {
+    let mut env: Vec<(&str, &OsStr)> = Vec::new();
+    match session {
+        Some(session) => {
+            env.extend([("SESSION_ID", OsStr::new(&session.id)), ("WORKTREE", OsStr::new(&session.folder))]);
+            env.extend(checklist.map(|c| ("CHECKLIST", c.as_os_str())));
+            env.extend(first.then(|| ("AFTER_WAIT", OsStr::new("1"))));
+        }
+        // A new planner gets the plan. Without CHECKLIST, `scratchcrew delegate` does not check the
+        // sections that it writes as if they were a whole plan.
+        None => env.push(("PLAN", plan.as_os_str())),
+    }
+    env
 }
 
 fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) -> Result<PathBuf> {
@@ -189,6 +190,18 @@ mod tests {
         config.plan.review_rounds = most;
         let answer = format!("Status: done\n\n{}\n{}", task_7(), findings(&[ROW_1, ROW_2]));
         revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()), &scratchcrew_plan::texts::Texts::built_in())
+    }
+
+    #[test]
+    fn only_the_first_step_in_the_session_of_the_planner_says_that_it_follows_a_wait() {
+        let session = PlanSession { id: "s".into(), folder: "/w".into(), goal: "/goal.md".into() };
+        let names = |session: Option<&PlanSession>, first: bool| -> Vec<&str> {
+            step_env(session, Path::new("/plan.md"), Some(Path::new("/checklist.md")), first).iter().map(|(name, _)| *name).collect()
+        };
+        assert_eq!(names(Some(&session), true), ["SESSION_ID", "WORKTREE", "CHECKLIST", "AFTER_WAIT"]);
+        assert_eq!(names(Some(&session), false), ["SESSION_ID", "WORKTREE", "CHECKLIST"], "a correction follows at once");
+        assert_eq!(names(None, true), ["PLAN"], "a new planner has no history to compact");
+        assert_eq!(names(None, false), ["PLAN"]);
     }
 
     #[test]

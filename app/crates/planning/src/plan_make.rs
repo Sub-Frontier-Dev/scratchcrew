@@ -26,7 +26,8 @@ const ROUNDS: usize = 2;
 /// One call of the planner in `stage`, with the settings `env`, such as `SESSION_ID`. Gives
 /// the report, and fails on an error status. The next step follows within seconds, while the server
 /// still holds the prompt cache, so no step sets `RESUME_LATER`: a compaction would save nothing and
-/// the planner would lose the reasoning behind the tickets.
+/// the planner would lose the reasoning behind the tickets. Only the step itself says that it
+/// follows a wait (`AFTER_WAIT`), never the caller of the command.
 pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
     let mut command = planner_command(&scratchcrew_base::procs::own_program()?, stage, task, env);
     let out = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot start the planner")?;
@@ -39,7 +40,7 @@ pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Resu
 
 fn planner_command(scratchcrew: &Path, stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Command {
     let mut command = scratchcrew_worker::delegate::command(scratchcrew, "planner", task);
-    command.envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
+    command.env_remove("AFTER_WAIT").envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
     command
 }
 
@@ -236,9 +237,12 @@ mod tests {
             let command = planner_command(Path::new("/bin/scratchcrew"), Stage::Revision, Path::new("/task.md"), &env);
             let set = |name: &str| command.get_envs().find(|(n, _)| *n == name).map(|(_, value)| value);
             assert_eq!(set("RESUME_LATER"), Some(None), "{env:?}");
+            assert_eq!(set("AFTER_WAIT"), Some(None), "a step that does not name the wait removes that of its caller: {env:?}");
             assert_eq!(set(STAGE_VAR), Some(Some(OsStr::new("revision"))), "the step names the stage of its planner");
             assert_eq!(set("SESSION_ID").is_some(), !env.is_empty());
         }
+        let waited = planner_command(Path::new("/bin/scratchcrew"), Stage::Revision, Path::new("/task.md"), &[("AFTER_WAIT", OsStr::new("1"))]);
+        assert_eq!(waited.get_envs().find(|(n, _)| *n == "AFTER_WAIT").map(|(_, value)| value), Some(Some(OsStr::new("1"))), "the step that follows a wait says so");
     }
 
     fn no_proofs() -> Proofs<'static> {

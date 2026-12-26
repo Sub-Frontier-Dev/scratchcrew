@@ -319,7 +319,9 @@ pub struct Models<'a> {
 /// A caller that cannot know of the pause in advance, such as a planner whose plan a review can
 /// follow, says so at the next turn (`after_wait`). The same limit then compacts the history before
 /// the message of that turn. Without it a history just below the window gets its summary in the
-/// middle of the new job, and the worker thinks and reads again.
+/// middle of the new job, and the worker thinks and reads again. crewhand applies the limit when a
+/// run goes on with a session, and never to a helper. A worker that breaks off and goes on within
+/// the same call has the limit too, which matters only if its history grew past it since.
 #[derive(Clone, Copy)]
 struct Waits {
     later: bool,

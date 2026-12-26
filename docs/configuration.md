@@ -145,7 +145,7 @@ read_bytes = 16384
 
 After a review, `scratchcrew run` sends the findings into the session of the worker that made the change. The prompt cache of the server is gone by then, so the first request reads the whole history at full price. With `compact_at_end_tokens` in the table of a role, its worker compacts a history of more tokens right after its answer, while the cache still holds. Set it for the roles whose work gets reviewed, such as `coder`, `frontend` and `senior`, and for `planner`.
 
-The planner cannot know that a review follows its plan. So `scratchcrew plan revise` applies the same limit at the start of the revision: the planner compacts a longer history before it reads the findings. Without that, a history just below the window gets its summary in the middle of the revision, and the planner thinks and reads again.
+The planner cannot know that a review follows its plan. So `scratchcrew plan revise` applies the same limit at the start of the revision: the planner compacts a longer history before it reads the findings. Without that, a history just below the window gets its summary in the middle of the revision, and the planner thinks and reads again. It needs a crewhand with `compaction.start_above_tokens`.
 
 ### Reasoning in the history
 

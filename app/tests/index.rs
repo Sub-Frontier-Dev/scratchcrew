@@ -551,13 +551,10 @@ async fn a_source_repository_is_fetched_at_a_ref_and_indexed_once() {
     }
 }
 
-/// Run with: SCRATCHCREW_TEST_NETWORK=1 cargo test --test index
+/// Run with: cargo test --test index -- --ignored
 #[tokio::test]
+#[ignore = "needs the network"]
 async fn a_small_public_repository_is_indexed_at_a_tag() {
-    if std::env::var_os("SCRATCHCREW_TEST_NETWORK").is_none() {
-        eprintln!("skipped: set SCRATCHCREW_TEST_NETWORK=1 to fetch a repository from GitHub");
-        return;
-    }
     let (graph, cache) = (Folder::empty(), Folder::empty());
     let indexer = indexer_of(&graph, &cache, None);
     let said = indexer.source("github.com/jonschlinkert/is-number@7.0.0", None).await.unwrap();

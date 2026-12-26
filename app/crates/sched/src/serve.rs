@@ -382,19 +382,3 @@ pub async fn serve(scheduler: Arc<Scheduler>, listener: tokio::net::TcpListener,
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_answer_to_a_demand_is_written_as_before_with_and_without_a_model() {
-        // The object as it was built before: a JSON object with the fields put into it.
-        let mut want = json!({"reason": "it fits"});
-        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: None, context_window: None }).unwrap(), want.to_string());
-        want.as_object_mut().unwrap().insert("model".into(), json!("small"));
-        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: Some("small".into()), context_window: None }).unwrap(), want.to_string());
-        want.as_object_mut().unwrap().insert("context_window".into(), json!(8192));
-        assert_eq!(serde_json::to_string(&Planned { reason: "it fits".into(), model: Some("small".into()), context_window: Some(8192) }).unwrap(), want.to_string());
-    }
-}

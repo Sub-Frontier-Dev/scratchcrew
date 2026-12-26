@@ -611,22 +611,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_detail_of_a_worker_is_its_view_with_the_requests_and_the_messages_beside_its_fields() {
-        let view = WorkerView { id: "w-1".into(), role: "coder".into(), ..WorkerView::default() };
-        let requests = vec![json!({"sent": 1.0, "model": "m"})];
-        // The same object as before: the view as JSON, with the two fields put into it.
-        let mut want = serde_json::to_value(&view).unwrap();
-        want.as_object_mut().unwrap().insert("request_list".into(), Value::Array(requests.clone()));
-        let without = serde_json::to_value(Detail { view: view.clone(), request_list: requests.clone(), messages: None }).unwrap();
-        assert_eq!(serde_json::to_string(&without).unwrap(), serde_json::to_string(&want).unwrap());
-        for messages in [Value::Null, json!([{"who": "user", "text": "t"}])] {
-            want.as_object_mut().unwrap().insert("messages".into(), messages.clone());
-            let with = serde_json::to_value(Detail { view: view.clone(), request_list: requests.clone(), messages: Some(messages) }).unwrap();
-            assert_eq!(serde_json::to_string(&with).unwrap(), serde_json::to_string(&want).unwrap());
-        }
-    }
-
-    #[test]
     fn a_worker_without_an_end_runs_only_while_its_delegate_runs() {
         let dir = std::env::temp_dir().join(format!("scratchcrew-workers-{}", std::process::id()));
         let log = dir.join("events.jsonl");

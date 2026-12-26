@@ -116,21 +116,12 @@ fn each_canned_output_is_what_the_real_command_prints_for_its_state() {
                 }
                 Shape::Written => {}
             }
+            if let Shape::PlanCheck { plan } = &reply.shape {
+                let found = scratchcrew_plan::plan_check::check(&scenario.files[plan], None, &scratchcrew_plan::texts::Texts::built_in());
+                assert_eq!(reply.status, found.report().1, "{name}, reply {}: the exit status of plan check", i + 1);
+            }
             checked += 1;
         }
     }
     assert!(checked > 0, "no scenario");
-}
-
-#[test]
-fn the_status_of_a_plan_check_reply_is_that_of_the_real_check() {
-    for (name, file) in super::scenario::all(&eval_folder().join("scenarios")).unwrap() {
-        let scenario = Scenario::load(&file).unwrap();
-        for reply in &scenario.reply {
-            if let Shape::PlanCheck { plan } = &reply.shape {
-                let found = scratchcrew_plan::plan_check::check(&scenario.files[plan], None, &scratchcrew_plan::texts::Texts::built_in());
-                assert_eq!(reply.status, found.report().1, "{name}: the exit status of plan check");
-            }
-        }
-    }
 }

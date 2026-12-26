@@ -163,7 +163,7 @@ The proof of a checklist line must be able to fail here. Name a check that this 
 The tickets also differ from your skeleton, which met its targets. Give each task back what the skeleton gave it. Put the work of a task that the skeleton did not have into the task of the skeleton that it belongs to, and write its section as removed. A line with a target is an error: the plan must meet it again.
 {TEXT}
 <!-- part plan-revision-drift -->
-The revised plan also misses targets that the plan met before its review. Each line is an error: the plan must meet the target again, and keep the fix of each finding. If the revision added a task, put its work into the task of the plan that it belongs to, and write the section of the added task as removed. If a task grew past a target, move work between the tasks of the plan.
+The revised plan also misses targets that the plan met before its review. Each line is an error: the plan must meet the target again, and keep the fix of each finding. If the revision added a task, put its work into the task of the plan that it belongs to, and write the section of the added task as removed. If a task grew past a target, move work between the tasks of the plan. A target for the widest level or the busy workers is different if the fix of a `must fix` breaks it: keep the fix, and write the line `Target given up for finding N: REASON` below the table of `## Review findings`. N is the number of that finding.
 {TEXT}
 <!-- part tests-lean -->
 Note of the harness: the user chose lean tests for this work (setting `tests` of `[plan]`). A change gets the tests of the behavior that it changes, in the form of the tests that the project has and with its helpers.

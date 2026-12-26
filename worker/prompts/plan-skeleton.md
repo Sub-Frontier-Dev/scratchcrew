@@ -13,7 +13,16 @@ The skeleton is one Markdown table with these columns, one row for each task:
 
 First write the design, as the part Design of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again. It also names each file of product code that your table creates and that no item of `New:` names.
 
-Then count the independent parts of the change: the pieces of work that a worker can build without a file or a contract that another piece also changes. Count from the code and the research, not from the checklist. A part is a piece of behavior with its own files. Tests, documents and checks are no parts: they belong to the part that they test or describe. Two pieces of which the second is small, or follows from the first, are one part. A new product has many parts. A change to an existing project often has two or three, and sometimes one. Write the line `Independent parts:` above the table, and under it one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items. Two parts that name the same file are not apart, so the script counts them as one. A part that names only tests or documents counts as none. Code that tests stand on, such as the setup of an environment, is work: a part that is mostly such code counts.
+Then count the independent parts of the change. A part is a piece of behavior with its own files. A worker can build it without a file or a contract that another part also changes.
+- Count from the code and the research, not from the checklist.
+- Tests, documents and checks are no parts. They belong to the part that they test or describe.
+- Two pieces are one part if the second is small or follows from the first.
+- A new product has many parts. A change to an existing project often has two or three, and sometimes one.
+
+Write the line `Independent parts:` above the table. Under it, write one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items:
+- Two parts that name the same file are not apart, so the script counts them as one.
+- A part that names only tests or documents counts as none.
+- Code that tests stand on, such as the setup of an environment, is work. A part that is mostly such code counts.
 
 The size of the plan follows that number. The plan has about one task for each part, and only the shared tasks that it needs:
 
@@ -25,7 +34,15 @@ The size of the plan follows that number. The plan has about one task for each p
 
 In an existing project, a ticket names the file whose pattern the worker follows. Write code into the plan only for a new contract that tasks share.
 
-For a plan with many parts, cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. After the end task comes one task for the user documentation. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets:
+For a plan with many parts, cut it as the planning method says:
+- one base that fixes everything that later tasks share,
+- many small tasks that depend only on the base and test against fakes,
+- beside them, one task that writes the acceptance tests from the specification,
+- a join at the end, then the end task, then one task for the user documentation.
+
+A spike is a short senior task that checks facts. It can also start without a dependency.
+
+The script measures these targets:
 
 - one base, and besides it only spikes
 - a short longest chain: few tasks in a row that each wait for the one before

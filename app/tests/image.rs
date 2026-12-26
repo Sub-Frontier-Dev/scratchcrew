@@ -257,19 +257,8 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
     );
     std::fs::create_dir(setup.project.0.join(".git")).unwrap();
     let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", include_str!("data/graph.py")),
-        cache: cache.0.clone(),
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
+        ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())
     });
     let catalog = indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
     let text = catalog.text(&texts());
@@ -298,19 +287,8 @@ async fn a_read_that_fails_gives_the_same_note_as_a_crate_without_an_image() {
     );
     std::fs::create_dir(setup.project.0.join(".git")).unwrap();
     let indexer = Arc::new(Indexer {
-        tool: graph.program("graph", include_str!("data/graph.py")),
-        cache: cache.0.clone(),
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
+        ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())
     });
     indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
     // The image is gone, and the build learned its folders before: the read fails.

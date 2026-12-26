@@ -227,25 +227,31 @@ impl Online {
 /// The copies in the cache `cache` that the repositories of `own` use, as `sandbox::Copies` asks
 /// for them. It needs no graph program and no settings: it reads the catalogs of the cache.
 pub fn copies_of(cache: &Path, own: &[PathBuf]) -> Vec<PathBuf> {
-    let index = Indexer {
-        tool: PathBuf::new(),
-        cache: cache.to_path_buf(),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    };
+    let index = Indexer::plain(PathBuf::new(), cache.to_path_buf());
     index.copies_for(own)
 }
 
 impl Indexer {
+    /// An indexer of the graph program `tool` and the cache `cache`, without providers, a sandbox
+    /// or limits. A caller names only what it needs more.
+    pub fn plain(tool: PathBuf, cache: PathBuf) -> Indexer {
+        Indexer {
+            tool,
+            cache,
+            providers: Default::default(),
+            background: None,
+            answer_within: None,
+            graph: Default::default(),
+            providers_for_workers: false,
+            sandbox: None,
+            worktrees: None,
+            caches: Default::default(),
+            secrets: Vec::new(),
+            online: Default::default(),
+            docs: None,
+        }
+    }
+
     pub fn from_env(providers: Providers) -> Result<Indexer> {
         let home = scratchcrew_base::paths::home()?;
         let cache = scratchcrew_base::paths::cache_dir()?;
@@ -256,21 +262,7 @@ impl Indexer {
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(scratchcrew_sandbox::sandbox_run::IN_SANDBOX).is_none();
         let worktrees = scratchcrew_base::git::worktrees_folder().ok();
-        Ok(Indexer {
-            tool,
-            cache,
-            providers,
-            background,
-            answer_within: None,
-            graph: Default::default(),
-            providers_for_workers,
-            sandbox: None,
-            worktrees,
-            caches: Default::default(),
-            secrets: Vec::new(),
-            online: Default::default(),
-            docs: None,
-        })
+        Ok(Indexer { providers, background, providers_for_workers, worktrees, ..Indexer::plain(tool, cache) })
     }
 
     /// The index of the settings, with the providers `providers` and what it asks the docs.

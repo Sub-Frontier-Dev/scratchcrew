@@ -71,19 +71,8 @@ fn indexed(graph: &Folder) -> Vec<String> {
 /// folder or none. A test names only what it needs more.
 fn indexer_of(graph: &Folder, cache: &Folder, providers: Option<&Folder>) -> Indexer {
     Indexer {
-        tool: graph.program("graph", GRAPH),
-        cache: cache.0.clone(),
         providers: providers.map(|folder| scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![folder.0.clone()] }).unwrap_or_default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
+        ..Indexer::plain(graph.program("graph", GRAPH), cache.0.clone())
     }
 }
 

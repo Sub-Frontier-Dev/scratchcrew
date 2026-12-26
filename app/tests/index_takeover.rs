@@ -68,19 +68,9 @@ impl Bed {
 
     fn indexer(&self, limit: Option<Duration>) -> Arc<Indexer> {
         Arc::new(Indexer {
-            tool: self.graph.program("graph", GRAPH),
-            cache: self.cache.0.clone(),
             providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![self.providers.0.clone()] },
-            background: None,
             answer_within: limit,
-            graph: Default::default(),
-            providers_for_workers: false,
-            sandbox: None,
-            worktrees: None,
-            caches: Default::default(),
-            secrets: Vec::new(),
-            online: Default::default(),
-            docs: None,
+            ..Indexer::plain(self.graph.program("graph", GRAPH), self.cache.0.clone())
         })
     }
 

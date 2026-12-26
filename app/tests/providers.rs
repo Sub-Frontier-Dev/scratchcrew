@@ -423,6 +423,26 @@ fn a_closed_web_runs_the_jvm_build_offline_once_and_the_open_web_runs_it_again()
 }
 
 #[test]
+fn a_failed_download_of_one_go_module_does_not_stop_the_downloads_of_the_others() {
+    let (project, modules, tools) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    for module in ["a", "b", "c"] {
+        project.file(&format!("{module}/go.mod"), "module example.org/app\n\ngo 1.22\n");
+    }
+    // It says nothing about its failure, which is a failure all the same.
+    let go = logged(&tools, "go");
+    let list = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+        .args(["provider", "go", "list"])
+        .arg(&project.0)
+        .envs([("GOMODCACHE", modules.0.as_path()), ("SCRATCHCREW_GO", go.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())])
+        .env("SCRATCHCREW_STATE", project.0.join(".state"))
+        .env("SCRATCHCREW_CACHE", project.0.join(".cache"))
+        .output()
+        .unwrap();
+    assert!(!list.status.success());
+    assert_eq!(calls(&tools).matches("go mod download").count(), 3);
+}
+
+#[test]
 fn a_closed_web_skips_the_downloads_of_go_and_dotnet_and_keeps_what_the_computer_has() {
     let (project, modules, tools) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
     project.file("go.mod", "module example.org/app\n\ngo 1.22\n\nrequire github.com/some/lib v1.2.0\n");

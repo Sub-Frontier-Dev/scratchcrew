@@ -62,7 +62,7 @@ A provider runs on your computer with your rights. Read each provider before you
 
 The start of a worker calls `list` only if no earlier index of the repository has a list for the same build files and the same providers. So name each file that changes your list in `build-files`. See [what the start of a worker takes over](code-index.md#what-the-start-of-a-worker-takes-over).
 
-A provider that does not know a call prints nothing and exits with status zero. `scratchcrew` then skips it. If a provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run.
+A provider that does not know a call prints nothing and exits with status zero. `scratchcrew` then skips it. If a provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run. If your call `list` fails while it may run the build tool, `scratchcrew` keeps the reason and calls `list` again without `SCRATCHCREW_BUILD_IN`. Print then what the computer has already.
 
 | Variable | Meaning |
 |---|---|

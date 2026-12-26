@@ -387,6 +387,12 @@ impl Task {
         self.new_worker(note, Cause::Unfinished, format!("{WORKERS} workers did not finish it. The last one: {}", end.why))
     }
 
+    /// True while no worker of the task started yet: it waits for other tasks, or for a place among
+    /// the jobs. A task that waits again after the report of its worker has its change already.
+    pub fn before_first_worker(&self) -> bool {
+        matches!(self.state, State::Waiting | State::Running) && self.worker.is_none() && self.job.is_none() && self.worktree.is_none() && !self.ever_merged
+    }
+
     /// The state of a task whose dependencies are merged now. A task that waited for other tasks
     /// has its change already: their code comes in at its check.
     pub fn state_when_ready(&self) -> State {

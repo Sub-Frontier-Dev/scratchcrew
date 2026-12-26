@@ -290,7 +290,7 @@ scratchcrew run plan.md --resume --set-check '3=make test'   # a new check for t
 scratchcrew run plan.md --resume --endpoint-ok paid   # the endpoint paid may serve again
 ```
 
-While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, or the endpoint refused no worker, the command says why.
+While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, or the endpoint refused no worker, the command says why. A note also reaches a task whose first worker did not start yet, and that worker reads it. If the worker starts before the run reads the note, the run refuses the note, and `scratchcrew wait` shows that answer.
 
 A check runs in the work tree of the task, inside the sandbox, so it sees no file of your home folder. `--set-check` and `--project-check` refuse a command that names one. Write a longer check into the command itself, or let a task add the script to the repository.
 

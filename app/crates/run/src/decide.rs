@@ -3,7 +3,8 @@
 //! It owns their form, how the arguments become `Decisions`, and how the runner applies them. It
 //! also owns the hand-over to a run that runs: a call of `scratchcrew run --resume` writes its decisions
 //! into a file of the run folder, and the run applies the file on its next step, as a resume does.
-//! Only an escalated task takes a decision then, because the steps of the other tasks still go.
+//! Only an escalated task takes a decision then, because the steps of the other tasks still go. A
+//! note is the exception: a task whose first worker did not start yet takes it too.
 
 use scratchcrew_plan::texts::Texts;
 use std::collections::{BTreeMap, HashMap};
@@ -97,14 +98,17 @@ impl Decisions {
 
     /// The decisions that a running run takes now, and the reason for each other one. A running
     /// run takes a decision only for a task that waits for the orchestrator: the steps of each
-    /// other task still go, and a decision would cut into them. It takes --endpoint-ok only for an
-    /// endpoint in `refused`.
+    /// other task still go, and a decision would cut into them. A note alone cuts into nothing
+    /// before the first worker of its task starts, so such a task takes one too. It
+    /// takes --endpoint-ok only for an endpoint in `refused`.
     pub(super) fn for_running(&self, tasks: &BTreeMap<u64, Task>, refused_endpoints: &BTreeMap<String, Refusal>) -> (Decisions, Vec<String>) {
         let mut refused = Vec::new();
-        let mut open = |flag: &str, n: u64| match tasks.get(&n) {
-            Some(task) if task.state.escalated() => true,
+        let mut takes = |flag: &str, n: u64, before_its_start: bool| match tasks.get(&n) {
+            Some(task) if task.state.escalated() || (before_its_start && task.before_first_worker()) => true,
             Some(task) => {
-                refused.push(format!("--{flag} {n}: task {n} is {}, and a running run takes a decision only for a failed or blocked task", task.state.name()));
+                let which =
+                    if before_its_start { "a note only for a task that did not start yet, or that failed or is blocked" } else { "a decision only for a failed or blocked task" };
+                refused.push(format!("--{flag} {n}: task {n} is {}, and a running run takes {which}", task.state.name()));
                 false
             }
             None => {
@@ -113,10 +117,10 @@ impl Decisions {
             }
         };
         let taken = Decisions {
-            retry: self.retry.iter().filter(|r| open("retry", r.task)).cloned().collect(),
-            notes: self.notes.iter().filter(|n| open("note", n.task)).cloned().collect(),
-            set_checks: self.set_checks.iter().filter(|c| open("set-check", c.task)).cloned().collect(),
-            done: self.done.iter().copied().filter(|n| open("done", *n)).collect(),
+            retry: self.retry.iter().filter(|r| takes("retry", r.task, false)).cloned().collect(),
+            notes: self.notes.iter().filter(|n| takes("note", n.task, true)).cloned().collect(),
+            set_checks: self.set_checks.iter().filter(|c| takes("set-check", c.task, false)).cloned().collect(),
+            done: self.done.iter().copied().filter(|n| takes("done", *n, false)).collect(),
             endpoints_ok: Vec::new(),
         };
         let (endpoints_ok, unknown): (Vec<String>, Vec<String>) = self.endpoints_ok.iter().cloned().partition(|e| refused_endpoints.contains_key(e));
@@ -440,7 +444,8 @@ pub(super) mod tests {
 
     fn tasks() -> BTreeMap<u64, Task> {
         let task = |state| Task { state, ..Task::new("coder") };
-        BTreeMap::from([(1, task(State::Merged)), (2, task(State::Blocked)), (3, task(State::Running)), (4, task(State::Failed)), (5, task(State::Waiting))])
+        let works = Task { worker: Some("worker-1".into()), worktree: Some("/w/tree".into()), tries: 1, ..task(State::Running) };
+        BTreeMap::from([(1, task(State::Merged)), (2, task(State::Blocked)), (3, works), (4, task(State::Failed)), (5, task(State::Waiting))])
     }
 
     fn some() -> Decisions {
@@ -454,7 +459,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_running_run_takes_decisions_only_for_escalated_tasks() {
+    fn a_running_run_takes_decisions_for_escalated_tasks_and_a_note_before_the_first_worker() {
         let asked = Decisions { done: vec![1, 2, 3, 9], retry: vec![Retry { task: 5, role: None }, Retry { task: 4, role: None }], ..some() };
         let (taken, refused) = asked.for_running(&tasks(), &BTreeMap::new());
         assert_eq!(taken.done, vec![2], "a blocked task can be accepted");
@@ -467,6 +472,26 @@ pub(super) mod tests {
                 "--done 1: task 1 is merged, and a running run takes a decision only for a failed or blocked task",
                 "--done 3: task 3 is running, and a running run takes a decision only for a failed or blocked task",
                 "--done 9: the plan has no task 9",
+            ]
+        );
+        let note = |task| Note { task, text: "Use the port 8080.\n".into() };
+        let mut all = tasks();
+        // A task in a queue of jobs is running, with no worker yet.
+        all.insert(6, Task { state: State::Running, ..Task::new("coder") });
+        // The worker of a parked task ended: the task waits for other tasks, and then its check runs.
+        all.insert(7, Task { state: State::Waiting, waits_for: vec![5], ..all[&3].clone() });
+        // No server answered the first worker, so the try does not count, but the task started.
+        all.insert(8, Task { tries: 0, ..all[&3].clone() });
+        let asked = Decisions { notes: vec![note(5), note(2), note(3), note(1), note(6), note(7), note(8)], ..Decisions::default() };
+        let (taken, refused) = asked.for_running(&all, &BTreeMap::new());
+        assert_eq!(taken.notes, vec![note(5), note(2), note(6)], "a note reaches a task before its first worker starts");
+        assert_eq!(
+            refused,
+            vec![
+                "--note 3: task 3 is running, and a running run takes a note only for a task that did not start yet, or that failed or is blocked",
+                "--note 1: task 1 is merged, and a running run takes a note only for a task that did not start yet, or that failed or is blocked",
+                "--note 7: task 7 is waiting, and a running run takes a note only for a task that did not start yet, or that failed or is blocked",
+                "--note 8: task 8 is running, and a running run takes a note only for a task that did not start yet, or that failed or is blocked",
             ]
         );
         let split = some().by_task();

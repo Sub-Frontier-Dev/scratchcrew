@@ -225,7 +225,7 @@ Write each task as a ticket that stands alone. The worker does not see the other
 
 Write it for a junior developer with one or two years of work. This developer knows the language, its standard library, design patterns and good software design. This developer does not know the frameworks of the project, its libraries, its build or its conventions. So the ticket names all of them, and it is strict. It leaves no choice open.
 
-- Role: `coder` or `frontend`, and why.
+- Role: `coder` or `frontend`, the size of the task, and why.
 - Goal: one sentence.
 - Problem: what is wrong or missing now, and why it matters. Leave it out for new code with an obvious purpose.
 - Read first: the files and symbols to read before any change, and the library projects of the code index to look up.
@@ -258,7 +258,7 @@ An example of a coder ticket, here for a repository class. Copy its shape, not i
 ```text
 ## Task 3: Order repository
 
-Role: coder. One class with two queries, and the pattern exists in `UserRepository`.
+Role: coder, size S. One class with two queries, and the pattern exists in `UserRepository`.
 Goal: `OrderRepository` returns the orders of one customer, newest first, one page at a time.
 Read first: `<source folder>/UserRepository.<ext>` (the pattern to copy), the `## Data model` section.
 Use: the repository base class and the paging type that `UserRepository` uses, from the library project `<orm library>` of the code index. The test pattern of `UserRepositoryTest`.
@@ -287,7 +287,7 @@ Depends on: Task 2.
 
 A senior chooses the way to the goal. Give the goal and the limits, not the steps.
 
-- Role: `senior`, and why.
+- Role: `senior`, the size of the task, and why.
 - Goal and problem: what must be true at the end, and why.
 - Read first: files, symbols, research notes and reference files.
 - Constraints: the conventions that bind, the files that it can change, and what must not change.

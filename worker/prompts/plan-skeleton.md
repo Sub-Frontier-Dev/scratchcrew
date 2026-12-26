@@ -1,17 +1,8 @@
 # Step 1 of the plan: the skeleton
 
-Plan in two steps. In this step, write only the skeleton of the plan, and then stop. A script measures the skeleton and sends you its numbers. You write the tickets in the next step, for the skeleton that meets its targets. Do your lookups and ask your helpers first, as usual, because the skeleton already fixes the files and the tasks.
+Plan in two steps. In this step, write only the skeleton of the plan, and then stop. A script measures the skeleton and sends you its numbers. You write the tickets in the next step, for the skeleton that meets its targets. Do your lookups and ask your helpers first, because the skeleton already fixes the files and the tasks.
 
-The skeleton is one Markdown table with these columns, one row for each task:
-
-{COLUMNS}
-
-- Task: the number. Title: a few words. Role: coder, frontend or senior. Size: S, M or L, your rough estimate of the work, as the planning method says.
-- Files: each file in code marks, separated by commas.
-- Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
-- Depends on: the numbers of the earlier tasks that this task needs, or none.
-
-First write the design, as the part Design of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again. It also names each file of product code that your table creates and that no item of `New:` names.
+First write the design, as the part "Design" of the planning method says: the line `Design:` and under it the lines `Precedent:`, `Shape:` and `New:`. The files and the tasks of the skeleton follow the design. The script checks the form of these lines, and it shows you the list under `New:` again. It also names each file of product code that the table of tasks creates and that no item of `New:` names.
 
 Then count the independent parts of the change. A part is a piece of behavior with its own files. A worker can build it without a file or a contract that another part also changes.
 - Count from the code and the research, not from the checklist.
@@ -19,12 +10,12 @@ Then count the independent parts of the change. A part is a piece of behavior wi
 - Two pieces are one part if the second is small or follows from the first.
 - A new product has many parts. A change to an existing project often has two or three, and sometimes one.
 
-Write the line `Independent parts:` above the table. Under it, write one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items:
+Write the line `Independent parts:` above the table of tasks. Under it, write one list item for each part: its name, a colon, and the files that it creates or changes, each in code marks. The script counts the items:
 - Two parts that name the same file are not apart, so the script counts them as one.
 - A part that names only tests or documents counts as none.
 - Code that tests stand on, such as the setup of an environment, is work. A part that is mostly such code counts.
 
-The size of the plan follows that number. The plan has about one task for each part, and only the shared tasks that it needs:
+The size of the plan follows the number of parts. The plan has about one task for each part, and only the shared tasks that it needs:
 
 - A base only if the parts share new names, signatures or files. If the base would hold most of the work, the change is one task, or two or three in a row.
 - A join only if tasks that ran at the same time made work that must be put together.
@@ -34,7 +25,7 @@ The size of the plan follows that number. The plan has about one task for each p
 
 In an existing project, a ticket names the file whose pattern the worker follows. Write code into the plan only for a new contract that tasks share.
 
-For a plan with many parts, cut it as the planning method says:
+For a plan with many parts, cut it in this shape:
 - one base that fixes everything that later tasks share,
 - many small tasks that depend only on the base and test against fakes,
 - beside them, one task that writes the acceptance tests from the specification,
@@ -42,9 +33,18 @@ For a plan with many parts, cut it as the planning method says:
 
 A spike is a short senior task that checks facts. It can also start without a dependency.
 
+Last, write the table of tasks. It is one Markdown table with these columns, one row for each task:
+
+{COLUMNS}
+
+- Task: the number. Title: a few words. Role: coder, frontend or senior. Size: S, M or L, your rough estimate of the work: S for one place that follows a pattern, M for one piece of behavior in up to three files, L for work that needs judgement across several files.
+- Files: each file in code marks, separated by commas.
+- Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
+- Depends on: the numbers of the earlier tasks that this task needs, or none.
+
 The script measures these targets:
 
-- one base, and besides it only spikes
+- one task without a dependency, the base, and besides it only spikes
 - a short longest chain: few tasks in a row that each wait for the one before
 - a widest level with about one coder task for every few checklist lines
 - coder tasks within the limits of a ticket, and no task larger than a ticket of its role

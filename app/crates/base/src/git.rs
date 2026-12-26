@@ -749,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn a_seco_nd_round_gets_only_its_new_conflict() {
+    fn a_second_round_gets_only_its_new_conflict() {
         let (_root, repo, tree, start) = scratchcrew_testing::repo_with_tree("rounds").unwrap();
         std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
         other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
@@ -882,7 +882,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conf_lict_without_markers_is_an_error() {
+    fn a_conflict_without_markers_is_an_error() {
         let (_root, repo, tree, start) = scratchcrew_testing::repo_with_tree("binary").unwrap();
         std::fs::write(tree.join("b.txt"), b"\x00\x01ours").unwrap();
         let theirs = other_task(&repo, "b.txt", "\u{0}\u{2}theirs");

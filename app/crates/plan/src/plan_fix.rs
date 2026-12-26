@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_correction_asks_for_the_whole_plan_only_when_a_ticket_has_no_one_place() {
-        let drift = |task: Option<u64>| Drift { task, text: "x".into() };
+        let drift = |task: Option<u64>| Drift { task, text: "x".into(), speed: false };
         let found = |tickets: &[u64]| Findings { errors: vec!["e".into()], tickets: tickets.iter().copied().collect(), ..Findings::default() };
         let twice = format!("{PLAN}\n## Task 5: again\n\nRole: coder\n");
         for (plan, found, drift, expected) in [

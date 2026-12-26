@@ -73,6 +73,7 @@ fn request_file(config: &Config, plan_file: &Path, review: &str, targets: &str) 
         &[
             ("PLAN_FILE", &plan_file.display().to_string()),
             ("SECTION", REVIEW_FINDINGS),
+            ("GIVEN_UP", plan_check::GIVEN_UP),
             ("COLUMNS", &columns),
             ("SECTIONS", &prompts::note(&config.worker_dir, "plan-sections", "")?),
             ("TARGETS", targets.trim_end()),
@@ -141,7 +142,10 @@ fn revise_with(
         found.errors.extend(kept.errors);
         found.warnings.extend(kept.warnings);
         proofs.check(plan, &mut found);
-        (found, skeleton::lost_targets(&base_rows, &rows(plan), lines, parts.as_ref(), texts))
+        let lost = skeleton::lost_targets(&base_rows, &rows(plan), lines, parts.as_ref(), texts);
+        let (given_up, lost) = plan_check::give_up(plan, &base, &review, lost, texts);
+        found.warnings.extend(given_up);
+        (found, lost)
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(plan_file, &format!("revise-corrections-{round}"), text)?, session.as_ref());
     let (revised, mut found, lost) = plan_fix::rounds(&config.worker_dir, revised, refused, plan_fix::Left::Targets, &check, &mut correct, texts)?;
@@ -380,6 +384,39 @@ mod tests {
             assert!(tasks(&revised.text) == 8 && !revised.text.contains("misses a target"), "{parts:?}: {}", revised.text);
             assert_eq!(texts.len(), 1, "{parts:?}");
         }
+    }
+
+    #[test]
+    fn a_must_fix_that_needs_a_dependency_keeps_its_fix_when_the_plan_names_it() {
+        let dir = Folder::new("scratchcrew-plan-given-up");
+        let (plan, review, checklist) = (dir.join("plan.md"), dir.join("review.md"), dir.join("checklist.md"));
+        std::fs::write(&plan, format!("{}\n<!-- scratchcrew-parts 5 -->\n{SESSION}\n", PLAN.trim_end())).unwrap();
+        // With the 16 lines that the plan names, its shape has targets.
+        let named = [1, 2, 3, 4, 5, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+        std::fs::write(&checklist, named.map(|n| format!("- C{n}: a line\n")).concat()).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
+        // Task 7 stood beside the other parts. Now it follows task 6, and the chain has four tasks in place of three.
+        let later = task_7().replacen("Depends on: 1", "Depends on: 6", 1);
+        const BUSY: &str = "7 tasks on a longest chain of 4, so 1.8 workers are busy on average (target: at least 2.0)";
+        let line = format!("{} 1: the tracker reads what task 6 writes.\n", plan_check::GIVEN_UP);
+        let revise = |correction: &str| {
+            let mut texts = Vec::new();
+            let mut ask = |task: &Path, _: Option<&PlanSession>| {
+                texts.push(std::fs::read_to_string(task).unwrap());
+                Ok(if texts.len() == 1 { format!("Status: done\n\n{later}{}", findings(&[ROW_1, ROW_2])) } else { format!("Status: done\n\n{correction}") })
+            };
+            let revised = revise_with(&config, &plan, &review, Some(&checklist), &no_proofs(), &mut ask, &scratchcrew_plan::texts::Texts::built_in()).unwrap();
+            (revised, texts)
+        };
+        let (revised, texts) = revise(&format!("{}\n{line}", findings(&[ROW_1, ROW_2]).trim_end()));
+        assert_eq!(texts.len(), 2, "one round of corrections: {}", revised.text);
+        assert!(texts[1].contains("misses targets that the plan met before its review") && texts[1].contains(&format!("\n- {BUSY}")), "{}", texts[1]);
+        assert!(revised.done && revised.text.contains("Depends on: 6\n") && !revised.text.contains("misses a target"), "{}", revised.text);
+        assert!(revised.text.contains(&format!("The revision gives up a target that the plan met before its review, for must fix 1: {BUSY}")), "{}", revised.text);
+        let (revised, texts) = revise("## Risks\n\nNone.\n");
+        assert_eq!(texts.len(), 3, "two rounds of corrections");
+        assert!(revised.text.contains(&format!("The revision misses a target that the plan met before its review: {BUSY}")), "{}", revised.text);
     }
 
     #[test]

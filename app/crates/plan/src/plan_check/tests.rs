@@ -11,6 +11,40 @@ fn a_check_that_only_reads_its_own_document_is_a_warning() {
 }
 
 #[test]
+fn a_must_fix_wins_over_a_target_of_speed_and_over_no_other_target() {
+    let drift = |text: &str, speed: bool| crate::skeleton::Drift { task: None, text: text.to_string(), speed };
+    let lost = || vec![drift("widest level: 3 tasks", true), drift("tasks: 8, for 5 independent parts", false)];
+    let review = "1. must fix \u{2014} task 6 must depend on the join.\n2. should fix \u{2014} a name.\n";
+    let plan =
+        |line: &str| format!("## Task 6: End\nRole: senior\n\n## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n| 1 | Task 6 | `EndTest.runs` |\n\n{line}\n");
+    let (warnings, kept) = give_up(&plan("Target given up for finding 1: the join must run first."), "", review, lost(), &shipped());
+    assert_eq!(warnings, ["The revision gives up a target that the plan met before its review, for must fix 1: widest level: 3 tasks"]);
+    assert_eq!(kept, [drift("tasks: 8, for 5 independent parts", false)], "the size of the plan stays a target");
+    let no_fix = [
+        "",
+        "Target given up for finding 2: a should fix.",
+        "Target given up for finding 7: no such finding.",
+        "Target given up: no number.",
+        "Target given up for finding one, as for finding 1",
+        "Target given up for the finding: see finding 1.",
+    ];
+    for line in no_fix {
+        let (warnings, kept) = give_up(&plan(line), "", review, lost(), &shipped());
+        assert!(warnings.is_empty() && kept == lost(), "{line}");
+    }
+    let outside = format!("{GIVEN_UP} 1: not in the section.\n\n{}", plan(""));
+    assert_eq!(give_up(&outside, "", review, lost(), &shipped()).1, lost(), "the line counts only below the table of the findings");
+    let old = plan("Target given up for finding 1: the join must run first.");
+    assert_eq!(give_up(&old, &old, review, lost(), &shipped()).1, lost(), "a line of an earlier revision names a finding of an earlier review");
+    let again = format!("{old}Target given up for finding 1: the end needs the join too.\n");
+    assert_eq!(give_up(&again, &old, review, lost(), &shipped()).0.len(), 1, "a new line beside an old one");
+    let only_speed = give_up(&again, &old, review, vec![drift("longest chain: 5 tasks", true), drift("busy workers: 1.6", true)], &shipped());
+    assert_eq!((only_speed.0.len(), only_speed.1.len()), (2, 0), "each lost target of speed is a warning of its own");
+    let notes = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker/prompts/notes.md")).unwrap();
+    assert!(notes.contains(&format!("`{GIVEN_UP} N: REASON`")), "the note of a correction names the same line");
+}
+
+#[test]
 fn each_must_fix_of_the_plan_review_needs_a_task_and_a_test() {
     let plan = "## Task 1: Base\nRole: senior\n\n## Task 7: Tracker\nRole: coder\n\n## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n| 1 | Task 7, step 2 | `SessionTrackerTest.noDuplicateAfterCompletion` |\n| 2 | Task 9 | `X` |\n| 3 | Task 1 | none |\n";
     let review = "**1. must fix \u{2014} the dedup rule fails both directions.**\n**2. must fix \u{2014} the header.**\n**3. must fix \u{2014} the owner.**\n4. must fix \u{2014} the port.\n5. `should fix` \u{2014} a name.\n";

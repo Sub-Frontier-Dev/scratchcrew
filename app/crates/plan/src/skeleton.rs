@@ -163,11 +163,13 @@ pub struct Drift {
     /// None for a target that the skeleton met and the plan misses.
     pub task: Option<u64>,
     pub text: String,
+    /// The missed target only makes the run faster.
+    pub speed: bool,
 }
 
 impl Drift {
     fn of(task: u64, text: String) -> Drift {
-        Drift { task: Some(task), text }
+        Drift { task: Some(task), text, speed: false }
     }
 
     /// A plan that misses a target of its skeleton is not the plan that was measured, so this
@@ -181,7 +183,7 @@ impl Drift {
 /// it met at each later step: in its tickets, and in a revision after a review.
 pub fn lost_targets(before: &[Row], after: &[Row], checklist: &str, parts: Option<&Parts>, texts: &Texts) -> Vec<Drift> {
     let (before, after) = (measure(before, checklist, parts, texts), measure(after, checklist, parts, texts));
-    before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target) }).collect()
+    before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target), speed: a.speed }).collect()
 }
 
 /// How the written plan left its skeleton: targets that the skeleton met and the plan misses, and
@@ -233,6 +235,17 @@ pub struct Measure {
     pub met: bool,
     pub what: String,
     pub target: String,
+    /// The target only makes the run faster: how many tasks run beside each other. A must fix of a
+    /// plan review wins over such a target. The longest chain is none, as the plan check holds each
+    /// plan to its limit.
+    pub speed: bool,
+}
+
+impl Measure {
+    fn for_speed(mut self) -> Measure {
+        self.speed = true;
+        self
+    }
 }
 
 fn list(numbers: &[u64]) -> String {
@@ -379,17 +392,20 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>, texts: &Tex
     let mut out = rows_and_roots(rows, texts);
     out.extend(shape(rows, &graph, want_width_of, texts));
     out.extend(limits(rows, &graph, &all_lines, texts));
-    out.push(measured(
-        busy >= want_busy,
-        texts.say("skeleton-tasks-on-a-longest-chain", &[("ROWS", &rows.len()), ("CHAIN", &chain), ("BUSY", &format!("{busy:.1}"))]),
-        format!("at least {want_busy:.1}"),
-    ));
+    out.push(
+        measured(
+            busy >= want_busy,
+            texts.say("skeleton-tasks-on-a-longest-chain", &[("ROWS", &rows.len()), ("CHAIN", &chain), ("BUSY", &format!("{busy:.1}"))]),
+            format!("at least {want_busy:.1}"),
+        )
+        .for_speed(),
+    );
     out.extend(parts.map(|parts| count_of_tasks(rows.len(), parts, texts)));
     out
 }
 
 fn measured(met: bool, what: String, target: String) -> Measure {
-    Measure { met, what, target }
+    Measure { met, what, target, speed: false }
 }
 
 fn numbers_of(rows: &[Row], keep: impl Fn(&Row) -> bool) -> Vec<u64> {
@@ -441,7 +457,8 @@ fn shape(rows: &[Row], graph: &Graph, want_width_of: usize, texts: &Texts) -> Ve
             graph.width() >= want_width,
             texts.say("skeleton-widest-level-tasks-levels", &[("WIDTH", &graph.width()), ("LEVELS", &levels.join(", "))]),
             texts.say("skeleton-at-least-one-coder-task", &[("WANT_WIDTH", &want_width), ("MOST_LINES", &MOST_LINES)]),
-        ),
+        )
+        .for_speed(),
         measured(
             coders >= want_coders && seniors <= most_seniors,
             texts.say("skeleton-coder-tasks-senior-tasks", &[("CODERS", &coders), ("SENIORS", &seniors)]),
@@ -563,6 +580,28 @@ mod tests {
         assert_eq!((by_folder.count, by_folder.proofs), (1, vec!["cases".to_string()]));
         let python = listed("- client: `app/client.py`\n- cases: `tests/test_client.py`\n- fake server: `tests/fake_server.py`\n");
         assert_eq!((python.count, python.proofs), (2, vec!["cases".to_string()]));
+    }
+
+    #[test]
+    fn only_the_targets_of_the_shape_serve_the_speed_of_the_run() {
+        let rows = |depends: [&str; 3]| {
+            parse(&table(&[
+                "1 | Base | senior | L | `a` | C1 | none",
+                &format!("2 | A | coder | M | `b` | C2, C3, C4, C5, C6 | {}", depends[0]),
+                &format!("3 | B | coder | M | `c` | C7, C8, C9, C10, C11 | {}", depends[1]),
+                &format!("4 | C | coder | M | `d` | C12, C13, C14, C15 | {}", depends[2]),
+            ]))
+        };
+        let checklist: String = (1..=15).map(|n| format!("- C{n}: a line\n")).collect();
+        let lost = |after: [&str; 3]| lost_targets(&rows(["1", "1", "1"]), &rows(after), &checklist, Some(&Parts::of(3)), &shipped());
+        let chain = lost(["1", "2", "3"]);
+        assert_eq!(chain.len(), 2, "the widest level and the busy workers: {chain:?}");
+        assert!(chain.iter().all(|l| l.speed), "a chain in place of three tasks beside each other: {chain:?}");
+        let second_root = lost(["1", "1", "none"]);
+        assert!(!second_root.is_empty() && second_root.iter().all(|l| !l.speed), "a second task without a dependency: {second_root:?}");
+        let speed: Vec<String> = measure(&rows(["1", "1", "1"]), &checklist, Some(&Parts::of(3)), &shipped()).into_iter().filter(|m| m.speed).map(|m| m.what).collect();
+        assert_eq!(speed.len(), 2, "the plan check holds the longest chain to its limit in each plan: {speed:?}");
+        assert!(speed[0].starts_with("widest level") && speed[1].contains("busy"), "{speed:?}");
     }
 
     #[test]

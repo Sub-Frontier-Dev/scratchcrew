@@ -5,6 +5,7 @@
 //! An error means that the plan is not fit to run. A warning is advice, such as a ticket that is
 //! too large. The lines of the checklist and the escapes of their proofs are in checklist.rs.
 
+use crate::skeleton::Drift;
 use crate::texts::Texts;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -413,6 +414,37 @@ pub fn check_review(text: &str, review: &str, texts: &Texts) -> Vec<String> {
         }
     }
     errors
+}
+
+/// The start of the line below the table of `## Review findings` with which a revision gives up
+/// a target for a must fix.
+pub const GIVEN_UP: &str = "Target given up for finding";
+
+/// A must fix of a plan review wins over a target that only makes the run faster. A revision that
+/// names such a must fix in a line `Target given up for finding N: REASON` keeps its fix, and the
+/// missed target is a warning. Gives the warnings and the targets that are still lost: each
+/// target of another kind, and all of them if the plan names no must fix of the review. A line
+/// that `before`, the plan of before the revision, holds already belongs to an earlier review,
+/// whose numbers are not those of this one.
+pub fn give_up(text: &str, before: &str, review: &str, lost: Vec<Drift>, texts: &Texts) -> (Vec<String>, Vec<Drift>) {
+    let must = crate::report::must_fix_numbers(review).unwrap_or_default();
+    let lines = |plan: &'_ str| -> Vec<String> {
+        plan::sections_named(plan, REVIEW_FINDINGS).flat_map(str::lines).map(str::trim).filter(|line| line.starts_with(GIVEN_UP)).map(str::to_string).collect()
+    };
+    let old = lines(before);
+    let named: Vec<u64> = lines(text)
+        .iter()
+        .filter(|line| !old.contains(line))
+        .filter_map(|line| line.strip_prefix(GIVEN_UP)?.split_once(':'))
+        .filter_map(|(number, _)| plan::numbers(number).first().copied())
+        .filter(|n| must.contains(n))
+        .collect();
+    if named.is_empty() {
+        return (Vec::new(), lost);
+    }
+    let findings = named.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+    let (given, kept): (Vec<Drift>, Vec<Drift>) = lost.into_iter().partition(|drift| drift.speed);
+    (given.iter().map(|drift| texts.say("check-target-given-up", &[("TEXT", &drift.text), ("N", &findings)])).collect(), kept)
 }
 
 /// The tasks of a cell of the column `Fixed in`: the numbers right after the word Task, as in

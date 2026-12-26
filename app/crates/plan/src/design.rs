@@ -135,9 +135,10 @@ pub fn measure(text: &str, texts: &Texts) -> Option<Measure> {
                 met: true,
                 what: texts.say("design-design-new-beside-it", &[("AFTER", &after), ("NEW", &if design.new.is_empty() { NONE.to_string() } else { design.new.join(", ") })]),
                 target,
+                speed: false,
             }
         }
-        Err(errors) => Measure { met: false, what: errors.join("; "), target },
+        Err(errors) => Measure { met: false, what: errors.join("; "), target, speed: false },
     })
 }
 
@@ -173,7 +174,7 @@ pub fn measure_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool, 
     let unlisted = unlisted_files(design, rows, exists);
     let target = texts.say("design-none-an-item-of-names", &[("NEW", &NEW), ("WITHOUT", &WITHOUT)]);
     let what = if unlisted.is_empty() { NONE.to_string() } else { format!("`{}`", unlisted.join("`, `")) };
-    Some(Measure { met: unlisted.is_empty(), what: texts.say("design-new-files-of-product-code", &[("NEW", &NEW), ("WHAT", &what)]), target })
+    Some(Measure { met: unlisted.is_empty(), what: texts.say("design-new-files-of-product-code", &[("NEW", &NEW), ("WHAT", &what)]), target, speed: false })
 }
 
 /// The measure of a skeleton that states no design.
@@ -182,6 +183,7 @@ pub fn missing(texts: &Texts) -> Measure {
         met: false,
         what: texts.say("design-no-lines-above-the-parts", &[("SECTION", &SECTION)]),
         target: texts.say("design-and-as-the-planning-method", &[("PRECEDENT", &PRECEDENT), ("SHAPE", &SHAPE), ("NEW", &NEW)]),
+        speed: false,
     }
 }
 

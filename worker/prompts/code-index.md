@@ -1,4 +1,4 @@
-<!-- Every role gets this text, the tiny scout model included. Keep it short. See docs/code-index.md. -->
+<!-- For the roles that choose or research libraries. The scout gets code-index-small.md, and the coder and the frontend worker get code-index-coder.md. Keep it short. See docs/code-index.md. -->
 ## Code index
 
 The top of your task names code graph projects: one for this repository, and one for each library and standard library, named in the form `lib-<language>-<library>-<version>`. The libraries have the exact versions of this repository.

@@ -34,7 +34,7 @@ A test of `scratchcrew` gives it a specification and measures how good the resul
 | File | Reaches | Put here |
 |---|---|---|
 | `standards.md` | the planner, the writers and the reviewers | rules for the code itself. The planner plans for them, the coder follows them and the reviewer checks them. |
-| `standards-plan.md` | the planner, the senior and the reviewers | the rules 9 to 12: the data model and what a check must prove. The planner puts what applies into a ticket. |
+| `standards-plan.md` | the planner, the senior and the reviewers | the rules 9 to 13: the data model and what a check must prove. The planner puts what applies into a ticket. |
 | `change.md` | coder, frontend, senior | how to change files and prove the change |
 | `shared.md` | every role, also the scout on the smallest model | only rules that every role needs. Keep it short. |
 | `findings.md` | every reviewer | the form of a finding |

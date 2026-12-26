@@ -34,7 +34,7 @@ In a plan from a review report, a finding is one task, also when it names severa
 
 If your task is the report of a worker that failed, split the failed task into smaller tasks. Make each new task more exact than the old one: more names, a longer example, fewer steps. Start from what the worker did wrong, as the report says.
 
-The coder gets only the rules 1 to 8 of the standards. Write what applies of the rules 9 to 12 into each ticket. The reviewer checks all of them, so build the plan so that they hold.
+The coder gets only the rules 1 to 8 of the standards. Write what applies of the rules 9 to 13 into each ticket. The reviewer checks all of them, so build the plan so that they hold.
 
 You decide the structure: the files, the classes, the tables and the build setup. The worker only fills it in, like a junior developer who does not know the project.
 

@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
+use super::registry::Address;
 use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -159,10 +160,10 @@ fn standard() -> Library {
 const PUBLIC_PROXY: &str = "https://proxy.golang.org";
 
 /// The first module proxy of `GOPROXY` that is an address.
-fn proxy() -> String {
+fn proxy() -> Address {
     let list = set("GOPROXY").unwrap_or_default();
     let first = list.split([',', '|']).find(|p| ["https://", "http://", "file://"].iter().any(|s| p.starts_with(s)));
-    first.unwrap_or(PUBLIC_PROXY).trim_end_matches('/').to_string()
+    Address::new(first.unwrap_or(PUBLIC_PROXY))
 }
 
 /// True if `module` is `path`, or `path` with a major version at its end, such as `/v2`.
@@ -333,7 +334,7 @@ impl Provider for Go {
         if ecosystem != "go" || !is_plain || !name.split('/').all(safe) || !safe(version) {
             return Ok(false);
         }
-        Ok(registry::get(&format!("{PUBLIC_PROXY}/{}/@v/{}.info", escape(name), escape(version)))?.is_some())
+        Ok(registry::get(&Address::new(PUBLIC_PROXY).at(format!("{}/@v/{}.info", escape(name), escape(version))))?.is_some())
     }
 
     /// From the module cache, else from the module proxy. The name is a module or package path, with
@@ -355,8 +356,8 @@ impl Provider for Go {
         // The proxy has most of the candidates not, and it answers some of them with an error.
         let known = |module: &str, wanted: &Option<String>| {
             let url = match wanted {
-                Some(wanted) => format!("{base}/{}/@v/{}.info", escape(module), escape(wanted)),
-                None => format!("{base}/{}/@latest", escape(module)),
+                Some(wanted) => base.at(format!("{}/@v/{}.info", escape(module), escape(wanted))),
+                None => base.at(format!("{}/@latest", escape(module))),
             };
             registry::json::<Info>(&url).ok().flatten().map(|info| info.version).filter(|v| safe(v))
         };
@@ -371,7 +372,7 @@ impl Provider for Go {
         }
         let place = at.cache.join("modules").join(&folder);
         let archive = place.with_file_name(format!("{}.zip", files::name(&place)));
-        if !registry::download(&format!("{base}/{}/@v/{}.zip", escape(&module), escape(&version)), &archive, None)? {
+        if !registry::download(&base.at(format!("{}/@v/{}.zip", escape(&module), escape(&version))), &archive, None)? {
             bail!("the module proxy {base} has no zip of {module} {version}");
         }
         if let Some([_, _, expected]) = sums.iter().find(|[m, v, _]| *m == module && *v == version)

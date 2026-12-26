@@ -37,6 +37,35 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The address of a registry or of a file in it. It can hold a user and a password. Its text leaves
+/// them out, because an error reaches the log and the workers. Only a download uses the whole address.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Address(String);
+
+impl Address {
+    pub fn new(url: &str) -> Address {
+        Address(url.trim_end_matches('/').to_string())
+    }
+
+    /// The address of a file below this one.
+    pub fn at(&self, path: impl std::fmt::Display) -> Address {
+        Address(format!("{}/{path}", self.0))
+    }
+}
+
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Ok(mut url) = url::Url::parse(&self.0) else { return f.write_str("(a text that is no address)") };
+        if url.username().is_empty() && url.password().is_none() {
+            return f.write_str(&self.0);
+        }
+        match url.set_username("").and_then(|()| url.set_password(None)) {
+            Ok(()) => write!(f, "{url}"),
+            Err(()) => f.write_str("(an address with a password)"),
+        }
+    }
+}
+
 /// The kind of failure where a registry gave no answer about the file: it was not there, too slow or
 /// overloaded. Another file of it has the same failure. An error holds it as its context.
 #[derive(Debug)]
@@ -50,21 +79,22 @@ impl std::fmt::Display for NoAnswer {
 
 /// The body behind an address, also a `file://` address. None if the registry has no such file. An
 /// error is a [`NoAnswer`] if the registry said nothing about the file.
-pub(crate) fn get(url: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
     let mut body = Vec::new();
-    if url.starts_with("file://") {
-        let path = url::Url::parse(url).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
+    if url.0.starts_with("file://") {
+        let path = url::Url::parse(&url.0).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
         match std::fs::File::open(path) {
             Ok(file) => file.take(LARGEST + 1).read_to_end(&mut body).with_context(|| url.to_string())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| url.to_string()),
         };
     } else {
-        if scratchcrew_web::reach::refusal_for(url).is_some() {
+        if scratchcrew_web::reach::refusal_for(&url.0).is_some() {
             bail!("{url} was not asked, as the way to the web is closed");
         }
         let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;
-        let answer = client.get(url).send().with_context(|| NoAnswer(format!("cannot get {url}")))?;
+        // The error of the client can name the target of a redirect, which can hold a key.
+        let answer = client.get(&url.0).send().map_err(reqwest::Error::without_url).with_context(|| NoAnswer(format!("cannot get {url}")))?;
         if matches!(answer.status().as_u16(), 404 | 410) {
             return Ok(None);
         }
@@ -83,12 +113,12 @@ pub(crate) fn get(url: &str) -> Result<Option<Vec<u8>>> {
 }
 
 /// The answer behind an address as JSON. None if the registry has no such file.
-pub fn json<T: serde::de::DeserializeOwned>(url: &str) -> Result<Option<T>> {
+pub fn json<T: serde::de::DeserializeOwned>(url: &Address) -> Result<Option<T>> {
     get(url)?.map(|body| serde_json::from_slice(&body).with_context(|| format!("{url} is not the JSON of a registry"))).transpose()
 }
 
 /// Save an address as `path`, once. False if the registry has no such file.
-pub(crate) fn download(url: &str, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
+pub(crate) fn download(url: &Address, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
     if path.is_file() {
         return Ok(true);
     }
@@ -231,11 +261,12 @@ mod tests {
     fn a_wrong_checksum_leaves_no_file() {
         let at = Folder::new("scratchcrew-download");
         at.file("a", "hello");
-        let url = format!("file://{}/a", at.0.display());
+        let folder = Address::new(&format!("file://{}", at.0.display()));
+        let url = folder.at("a");
         let good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         assert!(download(&url, &at.0.join("b"), Some(&Checksum::Sha256("00".into()))).is_err());
         assert!(!at.0.join("b").exists());
         assert!(download(&url, &at.0.join("b"), Some(&Checksum::Sha256(good.to_uppercase()))).unwrap());
-        assert!(!download(&format!("{url}-none"), &at.0.join("c"), None).unwrap());
+        assert!(!download(&folder.at("none"), &at.0.join("c"), None).unwrap());
     }
 }

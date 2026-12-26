@@ -10,6 +10,7 @@ use regex::Regex;
 
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
+use crate::registry::Address;
 use crate::{Place, files, origin, registry, set, xml};
 use scratchcrew_index::index::provider::Origin;
 
@@ -52,7 +53,7 @@ fn words(line: &str) -> Vec<String> {
 }
 
 pub(crate) struct Repositories {
-    urls: Vec<String>,
+    urls: Vec<Address>,
     cache: PathBuf,
     problems: Vec<String>,
     memory: Option<Memory>,
@@ -66,35 +67,26 @@ struct Memory {
     /// entry for each guess, ending and repository, and each call reads it whole.
     absent: BTreeSet<String>,
     /// The repositories that gave no answer in this call. The next call asks them again.
-    silent: BTreeSet<String>,
+    silent: BTreeSet<Address>,
 }
 
 impl Memory {
-    fn skips(&self, repository: &str, address: &str) -> bool {
-        self.silent.contains(repository) || without_user(address).is_some_and(|address| self.absent.contains(&address))
+    fn skips(&self, repository: &Address, address: &Address) -> bool {
+        self.silent.contains(repository) || self.absent.contains(&address.to_string())
     }
 
-    fn learn(&mut self, repository: &str, address: &str, answer: &Result<bool>) {
+    fn learn(&mut self, repository: &Address, address: &Address, answer: &Result<bool>) {
         match answer {
             Ok(true) => {}
-            Ok(false) => self.absent.extend(without_user(address)),
+            Ok(false) => {
+                self.absent.insert(address.to_string());
+            }
             Err(e) if e.is::<registry::NoAnswer>() => {
-                self.silent.insert(repository.to_string());
+                self.silent.insert(repository.clone());
             }
             Err(_) => {}
         }
     }
-}
-
-/// The address without the user and the password that it can hold, because no file may keep them. None
-/// for a text that is no address.
-fn without_user(address: &str) -> Option<String> {
-    let mut url = url::Url::parse(address).ok()?;
-    if !url.username().is_empty() || url.password().is_some() {
-        url.set_username("").ok()?;
-        url.set_password(None).ok()?;
-    }
-    Some(url.into())
 }
 
 impl Repositories {
@@ -103,13 +95,13 @@ impl Repositories {
     pub(crate) fn of(at: &Place) -> Result<Repositories> {
         let cache = at.cache.join("maven");
         let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
-            Some(list) => list.split_whitespace().map(String::from).collect(),
+            Some(list) => list.split_whitespace().map(Address::new).collect(),
             None => {
                 let files = if Tool::of(&at.tree).is_some() { build_files(&at.tree)? } else { Vec::new() };
                 let texts = files.iter().map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
-                let mut urls: Vec<String> = Vec::new();
+                let mut urls: Vec<Address> = Vec::new();
                 for url in std::iter::once(CENTRAL.to_string()).chain(texts.iter().flat_map(|t| named(t))).chain([GOOGLE.into(), PLUGINS.into()]) {
-                    let url = url.trim_end_matches('/').to_string();
+                    let url = Address::new(&url);
                     if !urls.contains(&url) {
                         urls.push(url);
                     }
@@ -151,7 +143,7 @@ impl Repositories {
             return Some(local);
         }
         for url in &self.urls {
-            let address = format!("{url}/{}", path(Path::new(""), at, end).display());
+            let address = url.at(path(Path::new(""), at, end).display());
             if self.memory.as_ref().is_some_and(|memory| memory.skips(url, &address)) {
                 continue;
             }
@@ -196,7 +188,7 @@ impl Repositories {
     /// The newest stable version that the first repository with this library knows.
     pub(crate) fn newest(&mut self, group: &str, artifact: &str) -> Option<String> {
         for url in &self.urls {
-            let body = match registry::get(&format!("{url}/{}/{artifact}/maven-metadata.xml", group.replace('.', "/"))) {
+            let body = match registry::get(&url.at(format!("{}/{artifact}/maven-metadata.xml", group.replace('.', "/")))) {
                 Ok(Some(body)) => body,
                 Ok(None) => continue,
                 Err(e) => {
@@ -219,7 +211,8 @@ impl Repositories {
     pub(crate) fn tried(&self) -> String {
         let problems =
             if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems.get(..self.problems.len().min(3)).unwrap_or_default().join("; ")) };
-        format!(" Tried: {}.{problems}", self.urls.join(", "))
+        let urls: Vec<String> = self.urls.iter().map(Address::to_string).collect();
+        format!(" Tried: {}.{problems}", urls.join(", "))
     }
 }
 
@@ -261,15 +254,15 @@ pub(crate) fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<
 /// artifact can have dots too.
 pub(crate) fn is_public(name: &str, version: &str) -> Result<bool> {
     let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
-        Some(list) => list.split_whitespace().map(String::from).collect(),
-        None => [CENTRAL, GOOGLE, PLUGINS].map(String::from).to_vec(),
+        Some(list) => list.split_whitespace().map(Address::new).collect(),
+        None => [CENTRAL, GOOGLE, PLUGINS].map(Address::new).to_vec(),
     };
     for (at, _) in name.rmatch_indices('.').take(3) {
         let (group, artifact) = name.split_at(at);
         let wanted = Coordinate { group: group.into(), artifact: artifact.strip_prefix('.').unwrap_or(artifact).into(), version: version.into() };
         let file = path(Path::new(""), &wanted, ".pom");
         for url in &urls {
-            if registry::get(&format!("{url}/{}", file.display()))?.is_some() {
+            if registry::get(&url.at(file.display()))?.is_some() {
                 return Ok(true);
             }
         }

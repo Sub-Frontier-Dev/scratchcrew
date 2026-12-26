@@ -96,7 +96,7 @@ The files of `worker/prompts` reach these roles:
 | `<role>.md` | That role |
 | `shared.md` | Every role |
 | `standards.md` | The planner, the writers and the reviewers. One list of rules for the code. |
-| `standards-plan.md` | The planner, the senior and the reviewers. The rules 9 to 13, for the data model and the checks. A coder gets them through its ticket. |
+| `standards-plan.md` | The planner, the senior and the reviewers. The rules for the data model and the checks. A coder gets them through its ticket. |
 | `change.md` | The coder, the frontend worker and the senior |
 | `reviewer.md`, `findings.md` | Every reviewer. How to review, and the form of a finding. |
 | `review-plan.md` | The reviewers of a plan |

@@ -15,7 +15,7 @@ plan() { # file, check command
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt
 Check: \`$2\`
 Depends on: none

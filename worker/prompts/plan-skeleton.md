@@ -6,7 +6,7 @@ The skeleton is one Markdown table with these columns, one row for each task:
 
 {COLUMNS}
 
-- Task: the number. Title: a few words. Role: coder, frontend or senior. Minutes: your timebox.
+- Task: the number. Title: a few words. Role: coder, frontend or senior. Size: S, M or L, your rough estimate of the work, as the planning method says.
 - Files: each file in code marks, separated by commas.
 - Checklist lines: the lines of the checklist that the task meets, such as C3, C7.
 - Depends on: the numbers of the earlier tasks that this task needs, or none.
@@ -28,9 +28,9 @@ In an existing project, a ticket names the file whose pattern the worker follows
 For a plan with many parts, cut it as the planning method says: one base that fixes everything that later tasks share, many small tasks that depend only on the base and test against fakes, one task beside them that writes the acceptance tests from the specification, and a join at the end, which the end task follows. After the end task comes one task for the user documentation. A spike, a short senior task that checks facts, can also start without a dependency. The script measures these targets:
 
 - one base, and besides it only spikes
-- a short longest path by your minutes
+- a short longest chain: few tasks in a row that each wait for the one before
 - a widest level with about one coder task for every few checklist lines
-- coder tasks within the limits of a ticket, and no task longer than the timebox of its role
+- coder tasks within the limits of a ticket, and no task larger than a ticket of its role
 - no file in two tasks that run at the same time
 - every checklist line in a task
 - many tasks busy at once, as far as the independent parts allow

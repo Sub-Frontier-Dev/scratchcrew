@@ -257,8 +257,8 @@ mod tests {
         let lean = skeleton(
             &item("`ServerV2Client`"),
             &[
-                "1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt`, `src/main/resources/application.yml` | C1 | none",
-                "2 | Tests | coder | 20 | `src/test/media/ServerV2ClientTest.kt`, `src/test/media/FakeServer.kt`, `docs/server-v2.md` | C2 | 1",
+                "1 | Client | senior | M | `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt`, `src/main/resources/application.yml` | C1 | none",
+                "2 | Tests | coder | M | `src/test/media/ServerV2ClientTest.kt`, `src/test/media/FakeServer.kt`, `docs/server-v2.md` | C2 | 1",
             ],
         );
         assert_eq!(unlisted(&lean), Vec::<String>::new(), "a named type, changed files, tests and documents");
@@ -266,8 +266,8 @@ mod tests {
         let heavy = skeleton(
             &item("`ServerV2Client`"),
             &[
-                "1 | Base | senior | 40 | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt` | C1 | none",
-                "2 | Settings | coder | 20 | `src/main/resources/application-v2.yml`, `src/main/media/Api.kt` | C2 | 1",
+                "1 | Base | senior | L | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Config.kt` | C1 | none",
+                "2 | Settings | coder | M | `src/main/resources/application-v2.yml`, `src/main/media/Api.kt` | C2 | 1",
             ],
         );
         assert_eq!(
@@ -293,7 +293,7 @@ mod tests {
         let all = skeleton(
             &named,
             &[
-                "1 | Base | senior | 40 | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Api.kt`, `src/main/resources/application-v2.yml` | C1 | none",
+                "1 | Base | senior | L | `src/main/media/AbstractServerClient.kt`, `src/main/media/ServerApi.kt`, `src/main/media/ServerV1Client.kt`, `src/main/media/ServerV2Client.kt`, `src/main/media/Api.kt`, `src/main/resources/application-v2.yml` | C1 | none",
             ],
         );
         assert_eq!(unlisted(&all), Vec::<String>::new());
@@ -308,10 +308,10 @@ mod tests {
             assert_eq!(unlisted(&format!("{design}{table}")), Vec::<String>::new(), "{design}");
         }
         // A task without a file names `none`, which is no file.
-        let end = skeleton(&item("`ServerV2Client`"), &["1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt` | C1 | none", "2 | End | senior | 20 | `none` | C2 | 1"]);
+        let end = skeleton(&item("`ServerV2Client`"), &["1 | Client | senior | M | `src/main/media/ServerV2Client.kt` | C1 | none", "2 | End | senior | M | `none` | C2 | 1"]);
         assert_eq!(unlisted(&end), Vec::<String>::new());
         // `New: none` with a precedent names nothing, and a text without a design has no measure.
-        let none = skeleton(" none", &["1 | Client | senior | 30 | `src/main/media/ServerV2Client.kt` | C1 | none"]);
+        let none = skeleton(" none", &["1 | Client | senior | M | `src/main/media/ServerV2Client.kt` | C1 | none"]);
         assert_eq!(unlisted(&none), ["src/main/media/ServerV2Client.kt"]);
         assert!(measure_files("| Task |\n", &[], exists).is_none());
     }

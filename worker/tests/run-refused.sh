@@ -19,21 +19,21 @@ Plain text files.
 
 ## Task 1: first
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=first.txt
 Check: `test -f first.txt`
 Depends on: none
 
 ## Task 2: paid
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=paid.txt
 Check: `test -f paid.txt`
 Depends on: none
 
 ## Task 3: later
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=later.txt
 Check: `test -f later.txt`
 Depends on: Task 1

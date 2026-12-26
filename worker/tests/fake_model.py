@@ -227,7 +227,7 @@ def reply(body):
     if "You are a planner" in system and "SKELETON-GOAL" in users:
         # scratchcrew plan make: a plan of three tasks for a goal of one part, then a skeleton that
         # misses a target, a corrected one, then the tickets.
-        head = "Status: done\n\nDesign:\nPrecedent: `src/UserRepository.kt`\nShape: one more query, as the repository has them.\nNew: none\n\n| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
+        head = "Status: done\n\nDesign:\nPrecedent: `src/UserRepository.kt`\nShape: one more query, as the repository has them.\nNew: none\n\n| Task | Title | Role | Size | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n"
         facts = "## Facts to prove\n\n| Fact | Needed for | Command | Expected |\n|---|---|---|---|\n| the folder is a copy | Task 1 | `touch fact-made \\| ls src` | `UserRepository.kt` |\n" \
             + "| the container service answers | Task 3 | `test -S \"${DOCKER_HOST#unix://}\" \\|\\| { echo \"no socket at ${DOCKER_HOST:-no DOCKER_HOST}\"; false; }` | exit status 0 |\n"
         if "Step 2 of the plan: the tickets" in last:
@@ -237,12 +237,12 @@ def reply(body):
         if "Change the skeleton" in last:
             # The corrected skeleton names its one new file of product code under New.
             named = head.replace("New: none", "New:\n- `UserService`: \"The service gives the number of the users.\" Without it: the repository has no caller that counts, so each caller counts by itself.")
-            return {"content": named + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | 20 | `src/UserService.kt` | C2 | 1 |\n"}, tools
+            return {"content": named + "| 1 | Base | senior | L | `src/UserRepository.kt` | C1 | none |\n| 2 | Count | coder | M | `src/UserService.kt` | C2 | 1 |\n"}, tools
         # The first message of a new session ends with notes of the harness, so the step is in users.
         if "# The plan: one task" in users and "Your plan does not fit one task" not in users:
             return {"content": GOOD_PLAN}, tools
-        return {"content": head + "| 1 | Base | senior | 40 | `src/UserRepository.kt` | C1 | none |\n"
-                           + "| 2 | All | coder | 30 | `a.kt`, `b.kt`, `c.kt`, `d.kt` | C2 | 1 |\n"}, tools
+        return {"content": head + "| 1 | Base | senior | L | `src/UserRepository.kt` | C1 | none |\n"
+                           + "| 2 | All | coder | M | `a.kt`, `b.kt`, `c.kt`, `d.kt` | C2 | 1 |\n"}, tools
     if "You are a planner" in system and "BAD-PLAN" in users and "# Revision of the plan after its review" in last:
         # scratchcrew plan revise in the session of the plan: one changed ticket and the row of the must fix.
         ticket = GOOD_PLAN[GOOD_PLAN.index("## Task 3"):].replace("the number of users", "the number of active users")

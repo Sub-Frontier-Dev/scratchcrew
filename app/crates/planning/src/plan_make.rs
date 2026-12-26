@@ -133,7 +133,7 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
         .replace("{MOST_LINES}", &skeleton::MOST_LINES.to_string())
         .replace("{FIELDS}", &fields())
         .replace("{MOST_PLAN_LINES}", &scratchcrew_plan::plan::MOST_PLAN_LINES.to_string())
-        .replace("{MOST_MINUTES}", &scratchcrew_plan::plan::SENIOR_MINUTES.to_string());
+        .replace("{MOST_SIZE}", scratchcrew_plan::plan::PlanRole::Senior.size().letter());
     let answer = ask(&step_file(goal, "one-part", &format!("{text}\n\n{given}"))?, None)?;
     let noted = PlanSession::of_answer(&answer).context("the planner named no session, so the steps cannot go on in it")?;
     let plan = crate::plan_revise::written(&answer);
@@ -219,11 +219,11 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
 mod tests {
     use super::*;
 
-    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nBase: yes\n\
+    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, size L.\nBase: yes\n\
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
-        ## Task 2: Part\n\nRole: coder, about 20 minutes\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
+        ## Task 2: Part\n\nRole: coder, size M\nAcceptance tests: yes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/a.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n\n\
-        ## Task 3: End\n\nRole: coder, about 20 minutes\nUser documentation: yes\nGoal: run all (C2, C3, C4, C5, C6).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
+        ## Task 3: End\n\nRole: coder, size M\nUser documentation: yes\nGoal: run all (C2, C3, C4, C5, C6).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
         - `src/b.txt`: add a line\nSteps:\n1. Run.\nAcceptance criteria:\n1. All pass.\nCheck: `make test`\nDepends on: Task 2\n";
 
     #[test]
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_skeleton_without_a_design_goes_back_and_the_design_stays_when_a_later_answer_leaves_it_out() {
-        let table = "| Task | Title | Role | Minutes | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | `a.kt` | C1, C2, C3, C4, C5, C6 | none |\n";
+        let table = "| Task | Title | Role | Size | Files it creates or changes | Checklist lines | Depends on |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | L | `a.kt` | C1, C2, C3, C4, C5, C6 | none |\n";
         let design = "Design:\n- Precedent: `src/Old.kt`\n- Shape: as `src/Old.kt`.\n- New:\n  - `Router`: it is cleaner\n\n";
         let (_, steps, texts) = run_with_texts(&|step| match step {
             "skeleton" => format!("{SESSION}\nStatus: done\n\n{table}\n"),
@@ -357,7 +357,7 @@ mod tests {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");
         let fixed = PLAN.split_at(PLAN.find("## Task 2").unwrap()).1.to_string();
         let table = format!(
-            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
+            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | L | none | C1 | none |\n| 2 | Part | coder | M | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | M | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
         );
         let (out, steps, texts) = run_with_texts(&|step| match step {
@@ -377,10 +377,10 @@ mod tests {
     #[test]
     fn a_plan_with_more_tasks_than_its_parts_allow_is_an_error_and_is_sent_back_twice() {
         let table = format!(
-            "Status: done\n\nIndependent parts:\n- the part: `src/a.txt`, `src/b.txt`\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
+            "Status: done\n\nIndependent parts:\n- the part: `src/a.txt`, `src/b.txt`\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | L | none | C1 | none |\n| 2 | Part | coder | M | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | M | `src/b.txt` | C2, C3, C4, C5, C6 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
         );
-        let more = "## Task 4: More\n\nRole: coder, about 20 minutes\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/c.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f c.txt`\nDepends on: Task 3\n";
+        let more = "## Task 4: More\n\nRole: coder, size M\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/c.txt`: add a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `test -f c.txt`\nDepends on: Task 3\n";
         let grown = format!("{PLAN}\n{more}");
         let answers = |last: &'static str| {
             let (table, grown) = (table.clone(), grown.clone());
@@ -410,7 +410,7 @@ mod tests {
 
     /// The plan of one bug fix in the form of one part.
     const ONE: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\n\
-        Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Fix\n\nRole: coder, about 25 minutes\n\
+        Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Fix\n\nRole: coder, size M\n\
         Goal: the fix (C1, C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/a.txt`: change a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\n\
         Check: `make test`\nDepends on: none\n";
     const TWO: &str = "- C1 the fix\n- C2 a test\n";
@@ -445,11 +445,11 @@ mod tests {
     #[test]
     fn a_plan_of_one_part_that_needs_a_split_goes_on_with_the_skeleton_in_its_session() {
         let table = format!(
-            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | 40 | none | C1 | none |\n| 2 | Part | coder | 20 | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | 20 | `src/b.txt` | C2 | 2 |\n",
+            "Status: done\n\n| {} |\n|---|---|---|---|---|---|---|\n| 1 | Base | senior | L | none | C1 | none |\n| 2 | Part | coder | M | `src/a.txt` | C2 | 1 |\n| 3 | End | coder | M | `src/b.txt` | C2 | 2 |\n",
             skeleton::COLUMNS.join(" | ")
         );
-        let long = ONE.replace("Role: coder, about 25 minutes", "Role: senior, about 90 minutes");
-        for (first, why) in [(PLAN, "it has 3 tasks"), (long.as_str(), "task 1 needs 90 minutes, more than the 45 of a senior task")] {
+        let (first, why) = (PLAN, "it has 3 tasks");
+        {
             let answer = format!("{SESSION}\nStatus: done\n\n{first}\n");
             let (out, steps, texts) = run_in(TWO, None, &|step| match step {
                 "one-part" => answer.clone(),

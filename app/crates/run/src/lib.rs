@@ -716,10 +716,13 @@ impl Runner<'_> {
             lines.push(format!("- Tasks {} wait for tasks that are not merged.", list(stuck)));
         }
         for (n, t) in tasks {
-            if let Some(box_minutes) = self.tasks.get(n).and_then(|task| task.minutes)
+            if let Some(box_minutes) = self.tasks.get(n).filter(|task| task.size.is_some()).map(|task| task.timebox())
                 && t.seconds > 2.0 * 60.0 * box_minutes as f64
             {
-                lines.push(format!("Note: task {n} ran {} minutes, more than twice its timebox of {box_minutes}. The plan was cut too coarse there.", (t.seconds / 60.0).round()));
+                lines.push(format!(
+                    "Note: task {n} ran {} minutes, more than twice the usual {box_minutes} minutes of a task of its size. The plan was cut too coarse there.",
+                    (t.seconds / 60.0).round()
+                ));
             }
         }
         if escalated.is_empty() && merged == tasks.len() {

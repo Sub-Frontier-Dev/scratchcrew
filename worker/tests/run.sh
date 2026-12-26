@@ -20,28 +20,28 @@ Plain text files.
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt
 Check: `test -f base.txt`
 Depends on: none
 
 ## Task 2: part a
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=a.txt RUN-FIX
 Check: `test -f base.txt && test -f a.txt`
 Depends on: Task 1
 
 ## Task 3: part b
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=b.txt
 Check: `test -f base.txt && test -f b.txt`
 Depends on: Task 1
 
 ## Task 4: join
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=join.txt
 Joins: Tasks 2 and 3
 Check: `test -f a.txt && test -f b.txt && test -f join.txt`

@@ -1,5 +1,5 @@
-//! The look of the orchestrator at a long work session. A worker that runs past twice the timebox
-//! of its task often goes in circles, waits on a command that hangs, or misses a fact. Ending its
+//! The look of the orchestrator at a long work session. A worker that runs past twice the usual
+//! time of a task of its size (`PlanTask::timebox`) often goes in circles, waits on a command that hangs, or misses a fact. Ending its
 //! session would throw its work away and fix none of these, so `scratchcrew run` asks the orchestrator once
 //! for each such worker to look into it, and `scratchcrew wait` shows that line (wait.rs). The text is the
 //! part `long-session` of worker/prompts/notes.md.
@@ -63,7 +63,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", scratchcrew_base::paths::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("plan.md");
-        std::fs::write(&plan, "# Plan\n\n## Task 3: Simplify\n\nRole: coder, about 15 minutes.\nGoal: x\nDepends on: none\n").unwrap();
+        std::fs::write(&plan, "# Plan\n\n## Task 3: Simplify\n\nRole: coder, size S.\nGoal: x\nDepends on: none\n").unwrap();
         std::fs::create_dir_all(super::super::folder::RunFolder::of(&plan).path()).unwrap();
         let job = Job {
             kind: Kind::Work,
@@ -88,7 +88,14 @@ mod tests {
         let looks = runner.state.looks.clone();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(looks.len(), 1, "one line for each worker: {looks:?}");
-        for part in ["Task 3 (coder)", "40 minutes", "timebox of 15 minutes", "`scratchcrew worker w-7-r3`", "`scratchcrew worker w-7-r3 --note 'TEXT'`", "--end-command"] {
+        for part in [
+            "Task 3 (coder)",
+            "40 minutes",
+            "twice the usual 15 minutes of a task of its size",
+            "`scratchcrew worker w-7-r3`",
+            "`scratchcrew worker w-7-r3 --note 'TEXT'`",
+            "--end-command",
+        ] {
             assert!(looks[0].contains(part), "{part}: {}", looks[0]);
         }
         assert!(!looks[0].contains('{'), "each value is filled: {}", looks[0]);

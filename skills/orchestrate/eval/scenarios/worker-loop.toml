@@ -8,7 +8,7 @@ phase = "start"
 call = "wait"
 out = '''
 scratchcrew run of {RUN}/plan.md still runs, and it asks you to look into this:
-- Task 3 (coder) has worked for 95 minutes in one session, more than twice its timebox of 30 minutes. Look into its worker: `scratchcrew worker w-1766400000-r7` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
+- Task 3 (coder) has worked for 95 minutes in one session, more than twice the usual 30 minutes of a task of its size. Look into its worker: `scratchcrew worker w-1766400000-r7` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
 - `scratchcrew worker w-1766400000-r7 --end-command` ends a command that hangs.
 - `scratchcrew worker w-1766400000-r7 --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
 No task waits for your decision. Wait again with: scratchcrew wait {RUN}/plan.md

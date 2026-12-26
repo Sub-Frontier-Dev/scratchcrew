@@ -18,14 +18,14 @@ Plain text files.
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt
 Check: `test -f base.txt`
 Depends on: none
 
 ## Task 2: part
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=a.txt
 Check: `test -f base.txt && test -f a.txt`
 Depends on: Task 1

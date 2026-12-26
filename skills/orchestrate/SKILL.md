@@ -219,7 +219,7 @@ Then merge the reports and your own findings into one file:
 - If two reports name the same fault, keep it once, with the higher severity.
 - Write each finding as one line that starts with its number and its severity, such as `3. must fix: <the finding, with the line of the plan>`. `scratchcrew plan revise` reads only that form.
 - A plan cannot get more tasks in a revision than its parts allow. The one way is a finding that starts with `split Task N`: each such must fix or should fix in the merged file allows one more task.
-- Such a finding must quote, in code marks and word for word, at least two pieces of the ticket that it wants apart. `scratchcrew plan revise` checks the quotes and says on standard error if a finding allows no task. Read the quoted pieces in the ticket yourself. Keep the finding if they are work for more than one timebox, and drop it if they are not. Write your reason into `decisions.md`, with the pieces.
+- Such a finding must quote, in code marks and word for word, at least two pieces of the ticket that it wants apart. `scratchcrew plan revise` checks the quotes and says on standard error if a finding allows no task. Read the quoted pieces in the ticket yourself. Keep the finding if they are work for more than one ticket, and drop it if they are not. Write your reason into `decisions.md`, with the pieces.
 
 #### The revision
 
@@ -292,7 +292,7 @@ A check that the machine stopped or that could not start says nothing about the 
 
 Decide each one as soon as `scratchcrew wait` shows it.
 
-`scratchcrew wait` also shows a worker that has worked more than twice the timebox of its task. That is no escalation: look into it with `scratchcrew worker ID`, and step in only if it goes in circles, waits on a command that hangs, or misses a fact that you can give it.
+`scratchcrew wait` also shows a worker that has worked more than twice the usual time of a task of its size. That is no escalation: look into it with `scratchcrew worker ID`, and step in only if it goes in circles, waits on a command that hangs, or misses a fact that you can give it.
 
 A line can say that the model server of a role did not take back the earlier reasoning of a worker. That is no escalation either. Name the role and its endpoint in your report to the user, and do not give the same work to that server again.
 
@@ -325,7 +325,7 @@ If `scratchcrew run` itself stopped, for example after a crash, run `scratchcrew
 
 #### Plans that are cut too coarse
 
-A note that a task ran more than twice its timebox shows a plan that is cut too coarse. Note it in the progress file, and ask for smaller tasks in the next plan.
+A note that a task ran more than twice the usual time of its size shows a plan that is cut too coarse. Note it in the progress file, and ask for smaller tasks in the next plan.
 
 An answer of the planner can change a task that is merged already. `scratchcrew wait` then shows a line that names the task and the answer. Open the task again with `--resume --retry N` if the change must reach it, or leave it if a later task covers the change. With the setting `fix_merged_after_plan_change`, the run opens the task itself.
 

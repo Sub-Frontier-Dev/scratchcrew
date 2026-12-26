@@ -145,7 +145,7 @@ The script refuses an answer that puts a ticket at the number of another ticket,
 These tickets of your last answer would lose or double a ticket of the plan, so the script left them out. It applied the rest of your answer. Write only these tickets again. A ticket that stays, with changes, keeps its title. If the old ticket is gone, give the new ticket a number that the plan does not use, and write the old number as removed:
 {TEXT}
 <!-- part long-session -->
-Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice its timebox of {BOX} minutes. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
+Task {TASK} ({ROLE}) has worked for {MINUTES} minutes in one session, more than twice the usual {BOX} minutes of a task of its size. Look into its worker: `scratchcrew worker {WORKER}` shows its last messages and the commands that run. If it makes progress, let it go on. If not, step in:
 - `scratchcrew worker {WORKER} --end-command` ends a command that hangs.
 - `scratchcrew worker {WORKER} --note 'TEXT'` continues its session with your note. Use it if the worker goes in circles or misses a fact. Give the fact or a smaller next step.
 <!-- part reasoning-not-kept -->

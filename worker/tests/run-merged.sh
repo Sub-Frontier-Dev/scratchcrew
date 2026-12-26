@@ -13,7 +13,7 @@ cat >"$dir/plan9.md" <<'EOF'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.sh
 Base: yes
 Check: `test -f base.sh`
@@ -21,14 +21,14 @@ Depends on: none
 
 ## Task 2: fast part
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=fast.txt
 Check: `test -f fast.txt`
 Depends on: Task 1
 
 ## Task 3: slow part
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=slow.txt RUN-SLOW
 Check: `test -f slow.txt && test -f fast.txt`
 Depends on: Task 1

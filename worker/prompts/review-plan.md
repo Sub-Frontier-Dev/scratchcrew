@@ -33,7 +33,7 @@ The data model:
 - A missing case is a finding. So is a rule that merges, loses or undoes data.
 
 The tickets:
-- Is each ticket small and clear? Does it fit its time: about 30 minutes for a coder, about 45 for a senior?
+- Is each ticket small and clear? Is it one piece of work that a worker of its role finishes in one session?
 - Does a senior get work that coders could do?
 - Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. The task with `Acceptance tests: yes` is the one exception: its worker sees no implementation, so its check only builds the tests, and the end task runs them.
 - Does each acceptance scenario start with an input from outside the product? A scenario that writes the store of the product or calls its classes is a finding.
@@ -49,6 +49,6 @@ Leave the part Evidence out of your report.
 If your task asks for a short second review, answer only the questions of your task.
 
 The size of a task:
-- Does a task hold more work than a worker of its role does in its timebox? Then write a finding that starts with the words `split Task N`, with the number of the task. Ask for a split only for that reason, never to make a plan longer.
-- Give the facts, not an opinion. Quote in code marks, word for word from the ticket, at least two pieces of work that belong into a task of their own, such as a file, an acceptance criterion or a step. Say for each side of the cut why it fills a timebox.
+- Does a task hold more work than one ticket of its role? Then write a finding that starts with the words `split Task N`, with the number of the task. Ask for a split only for that reason, never to make a plan longer.
+- Give the facts, not an opinion. Quote in code marks, word for word from the ticket, at least two pieces of work that belong into a task of their own, such as a file, an acceptance criterion or a step. Say for each side of the cut why it is a ticket of its own.
 - A script checks the quotes against the ticket. Only then the plan may have one more task, and over all reviews at most as many more tasks as the change has independent parts.

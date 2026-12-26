@@ -116,8 +116,7 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> 
         Work::Plan { file, text, .. } => (texts.get("read-plan", &[("REPORT", &report), ("PLAN", &full(file)), ("FILES", &listed)]), plan::shared_sections(text)),
         Work::Alone { .. } => (texts.get("read", &[("REPORT", &report), ("FILES", &listed)]), String::new()),
     };
-    let minutes = PlanRole::Senior.minutes().to_string();
-    let values = [("SHARED", shared.as_str()), ("MINUTES", &minutes), ("REPORT", &report), ("READ", &read), ("CHECK", &code_marks::wrap(&check))];
+    let values = [("SHARED", shared.as_str()), ("SIZE", PlanRole::Senior.size().letter()), ("REPORT", &report), ("READ", &read), ("CHECK", &code_marks::wrap(&check))];
     Ok(Way::Direct(texts.get("ticket", &values) + "\n"))
 }
 
@@ -144,8 +143,8 @@ mod tests {
         }
     }
 
-    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\nRole: senior, about 40 minutes.\nGoal: the build.\n\
-        Read first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make build`\nDepends on: none\n\n## Task 2: End\n\nRole: senior, about 20 minutes.\nGoal: all.\n\
+    const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\nRole: senior, size L.\nGoal: the build.\n\
+        Read first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make build`\nDepends on: none\n\n## Task 2: End\n\nRole: senior, size M.\nGoal: all.\n\
         Read first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. All pass.\nCheck: `make test`\nDepends on: Task 1\n";
 
     /// Runs `fixes` in a repository with the file `src/a.txt`, with the report text and the most
@@ -200,7 +199,7 @@ mod tests {
     fn the_check_of_the_fixes_runs_the_checks_of_the_tasks_whose_files_the_findings_name() {
         let ticket = |n: u32, title: &str, files: &str, check: &str, depends: &str| {
             format!(
-                "## Task {n}: {title}\n\nRole: senior, about 20 minutes.\nGoal: the part.\nRead first: `SPEC.md`\nConstraints:\n- {files}: change only this file\nAcceptance criteria:\n1. It works.\n{check}Depends on: {depends}\n\n"
+                "## Task {n}: {title}\n\nRole: senior, size M.\nGoal: the part.\nRead first: `SPEC.md`\nConstraints:\n- {files}: change only this file\nAcceptance criteria:\n1. It works.\n{check}Depends on: {depends}\n\n"
             )
         };
         let plan = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Chosen values\n\nnone\n\n".to_string()

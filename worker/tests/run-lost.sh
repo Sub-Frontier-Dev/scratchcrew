@@ -18,7 +18,7 @@ plan_for() { # name
 
 ## Task 1: lost
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST RUN-LOST WRITE=$1.txt
 Check: \`test -f $1.txt\`
 Depends on: none

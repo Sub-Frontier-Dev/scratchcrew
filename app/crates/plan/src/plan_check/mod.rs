@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod checklist;
 
-use crate::plan::{self, Heading, PlanRole, PlanTask, checklist_names, parse_plan};
+use crate::plan::{self, PlanRole, PlanTask, checklist_names, parse_plan};
 use scratchcrew_base::code_marks::{self, Command};
 
 pub const ERRORS: i32 = scratchcrew_base::exit::NO;
@@ -189,7 +189,7 @@ fn check_one_task(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
 }
 
 fn section_text<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    plan::sections(text).into_iter().find(|s| matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(name))).map(|s| s.text)
+    plan::sections_named(text, name).next()
 }
 
 /// The heading of the section with the rules of the project, and the name of its table of the
@@ -392,15 +392,10 @@ pub fn check_review(text: &str, review: &str, texts: &Texts) -> Vec<String> {
     };
     let tasks: Vec<u64> = parse_plan(text).iter().map(|t| t.number).collect();
     let mut rows: BTreeMap<u64, (Vec<u64>, String)> = BTreeMap::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            inside = heading.trim().eq_ignore_ascii_case(REVIEW_FINDINGS);
-            continue;
-        }
+    for line in plan::sections_named(text, REVIEW_FINDINGS).flat_map(str::lines) {
         let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
         let [number, fixed, how, ..] = cells.as_slice() else { continue };
-        if !inside || !line.trim_start().starts_with('|') {
+        if !line.trim_start().starts_with('|') {
             continue;
         }
         let Some(finding) = plan::numbers(number).first().copied() else { continue };
@@ -634,7 +629,7 @@ fn check_goal(text: &str, checklist: Option<&str>, found: &mut Findings, texts: 
     let Some(checklist) = checklist else { return };
     // The values that the plan chooses where the specification sets none. The orchestrator and the
     // plan review check each against the specification.
-    if !text.lines().any(|l| l.strip_prefix("## ").is_some_and(|h| h.trim().eq_ignore_ascii_case(VALUES))) {
+    if section_text(text, VALUES).is_none() {
         found.errors.push(texts.say("check-the-plan-has-no-section-3", &[("VALUES", &VALUES)]));
     }
     found.errors.extend(crate::design::errors_of_plan(text, texts));

@@ -20,6 +20,9 @@ fn each_must_fix_of_the_plan_review_needs_a_task_and_a_test() {
     assert!(errors[1].starts_with("Must fix 3 of the plan review: the row names no test"), "{errors:?}");
     assert!(errors[2].starts_with("Must fix 4 of the plan review has no row"), "{errors:?}");
     assert!(check_review(plan, "1. should fix \u{2014} only a name.", &shipped()).is_empty(), "a review without a must fix asks for no table");
+    let row = "| 4 | Task 7 | `PortTest.fixed` |\n";
+    let with_code = format!("{}\n```\n## Old table\n```\n\n{row}", plan.trim_end());
+    assert_eq!(check_review(&with_code, review, &shipped()), check_review(&format!("{plan}{row}"), review, &shipped()), "a code block above a row");
     let unnumbered = check_review(plan, "- must fix: the header is wrong.\n\nVerdict: fix first\n", &shipped());
     assert!(unnumbered.len() == 1 && unnumbered[0].contains("without a number"), "{unnumbered:?}");
 }

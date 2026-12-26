@@ -422,7 +422,7 @@ pub fn splits_asked(review: &str, plan: &str) -> Vec<Split> {
             continue;
         }
         let ticket = crate::plan::ticket(plan, task);
-        let found = ticket.as_deref().map(without_marks).map_or(0, |ticket| quoted(line).iter().filter(|q| ticket.contains(&without_marks(q))).count());
+        let found = ticket.map(without_marks).map_or(0, |ticket| quoted(line).iter().filter(|q| ticket.contains(&without_marks(q))).count());
         let refused = match &ticket {
             None => Some(format!("the plan has no Task {task}")),
             Some(_) if found < LEAST_SPLIT_QUOTES => Some(format!(

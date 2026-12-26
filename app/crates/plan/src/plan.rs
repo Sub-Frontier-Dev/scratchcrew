@@ -1,10 +1,10 @@
 //! The tasks of a plan of the planner, read from its Markdown. The dashboard, `scratchcrew run` and the
-//! plan check all read plans here, so that they agree on what a plan says. `sections` cuts a plan
-//! at its `## ` headings.
+//! plan check all read plans here, so that they agree on what a plan says. `sections` is the one place
+//! that cuts a plan at its `## ` headings, and `code_marks::Fences` says which lines are code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use scratchcrew_base::code_marks::{self, Command};
+use scratchcrew_base::code_marks::{self, Command, Fences};
 
 pub mod graph;
 pub mod splice;
@@ -190,18 +190,7 @@ fn changed_path(line: &str) -> Option<&str> {
 }
 
 pub fn changed_paths(change: &str) -> BTreeSet<&str> {
-    let mut fenced = false;
-    let mut files = BTreeSet::new();
-    for line in change.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if let Some(path) = changed_path(line).filter(|_| !fenced) {
-            files.insert(path);
-        }
-    }
-    files
+    code_marks::prose(change).filter_map(changed_path).collect()
 }
 
 pub fn numbers(line: &str) -> Vec<u64> {
@@ -275,12 +264,12 @@ fn heading_of(line: &str) -> Option<Heading<'_>> {
 /// texts of the sections, joined, give the plan byte for byte.
 pub fn sections(text: &str) -> Vec<Section<'_>> {
     let mut out = Vec::new();
-    let (mut fenced, mut heading, mut start, mut at) = (false, Heading::Start, 0, 0);
+    let (mut fences, mut heading, mut start, mut at) = (Fences::default(), Heading::Start, 0, 0);
     for line in text.split_inclusive('\n') {
         let bare = line.strip_suffix('\n').map_or(line, |l| l.strip_suffix('\r').unwrap_or(l));
-        if bare.trim_start().starts_with("```") {
-            fenced = !fenced;
-        } else if let Some(next) = heading_of(bare).filter(|_| !fenced) {
+        if !fences.takes(bare)
+            && let Some(next) = heading_of(bare)
+        {
             if let Some(text) = text.get(start..at).filter(|part| !part.is_empty()) {
                 out.push(Section { heading, text });
             }
@@ -306,8 +295,13 @@ pub fn heading_lines(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
+/// The sections with this heading, in any case. A plan has one, but a model can write it twice.
+pub fn sections_named<'a>(text: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+    sections(text).into_iter().filter(move |s| matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(name))).map(|s| s.text)
+}
+
 pub fn specification(text: &str) -> Option<&str> {
-    sections(text).into_iter().find(|s| matches!(s.heading, Heading::Other(h) if h.eq_ignore_ascii_case(SPECIFICATION))).map(|s| s.text)
+    sections_named(text, SPECIFICATION).next()
 }
 
 /// True if a line of the text starts a task, `## Task N`, also inside a code block. A report
@@ -346,13 +340,9 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
 
 /// The fields and the checklist lines of the text of one task section, after its heading.
 fn read_fields(task: &mut PlanTask, text: &str) {
-    let (mut fenced, mut current): (bool, Option<&'static str>) = (false, None);
+    let (mut fences, mut current): (Fences, Option<&'static str>) = (Fences::default(), None);
     for line in text.lines().skip(1) {
-        let fence = line.trim_start().starts_with("```");
-        if fence {
-            fenced = !fenced;
-        }
-        if fence || fenced {
+        if fences.takes(line) {
             if let Some(name) = current {
                 push_line(task.fields.entry(name.to_string()).or_default(), line);
             }
@@ -438,33 +428,25 @@ pub const SPECIFICATION: &str = "Specification";
 /// The headings of the sections that every task of a plan gets with its own section.
 pub const SHARED: [&str; 3] = [SPECIFICATION, "Conventions", "Data model"];
 
-/// The sections of `SHARED` of a plan, and the sections whose heading `keep` takes.
-fn sections_with(text: &str, keep: impl Fn(&str) -> bool) -> String {
-    let mut out = String::new();
-    let mut on = false;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("## ") {
-            on = keep(rest) || SHARED.iter().any(|name| rest.starts_with(name));
-        }
-        if on {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
+/// The sections of `SHARED` of a plan, and the ticket of task `number` if there is one, in the order
+/// of the plan.
+fn sections_with(text: &str, number: Option<u64>) -> String {
+    let kept = |heading: Heading| match heading {
+        Heading::Start => false,
+        Heading::Task(n, _) => Some(n) == number,
+        Heading::Other(name) => SHARED.iter().any(|shared| name.starts_with(shared)),
+    };
+    sections(text).into_iter().filter(|s| kept(s.heading)).flat_map(|s| s.text.lines()).flat_map(|line| [line, "\n"]).collect()
 }
 
 /// The text that a worker of task `number` gets: its section and the sections of `SHARED`.
 pub fn section(text: &str, number: u64) -> String {
-    sections_with(text, |heading| {
-        let behind = heading.strip_prefix("Task ").and_then(|r| r.strip_prefix(&number.to_string()));
-        behind.is_some_and(|r| r.chars().next().is_none_or(|c| !c.is_ascii_digit()))
-    })
+    sections_with(text, Some(number))
 }
 
 /// The sections of `SHARED` alone, for a plan that is made from another plan.
 pub fn shared_sections(text: &str) -> String {
-    sections_with(text, |_| false)
+    sections_with(text, None)
 }
 
 /// The fields of a ticket that say what a task must reach. The rest of a ticket says how to work.
@@ -474,45 +456,29 @@ const BRIEF_FIELDS: [&str; 10] = ["Role", "Goal and problem", "Change", "Accepta
 /// each task the heading and the fields of `BRIEF_FIELDS`.
 pub fn brief(text: &str) -> String {
     let mut out = String::new();
-    let (mut in_task, mut keep, mut in_code) = (false, true, false);
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
-        } else if !in_code && line.starts_with("## ") {
-            in_task = line.starts_with("## Task ");
-            keep = true;
-        } else if in_task && !in_code {
-            let label = line.trim_start_matches("- ").split_once(':').map(|(name, _)| name).filter(|name| name.chars().next().is_some_and(char::is_uppercase) && name.len() <= 24);
-            if let Some(name) = label.filter(|name| !line.starts_with(' ') && name.chars().all(|c| c.is_alphabetic() || c == ' ')) {
-                keep = BRIEF_FIELDS.contains(&name);
+    for section in sections(text) {
+        let is_task = matches!(section.heading, Heading::Task(..));
+        let (mut keep, mut fences) = (true, Fences::default());
+        for line in section.text.lines() {
+            if !fences.takes(line) && is_task {
+                let label =
+                    line.trim_start_matches("- ").split_once(':').map(|(name, _)| name).filter(|name| name.chars().next().is_some_and(char::is_uppercase) && name.len() <= 24);
+                if let Some(name) = label.filter(|name| !line.starts_with(' ') && name.chars().all(|c| c.is_alphabetic() || c == ' ')) {
+                    keep = BRIEF_FIELDS.contains(&name);
+                }
             }
-        }
-        if keep {
-            out.push_str(line);
-            out.push('\n');
+            if keep {
+                out.push_str(line);
+                out.push('\n');
+            }
         }
     }
     out
 }
 
 /// The ticket of task `number` alone, without the shared sections.
-pub fn ticket(text: &str, number: u64) -> Option<String> {
-    let mut out: Option<String> = None;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("## ") {
-            let own = rest.strip_prefix("Task ").and_then(|r| r.split(':').next()).and_then(|n| n.trim().parse::<u64>().ok()) == Some(number);
-            match (own, &out) {
-                (true, _) => out = Some(String::new()),
-                (false, Some(_)) => break,
-                (false, None) => {}
-            }
-        }
-        if let Some(text) = out.as_mut() {
-            text.push_str(line);
-            text.push('\n');
-        }
-    }
-    out
+pub fn ticket(text: &str, number: u64) -> Option<&str> {
+    sections(text).into_iter().find(|s| matches!(s.heading, Heading::Task(n, _) if n == number)).map(|s| s.text)
 }
 
 pub fn task_section(text: &str, number: u64) -> Option<String> {
@@ -594,6 +560,43 @@ mod tests {
         assert!(part.contains("## Specification\n\n`SPEC.md`") && part.contains("## Conventions") && part.contains("## Task 1: Base") && part.contains("## Data model"), "{part}");
         assert!(!part.contains("Task 12"), "task 12 is not task 1");
         assert_eq!(task_section(plan, 2), None, "the shared sections alone are no task");
+    }
+
+    /// Code blocks that hold lines like headings: a plain one, one in a list, one with tildes, and a
+    /// longer one with a block inside.
+    const BLOCKS: [&str; 4] = [
+        "```md\n## Install\n## Task 7: Other\n## Conventions\n```\n",
+        "- the text:\n  ```\n## Install\n## Task 7: Other\n  ```\n",
+        "~~~\n## Install\n## Task 7: Other\n~~~\n",
+        "````md\n```sh\nmake\n```\n## Install\n## Task 7: Other\n````\n",
+    ];
+
+    #[test]
+    fn no_reader_of_a_plan_cuts_it_at_a_heading_in_a_code_block() {
+        for block in BLOCKS {
+            let ticket_text =
+                format!("## Task 1: Docs\nRole: coder\nChange: `README.md`\n{block}Steps:\n1. Write it.\nAcceptance criteria:\n1. It is there.\nCheck: `make test`\n\n");
+            let conventions = format!("## Conventions\n\n{block}Names are short.\n\n");
+            let plan = format!("{conventions}{ticket_text}## Task 7: Real\nRole: coder\nGoal: x\n");
+            assert_eq!(parse_plan(&plan).iter().map(|t| t.number).collect::<Vec<_>>(), [1, 7], "{block}");
+            assert_eq!(task_section(&plan, 1).unwrap(), format!("{conventions}{ticket_text}"), "{block}");
+            assert_eq!(task_section(&plan, 7).unwrap(), format!("{conventions}## Task 7: Real\nRole: coder\nGoal: x\n"), "{block}");
+            assert_eq!(ticket(&plan, 1).unwrap(), ticket_text, "{block}");
+            assert_eq!(ticket(&plan, 7).unwrap(), "## Task 7: Real\nRole: coder\nGoal: x\n", "{block}");
+            assert_eq!(shared_sections(&plan), conventions, "{block}");
+            assert_eq!(check_of_task(&ticket_text).given(), Some("make test"), "{block}");
+            let said = brief(&plan);
+            assert!(said.contains(block) && said.contains("Check: `make test`") && !said.contains("1. Write it."), "{block}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_ticket_is_found_by_each_form_of_its_heading_that_the_plan_reader_takes() {
+        for heading in ["## Task 7: Part", "## Task 7 - Part", "## Task 7"] {
+            let plan = format!("## Task 1: Base\nRole: senior\n\n{heading}\nRole: coder\n");
+            assert_eq!(ticket(&plan, 7).unwrap(), format!("{heading}\nRole: coder\n"));
+        }
+        assert!(ticket("## Task 17: Part\n", 7).is_none());
     }
 
     #[test]

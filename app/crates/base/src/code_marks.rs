@@ -77,16 +77,44 @@ impl Line {
     }
 }
 
-/// The lines of a text outside fenced code blocks. As in CommonMark, a line that starts with three
-/// backticks and holds another backtick after them is a code span, not a fence.
-fn prose(text: &str) -> impl Iterator<Item = &str> {
-    let mut fenced = false;
-    text.lines().filter(move |line| {
-        let start = line.trim_start();
-        let fence = start.starts_with("```") && !start.trim_start_matches('`').contains('`');
-        fenced ^= fence;
-        !fence && !fenced
-    })
+/// Follows the fenced code blocks of a text, line by line from its start. As in CommonMark, a block
+/// ends at a fence of the same mark that is at least as long and has no text after it, so a block can
+/// hold a shorter one. A line that starts with three backticks and holds another backtick after them
+/// is a code span, not a fence.
+#[derive(Debug, Default)]
+pub struct Fences {
+    /// The mark and the length of the fence that opened the block.
+    open: Option<(char, usize)>,
+}
+
+impl Fences {
+    /// True if the next line of the text opens or closes a block, or stands in one.
+    pub fn takes(&mut self, line: &str) -> bool {
+        let line = line.trim();
+        let mark = if line.starts_with('~') { '~' } else { '`' };
+        let after = line.trim_start_matches(mark);
+        let length = line.len() - after.len();
+        match self.open {
+            Some((open, least)) => {
+                if open == mark && length >= least && after.is_empty() {
+                    self.open = None;
+                }
+                true
+            }
+            None => {
+                if length >= 3 && !(mark == '`' && after.contains('`')) {
+                    self.open = Some((mark, length));
+                }
+                self.open.is_some()
+            }
+        }
+    }
+}
+
+/// The lines of a text outside fenced code blocks.
+pub fn prose(text: &str) -> impl Iterator<Item = &str> {
+    let mut fences = Fences::default();
+    text.lines().filter(move |line| !fences.takes(line))
 }
 
 /// The texts in code marks, in order, without their marks and the spaces inside them.
@@ -126,6 +154,22 @@ pub fn wrap(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_block_ends_at_a_fence_of_its_own_kind_and_length() {
+        for (text, expected) in [
+            ("a\n```\nb\n```\nc", "a c"),
+            ("a\n  ```sh\nb\n  ```\nc", "a c"),
+            ("a\n~~~\n```\nb\n~~~\nc", "a c"),
+            ("a\n````md\n```sh\nb\n```\nb\n````\nc", "a c"),
+            ("a\n```\nb\n```sh\nb\n```\nc", "a c"),
+            ("a\n```\nb\n`````\nc", "a c"),
+            ("a\n``` b ``` c\nd", "a ``` b ``` c d"),
+            ("a\n```\nb", "a"),
+        ] {
+            assert_eq!(prose(text).collect::<Vec<_>>().join(" "), expected, "{text}");
+        }
+    }
 
     #[test]
     fn a_command_is_the_one_span_of_its_field_or_unclear() {

@@ -4,7 +4,7 @@
 use super::*;
 
 impl Runner<'_> {
-    pub(super) fn reap(&mut self) -> Result<()> {
+    pub(super) fn reap(&mut self, at: f64) -> Result<()> {
         let numbers: Vec<u64> = self.state.tasks.keys().copied().collect();
         for n in numbers {
             let Some(job) = self.state.of(n).job.clone() else { continue };
@@ -14,7 +14,7 @@ impl Runner<'_> {
                 None => (!job_runs(&job)).then_some(None),
             };
             let Some(status) = ended else {
-                if job.kind == Kind::Check && now() - job.started > self.options.check_minutes as f64 * 60.0 {
+                if job.kind == Kind::Check && at - job.started > self.options.check_minutes as f64 * 60.0 {
                     kill_group(job.pid);
                     if let Some(running) = self.task(n).job.as_mut() {
                         running.stopped = true;
@@ -26,15 +26,15 @@ impl Runner<'_> {
             self.children.remove(&n);
             let code = status.and_then(|s| s.code());
             match job.kind {
-                Kind::Work | Kind::Fix => self.worker_ended(n, &job, code),
+                Kind::Work | Kind::Fix => self.worker_ended(n, &job, code, at),
                 Kind::Check => self.check_ended(n, &job, status),
-                Kind::Review => self.review_ended(n, &job, code),
+                Kind::Review => self.review_ended(n, &job, code, at),
             }
         }
         Ok(())
     }
 
-    fn worker_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
+    fn worker_ended(&mut self, n: u64, job: &Job, code: Option<i32>, at: f64) {
         let outcome = job.result.as_deref().and_then(Outcome::read);
         if code.is_none() && outcome.is_none() {
             // A worker of a run before, or one that a signal stopped, left no result.
@@ -63,7 +63,7 @@ impl Runner<'_> {
         let now_role = task.role.clone();
         let waiting = (task.state == State::Waiting).then(|| task.waits_for.iter().map(u64::to_string).collect::<Vec<_>>().join(", "));
         self.log(&format!("task {n}: the worker ended with status {exit}, done {done}{}", if why.is_empty() { String::new() } else { format!(", {why}") }));
-        self.heard_of_service(n, &role, exit, outcome.server.as_ref());
+        self.heard_of_service(n, &role, exit, outcome.server.as_ref(), at);
         if now_role != role {
             self.log(&format!("task {n}: its {role} worker asked for a handover, so a {now_role} worker takes the task over"));
         }
@@ -137,10 +137,10 @@ impl Runner<'_> {
         self.after(n, before, effect);
     }
 
-    fn review_ended(&mut self, n: u64, job: &Job, code: Option<i32>) {
+    fn review_ended(&mut self, n: u64, job: &Job, code: Option<i32>, at: f64) {
         let outcome = job.result.as_deref().and_then(Outcome::read).unwrap_or_default();
         let exit = code.or(outcome.exit).unwrap_or(-1);
-        self.heard_of_service(n, REVIEW_ROLE, exit, outcome.server.as_ref());
+        self.heard_of_service(n, REVIEW_ROLE, exit, outcome.server.as_ref(), at);
         self.heard_of_replay(n, REVIEW_ROLE, job, &outcome);
         if scratchcrew_worker::delegate::unserved(exit) && self.task(n).no_service() {
             self.task(n).job = None;

@@ -344,17 +344,7 @@ impl Runner<'_> {
         self.log(&format!("start: {} tasks, blocking {}", waiting.len(), list(self.blocking.iter().copied())));
         self.log(&workers_line(self.options.jobs, &self.parallel_of_roles()?));
         loop {
-            self.reap()?;
-            self.take_decisions(&self.folder.take_gate()?)?;
-            self.look_at_refresh().await;
-            self.look_at_plan_changes();
-            self.promote();
-            let started = self.start_jobs().await?;
-            self.milestones();
-            self.look_at_long_sessions();
-            self.state.save(&self.state_file())?;
-            let busy = self.state.tasks.values().any(|t| t.job.is_some()) || self.refresh.busy();
-            if !busy && started == 0 && !self.service.any_waits(now()) {
+            if self.step(now()).await? {
                 // A call that hands over decisions takes the gate too, so it either comes before
                 // this last look, or it finds the run ended and resumes it itself.
                 let gate = self.folder.take_gate()?;
@@ -370,6 +360,23 @@ impl Runner<'_> {
             }
             tokio::time::sleep(self.options.poll).await;
         }
+    }
+
+    /// One look at all jobs. True if nothing runs and nothing can start, so the run is over. Each
+    /// decision takes the one time `at`: with two readings of the clock, a pause can hold a job for
+    /// the first and be over for the second, and the run ends with the job undone.
+    async fn step(&mut self, at: f64) -> Result<bool> {
+        self.reap(at)?;
+        self.take_decisions(&self.folder.take_gate()?)?;
+        self.look_at_refresh().await;
+        self.look_at_plan_changes();
+        self.promote();
+        let started = self.start_jobs(at).await?;
+        self.milestones();
+        self.look_at_long_sessions(at);
+        self.state.save(&self.state_file())?;
+        let busy = self.state.tasks.values().any(|t| t.job.is_some()) || self.refresh.busy();
+        Ok(!busy && started == 0 && !self.service.any_waits(at))
     }
 
     /// Builds the index of the repository again after a merge that changed a build file, beside the
@@ -565,19 +572,19 @@ impl Runner<'_> {
         PLAN_ROLES.iter().filter(on).map(|r| Role::resolve(self.config, r).map(|role| (*r, role.parallel))).collect()
     }
 
-    async fn start_jobs(&mut self) -> Result<usize> {
+    async fn start_jobs(&mut self, at: f64) -> Result<usize> {
         let jobs = match self.options.jobs {
             Some(jobs) => jobs.max(1),
             None => all_jobs(&self.parallel_of_roles()?.into_iter().map(|(_, p)| p).collect::<Vec<_>>()),
         };
         let running = self.running();
-        let room = self.memory_room();
-        let mut queue = self.queue();
+        let room = self.memory_room(at);
+        let mut queue = self.queue(at);
         for job in &mut queue {
             let group = self.memory_group(&self.memory_role(job.task, job.kind));
             job.mb = self.job_mb(&room, group);
         }
-        self.hold_unserved(&mut queue);
+        self.hold_unserved(&mut queue, at);
         let mut roles = HashMap::new();
         for role in queue.iter().filter_map(|q| q.role.as_ref()) {
             if !roles.contains_key(role) {
@@ -627,7 +634,7 @@ impl Runner<'_> {
         running
     }
 
-    fn queue(&mut self) -> Vec<admission::Queued> {
+    fn queue(&mut self, at: f64) -> Vec<admission::Queued> {
         // Fixes and the reviews of blocking tasks first, because other tasks wait for them.
         let mut queue = Vec::new();
         for (n, task) in &self.state.tasks {
@@ -648,7 +655,7 @@ impl Runner<'_> {
         let mut since = HashMap::new();
         for job in &mut queue {
             let key = (job.task, job.kind as u8);
-            job.since = self.queued_since.get(&key).copied().unwrap_or_else(now);
+            job.since = self.queued_since.get(&key).copied().unwrap_or(at);
             since.insert(key, job.since);
         }
         self.queued_since = since;

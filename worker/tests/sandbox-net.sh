@@ -25,21 +25,36 @@ echo "ok: two commands bind the same port at the same time"
 
 # A server in one sandbox is not reachable from another sandbox, nor from the computer. With one
 # namespace for both, as for the commands of one worker, it is.
-serve="cd /tmp && echo served >x && (timeout 6 python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 &) && sleep 1 && $(get "127.0.0.1:$p") && sleep 5"
-box writes "$serve" >"$dir/server.out" &
-server_box=$!
-sleep 2
+# The server box says when its server answers, and stays until the test is done with it.
+up=$fake/work/server-up
+stop=$fake/work/server-stop
+serve="cd /tmp && echo served >x && (timeout 60 python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 &)
+  for _ in \$(seq 100); do curl -s --max-time 2 http://127.0.0.1:$p/x && break; sleep 0.1; done
+  touch $up; for _ in \$(seq 300); do [ -e $stop ] && break; sleep 0.1; done"
+start_server() { # output file, more variables of the box
+  local out=$1
+  shift
+  rm -f "$up" "$stop"
+  box writes "$serve" "$@" >"$out" &
+  server_box=$!
+  for _ in $(seq 150); do
+    [ -e "$up" ] && return
+    sleep 0.1
+  done
+  fail "the server in the sandbox did not start: $(cat "$out")"
+}
+start_server "$dir/server.out"
 other=$(box writes "$(get "127.0.0.1:$p")")
 from_host=$(curl -s --max-time 2 "http://127.0.0.1:$p/x" || echo unreachable)
+touch "$stop"
 wait "$server_box"
 grep -qx served "$dir/server.out" || fail "the server in the sandbox did not answer itself: $(cat "$dir/server.out")"
 [ "$other" = unreachable ] || fail "a server of one sandbox answers another sandbox: $other"
 [ "$from_host" = unreachable ] || fail "a server of a sandbox answers the computer: $from_host"
 holder=$("$SCRATCHCREW_SANDBOX_BIN" sandbox net --until $$)
-box writes "$serve" SCRATCHCREW_SANDBOX_NET="$holder" >"$dir/server.out" &
-server_box=$!
-sleep 2
+start_server "$dir/server.out" SCRATCHCREW_SANDBOX_NET="$holder"
 same=$(box writes "$(get "127.0.0.1:$p")" SCRATCHCREW_SANDBOX_NET="$holder")
+touch "$stop"
 wait "$server_box"
 [ "$same" = served ] || fail "two commands of one worker do not reach each other: $same"
 echo "ok: a server is reachable inside its worker only"

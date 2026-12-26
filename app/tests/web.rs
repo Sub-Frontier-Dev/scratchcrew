@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use axum::response::{Html, Redirect};
+use axum::response::{Html, IntoResponse, Redirect};
 use axum::routing::get;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -520,21 +520,24 @@ async fn a_failed_source_of_the_code_index_counts_for_the_way_to_the_web() {
     assert!(!ok && text.starts_with("web_fetch did not try this address: the last 3 calls of web_fetch, to 3 different sites"), "{text}");
 }
 
-/// A site that answers each request with a page after `delay`.
-async fn slow_site(delay: std::time::Duration) -> String {
+/// A site that answers with a page once each site of `all` has a request, and with an error if that
+/// does not happen.
+async fn site_that_waits_for(all: Arc<tokio::sync::Barrier>) -> String {
     spawn(axum::Router::new().fallback(move || async move {
-        tokio::time::sleep(delay).await;
-        Html("<html><head><title>Slow</title></head><body><p>A page that takes its time to come.</p></body></html>")
+        match tokio::time::timeout(std::time::Duration::from_secs(10), all.wait()).await {
+            Ok(_) => Html("<html><head><title>Slow</title></head><body><p>A page that takes its time to come.</p></body></html>").into_response(),
+            Err(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
     }))
     .await
 }
 
 #[tokio::test]
 async fn calls_at_once_stay_parallel_on_a_web_that_works() {
-    let delay = std::time::Duration::from_millis(400);
+    let all = Arc::new(tokio::sync::Barrier::new(4));
     let mut names = Vec::new();
     for _ in 0..4 {
-        names.push(slow_site(delay).await);
+        names.push(site_that_waits_for(all.clone()).await);
     }
     let (refusing, _) = counted_site(403, "Ray ID 1".into()).await;
     names.push(refusing.clone());
@@ -542,9 +545,7 @@ async fn calls_at_once_stay_parallel_on_a_web_that_works() {
     // One site that refuses a client, as some do on a web that works.
     let (ok, _) = call(&a, "web_fetch", json!({"url": format!("http://{refusing}/page")})).await;
     assert!(!ok);
-    let begin = std::time::Instant::now();
     let calls = names[..4].iter().map(|name| call(&a, "web_fetch", json!({"url": format!("http://{name}/page")})));
     let answers = futures_util::future::join_all(calls).await;
-    assert!(answers.iter().all(|(ok, _)| *ok), "{answers:?}");
-    assert!(begin.elapsed() < delay * 2, "four calls of one turn took {:?}, so they did not run at the same time", begin.elapsed());
+    assert!(answers.iter().all(|(ok, _)| *ok), "the four calls of one turn did not run at the same time: {answers:?}");
 }

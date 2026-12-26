@@ -138,12 +138,12 @@ def run_test(messages, system, users, last):
     # With RUN-COMMENT=FILE, the worker of FILE writes a comment that tells history.
     if f"RUN-COMMENT={target}" in users:
         line = f"# {target} previously held another line"
-    # With RUN-LOST, the first request for the file starts a long wait, so that a test can stop the
-    # worker in the middle of its work. Each later request works as usual.
+    # With RUN-LOST, the first command for the file makes a marker file and waits for a long time, so
+    # that a test can stop the worker in the middle of its work. Each later request works as usual.
     if "RUN-LOST" in users and target not in LOST_SEEN:
         LOST_SEEN.add(target)
         return {"tool_calls": [{"id": "call_1", "type": "function",
-                                "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 300"})}}]}
+                                "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "touch lost-started; sleep 300"})}}]}
     if not any(m.get("role") == "tool" for m in messages[since + 1:]):
         if resolving:
             command = "for f in $(grep -rl '^<<<<<<< ' --exclude-dir=.git .); do sed -i '/^<<<<<<< /d; /^=======$/d; /^>>>>>>> /d' \"$f\"; done"

@@ -116,6 +116,10 @@ The harness stopped while you worked, for example because the computer stopped. 
 The last message of the harness to you came just before the stop, so you may not have read it. Here it is again:
 
 {TEXT}
+<!-- part shell-read -->
+Note of the harness: the `read` tool shows a file with the numbers of its lines, and `offset` and `limit` choose the part. Use it in place of `{PROGRAM}` for a file.
+<!-- part shell-search -->
+Note of the harness: the `grep` tool searches files for a pattern. `paths` takes several places, `context` shows the lines around a match, and `output` counts the matches. Use it in place of `{PROGRAM}` in a command.
 <!-- part tool-as-text -->
 Your last message wrote a tool call as plain text, so it did not run. There is no tool named `{TEXT}`. Call the tool again with the tool-call mechanism. Use exactly one of the tool names that you were given. The web tools are mcp__web__web_search and mcp__web__web_fetch. The browser tools start with mcp__web__browser_, for example mcp__web__browser_navigate, with no web_ in front of browser. Never write a call as text.
 <!-- part report-gate -->

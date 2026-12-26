@@ -133,6 +133,21 @@
       ],
       "timeout_secs": 10,
       "helpers": true
+    },
+    {
+      "event": "after_tool",
+      "command": [
+        "/bin/scratchcrew",
+        "hook",
+        "shell-reads",
+        "--worker-dir",
+        "/WORKER-FILES"
+      ],
+      "tools": [
+        "bash"
+      ],
+      "timeout_secs": 10,
+      "helpers": true
     }
   ],
   "tools": [

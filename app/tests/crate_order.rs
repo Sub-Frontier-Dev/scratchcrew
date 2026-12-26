@@ -46,7 +46,7 @@ const GROUPS: [Group; 19] = [
     ("web", &["browser", "fetch", "reach", "search"], &["base", "config"]),
     ("webcache", &["source_fetch", "webcache"], &["base", "config"]),
     ("sandbox", &["cache_layout", "fence", "named", "own_cache", "room", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run"], &["base", "config"]),
-    ("index", &["index", "lookups", "web_note"], &["base", "config", "web", "sandbox"]),
+    ("index", &["index", "lookups", "shell_note", "web_note"], &["base", "config", "web", "sandbox"]),
     ("providers", &["providers"], &["base", "config", "web", "index"]),
     ("docs", &["docs"], &["base", "config", "web", "index", "providers"]),
     ("setup", &["setup"], &["base", "config", "index", "providers", "docs"]),

@@ -463,6 +463,48 @@ fn a_plan_of_a_goal_names_the_files_of_its_specification() {
     assert!(!missing(&plan(""), None));
 }
 
+/// A ticket in the form of the planning method.
+fn full_ticket(n: u64, role: &str, change: &str, depends: &str) -> String {
+    let made = if role.starts_with("senior") { "Constraints: c" } else { "Use: u" };
+    format!(
+        "## Task {n}: t\n\nRole: {role}\nGoal: g (C1, C2).\nRead first: r\n{made}\nChange: {change}\nSteps:\n1. s\nAcceptance criteria:\n1. a\nCheck: `true`\nDepends on: {depends}\n\n"
+    )
+}
+
+#[test]
+fn a_wide_plan_has_no_findings_and_its_shape_names_its_levels() {
+    let head = GOOD.split("## Task 1").next().unwrap();
+    // A code block with a key like a field name, and paths and options in a description, are no changed files.
+    let change = |n: u64| format!("create `src/a{n}.x` next to `src/b.x`, built with `-Dmode=x.y`.\n\n`ci/c{n}.yml`:\n```yaml\nsteps:\n  - run: make `d/e.x`\n```");
+    let parts: String = (2..=7).map(|n| full_ticket(n, "coder", &change(n), "Task 1")).collect();
+    let plan = format!("{head}{}{parts}{}", full_ticket(1, "senior", &change(1), "none"), full_ticket(8, "coder", &change(8), "Tasks 2, 3, 4, 5, 6 and 7"));
+    let found = check(&plan, Some("- [ ] C1 one\n- [ ] C2 two\n"), &shipped());
+    assert!(found.errors.is_empty() && found.warnings.is_empty(), "{found:?}");
+    assert!(found.shape.starts_with("8 tasks in 3 levels of 1, 6, 1 tasks. Roles: coder 7, senior 1."), "{}", found.shape);
+}
+
+#[test]
+fn a_coder_ticket_without_use_is_an_error_and_a_senior_ticket_with_many_files_a_warning() {
+    let without = full_ticket(1, "coder", "create `src/a.x`.", "none").replace("Use: u\n", "");
+    let errors = check(&without, None, &shipped()).errors;
+    assert!(errors.iter().any(|e| e.contains("Task 1: no `Use:` field")), "{errors:?}");
+    let files = |count: u64| (1..=count).map(|n| format!("\n- `a/{n}.x`")).collect::<String>();
+    let warnings = |count| check(&full_ticket(1, "senior, size L", &files(count), "none"), None, &shipped()).warnings.join("\n");
+    assert!(warnings(9).contains("Task 1: a senior ticket that changes 9 files"), "{}", warnings(9));
+    assert_eq!(warnings(8), "", "eight files and the size L are right for a senior ticket");
+}
+
+#[test]
+fn the_example_ticket_of_the_planning_method_has_no_errors() {
+    let skill = include_str!("../../../../../worker/skills/planning/SKILL.md");
+    let example = skill.split("\n```text\n").nth(1).and_then(|rest| rest.split("\n```").next()).unwrap();
+    // The example depends on a task 2.
+    let plan = format!("{}{example}\n", full_ticket(2, "coder", "c", "none"));
+    assert_eq!(parse_plan(&plan).len(), 2, "{plan}");
+    let errors = check(&plan, None, &shipped()).errors;
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 #[test]
 fn a_long_chain_is_an_error_and_a_big_ticket_a_warning() {
     let mut plan = String::new();

@@ -165,7 +165,6 @@ A script that needs two tasks of a run in a certain order names the event, not a
 
 | Changed part | Scripts |
 |---|---|
-| `scratchcrew plan check` | `plan-check.sh` |
 | `scratchcrew plan make`, the skeleton | `planner.sh` |
 | `worker/checks` | `checks.sh` |
 | The sandbox, the fence, the room, the network, the keys | `sandbox.sh`, `sandbox-room.sh`, `sandbox-net.sh`, `sandbox-keys.sh`, `sandbox-workers.sh` |

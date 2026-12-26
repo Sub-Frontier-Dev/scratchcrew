@@ -22,7 +22,7 @@ Then search for an existing home. Search for the key words of the rule in `app/s
 
 Use this method when your change touches a block that parses or decides. Copy the pattern of `scratchcrew plan check` (`app/crates/plan/src/plan_check`) and `scratchcrew sandbox` (`app/crates/sandbox/src/sandbox.rs`).
 
-1. Write down what the old code does, as inputs and outputs. Turn its existing tests, such as the cases in `worker/tests/plan-check.sh`, into Rust unit tests first.
+1. Write down what the old code does, as inputs and outputs. Turn its existing tests, such as the cases of a script in `worker/tests`, into Rust unit tests first.
 2. Write a module with one job. Its first doc comment names the rule that it owns and each user of it.
 3. Add a subcommand in `app/src/cli.rs`, in a group that fits, such as `scratchcrew plan ...`, `scratchcrew sandbox ...` or a new group for reports. Keep the logic in the module. `cli.rs` only declares the arguments, and `main.rs` and `offline.rs` only call the module and print.
 4. Give the result as JSON of one serde struct, or as one value per line. Give the exit status a named constant, as `plan_check::ERRORS` does.
@@ -70,7 +70,6 @@ Search your diff for names of languages, frameworks, build tools and package man
 |---|---|
 | `app` | `cargo test` and `cargo clippy --all-targets` in `app` |
 | any shell script | `shellcheck` on the script |
-| `app/crates/plan/src/plan_check` | `worker/tests/plan-check.sh` |
 | `app/crates/plan/src/report.rs`, `worker/checks` | `worker/tests/checks.sh` |
 | `app/crates/planning/src/plan_make.rs`, `app/crates/plan/src/skeleton.rs`, the plan check of a planner | `worker/tests/planner.sh` |
 | `worker/sandbox`, `app/crates/sandbox/src/fence.rs`, `app/crates/sandbox/src/sandbox.rs`, `app/crates/sandbox/src/sandbox_run.rs`, `app/crates/sandbox/src/room.rs`, `app/crates/sandbox/src/sandbox_net.rs` | `worker/tests/sandbox.sh`, `worker/tests/sandbox-room.sh`, `worker/tests/sandbox-net.sh`, `worker/tests/sandbox-keys.sh` and `worker/tests/sandbox-workers.sh` |

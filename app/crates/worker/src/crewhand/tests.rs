@@ -156,6 +156,53 @@ reasoning_history = "drop"
 }
 
 #[test]
+fn each_server_gets_the_smallest_parallel_of_the_roles_that_use_it() {
+    // The lead and its helper, each with its server (`sub` or none for `[llm]`) and its `parallel`.
+    let written = |lead: (Option<&str>, Option<u32>), helper: (Option<&str>, Option<u32>)| {
+        let role = |name: &str, (server, parallel): (Option<&str>, Option<u32>)| {
+            let server = server.map(|s| format!("endpoint = \"{s}\"\n")).unwrap_or_default();
+            let parallel = parallel.map(|p| format!("parallel = {p}\n")).unwrap_or_default();
+            format!("[roles.{name}]\nmodel = \"{name}-model\"\n{server}{parallel}\n")
+        };
+        let text = format!("[llm]\nbase_url = \"http://router/v1\"\n\n[endpoints.sub]\nbase_url = \"http://sub/v1\"\n\n{}{}", role("senior", lead), role("researcher", helper));
+        let config: Config = toml::from_str(&text).unwrap();
+        let main = choice(&config, "senior");
+        let helpers: Vec<Helper> = vec![("researcher".to_string(), choice(&config, "researcher"))];
+        let persona = scratchcrew_base::prompts::load(&shipped(), "senior").unwrap();
+        let loaded = vec![(scratchcrew_base::prompts::load(&shipped(), "researcher").unwrap(), None)];
+        let m = Models {
+            config: &config,
+            main: &main,
+            helpers: &helpers,
+            most: 3,
+            persona: &persona,
+            main_skills: None,
+            loaded: &loaded,
+            planned_minutes: 20,
+            worker_dir: &shipped(),
+            resume_later: false,
+            web: None,
+        };
+        let part = serde_json::to_value(models(&m).unwrap()).unwrap();
+        let named = part["endpoints"].as_array().and_then(|all| all.first()).map(|sub| sub["parallel"].clone()).unwrap_or(Value::Null);
+        (part["endpoint"]["parallel"].clone(), named)
+    };
+    let none = Value::Null;
+    for (case, lead, helper, main_server, sub) in [
+        ("both on the main server", (None, Some(2)), (None, Some(4)), json!(2), none.clone()),
+        ("the helper on its own server, with its own limit", (None, Some(1)), (Some("sub"), Some(3)), json!(1), json!(3)),
+        ("the helper on its own server, without a limit", (None, Some(1)), (Some("sub"), None), json!(1), none.clone()),
+        ("the lead on its own server, and the helper on the main one", (Some("sub"), Some(2)), (None, Some(1)), json!(1), json!(2)),
+        ("the lead on its own server, and the main one without a limit", (Some("sub"), Some(2)), (None, None), none.clone(), json!(2)),
+        ("both on the named server", (Some("sub"), Some(4)), (Some("sub"), Some(3)), none.clone(), json!(3)),
+        ("a parallel of 0 counts as 1", (None, Some(0)), (Some("sub"), Some(0)), json!(1), json!(1)),
+        ("no limit at all", (None, None), (Some("sub"), None), none.clone(), none.clone()),
+    ] {
+        assert_eq!(written(lead, helper), (main_server, sub), "{case}");
+    }
+}
+
+#[test]
 fn each_role_gets_its_own_model_entry_also_on_one_model() {
     let config: Config = toml::from_str(
         "[roles.planner]\nmodel = \"big\"\nmax_tokens = 128000\ncontext_window = 500000\n\

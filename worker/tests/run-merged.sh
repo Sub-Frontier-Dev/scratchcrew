@@ -33,7 +33,7 @@ Goal: RUN-TEST WRITE=slow.txt RUN-AFTER=plan9.run/log.txt task 2: merged 1 files
 Check: `test -f slow.txt && test -f fast.txt`
 Depends on: Task 1
 EOF
-(cd "$dir/repo9" && env "${settings[@]}" "$scratchcrew" run "$dir/plan9.md") >"$dir/out19" 2>&1 || fail "the run failed: $(tail -5 "$dir/out19")"
+(cd "$dir/repo9" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan9.md") >"$dir/out19" 2>&1 || fail "the run failed: $(tail -5 "$dir/out19")"
 log=$dir/plan9.run/log.txt
 merged=$(grep -n -m 1 '^[0-9:]* UTC: task 2: merged 1 files' "$log" | cut -d: -f1)
 checked=$(grep -n -m 1 '^[0-9:]* UTC: task 3: the check runs' "$log" | cut -d: -f1)

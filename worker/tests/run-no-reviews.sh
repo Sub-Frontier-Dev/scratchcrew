@@ -31,7 +31,7 @@ Check: `test -f base.txt && test -f a.txt`
 Depends on: Task 1
 EOF
 status=0
-(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md") >"$dir/out" 2>"$dir/err" || status=$?
+(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md") >"$dir/out" 2>"$dir/err" || status=$?
 [ "$status" = 0 ] || fail "the run ended with status $status: $(cat "$dir/out" "$dir/err")"
 grep -q '^scratchcrew run: 2 of 2 tasks are merged, after' "$dir/out" || fail "no summary of merged tasks: $(cat "$dir/out")"
 grep -q '^milestone: task 1, the base, is merged\.$' "$dir/out" || fail "no milestone of the base: $(cat "$dir/out")"

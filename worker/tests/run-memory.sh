@@ -27,7 +27,7 @@ Goal: RUN-TEST WRITE=two.txt
 Check: `test -f two.txt`
 Depends on: none
 EOF2
-(cd "$dir/repo4" && env "${settings[@]}" SCRATCHCREW_CONFIG_DIR="$dir/cfg4" "$scratchcrew" run "$dir/plan4.md") >"$dir/out7" 2>&1 || fail "the run with little memory failed: $(tail -5 "$dir/out7")"
+(cd "$dir/repo4" && env "${settings[@]}" SCRATCHCREW_CONFIG_DIR="$dir/cfg4" "$scratchcrew" run "${quick[@]}" "$dir/plan4.md") >"$dir/out7" 2>&1 || fail "the run with little memory failed: $(tail -5 "$dir/out7")"
 grep -q '^[0-9:]* UTC: waiting for memory: .* MB free and .* MB of swap, of which half counts. scratchcrew run keeps 100000000 MB' "$dir/out7" || fail "no line about the memory: $(cat "$dir/out7")"
 grep -q '2 of 2 tasks are merged and reviewed' "$dir/out7" || fail "the run did not finish: $(tail -5 "$dir/out7")"
 first=$(grep -n -m 1 '^[0-9:]* UTC: task 1: .* ends\|^[0-9:]* UTC: task 1: .*merged' "$dir/plan4.run/log.txt" | cut -d: -f1)

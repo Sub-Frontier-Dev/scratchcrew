@@ -42,7 +42,7 @@ touch "$dir/log.jsonl.refuse"
 run_plan() { # output file, more arguments of scratchcrew run
   local out=$1 status=0
   shift
-  (cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md" "$@") >"$out" 2>&1 || status=$?
+  (cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md" "$@") >"$out" 2>&1 || status=$?
   echo "$status"
 }
 log=$dir/plan.run/log.txt summary=$dir/plan.run/summary.md state=$dir/plan.run/state.json

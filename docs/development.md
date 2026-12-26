@@ -163,6 +163,8 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 
 A script that needs two tasks of a run in a certain order names the event, not a number of seconds. The goal of the task holds `RUN-AFTER=FILE TEXT`, and the worker writes only when that file in the test folder holds the text. The file is the log of the run, or a file that the script writes.
 
+`scratchcrew run` has two options for these scripts, which `--help` does not show. `--poll-ms` sets the wait between two looks at the jobs, and `run-lib.sh` gives the scripts a short one in `quick`. `--first-pause` sets the seconds of the first pause without a model server.
+
 | Changed part | Scripts |
 |---|---|
 | `scratchcrew plan check` | `plan-check.sh` |

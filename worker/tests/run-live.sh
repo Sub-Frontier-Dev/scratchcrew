@@ -35,7 +35,7 @@ PLAN
 in_repo() { (cd "$dir/repo8" && env "${settings[@]}" "$scratchcrew" "$@"); }
 # The folder of the plan, outside the repository, from where an orchestrator hands a decision over.
 outside() { (cd "$dir" && env "${settings[@]}" "$scratchcrew" "$@"); }
-in_repo run "$dir/plan8.md" >"$dir/out12" 2>&1 &
+in_repo run "${quick[@]}" "$dir/plan8.md" >"$dir/out12" 2>&1 &
 runner=$!
 log=$dir/plan8.run/log.txt
 

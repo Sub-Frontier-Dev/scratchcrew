@@ -135,7 +135,7 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
 }
 
 pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()> {
-    let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, project_check, resume, retry, done, note, set_check, endpoint_ok } = cli;
+    let crate::cli::RunArgs { plan, checklist, jobs, checks, check_minutes, project_check, resume, retry, done, note, set_check, endpoint_ok, poll_ms, first_pause } = cli;
     let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
     let texts = scratchcrew_plan::texts::Texts::built_in();
     if let Some(hidden) = project_check.as_deref().and_then(|command| scratchcrew_plan::plan_check::hidden_in_a_check(command, home.as_deref(), &texts)) {
@@ -150,7 +150,8 @@ pub(crate) async fn run(config: &Config, cli: crate::cli::RunArgs) -> Result<()>
         project_check,
         resume,
         decisions: scratchcrew_run::decide::Decisions::from_args(&retry, done, &note, &set_check, endpoint_ok, &texts)?,
-        poll: std::time::Duration::from_millis(1000),
+        poll: std::time::Duration::from_millis(poll_ms),
+        first_pause: std::time::Duration::from_secs(first_pause),
     };
     let status = scratchcrew_run::run(config, options).await?;
     std::process::exit(status)

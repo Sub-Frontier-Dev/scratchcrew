@@ -77,7 +77,10 @@ pub struct Options {
     pub project_check: Option<String>,
     pub resume: bool,
     pub decisions: Decisions,
+    /// The wait between two looks at the jobs.
     pub poll: Duration,
+    /// The pause of an endpoint after the first worker without an answer of its model server.
+    pub first_pause: Duration,
 }
 
 fn tail(path: &Path, lines: usize) -> String {
@@ -227,7 +230,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         index,
         refresh: Default::default(),
         memory: memory::Memory::default(),
-        service: service::Service::default(),
+        service: service::Service::new(options.first_pause),
         queued_since: HashMap::new(),
         notify,
         options,

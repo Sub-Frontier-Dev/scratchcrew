@@ -19,6 +19,8 @@ printf 'worker_dir = "%s"\n[llm]\nbase_url = "http://127.0.0.1:%s/v1"\napi_key_e
 echo test-token >"$dir/cfg/token"
 settings=(FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" SCRATCHCREW_INDEX=0 SCRATCHCREW_TIMEOUT=180
   SCRATCHCREW_WORKTREES="$dir/worktrees" SCRATCHCREW_EVENTS="$dir/events.jsonl")
+# The options of a run that looks at its jobs often, so that a script waits only for the workers.
+quick=(--poll-ms 100)
 
 # A repository with one commit in the folder $1.
 new_repo() {

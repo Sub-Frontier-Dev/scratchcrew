@@ -669,6 +669,12 @@ pub(crate) struct RunArgs {
     /// jobs of the roles on it start
     #[arg(long, value_name = "NAME", requires = "resume")]
     pub(crate) endpoint_ok: Vec<String>,
+    /// For the test scripts: how long the run waits between two looks at its jobs
+    #[arg(long, hide = true, value_name = "MS", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..))]
+    pub(crate) poll_ms: u64,
+    /// For the test scripts: the pause of an endpoint after the first worker without an answer
+    #[arg(long, hide = true, value_name = "SECONDS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+    pub(crate) first_pause: u64,
 }
 
 #[derive(Args)]

@@ -11,8 +11,6 @@ use admission::Queued;
 use scratchcrew_base::crewhand_outcome::Server;
 use state::Refusal;
 
-/// The pause after the first worker without a model server, in seconds.
-const FIRST: f64 = 60.0;
 /// The longest own pause. Each pause that follows another doubles up to it. A longer wait that the
 /// server asks for counts.
 const MOST: f64 = 900.0;
@@ -24,12 +22,18 @@ struct Pause {
 }
 
 /// The pauses of the endpoints that gave no answer. A resume starts without them and asks the servers again.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Service {
+    /// The pause after the first worker without a model server, in seconds.
+    first: f64,
     pauses: BTreeMap<String, Pause>,
 }
 
 impl Service {
+    pub(super) fn new(first: Duration) -> Service {
+        Service { first: first.as_secs_f64(), pauses: BTreeMap::new() }
+    }
+
     /// A worker on `endpoint` ended without a model server at the time `at`, and the server asked
     /// for a wait of `asked` seconds. Some: a new pause of that many seconds starts. None: a pause
     /// of the endpoint runs already, and this worker started before it.
@@ -38,7 +42,7 @@ impl Service {
         if at < pause.until {
             return None;
         }
-        pause.pause = if pause.pause == 0.0 { FIRST } else { (pause.pause * 2.0).min(MOST) };
+        pause.pause = if pause.pause == 0.0 { self.first } else { (pause.pause * 2.0).min(MOST) };
         let length = pause.pause.max(asked.unwrap_or(0) as f64);
         pause.until = at + length;
         Some(length)
@@ -116,7 +120,7 @@ mod tests {
 
     #[test]
     fn each_pause_after_another_doubles_up_to_the_longest_and_an_answer_ends_it() {
-        let mut service = Service::default();
+        let mut service = Service::new(Duration::from_secs(60));
         assert!(!service.waits("a", 0.0) && !service.any_waits(0.0));
         assert_eq!(service.gone("a", 1000.0, None), Some(60.0));
         assert!(service.waits("a", 1059.0) && !service.waits("a", 1060.0));
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn each_endpoint_has_its_own_pause_which_lasts_at_least_the_wait_of_its_server() {
-        let mut service = Service::default();
+        let mut service = Service::new(Duration::from_secs(60));
         assert_eq!(service.gone("a", 1000.0, Some(300)), Some(300.0), "the server asks for more than the first pause");
         assert_eq!(service.gone("b", 1000.0, Some(10)), Some(60.0), "the own pause is longer than the wait of the server");
         assert!(service.waits("a", 1299.0) && !service.waits("a", 1300.0));

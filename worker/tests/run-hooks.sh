@@ -40,7 +40,7 @@ Depends on: none
 EOF
 project='[ -e .seen ] || { touch .seen; false; }'
 status=0
-(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md" --project-check "$project") >"$dir/out1" 2>&1 || status=$?
+(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md" --project-check "$project") >"$dir/out1" 2>&1 || status=$?
 [ "$status" = 3 ] || fail "the run ended with $status, not 3 for the escalation of task 2: $(tail -5 "$dir/out1")"
 log=$dir/plan.run/log.txt
 grep -qF "task 1: the check runs: (test -f out.txt) && ($project)" "$log" || fail "the check of the project did not run after the check of the task: $(cat "$log")"
@@ -55,8 +55,8 @@ grep -q 'warning: the run hook .*notify ended with exit status: 3' "$log" || fai
 echo "ok: the run hook hears of the escalation, the merge and the end, and its failure is only a warning"
 
 [ "$(saved_check)" = "$project" ] || fail "the run did not keep the check of the project: $(saved_check)"
-(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md" --resume) >"$dir/out2" 2>&1 || true
+(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md" --resume) >"$dir/out2" 2>&1 || true
 [ "$(saved_check)" = "$project" ] || fail "a resume without --project-check lost it: $(saved_check)"
-(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md" --resume --project-check '') >"$dir/out3" 2>&1 || true
+(cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md" --resume --project-check '') >"$dir/out3" 2>&1 || true
 [ "$(saved_check)" = None ] || fail "an empty --project-check did not remove it: $(saved_check)"
 echo "ok: the check of the project survives --resume, and an empty one removes it"

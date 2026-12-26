@@ -48,12 +48,12 @@ Check: `test -f a.txt && test -f b.txt && test -f join.txt`
 Depends on: Tasks 2, 3
 EOF
 run() {
-  (cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "$dir/plan.md" "$@")
+  (cd "$dir/repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md" "$@")
 }
 
 # Stop the run hard while the two coders work, with its whole process group, as a shell tool that
 # ends a command does. The workers have their own groups, so their processes go on.
-(cd "$dir/repo" && exec setsid env "${settings[@]}" "$scratchcrew" run "$dir/plan.md") >"$dir/out1" 2>"$dir/err1" &
+(cd "$dir/repo" && exec setsid env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md") >"$dir/out1" 2>"$dir/err1" &
 runner=$!
 for _ in $(seq 1 240); do
   grep -q '^[0-9:]* UTC: task 3: coder worker starts' "$dir/plan.run/log.txt" 2>/dev/null && break

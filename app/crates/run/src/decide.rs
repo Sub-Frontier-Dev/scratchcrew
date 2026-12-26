@@ -523,7 +523,9 @@ pub(super) mod tests {
             resume: true,
             decisions: Decisions::default(),
             poll: std::time::Duration::from_millis(10),
+            first_pause: std::time::Duration::from_secs(60),
         };
+        let service = super::super::service::Service::new(options.first_pause);
         Runner {
             notes: std::sync::Arc::new(state::notes::Notes::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap()),
             config,
@@ -544,7 +546,7 @@ pub(super) mod tests {
             index: None,
             refresh: Default::default(),
             memory: Default::default(),
-            service: Default::default(),
+            service,
             queued_since: HashMap::new(),
             lock: None,
             notify: super::super::notify::Notifier::new(&[], Path::new("/")),

@@ -3,8 +3,10 @@
 //! of the project. The facts of a plan run here too. A command comes from a plan that a model wrote, so
 //! without a working bwrap none runs.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
@@ -64,17 +66,32 @@ pub fn run(config: &Config, check: &Check) -> Result<i32> {
 /// check of `scratchcrew run`, whose flag `--check-minutes` sets it there.
 pub const CHECK_MINUTES: u64 = 30;
 
-/// The exit status of `timeout` when the time limit stopped the command.
-pub const TIME_OVER: i32 = 124;
+/// How a command with a time limit ended, and all that it printed.
+pub struct Limited {
+    pub status: ExitStatus,
+    /// The time limit ended the command. The status does not tell this: a command that uses
+    /// `timeout` by itself ends with the same one.
+    pub stopped: bool,
+    pub output: String,
+}
 
 /// Runs `scratchcrew check` as the check of a task of `role` runs: `command` in the work tree `work`
-/// of `repo`, stopped after `seconds`. Gives the exit status and all that it printed.
-pub fn limited(role: &str, (repo, work): (&Path, &Path), command: &str, seconds: u64) -> Result<(std::process::ExitStatus, String)> {
-    let mut limited = Command::new("timeout");
-    limited.args(["--kill-after=10", &seconds.to_string()]).arg(scratchcrew_base::procs::own_program()?).args(["check", "--role", role]);
-    limited.args([repo, work]).arg("--").arg(command);
-    let out = limited.stdin(std::process::Stdio::null()).output().context("cannot run timeout")?;
-    Ok((out.status, format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
+/// of `repo`, stopped after `seconds`.
+pub fn limited(role: &str, (repo, work): (&Path, &Path), command: &str, seconds: u64) -> Result<Limited> {
+    let program = scratchcrew_base::procs::own_program()?;
+    within(seconds, &[program.as_os_str(), "check".as_ref(), "--role".as_ref(), role.as_ref(), repo.as_ref(), work.as_ref(), "--".as_ref(), command.as_ref()])
+}
+
+fn within(seconds: u64, command: &[&OsStr]) -> Result<Limited> {
+    let start = Instant::now();
+    let out = Command::new("timeout").args(["--kill-after=10", &seconds.to_string()]).args(command).stdin(std::process::Stdio::null()).output().context("cannot run timeout")?;
+    let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    Ok(Limited { status: out.status, stopped: stopped(out.status, start.elapsed(), Duration::from_secs(seconds)), output })
+}
+
+/// True if the time limit ended a command that took so long. `timeout` never gives success then.
+fn stopped(status: ExitStatus, took: Duration, limit: Duration) -> bool {
+    took >= limit && !status.success()
 }
 
 /// The sandbox of the commands of a check: its runner, its work tree and the variables of its room.
@@ -100,4 +117,33 @@ fn set_up(config: &Config, check: &Check, left: &Leftovers) -> Result<Sandbox> {
     sandbox::network(&mut vars, &scratchcrew)?;
     let room = sandbox::writing_room(&vars, &scratchcrew, &work, left)?;
     Ok(Sandbox { wrapper: crate::harness::sandbox_wrapper(&worker_dir), vars: sandbox::in_room(&vars, &room)?, work })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn only_the_time_limit_itself_counts_as_the_time_limit() {
+        for (line, seconds, code, stopped) in [
+            ("exit 0", 20, 0, false),
+            ("exit 124", 20, 124, false),
+            ("timeout 0.1 sleep 20", 20, 124, false),
+            ("exit 137", 20, 137, false),
+            ("sleep 20", 1, 124, true),
+            ("trap 'exit 0' TERM; sleep 20 & wait", 1, 124, true),
+        ] {
+            let end = within(seconds, &["bash".as_ref(), "-c".as_ref(), line.as_ref()]).unwrap();
+            assert_eq!((end.status.code(), end.stopped), (Some(code), stopped), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_had_to_be_killed_at_the_limit_was_stopped() {
+        let limit = Duration::from_secs(60);
+        let killed = ExitStatus::from_raw(9);
+        assert!(stopped(killed, limit + Duration::from_secs(10), limit));
+        assert!(!stopped(killed, limit / 2, limit), "something else killed it");
+    }
 }

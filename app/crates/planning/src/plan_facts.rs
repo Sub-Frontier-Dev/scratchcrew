@@ -22,7 +22,6 @@ use scratchcrew_base::git::{Tree, TreeKind, add_worktree, commit_of, remove_work
 use scratchcrew_config::config::Sandbox;
 use scratchcrew_plan::plan::{Heading, numbers, parse_plan, sections};
 use scratchcrew_plan::plan_check::Findings;
-use scratchcrew_worker::delegate::shell::TIME_OVER;
 
 pub const SECTION: &str = "Facts to prove";
 pub const COLUMNS: [&str; 4] = ["Fact", "Needed for", "Command", "Expected"];
@@ -113,10 +112,11 @@ pub fn parse(plan: &str) -> (Vec<Fact>, Vec<String>) {
     (facts, errors)
 }
 
-/// What a command gave: its exit status and its output.
+/// What a command gave: its exit status, whether the time limit ended it, and its output.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     pub status: i32,
+    pub stopped: bool,
     pub output: String,
 }
 
@@ -156,7 +156,7 @@ enum Disproof {
 
 fn disproof(fact: &Fact, outcome: &Outcome) -> Option<Disproof> {
     match (&fact.expected, outcome.status) {
-        (_, TIME_OVER) => Some(Disproof::TimeOver),
+        _ if outcome.stopped => Some(Disproof::TimeOver),
         (Some(text), 0) if !outcome.output.contains(text.as_str()) => Some(Disproof::NoExpected(text.clone())),
         (_, 0) => None,
         (_, status) => Some(Disproof::Failed(status)),
@@ -241,7 +241,7 @@ impl<'a> Proofs<'a> {
     pub fn with_kept(sandbox: Sandbox, run: Run<'a>, kept: Vec<KeptProof>) -> Proofs<'a> {
         let proofs = Proofs::new(sandbox, run);
         for proof in kept {
-            proofs.done.borrow_mut().insert((proof.sandbox, proof.command), Outcome { status: 0, output: proof.output });
+            proofs.done.borrow_mut().insert((proof.sandbox, proof.command), Outcome { status: 0, stopped: false, output: proof.output });
         }
         proofs
     }
@@ -331,12 +331,12 @@ impl Copy {
 
     /// Runs a command as `scratchcrew check` runs the check of a task of `role`.
     pub fn run(&self, role: &str, command: &str) -> Result<Outcome> {
-        let (status, output) = scratchcrew_worker::delegate::shell::limited(role, (&self.repo, &self.work), command, SECONDS)?;
-        let status = scratchcrew_worker::delegate::turns::status_of(status);
-        if let Some(failure) = scratchcrew_sandbox::sandbox_run::start_failure(status, &output) {
+        let ended = scratchcrew_worker::delegate::shell::limited(role, (&self.repo, &self.work), command, SECONDS)?;
+        let status = scratchcrew_worker::delegate::turns::status_of(ended.status);
+        if let Some(failure) = scratchcrew_sandbox::sandbox_run::start_failure(status, &ended.output) {
             anyhow::bail!("{failure}");
         }
-        Ok(Outcome { status, output })
+        Ok(Outcome { status, stopped: ended.stopped, output: ended.output })
     }
 }
 
@@ -424,26 +424,29 @@ mod tests {
         let run = |_: &str, command: &str| {
             runs.borrow_mut().push(command.to_string());
             match command {
-                "old" => Ok(Outcome { status: 0, output: "tool 3\n".into() }),
-                "missing" => Ok(Outcome { status: 127, output: String::new() }),
-                "slow" => Ok(Outcome { status: TIME_OVER, output: String::new() }),
+                "old" => Ok(Outcome { status: 0, stopped: false, output: "tool 3\n".into() }),
+                "missing" => Ok(Outcome { status: 127, stopped: false, output: String::new() }),
+                "slow" => Ok(Outcome { status: 124, stopped: true, output: String::new() }),
+                "own limit" => Ok(Outcome { status: 124, stopped: false, output: String::new() }),
                 "broken" => anyhow::bail!("no sandbox"),
-                _ => Ok(Outcome { status: 0, output: "tool 4\n".into() }),
+                _ => Ok(Outcome { status: 0, stopped: false, output: "tool 4\n".into() }),
             }
         };
         let proofs = Proofs::new(Sandbox::default(), &run);
         let text = plan(&format!(
-            "{HEAD}| new | 1 | `new` | `tool 4` |\n| old | 2 | `old` | `tool 4` |\n| missing | 2 | `missing` | status 0 |\n| slow | 2 | `slow` | status 0 |\n| broken | 1 | `broken` | x |\n"
+            "{HEAD}| new | 1 | `new` | `tool 4` |\n| old | 2 | `old` | `tool 4` |\n| missing | 2 | `missing` | status 0 |\n| slow | 2 | `slow` | status 0 |\n\
+             | own limit | 2 | `own limit` | status 0 |\n| broken | 1 | `broken` | x |\n"
         ));
         let mut found = Findings::default();
         proofs.check(&text, &mut found);
-        assert_eq!(found.errors.len(), 3, "{:?}", found.errors);
+        assert_eq!(found.errors.len(), 4, "{:?}", found.errors);
         assert!(
             found.errors[0].contains("`old` ran with the exit status 0, but its output does not hold `tool 4`. The end of its output: tool 3. If the fact is wrong"),
             "{:?}",
             found.errors
         );
         assert!(found.errors[1].contains("exit status 127") && found.errors[2].contains("within 120 seconds"), "{:?}", found.errors);
+        assert!(found.errors[3].contains("failed with the exit status 124"), "{:?}", found.errors);
         assert_eq!(found.tickets, BTreeSet::from([2]));
         assert!(found.warnings[0].contains("Nobody proved the fact `broken`: no sandbox"), "{:?}", found.warnings);
         proofs.check(&text, &mut Findings::default());
@@ -457,9 +460,9 @@ mod tests {
         let run = |_: &str, command: &str| {
             runs.borrow_mut().push(command.to_string());
             match command {
-                "image" if !*fixed.borrow() => Ok(Outcome { status: 1, output: String::new() }),
+                "image" if !*fixed.borrow() => Ok(Outcome { status: 1, stopped: false, output: String::new() }),
                 "broken" => anyhow::bail!("no sandbox"),
-                _ => Ok(Outcome { status: 0, output: "ok\n".into() }),
+                _ => Ok(Outcome { status: 0, stopped: false, output: "ok\n".into() }),
             }
         };
         let text = |more: &str| {
@@ -506,10 +509,10 @@ mod tests {
         let build = "Starting the build\n> Task :compile FAILED\nFAILURE: Build failed with an exception.\n* What went wrong:\nCould not resolve the library a:b:1.\n\
                      * Try:\n> Run with --stacktrace option to get the stack trace.\n> Run with --info to get more log output.\n> Get more help at the site.\nBUILD FAILED in 14s\n2 actionable tasks: 1 executed";
         let run = |_: &str, command: &str| match command {
-            "build" => Ok(Outcome { status: 1, output: build.into() }),
-            "quiet" => Ok(Outcome { status: 3, output: "one\ntwo\n".into() }),
-            "silent" => Ok(Outcome { status: 0, output: String::new() }),
-            _ => Ok(Outcome { status: 0, output: "tool 4\n".into() }),
+            "build" => Ok(Outcome { status: 1, stopped: false, output: build.into() }),
+            "quiet" => Ok(Outcome { status: 3, stopped: false, output: "one\ntwo\n".into() }),
+            "silent" => Ok(Outcome { status: 0, stopped: false, output: String::new() }),
+            _ => Ok(Outcome { status: 0, stopped: false, output: "tool 4\n".into() }),
         };
         let folder = std::env::temp_dir().join(format!("scratchcrew-facts-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -548,7 +551,7 @@ mod tests {
         let runs = RefCell::new(Vec::new());
         let run = |role: &str, command: &str| {
             runs.borrow_mut().push(format!("{role}: {command}"));
-            Ok(Outcome { status: if role == "coder" { 0 } else { 125 }, output: "Error: cannot set up namespace\n".into() })
+            Ok(Outcome { status: if role == "coder" { 0 } else { 125 }, stopped: false, output: "Error: cannot set up namespace\n".into() })
         };
         let containers = Sandbox { containers: vec!["coder".into()], ..Sandbox::default() };
         let text = plan(&format!("{HEAD}| a container starts | 2 | `run` | status 0 |\n| both start one | 1, 2 | `both` | status 0 |\n| no task | 7 | `nowhere` | status 0 |\n"));

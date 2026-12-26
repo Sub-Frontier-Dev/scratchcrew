@@ -122,10 +122,10 @@ Then write no goal file, no checklist and no plan:
    - The goal is what the user asks. Do not add cases that the user does not name. If the research shows a neighboring fault, name it in your report.
 2. Start one worker: `REVIEW=1 scratchcrew delegate <role> <task-file>`, or without `REVIEW=1` when the task reviews are off.
 3. Bring in the change: `scratchcrew take <worktree>`, then `git worktree remove --force <worktree>`.
-4. Start the final review, if it is on, as step 7 says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
-   - If it has a `must fix` or a `should fix`, ask `scratchcrew` for the fix task as step 6 says, without `--plan`: `scratchcrew plan fixes <review-report-file> --check '<command>' > fixes.md`. The command proves the acceptance criteria of the task file. Run `fixes.md` with `scratchcrew run fixes.md`. Do one such round.
+4. Start the final review, if it is on, as the step "7. Final review" says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
+   - If it has a `must fix` or a `should fix`, ask `scratchcrew` for the fix task as the step "6. Fix tasks" says, without `--plan`: `scratchcrew plan fixes <review-report-file> --check '<command>' > fixes.md`. The command proves the acceptance criteria of the task file. Run `fixes.md` with `scratchcrew run fixes.md`. Do one such round.
    - If `scratchcrew plan fixes` ends with exit status 3, the findings are too many for one worker, and the goal is not small.
-5. Report, as step 8 says.
+5. Report, as the step "8. Report" says.
 
 If the worker or a review shows that the goal is not small, stop this path. For example, the change needs a second part of the code or a choice of design. Then go on with the goal file and the plan, and give the report of the worker to `scratchcrew plan make` as research notes.
 
@@ -242,7 +242,7 @@ Then wait for it with `scratchcrew wait <plan-file>`, as the section "Wait" says
 
 - It returns at once when `scratchcrew run` ends, when a new escalation waits for you while the run goes on, and when the run answers a decision of yours: taken, or refused with the reason.
 - It prints what `scratchcrew run` says.
-- After 30 minutes it returns with a line that the run still runs: look at the workers, as below, and call `scratchcrew wait <plan-file>` again.
+- After 30 minutes it returns with a line that the run still runs: look at the workers, as "Watch the workers" says, and call `scratchcrew wait <plan-file>` again.
 - Do not wait with a loop of your own.
 
 #### What the run does
@@ -331,7 +331,7 @@ An answer of the planner can change a task that is merged already. `scratchcrew 
 
 ### 5. Review each iteration
 
-The last line of `scratchcrew run` names the next step. If it names the final review, this plan gets no review of its iteration: go to step 7. If it names the review of the iteration, give the whole merged change to one `reviewer`: `PLAN=<plan-file> scratchcrew delegate reviewer <task-file>`. The task file names the iteration, the checklist, and the commit that the iteration started from if there is one.
+The last line of `scratchcrew run` names the next step. If it names the final review, this plan gets no review of its iteration: go to the step "7. Final review". If it names the review of the iteration, give the whole merged change to one `reviewer`: `PLAN=<plan-file> scratchcrew delegate reviewer <task-file>`. The task file names the iteration, the checklist, and the commit that the iteration started from if there is one.
 
 - A fact that only a run of the product can show, and that this review could not check, goes to the final review as "not checked". It does not become a must fix for a document: a proof of behavior is a test or a script that a check runs.
 - Do at most 2 rounds of review and fix for an iteration.
@@ -353,7 +353,7 @@ If you raised or dropped a finding of the report, write the findings that count 
 
 ### 7. Final review
 
-When every task is merged and no other worker is left, start one final review, if it is on: `PLAN=<plan-file> scratchcrew delegate final-reviewer <task-file>`. Start no other worker before it ends, because its model can need all of the computer. Then do the follow-up work of its findings, in the way of step 6. Its findings get one round of fixes. The check and the task review of each fix cover that round, so do not start a second final review for it.
+When every task is merged and no other worker is left, start one final review, if it is on: `PLAN=<plan-file> scratchcrew delegate final-reviewer <task-file>`. Start no other worker before it ends, because its model can need all of the computer. Then do the follow-up work of its findings, in the way of the step "6. Fix tasks". Its findings get one round of fixes. The check and the task review of each fix cover that round, so do not start a second final review for it.
 
 If the final review is off, the run ends after the review of its last iteration. Say in your report that nothing ran the product as a whole.
 

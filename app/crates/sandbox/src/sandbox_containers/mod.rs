@@ -175,6 +175,7 @@ async fn answer(client: &mut UnixStream, status: &str, why: &str) -> Result<()> 
 pub struct Socket {
     pub upstream: PathBuf,
     pub owner: String,
+    /// The folder of the room without links, because the label of its things names it.
     pub folder: PathBuf,
     pub tmp: PathBuf,
     pub own: PathBuf,
@@ -184,6 +185,13 @@ pub struct Socket {
 }
 
 impl Socket {
+    /// The socket of a room that is there. Rooms can reach one cache folder over different links, and
+    /// each has to find the others under the same folder.
+    fn of(room: &Room, upstream: PathBuf, net: Option<u32>, keep_user: bool) -> Result<Socket> {
+        let folder = room.folder().canonicalize().with_context(|| format!("cannot find the room {}", room.folder().display()))?;
+        Ok(Socket { upstream, owner: room.owner(), folder, tmp: room.tmp.clone(), own: room.containers_socket(), net, keep_user })
+    }
+
     fn made(&self) -> Made<'_> {
         Made { owner: &self.owner, room: clean::label(&self.folder), service: &self.upstream, own: &self.own, own_network: self.net.is_some() }
     }
@@ -453,8 +461,7 @@ pub fn run(tmp: &Path) -> Result<()> {
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
     let wanted = crate::sandbox::Inputs::settings_file(&scratchcrew_base::vars::Vars::default())?.containers_keep_user.unwrap_or(true);
     let keep_user = wanted && block_on(without_root(&upstream))?;
-    let ctx = Socket { upstream, owner: room.owner(), folder: room.folder().to_path_buf(), tmp: room.tmp.clone(), own: room.containers_socket(), net, keep_user };
-    let served = serve_room(ctx);
+    let served = serve_room(Socket::of(&room, upstream, net, keep_user)?);
     block_on(served)
 }
 

@@ -141,6 +141,37 @@ async fn a_new_room_removes_only_what_gone_rooms_of_its_own_folder_left() {
 }
 
 #[tokio::test]
+async fn a_room_finds_the_gone_and_the_live_rooms_of_its_cache_folder_also_over_a_link() {
+    use crate::room::Folders;
+    let dir = scratchcrew_testing::Folder::new("scratchcrew-containers");
+    let (cache, link) = (dir.0.join("cache"), dir.0.join("link"));
+    std::fs::create_dir_all(&cache).unwrap();
+    std::os::unix::fs::symlink(&cache, &link).unwrap();
+    for (n, (first, second)) in [(&cache, &cache), (&link, &cache), (&cache, &link)].into_iter().enumerate() {
+        let upstream = dir.0.join(format!("{n}.sock"));
+        let room = |root: &Path| Room::for_containers(&Folders::new(root), Path::new("/w/coder")).unwrap();
+        let socket = |room: &Room| Socket::of(room, upstream.clone(), None, false).unwrap();
+        let (gone, live, new) = (room(first), room(first), room(second));
+        let labels = [socket(&gone).made().room, socket(&live).made().room, String::new()];
+        Room::remove(&Folders::new(first), &gone.tmp).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone(), labels));
+        let serving = tokio::spawn(serve_room(socket(&new)));
+        // The volumes come last, so their list ends the look at the containers.
+        let listed = async {
+            while !calls.lock().unwrap().iter().any(|c| c.starts_with("GET /volumes?")) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), listed).await.expect("the new room looks for gone rooms");
+        serving.abort();
+        let calls = calls.lock().unwrap().clone();
+        let deleted: Vec<&str> = calls.iter().filter(|c| c.starts_with("DELETE")).map(|c| c.trim_end()).collect();
+        assert_eq!(deleted, ["DELETE /containers/c1?force=1&v=1"], "from {} and {}", first.display(), second.display());
+    }
+}
+
+#[tokio::test]
 async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_waits() {
     let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
     let dir = base.join("rooms").join("room-a.1");

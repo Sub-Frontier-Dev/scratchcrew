@@ -44,6 +44,15 @@ A run survives a crash of the computer, a full memory and a network that was gon
 
 If the memory was full: the tests and builds of the workers use it, not scratchcrew. `scratchcrew run` starts fewer jobs when little memory is free, but a test process can still grow after its start. Swap on a disk gives the room for such a peak. A check that the kernel stopped runs once more without a worker, and a second stop in a row is an escalation. See [when the machine stops a check](running-a-plan.md#when-the-machine-stops-a-check).
 
+**Containers of workers are left, although no worker runs.** A worker removes its containers and volumes at its end, and the next worker removes what a stopped worker left. Each one has the label `scratchcrew.room` with the folder of its worker. A label without a full path comes from an older version, and scratchcrew does not remove those. List what is left, and remove what you do not need. With Docker, write `docker` in place of `podman`:
+
+```sh
+podman ps -a --filter label=scratchcrew.room --format '{{.ID}} {{.Names}} {{.Label "scratchcrew.room"}}'
+podman volume ls --filter label=scratchcrew.room
+podman rm -f -v CONTAINER
+podman volume rm VOLUME
+```
+
 ## Other problems
 
 **The task names a file that the worker cannot find.** Workers do not see your home folder. Add the folder to `read` in the table `[sandbox]` of `scratchcrew.toml`, and start the worker again.

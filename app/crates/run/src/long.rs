@@ -6,7 +6,6 @@
 
 use super::Runner;
 use super::state::{Job, Kind};
-use scratchcrew_base::clock::now;
 
 const LONG: f64 = 2.0;
 
@@ -26,8 +25,7 @@ pub fn look_line(notes: &scratchcrew_base::prompts::Parts, n: u64, role: &str, w
 
 impl Runner<'_> {
     /// The line is a hint, so a note file that cannot be read only costs the line.
-    pub(super) fn look_at_long_sessions(&mut self) {
-        let at = now();
+    pub(super) fn look_at_long_sessions(&mut self, at: f64) {
         let mut long = Vec::new();
         for (n, task) in &self.state.tasks {
             let (Some(job), Some(plan)) = (&task.job, self.tasks.get(n)) else { continue };
@@ -56,6 +54,7 @@ impl Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_base::clock::now;
     use scratchcrew_testing::Folder;
 
     #[test]
@@ -83,8 +82,8 @@ mod tests {
             ..scratchcrew_config::config::Config::default()
         };
         let mut runner = super::super::decide::tests::runner(&config, &plan, state);
-        runner.look_at_long_sessions();
-        runner.look_at_long_sessions();
+        runner.look_at_long_sessions(now());
+        runner.look_at_long_sessions(now());
         let looks = runner.state.looks.clone();
         assert_eq!(looks.len(), 1, "one line for each worker: {looks:?}");
         for part in [

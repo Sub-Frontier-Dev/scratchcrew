@@ -34,7 +34,14 @@ Check: `test -f base.txt`
 Depends on: none
 EOF2
 touch "$dir/down"
-(cd "$dir/repo" && env "${settings[@]}" CREWHAND_BIN="$dir/harness" "$scratchcrew" run "${quick[@]}" --first-pause 10 "$dir/plan.md" >"$dir/out" 2>"$dir/err"; echo $? >"$dir/status") &
+# The status comes also from a run that ends with an error, and the file is whole once it exists.
+(
+  status=0
+  cd "$dir/repo"
+  env "${settings[@]}" CREWHAND_BIN="$dir/harness" "$scratchcrew" run "${quick[@]}" --first-pause 10 "$dir/plan.md" >"$dir/out" 2>"$dir/err" || status=$?
+  echo "$status" >"$dir/status.new"
+  mv "$dir/status.new" "$dir/status"
+) &
 log=$dir/plan.run/log.txt
 for _ in $(seq 100); do
   grep -q 'ended with status 4' "$log" 2>/dev/null && break
@@ -55,7 +62,7 @@ for _ in $(seq 150); do
   [ -e "$dir/status" ] && break
   sleep 1
 done
-[ "$(cat "$dir/status" 2>/dev/null)" = 0 ] || fail "the run did not end well after the pause: $(cat "$dir/status" 2>/dev/null) $(tail -5 "$dir/out" "$dir/err" "$log")"
+[ "$(cat "$dir/status" 2>/dev/null)" = 0 ] || fail "the run did not end well after the pause: $(cat "$dir/status" 2>/dev/null) $(tail -n 5 "$dir/out" "$dir/err" "$log")"
 grep -q '^scratchcrew run: 1 of 1 tasks are merged and reviewed' "$dir/out" || fail "the task is not merged: $(cat "$dir/out")"
 [ "$(grep -c 'senior worker starts' "$log")" = 2 ] || fail "not two starts of the worker: $(cat "$log")"
 python3 -I - "$dir/plan.run/state.json" <<'PY' || fail "the end without a model server counted as a try, or its count stayed after a worker that ran: $(cat "$dir/plan.run/state.json")"

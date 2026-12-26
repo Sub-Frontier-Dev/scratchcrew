@@ -49,8 +49,8 @@ impl Runner<'_> {
         }
     }
 
-    pub(super) fn memory_room(&mut self) -> MemoryRoom {
-        let running = self.measure_jobs();
+    pub(super) fn memory_room(&mut self, at: f64) -> MemoryRoom {
+        let running = self.measure_jobs(at);
         // A queued review must find its group, also before the first review ran.
         self.memory_group(REVIEW_ROLE);
         let settings = &self.config.run;
@@ -126,7 +126,7 @@ impl Runner<'_> {
 
     /// The memory of each running job now, with its peak. A job that ended passes its peak to the
     /// list of ended jobs.
-    fn measure_jobs(&mut self) -> Vec<JobMemory> {
+    fn measure_jobs(&mut self, at: f64) -> Vec<JobMemory> {
         let table = scratchcrew_base::procs::table();
         let mut peaks = HashMap::new();
         let mut running = Vec::new();
@@ -137,7 +137,7 @@ impl Runner<'_> {
             let peak_mb = self.memory.peaks.get(&(n, pid)).map_or(now_mb, |(_, peak)| now_mb.max(*peak));
             peaks.insert((n, pid), (group, peak_mb));
             // A start in the future or no number gives the age 0: a young job counts with the most.
-            let age = Duration::try_from_secs_f64(now() - started).unwrap_or_default();
+            let age = Duration::try_from_secs_f64(at - started).unwrap_or_default();
             running.push(JobMemory { age, now_mb, peak_mb, group });
         }
         let old = std::mem::replace(&mut self.memory.peaks, peaks);

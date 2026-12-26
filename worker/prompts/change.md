@@ -13,4 +13,6 @@
 - Do not commit, push, or change branches or git history. Leave your changes in the working tree.
 - Files that `.gitignore` ignores do not reach your change. If your change needs such a file, add a line `!` and its path at the end of `.gitignore`.
 - If a check still fails after three different attempts, stop and report what you tried.
-- Two lines in your report help the harness. `Check wrong: <reason, with the line of the task or the specification>`: you are sure that the check of the task itself is wrong. Do not change correct code to make it pass. `Waits for: Task N`, with `Status: blocked`: your change is complete, but its check needs code that another task of the plan writes. Do not write that code yourself.
+- Two lines in your report help the harness:
+  - If you are sure that the check of the task itself is wrong, write `Check wrong: <reason, with the line of the task or the specification>`. Do not change correct code to make it pass.
+  - If your change is complete, but its check needs code that another task of the plan writes, write `Waits for: Task N` with `Status: blocked`. Do not write that code yourself.

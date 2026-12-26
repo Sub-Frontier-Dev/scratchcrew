@@ -168,21 +168,7 @@ for line in sys.stdin:
         let dir = Folder::new("scratchcrew-gaps");
         let tool = dir.join("graph");
         scratchcrew_testing::script(&tool, PROGRAM).unwrap();
-        let indexer = Indexer {
-            tool,
-            cache: dir.join("cache"),
-            providers: Default::default(),
-            background: None,
-            answer_within: None,
-            graph: Default::default(),
-            providers_for_workers: false,
-            sandbox: None,
-            worktrees: None,
-            caches: Default::default(),
-            secrets: Vec::new(),
-            online: Default::default(),
-            docs: None,
-        };
+        let indexer = Indexer::plain(tool, dir.join("cache"));
         let line = Some(Note::Files("  src/bad.rs, lines 3-3".into()));
         assert_eq!(indexer.gap_note(&["p"], None, "  p.src.bad.after Function src/bad.rs 5-5").await, line);
         assert_eq!(indexer.gap_note(&["p"], None, "  p.src.fine.fine Function src/fine.rs 1-1").await, None);

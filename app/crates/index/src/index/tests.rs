@@ -42,21 +42,7 @@ async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
     let dir = Folder::new("scratchcrew-paged");
     let tool = dir.join("graph");
     scratchcrew_testing::script(&tool, PAGED).unwrap();
-    let indexer = super::Indexer {
-        tool,
-        cache: dir.join("cache"),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    };
+    let indexer = super::Indexer::plain(tool, dir.join("cache"));
     let listed = indexer.all_projects(true).await.unwrap();
     let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["p0", "p1", "p2", "p3", "p4"], "every page");
@@ -303,21 +289,7 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
         |project: &str| super::Entry { ecosystem: "x".into(), name: project.into(), version: "1".into(), direct: true, project: Some(project.into()), ..Default::default() };
     let catalog =
         |root: &std::path::Path, project: &str, library: &str| super::Catalog { root: root.into(), project: project.into(), libraries: vec![entry(library)], ..Default::default() };
-    let indexer = super::Indexer {
-        tool: "none".into(),
-        cache: folder.join("cache"),
-        providers: Default::default(),
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
-    };
+    let indexer = super::Indexer::plain("none".into(), folder.join("cache"));
     for (file, list) in [("a", catalog(&main, "main", "lib-a")), ("b", catalog(&linked, "linked", "lib-b")), ("c", catalog(&other, "other", "lib-c"))] {
         super::write_json(&folder.join(format!("cache/repos/{file}.json")), &list).unwrap();
     }

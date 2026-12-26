@@ -561,19 +561,8 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
         providers.program(name, &format!("#!/bin/sh\nexec '{}' provider {name} \"$@\"\n", env!("CARGO_BIN_EXE_scratchcrew")));
     }
     let indexer = std::sync::Arc::new(scratchcrew_index::index::Indexer {
-        tool,
-        cache: cache.0.clone(),
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
-        background: None,
-        answer_within: None,
-        graph: Default::default(),
-        providers_for_workers: false,
-        sandbox: None,
-        worktrees: None,
-        caches: Default::default(),
-        secrets: Vec::new(),
-        online: Default::default(),
-        docs: None,
+        ..scratchcrew_index::index::Indexer::plain(tool, cache.0.clone())
     });
     let name = "io.quarkus:quarkus-smallrye-openapi-deployment:3.15.1";
     let catalog = indexer.build(&repo.0, &[name.to_string()], None).await.unwrap();

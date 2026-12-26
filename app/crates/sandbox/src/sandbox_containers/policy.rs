@@ -14,7 +14,7 @@ pub const LIBPOD: &str = "/v4.0.0/libpod";
 /// The label that names the room of the worker that made a container, pod, volume or network.
 pub const OWNER: &str = "scratchcrew.owner";
 
-/// The label that names the room whose commands made a thing. The container socket of the room
+/// The label that names the room whose commands made a thing, by its folder. The container socket of the room
 /// removes all that has it when the room ends.
 pub const ROOM: &str = "scratchcrew.room";
 
@@ -131,7 +131,8 @@ pub fn owned_prune(target: &str, owner: &str) -> Result<String, String> {
 
 pub struct Made<'a> {
     pub owner: &'a str,
-    pub room: &'a str,
+    /// The value of the label [`ROOM`].
+    pub room: String,
     pub service: &'a Path,
     pub own: &'a Path,
     /// The commands of the room have a network of their own, which serves the fixed ports of the
@@ -219,7 +220,7 @@ fn label(object: &mut Map<String, Value>, kind: Kind, libpod: bool, made: &Made)
         }
     }
     labels.insert(OWNER.into(), Value::String(made.owner.into()));
-    labels.insert(ROOM.into(), Value::String(made.room.into()));
+    labels.insert(ROOM.into(), Value::String(made.room.clone()));
     let keys = if keys.is_empty() {
         vec![match (libpod, kind) {
             (false, _) => "Labels".to_string(),
@@ -422,7 +423,7 @@ mod tests {
     }
 
     fn made<'a>(service: &'a Path, own: &'a Path, own_network: bool) -> Made<'a> {
-        Made { owner: "coder-1", room: "work.ab12", service, own, own_network }
+        Made { owner: "coder-1", room: "work.ab12".into(), service, own, own_network }
     }
 
     fn body(kind: Kind, libpod: bool, given: Value, made: &Made) -> (Value, Vec<Fixed>) {

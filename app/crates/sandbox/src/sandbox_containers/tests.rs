@@ -1,15 +1,18 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
-async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
+/// A container service. The containers c1 and c2 and the volume v1 have the labels `rooms`.
+async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>, rooms: [String; 3]) {
     loop {
         let Ok((mut stream, _)) = listener.accept().await else { return };
-        let calls = calls.clone();
+        let (calls, [c1, c2, v1]) = (calls.clone(), rooms.clone());
         tokio::spawn(async move {
             let Ok(Some((head, rest))) = read_head(&mut stream).await else { return };
             let head = Head::parse(&head).unwrap();
             let body = read_body(&mut stream, &head, rest).await.unwrap();
             calls.lock().unwrap().push(format!("{} {} {}", head.method, head.target, String::from_utf8_lossy(&body)));
+            let containers = serde_json::json!([{"Id": "c1", "Labels": {"scratchcrew.room": c1}}, {"Id": "c2", "Labels": {"scratchcrew.room": c2}}]).to_string();
+            let volumes = serde_json::json!({"Volumes": [{"Name": "v1", "Labels": {"scratchcrew.room": v1}}]}).to_string();
             let (status, answer) = match head.target.as_str() {
                 "/containers/mine/json" => ("200 OK", r#"{"Config":{"Labels":{"scratchcrew.owner":"room-a"}}}"#),
                 "/containers/theirs/json" => ("200 OK", r#"{"Config":{"Labels":{"scratchcrew.owner":"room-b"}}}"#),
@@ -20,10 +23,8 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>) {
                 "/images/unknown/json" => ("404 Not Found", r#"{"message":"no such image"}"#),
                 "/v4.0.0/libpod/pods/kept/json" => ("200 OK", r#"{"Labels":{"scratchcrew.keep-user":"1"}}"#),
                 "/v4.0.0/libpod/pods/plain/json" => ("200 OK", r#"{"Labels":{}}"#),
-                t if t.starts_with("/containers/json?all=1&filters=") => {
-                    ("200 OK", r#"[{"Id":"c1","Labels":{"scratchcrew.room":"room-a.1"}},{"Id":"c2","Labels":{"scratchcrew.room":"gone.2"}}]"#)
-                }
-                t if t.starts_with("/volumes?filters=") => ("200 OK", r#"{"Volumes":[{"Name":"v1","Labels":{"scratchcrew.room":"gone.2"}}]}"#),
+                t if t.starts_with("/containers/json?all=1&filters=") => ("200 OK", containers.as_str()),
+                t if t.starts_with("/volumes?filters=") => ("200 OK", volumes.as_str()),
                 t if t.starts_with("/v4.0.0/libpod/pods/json") => ("404 Not Found", r#"{"message":"no pods here"}"#),
                 t if t.starts_with("/networks?filters=") => ("200 OK", "[]"),
                 _ => ("200 OK", r#"{"done":true}"#),
@@ -51,17 +52,8 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
     let calls = Arc::new(Mutex::new(Vec::new()));
-    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
-    let ctx = Socket {
-        upstream: upstream.clone(),
-        owner: "room-a".into(),
-        room: "room-a.1".into(),
-        folder: dir.clone(),
-        tmp: dir.join("tmp"),
-        own: own.clone(),
-        net: None,
-        keep_user: false,
-    };
+    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone(), [clean::label(&dir), clean::label(&base.join("room-b.2")), clean::label(&base.join("room-b.2"))]));
+    let ctx = Socket { upstream: upstream.clone(), owner: "room-a".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None, keep_user: false };
     let serving = tokio::spawn(serve(UnixListener::bind(&own).unwrap(), ctx));
     let record = calls.clone();
 
@@ -91,7 +83,9 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     }
     let calls = calls.lock().unwrap().clone();
     assert!(
-        calls[0].contains(r#""org.testcontainers":"true""#) && calls[0].contains(r#""scratchcrew.owner":"room-a""#) && calls[0].contains(r#""scratchcrew.room":"room-a.1""#),
+        calls[0].contains(r#""org.testcontainers":"true""#)
+            && calls[0].contains(r#""scratchcrew.owner":"room-a""#)
+            && calls[0].contains(&format!(r#""scratchcrew.room":{}"#, serde_json::json!(clean::label(&dir)))),
         "{calls:?}"
     );
     assert!(calls.iter().any(|c| c.starts_with("POST /v5.0.0/libpod/containers/create") && c.contains(r#""scratchcrew.owner":"room-a""#)), "{calls:?}");
@@ -106,7 +100,8 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     std::fs::remove_dir_all(&dir).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), serving).await.expect("the socket ends with its room").unwrap();
     let calls = record.lock().unwrap().clone();
-    assert!(calls.iter().any(|c| c.starts_with("GET /containers/json?all=1&filters=") && c.contains("scratchcrew.room%3Droom-a.1")), "{calls:?}");
+    let own_label: String = url::form_urlencoded::byte_serialize(format!("scratchcrew.room={}", clean::label(&dir)).as_bytes()).collect();
+    assert!(calls.iter().any(|c| c.starts_with("GET /containers/json?all=1&filters=") && c.contains(&own_label)), "{calls:?}");
     let killed = calls.iter().position(|c| c.starts_with("POST /containers/c1/kill"));
     let removed = calls.iter().position(|c| c.starts_with("DELETE /containers/c1?force=1&v=1"));
     assert!(killed.is_some() && killed < removed, "a container is killed, not stopped with grace, then removed: {calls:?}");
@@ -115,19 +110,34 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
 }
 
 #[tokio::test]
-async fn a_new_room_removes_what_rooms_left_that_are_gone() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
-    let rooms = dir.join("rooms");
-    std::fs::create_dir_all(rooms.join("room-a.1")).unwrap();
-    let upstream = dir.join("service.sock");
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
-    // The room of c1 is there, the room of c2 and of v1 is gone, and a service without pods is fine.
-    assert_eq!(clean::gone_rooms(&upstream, &rooms).await.unwrap(), 2);
-    let calls = calls.lock().unwrap().clone();
-    assert!(calls.iter().any(|c| c.starts_with("DELETE /containers/c2?force=1&v=1")) && calls.iter().any(|c| c.starts_with("DELETE /volumes/v1?force=1")), "{calls:?}");
-    assert!(!calls.iter().any(|c| c.starts_with("DELETE /containers/c1")), "a room that is there keeps its things: {calls:?}");
-    std::fs::remove_dir_all(&dir).unwrap();
+async fn a_new_room_removes_only_what_gone_rooms_of_its_own_folder_left() {
+    let dir = scratchcrew_testing::Folder::new("scratchcrew-containers");
+    let (rooms, others) = (dir.0.join("cache/rooms"), dir.0.join("other-cache/rooms"));
+    for there in [&rooms, &others] {
+        std::fs::create_dir_all(there.join("room-a.1")).unwrap();
+    }
+    std::fs::create_dir_all(others.join("room-b.2")).unwrap();
+    let (gone, kept) = (clean::label(&rooms.join("room-c.3")), clean::label(&rooms.join("room-a.1")));
+    let cases = [
+        ("a room that is there", kept.clone(), false),
+        ("a room that is gone", gone.clone(), true),
+        ("a live room of another cache folder", clean::label(&others.join("room-b.2")), false),
+        ("a gone room of another cache folder, which its own next room cleans", clean::label(&others.join("room-c.4")), false),
+        ("a name without its folder", "room-c.3".to_string(), false),
+        ("the folder of the rooms itself", rooms.display().to_string(), false),
+        ("an empty label", String::new(), false),
+    ];
+    for (n, (case, label, removed)) in cases.into_iter().enumerate() {
+        let upstream = dir.0.join(format!("{n}.sock"));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone(), [kept.clone(), label, gone.clone()]));
+        // The volume v1 goes each time, and a service without pods is fine.
+        assert_eq!(clean::gone_rooms(&upstream, &rooms).await.unwrap(), 1 + usize::from(removed), "{case}");
+        let calls = calls.lock().unwrap().clone();
+        let deleted: Vec<&str> = calls.iter().filter(|c| c.starts_with("DELETE")).map(|c| c.trim_end()).collect();
+        let expected: &[&str] = if removed { &["DELETE /containers/c2?force=1&v=1", "DELETE /volumes/v1?force=1"] } else { &["DELETE /volumes/v1?force=1"] };
+        assert_eq!(deleted, expected, "{case}");
+    }
 }
 
 #[tokio::test]
@@ -145,7 +155,7 @@ async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_wai
         }
     });
     let own = dir.join("c.sock");
-    let ctx = Socket { upstream, owner: "room-a".into(), room: "room-a.1".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None, keep_user: false };
+    let ctx = Socket { upstream, owner: "room-a".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None, keep_user: false };
     let serving = tokio::spawn(serve_room(ctx));
     let mut seen = false;
     for _ in 0..20 {
@@ -167,17 +177,8 @@ async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
     let calls = Arc::new(Mutex::new(Vec::new()));
-    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone()));
-    let ctx = Socket {
-        upstream: upstream.clone(),
-        owner: "room-a".into(),
-        room: "room-a.1".into(),
-        folder: dir.clone(),
-        tmp: dir.join("tmp"),
-        own: own.clone(),
-        net: None,
-        keep_user: true,
-    };
+    tokio::spawn(service(UnixListener::bind(&upstream).unwrap(), calls.clone(), [const { String::new() }; 3]));
+    let ctx = Socket { upstream: upstream.clone(), owner: "room-a".into(), folder: dir.clone(), tmp: dir.join("tmp"), own: own.clone(), net: None, keep_user: true };
     let serving = tokio::spawn(serve(UnixListener::bind(&own).unwrap(), ctx));
     let create = |path: &str, body: &str| format!("POST {path} HTTP/1.1\r\nHost: d\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     let sent = |body: &str| {

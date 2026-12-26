@@ -175,7 +175,6 @@ async fn answer(client: &mut UnixStream, status: &str, why: &str) -> Result<()> 
 pub struct Socket {
     pub upstream: PathBuf,
     pub owner: String,
-    pub room: String,
     pub folder: PathBuf,
     pub tmp: PathBuf,
     pub own: PathBuf,
@@ -186,7 +185,7 @@ pub struct Socket {
 
 impl Socket {
     fn made(&self) -> Made<'_> {
-        Made { owner: &self.owner, room: &self.room, service: &self.upstream, own: &self.own, own_network: self.net.is_some() }
+        Made { owner: &self.owner, room: clean::label(&self.folder), service: &self.upstream, own: &self.own, own_network: self.net.is_some() }
     }
 }
 
@@ -362,8 +361,8 @@ pub async fn serve(listener: UnixListener, ctx: Socket) {
             },
         }
     }
-    if let Err(e) = clean::room(&ctx.upstream, &ctx.room).await {
-        eprintln!("scratchcrew: cannot remove the containers of the room {}: {e:#}", ctx.room);
+    if let Err(e) = clean::room(&ctx.upstream, &ctx.folder).await {
+        eprintln!("scratchcrew: cannot remove the containers of the room {}: {e:#}", ctx.folder.display());
     }
 }
 
@@ -454,16 +453,7 @@ pub fn run(tmp: &Path) -> Result<()> {
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
     let wanted = crate::sandbox::Inputs::settings_file(&scratchcrew_base::vars::Vars::default())?.containers_keep_user.unwrap_or(true);
     let keep_user = wanted && block_on(without_root(&upstream))?;
-    let ctx = Socket {
-        upstream,
-        owner: room.owner(),
-        room: room.folder().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        folder: room.folder().to_path_buf(),
-        tmp: room.tmp.clone(),
-        own: room.containers_socket(),
-        net,
-        keep_user,
-    };
+    let ctx = Socket { upstream, owner: room.owner(), folder: room.folder().to_path_buf(), tmp: room.tmp.clone(), own: room.containers_socket(), net, keep_user };
     let served = serve_room(ctx);
     block_on(served)
 }

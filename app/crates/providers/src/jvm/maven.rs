@@ -55,10 +55,46 @@ pub(crate) struct Repositories {
     urls: Vec<String>,
     cache: PathBuf,
     problems: Vec<String>,
-    /// The addresses where a repository said that it has no such file. An address names its
-    /// repository, so the answer of one says nothing about another, and a repository that gave no
-    /// answer is not here.
+    memory: Option<Memory>,
+}
+
+/// What a call that guesses at many names knows about the repositories, so that it does not ask in vain.
+#[derive(Default)]
+struct Memory {
+    /// The addresses where a repository said that it has no such file, also in earlier calls. An
+    /// address names its repository, so the answer of one says nothing about another. The list has one
+    /// entry for each guess, ending and repository, and each call reads it whole.
     absent: BTreeSet<String>,
+    /// The repositories that gave no answer in this call. The next call asks them again.
+    silent: BTreeSet<String>,
+}
+
+impl Memory {
+    fn skips(&self, repository: &str, address: &str) -> bool {
+        self.silent.contains(repository) || without_user(address).is_some_and(|address| self.absent.contains(&address))
+    }
+
+    fn learn(&mut self, repository: &str, address: &str, answer: &Result<bool>) {
+        match answer {
+            Ok(true) => {}
+            Ok(false) => self.absent.extend(without_user(address)),
+            Err(e) if e.is::<registry::NoAnswer>() => {
+                self.silent.insert(repository.to_string());
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// The address without the user and the password that it can hold, because no file may keep them. None
+/// for a text that is no address.
+fn without_user(address: &str) -> Option<String> {
+    let mut url = url::Url::parse(address).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        url.set_username("").ok()?;
+        url.set_password(None).ok()?;
+    }
+    Some(url.into())
 }
 
 impl Repositories {
@@ -81,15 +117,16 @@ impl Repositories {
                 urls
             }
         };
-        Ok(Repositories { urls, cache, problems: Vec::new(), absent: BTreeSet::new() })
+        Ok(Repositories { urls, cache, problems: Vec::new(), memory: None })
     }
 
-    /// The repositories with the absent files of earlier calls, which are not asked for again. It is
-    /// for guesses at many names. A list that is missing or broken is empty: this call fills it again.
+    /// The repositories for a call that guesses at many names. It asks for no file that was absent in
+    /// an earlier call, and a repository that gives no answer once is not asked again in this call. A
+    /// list that is missing or broken is empty: this call fills it again.
     pub(crate) fn remembering(at: &Place) -> Result<Repositories> {
         let places = Repositories::of(at)?;
         let absent = files::text(&places.absent_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Ok(Repositories { absent, ..places })
+        Ok(Repositories { memory: Some(Memory { absent, ..Memory::default() }), ..places })
     }
 
     fn absent_file(&self) -> PathBuf {
@@ -98,11 +135,12 @@ impl Repositories {
 
     /// Keeps the absent files for the next call of `remembering`.
     pub(crate) fn remember(&self) -> Result<()> {
+        let Some(memory) = &self.memory else { return Ok(()) };
         let file = self.absent_file();
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
         }
-        let text = serde_json::to_string(&self.absent).context("cannot write the list of absent files")?;
+        let text = serde_json::to_string(&memory.absent).context("cannot write the list of absent files")?;
         std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))
     }
 
@@ -114,14 +152,15 @@ impl Repositories {
         }
         for url in &self.urls {
             let address = format!("{url}/{}", path(Path::new(""), at, end).display());
-            if self.absent.contains(&address) {
+            if self.memory.as_ref().is_some_and(|memory| memory.skips(url, &address)) {
                 continue;
             }
-            match registry::download(&address, &local, None) {
-                Ok(false) => {
-                    self.absent.insert(address);
-                    continue;
-                }
+            let answer = registry::download(&address, &local, None);
+            if let Some(memory) = &mut self.memory {
+                memory.learn(url, &address, &answer);
+            }
+            match answer {
+                Ok(false) => continue,
                 Err(e) => {
                     self.problems.push(format!("{e:#}"));
                     continue;

@@ -6,6 +6,8 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use scratchcrew_testing::Folder;
 use serde_json::Value;
@@ -200,12 +202,16 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
     assert_eq!(related(&tree, &cache, &repository.url()).len(), 3, "the downloaded module stays in the cache");
 }
 
-/// A server that answers each call with this status and no file. It lives as long as the test program.
-fn answers(status: &'static str) -> String {
+/// A server that answers each call with this status and no file, and the count of its calls. It lives
+/// as long as the test program.
+fn answers(status: &'static str) -> (String, Arc<AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
             // Read the call first, because a connection that closes with unread bytes is reset.
             let mut call = std::io::BufReader::new(&stream);
             let mut line = String::new();
@@ -215,7 +221,14 @@ fn answers(status: &'static str) -> String {
             write!(&stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         }
     });
-    url
+    (url, calls)
+}
+
+/// A build with one direct library, io.q:q-ext, in the folder `state` of the cache.
+fn one_direct_library(cache: &Folder) {
+    let jar = cache.zip("s.jar", &[("io/q/X.java", "class X {}")]);
+    let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "sources": jar, "binary": jar});
+    cache.file("state/resolved.json", &serde_json::json!({"libraries": [built], "managed": []}).to_string());
 }
 
 #[test]
@@ -226,23 +239,45 @@ fn only_the_registry_that_says_that_it_has_no_module_is_not_asked_for_it_again()
     // asks for the module that `own` got in between.
     let cases = [
         ("the connection is refused", format!("http://127.0.0.1:{port}"), true),
-        ("the registry is overloaded", answers("503 Service Unavailable"), true),
-        ("the registry wants a login", answers("401 Unauthorized"), true),
+        ("the registry is overloaded", answers("503 Service Unavailable").0, true),
+        ("the registry wants a login", answers("401 Unauthorized").0, true),
         ("another registry has no such module", empty.url(), true),
-        ("another registry has no such module, by HTTP", answers("404 Not Found"), true),
+        ("another registry has no such module, by HTTP", answers("404 Not Found").0, true),
         ("one registry has no such module and the next is away", format!("{} http://127.0.0.1:{port}", empty.url()), true),
         ("the same registry had no such module", "own".into(), false),
     ];
     for (case, first, asks) in cases {
         let (tree, cache, own) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
-        let jar = own.zip("s.jar", &[("io/q/X.java", "class X {}")]);
-        let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "sources": jar, "binary": jar});
-        cache.file("state/resolved.json", &serde_json::json!({"libraries": [built], "managed": []}).to_string());
+        one_direct_library(&cache);
         let first = if first == "own" { own.url() } else { first };
         assert!(related(&tree, &cache, &first).is_empty(), "{case}");
         own.file("io/q/q-ext-spi/1.0/q-ext-spi-1.0.pom", "<project/>");
         own.zip("io/q/q-ext-spi/1.0/q-ext-spi-1.0-sources.jar", &[("io/q/Spi.java", "class Spi {}")]);
         assert_eq!(related(&tree, &cache, &own.url()).len(), usize::from(asks), "{case}");
+    }
+}
+
+#[test]
+fn a_registry_is_not_asked_in_vain_and_no_password_of_its_address_is_kept() {
+    for (status, once, again) in [
+        // Without an answer, one question tells the state of the registry for this call.
+        ("503 Service Unavailable", true, true),
+        ("429 Too Many Requests", true, true),
+        // Some registries refuse each file that they do not have, so this says nothing about the next file.
+        ("403 Forbidden", false, true),
+        ("404 Not Found", false, false),
+    ] {
+        let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+        one_direct_library(&cache);
+        let (url, calls) = answers(status);
+        let with_user = |user: &str| url.replace("http://", &format!("http://{user}@"));
+        assert!(related(&tree, &cache, &with_user("reader:pass-word-1")).is_empty(), "{status}");
+        let first = calls.load(Ordering::SeqCst);
+        assert_eq!(first == 1, once, "{status}: {first} calls");
+        assert!(related(&tree, &cache, &with_user("reader:pass-word-2")).is_empty(), "{status}");
+        assert_eq!(calls.load(Ordering::SeqCst) > first, again, "{status}: {first} calls, then {}", calls.load(Ordering::SeqCst));
+        let kept = std::fs::read_to_string(cache.0.join("cache/maven-absent.json")).unwrap();
+        assert!(!kept.contains("pass-word") && !kept.contains("reader"), "{kept}");
     }
 }
 

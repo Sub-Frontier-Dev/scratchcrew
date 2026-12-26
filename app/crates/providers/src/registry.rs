@@ -37,7 +37,19 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The body behind an address, also a `file://` address. None if the registry has no such file.
+/// The kind of failure where a registry gave no answer about the file: it was not there, too slow or
+/// overloaded. Another file of it has the same failure. An error holds it as its context.
+#[derive(Debug)]
+pub(crate) struct NoAnswer(String);
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The body behind an address, also a `file://` address. None if the registry has no such file. An
+/// error is a [`NoAnswer`] if the registry said nothing about the file.
 pub(crate) fn get(url: &str) -> Result<Option<Vec<u8>>> {
     let mut body = Vec::new();
     if url.starts_with("file://") {
@@ -52,14 +64,17 @@ pub(crate) fn get(url: &str) -> Result<Option<Vec<u8>>> {
             bail!("{url} was not asked, as the way to the web is closed");
         }
         let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;
-        let answer = client.get(url).send().with_context(|| format!("cannot get {url}"))?;
+        let answer = client.get(url).send().with_context(|| NoAnswer(format!("cannot get {url}")))?;
         if matches!(answer.status().as_u16(), 404 | 410) {
             return Ok(None);
+        }
+        if answer.status().is_server_error() || answer.status().as_u16() == 429 {
+            return Err(anyhow::Error::msg(NoAnswer(format!("{url}: HTTP {}", answer.status().as_u16()))));
         }
         if !answer.status().is_success() {
             bail!("{url}: HTTP {}", answer.status().as_u16());
         }
-        answer.take(LARGEST + 1).read_to_end(&mut body).with_context(|| format!("cannot read {url}"))?;
+        answer.take(LARGEST + 1).read_to_end(&mut body).with_context(|| NoAnswer(format!("cannot read {url}")))?;
     }
     if body.len() as u64 > LARGEST {
         bail!("{url}: larger than {LARGEST} bytes");

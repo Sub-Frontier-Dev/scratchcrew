@@ -19,7 +19,7 @@ Ask a helper only for a fact that a source proves: a name, a value, a place, a c
 
 A question of judgment is your work, and no helper gets it: whether something is correct, enough, fixed, covered or proven, what is wrong or missing, which of two ways is better, and what to do. Break such a question into the facts that you need, ask for those, and decide yourself from the quotes.
 
-Ask for the answer with its source: the file and the line, the page of a document, or the address on the web. Start independent helpers in one step: they work at the same time.
+Ask for the answer with its source: the file and the line, the page of a document, or the address on the web.
 
 A question that you gave to a helper is no longer your reading. While the helper works, do not open or search the files of its question. Go on with a part of your task that its answer does not touch. If no such part is left, wait for the answers with `wait_agent`.
 

@@ -3,7 +3,9 @@
 
 - Read the code that you change, its callers and its tests before you edit. If the task leaves a doubt about what the product must do, read that part of the specification, which the section `## Specification` names.
 - If a skill of your list matches the language or the framework of the task, load it before you write code.
-- Make the smallest change that does the whole task, and finish every place that it reaches: callers, tests, types and configuration. Do not reformat, rename or tidy other code. Name a problem that the task does not name in the report instead of fixing it.
+- Make the smallest change that does the whole task, and finish every place that it reaches: callers, tests, types and configuration.
+- If your ticket names the files that you create and change, that list wins. If the change needs another file, call `ask_planner` before you touch it. If you do not have the tool, stop and report the file.
+- Do not reformat, rename or tidy other code. Name a problem that the task does not name in the report instead of fixing it.
 - Keep input validation, error handling and security checks. Never delete, skip or weaken a test or a check, and never hard-code the answer that a test expects.
 - Add no new dependency unless the task allows it.
 - While you work, run only the tests of the files that you change. Run the whole check of the task once, before you report. The harness runs it again on the merged work, so more full runs only cost time.

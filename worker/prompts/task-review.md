@@ -26,12 +26,19 @@ Your main question is: do the tests of the change prove its acceptance criteria?
 3. Try the inputs of rule 12 of the standards against the code and against the tests, as the step Correctness of the review method says.
 
 <!-- part chain -->
-Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use. A `must fix` is a fault that breaks the task, a later task, the build or a test. A criterion that no test proves is a `must fix` too. Give each other point as a `should fix` in one line. If you find only `should fix` points, the worker fixes them and no second review follows, so name each one exactly.
+Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use.
+- A `must fix` is a fault that breaks the task, a later task, the build or a test. A criterion that no test proves is a `must fix` too.
+- Give each other point as a `should fix` in one line.
+- If you find only `should fix` points, the worker fixes them and no second review follows. So name each one exactly.
 
 <!-- part join -->
 ## The group that this task joins
 
-This task joins the tasks {TASKS} of the plan. Their changes and this one together: `git diff {BASE} HEAD`. The changes of other tasks that were merged in that time can show up too. Each task of the group had its own review, so do not review each part again. Look for problems between the parts: the same code written twice, a call that does not match a signature, a name, a format or a setting that differs between parts, and two parts that disagree about behavior. Give each such problem as a finding.
+This task joins the tasks {TASKS} of the plan. `git diff {BASE} HEAD` shows their changes and this one together. The changes of other tasks that were merged in that time can show up too. Each task of the group had its own review, so do not review each part again. Look for problems between the parts, and give each one as a finding:
+- the same code written twice,
+- a call that does not match a signature,
+- a name, a format or a setting that differs between parts,
+- two parts that disagree about behavior.
 
 <!-- part checklist -->
 ## Lines of the checklist of this task

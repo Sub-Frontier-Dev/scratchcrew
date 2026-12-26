@@ -23,7 +23,7 @@ Your main question is: do the tests of the change prove its acceptance criteria?
 2. Read the test, and ask if it would fail if the behavior were wrong. If it would not, write a `must fix`.
    - Answer by reading: the test fails on the code of before the change if it asserts the value that the change fixes, with an input that reaches the changed line. Do not trace the old code or a run of the test by hand.
    - If reading cannot tell, write a `should fix` that names the test and why reading cannot tell.
-3. Try the inputs of rule 12 of the standards against the code and against the tests, as the step Correctness of the review method says.
+3. Try the inputs of rule 12 of the standards, the inputs that break code often, against the code and against the tests. One input that fails is a finding for its kind. Then go on to the next kind.
 
 <!-- part chain -->
 Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use.

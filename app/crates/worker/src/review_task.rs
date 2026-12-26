@@ -289,7 +289,7 @@ mod tests {
         for text in [&full, &plain] {
             assert!(text.contains("Review only this change.") && text.contains("ask if it would fail if the behavior were wrong."), "the method is in every review task: {text}");
         }
-        assert!(full.contains("This task joins the tasks 2, 3 of the plan. Their changes and this one together: `git diff abc123 HEAD`."));
+        assert!(full.contains("This task joins the tasks 2, 3 of the plan. `git diff abc123 HEAD` shows their changes and this one together."));
         assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));
         assert!(full.contains("Use `{REPORT}` as a name."), "a value is not filled again");
         assert!(full.contains("\n\nOther tasks or the end of the run wait for this review") && !plain.contains("wait for this review"), "{full}");

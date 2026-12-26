@@ -60,13 +60,19 @@ fn change(work: &Path, repo: &Path, base: Option<&str>) -> Result<i32> {
     printed(scratchcrew_worker::change::of(repo, work, base).and_then(|change| Ok(serde_json::to_string(&change)? + "\n")))
 }
 
-/// Gives the note of a hook to crewhand. A note without a text is not sent: a worker gains nothing
-/// from an empty message, and the warning about its cause is on standard error already.
-fn send(answer: &scratchcrew_index::index::notes::Answer) -> Result<()> {
-    if !answer.note.trim().is_empty() {
-        println!("{}", serde_json::to_string(answer)?);
+/// The tool call that an `after_tool` hook judges, from standard input.
+fn tool_call() -> Result<scratchcrew_index::index::notes::Input> {
+    serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")
+}
+
+/// Gives the note of a hook to crewhand, and the exit status of the hook. A note without a text is
+/// not sent: a worker gains nothing from an empty message, and the warning about its cause is on
+/// standard error already.
+fn send(answer: Option<scratchcrew_index::index::notes::Answer>) -> Result<i32> {
+    if let Some(answer) = answer.filter(|answer| !answer.note.trim().is_empty()) {
+        println!("{}", serde_json::to_string(&answer)?);
     }
-    Ok(())
+    Ok(0)
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -233,7 +239,7 @@ fn hook(action: &HookAction) -> Result<i32> {
             Ok(0)
         }
         HookAction::AfterTool { worker_dir, run, repo, runner } => {
-            let input: scratchcrew_index::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
+            let input = tool_call()?;
             let setup = scratchcrew_index::index::notes::Setup {
                 scratchcrew: scratchcrew_base::procs::own_program().context("cannot find the program scratchcrew")?,
                 worker_dir: worker_dir.clone(),
@@ -242,34 +248,18 @@ fn hook(action: &HookAction) -> Result<i32> {
                 run: scratchcrew_base::run_dir::RunDir(run.clone()),
                 runner: runner.clone(),
             };
-            if let Some(answer) = scratchcrew_index::index::notes::after_tool(&setup, &input)? {
-                send(&answer)?;
-            }
-            Ok(0)
+            send(scratchcrew_index::index::notes::after_tool(&setup, &input)?)
         }
         HookAction::Answers { worker_dir, run, answers, task, role } => {
             let run = scratchcrew_base::run_dir::RunDir(run.clone());
-            if let Some(answer) = scratchcrew_worker::plan_change::after_tool(&run, worker_dir, answers, (*task, role))? {
-                send(&answer)?;
-            }
-            Ok(0)
+            send(scratchcrew_worker::plan_change::after_tool(&run, worker_dir, answers, (*task, role))?)
         }
         HookAction::Lookups { worker_dir, run } => {
-            let input: scratchcrew_index::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
             let layout = scratchcrew_sandbox::cache_layout::Layout::new(&scratchcrew_base::paths::cache_dir()?);
             let run = scratchcrew_base::run_dir::RunDir(run.clone());
-            if let Some(answer) = scratchcrew_index::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &input)? {
-                send(&answer)?;
-            }
-            Ok(0)
+            send(scratchcrew_index::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &tool_call()?)?)
         }
-        HookAction::Web { worker_dir } => {
-            let input: scratchcrew_index::index::notes::Input = serde_json::from_reader(std::io::stdin()).context("a tool call of an after_tool hook as JSON on standard input")?;
-            if let Some(answer) = scratchcrew_index::web_note::after_tool(worker_dir, &input, scratchcrew_web::reach::report_of_worker)? {
-                send(&answer)?;
-            }
-            Ok(0)
-        }
+        HookAction::Web { worker_dir } => send(scratchcrew_index::web_note::after_tool(worker_dir, &tool_call()?, scratchcrew_web::reach::report_of_worker)?),
     }
 }
 

@@ -6,7 +6,11 @@ The plan met these targets before the review, and the revised plan must meet the
 
 {TARGETS}
 
-Fix a finding in the task that it belongs to. A finding is no reason for a new task: add a task only if no task of the plan can hold the fix, and only within the targets. The one exception is a finding that asks to split a task: the target of the tasks above already counts one more task for each such task. Judge it by the pieces of the ticket that the finding quotes. Split the task along them if they are more work than its timebox. If they are not, keep the task and write the reason into the row of the finding, with the pieces that you count and the minutes that you give each.
+Fix a finding in the task that it belongs to. A finding is no reason for a new task. Add a task only if no task of the plan can hold the fix, and only within the targets.
+
+The one exception is a finding that asks to split a task. The target of the tasks above already counts one more task for each such task. Judge the finding by the pieces of the ticket that it quotes:
+- If they are more work than its timebox, split the task along them.
+- If they are not, keep the task and write the reason into the row of the finding, with the pieces that you count and the minutes that you give each.
 
 Write again only the sections that you change, not the whole plan. Write each section in full, from its `## ` heading to its end. A ticket has all the fields of its role.
 

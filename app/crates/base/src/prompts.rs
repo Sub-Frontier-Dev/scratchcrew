@@ -234,13 +234,13 @@ mod tests {
     #[test]
     fn main_jobs_are_inline() {
         let reviewer = load(&shipped(), "reviewer").unwrap();
-        assert!(reviewer.text.contains("# Reviewing a change"));
+        assert!(reviewer.text.contains("# The review method"));
         assert!(!reviewer.text.contains("name: reviewing-changes"));
         assert!(reviewer.skills.is_empty());
         let task = load(&shipped(), "task-reviewer").unwrap();
-        assert!(task.text.contains("# Reviewing a change") && !task.text.contains("## This review"), "the task of a task reviewer says what it checks");
+        assert!(task.text.contains("# The review method") && !task.text.contains("## This review"), "the task of a task reviewer says what it checks");
         let last = load(&shipped(), "final-reviewer").unwrap();
-        assert!(last.text.contains("# Reviewing a change") && last.text.contains("## This review: the final review") && last.text.contains("## Run the product"));
+        assert!(last.text.contains("# The review method") && last.text.contains("## This review: the final review") && last.text.contains("## Run the product"));
         assert!(reviewer.text.contains("## This review: the merged work of an iteration"));
         for name in ["plan-reviewer", "reviewer-alternative"] {
             assert!(load(&shipped(), name).unwrap().text.contains("## This review: a plan"), "{name}");

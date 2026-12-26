@@ -3,7 +3,7 @@ name: reviewing-changes
 description: Reviews a diff for design, bugs, unsafe input handling, tests, readability, comments and fit with the existing code and its rules. Use it before you report your own change, or on request of a task.
 ---
 
-# Reviewing a change
+# The review method
 
 The goal of a review is that the code gets better, not that it gets perfect. Approve a change that clearly improves the code and has no serious problem. Do not hold it back for taste.
 

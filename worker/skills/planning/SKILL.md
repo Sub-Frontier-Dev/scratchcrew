@@ -3,7 +3,7 @@ name: planning
 description: Turns a goal into short tasks for a much smaller model, with exact names, steps, examples and a check. Use it for work that is too large for one change, and for a task that asks for a plan.
 ---
 
-# Planning
+# The planning method
 
 The workers who read your tasks are small models. They read well and follow short, clear steps. They do not plan on their own. If a task leaves a gap, they guess, and the guess is often wrong. So you do all the thinking in the plan. The worker only does the typing.
 

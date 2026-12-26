@@ -5,6 +5,6 @@ Several workers built parts of the work, and all parts are merged. Each part had
 2. Check that the parts fit together: names, signatures, formats, settings, and what they say about the same behavior.
 3. Look for the same code in two parts.
 
-Then follow the method of the section `# Reviewing a change` below.
+Then follow the review method below.
 
 Do not build, and do not run tests or the product, unless your task has a section `Run the product`.

@@ -188,7 +188,7 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
         How::Blocked { waits_for: waits_for() }
     } else if scratchcrew_worker::delegate::unserved(exit) {
         How::NoService
-    } else if exit == state::AT_LIMIT {
+    } else if exit == scratchcrew_worker::delegate::LIMIT_REACHED {
         How::AtLimit
     } else if exit == 0 && done {
         How::Done
@@ -201,6 +201,7 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
 mod tests {
     use super::*;
     use report::Status;
+    use scratchcrew_worker::delegate::LIMIT_REACHED;
 
     #[test]
     fn each_end_of_a_worker_is_one_variant_and_the_order_of_the_signs_decides() {
@@ -217,15 +218,15 @@ mod tests {
             (0, true, Some(Status::Handover), handover),
             (1, false, Some(Status::Handover), How::Unfinished),
             (unserved, false, Some(Status::Handover), How::NoService),
-            (state::AT_LIMIT, false, Some(Status::Handover), How::AtLimit),
+            (LIMIT_REACHED, false, Some(Status::Handover), How::AtLimit),
             (0, false, Some(Status::Blocked), blocked.clone()),
             (1, false, Some(Status::Blocked), blocked.clone()),
             (unserved, false, Some(Status::Blocked), blocked.clone()),
-            (state::AT_LIMIT, true, Some(Status::Blocked), blocked),
+            (LIMIT_REACHED, true, Some(Status::Blocked), blocked),
             (unserved, false, None, How::NoService),
             (unserved, true, Some(Status::Done), How::NoService),
-            (state::AT_LIMIT, false, None, How::AtLimit),
-            (state::AT_LIMIT, true, Some(Status::Done), How::AtLimit),
+            (LIMIT_REACHED, false, None, How::AtLimit),
+            (LIMIT_REACHED, true, Some(Status::Done), How::AtLimit),
         ];
         for (exit, done, status, expected) in table {
             assert_eq!(how(exit, done, status, "the report", || vec![4]), expected, "exit {exit}, done {done}, status {status:?}");

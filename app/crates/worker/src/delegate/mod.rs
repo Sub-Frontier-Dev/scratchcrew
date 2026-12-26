@@ -17,7 +17,7 @@ mod settings;
 pub mod shell;
 mod stop;
 pub mod turns;
-pub use turns::{ACCOUNT_REFUSED, NO_SERVICE, unserved};
+pub use turns::{ACCOUNT_REFUSED, LIMIT_REACHED, NO_SERVICE, unserved};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

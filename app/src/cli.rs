@@ -487,6 +487,12 @@ pub(crate) enum HookAction {
         #[arg(long)]
         run: PathBuf,
     },
+    /// The note after a command that only reads or searches files: {"note": ...}, or nothing
+    ShellReads {
+        /// The folder of the harness files of scratchcrew, for the text of the note
+        #[arg(long)]
+        worker_dir: PathBuf,
+    },
     /// The note after a command that failed on the closed way to the web: {"note": ...}, or nothing
     Web {
         /// The folder of the harness files of scratchcrew, for the signs and the text of the note

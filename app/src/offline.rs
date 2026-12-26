@@ -259,6 +259,7 @@ fn hook(action: &HookAction) -> Result<i32> {
             let run = scratchcrew_base::run_dir::RunDir(run.clone());
             send(scratchcrew_index::lookups::after_tool(&run, worker_dir, &[layout.lib(), layout.src()], &tool_call()?)?)
         }
+        HookAction::ShellReads { worker_dir } => send(scratchcrew_index::shell_note::after_tool(worker_dir, &tool_call()?)?),
         HookAction::Web { worker_dir } => send(scratchcrew_index::web_note::after_tool(worker_dir, &tool_call()?, scratchcrew_web::reach::report_of_worker)?),
     }
 }

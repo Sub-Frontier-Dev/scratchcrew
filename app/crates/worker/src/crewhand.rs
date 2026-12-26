@@ -656,6 +656,9 @@ fn hooks(s: &Setup, worker_dir: &Path, run: &RunDir) -> Result<Vec<Hook>> {
     // A command can go to the web on its own way, past the web tools.
     let command = vec![scratchcrew.clone(), "hook".into(), "web".into(), "--worker-dir".into(), worker_dir.display().to_string()];
     hooks.push(Hook { event: HookEvent::AfterTool, command, tools: vec!["bash".into(), "job_output".into()], timeout_secs: LOOKUP_SECONDS, helpers: true });
+    // A command that only reads or searches files gets the name of the file tool for that job.
+    let command = vec![scratchcrew.clone(), "hook".into(), "shell-reads".into(), "--worker-dir".into(), worker_dir.display().to_string()];
+    hooks.push(Hook { event: HookEvent::AfterTool, command, tools: vec!["bash".into()], timeout_secs: LOOKUP_SECONDS, helpers: true });
     // The note after a run of lookups is for the main agent alone, as lookups are the job of its
     // helpers. A worker without helpers has no one to give them to.
     if !scratchcrew_index::lookups::helper_tools(&run.crewhand_models()).is_empty() {

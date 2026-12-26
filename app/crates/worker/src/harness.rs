@@ -353,13 +353,14 @@ mod tests {
     fn hooks_and_tools_follow_the_switches_the_role_and_the_room() {
         let run = run_dir("none\n");
         let both = |w: &Worker, s: &Switches| parts(w, s).unwrap();
-        // The fence, and the note after a command that failed on the closed web. The last after_tool
-        // hook of a worker of a task brings the plan changes of the planner.
-        let fence = || vec!["before_tool".to_string(), "after_tool".into()];
+        // The fence, the note after a command that failed on the closed web, and the note after a
+        // command that only reads files. One more after_tool hook of a worker of a task brings the
+        // plan changes of the planner.
+        let fence = || vec!["before_tool".to_string(), "after_tool".into(), "after_tool".into()];
         let with_answers = || fence().into_iter().chain(["after_tool".to_string()]).collect::<Vec<_>>();
         assert_eq!(both(&worker(&run, "coder"), &switches()), (with_answers(), vec!["ask_planner".into()]), "no code tools, no index notes");
         std::fs::write(run.join("code-tools"), "short").unwrap();
-        let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into(), "after_tool".into()];
+        let notes = vec!["before_tool".to_string(), "before_tool".into(), "after_tool".into(), "after_tool".into(), "after_tool".into()];
         let with_changes: Vec<String> = notes.iter().cloned().chain(["after_tool".to_string()]).collect();
         assert_eq!(both(&worker(&run, "reviewer"), &switches()), (with_changes, vec![]), "a role that only reads asks no planner, and hears of its answers");
         let no_plan = Worker { plan: None, ..worker(&run, "senior") };

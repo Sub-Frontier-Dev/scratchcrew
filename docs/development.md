@@ -60,7 +60,7 @@ The folder `app` is a Cargo workspace. Each crate is one responsibility: a group
 | `web` | browser, fetch, reach, search | base, config |
 | `webcache` | source_fetch, webcache | base, config |
 | `sandbox` | cache_layout, fence, named, own_cache, room, sandbox, sandbox_containers, sandbox_net, sandbox_run | base, config |
-| `index` | index, lookups, web_note | base, config, web, sandbox |
+| `index` | index, lookups, shell_note, web_note | base, config, web, sandbox |
 | `providers` | providers | base, config, web, index |
 | `docs` | docs | base, config, web, index, providers |
 | `setup` | setup | base, config, index, providers, docs |
@@ -138,6 +138,7 @@ Some rules need no model. They know no language or framework.
 | The code tools of `scratchcrew serve` | Add a note to an answer that depends on a file that the graph program could parse only in part, with the lines to read |
 | The web tools of `scratchcrew serve` | Answer at once while the same failure of several sites or searches shows that the [web does not answer](web-tools.md#when-the-web-does-not-answer). The first message of a worker names such tools. |
 | `after_tool` hook `scratchcrew hook web` | While the way to the web is closed, adds a note after a command whose output shows a failed request |
+| `after_tool` hook `scratchcrew hook shell-reads` | Adds a note after a command that only shows a file or searches files, which names the `read` or the `grep` tool |
 | The run hook of the user, `run` of `[hooks]` | A program that hears of each escalation, each merged task and the end of a run. It runs beside the run with a time limit, and a failure is a warning. |
 | Hooks of the user, `[[hooks.worker]]` | The hooks of crewhand that a user adds for the workers of some roles. They come before the hooks of scratchcrew, and the `before_tool` hook of the sandbox judges each call that they correct. |
 | `worker/checks/comments.py` | Flags a change with many comments, comments that tell history or name a task or a line of the checklist, and a name or a text of the code that holds a line of the checklist |

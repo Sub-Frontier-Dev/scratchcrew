@@ -399,7 +399,11 @@ fn a_worker_with_helpers_gets_the_note_after_a_run_of_lookups_for_its_main_agent
     let last = hooks.last().unwrap();
     let command = json!(["/bin/scratchcrew", "hook", "lookups", "--worker-dir", shipped().display().to_string(), "--run", run.display().to_string()]);
     assert_eq!((&last["event"], &last["command"], &last["helpers"]), (&json!("after_tool"), &command, &json!(false)));
-    assert_eq!(hooks.len(), 3, "the fence, the note on the closed web and the note on lookups, without the code index: lookups of the web count too");
+    assert_eq!(
+        hooks.len(),
+        4,
+        "the fence, the notes on the closed web and on a command that only reads files, and the note on lookups, without the code index: lookups of the web count too"
+    );
 }
 
 #[test]
@@ -486,7 +490,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     assert!(run.join("tmp/.var-tmp").is_dir());
     assert!(part["sandbox"]["own_places"].as_array().unwrap().contains(&json!("/home/u")));
 
-    assert_eq!(hooks.len(), 4, "a coder without helpers gets no note after a run of lookups");
+    assert_eq!(hooks.len(), 5, "a coder without helpers gets no note after a run of lookups");
 
     std::fs::write(run.join("code-tools"), "none").unwrap();
     let r = Worker { mode: Mode::ReadOnly, sandboxed: false, tmp: None, hard_limit: None, ..worker(&run, "reviewer") };
@@ -504,7 +508,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     let part = serde_json::to_value(super::worker(&s).unwrap()).unwrap();
     assert_eq!(part["permission"], "read-only");
     let hooks: Vec<&Value> = part["hooks"].as_array().unwrap().iter().map(|h| &h["command"][2]).collect();
-    assert_eq!(hooks, [&json!("call"), &json!("web")], "only the fence and the note on the closed web");
+    assert_eq!(hooks, [&json!("call"), &json!("web"), &json!("shell-reads")], "only the fence and the notes after a command");
     assert_eq!(part["tools"], json!([]));
     assert_eq!(part["sandbox"]["runner"], "auto");
     assert!(part["sandbox"].get("var_tmp_dir").is_none() && part["limits"].get("turn_timeout_secs").is_none());

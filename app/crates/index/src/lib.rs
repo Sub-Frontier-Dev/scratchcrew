@@ -16,4 +16,5 @@
 
 pub mod index;
 pub mod lookups;
+pub mod shell_note;
 pub mod web_note;

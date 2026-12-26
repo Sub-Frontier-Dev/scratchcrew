@@ -284,11 +284,16 @@ impl Provider for Go {
         if let Some(build) = &at.build_in
             && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
+            // A module of the repository whose download fails does not stop the downloads of the others.
+            let mut failed = Vec::new();
             for manifest in files::find(build, &SKIP, files::DEPTH, &|n| n == "go.mod")? {
                 let done = tool::run(Command::new(go()).args(["mod", "download"]).current_dir(manifest.parent().unwrap_or(build)))?;
                 if !done.status.success() {
-                    bail!("go mod download failed: {}", tool::lines(&done).join("\n"));
+                    failed.push(tool::lines(&done).join("\n"));
                 }
+            }
+            if !failed.is_empty() {
+                bail!("go mod download failed: {}", failed.join("\n"));
             }
         }
         let cache = module_cache()?;

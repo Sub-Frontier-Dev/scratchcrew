@@ -520,15 +520,23 @@ impl Indexer {
     }
 
     /// All libraries of a repository, as the providers see them. The second list holds
-    /// the providers that failed.
+    /// the providers that failed. One that failed with the build tool is asked again without it, so its
+    /// libraries can be in the first list too.
     pub async fn libraries(&self, tree: &Path, build_in: Option<&Path>) -> (Vec<Library>, Vec<String>) {
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let (mut all, mut problems) = (Vec::new(), Vec::new());
         for program in self.providers.find() {
-            match provider::list(&program, tree, &self.call(&program, tree, build_in).await).await {
-                Ok(found) => all.extend(found),
-                Err(e) => problems.push(format!("provider {}: {e:#}", program.name())),
+            let mut listed = provider::list(&program, tree, &self.call(&program, tree, build_in).await).await;
+            if let Err(e) = &listed {
+                problems.push(format!("provider {}: {e:#}", program.name()));
+                // The build tool can be what failed, for example because of a download. What the computer
+                // has already is still a list.
+                if build_in.is_some() {
+                    listed = provider::list(&program, tree, &self.call(&program, tree, None).await).await;
+                }
             }
+            // The first failure is the cause, so a second one says nothing new.
+            all.extend(listed.unwrap_or_default());
         }
         // Two parts of a repository can name the same library.
         all.sort_by_key(|l| (l.project(), !l.direct, l.missing.is_some()));

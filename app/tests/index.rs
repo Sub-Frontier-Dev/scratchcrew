@@ -712,6 +712,29 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
 }
 
 #[tokio::test]
+async fn a_provider_that_fails_with_the_build_tool_still_lists_what_the_computer_has() {
+    let (repo, graph, providers, cache) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
+    let library = |name: &str| format!(r#"echo '{{"ecosystem":"x","name":"{name}","version":"1","direct":true}}'"#);
+    let with_build = |then: &str| format!("#!/bin/sh\n[ \"$1\" = list ] || exit 0\nif [ -n \"$SCRATCHCREW_BUILD_IN\" ]; then {then}; fi\n");
+    providers.program("download", &format!("{}{}\n", with_build("echo 'no network' >&2; exit 1"), library("kept")));
+    providers.program("broken", &format!("{}{}\n", with_build("echo 'no JSON'; exit 0"), library("read")));
+    providers.program("gone", "#!/bin/sh\n[ \"$1\" = list ] || exit 0\necho \"${SCRATCHCREW_BUILD_IN:+with the build tool}\" >&2\nexit 1\n");
+    providers.program("well", &format!("#!/bin/sh\n[ \"$1\" = list ] || exit 0\n{}\n", library("other")));
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
+    let (libraries, problems) = indexer.libraries(&repo, Some(&repo)).await;
+    let names: Vec<&str> = libraries.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["kept", "other", "read"]);
+    // Each failure is told once, with its first cause, so that a later start makes the list again.
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    for cause in ["provider download: no network", "provider broken: ", "provider gone: with the build tool"] {
+        assert_eq!(problems.iter().filter(|p| p.starts_with(cause)).count(), 1, "{cause}: {problems:?}");
+    }
+    let catalog = indexer.build(&repo, &[], Some(&repo)).await.unwrap();
+    assert_eq!(catalog.problems, problems);
+    assert_eq!(catalog.libraries.len(), 3);
+}
+
+#[tokio::test]
 async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() {
     for for_workers in [true, false] {
         if for_workers && !bwrap_works() {

@@ -71,8 +71,9 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio-rustls = "0.26"
 
-# Without debug information a build is much smaller and faster, and a panic still names its file and
-# line. For a debugger, set CARGO_PROFILE_DEV_DEBUG=full for one build.
+# Without debug information a build is much smaller and faster. A panic still names its file and
+# line, but a backtrace shows the names of functions alone. For its lines or for a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=full for one build.
 [profile.dev]
 debug = "none"
 

@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A new commit of a pull request ends the run of the commit before it. Each other run goes to its end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -42,7 +47,19 @@ jobs:
           over=$(git ls-files '*.rs' | xargs wc -l | awk '$2 != "total" && $1 > 1000 { print $2 " has " $1 " lines" }')
           [ -z "$over" ] || { echo "::error::a Rust file is over 1000 lines: $over"; exit 1; }
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked --no-fail-fast
+      - name: Install cargo-nextest
+        # It runs the tests of all test programs at the same time. cargo test runs one program after the other.
+        env:
+          NEXTEST_VERSION: 0.9.154
+          NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+        run: |
+          name="cargo-nextest-$NEXTEST_VERSION"
+          curl -sSfL -o "$RUNNER_TEMP/nextest.tar.gz" "https://github.com/nextest-rs/nextest/releases/download/$name/$name-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin" cargo-nextest
+      - run: cargo nextest run --locked --no-fail-fast
+      # nextest runs no example of a doc comment.
+      - run: cargo test --doc --locked
 
   dependencies:
     name: Licenses, advisories and sources of the crates
@@ -106,32 +123,52 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bubblewrap passt zstd git python3
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install the Rust toolchain of crewhand
-        run: cd crewhand && rustup toolchain install --profile minimal --no-self-update
+      - name: Name the state of the worker harness
+        id: crewhand-commit
+        run: echo "commit=$(git -C crewhand rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+      - name: Get the finished worker harness of this state
+        id: crewhand-program
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crewhand/target/release/crewhand
+          key: crewhand-ubuntu-24.04-${{ steps.crewhand-commit.outputs.commit }}
+      - name: Build crewhand
+        if: steps.crewhand-program.outputs.cache-hit != 'true'
+        run: rustup toolchain install --profile minimal --no-self-update && cargo build --release --locked
+        working-directory: crewhand
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            app
-            crewhand
-      - name: Build crewhand
-        run: cargo build --release --locked
-        working-directory: crewhand
+          workspaces: app
       - name: Build scratchcrew
-        run: cargo build --release --locked
+        # A development build, because it builds much faster. The release workflow makes the release build.
+        run: cargo build --locked
         working-directory: app
       - name: Run the scripts
-        # The scripts use a fake model server, so they need no real model.
+        # The scripts use a fake model server, so they need no real model. Each has its own folder and
+        # ports, and mostly waits, so four run at a time. The output of a script comes in one piece, and
+        # the scripts that failed come last.
         env:
           CREWHAND_BIN: ${{ github.workspace }}/crewhand/target/release/crewhand
-          SCRATCHCREW_BIN: ${{ github.workspace }}/app/target/release/scratchcrew
+          SCRATCHCREW_BIN: ${{ github.workspace }}/app/target/debug/scratchcrew
         run: |
           git config --global user.name ci
           git config --global user.email ci@localhost
-          for script in worker/tests/*.sh; do
-            case "$script" in
-              */lib.sh | */model.sh | *-lib.sh) continue ;;
-            esac
+          scripts="$RUNNER_TEMP/scripts" passed="$RUNNER_TEMP/passed" failed="$RUNNER_TEMP/failed"
+          mkdir "$passed" "$failed"
+          find worker/tests -maxdepth 1 -name '*.sh' ! -name lib.sh ! -name model.sh ! -name '*-lib.sh' -printf '%f\n' | sort >"$scripts"
+          xargs -P 4 -I{} bash -c 'bash "worker/tests/$1" >"$3/$1" 2>&1 && mv "$3/$1" "$2/"' _ {} "$passed" "$failed" <"$scripts" || true
+          while read -r script; do
+            [ -e "$passed/$script" ] || continue
             echo "::group::$script"
-            bash "$script"
+            cat "$passed/$script"
             echo "::endgroup::"
-          done
+          done <"$scripts"
+          # A script that did not pass failed, also one that never started.
+          status=0
+          while read -r script; do
+            [ ! -e "$passed/$script" ] || continue
+            status=1
+            echo "::error::worker/tests/$script failed"
+            cat "$failed/$script" || true
+          done <"$scripts"
+          exit "$status"

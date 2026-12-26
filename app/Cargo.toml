@@ -71,6 +71,11 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio-rustls = "0.26"
 
+# Without debug information a build is much smaller and faster, and a panic still names its file and
+# line. For a debugger, set CARGO_PROFILE_DEV_DEBUG=full for one build.
+[profile.dev]
+debug = "none"
+
 # The fixed rules of the code, beside the default lints of clippy. CI refuses each hit.
 # .agents/skills/rust/SKILL.md gives the reason of each rule. clippy.toml holds what tests may do.
 [workspace.lints.rust]

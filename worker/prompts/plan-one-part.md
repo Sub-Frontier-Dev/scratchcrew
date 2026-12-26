@@ -19,4 +19,4 @@ The ticket has all the fields of its role in the planning method. A script check
 
 The script also refuses a plan of more than {MOST_PLAN_LINES} lines.
 
-If the work does not fit one task in {MOST_MINUTES} minutes, write each task that it needs, with its timebox. The script then asks you for the skeleton of a plan of several parts.
+If the work is larger than one task of the size {MOST_SIZE}, write each task that it needs, with its size. The script then asks you for the skeleton of a plan of several parts.

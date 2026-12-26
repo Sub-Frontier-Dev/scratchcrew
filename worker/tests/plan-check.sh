@@ -61,12 +61,12 @@ expect "$dir/chain.md" 'The longest chain of `Depends on` has 6 of 6 tasks: 1 ->
 sed -i '0,/Goal: g (C1)./s//Goal: g (C1, C2)./' "$dir/wide.md"
 "$scratchcrew" plan check "$dir/wide.md" "$dir/checklist.md" >"$dir/out" || fail "a wide plan has errors: $(cat "$dir/out")"
 grep -qF -- '- shape: 8 tasks in 3 levels of 1, 6, 1 tasks. Roles: coder 7, senior 1.' "$dir/out" || fail "no shape line: $(cat "$dir/out")"
-# A senior ticket with many files and a coder ticket with a long timebox get warnings.
-{ ticket 1 'senior, about 40 minutes' none | sed 's/^Use: u$/Constraints: c/; s/^Change: create `src\/a[0-9]*.x`.$/Change:\n- `a\/1.x`\n- `a\/2.x`\n- `a\/3.x`\n- `a\/4.x`\n- `a\/5.x`\n- `a\/6.x`\n- `a\/7.x`\n- `a\/8.x`\n- `a\/9.x`/'; ticket 2 'coder, about 50 minutes' 'Task 1'; } >"$dir/big.md"
+# A senior ticket with many files and a coder ticket of the size L get warnings.
+{ ticket 1 'senior, size L' none | sed 's/^Use: u$/Constraints: c/; s/^Change: create `src\/a[0-9]*.x`.$/Change:\n- `a\/1.x`\n- `a\/2.x`\n- `a\/3.x`\n- `a\/4.x`\n- `a\/5.x`\n- `a\/6.x`\n- `a\/7.x`\n- `a\/8.x`\n- `a\/9.x`/'; ticket 2 'coder, size L' 'Task 1'; } >"$dir/big.md"
 "$scratchcrew" plan check "$dir/big.md" >"$dir/out" || true
 grep -q 'warning: Task 1: a senior ticket that changes 9 files' "$dir/out" || fail "no warning for a large senior ticket: $(cat "$dir/out")"
-grep -q 'warning: Task 2: a timebox of 50 minutes' "$dir/out" || fail "no warning for a long timebox: $(cat "$dir/out")"
-! grep -q 'Task 1: a timebox' "$dir/out" || fail "a senior timebox of 40 minutes got a warning: $(cat "$dir/out")"
+grep -q 'warning: Task 2: the size L. A coder ticket has at most the size M' "$dir/out" || fail "no warning for a large coder ticket: $(cat "$dir/out")"
+! grep -q 'Task 1: the size' "$dir/out" || fail "a senior ticket of the size L got a warning: $(cat "$dir/out")"
 # A join names its group in `Joins`, and its `Depends on` names the same tasks.
 { cat "$dir/wide.md"; printf 'Joins: Tasks 2 and 9\n'; } >"$dir/joins.md"
 expect "$dir/joins.md" 'Task 8: `Joins` names task 9, which its `Depends on` does not name.'

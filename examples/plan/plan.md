@@ -4,7 +4,7 @@ none
 
 ## Task 1: Counting function
 
-Role: senior, about 20 minutes. It sets up the project and the function that the other tasks use.
+Role: senior, size M. It sets up the project and the function that the other tasks use.
 Goal: `wcount/counting.py` has `top_words(text, limit)`, and `python3 -m unittest` runs its tests.
 Read first: `goal.md`.
 Constraints: Python standard library only. Do not write the command line.
@@ -17,7 +17,7 @@ Depends on: none.
 
 ## Task 2: Command line
 
-Role: coder, about 15 minutes. One small file that calls the function of task 1.
+Role: coder, size S. One small file that calls the function of task 1.
 Goal: `python3 -m wcount FILE` prints the words, and `--top N` sets how many.
 Read first: `wcount/counting.py`.
 Use: `argparse` and `sys` from the standard library, and `top_words` of task 1.
@@ -37,7 +37,7 @@ Depends on: Task 1.
 
 ## Task 3: Readme
 
-Role: coder, about 10 minutes. One short document. It does not need the command line code.
+Role: coder, size S. One short document. It does not need the command line code.
 User documentation: yes
 Goal: `README.md` shows how to run `wcount` and how to run its tests.
 Read first: `goal.md`.

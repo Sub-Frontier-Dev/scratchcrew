@@ -38,9 +38,9 @@ fn the_fixed_in_cell_names_a_task_only_after_the_word_task() {
 
 use super::*;
 
-const GOOD: &str = "# Plan\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\n**Role:** senior, about 40 minutes.\n**Goal:** the build (C1).\n**Read first:** `SPEC.md`\n\
+const GOOD: &str = "# Plan\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\n**Role:** senior, size L.\n**Goal:** the build (C1).\n**Read first:** `SPEC.md`\n\
     **Constraints:** none\n**Acceptance criteria:**\n1. The build runs.\n**Check:** `make test`\n**Depends on:** none\n\n\
-    ## Task 2: Part\n\nRole - coder, about 20 minutes\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
+    ## Task 2: Part\n\nRole - coder, size S\nGoal: one part (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n\
     - `src/a.txt`: add a line\n- `src/b.txt` with `-x`\n```\n- `src/c.txt`\n```\nSteps:\n1. Write.\n2. Test.\n\
     Acceptance criteria:\n1. It works.\nCheck: `test -f a.txt`\nDepends on: Task 1\n";
 
@@ -58,7 +58,11 @@ fn a_plan_for_a_checklist_lists_its_chosen_values() {
 fn a_good_plan_has_no_errors() {
     let found = check(GOOD, Some("- C1 the build\n| C2 | a part |\n"));
     assert_eq!((found.errors.clone(), found.warnings.clone()), (vec![], vec![]), "{found:?}");
-    assert!(found.shape.starts_with("2 tasks in 2 levels of 1, 1 tasks. Roles: coder 1, senior 1. The longest path"), "{}", found.shape);
+    assert!(
+        found.shape.starts_with("2 tasks in 2 levels of 1, 1 tasks. Roles: coder 1, senior 1. The longest chain: tasks 1, 2. On average 1.0 workers are busy."),
+        "{}",
+        found.shape
+    );
     assert_eq!(found.report().1, 0);
 }
 
@@ -77,7 +81,7 @@ fn the_findings_name_the_tickets_with_errors_and_not_the_errors_of_the_whole_pla
 
 #[test]
 fn a_bad_plan_gives_each_error() {
-    let plan = "## Task 1: a\n\nRole: coder, about 50 minutes\nDepends on: Task 3, Task 1\nJoins: Task 2\nAcceptance criteria: works\n\n\
+    let plan = "## Task 1: a\n\nRole: coder, size L\nDepends on: Task 3, Task 1\nJoins: Task 2\nAcceptance criteria: works\n\n\
                 ## Task 2: b\n\nGoal: x\nDepends on: Task 9\n";
     let found = check(plan, Some("- [ ] C7 a line\n"));
     let all = found.errors.join("\n");
@@ -93,7 +97,7 @@ fn a_bad_plan_gives_each_error() {
     ] {
         assert!(all.contains(part), "{part} not in {all}");
     }
-    assert!(found.warnings.iter().any(|w| w.contains("a timebox of 50 minutes")), "{:?}", found.warnings);
+    assert!(found.warnings.iter().any(|w| w.contains("Task 1: the size L. A coder ticket has at most the size M. Cut it.")), "{:?}", found.warnings);
     assert_eq!(found.report().1, ERRORS);
     assert_eq!(check("# Plan\n", None).errors, vec!["The plan has no section `## Task N`.".to_string()]);
     for (before, fence) in [("", "```markdown"), ("", "```"), ("Here is the plan.\n\n", "```md")] {
@@ -124,24 +128,14 @@ fn tasks_that_run_at_the_same_time_and_change_one_file_are_an_error() {
 }
 
 #[test]
-fn the_longest_path_counts_the_timeboxes() {
-    let task = |n: u64, role: &str, minutes: Option<u32>, depends: &[u64]| {
-        let mut t = PlanTask { number: n, role: role.into(), minutes, ..PlanTask::default() };
-        t.depends_named = depends.to_vec();
-        t.depends = depends.to_vec();
-        t
-    };
-    let tasks = vec![
-        task(1, "senior", Some(40), &[]),
-        task(2, "coder", Some(10), &[1]),
-        task(3, "coder", Some(10), &[2]),
-        task(4, "coder", Some(10), &[3]),
-        task(5, "senior", None, &[1]),
-        task(6, "coder", Some(20), &[5, 4]),
-    ];
-    let graph = plan::graph(&tasks);
-    assert_eq!(graph.longest_path(), (vec![1, 5, 6], 105));
-    assert_eq!(graph.work(), 40 + 10 + 10 + 10 + 45 + 20, "a task without a timebox counts with the usual one of its role");
+fn the_usual_time_of_a_task_follows_its_size_and_without_one_its_role() {
+    let task = |role: &str, size: Option<plan::Size>| PlanTask { number: 1, role: role.into(), size, ..PlanTask::default() };
+    assert_eq!(task("coder", Some(plan::Size::Small)).timebox(), 15);
+    assert_eq!(task("senior", Some(plan::Size::Medium)).timebox(), 30);
+    assert_eq!(task("coder", None).timebox(), 30, "a coder ticket without a size counts as M");
+    assert_eq!(task("frontend", None).timebox(), 30);
+    assert_eq!(task("senior", None).timebox(), 45, "a senior ticket without a size counts as L");
+    assert_eq!(task("", None).timebox(), 30, "a ticket without a role counts as a coder ticket");
 }
 
 #[test]
@@ -318,7 +312,7 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
     // A plan of `scratchcrew plan make` whose planner left out `Base: yes`, `Acceptance tests: yes`,
     // the identity of its rows and the section of the specification.
     let plan = "# Plan\n\n## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT` |\n\n## Task 1: Base\n\nRole: senior, because it is the base.\n\
-                Depends on: none\n\n## Task 2: Part\n\nRole: coder, about 20 minutes.\nDepends on: 1\n";
+                Depends on: none\n\n## Task 2: Part\n\nRole: coder, size M.\nDepends on: 1\n";
     let plan = &format!("{plan}\n{MORE_PARTS}\n## Task 11: Part\n\nRole: coder\nDepends on: 1\n");
     let checklist = Some("- C1 a line");
     let goal = check_for(plan, checklist, Purpose::Goal).errors.join("\n");
@@ -334,7 +328,7 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
 /// The plan of one bug fix as a planner writes it in the form of one part: one task, no line
 /// `Base: yes` and no data model, because the fix stores no data.
 const ONE_PART: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\n\
-    Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Fix\n\nRole: coder, about 25 minutes\nGoal: the fix (C1, C2).\n\
+    Shape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Fix\n\nRole: coder, size M\nGoal: the fix (C1, C2).\n\
     Read first: `a.txt`\nUse: nothing\nChange:\n- `src/a.txt`: change a line\nSteps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `make test`\nDepends on: none\n";
 
 #[test]
@@ -352,7 +346,7 @@ fn the_form_errors_of_a_small_fix_cannot_happen_in_a_plan_of_one_part_and_stay_f
     assert!(errors.contains(identity) && errors.contains(cases) && !errors.contains(base), "{errors}");
     // A plan of two tasks is no plan of one part, and a longer checklist makes a goal of several parts.
     let two = format!(
-        "{ONE_PART}\n## Task 2: More\n\nRole: coder, about 20 minutes\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/b.txt`: add a line\n\
+        "{ONE_PART}\n## Task 2: More\n\nRole: coder, size M\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/b.txt`: add a line\n\
          Steps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `make test`\nDepends on: Task 1\n"
     );
     let errors = check_for(&two, checklist, Purpose::OnePart).errors.join("\n");
@@ -360,29 +354,6 @@ fn the_form_errors_of_a_small_fix_cannot_happen_in_a_plan_of_one_part_and_stay_f
     assert_eq!(goal_purpose(&two, checklist), Purpose::Goal);
     assert_eq!(goal_purpose(ONE_PART, Some("- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n")), Purpose::Goal);
     assert_eq!(goal_purpose(ONE_PART, None), Purpose::Goal);
-}
-
-#[test]
-fn a_plan_of_a_goal_keeps_its_base_and_its_longest_path_short() {
-    let plan = |base: u32, part: u32| {
-        format!(
-            "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Task 1: Base\n\nRole: senior, about {base} minutes.\nBase: yes\nDepends on: none\n\n\
-             ## Task 2: Part\n\nRole: senior, about {part} minutes.\nDepends on: 1\n\n## Task 3: Acceptance\n\nRole: coder, about 20 minutes.\n\
-             Acceptance tests: yes\nDepends on: 1\n\n## Task 4: End\n\nRole: coder, about 20 minutes.\nDepends on: 2, 3\n"
-        )
-    };
-    let errors = |text: &str, checklist: Option<&str>| -> Vec<String> {
-        check(text, checklist).errors.into_iter().filter(|e| e.contains("is the base, with a timebox") || e.contains("The longest path")).collect()
-    };
-    let checklist = Some("- C1 a line");
-    assert!(errors(&plan(45, 45), checklist).is_empty(), "45 + 45 + 20 minutes");
-    let big_base = errors(&plan(90, 20), checklist);
-    assert!(big_base.len() == 1 && big_base[0].starts_with("Task 1 is the base, with a timebox of 90 minutes."), "{big_base:?}");
-    assert!(check(&plan(90, 20), checklist).tickets.contains(&1), "the correction asks for the ticket of the base");
-    let long = errors(&plan(45, 120), checklist);
-    assert!(long.len() == 1 && long[0].starts_with("The longest path by the timeboxes is about 185 minutes: tasks 1, 2, 4."), "{long:?}");
-    assert!(errors(&plan(90, 120).replace("Base: yes\n", ""), checklist).is_empty());
-    assert!(errors(&plan(90, 120), None).is_empty());
 }
 
 #[test]

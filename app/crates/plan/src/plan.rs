@@ -24,8 +24,8 @@ pub struct PlanTask {
     /// configure and start the product.
     pub documents: bool,
     pub check: Command,
-    /// The timebox of the `Role` line, such as "about 20 minutes".
-    pub minutes: Option<u32>,
+    /// The size of the `Role` line, such as "size M".
+    pub size: Option<Size>,
     pub lines: Vec<String>,
     /// Every task number of the `Depends on` field, also those that are not earlier.
     pub depends_named: Vec<u64>,
@@ -59,9 +59,6 @@ pub const FIELDS: [&str; 20] = [
 
 pub const ROLES: [&str; 3] = ["coder", "frontend", "senior"];
 
-/// The usual timebox of a coder or frontend ticket, and of a senior ticket, in minutes.
-pub const CODER_MINUTES: u32 = 30;
-pub const SENIOR_MINUTES: u32 = 45;
 /// The limits of a ticket: the files that a coder ticket changes, its steps, and the files of a
 /// senior ticket.
 pub const MOST_CODER_FILES: usize = 3;
@@ -70,8 +67,48 @@ pub const MOST_SENIOR_FILES: usize = 8;
 /// The most lines of a plan file. A longer plan is more work than one run should hold: its readers
 /// lose track of it, and a fault in it reaches more tasks.
 pub const MOST_PLAN_LINES: usize = 3000;
-/// The longest spike: a short senior task that checks facts that the design needs.
-pub const SPIKE_MINUTES: u32 = 30;
+/// The largest spike: a short senior task that checks facts that the design needs.
+pub const SPIKE_SIZE: Size = Size::Medium;
+
+/// The size of a task as its planner estimates it, like the size of a ticket in a sprint. It is a
+/// rough number for the reader of the plan and for the cut of the tasks. The shape of a plan is
+/// measured in tasks, never in sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Size {
+    Small,
+    Medium,
+    Large,
+}
+
+impl Size {
+    /// The size that a word names: its letter or its full word, in any case.
+    pub fn of(word: &str) -> Option<Size> {
+        match word.to_lowercase().as_str() {
+            "s" | "small" => Some(Size::Small),
+            "m" | "medium" => Some(Size::Medium),
+            "l" | "large" => Some(Size::Large),
+            _ => None,
+        }
+    }
+
+    pub fn letter(self) -> &'static str {
+        match self {
+            Size::Small => "S",
+            Size::Medium => "M",
+            Size::Large => "L",
+        }
+    }
+
+    /// The minutes that a work session of a task of this size usually stays below. The run looks
+    /// into a worker that takes much longer. No plan is measured by them.
+    pub fn minutes(self) -> u32 {
+        match self {
+            Size::Small => 15,
+            Size::Medium => 30,
+            Size::Large => 45,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PlanRole {
@@ -98,8 +135,12 @@ impl PlanRole {
         }
     }
 
-    pub fn minutes(self) -> u32 {
-        if self == PlanRole::Senior { SENIOR_MINUTES } else { CODER_MINUTES }
+    /// The largest size of a ticket of the role, which is also the size of a ticket that names none.
+    pub fn size(self) -> Size {
+        match self {
+            PlanRole::Coder | PlanRole::Frontend => Size::Medium,
+            PlanRole::Senior => Size::Large,
+        }
     }
 }
 
@@ -108,8 +149,9 @@ impl PlanTask {
         PlanRole::of(&self.role)
     }
 
+    /// The minutes that a work session of the task usually stays below, by its size.
     pub fn timebox(&self) -> u32 {
-        self.minutes.unwrap_or_else(|| self.plan_role().unwrap_or(PlanRole::Coder).minutes())
+        self.size.unwrap_or_else(|| self.plan_role().unwrap_or(PlanRole::Coder).size()).minutes()
     }
 
     /// The files that the task changes: its `Change` field, or for a senior ticket without one,
@@ -123,10 +165,7 @@ impl PlanTask {
 
 pub fn graph(tasks: &[PlanTask]) -> graph::Graph {
     graph::Graph::new(
-        tasks
-            .iter()
-            .map(|t| graph::Node { number: t.number, minutes: t.timebox(), depends: t.depends.clone(), files: t.changed_files().into_iter().map(String::from).collect() })
-            .collect(),
+        tasks.iter().map(|t| graph::Node { number: t.number, depends: t.depends.clone(), files: t.changed_files().into_iter().map(String::from).collect() }).collect(),
     )
 }
 
@@ -181,12 +220,10 @@ pub fn role_of(value: &str) -> String {
     lower.split(|c: char| !c.is_ascii_alphanumeric()).find(|w| ROLES.contains(w)).unwrap_or_default().to_string()
 }
 
-fn timebox(value: &str) -> Option<u32> {
-    let lower = value.to_lowercase();
-    let (_, rest) = lower.split_once("about ")?;
-    let rest = rest.trim_start();
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    rest.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().starts_with("min").then(|| digits.parse().ok()).flatten()
+/// The size in a `Role` line: the word after `size`, such as `size M`.
+fn size_of(value: &str) -> Option<Size> {
+    let mut words = value.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty());
+    words.find(|w| w.eq_ignore_ascii_case("size")).and_then(|_| words.next()).and_then(Size::of)
 }
 
 /// The checklist names in a line: a `C` and digits, as a word of its own.
@@ -294,13 +331,13 @@ pub fn parse_plan(text: &str) -> Vec<PlanTask> {
             *value = value.trim().to_string();
         }
         let get = |name: &str| task.fields.get(name).map(String::as_str).unwrap_or_default();
-        let (role, minutes) = (role_of(get("Role")), timebox(get("Role")));
+        let (role, size) = (role_of(get("Role")), size_of(get("Role")));
         let (depends_named, joins) = (numbers(get("Depends on")), numbers(get("Joins")));
         let yes = |name: &str| get(name).to_lowercase().starts_with("yes");
         let (base, acceptance, check) = (yes("Base"), yes("Acceptance tests"), code_marks::command(get("Check")));
         let number = task.number;
         task.depends = depends_named.iter().copied().filter(|n| *n < number).collect();
-        (task.role, task.minutes, task.depends_named, task.joins, task.base, task.check) = (role, minutes, depends_named, joins, base, check);
+        (task.role, task.size, task.depends_named, task.joins, task.base, task.check) = (role, size, depends_named, joins, base, check);
         task.acceptance = acceptance;
         task.documents = yes("User documentation");
     }
@@ -516,7 +553,7 @@ mod tests {
 
     #[test]
     fn the_brief_keeps_what_a_task_must_reach_and_drops_how_to_work() {
-        let plan = "## Specification\n\n`SPEC.md`\n\n## Design\n\nShape: one client.\n\n## Task 1: Base\nRole: senior, about 30 minutes\nRead first: `A.kt`\nSteps:\n1. Read `A.kt`.\n2. Write it.\n\
+        let plan = "## Specification\n\n`SPEC.md`\n\n## Design\n\nShape: one client.\n\n## Task 1: Base\nRole: senior, size M\nRead first: `A.kt`\nSteps:\n1. Read `A.kt`.\n2. Write it.\n\
                     Example: for 1 it gives 2\nAcceptance criteria:\n1. It gives 2 (checklist C1).\n2. The test passes.\nCheck: `make test`\nDo not: change `B.kt`.\nDepends on: none\n\n\
                     ## Task 2: Next\n- Role: `coder`\n- Constraints: keep the names\n- Acceptance criteria:\n  1. Done: yes\n- Check: `make lint`\n\n## Review findings\n\nSteps: none\n";
         let said = brief(plan);
@@ -561,14 +598,14 @@ mod tests {
 
     #[test]
     fn a_plan_gives_its_tasks_with_their_fields() {
-        let plan = "# Plan\n\n## Conventions\n\nDepends on: nothing here\n\n## Task 1: Base\n\nRole: senior, about 40 minutes. Shared files (C1).\nBase: yes\nDepends on: none.\nCheck: `make test`\n\n\
+        let plan = "# Plan\n\n## Conventions\n\nDepends on: nothing here\n\n## Task 1: Base\n\nRole: senior, size L. Shared files (C1).\nBase: yes\nDepends on: none.\nCheck: `make test`\n\n\
                     ## Task 2: Part\n\n**Role:** coder. Not a senior task.\n```yaml\nDepends on: Task 9\n```\n**Depends on:** Task 1\nChecks: none\n\n\
                     ## Task 3: Join\n\nRole: coder\nJoins: Tasks 1 and 2\nDepends on: Tasks 1, 2\nCheck: tests pass, C12 and C3x\n\n## Open questions\n\nDepends on: Task 1\n";
         let tasks = parse_plan(plan);
         assert_eq!(tasks.len(), 3);
         let base = &tasks[0];
         assert_eq!((base.title.as_str(), base.role.as_str(), base.depends.clone()), ("Base", "senior", vec![]));
-        assert_eq!((base.base, base.check.given(), base.minutes, base.lines.clone()), (true, Some("make test"), Some(40), vec!["C1".to_string()]));
+        assert_eq!((base.base, base.check.given(), base.size, base.lines.clone()), (true, Some("make test"), Some(Size::Large), vec!["C1".to_string()]));
         assert_eq!((tasks[1].role.as_str(), tasks[1].depends.clone(), tasks[1].check.clone()), ("coder", vec![1], Command::Missing));
         assert_eq!((tasks[2].depends.clone(), tasks[2].joins.clone()), (vec![1, 2], vec![1, 2]));
         assert_eq!((tasks[2].check.clone(), tasks[2].lines.clone()), (Command::Missing, vec!["C12".to_string()]));
@@ -578,7 +615,7 @@ mod tests {
     fn prose_after_a_short_field_is_no_part_of_it_and_names_no_task() {
         // The last task of a plan, followed by the end of a report without a heading.
         let plan = "## Task 1: Base\n\nRole: senior\nDepends on: none\n\n\
-                    ## Task 2: Part\n\nRole: coder, about 20 minutes\nDepends on: Task 1\nThe worker waits 15 minutes for 3 reviews.\n\n\
+                    ## Task 2: Part\n\nRole: coder, size S\nDepends on: Task 1\nThe worker waits 15 minutes for 3 reviews.\n\n\
                     ## Task 3: Join\n\nRole: coder\nJoins:\n- Task 1\n- Task 2\nDepends on:\n- Task 1\n- Task 2\n\n\
                     ## Task 4: End\n\nRole: coder\nDepends on: none.</purpose>\n\nNot done: none, as of 2026-12-23.\nNot checked: the 405 tests of task 64.\n";
         let tasks = parse_plan(plan);
@@ -590,14 +627,14 @@ mod tests {
 
     #[test]
     fn short_fields_after_another_field_on_its_line_are_fields() {
-        let plan = "## Task 1: Base\n\nRole: senior, about 40 minutes. Base: yes.\nDepends on: none.\n\n\
-                    ## Task 2: Acceptance\n\nRole: coder, about 25 minutes.\nDepends on: 1. Acceptance tests: yes.\n\n\
+        let plan = "## Task 1: Base\n\nRole: senior, size large. Base: yes.\nDepends on: none.\n\n\
+                    ## Task 2: Acceptance\n\nRole: coder, Size: m.\nDepends on: 1. Acceptance tests: yes.\n\n\
                     ## Task 3: More acceptance\n\nRole: coder\nAcceptance tests: yes. Depends on: 1.\n\n\
                     ## Task 4: Join\n\nRole: coder\nDepends on: 2, 3. **Joins:** 2, 3.\nCheck: `make`. Then `Base: yes` stays in the check.\n\
                     Change: the files. It is the last task. Base: no line of its own.\n";
         let tasks = parse_plan(plan);
-        assert_eq!((tasks[0].base, tasks[0].role.as_str(), tasks[0].minutes, tasks[0].depends.clone()), (true, "senior", Some(40), vec![]));
-        assert_eq!((tasks[1].acceptance, tasks[1].depends.clone(), tasks[1].minutes), (true, vec![1], Some(25)));
+        assert_eq!((tasks[0].base, tasks[0].role.as_str(), tasks[0].size, tasks[0].depends.clone()), (true, "senior", Some(Size::Large), vec![]));
+        assert_eq!((tasks[1].acceptance, tasks[1].depends.clone(), tasks[1].size), (true, vec![1], Some(Size::Medium)));
         assert_eq!((tasks[2].acceptance, tasks[2].depends.clone()), (true, vec![1]), "a field before Depends on keeps the dependency");
         assert_eq!((tasks[3].depends.clone(), tasks[3].joins.clone()), (vec![2, 3], vec![2, 3]), "Joins in bold after Depends on");
         assert_eq!((tasks[3].base, tasks[3].check.clone()), (false, Command::Unclear), "a label in code marks or in a long field is text");

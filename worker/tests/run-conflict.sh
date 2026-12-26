@@ -13,20 +13,20 @@ cat >"$dir/plan2.md" <<'EOF'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt
 Depends on: none
 
 ## Task 2: part a
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=shared.txt UNIQUE
 Check: `test -f shared.txt && ! grep -q '^<<<<<<< ' shared.txt`
 Depends on: Task 1
 
 ## Task 3: part b
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=shared.txt UNIQUE
 Check: `test -f shared.txt && ! grep -q '^<<<<<<< ' shared.txt`
 Depends on: Task 1

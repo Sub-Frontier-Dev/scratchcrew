@@ -165,7 +165,6 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
         check_identity(text, &mut found);
         check_cases(text, &mut found);
         check_services(text, &mut found);
-        check_schedule(&tasks, &mut found);
     }
     found
 }
@@ -199,35 +198,6 @@ fn check_one_task(tasks: &[PlanTask], found: &mut Findings) {
         found.errors.push(format!(
             "The plan has {} tasks, and a plan for a goal of one part has one task: the whole change with its tests and the documents that it changes.",
             tasks.len()
-        ));
-    }
-}
-
-/// The time that a plan for a goal can take: every task waits for the base, and the run lasts at
-/// least as long as its longest path. The skeleton of the plan has the same targets, and a plan
-/// that keeps a miss of them is sent back.
-fn check_schedule(tasks: &[PlanTask], found: &mut Findings) {
-    for task in tasks.iter().filter(|t| t.base && t.timebox() > plan::SENIOR_MINUTES) {
-        found.tickets.insert(task.number);
-        found.errors.push(format!(
-            "Task {} is the base, with a timebox of {} minutes. Every other task waits for it, so it fits in about {}. Keep in it \
-             only what later tasks share, such as the build files, the configuration, the shared names and their stubs, and give \
-             the rest to tasks that run beside the fan-out.",
-            task.number,
-            task.timebox(),
-            plan::SENIOR_MINUTES
-        ));
-    }
-    let (path, minutes) = plan::graph(tasks).longest_path();
-    if minutes > crate::skeleton::MOST_PATH_MINUTES {
-        let path: Vec<String> = path.iter().map(u64::to_string).collect();
-        found.errors.push(format!(
-            "The longest path by the timeboxes is about {minutes} minutes: tasks {}. Make it at most {} minutes. Cut a long task \
-             on this path into parts that run at the same time, move what later tasks share into the base, and remove each \
-             `Depends on` that is not real. A ticket without a timebox in its `Role` line, such as `Role: coder, about 20 \
-             minutes.`, counts with the usual timebox of its role, so write the minutes of the skeleton there.",
-            path.join(", "),
-            crate::skeleton::MOST_PATH_MINUTES
         ));
     }
 }
@@ -588,10 +558,10 @@ fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings) {
         }
         _ => {}
     }
-    if let (Some(role), Some(minutes)) = (role, task.minutes)
-        && minutes > role.minutes()
+    if let (Some(role), Some(size)) = (role, task.size)
+        && size > role.size()
     {
-        found.warnings.push(format!("Task {n}: a timebox of {minutes} minutes. A {} ticket fits in about {}. Cut it.", role.name(), role.minutes()));
+        found.warnings.push(format!("Task {n}: the size {}. A {} ticket has at most the size {}. Cut it.", size.letter(), role.name(), role.size().letter()));
     }
     match &task.check {
         Command::Missing if role.is_some() => {
@@ -702,7 +672,7 @@ fn check_shape(tasks: &[PlanTask], found: &mut Findings) {
     let graph = plan::graph(tasks);
     let width = graph.width();
     let chain = graph.chain();
-    let limit = 4.max(tasks.len().div_ceil(4));
+    let limit = graph.most_chain();
     if chain.len() > limit {
         let names: Vec<String> = chain.iter().map(u64::to_string).collect();
         found.errors.push(format!(
@@ -728,19 +698,16 @@ fn check_shape(tasks: &[PlanTask], found: &mut Findings) {
     }
     let counts: Vec<String> = graph.widths().values().map(usize::to_string).collect();
     let roles: Vec<String> = roles.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    let (path, minutes) = graph.longest_path();
-    let path: Vec<String> = path.iter().map(u64::to_string).collect();
-    // The sum of all timeboxes against the longest path: a plan gets a short path cheaply with
-    // fewer, bigger tasks, and then fewer workers run at once.
-    let work = graph.work();
+    // All tasks against the longest chain: a plan gets a short chain cheaply with fewer, bigger
+    // tasks, and then fewer workers run at once.
     found.shape = format!(
-        "{} tasks in {} levels of {} tasks. Roles: {}. The longest path by the timeboxes is about {minutes} minutes: tasks {}. All timeboxes add up to about {work} minutes, so on average {:.1} workers are busy.",
+        "{} tasks in {} levels of {} tasks. Roles: {}. The longest chain: tasks {}. On average {:.1} workers are busy.",
         tasks.len(),
         counts.len(),
         counts.join(", "),
         roles.join(", "),
-        path.join(", "),
-        f64::from(work) / f64::from(minutes.max(1))
+        chain.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
+        tasks.len() as f64 / chain.len().max(1) as f64
     );
 }
 

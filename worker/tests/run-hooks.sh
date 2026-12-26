@@ -26,14 +26,14 @@ cat >"$dir/plan.md" <<'EOF'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=out.txt
 Check: `test -f out.txt`
 Depends on: none
 
 ## Task 2: other
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=two.txt RUN-CHECK-WRONG
 Check: `false`
 Depends on: none

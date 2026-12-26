@@ -15,14 +15,14 @@ cat >"$dir/plan4.md" <<'EOF2'
 
 ## Task 1: one
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=one.txt
 Check: `test -f one.txt`
 Depends on: none
 
 ## Task 2: two
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=two.txt
 Check: `test -f two.txt`
 Depends on: none

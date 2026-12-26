@@ -1,14 +1,12 @@
-//! The graph of a plan: its tasks, their minutes, the files that they change, and their order by
-//! `Depends on`. This module owns the rules of the shape of a plan: levels, the longest chain, the
-//! longest path by minutes, the work of all tasks, and the tasks that can run at the same time and
-//! change one file.
+//! The graph of a plan: its tasks, the files that they change, and their order by `Depends on`.
+//! This module owns the rules of the shape of a plan: levels, the longest chain, and the tasks
+//! that can run at the same time and change one file.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub number: u64,
-    pub minutes: u32,
     /// Earlier tasks that this task needs. Others are dropped by [`Graph::new`].
     pub depends: Vec<u64>,
     pub files: BTreeSet<String>,
@@ -66,7 +64,8 @@ impl Graph {
     }
 
     /// The longest chain by the number of tasks: from the deepest task, and of those the one with
-    /// the lowest number, back to a task without a dependency.
+    /// the lowest number, back to a task without a dependency. Each task of it waits for the one
+    /// before, so the run has at least as many steps, however many workers run.
     pub fn chain(&self) -> Vec<u64> {
         let levels = self.levels();
         let by: BTreeMap<u64, &Node> = self.nodes.iter().map(|n| (n.number, n)).collect();
@@ -81,25 +80,10 @@ impl Graph {
         chain
     }
 
-    /// The path that takes the longest by the minutes of its tasks, and its minutes. The run cannot
-    /// end sooner, however many workers run.
-    pub fn longest_path(&self) -> (Vec<u64>, u32) {
-        let mut best: BTreeMap<u64, (u32, Option<u64>)> = BTreeMap::new();
-        for node in &self.nodes {
-            let before = node.depends.iter().filter_map(|d| best.get(d).map(|(m, _)| (*m, *d))).max();
-            best.insert(node.number, (node.minutes + before.map_or(0, |(m, _)| m), before.map(|(_, d)| d)));
-        }
-        let Some((&end, &(minutes, _))) = best.iter().max_by_key(|(n, (m, _))| (*m, std::cmp::Reverse(**n))) else { return (Vec::new(), 0) };
-        let mut path = vec![end];
-        while let Some(Some(before)) = best.get(path.last().expect("a task")).map(|(_, b)| *b) {
-            path.push(before);
-        }
-        path.reverse();
-        (path, minutes)
-    }
-
-    pub fn work(&self) -> u32 {
-        self.nodes.iter().map(|n| n.minutes).sum()
+    /// The most tasks of the longest chain: a base, two levels of parts and a join, and more only
+    /// in a plan of many tasks.
+    pub fn most_chain(&self) -> usize {
+        4.max(self.nodes.len().div_ceil(4))
     }
 
     pub fn ancestors(&self, number: u64) -> BTreeSet<u64> {
@@ -138,29 +122,22 @@ impl Graph {
 mod tests {
     use super::*;
 
-    fn node(number: u64, minutes: u32, depends: &[u64], files: &[&str]) -> Node {
-        Node { number, minutes, depends: depends.to_vec(), files: files.iter().map(|f| f.to_string()).collect() }
+    fn node(number: u64, depends: &[u64], files: &[&str]) -> Node {
+        Node { number, depends: depends.to_vec(), files: files.iter().map(|f| f.to_string()).collect() }
     }
 
     #[test]
     fn the_shape_of_a_graph() {
-        // A base, two chains from it, and a join. The chain of fewer but longer tasks is the
-        // longest path by minutes, while the chain of more tasks is the longest by count.
-        let graph = Graph::new(vec![
-            node(1, 40, &[], &["build"]),
-            node(2, 10, &[1], &["a"]),
-            node(3, 10, &[2], &["b"]),
-            node(4, 10, &[3], &["c"]),
-            node(5, 45, &[1], &["a"]),
-            node(6, 20, &[5, 4, 9], &["d"]),
-        ]);
+        // A base, two chains from it, and a join.
+        let graph =
+            Graph::new(vec![node(1, &[], &["build"]), node(2, &[1], &["a"]), node(3, &[2], &["b"]), node(4, &[3], &["c"]), node(5, &[1], &["a"]), node(6, &[5, 4, 9], &["d"])]);
         assert_eq!(graph.levels().values().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 2, 5]);
         assert_eq!(graph.width(), 2);
         assert_eq!(graph.chain(), [1, 2, 3, 4, 6]);
-        assert_eq!(graph.longest_path(), (vec![1, 5, 6], 105));
-        assert_eq!(graph.work(), 135);
+        assert_eq!(graph.most_chain(), 4);
+        assert_eq!(Graph::new((1..=21).map(|n| node(n, &[], &[])).collect()).most_chain(), 6);
         assert_eq!(graph.ancestors(6), BTreeSet::from([1, 2, 3, 4, 5]), "an unknown task does not count");
         assert_eq!(graph.clashes(), [(2, 5, "a".to_string())], "tasks 2 and 5 run at the same time and change a");
-        assert_eq!(Graph::new(Vec::new()).longest_path(), (vec![], 0));
+        assert_eq!(Graph::new(Vec::new()).chain(), Vec::<u64>::new());
     }
 }

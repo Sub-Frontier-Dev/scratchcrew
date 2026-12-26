@@ -12,7 +12,7 @@ cat >"$dir/plan8.md" <<'PLAN'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt
 Base: yes
 Check: `test -f base.txt`
@@ -20,14 +20,14 @@ Depends on: none
 
 ## Task 2: part with a wrong check
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=two.txt RUN-CHECK-WRONG
 Check: `false`
 Depends on: Task 1
 
 ## Task 3: slow part
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=three.txt RUN-SLOW
 Check: `test -f three.txt`
 Depends on: Task 1

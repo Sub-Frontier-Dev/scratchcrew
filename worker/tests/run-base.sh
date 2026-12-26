@@ -13,7 +13,7 @@ cat >"$dir/plan6.md" <<'EOF'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.sh RUN-FIX RUN-COMMENT=base.sh
 Base: yes
 Check: `test -f base.sh`
@@ -21,7 +21,7 @@ Depends on: none
 
 ## Task 2: part
 
-Role: coder, about 10 minutes.
+Role: coder, size S.
 Goal: RUN-TEST WRITE=part.txt RUN-SLOW
 Check: `test -f part.txt && grep -q fixed base.sh`
 Depends on: Task 1

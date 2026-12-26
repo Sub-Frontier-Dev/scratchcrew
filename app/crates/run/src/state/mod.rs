@@ -731,7 +731,7 @@ pub struct RunState {
     /// `scratchcrew wait` returns when a new one comes.
     pub answers: Vec<String>,
     /// The lines that ask the orchestrator to look into something, oldest first: a work session that
-    /// ran past twice the timebox of its task, or an answer of the planner that changes a merged
+    /// ran past twice the usual time of its task, or an answer of the planner that changes a merged
     /// task. `scratchcrew wait` returns when a new one comes.
     pub looks: Vec<String>,
     /// The workers that have their line in `looks`, so that each gets one.

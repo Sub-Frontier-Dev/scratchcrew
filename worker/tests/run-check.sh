@@ -13,7 +13,7 @@ cat >"$dir/plan3.md" <<'EOF'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=base.txt RUN-CHECK-WRONG
 Check: `false`
 Depends on: none
@@ -36,7 +36,7 @@ cat >"$dir/plan5.md" <<'EOF5'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=kept.txt RUN-CHECK-WRONG
 Check: `false`
 Depends on: none
@@ -57,7 +57,7 @@ cat >"$dir/plan7.md" <<'EOF7'
 
 ## Task 1: base
 
-Role: senior, about 10 minutes.
+Role: senior, size S.
 Goal: RUN-TEST WRITE=kept.txt RUN-CHECK-WRONG RUN-FIX
 Check: `false`
 Depends on: none

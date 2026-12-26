@@ -6,7 +6,7 @@ without a plan. -->
 
 {SHARED}## Task 1: Fix the findings of the review
 
-Role: senior, about {MINUTES} minutes. The findings are few, so one session fixes them, and no planner cuts them into tasks.
+Role: senior, size {SIZE}. The findings are few, so one session fixes them, and no planner cuts them into tasks.
 Goal and problem: A review of the merged work found faults. At the end, each `must fix` and each `should fix` finding of `{REPORT}` is fixed.
 {READ}
 Constraints: Change only what a finding names and what its fix needs. Keep the design and the conventions of the work. Prefer a fix that removes or replaces code over a fix that adds a guard or a new mechanism. Leave each `nit` and `consider` finding as it is, and list it in your report. If a finding is wrong, do not change the code for it, and say in your report why it is wrong.

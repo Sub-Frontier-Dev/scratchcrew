@@ -40,6 +40,6 @@ You decide the structure: the files, the classes, the tables and the build setup
 
 Some files fix the structure: the schema, a build file and a CI file. Put the full text of such a file into the plan. A container file goes into the plan only if the `Built-in features` row for building one image says `none` with its source. If it does not, leave the container file out, or give it to a `senior` with a reference file and a size limit.
 
-Size each task like a ticket of a sprint, as the planning method says: a coder ticket fits in about 30 minutes, and the fan-out has about as many tasks as the goal has independent parts. More tasks than workers wait in a queue. A plan with few large tasks is slow, even if it is correct.
+Size each task like a ticket of a sprint, as the planning method says: a coder ticket has at most the size M, and the fan-out has about as many tasks as the goal has independent parts. More tasks than workers wait in a queue. A plan with few large tasks is slow, even if it is correct.
 
 The workers are much smaller than you. A weak plan hurts the result more than a weak worker. Spend your effort on exact names, signatures, examples and checks. Do not leave a choice to the worker.

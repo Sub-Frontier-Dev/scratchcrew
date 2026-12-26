@@ -41,6 +41,11 @@ for _ in $(seq 100); do
   sleep 0.2
 done
 grep -q 'task 1: the worker ended with status 4' "$log" || fail "the worker did not end with status 4: $(cat "$log" 2>/dev/null)"
+# The run writes its summary after the line of the log.
+for _ in $(seq 50); do
+  grep -q 'got no answer of the model server' "$dir/plan.run/summary.md" 2>/dev/null && break
+  sleep 0.1
+done
 grep -q 'got no answer of the model server in all its tries, so no new worker of the roles on it starts for 1 minutes' "$dir/plan.run/summary.md" || fail "the summary does not name the pause: $(cat "$dir/plan.run/summary.md")"
 sleep 5
 [ "$(wc -l <"$dir/starts")" = 1 ] || fail "a worker started in the pause, or the worker tried the dead server again: $(wc -l <"$dir/starts") starts"

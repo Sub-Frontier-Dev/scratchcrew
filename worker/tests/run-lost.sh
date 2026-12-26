@@ -35,8 +35,15 @@ lose_worker() { # name
     sleep 0.5
   done
   grep -q "WRITE=$1.txt" "$dir/log.jsonl" || fail "the worker of $1 asked no model: $(cat "$dir/$1.out1")"
-  # The harness records the answer and starts the command right after it.
-  sleep 3
+  # The harness records the answer before it starts the command, which makes the marker file.
+  local marker=""
+  for _ in $(seq 1 120); do
+    marker=$(find "$dir" -name lost-started -not -path '*/.git/*' -print -quit 2>/dev/null)
+    [ -z "$marker" ] || break
+    sleep 0.1
+  done
+  [ -n "$marker" ] || fail "the first command of the worker of $1 did not start: $(cat "$dir/$1.out1")"
+  rm "$marker"
   worker=$(jq -r '.tasks."1".job.pid' "$dir/$1.run/state.json")
   kill -9 -- "-$runner" "-$worker"
   wait "$runner" 2>/dev/null || true

@@ -285,13 +285,10 @@ pub fn markdown(html: &str) -> String {
 
 /// The converter pads table cells to equal width. The padding only costs tokens.
 fn compact_tables(text: &str) -> String {
-    let mut in_code = false;
+    let mut fences = scratchcrew_base::code_marks::Fences::default();
     let mut out = Vec::new();
     for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
-        }
-        if in_code || !line.starts_with('|') {
+        if fences.takes(line) || !line.starts_with('|') {
             out.push(line.to_string());
             continue;
         }

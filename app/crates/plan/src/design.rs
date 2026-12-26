@@ -7,9 +7,10 @@
 //! asks for each of them under `New:`. Then no new type reaches the tickets without the question
 //! of what the precedent does without it.
 
+use crate::plan;
 use crate::skeleton::{self, Measure, Row};
 use crate::texts::Texts;
-use scratchcrew_base::code_marks;
+use scratchcrew_base::code_marks::{self, Fences};
 
 /// The heading of the section in a plan, and of the lines in a skeleton.
 pub const SECTION: &str = "Design";
@@ -60,11 +61,15 @@ fn name_of(item: &str) -> String {
 }
 
 /// The lines of the design in a text: from its heading to the next heading, the parts or the table.
+/// A line of a code block ends the design only if the design itself stands in a block.
 fn body(text: &str) -> Option<Vec<&str>> {
     let lines: Vec<&str> = text.lines().collect();
     let at = lines.iter().position(|l| plain(l).trim_end_matches(':').eq_ignore_ascii_case(SECTION))?;
-    let ends = |l: &&str| l.starts_with("## ") || l.trim_start().starts_with('|') || skeleton::is_parts_line(l);
-    Some(lines.iter().skip(at + 1).copied().take_while(|l| !ends(l)).collect())
+    let mut fences = Fences::default();
+    let code: Vec<bool> = lines.iter().map(|l| fences.takes(l)).collect();
+    let in_code = code.get(at).copied().unwrap_or_default();
+    let ends = |l: &str| l.starts_with("## ") || l.trim_start().starts_with('|') || skeleton::is_parts_line(l);
+    Some(lines.iter().zip(code).skip(at + 1).take_while(|(l, code)| (*code && !in_code) || !ends(l)).map(|(l, _)| *l).collect())
 }
 
 /// The design of a text, or what its form lacks. None for a text without a design.
@@ -181,13 +186,11 @@ pub fn missing(texts: &Texts) -> Measure {
 }
 
 /// What the section `## Design` of a plan lacks, as errors of the plan check.
-pub fn errors_of_plan(plan: &str, texts: &Texts) -> Vec<String> {
-    let section = plan.lines().position(|l| l.strip_prefix("## ").is_some_and(|h| h.trim().eq_ignore_ascii_case(SECTION)));
-    let Some(at) = section else {
+pub fn errors_of_plan(text: &str, texts: &Texts) -> Vec<String> {
+    let Some(section) = plan::sections_named(text, SECTION).next() else {
         return vec![texts.say("design-the-plan-has-no-section", &[("SECTION", &SECTION)])];
     };
-    let text: String = plan.lines().skip(at).collect::<Vec<_>>().join("\n");
-    match read(&text, texts) {
+    match read(section, texts) {
         Some(Err(errors)) => errors.into_iter().map(|e| format!("`## {SECTION}`: {e}.")).collect(),
         Some(Ok(_)) | None => Vec::new(),
     }
@@ -213,6 +216,17 @@ mod tests {
     fn a_text_without_a_design_has_none_and_a_plan_without_the_section_is_an_error() {
         assert_eq!(read("Independent parts:\n- one: `a.kt`\n", &shipped()), None);
         assert!(errors_of_plan("# Plan\n\n## Chosen values\n\nnone\n", &shipped())[0].contains("no section `## Design`"));
+    }
+
+    #[test]
+    fn a_code_block_in_the_design_does_not_end_it_and_holds_no_design() {
+        for block in ["```\n## Client\n| a | b |\n```", "~~~\n| a | b |\n~~~", "````md\n```\nx\n```\n## Client\n````"] {
+            let design = format!("## Design\n\nPrecedent: `src/a.kt`\nShape: as this:\n{block}\nNew: none\n");
+            assert_eq!(errors_of_plan(&design, &shipped()), Vec::<String>::new(), "{block}");
+            assert_eq!(errors_of_plan(&format!("## Conventions\n\n````\n{design}````\n"), &shipped()).len(), 1, "{block}");
+        }
+        let whole = "```\nDesign:\nPrecedent: `src/a.kt`\nShape: as it.\nNew: none\n```\n| Task | Files |\n";
+        assert_eq!(body(whole).unwrap().last(), Some(&"```"), "a table after a design in a code block ends it");
     }
 
     #[test]

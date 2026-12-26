@@ -334,9 +334,9 @@ mod tests {
         let orchestrate = std::fs::read_to_string(shipped().join("../skills/orchestrate/SKILL.md")).unwrap();
         let roles = BUILT_IN.map(|role| (role, scratchcrew_base::prompts::load(&shipped(), role).unwrap().text));
         for (role, text) in roles.iter().chain([&("orchestrator", orchestrate)]) {
-            let mut code = false;
+            let mut fences = scratchcrew_base::code_marks::Fences::default();
             for line in text.lines() {
-                code ^= line.trim_start().starts_with("```");
+                let code = fences.takes(line);
                 let words = line.split_whitespace().count();
                 assert!(code || words <= 100, "{role}: a paragraph of {words} words: {line}");
                 let sentences = line.replace(". ", ".\n").replace(": ", ":\n").replace("? ", "?\n");

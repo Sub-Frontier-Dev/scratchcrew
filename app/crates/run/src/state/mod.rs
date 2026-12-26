@@ -251,9 +251,6 @@ pub enum How {
     Unfinished,
 }
 
-/// The exit status of a worker that the hard limit of the user stopped, as `timeout` gives it.
-pub const AT_LIMIT: i32 = 124;
-
 impl Task {
     pub fn new(role: &str) -> Task {
         Task { role: role.into(), ..Task::default() }

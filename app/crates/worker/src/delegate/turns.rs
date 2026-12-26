@@ -21,8 +21,8 @@ use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
 use scratchcrew_plan::report;
 
-/// The status of a worker that its hard limit stopped, as `timeout` gives it.
-pub(super) const LIMIT_REACHED: i32 = Exit::TimedOut.code();
+/// The status of a worker that its hard limit stopped. crewhand gives the same one for its own limit.
+pub const LIMIT_REACHED: i32 = Exit::TimedOut.code();
 /// The status of crewhand when the model server gave no answer in all its tries. The session stays.
 pub const NO_SERVICE: i32 = Exit::NoService.code();
 /// The status of crewhand when the model server refused the request for reasons of the account. The

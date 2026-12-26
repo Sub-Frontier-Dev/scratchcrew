@@ -51,6 +51,8 @@ parallel = 4
 
 Set `parallel` of a role to the number of requests that its server can serve at once. A server that serves fewer requests runs them in turn, and each one can push the cached prompts of the others out, so every worker gets slow. Set `context_window` to the context of one request slot of the server, and not of the whole server.
 
+A worker and its helpers can use different servers, as the section on `[endpoints]` shows. They do not wait for each other then, and each server gets the smallest `parallel` of the roles that use it. If two names of `[endpoints]` point at the same server, set `parallel` for the roles of both.
+
 A few roles take the settings of another role when they have no table of their own:
 
 | Role | Takes the settings of |

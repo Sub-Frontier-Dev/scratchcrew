@@ -99,8 +99,9 @@ struct Endpoint {
     #[serde(skip_serializing_if = "sent")]
     send_store: bool,
     idle_timeout_ms: u64,
-    /// The requests that the server serves at once, the setting `parallel` of the role. With fewer
-    /// than the agents of a worker, crewhand lets them take turns, so that each keeps its prompt cache.
+    /// The requests that the server serves at once, the setting `parallel` of the roles that use it.
+    /// With fewer than the agents of a worker on this server, crewhand lets them take turns, so that
+    /// each keeps its prompt cache.
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel: Option<u32>,
     retry: Retry,
@@ -380,7 +381,8 @@ pub fn models(m: &Models) -> Result<Part> {
     let mut used: Vec<&str> = entries.iter().filter_map(|(_, choice)| choice.limits.endpoint.as_deref()).collect();
     used.sort_unstable();
     used.dedup();
-    let endpoints: Vec<Endpoint> = used.iter().filter_map(|name| m.config.endpoints.get(*name).map(|server| named(name, server))).collect();
+    let endpoints: Vec<Endpoint> =
+        used.iter().filter_map(|name| m.config.endpoints.get(*name).map(|server| Endpoint { parallel: slots(&entries, Some(name)), ..named(name, server) })).collect();
     let writes = m.persona.files == Files::Write;
     let agent = Agent {
         model: m.persona.role.clone(),
@@ -410,8 +412,7 @@ pub fn models(m: &Models) -> Result<Part> {
     // The texts of crewhand that the sandbox of scratchcrew makes untrue or incomplete, in the words of scratchcrew.
     let prompts = ["rule-facts", "rule-jobs"].map(|name| (name.to_string(), texts.get(name, &[])));
     Ok(Part {
-        // scratchcrew reads a parallel of 0 as 1 (run::all_jobs), and crewhand refuses 0.
-        endpoint: Some(endpoint(m.config, m.main.limits.parallel.map(|p| p.max(1)))),
+        endpoint: Some(endpoint(m.config, slots(&entries, None))),
         models: Some(models),
         endpoints: (!endpoints.is_empty()).then_some(endpoints),
         agent: Some(agent),
@@ -465,6 +466,15 @@ pub const THINKING_BUDGET_FIELD: &str = "thinking_token_budget";
 /// the limits of its own role. The name of an entry is its role. A helper is an agent of its own,
 /// so it does not take the window or the output limit of the worker that starts it, also when both
 /// run on one model. A helper of the role of its worker gets a name of its own.
+/// The requests that a server serves at once: the smallest `parallel` of the roles of this worker
+/// that use it. `endpoint` is the name of the server, or None for the server of `[llm]`. None if no
+/// such role sets one, so crewhand takes its own default. The agents of a worker on different
+/// servers do not wait for each other, so each server gets the limit of its own roles.
+fn slots(entries: &[(String, &Choice)], endpoint: Option<&str>) -> Option<u32> {
+    // scratchcrew reads a parallel of 0 as 1 (run::all_jobs), and crewhand refuses 0.
+    entries.iter().filter(|(_, choice)| choice.limits.endpoint.as_deref() == endpoint).filter_map(|(_, choice)| choice.limits.parallel).map(|p| p.max(1)).min()
+}
+
 pub fn role_entries<'a>(main_role: &str, main: &'a Choice, helpers: &'a [Helper]) -> Vec<(String, &'a Choice)> {
     let mut entries = vec![(main_role.to_string(), main)];
     for (role, helper) in helpers {

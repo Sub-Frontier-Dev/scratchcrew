@@ -575,7 +575,7 @@ dependencies = [
 [[package]]
 name = "crewhand-protocol"
 version = "0.1.0"
-source = "git+https://github.com/Sub-Frontier-Dev/crewhand?rev=5b3e19d6a7f2b1a97054cd8194a99b373db5d504#5b3e19d6a7f2b1a97054cd8194a99b373db5d504"
+source = "git+https://github.com/Sub-Frontier-Dev/crewhand?rev=17d2716a1dcd416ef51b4a0dabac7ca08b7b0d57#17d2716a1dcd416ef51b4a0dabac7ca08b7b0d57"
 dependencies = [
  "serde",
  "serde_json",

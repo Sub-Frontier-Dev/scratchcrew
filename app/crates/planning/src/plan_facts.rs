@@ -227,6 +227,9 @@ pub struct Proofs<'a> {
     sandbox: Sandbox,
     /// By the settings of the sandbox and the command: two roles with the same settings get the same answer.
     done: RefCell<HashMap<(String, String), Outcome>>,
+    /// The keys of `done` whose outcome did not prove a fact of the plan. They are not kept, so that
+    /// the command runs again when the plan comes back after somebody repaired the computer.
+    disproved: RefCell<BTreeSet<(String, String)>>,
     /// The folder for the whole output of each command that did not prove its fact. The planner
     /// reads it there. None keeps no output.
     outputs: Option<PathBuf>,
@@ -234,7 +237,7 @@ pub struct Proofs<'a> {
 
 impl<'a> Proofs<'a> {
     pub fn new(sandbox: Sandbox, run: Run<'a>) -> Proofs<'a> {
-        Proofs { run, sandbox, done: RefCell::default(), outputs: None }
+        Proofs { run, sandbox, done: RefCell::default(), disproved: RefCell::default(), outputs: None }
     }
 
     /// The proofs with those that held in an earlier call: their commands do not run again.
@@ -252,7 +255,7 @@ impl<'a> Proofs<'a> {
             .done
             .borrow()
             .iter()
-            .filter(|(_, outcome)| outcome.status == 0)
+            .filter(|(key, outcome)| outcome.status == 0 && !self.disproved.borrow().contains(*key))
             .map(|(key, outcome)| KeptProof { sandbox: key.0.clone(), command: key.1.clone(), output: outcome.output.clone() })
             .collect();
         held.sort_by(|a, b| (&a.command, &a.sandbox).cmp(&(&b.command, &b.sandbox)));
@@ -294,6 +297,7 @@ impl<'a> Proofs<'a> {
                         if disproof(fact, &outcome).is_none() {
                             continue;
                         }
+                        self.disproved.borrow_mut().insert((self.sandbox.json(role), fact.command.clone()));
                         let kept = self.keep_output(&fact.command, &outcome.output);
                         let Some(why) = disproved(fact, &outcome, kept.as_deref()) else { continue };
                         found.tickets.extend(&fact.tasks);
@@ -486,8 +490,15 @@ mod tests {
         assert_eq!(later.held().into_iter().map(|p| p.command).collect::<Vec<_>>(), ["build", "image", "new"], "the kept proof and the new ones");
         // A kept proof still answers to the expected text of its fact.
         let mut found = Findings::default();
-        Proofs::with_kept(Sandbox::default(), &run, later.held()).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n")), &mut found);
+        let wrong = Proofs::with_kept(Sandbox::default(), &run, later.held());
+        wrong.check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `done` |\n| the image is there | 2 | `image` | status 0 |\n")), &mut found);
         assert!(found.errors[0].contains("`build` ran with the exit status 0, but its output does not hold `done`"), "{:?}", found.errors);
+        // An outcome that ended with 0 and did not prove its fact is not kept, so the command runs
+        // again in the next call. The proof beside it that held stays.
+        assert_eq!(wrong.held().into_iter().map(|p| p.command).collect::<Vec<_>>(), ["image", "new"], "only the proofs that held");
+        runs.borrow_mut().clear();
+        Proofs::with_kept(Sandbox::default(), &run, wrong.held()).check(&plan(&format!("{HEAD}| it builds | 1 | `build` | `ok` |\n")), &mut Findings::default());
+        assert_eq!(*runs.borrow(), ["build"], "the command of the fact that did not hold runs again");
     }
 
     #[test]

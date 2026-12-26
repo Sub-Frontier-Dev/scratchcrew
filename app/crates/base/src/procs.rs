@@ -244,7 +244,7 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     sources(&path, found);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("src/procs.rs") {
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("base/src/procs.rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
                     if text.contains(concat!("current", "_exe")) {
                         found.push(path.display().to_string());
@@ -253,7 +253,9 @@ mod tests {
             }
         }
         let mut found = Vec::new();
-        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        sources(crates, &mut found);
+        sources(&crates.join("../src"), &mut found);
         assert!(found.is_empty(), "these read the path of scratchcrew without own_program: {found:?}");
     }
 

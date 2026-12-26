@@ -1,7 +1,7 @@
 //! The call "resolve" of each provider: one library from its package registry. The
 //! registries are folders with `file://` addresses, so these tests need no network.
 //! The tests at the end download small real packages. They run only with
-//! SCRATCHCREW_TEST_NETWORK=1. Needs tar.
+//! `-- --ignored`. Needs tar.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -519,13 +519,10 @@ fn dotnet_gets_the_reference_pack_of_an_older_framework_during_a_build() {
     assert_eq!(std(false)["version"], "1.7.11", "the pack stays for a list without a build");
 }
 
-/// Downloads of small real packages. Run with: SCRATCHCREW_TEST_NETWORK=1 cargo test --test registry
+/// Downloads of small real packages. Run with: cargo test --test registry -- --ignored
 #[test]
+#[ignore = "needs the network"]
 fn real_registries_give_small_packages() {
-    if std::env::var_os("SCRATCHCREW_TEST_NETWORK").is_none() {
-        eprintln!("skipped: set SCRATCHCREW_TEST_NETWORK=1 to download from the real registries");
-        return;
-    }
     let (tree, empty, tools) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
     let ilspy = tools.program("ilspycmd", "#!/bin/sh\nexit 0\n");
     let (nothing, decompiler) = (empty.0.to_str().unwrap().to_string(), ilspy.to_str().unwrap().to_string());
@@ -548,13 +545,10 @@ fn real_registries_give_small_packages() {
 
 /// `scratchcrew index --library` with the real providers, for a build-time module of a
 /// framework that no build file names. A stand-in replaces the graph program.
-/// Run with: SCRATCHCREW_TEST_NETWORK=1 cargo test --test registry
+/// Run with: cargo test --test registry -- --ignored
 #[tokio::test]
+#[ignore = "needs the network"]
 async fn a_library_outside_the_build_is_indexed_from_its_registry() {
-    if std::env::var_os("SCRATCHCREW_TEST_NETWORK").is_none() {
-        eprintln!("skipped: set SCRATCHCREW_TEST_NETWORK=1 to download from the real registries");
-        return;
-    }
     let (repo, cache, graph) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
     std::fs::create_dir(repo.0.join(".git")).unwrap();
     let tool = graph.program(

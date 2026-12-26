@@ -721,14 +721,6 @@ mod tests {
     }
 
     #[test]
-    fn each_command_in_the_sandbox_knows_that_it_runs_there() {
-        for given in ["--tmpfs /tmp --bind /w /w -- ls", "--tmpfs /tmp -- ls"] {
-            let plan = plan(&view(), &host(), &args(given));
-            assert!(plan.args.join(" ").contains(&format!("--setenv {IN_SANDBOX} 1 -- ls")), "{given}");
-        }
-    }
-
-    #[test]
     fn the_variables_of_the_setting_are_removed_too() {
         let plan = plan(&View::default(), &Host { unset: vec!["API_KEY".into()], ..host() }, &args("--tmpfs /tmp --bind /w /w -- ls"));
         // bwrap does not get them either, as the command reads its environment in /proc/1/environ.

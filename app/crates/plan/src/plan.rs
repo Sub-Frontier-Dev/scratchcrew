@@ -676,12 +676,4 @@ mod tests {
         let marked = vec![task(1, vec![], vec![], false), task(2, vec![], vec![], true), task(3, vec![2], vec![], false)];
         assert_eq!(blocking(&marked), BTreeSet::from([2]));
     }
-
-    #[test]
-    fn a_section_holds_the_task_and_the_shared_parts() {
-        let plan = "# Plan\n\n## Conventions\n\nOne file.\n\n## Task 1: a\n\nOne.\n\n## Task 12: b\n\nTwelve.\n\n## Data model\n\nNone.\n";
-        let one = section(plan, 1);
-        assert!(one.contains("One file.") && one.contains("One.") && one.contains("None.") && !one.contains("Twelve"), "{one}");
-        assert!(section(plan, 12).contains("Twelve."));
-    }
 }

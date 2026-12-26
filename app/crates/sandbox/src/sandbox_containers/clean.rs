@@ -1,7 +1,7 @@
 //! The end of what a room made: its containers with their anonymous volumes, its pods, networks and
 //! volumes, found by the label `scratchcrew.room`. The container socket of a room removes them when the
 //! room ends, so that a test that a command killed leaks nothing past its worker. A new room also
-//! removes the things of rooms that are gone, as a socket that was killed could not.
+//! removes the things of gone rooms of its own cache folder, as a socket that was killed could not.
 
 use std::path::Path;
 
@@ -75,10 +75,24 @@ async fn remove(upstream: &Path, label: &str, remove: impl Fn(&str) -> bool) -> 
     Ok(removed)
 }
 
-pub async fn room(upstream: &Path, name: &str) -> Result<usize> {
-    remove(upstream, &format!("{ROOM}={name}"), |room| room == name).await
+/// The value of the label of a room: its whole folder. The name alone does not say to which cache
+/// folder a room belongs, and several cache folders can share one container service.
+pub fn label(room: &Path) -> String {
+    room.to_string_lossy().into_owned()
+}
+
+/// True if the label names a room of the folder `rooms` that is gone. The rooms of another folder
+/// are not for this one to judge. A label of another form, and a room that cannot be looked at, stay.
+fn gone(label: &str, rooms: &Path) -> bool {
+    let room = Path::new(label);
+    room.parent() == Some(rooms) && matches!(room.try_exists(), Ok(false))
+}
+
+pub async fn room(upstream: &Path, folder: &Path) -> Result<usize> {
+    let own = label(folder);
+    remove(upstream, &format!("{ROOM}={own}"), |room| room == own).await
 }
 
 pub async fn gone_rooms(upstream: &Path, rooms: &Path) -> Result<usize> {
-    remove(upstream, ROOM, |room| !room.is_empty() && !room.contains('/') && !rooms.join(room).is_dir()).await
+    remove(upstream, ROOM, |room| gone(room, rooms)).await
 }

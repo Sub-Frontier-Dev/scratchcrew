@@ -87,7 +87,7 @@ fn render(shape: &Shape, files: &BTreeMap<String, String>) -> String {
         Shape::Worker { worker, messages } => scratchcrew_worker::inspect::shown(&view(worker), &said(messages), AT, scratchcrew_worker::inspect::MESSAGES, &none),
         Shape::Noted { id } => scratchcrew_worker::inspect::noted(id),
         Shape::Status { reviews_after } => scratchcrew_run::review_words::lines(&config(*reviews_after)).join("\n"),
-        Shape::PlanCheck { plan } => scratchcrew_plan::plan_check::check(files.get(plan).map_or("", String::as_str), None).report().0,
+        Shape::PlanCheck { plan } => scratchcrew_plan::plan_check::check(files.get(plan).map_or("", String::as_str), None, &scratchcrew_plan::texts::Texts::built_in()).report().0,
         Shape::Written => String::new(),
     }
 }
@@ -128,7 +128,7 @@ fn the_status_of_a_plan_check_reply_is_that_of_the_real_check() {
         let scenario = Scenario::load(&file).unwrap();
         for reply in &scenario.reply {
             if let Shape::PlanCheck { plan } = &reply.shape {
-                let found = scratchcrew_plan::plan_check::check(&scenario.files[plan], None);
+                let found = scratchcrew_plan::plan_check::check(&scenario.files[plan], None, &scratchcrew_plan::texts::Texts::built_in());
                 assert_eq!(reply.status, found.report().1, "{name}: the exit status of plan check");
             }
         }

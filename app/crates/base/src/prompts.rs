@@ -170,7 +170,12 @@ impl Parts {
     pub fn load(worker_dir: &Path, name: &str) -> Result<Parts> {
         let file = worker_dir.join("prompts").join(name);
         let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
-        Ok(Parts { parts: parts(&text).into_iter().map(|(n, b)| (n.to_string(), b.trim().to_string())).collect() })
+        Ok(Parts::of(&text))
+    }
+
+    /// The parts of the text of a file.
+    pub fn of(text: &str) -> Parts {
+        Parts { parts: parts(text).into_iter().map(|(n, b)| (n.to_string(), b.trim().to_string())).collect() }
     }
 
     pub fn get(&self, name: &str, values: &[(&str, &str)]) -> String {

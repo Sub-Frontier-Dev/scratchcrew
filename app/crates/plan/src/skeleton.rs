@@ -4,6 +4,7 @@
 //! ticket, never from a number of workers. The shape itself comes from `plan::graph`. The module
 //! also owns the form of a plan by the size of its checklist: one part, or several (`Form`).
 
+use crate::texts::Texts;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::plan::graph::{Graph, Node};
@@ -54,21 +55,13 @@ impl Choice {
         Choice { form: Form::SeveralParts, split: Some(why), ..self }
     }
 
-    pub fn line(&self) -> String {
+    pub fn line(&self, texts: &Texts) -> String {
         let (lines, most) = (self.lines, MOST_LINES);
         match (self.form, &self.split) {
-            (Form::OnePart, _) => {
-                format!("one part: the checklist has {lines} lines, and one coder task holds up to {most}. One step of the planner wrote a plan of one task.")
-            }
-            (Form::SeveralParts, None) if lines == 0 => {
-                "several parts: the checklist names no line, so it does not show the size of the goal. The planner wrote the skeleton first.".into()
-            }
-            (Form::SeveralParts, None) => {
-                format!("several parts: the checklist has {lines} lines, more than the {most} of one coder task. The planner wrote the skeleton first.")
-            }
-            (Form::SeveralParts, Some(why)) => format!(
-                "several parts: the checklist has {lines} lines, which one coder task holds, but the plan of one task did not fit: {why}. The planner then wrote the skeleton."
-            ),
+            (Form::OnePart, _) => texts.say("skeleton-one-part-the-checklist-has", &[("LINES", &lines), ("MOST", &most)]),
+            (Form::SeveralParts, None) if lines == 0 => texts.say("skeleton-several-parts-the-checklist-names", &[]),
+            (Form::SeveralParts, None) => texts.say("skeleton-several-parts-the-checklist-has", &[("LINES", &lines), ("MOST", &most)]),
+            (Form::SeveralParts, Some(why)) => texts.say("skeleton-several-parts-the-checklist-has-2", &[("LINES", &lines), ("WHY", &why)]),
         }
     }
 }
@@ -76,8 +69,8 @@ impl Choice {
 /// Why a plan written in the form of one part needs the form of several: it has more than one
 /// task. None for a plan of one task, also for a plan without a task, which the plan check sends
 /// back.
-pub fn split_needed(tasks: &[PlanTask]) -> Option<String> {
-    (tasks.len() > 1).then(|| format!("it has {} tasks", tasks.len()))
+pub fn split_needed(tasks: &[PlanTask], texts: &Texts) -> Option<String> {
+    (tasks.len() > 1).then(|| texts.say("skeleton-it-has-tasks", &[("VALUE", &tasks.len())]))
 }
 
 /// The tasks that serve all parts, such as a base, acceptance tests, a join, an end and documents.
@@ -186,51 +179,51 @@ impl Drift {
 
 /// The targets that the rows `before` met and the rows `after` miss. A plan keeps the targets that
 /// it met at each later step: in its tickets, and in a revision after a review.
-pub fn lost_targets(before: &[Row], after: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Drift> {
-    let (before, after) = (measure(before, checklist, parts), measure(after, checklist, parts));
+pub fn lost_targets(before: &[Row], after: &[Row], checklist: &str, parts: Option<&Parts>, texts: &Texts) -> Vec<Drift> {
+    let (before, after) = (measure(before, checklist, parts, texts), measure(after, checklist, parts, texts));
     before.iter().zip(&after).filter(|(b, a)| b.met && !a.met).map(|(_, a)| Drift { task: None, text: format!("{} (target: {})", a.what, a.target) }).collect()
 }
 
 /// How the written plan left its skeleton: targets that the skeleton met and the plan misses, and
 /// dependencies that the skeleton did not have. Empty if the plan keeps the shape.
-pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Drift> {
-    let mut out = lost_targets(skeleton, plan, checklist, parts);
+pub fn drift(skeleton: &[Row], plan: &[Row], checklist: &str, parts: Option<&Parts>, texts: &Texts) -> Vec<Drift> {
+    let mut out = lost_targets(skeleton, plan, checklist, parts, texts);
     let planned: BTreeMap<u64, &Row> = skeleton.iter().map(|r| (r.number, r)).collect();
     // The task of the skeleton that each checklist line belongs to, so that a moved line names its home.
     let home: BTreeMap<&str, u64> = skeleton.iter().flat_map(|r| r.lines.iter().map(move |l| (l.as_str(), r.number))).collect();
     let words = |items: Vec<String>| items.join(", ");
     for row in plan {
         let Some(was) = planned.get(&row.number) else {
-            out.push(Drift::of(row.number, format!("task {} is not in the skeleton", row.number)));
+            out.push(Drift::of(row.number, texts.say("skeleton-task-is-not-in-the", &[("NUMBER", &row.number)])));
             continue;
         };
         let added: Vec<String> = row.depends.iter().filter(|d| !was.depends.contains(d)).map(u64::to_string).collect();
         if !added.is_empty() {
-            out.push(Drift::of(row.number, format!("task {} now depends on {}, which the skeleton did not have", row.number, added.join(", "))));
+            out.push(Drift::of(row.number, texts.say("skeleton-task-now-depends-on-which", &[("NUMBER", &row.number), ("ADDED", &added.join(", "))])));
         }
         let lost: Vec<String> = was.lines.difference(&row.lines).cloned().collect();
         if !lost.is_empty() {
-            out.push(Drift::of(row.number, format!("task {} lost {}, which the skeleton gave it", row.number, words(lost))));
+            out.push(Drift::of(row.number, texts.say("skeleton-task-lost-which-the-skeleton", &[("NUMBER", &row.number), ("LOST", &words(lost))])));
         }
         let took: Vec<String> = row
             .lines
             .difference(&was.lines)
             .map(|l| match home.get(l.as_str()) {
-                Some(n) => format!("{l} (of task {n})"),
+                Some(n) => texts.say("skeleton-of-task", &[("L", &l), ("N", &n)]),
                 None => l.clone(),
             })
             .collect();
         if !took.is_empty() {
-            out.push(Drift::of(row.number, format!("task {} took {}, which the skeleton gave no line to it", row.number, words(took))));
+            out.push(Drift::of(row.number, texts.say("skeleton-task-took-which-the-skeleton", &[("NUMBER", &row.number), ("TOOK", &words(took))])));
         }
         let files: Vec<String> = row.files.difference(&was.files).map(|f| format!("`{f}`")).collect();
         if !files.is_empty() {
-            out.push(Drift::of(row.number, format!("task {} now changes {}, which the skeleton did not give it", row.number, words(files))));
+            out.push(Drift::of(row.number, texts.say("skeleton-task-now-changes-which-the", &[("NUMBER", &row.number), ("FILES", &words(files))])));
         }
     }
     let kept: BTreeSet<u64> = plan.iter().map(|r| r.number).collect();
     for missing in skeleton.iter().filter(|r| !kept.contains(&r.number)) {
-        out.push(Drift::of(missing.number, format!("task {} of the skeleton is missing", missing.number)));
+        out.push(Drift::of(missing.number, texts.say("skeleton-task-of-the-skeleton-is", &[("NUMBER", &missing.number)])));
     }
     out
 }
@@ -336,7 +329,7 @@ pub(crate) fn is_parts_line(line: &str) -> bool {
 /// The parts under the line `Independent parts:` of a skeleton: one list item for each part, with
 /// its files in code marks. Parts that share a file are not apart, so they count as one, whatever
 /// number the planner wrote. A line with a number alone, without a list, gives that number.
-pub fn parts(text: &str) -> Option<Parts> {
+pub fn parts(text: &str, texts: &Texts) -> Option<Parts> {
     let lines: Vec<&str> = text.lines().collect();
     let (at, value) = lines.iter().enumerate().find_map(|(i, l)| Some((i, parts_value(l)?)))?;
     let items: Vec<(String, BTreeSet<String>)> = lines
@@ -363,7 +356,7 @@ pub fn parts(text: &str) -> Option<Parts> {
     for (b, (later, later_files)) in items.iter().enumerate().skip(1) {
         for (a, (earlier, earlier_files)) in items.iter().enumerate().take(b) {
             let Some(file) = earlier_files.intersection(later_files).next() else { continue };
-            joined.push(format!("{earlier} and {later} share `{file}`"));
+            joined.push(texts.say("skeleton-and-share", &[("EARLIER", &earlier), ("LATER", &later), ("FILE", &file)]));
             let (Some(&from), Some(&to)) = (group.get(b), group.get(a)) else { continue };
             group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
         }
@@ -371,9 +364,9 @@ pub fn parts(text: &str) -> Option<Parts> {
     Some(Parts { count: group.iter().collect::<BTreeSet<_>>().len(), joined, proofs, splits: 0 })
 }
 
-pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Measure> {
+pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>, texts: &Texts) -> Vec<Measure> {
     if rows.is_empty() {
-        return vec![measured(false, "no table of tasks".into(), "one row for each task".into())];
+        return vec![measured(false, texts.say("skeleton-no-table-of-tasks", &[]), texts.say("skeleton-one-row-for-each-task", &[]))];
     }
     let graph = graph_of(rows);
     let all_lines: BTreeSet<String> = checklist_names(checklist).into_iter().collect();
@@ -383,15 +376,15 @@ pub fn measure(rows: &[Row], checklist: &str, parts: Option<&Parts>) -> Vec<Meas
     let chain = graph.chain().len();
     let busy = rows.len() as f64 / chain.max(1) as f64;
     let want_busy = BUSY.min(want_width_of as f64 / 2.0).max(1.0);
-    let mut out = rows_and_roots(rows);
-    out.extend(shape(rows, &graph, want_width_of));
-    out.extend(limits(rows, &graph, &all_lines));
+    let mut out = rows_and_roots(rows, texts);
+    out.extend(shape(rows, &graph, want_width_of, texts));
+    out.extend(limits(rows, &graph, &all_lines, texts));
     out.push(measured(
         busy >= want_busy,
-        format!("{} tasks on a longest chain of {chain}, so {busy:.1} workers are busy on average", rows.len()),
+        texts.say("skeleton-tasks-on-a-longest-chain", &[("ROWS", &rows.len()), ("CHAIN", &chain), ("BUSY", &format!("{busy:.1}"))]),
         format!("at least {want_busy:.1}"),
     ));
-    out.extend(parts.map(|parts| count_of_tasks(rows.len(), parts)));
+    out.extend(parts.map(|parts| count_of_tasks(rows.len(), parts, texts)));
     out
 }
 
@@ -404,7 +397,7 @@ fn numbers_of(rows: &[Row], keep: impl Fn(&Row) -> bool) -> Vec<u64> {
 }
 
 /// Each row has its size and its role, and one task is the base.
-fn rows_and_roots(rows: &[Row]) -> Vec<Measure> {
+fn rows_and_roots(rows: &[Row], texts: &Texts) -> Vec<Measure> {
     // One base; other tasks without a dependency must be spikes, small senior tasks.
     let roots = numbers_of(rows, |r| r.depends.is_empty());
     let not_spikes: Vec<u64> = rows
@@ -416,17 +409,21 @@ fn rows_and_roots(rows: &[Row]) -> Vec<Measure> {
     let no_size = numbers_of(rows, |r| r.size.is_none());
     let no_role = numbers_of(rows, |r| r.role.is_none());
     vec![
-        measured(no_size.is_empty() && no_role.is_empty(), format!("rows without a size of S, M or L: {}; rows without a role: {}", list(&no_size), list(&no_role)), "none".into()),
+        measured(
+            no_size.is_empty() && no_role.is_empty(),
+            texts.say("skeleton-rows-without-a-size-of", &[("NO_SIZE", &list(&no_size)), ("NO_ROLE", &list(&no_role))]),
+            "none".into(),
+        ),
         measured(
             !roots.is_empty() && not_spikes.is_empty(),
-            format!("tasks without a dependency: {}", list(&roots)),
-            format!("one base, and besides it only spikes of a senior of at most the size {}", plan::SPIKE_SIZE.letter()),
+            texts.say("skeleton-tasks-without-a-dependency", &[("ROOTS", &list(&roots))]),
+            texts.say("skeleton-one-base-and-besides-it", &[("SPIKE_SIZE", &plan::SPIKE_SIZE.letter())]),
         ),
     ]
 }
 
 /// The longest chain, the widest level and the share of coder tasks.
-fn shape(rows: &[Row], graph: &Graph, want_width_of: usize) -> Vec<Measure> {
+fn shape(rows: &[Row], graph: &Graph, want_width_of: usize, texts: &Texts) -> Vec<Measure> {
     let chain = graph.chain();
     let levels: Vec<String> = graph.widths().values().map(usize::to_string).collect();
     let coders = rows.iter().filter(|r| !r.senior()).count();
@@ -437,25 +434,25 @@ fn shape(rows: &[Row], graph: &Graph, want_width_of: usize) -> Vec<Measure> {
     vec![
         measured(
             chain.len() <= graph.most_chain(),
-            format!("longest chain: {} tasks, each of which waits for the one before: {}", chain.len(), list(&chain)),
-            format!("at most {} tasks", graph.most_chain()),
+            texts.say("skeleton-longest-chain-tasks-each-of", &[("CHAIN", &chain.len()), ("CHAIN2", &list(&chain))]),
+            texts.say("skeleton-at-most-tasks", &[("MOST_CHAIN", &graph.most_chain())]),
         ),
         measured(
             graph.width() >= want_width,
-            format!("widest level: {} tasks (levels {})", graph.width(), levels.join(", ")),
-            format!("at least {want_width}, one coder task for every {MOST_LINES} checklist lines"),
+            texts.say("skeleton-widest-level-tasks-levels", &[("WIDTH", &graph.width()), ("LEVELS", &levels.join(", "))]),
+            texts.say("skeleton-at-least-one-coder-task", &[("WANT_WIDTH", &want_width), ("MOST_LINES", &MOST_LINES)]),
         ),
         measured(
             coders >= want_coders && seniors <= most_seniors,
-            format!("coder tasks: {coders}, senior tasks: {seniors}"),
-            format!("at least {want_coders} coder tasks, at most {most_seniors} senior tasks"),
+            texts.say("skeleton-coder-tasks-senior-tasks", &[("CODERS", &coders), ("SENIORS", &seniors)]),
+            texts.say("skeleton-at-least-coder-tasks-at", &[("WANT_CODERS", &want_coders), ("MOST_SENIORS", &most_seniors)]),
         ),
     ]
 }
 
 /// What one task may hold, and what all tasks together must hold.
-fn limits(rows: &[Row], graph: &Graph, all_lines: &BTreeSet<String>) -> Vec<Measure> {
-    let clashes: Vec<String> = graph.clashes().into_iter().take(5).map(|(a, b, f)| format!("tasks {a} and {b}: {f}")).collect();
+fn limits(rows: &[Row], graph: &Graph, all_lines: &BTreeSet<String>, texts: &Texts) -> Vec<Measure> {
+    let clashes: Vec<String> = graph.clashes().into_iter().take(5).map(|(a, b, f)| texts.say("skeleton-tasks-and", &[("A", &a), ("B", &b), ("F", &f)])).collect();
     let covered: BTreeSet<String> = rows.iter().flat_map(|r| r.lines.iter().cloned()).collect();
     let uncovered: Vec<&str> = all_lines.difference(&covered).take(12).map(String::as_str).collect();
     let big = numbers_of(rows, |r| !r.senior() && r.files.len() > plan::MOST_CODER_FILES);
@@ -463,48 +460,45 @@ fn limits(rows: &[Row], graph: &Graph, all_lines: &BTreeSet<String>) -> Vec<Meas
     let large = numbers_of(rows, |r| r.size.zip(r.role).is_some_and(|(size, role)| size > role.size()));
     let none_or = |items: &[String]| if items.is_empty() { "none".to_string() } else { items.join("; ") };
     vec![
-        measured(big.is_empty(), format!("coder tasks with more than {} files: {}", plan::MOST_CODER_FILES, list(&big)), "none".into()),
-        measured(heavy.is_empty(), format!("coder tasks with more than {MOST_LINES} checklist lines: {}", list(&heavy)), "none".into()),
-        measured(clashes.is_empty(), format!("tasks that can run at the same time and change the same file: {}", none_or(&clashes)), "none".into()),
-        measured(uncovered.is_empty(), format!("checklist lines in no task: {}", if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") }), "none".into()),
+        measured(big.is_empty(), texts.say("skeleton-coder-tasks-with-more-than", &[("MOST_CODER_FILES", &plan::MOST_CODER_FILES), ("BIG", &list(&big))]), "none".into()),
+        measured(heavy.is_empty(), texts.say("skeleton-coder-tasks-with-more-than-2", &[("MOST_LINES", &MOST_LINES), ("HEAVY", &list(&heavy))]), "none".into()),
+        measured(clashes.is_empty(), texts.say("skeleton-tasks-that-can-run-at", &[("CLASHES", &none_or(&clashes))]), "none".into()),
+        measured(
+            uncovered.is_empty(),
+            texts.say("skeleton-checklist-lines-in-no-task", &[("UNCOVERED", &if uncovered.is_empty() { "none".into() } else { uncovered.join(", ") })]),
+            "none".into(),
+        ),
         measured(
             large.is_empty(),
-            format!("tasks larger than a ticket of their role: {}", list(&large)),
-            format!(
-                "none: a senior task has at most the size {}, another task at most {}. Cut a larger task, or give it to a senior",
-                PlanRole::Senior.size().letter(),
-                PlanRole::Coder.size().letter()
-            ),
+            texts.say("skeleton-tasks-larger-than-a-ticket", &[("LARGE", &list(&large))]),
+            texts.say("skeleton-none-a-senior-task-has", &[("SIZE", &PlanRole::Senior.size().letter()), ("SIZE2", &PlanRole::Coder.size().letter())]),
         ),
     ]
 }
 
 /// The most tasks for the independent parts of the change.
-fn count_of_tasks(tasks: usize, parts: &Parts) -> Measure {
+fn count_of_tasks(tasks: usize, parts: &Parts, texts: &Texts) -> Measure {
     let count = parts.count;
     let shared = most_shared_tasks(count);
     let most = count + shared + parts.splits;
-    let split = if parts.splits == 0 { String::new() } else { format!(", and {} more for the tasks that a review asked to split", parts.splits) };
-    let joined = if parts.joined.is_empty() { String::new() } else { format!(" ({}, so they count as one)", parts.joined.join("; ")) };
-    let proofs = if parts.proofs.is_empty() {
-        String::new()
-    } else {
-        format!(" ({} hold only tests or documents, which belong to the part that they prove, so they count as none)", parts.proofs.join(", "))
-    };
+    let split = if parts.splits == 0 { String::new() } else { texts.say("skeleton-and-more-for-the-tasks", &[("SPLITS", &parts.splits)]) };
+    let joined = if parts.joined.is_empty() { String::new() } else { format!(" {}", texts.say("skeleton-so-they-count-as-one", &[("JOINED", &parts.joined.join("; "))])) };
+    let proofs = if parts.proofs.is_empty() { String::new() } else { format!(" {}", texts.say("skeleton-hold-only-tests-or-documents", &[("PROOFS", &parts.proofs.join(", "))])) };
     measured(
         tasks <= most,
-        format!("tasks: {tasks}, for {count} independent parts{joined}{proofs}"),
-        format!("at most {most}: one task for each part, and at most {shared} that serve all parts{split}"),
+        texts.say("skeleton-tasks-for-independent-parts", &[("TASKS", &tasks), ("COUNT", &count), ("JOINED", &joined), ("PROOFS", &proofs)]),
+        texts.say("skeleton-at-most-one-task-for", &[("MOST", &most), ("SHARED", &shared), ("SPLIT", &split)]),
     )
 }
 
-pub fn report(measures: &[Measure]) -> String {
-    measures.iter().map(|m| format!("- {}: {} (target: {})\n", if m.met { "met" } else { "not met" }, m.what, m.target)).collect()
+pub fn report(measures: &[Measure], texts: &Texts) -> String {
+    measures.iter().map(|m| texts.say("skeleton-target", &[("MET", &if m.met { "met" } else { "not met" }), ("WHAT", &m.what), ("TARGET", &m.target)]) + "\n").collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::texts::tests::shipped;
 
     const LIST: &str = "- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n";
 
@@ -522,13 +516,16 @@ mod tests {
         ] {
             assert_eq!((choice(text).form, choice(text).lines), (form, lines), "{text:?}");
         }
-        assert_eq!(choice("- C1 a\n- C2 b\n").line(), "one part: the checklist has 2 lines, and one coder task holds up to 5. One step of the planner wrote a plan of one task.");
-        assert_eq!(choice(LIST).line(), "several parts: the checklist has 6 lines, more than the 5 of one coder task. The planner wrote the skeleton first.");
-        assert!(choice("").line().contains("names no line"));
+        assert_eq!(
+            choice("- C1 a\n- C2 b\n").line(&shipped()),
+            "one part: the checklist has 2 lines, and one coder task holds up to 5. One step of the planner wrote a plan of one task."
+        );
+        assert_eq!(choice(LIST).line(&shipped()), "several parts: the checklist has 6 lines, more than the 5 of one coder task. The planner wrote the skeleton first.");
+        assert!(choice("").line(&shipped()).contains("names no line"));
         let split = choice("- C1 a\n").split("it has 3 tasks".into());
         assert_eq!(split.form, Form::SeveralParts);
         assert_eq!(
-            split.line(),
+            split.line(&shipped()),
             "several parts: the checklist has 1 lines, which one coder task holds, but the plan of one task did not fit: it has 3 tasks. The planner then wrote the skeleton."
         );
     }
@@ -539,10 +536,10 @@ mod tests {
             let text: String = tasks.iter().enumerate().map(|(i, role)| format!("## Task {}: T\n\nRole: {role}\nGoal: g (C1).\nDepends on: none\n\n", i + 1)).collect();
             crate::plan::parse_plan(&text)
         };
-        assert_eq!(split_needed(&plan(&["coder, size M"])), None);
-        assert_eq!(split_needed(&plan(&["senior, size L"])), None);
-        assert_eq!(split_needed(&plan(&[])), None, "the plan check sends a plan without a task back");
-        assert_eq!(split_needed(&plan(&["coder, size S", "coder, size S"])).as_deref(), Some("it has 2 tasks"));
+        assert_eq!(split_needed(&plan(&["coder, size M"]), &shipped()), None);
+        assert_eq!(split_needed(&plan(&["senior, size L"]), &shipped()), None);
+        assert_eq!(split_needed(&plan(&[]), &shipped()), None, "the plan check sends a plan without a task back");
+        assert_eq!(split_needed(&plan(&["coder, size S", "coder, size S"]), &shipped()).as_deref(), Some("it has 2 tasks"));
     }
 
     fn table(rows: &[&str]) -> String {
@@ -555,7 +552,7 @@ mod tests {
 
     #[test]
     fn code_that_the_tests_stand_on_is_work_and_a_test_is_not() {
-        let listed = |items: &str| parts(&format!("Independent parts: see below\n{items}")).unwrap();
+        let listed = |items: &str| parts(&format!("Independent parts: see below\n{items}"), &shipped()).unwrap();
         // Tests with names: the setup of an environment in the test folder is a part of its own.
         let named = listed(
             "- client: `src/main/Client.kt`, `src/test/ClientTest.kt`\n- local environment: `src/test/containers/Server.kt`, `src/test/setup/Setup.kt`, `src/test/setup/SetupTest.kt`\n- parity tests: `src/test/ParityTest.kt`, `src/test/Fake.kt`\n- record: `docs/api.md`\n",
@@ -599,7 +596,7 @@ mod tests {
     fn a_cell_without_a_size_or_a_role_is_a_target_that_is_not_met() {
         let rows = parse(&table(&["1 | Base | senior | 45 | `a` | C1 | none", "2 | P | tester | M | `b` | C2 | 1"]));
         assert_eq!(rows[0].size, None);
-        let first = &measure(&rows, LIST, None)[0];
+        let first = &measure(&rows, LIST, None, &shipped())[0];
         assert!(!first.met && first.what.contains("S, M or L: 1") && first.what.contains("role: 2"), "{first:?}");
     }
 
@@ -611,7 +608,7 @@ mod tests {
             "3 | Docs | coder | L | `b` | C2 | 1",
             "4 | Join | senior | L | `f` | C1 | 2, 3",
         ]);
-        let failed: Vec<String> = measure(&parse(&narrow), LIST, None).into_iter().filter(|m| !m.met).map(|m| m.what).collect();
+        let failed: Vec<String> = measure(&parse(&narrow), LIST, None, &shipped()).into_iter().filter(|m| !m.met).map(|m| m.what).collect();
         assert!(failed.iter().any(|f| f.contains("more than 3 files: 2")), "{failed:?}");
         assert!(failed.iter().any(|f| f.contains("more than 5 checklist lines: 2")), "{failed:?}");
         assert!(failed.iter().any(|f| f.contains("tasks 2 and 3: b")), "{failed:?}");
@@ -623,9 +620,13 @@ mod tests {
             "4 | P3 | coder | M | `d` | C5, C6 | 1",
             "5 | Join | senior | L | `e` | C1 | 2, 3, 4",
         ]);
-        let measures = measure(&parse(&wide), LIST, None);
-        assert!(measures.iter().all(|m| m.met), "{}", report(&measures));
-        assert!(report(&measures).contains("- met: longest chain: 3 tasks, each of which waits for the one before: 1, 2, 5 (target: at most 4 tasks)"), "{}", report(&measures));
+        let measures = measure(&parse(&wide), LIST, None, &shipped());
+        assert!(measures.iter().all(|m| m.met), "{}", report(&measures, &shipped()));
+        assert!(
+            report(&measures, &shipped()).contains("- met: longest chain: 3 tasks, each of which waits for the one before: 1, 2, 5 (target: at most 4 tasks)"),
+            "{}",
+            report(&measures, &shipped())
+        );
     }
 
     #[test]
@@ -637,11 +638,11 @@ mod tests {
             "4 | P3 | coder | M | `d` | C5, C6 | 1",
             "5 | Join | senior | L | `e` | C1 | 2, 3, 4",
         ]));
-        assert!(drift(&skeleton, &skeleton, LIST, None).is_empty(), "the same shape");
+        assert!(drift(&skeleton, &skeleton, LIST, None, &shipped()).is_empty(), "the same shape");
         let mut chained = skeleton.clone();
         chained[2].depends = vec![1, 2];
         chained[3].depends = vec![1, 3];
-        let found = drift(&skeleton, &chained, LIST, None);
+        let found = drift(&skeleton, &chained, LIST, None, &shipped());
         assert!(found.contains(&Drift::of(3, "task 3 now depends on 2, which the skeleton did not have".into())), "{found:?}");
         assert!(found.iter().any(|d| d.task.is_none() && d.text.starts_with("widest level: 1 tasks")), "{found:?}");
         let mut moved = skeleton.clone();
@@ -649,7 +650,7 @@ mod tests {
         moved[2].lines.insert("C3".into());
         moved[2].files.insert("x".into());
         moved.pop();
-        let found = drift(&skeleton, &moved, LIST, None);
+        let found = drift(&skeleton, &moved, LIST, None, &shipped());
         for (task, said) in [
             (2, "task 2 lost C3, which the skeleton gave it"),
             (3, "task 3 took C3 (of task 2), which the skeleton gave no line to it"),
@@ -664,7 +665,7 @@ mod tests {
     fn a_spike_beside_the_base_is_allowed_and_a_second_base_is_not() {
         let with = |second: &str| {
             let rows = parse(&table(&["1 | Base | senior | L | `a` | C1 | none", second, "3 | P | coder | M | `b` | C2 | 1, 2"]));
-            measure(&rows, LIST, None).into_iter().find(|m| m.what.starts_with("tasks without a dependency")).unwrap().met
+            measure(&rows, LIST, None, &shipped()).into_iter().find(|m| m.what.starts_with("tasks without a dependency")).unwrap().met
         };
         assert!(with("2 | Spike | senior | M | `notes.md` | C3 | none"));
         assert!(!with("2 | Second base | senior | L | `c` | C3 | none"));
@@ -673,7 +674,7 @@ mod tests {
 
     #[test]
     fn a_text_without_a_table_fails() {
-        let measures = measure(&parse("Status: done\n\nI need more research first."), LIST, None);
+        let measures = measure(&parse("Status: done\n\nI need more research first."), LIST, None, &shipped());
         assert_eq!(measures.len(), 1);
         assert!(!measures[0].met);
     }
@@ -692,7 +693,7 @@ mod tests {
             ("Independent parts: few\n", None),
             ("no such line\n", None),
         ] {
-            assert_eq!(super::parts(text).map(|p| p.count), parts, "{text}");
+            assert_eq!(super::parts(text, &shipped()).map(|p| p.count), parts, "{text}");
         }
     }
 
@@ -706,7 +707,8 @@ mod tests {
             &format!("2 | One | senior | M | `b` | {} | 1", all[10..20].join(", ")),
             &format!("3 | Two | senior | M | `c` | {} | 1", all[20..].join(", ")),
         ]);
-        let unmet = |parts: Option<usize>| measure(&parse(&narrow), &lines, parts.map(Parts::of).as_ref()).into_iter().filter(|m| !m.met).map(|m| m.what).collect::<Vec<_>>();
+        let unmet =
+            |parts: Option<usize>| measure(&parse(&narrow), &lines, parts.map(Parts::of).as_ref(), &shipped()).into_iter().filter(|m| !m.met).map(|m| m.what).collect::<Vec<_>>();
         assert!(unmet(None).iter().any(|w| w.contains("workers are busy on average")), "without the parts, the checklist sets how many are busy: {:?}", unmet(None));
         assert!(unmet(Some(2)).is_empty(), "{:?}", unmet(Some(2)));
         // More tasks than the parts and the shared tasks is a miss, at the bound it is met.
@@ -715,11 +717,11 @@ mod tests {
             rows.extend((2..=n).map(|i| format!("{i} | Part | coder | M | `f{i}` | C{i} | 1")));
             table(&rows.iter().map(String::as_str).collect::<Vec<_>>())
         };
-        let tasks = |n: usize| measure(&parse(&rows(n)), &lines, Some(&Parts::of(2))).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().met;
+        let tasks = |n: usize| measure(&parse(&rows(n)), &lines, Some(&Parts::of(2)), &shipped()).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().met;
         assert!(tasks(4), "2 parts and 2 shared tasks");
         assert!(!tasks(5), "one more");
         assert_eq!([1, 3, 5, 8, 15, 26].map(most_shared_tasks), [2, 2, 2, 4, 7, 13], "the shared tasks grow with the parts");
-        assert!(measure(&parse(&rows(7)), &lines, None).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
+        assert!(measure(&parse(&rows(7)), &lines, None, &shipped()).iter().all(|m| !m.what.starts_with("tasks: ")), "no bound without the line");
     }
 
     #[test]
@@ -736,19 +738,19 @@ mod tests {
     fn a_part_of_tests_or_documents_alone_counts_as_none() {
         let text = "Independent parts:\n- client: `src/main/kotlin/a/Client.kt`\n- dialect tests: `src/test/kotlin/a/ClientTest.kt`, `src/test/kotlin/a/Fake.kt`\n- record: `docs/api.md`, `README.md`\n\
             - go tests: `pkg/a/client_test.go`\n- python tests: `test_client.py`\n- setup: `src/main/kotlin/a/Setup.kt`, `src/test/kotlin/a/SetupTest.kt`\n- latest: `src/main/kotlin/a/Latest.kt`\n";
-        let found = super::parts(text).unwrap();
+        let found = super::parts(text, &shipped()).unwrap();
         assert_eq!(found.count, 3, "client, setup with its test, and latest");
         assert_eq!(found.proofs, ["dialect tests", "record", "go tests", "python tests"]);
         let rows = parse(&table(&["1 | Base | senior | M | `a` | C1 | none", "2 | P | coder | M | `b` | C2 | 1"]));
-        let said = measure(&rows, LIST, Some(&found)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
+        let said = measure(&rows, LIST, Some(&found), &shipped()).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
         assert!(said.contains("for 3 independent parts (dialect tests, record, go tests, python tests hold only tests or documents"), "{said}");
-        assert_eq!(super::parts("Independent parts:\n- tests: `src/test/a/ATest.kt`\n").unwrap().count, 1, "a change of tests alone is one part");
-        assert_eq!(super::parts("Independent parts:\n- contest: `src/contest/Latest.kt`\n").unwrap().proofs, Vec::<String>::new(), "a name that only holds the word");
+        assert_eq!(super::parts("Independent parts:\n- tests: `src/test/a/ATest.kt`\n", &shipped()).unwrap().count, 1, "a change of tests alone is one part");
+        assert_eq!(super::parts("Independent parts:\n- contest: `src/contest/Latest.kt`\n", &shipped()).unwrap().proofs, Vec::<String>::new(), "a name that only holds the word");
     }
 
     #[test]
     fn code_that_tests_stand_on_is_a_part_when_the_tests_of_the_change_have_names() {
-        let listed = |parts: &str, table: &str| super::parts(&format!("{table}\nIndependent parts:\n- client: `src/main/a/Client.kt`\n{parts}")).unwrap();
+        let listed = |parts: &str, table: &str| super::parts(&format!("{table}\nIndependent parts:\n- client: `src/main/a/Client.kt`\n{parts}"), &shipped()).unwrap();
         let named = "| 1 | Base | senior | M | `src/test/a/ClientTest.kt` | C1 | none |";
         for (part, work, why) in [
             (
@@ -774,20 +776,20 @@ mod tests {
     #[test]
     fn parts_that_share_a_file_count_as_one() {
         let text = "Independent parts: 4\n- detection: `Client.kt`, `Detector.kt`\n- history: `Service.kt`\n- update: `Service.kt`, `Dto.kt`\n- setup: `Setup.kt`, `Dto.kt`\n";
-        let found = super::parts(text).unwrap();
+        let found = super::parts(text, &shipped()).unwrap();
         assert_eq!(found.count, 2, "history, update and setup hang together through two files");
         assert_eq!(found.joined, ["history and update share `Service.kt`", "update and setup share `Dto.kt`"]);
         let rows = parse(&table(&["1 | Base | senior | M | `a` | C1 | none", "2 | P | coder | M | `b` | C2 | 1"]));
-        let said = measure(&rows, LIST, Some(&found)).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
+        let said = measure(&rows, LIST, Some(&found), &shipped()).into_iter().find(|m| m.what.starts_with("tasks: ")).unwrap().what;
         assert_eq!(said, "tasks: 2, for 2 independent parts (history and update share `Service.kt`; update and setup share `Dto.kt`, so they count as one)");
-        assert_eq!(super::parts("Independent parts:\n- a: `x`\n- b: `y`\n- c: `z`\n").unwrap(), Parts::of(3), "parts with files of their own stay apart");
+        assert_eq!(super::parts("Independent parts:\n- a: `x`\n- b: `y`\n- c: `z`\n", &shipped()).unwrap(), Parts::of(3), "parts with files of their own stay apart");
     }
 
     #[test]
     fn a_task_larger_than_a_ticket_of_its_role_misses_a_target() {
         let large = |row: &str| {
             let rows = parse(&table(&["1 | Base | senior | L | `a` | C1 | none", row]));
-            !measure(&rows, LIST, None).into_iter().find(|m| m.what.starts_with("tasks larger")).unwrap().met
+            !measure(&rows, LIST, None, &shipped()).into_iter().find(|m| m.what.starts_with("tasks larger")).unwrap().met
         };
         assert!(!large("2 | P | coder | M | `b` | C2 | 1"));
         assert!(!large("2 | P | coder | S | `b` | C2 | 1"));
@@ -800,7 +802,7 @@ mod tests {
     fn a_task_without_a_dependency_beside_the_base_is_a_spike_of_a_senior_up_to_the_size_m() {
         let roots = |row: &str| {
             let rows = parse(&table(&["1 | Base | senior | L | `a` | C1 | none", row, "3 | P | coder | M | `c` | C3 | 1, 2"]));
-            measure(&rows, LIST, None).into_iter().find(|m| m.what.starts_with("tasks without a dependency")).unwrap().met
+            measure(&rows, LIST, None, &shipped()).into_iter().find(|m| m.what.starts_with("tasks without a dependency")).unwrap().met
         };
         assert!(roots("2 | Spike | senior | S | `b` | C2 | none"));
         assert!(roots("2 | Spike | senior | M | `b` | C2 | none"));
@@ -814,7 +816,7 @@ mod tests {
             let rows: Vec<String> =
                 (1..=tasks).map(|n| format!("{n} | P | coder | S | `f{n}` | C{n} | {}", if n == 1 { "none".to_string() } else { (n - 1).to_string() })).collect();
             let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-            measure(&parse(&table(&rows)), LIST, None).into_iter().find(|m| m.what.starts_with("longest chain")).unwrap()
+            measure(&parse(&table(&rows)), LIST, None, &shipped()).into_iter().find(|m| m.what.starts_with("longest chain")).unwrap()
         };
         assert!(chain(4).met);
         let long = chain(5);
@@ -829,12 +831,12 @@ mod tests {
         let skeleton = parse(&table(&["1 | Base | senior | L | `a` | C1 | none", "2 | P1 | coder | M | `b` | C2 | 1", "3 | P2 | coder | M | `c` | C3 | 1"]));
         let mut grown = skeleton.clone();
         grown.extend(parse(&table(&["4 | P3 | coder | M | `d` | C4 | 1", "5 | P4 | coder | M | `e` | C5 | 1"])));
-        let found = drift(&skeleton, &grown, LIST, Some(&Parts::of(2)));
+        let found = drift(&skeleton, &grown, LIST, Some(&Parts::of(2)), &shipped());
         let misses: Vec<&str> = found.iter().filter(|d| d.misses_target()).map(|d| d.text.as_str()).collect();
         assert_eq!(misses, ["tasks: 5, for 2 independent parts (target: at most 4: one task for each part, and at most 2 that serve all parts)"]);
         assert!(found.iter().any(|d| !d.misses_target() && d.text == "task 4 is not in the skeleton"), "{found:?}");
         let mut moved = skeleton.clone();
         moved[1].files.insert("x".into());
-        assert!(drift(&skeleton, &moved, LIST, Some(&Parts::of(2))).iter().all(|d| !d.misses_target()), "a file more keeps the targets");
+        assert!(drift(&skeleton, &moved, LIST, Some(&Parts::of(2)), &shipped()).iter().all(|d| !d.misses_target()), "a file more keeps the targets");
     }
 }

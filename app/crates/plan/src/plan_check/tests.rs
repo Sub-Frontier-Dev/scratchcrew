@@ -4,7 +4,7 @@ const MORE_PARTS: &str = "## Task 5: Part\n\nRole: coder\nDepends on: 1\n\n## Ta
 #[test]
 fn a_check_that_only_reads_its_own_document_is_a_warning() {
     let ticket = |check: &str| format!("## Task 4: Proof\nRole: coder\nChange:\n- `docs/proof.md`: the proof.\nCheck: `{check}`\n");
-    let warned = |command: &str| check(&ticket(command), None).warnings.iter().any(|w| w.contains("proves no behavior"));
+    let warned = |command: &str| check(&ticket(command), None, &shipped()).warnings.iter().any(|w| w.contains("proves no behavior"));
     assert!(warned("test -f docs/proof.md && grep -qi compatibility docs/proof.md"));
     assert!(!warned("./gradlew test --tests ProofTest && grep -q x docs/proof.md"), "a test runs");
     assert!(!warned("grep -q x README.md"), "a file of another task");
@@ -14,13 +14,13 @@ fn a_check_that_only_reads_its_own_document_is_a_warning() {
 fn each_must_fix_of_the_plan_review_needs_a_task_and_a_test() {
     let plan = "## Task 1: Base\nRole: senior\n\n## Task 7: Tracker\nRole: coder\n\n## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n| 1 | Task 7, step 2 | `SessionTrackerTest.noDuplicateAfterCompletion` |\n| 2 | Task 9 | `X` |\n| 3 | Task 1 | none |\n";
     let review = "**1. must fix \u{2014} the dedup rule fails both directions.**\n**2. must fix \u{2014} the header.**\n**3. must fix \u{2014} the owner.**\n4. must fix \u{2014} the port.\n5. `should fix` \u{2014} a name.\n";
-    let errors = check_review(plan, review);
+    let errors = check_review(plan, review, &shipped());
     assert_eq!(errors.len(), 3, "{errors:?}");
     assert!(errors[0].starts_with("Must fix 2 of the plan review: the row names no task"), "{errors:?}");
     assert!(errors[1].starts_with("Must fix 3 of the plan review: the row names no test"), "{errors:?}");
     assert!(errors[2].starts_with("Must fix 4 of the plan review has no row"), "{errors:?}");
-    assert!(check_review(plan, "1. should fix \u{2014} only a name.").is_empty(), "a review without a must fix asks for no table");
-    let unnumbered = check_review(plan, "- must fix: the header is wrong.\n\nVerdict: fix first\n");
+    assert!(check_review(plan, "1. should fix \u{2014} only a name.", &shipped()).is_empty(), "a review without a must fix asks for no table");
+    let unnumbered = check_review(plan, "- must fix: the header is wrong.\n\nVerdict: fix first\n", &shipped());
     assert!(unnumbered.len() == 1 && unnumbered[0].contains("without a number"), "{unnumbered:?}");
 }
 
@@ -31,12 +31,13 @@ fn the_fixed_in_cell_names_a_task_only_after_the_word_task() {
     for (cell, named) in
         [("Task 99, step 3", false), ("step 3", false), ("plan.md:3", false), ("Task 3, step 2", true), ("**Task 3**", true), ("Tasks 2 and 3", true), ("3", true), ("`3`", true)]
     {
-        let errors = check_review(&format!("{plan}| 1 | {cell} | `HeaderTest.form` |\n"), review);
+        let errors = check_review(&format!("{plan}| 1 | {cell} | `HeaderTest.form` |\n"), review, &shipped());
         assert_eq!(errors.is_empty(), named, "{cell}: {errors:?}");
     }
 }
 
 use super::*;
+use crate::texts::tests::shipped;
 
 const GOOD: &str = "# Plan\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Task 1: Base\n\n**Role:** senior, size L.\n**Goal:** the build (C1).\n**Read first:** `SPEC.md`\n\
     **Constraints:** none\n**Acceptance criteria:**\n1. The build runs.\n**Check:** `make test`\n**Depends on:** none\n\n\
@@ -47,16 +48,16 @@ const GOOD: &str = "# Plan\n\n## Design\n\nPrecedent: none, a new product\nShape
 #[test]
 fn a_plan_for_a_checklist_lists_its_chosen_values() {
     let without = GOOD.replace("## Chosen values\n\nnone\n\n", "");
-    let errors = check(&without, Some("- C1 the build\n| C2 | a part |\n")).errors;
+    let errors = check(&without, Some("- C1 the build\n| C2 | a part |\n"), &shipped()).errors;
     assert!(errors.iter().any(|e| e.contains("no section `## Chosen values`")), "{errors:?}");
-    assert!(check(&without, None).errors.is_empty(), "a plan without a checklist needs no such section");
+    assert!(check(&without, None, &shipped()).errors.is_empty(), "a plan without a checklist needs no such section");
     let other_case = GOOD.replace("## Chosen values", "## chosen values ");
-    assert!(check(&other_case, Some("- C1 the build\n| C2 | a part |\n")).errors.is_empty());
+    assert!(check(&other_case, Some("- C1 the build\n| C2 | a part |\n"), &shipped()).errors.is_empty());
 }
 
 #[test]
 fn a_good_plan_has_no_errors() {
-    let found = check(GOOD, Some("- C1 the build\n| C2 | a part |\n"));
+    let found = check(GOOD, Some("- C1 the build\n| C2 | a part |\n"), &shipped());
     assert_eq!((found.errors.clone(), found.warnings.clone()), (vec![], vec![]), "{found:?}");
     assert!(
         found.shape.starts_with("2 tasks in 2 levels of 1, 1 tasks. Roles: coder 1, senior 1. The longest chain: tasks 1, 2. On average 1.0 workers are busy."),
@@ -68,14 +69,14 @@ fn a_good_plan_has_no_errors() {
 
 #[test]
 fn the_findings_name_the_tickets_with_errors_and_not_the_errors_of_the_whole_plan() {
-    assert!(check(GOOD, None).tickets.is_empty());
+    assert!(check(GOOD, None, &shipped()).tickets.is_empty());
     let no_steps = GOOD.replace("Steps:\n1. Write.\n2. Test.\n", "");
-    assert_eq!(check(&no_steps, None).tickets, BTreeSet::from([2]));
+    assert_eq!(check(&no_steps, None, &shipped()).tickets, BTreeSet::from([2]));
     let home_check = GOOD.replace("**Check:** `make test`", "**Check:** `test -f ~/notes.md`");
-    assert_eq!(check(&home_check, None).tickets, BTreeSet::from([1]));
+    assert_eq!(check(&home_check, None, &shipped()).tickets, BTreeSet::from([1]));
     let clash = GOOD.replace("Depends on: Task 1", "Depends on: none").replace("**Constraints:** none", "**Constraints:** `src/a.txt`");
-    assert_eq!(check(&clash, None).tickets, BTreeSet::from([1, 2]), "{:?}", check(&clash, None).errors);
-    let unnamed = check(GOOD, Some("- C1 the build\n| C2 | a part |\n- C3 more\n"));
+    assert_eq!(check(&clash, None, &shipped()).tickets, BTreeSet::from([1, 2]), "{:?}", check(&clash, None, &shipped()).errors);
+    let unnamed = check(GOOD, Some("- C1 the build\n| C2 | a part |\n- C3 more\n"), &shipped());
     assert_eq!((unnamed.errors.len(), unnamed.tickets.len()), (1, 0), "a checklist line that no task names is an error of the whole plan");
 }
 
@@ -83,7 +84,7 @@ fn the_findings_name_the_tickets_with_errors_and_not_the_errors_of_the_whole_pla
 fn a_bad_plan_gives_each_error() {
     let plan = "## Task 1: a\n\nRole: coder, size L\nDepends on: Task 3, Task 1\nJoins: Task 2\nAcceptance criteria: works\n\n\
                 ## Task 2: b\n\nGoal: x\nDepends on: Task 9\n";
-    let found = check(plan, Some("- [ ] C7 a line\n"));
+    let found = check(plan, Some("- [ ] C7 a line\n"), &shipped());
     let all = found.errors.join("\n");
     for part in [
         "Task 1: no `Goal:` field, which a coder ticket needs.",
@@ -99,9 +100,9 @@ fn a_bad_plan_gives_each_error() {
     }
     assert!(found.warnings.iter().any(|w| w.contains("Task 1: the size L. A coder ticket has at most the size M. Cut it.")), "{:?}", found.warnings);
     assert_eq!(found.report().1, ERRORS);
-    assert_eq!(check("# Plan\n", None).errors, vec!["The plan has no section `## Task N`.".to_string()]);
+    assert_eq!(check("# Plan\n", None, &shipped()).errors, vec!["The plan has no section `## Task N`.".to_string()]);
     for (before, fence) in [("", "```markdown"), ("", "```"), ("Here is the plan.\n\n", "```md")] {
-        let errors = check(&format!("{before}{fence}\n{GOOD}\n```\n"), None).errors;
+        let errors = check(&format!("{before}{fence}\n{GOOD}\n```\n"), None, &shipped()).errors;
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("inside a code block"), "{errors:?}");
     }
@@ -121,7 +122,7 @@ fn tasks_that_run_at_the_same_time_and_change_one_file_are_an_error() {
         format!("## Task {n}: t\n\nRole: coder.\nGoal: g\nRead first: r\nUse: u\nChange: `{file}`\nSteps:\n1. s\nAcceptance criteria:\n1. a\nDepends on: {depends}\n\n")
     };
     let plan = [ticket(1, "none", "build.x"), ticket(2, "Task 1", "src/a.x"), ticket(3, "Task 1", "src/a.x"), ticket(4, "Task 2", "src/a.x")].concat();
-    let errors = check(&plan, None).errors;
+    let errors = check(&plan, None, &shipped()).errors;
     assert_eq!(errors.iter().filter(|e| e.contains("both change `src/a.x`")).count(), 2, "{errors:?}");
     assert!(errors.iter().any(|e| e.starts_with("Tasks 2 and 3 ")) && errors.iter().any(|e| e.starts_with("Tasks 3 and 4 ")), "{errors:?}");
     assert!(!errors.iter().any(|e| e.starts_with("Tasks 2 and 4 ")), "task 4 depends on task 2: {errors:?}");
@@ -143,7 +144,7 @@ fn a_senior_ticket_that_changes_a_file_of_a_parallel_coder_ticket_clashes() {
     let plan = "## Task 1: Base\n\nRole: senior\nGoal: g\nRead first: r\nConstraints:\n- `src/base.x`: the types\nAcceptance criteria:\n1. a\nDepends on: none\n\n\
         ## Task 2: Spike\n\nRole: senior\nGoal: g\nRead first: r\nConstraints:\n- `src/shared.x`: a probe\nAcceptance criteria:\n1. a\nDepends on: none\n\n\
         ## Task 3: Part\n\nRole: coder\nGoal: g\nRead first: r\nUse: u\nChange:\n- `src/shared.x`: add\nSteps:\n1. s\nAcceptance criteria:\n1. a\nDepends on: Task 1\n";
-    let errors = check(plan, None).errors;
+    let errors = check(plan, None, &shipped()).errors;
     assert!(errors.iter().any(|e| e.starts_with("Tasks 2 and 3 can run at the same time, and both change `src/shared.x`")), "{errors:?}");
 }
 
@@ -163,14 +164,14 @@ fn a_path_outside_the_repository_in_a_check_or_a_change_is_an_error() {
     let plan = GOOD.replace("Check: `test -f a.txt`", "Check: `test -f ~/run/notes.md`").replace("- `src/a.txt`: add a line", "- `/home/agent/run/notes.md`: the notes");
     let mut found = Findings::default();
     for task in parse_plan(&plan) {
-        check_paths(&task, home, &mut found);
+        check_paths(&task, home, &mut found, &shipped());
     }
     assert_eq!(found.errors.len(), 2, "{:?}", found.errors);
     assert!(found.errors[0].starts_with("Task 2: the check names `~/run/notes.md`"), "{:?}", found.errors);
     assert!(found.errors[1].contains("`/home/agent/run/notes.md`"), "{:?}", found.errors);
     let mut found = Findings::default();
     for task in parse_plan(GOOD) {
-        check_paths(&task, home, &mut found);
+        check_paths(&task, home, &mut found, &shipped());
     }
     assert!(found.errors.is_empty(), "{:?}", found.errors);
     // A senior ticket names its files in `Constraints`. A path inside a container is no file of the task,
@@ -182,7 +183,7 @@ fn a_path_outside_the_repository_in_a_check_or_a_change_is_an_error() {
     };
     let errors = |path: &str| {
         let mut found = Findings::default();
-        parse_plan(&senior(path)).iter().for_each(|task| check_paths(task, home, &mut found));
+        parse_plan(&senior(path)).iter().for_each(|task| check_paths(task, home, &mut found, &shipped()));
         found.errors
     };
     for inside in ["/work/startup-1.db", "/var/lib/app/data.db", "/deployments/config/application.yml", "scripts/check.sh"] {
@@ -209,7 +210,7 @@ fn a_check_whose_last_command_cannot_fail_is_an_error() {
         assert!(!masks_failure(command), "{command}");
     }
     let ticket = "## Task 2: Part\n\nRole: coder\nCheck: `make test || true`\nDepends on: none\n";
-    let found = check(ticket, None);
+    let found = check(ticket, None, &shipped());
     assert!(found.tickets.contains(&2) && found.errors.iter().any(|e| e.contains("a fallback after `||` that always succeeds")), "{:?}", found.errors);
 }
 
@@ -239,7 +240,8 @@ fn a_plan_of_a_goal_has_a_task_for_the_user_documentation() {
             "## Task 1: Base\n\nRole: senior\nBase: yes\nDepends on: none\n\n## Task 2: Part\n\nRole: coder\nDepends on: 1\n\n## Task 3: Documents\n\nRole: coder\n{end}\n\n{MORE_PARTS}"
         )
     };
-    let errors = |text: &str, checklist: Option<&str>| -> Vec<String> { check(text, checklist).errors.into_iter().filter(|e| e.contains("User documentation")).collect() };
+    let errors =
+        |text: &str, checklist: Option<&str>| -> Vec<String> { check(text, checklist, &shipped()).errors.into_iter().filter(|e| e.contains("User documentation")).collect() };
     let checklist = Some("- C1 a line");
     assert!(errors(&plan("User documentation: yes\nDepends on: 2"), checklist).is_empty());
     assert!(errors(&plan("Depends on: 2. User documentation: yes."), checklist).is_empty(), "after another short field on the line");
@@ -261,8 +263,9 @@ fn a_plan_of_a_goal_has_acceptance_tests_beside_the_fan_out_that_a_later_task_ru
              ## Task 3: Acceptance\n\nRole: coder\n{acceptance}\n\n## Task 4: End\n\nRole: senior\nDepends on: 2, 3\n\n{MORE_PARTS}"
         )
     };
-    let errors =
-        |text: &str, checklist: Option<&str>| -> Vec<String> { check(text, checklist).errors.into_iter().filter(|e| e.to_lowercase().contains("acceptance tests")).collect() };
+    let errors = |text: &str, checklist: Option<&str>| -> Vec<String> {
+        check(text, checklist, &shipped()).errors.into_iter().filter(|e| e.to_lowercase().contains("acceptance tests")).collect()
+    };
     let checklist = Some("- C1 a line");
     assert!(errors(&plan("Acceptance tests: yes\nDepends on: 1"), checklist).is_empty());
     let none = errors(&plan("Depends on: 1"), checklist);
@@ -288,10 +291,10 @@ fn a_ticket_reads_only_the_work_of_its_own_chain() {
              ## Task 3: Other\n\nRole: coder\nChange:\n- `src/other.kt`: add\n- `config/app.yml`: keys\nDepends on: 1\n"
         )
     };
-    let reads = |text: &str| check(text, None).errors.into_iter().filter(|e| e.contains(" reads ")).collect::<Vec<_>>();
+    let reads = |text: &str| check(text, None, &shipped()).errors.into_iter().filter(|e| e.contains(" reads ")).collect::<Vec<_>>();
     let sibling = reads(&plan("`src/other.kt`", "1"));
     assert!(sibling.len() == 1 && sibling[0].starts_with("Task 2 reads `src/other.kt`, which only task 3 writes"), "{sibling:?}");
-    assert!(check(&plan("`src/other.kt`", "1"), None).tickets.contains(&2), "the correction asks for the ticket that reads");
+    assert!(check(&plan("`src/other.kt`", "1"), None, &shipped()).tickets.contains(&2), "the correction asks for the ticket that reads");
     assert_eq!(reads(&plan("Task 3's test and `config/app.yml`", "1")).len(), 2, "a possessive task and a file of it");
     assert_eq!(reads(&plan("the keys from task 3", "1")).len(), 1);
     let after = plan("`src/base.kt`", "1").replace("## Task 3: Other\n\nRole: coder\n", "## Task 3: Other\n\nRole: coder\nRead first: `src/part.kt` and Task 2's test\n");
@@ -315,14 +318,14 @@ fn a_plan_for_a_goal_is_checked_as_one_without_its_marks() {
                 Depends on: none\n\n## Task 2: Part\n\nRole: coder, size M.\nDepends on: 1\n";
     let plan = &format!("{plan}\n{MORE_PARTS}\n## Task 11: Part\n\nRole: coder\nDepends on: 1\n");
     let checklist = Some("- C1 a line");
-    let goal = check_for(plan, checklist, Purpose::Goal).errors.join("\n");
+    let goal = check_for(plan, checklist, Purpose::Goal, &shipped()).errors.join("\n");
     for part in ["No task has the line `Base: yes`.", "no task with the line `Acceptance tests: yes`", "no section `## Specification`", "has no line `Identity:`"] {
         assert!(goal.contains(part), "{part} not in {goal}");
     }
     // Any other plan without a base, such as the fix tasks of a review, is no plan for a goal.
-    let any = check(plan, checklist).errors.join("\n");
+    let any = check(plan, checklist, &shipped()).errors.join("\n");
     assert!(!any.contains("Base: yes") && !any.contains("Specification") && !any.contains("Identity"), "{any}");
-    assert!(check_for(plan, None, Purpose::Goal).errors.iter().all(|e| !e.contains("Base: yes")), "no checklist, no goal");
+    assert!(check_for(plan, None, Purpose::Goal, &shipped()).errors.iter().all(|e| !e.contains("Base: yes")), "no checklist, no goal");
 }
 
 /// The plan of one bug fix as a planner writes it in the form of one part: one task, no line
@@ -335,21 +338,21 @@ const ONE_PART: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Convention
 fn the_form_errors_of_a_small_fix_cannot_happen_in_a_plan_of_one_part_and_stay_for_several_parts() {
     let checklist = Some("- C1 the fix\n- C2 a test\n");
     let (base, identity, cases) = ("No task has the line `Base: yes`.", "has no line `Identity:`", "does not name the cases of rule 12");
-    assert_eq!(check_for(ONE_PART, checklist, Purpose::OnePart).errors, Vec::<String>::new());
+    assert_eq!(check_for(ONE_PART, checklist, Purpose::OnePart, &shipped()).errors, Vec::<String>::new());
     assert_eq!(goal_purpose(ONE_PART, checklist), Purpose::OnePart);
     // The same plan as a plan of several parts keeps the rule of the base.
-    let several = check_for(ONE_PART, checklist, Purpose::Goal).errors.join("\n");
+    let several = check_for(ONE_PART, checklist, Purpose::Goal, &shipped()).errors.join("\n");
     assert!(several.contains(base), "{several}");
     // A change that stores data keeps the rules of its data model in the form of one part too.
     let with_model = ONE_PART.replace("## Chosen values", "## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT` |\n\n## Chosen values");
-    let errors = check_for(&with_model, checklist, Purpose::OnePart).errors.join("\n");
+    let errors = check_for(&with_model, checklist, Purpose::OnePart, &shipped()).errors.join("\n");
     assert!(errors.contains(identity) && errors.contains(cases) && !errors.contains(base), "{errors}");
     // A plan of two tasks is no plan of one part, and a longer checklist makes a goal of several parts.
     let two = format!(
         "{ONE_PART}\n## Task 2: More\n\nRole: coder, size M\nGoal: more (C2).\nRead first: `a.txt`\nUse: nothing\nChange:\n- `src/b.txt`: add a line\n\
          Steps:\n1. Write.\nAcceptance criteria:\n1. It works.\nCheck: `make test`\nDepends on: Task 1\n"
     );
-    let errors = check_for(&two, checklist, Purpose::OnePart).errors.join("\n");
+    let errors = check_for(&two, checklist, Purpose::OnePart, &shipped()).errors.join("\n");
     assert!(errors.contains("The plan has 2 tasks, and a plan for a goal of one part has one task"), "{errors}");
     assert_eq!(goal_purpose(&two, checklist), Purpose::Goal);
     assert_eq!(goal_purpose(ONE_PART, Some("- C1 a\n- C2 b\n- C3 c\n- C4 d\n- C5 e\n- C6 f\n")), Purpose::Goal);
@@ -364,7 +367,7 @@ fn the_conventions_of_a_plan_for_a_goal_list_the_calls_to_other_services() {
              Depends on: none\n\n## Task 2: Acceptance\n\nRole: coder\nAcceptance tests: yes\nDepends on: 1\n\n## Task 3: End\n\nRole: coder\nDepends on: 2\n"
         )
     };
-    let missing = |text: &str| check(text, Some("- C1 a line")).errors.iter().any(|e| e.contains("has no table `Services`"));
+    let missing = |text: &str| check(text, Some("- C1 a line"), &shipped()).errors.iter().any(|e| e.contains("has no table `Services`"));
     assert!(missing(&plan("")), "no table");
     assert!(missing(&plan("The client calls the shop with a token.\n")), "a call without the table");
     assert!(!missing(&plan("### Services\n\n| Call | Headers | Fields | Source |\n|---|---|---|---|\n| `GET /orders` | `Authorization` | `id` | `api/Orders.java:12` |\n")));
@@ -374,7 +377,7 @@ fn the_conventions_of_a_plan_for_a_goal_list_the_calls_to_other_services() {
     assert!(!missing(&plan("| `Services` | Source |\n|---|---|\n| `GET /orders` | `api/Orders.java:12` |\n")));
     assert!(missing(&plan("The services of the product: none.\n")), "only a label counts");
     assert!(missing(&plan("").replace("## Conventions\n\nKotlin.\n", "")), "no section of conventions");
-    assert!(!check(&plan(""), None).errors.iter().any(|e| e.contains("Services")), "no checklist, no goal");
+    assert!(!check(&plan(""), None, &shipped()).errors.iter().any(|e| e.contains("Services")), "no checklist, no goal");
 }
 
 #[test]
@@ -385,7 +388,7 @@ fn a_data_model_names_the_identity_of_its_rows() {
              ## Task 2: Acceptance\n\nRole: coder\nAcceptance tests: yes\nDepends on: 1\n\n## Task 3: End\n\nRole: coder\nDepends on: 2\n"
         )
     };
-    let missing = |text: &str, checklist: Option<&str>| check(text, checklist).errors.iter().any(|e| e.contains("has no line `Identity:`"));
+    let missing = |text: &str, checklist: Option<&str>| check(text, checklist, &shipped()).errors.iter().any(|e| e.contains("has no line `Identity:`"));
     let checklist = Some("- C1 a line");
     let table = "## Data model\n\n| Column | Type |\n|---|---|\n| `id` | `BIGINT GENERATED BY DEFAULT AS IDENTITY` |\n| `order_no` | `TEXT UNIQUE` |\n\n";
     assert!(missing(&plan(table), checklist), "a key of the database is no identity of a record");
@@ -412,7 +415,7 @@ fn a_data_model_names_the_cases_of_rule_12_for_its_tables() {
              ## Task 2: Acceptance\n\nRole: coder\nAcceptance tests: yes\nDepends on: 1\n\n## Task 3: End\n\nRole: coder\nDepends on: 2\n"
         )
     };
-    let error = |text: &str, checklist: Option<&str>| check(text, checklist).errors.into_iter().find(|e| e.contains("cases of rule 12"));
+    let error = |text: &str, checklist: Option<&str>| check(text, checklist, &shipped()).errors.into_iter().find(|e| e.contains("cases of rule 12"));
     let checklist = Some("- C1 a line");
     let identity = "Identity: one order number of one customer.\n";
     let list = "Cases:\n- Shared value: two customers with one order number keep two rows, Task 4 test.\n- Repeat: a second import of \
@@ -446,7 +449,7 @@ fn a_plan_of_a_goal_names_the_files_of_its_specification() {
              Acceptance tests: yes\nDepends on: 1\n\n## Task 3: End\n\nRole: coder\nDepends on: 2\n"
         )
     };
-    let missing = |text: &str, checklist: Option<&str>| check(text, checklist).errors.iter().any(|e| e.contains("no section `## Specification`"));
+    let missing = |text: &str, checklist: Option<&str>| check(text, checklist, &shipped()).errors.iter().any(|e| e.contains("no section `## Specification`"));
     let checklist = Some("- C1 a line");
     assert!(missing(&plan(""), checklist), "no section");
     assert!(missing(&plan("## Specification\n\nThe goal names it.\n\n"), checklist), "a section without a file");
@@ -464,10 +467,10 @@ fn a_long_chain_is_an_error_and_a_big_ticket_a_warning() {
         let depends = if n == 1 { "none".to_string() } else { format!("Task {}", n - 1) };
         plan.push_str(&format!("## Task {n}: t\n\nRole: senior\nDepends on: {depends}\n\n"));
     }
-    let found = check(&plan, None);
+    let found = check(&plan, None, &shipped());
     assert!(found.errors.iter().any(|e| e.starts_with("The longest chain of `Depends on` has 6 of 6 tasks: 1 -> 2 -> 3 -> 4 -> 5 -> 6.")), "{found:?}");
     let big = "## Task 1: t\n\nRole: coder\nChange:\n- `a.kt`\n- `b.kt`\n- `c/d.kt`\n4. `e.kt`\nSteps:\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f\nDepends on: none\n";
-    let warnings = check(big, None).warnings.join("\n");
+    let warnings = check(big, None, &shipped()).warnings.join("\n");
     assert!(warnings.contains("changes 4 files") && warnings.contains("has 6 steps") && warnings.contains("no `Check:` line"), "{warnings}");
 }
 
@@ -484,35 +487,35 @@ fn a_revision_keeps_each_case_line_unless_it_names_the_finding_that_changes_it()
     let restart = "- Restart: a still-active session opens a new row after a restart.";
     let before = with_cases(&[repeat, latch, restart]);
 
-    let found = check_cases_kept(&before, &with_cases(&[repeat, last_poll, restart]));
+    let found = check_cases_kept(&before, &with_cases(&[repeat, last_poll, restart]), &shipped());
     assert_eq!(found.errors.len(), 1, "{found:?}");
     assert!(found.errors[0].contains("`Final state`") && found.errors[0].contains("never reverts") && found.errors[0].contains("follow the most recent poll"), "{found:?}");
 
-    let gone = check_cases_kept(&before, &with_cases(&[repeat, restart]));
+    let gone = check_cases_kept(&before, &with_cases(&[repeat, restart]), &shipped());
     assert!(gone.errors.len() == 1 && gone.errors[0].contains("It is gone"), "{gone:?}");
 
     // A change that names its finding is a warning for the orchestrator, with both lines.
     let cited = last_poll.replace("(C6)", "(C6, finding 4)");
-    let found = check_cases_kept(&before, &with_cases(&[repeat, &cited, restart]));
+    let found = check_cases_kept(&before, &with_cases(&[repeat, &cited, restart]), &shipped());
     assert!(found.errors.is_empty() && found.warnings.len() == 1 && found.warnings[0].contains("never reverts") && found.warnings[0].contains("finding 4"), "{found:?}");
 
     // Other spaces, another order, and a new line of its own are no change of a case.
     let spaced = repeat.replace("one row", "one  row");
     let added = "- Shared value: two sessions of one item are two rows.";
-    assert_eq!(check_cases_kept(&before, &with_cases(&[restart, latch, &spaced, added])), Findings::default());
-    assert_eq!(check_cases_kept("# Plan\n", &with_cases(&[repeat])), Findings::default(), "a plan without cases before keeps none");
+    assert_eq!(check_cases_kept(&before, &with_cases(&[restart, latch, &spaced, added]), &shipped()), Findings::default());
+    assert_eq!(check_cases_kept("# Plan\n", &with_cases(&[repeat]), &shipped()), Findings::default(), "a plan without cases before keeps none");
 }
 
 #[test]
 fn a_check_line_that_cannot_be_read_whole_is_an_error_that_names_it() {
     let ticket = |check: &str| format!("## Task 2: Part\n\nRole: coder\nCheck: {check}\nDepends on: none\n");
     for line in ["`grep -F '`Status: done`' README.md`", "`make test && grep -q '`' out.txt`", "`make test` and then `make lint`", "`make test"] {
-        let found = check(&ticket(line), None);
+        let found = check(&ticket(line), None, &shipped());
         let named = format!("Task 2: the command of the line \"Check: {line}\" is not clear");
         assert!(found.tickets.contains(&2) && found.errors.iter().any(|e| e.starts_with(&named) && e.contains("two backticks")), "{line}: {:?}", found.errors);
     }
     let whole = "`` grep -F '`Status: done`' README.md ``";
-    let found = check(&ticket(whole), None);
+    let found = check(&ticket(whole), None, &shipped());
     assert!(!found.errors.iter().any(|e| e.contains("is not clear")), "{:?}", found.errors);
     assert_eq!(plan::parse_plan(&ticket(whole))[0].check.given(), Some("grep -F '`Status: done`' README.md"));
 }
@@ -521,14 +524,14 @@ fn a_check_line_that_cannot_be_read_whole_is_an_error_that_names_it() {
 fn a_plan_of_more_lines_than_the_limit_is_an_error_that_names_the_count_and_the_way_out() {
     let head = "## Task 1: Base\nRole: senior\nDepends on: none\n";
     let padded = |lines: usize, end: &str| format!("{head}{}", "More text of the plan.\n".repeat(lines - 3).replace('\n', end));
-    let too_long = |text: &str| check(text, None).errors.into_iter().find(|e| e.starts_with("The plan has") && e.contains("lines"));
+    let too_long = |text: &str| check(text, None, &shipped()).errors.into_iter().find(|e| e.starts_with("The plan has") && e.contains("lines"));
     assert_eq!(too_long(&padded(3000, "\n")), None, "the limit itself is allowed");
     let error = too_long(&padded(3001, "\n")).expect("one line too many is an error");
     assert!(error.starts_with("The plan has 3001 lines, and a plan has at most 3000 lines."), "{error}");
     assert!(error.contains("Split the work into iterations") && error.contains("plans of their own"), "{error}");
     assert!(too_long(&padded(3001, "\r\n")).is_some(), "Windows line ends count the same");
-    assert_eq!(check(&padded(3001, "\n"), None).report().1, ERRORS, "plan check refuses it");
-    let no_tasks = check(&"text\n".repeat(4000), None).errors;
+    assert_eq!(check(&padded(3001, "\n"), None, &shipped()).report().1, ERRORS, "plan check refuses it");
+    let no_tasks = check(&"text\n".repeat(4000), None, &shipped()).errors;
     assert!(no_tasks.iter().any(|e| e.starts_with("The plan has 4000 lines")) && no_tasks.iter().any(|e| e.contains("no section")), "{no_tasks:?}");
 }
 

@@ -302,7 +302,8 @@ impl Runner<'_> {
             self.state.tasks.entry(*n).or_insert_with(|| Task::new(&task.role));
         }
         let decisions = self.options.decisions.clone();
-        if let Some(unclear) = decide::unclear_check(&self.tasks, &self.state, &decisions) {
+        let texts = scratchcrew_plan::texts::Texts::built_in();
+        if let Some(unclear) = decide::unclear_check(&self.tasks, &self.state, &decisions, &texts) {
             bail!("{}: {unclear}", self.plan_file.display());
         }
         self.decide(&decisions)?;

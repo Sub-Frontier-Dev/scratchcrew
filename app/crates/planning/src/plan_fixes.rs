@@ -5,6 +5,7 @@
 //! `worker/prompts/fix-ticket.md`. `scratchcrew run` runs it like any plan: the check, the merge and
 //! the task review stay the same. A larger set of findings goes to the planner, as before.
 
+use scratchcrew_plan::texts::Texts;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -48,7 +49,7 @@ impl<'a> Work<'a> {
     /// proves the whole, but it does not have to run what an earlier task proves, such as a test
     /// that needs a service. So the checks of the tasks that change one of `files` run first, each
     /// once, in the order of the plan.
-    fn check(&self, files: &BTreeSet<String>) -> Result<String> {
+    fn check(&self, files: &BTreeSet<String>, texts: &Texts) -> Result<String> {
         let (file, text) = match self {
             Work::Plan { check: Some(check), .. } | Work::Alone { check } => return Ok((*check).to_string()),
             Work::Plan { file, text, check: None } => (file, text),
@@ -57,7 +58,7 @@ impl<'a> Work<'a> {
         let Some(last) = tasks.iter().rev().find(|task| task.check != Command::Missing) else {
             bail!("{} has no task with a `Check:`, so give the command that proves the work with --check", file.display());
         };
-        let unclear = || format!("{}: {} Or give the command that proves the work with --check.", file.display(), unclear_check(last).unwrap_or_default());
+        let unclear = || format!("{}: {} Or give the command that proves the work with --check.", file.display(), unclear_check(last, texts).unwrap_or_default());
         let whole = last.check.given().with_context(unclear)?;
         let touched = tasks.iter().filter(|task| task.number != last.number && task.changed_files().iter().any(|changed| files.contains(*changed)));
         let mut commands: Vec<&str> = Vec::new();
@@ -107,7 +108,7 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> 
     if let Some(why) = planner_needed(findings, files.len(), config.review.direct_fixes) {
         return Ok(Way::Planner(why));
     }
-    let check = work.check(&files)?;
+    let check = work.check(&files, &Texts::built_in())?;
     let full = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf()).display().to_string();
     let listed: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
     let texts = Parts::load(&config.worker_dir, "fix-ticket.md")?;
@@ -178,7 +179,7 @@ mod tests {
     fn the_plan_of_one_task_passes_the_plan_check_and_holds_the_check_of_the_last_task() {
         let review = "1. `must fix`, `src/a.txt:3`: the line is wrong.\n2. `should fix`, `src/a.txt:9` and `src/gone.txt`: no test.\n3. nit: a name.\n";
         let Way::Direct(plan) = run(review, 6, None).unwrap() else { panic!("two findings go to one worker") };
-        let found = scratchcrew_plan::plan_check::check(&plan, None);
+        let found = scratchcrew_plan::plan_check::check(&plan, None, &scratchcrew_plan::texts::Texts::built_in());
         assert_eq!(found.errors, Vec::<String>::new(), "{plan}");
         let tasks = plan::parse_plan(&plan);
         assert_eq!(tasks.len(), 1);
@@ -210,7 +211,7 @@ mod tests {
             + &ticket(5, "End", "`README.md`", "Check: `make all`\n", "Task 2, Task 3, Task 4");
         let check_for = |review: &str, given: Option<&str>| {
             let Way::Direct(fix) = run_with(review, 6, Some(&plan), given).unwrap() else { panic!("a small report goes to one worker") };
-            assert_eq!(scratchcrew_plan::plan_check::check(&fix, None).errors, Vec::<String>::new(), "{fix}");
+            assert_eq!(scratchcrew_plan::plan_check::check(&fix, None, &scratchcrew_plan::texts::Texts::built_in()).errors, Vec::<String>::new(), "{fix}");
             plan::parse_plan(&fix)[0].check.given().map(String::from).unwrap()
         };
         // A finding in the file of a task with a check of its own: that check runs before the one of the last task.
@@ -232,7 +233,7 @@ mod tests {
         let review = "1. `must fix`, `src/a.txt:3`: the line is wrong.\n2. nit: a name.\n";
         for command in ["make test", "grep -F '`a`' src/a.txt", "sh -c 'echo {CHECK}'"] {
             let Way::Direct(plan) = run_on(review, 6, false, Some(command)).unwrap() else { panic!("one finding goes to one worker") };
-            assert_eq!(scratchcrew_plan::plan_check::check(&plan, None).errors, Vec::<String>::new(), "{plan}");
+            assert_eq!(scratchcrew_plan::plan_check::check(&plan, None, &scratchcrew_plan::texts::Texts::built_in()).errors, Vec::<String>::new(), "{plan}");
             assert_eq!(plan::parse_plan(&plan)[0].check.given(), Some(command), "{plan}");
             assert!(plan.starts_with("# Plan\n\n## Task 1: "), "no shared sections: {plan}");
             assert!(plan.contains("/review.md` and the files that the findings name: `src/a.txt`\n") && !plan.contains("the plan `"), "{plan}");

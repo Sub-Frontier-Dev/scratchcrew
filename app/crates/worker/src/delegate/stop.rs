@@ -124,10 +124,11 @@ fn stop_below() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_leftovers_go_once_and_a_room_that_is_none_stays() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-left-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-left");
         let (run, other) = (root.join("run"), root.join("other/tmp"));
         std::fs::create_dir_all(run.join("a")).unwrap();
         std::fs::create_dir_all(&other).unwrap();
@@ -139,6 +140,5 @@ mod tests {
         std::fs::create_dir_all(&run).unwrap();
         left.remove();
         assert!(run.exists(), "a second removal has nothing to do");
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -215,11 +215,12 @@ impl Store {
 mod tests {
     use super::*;
     use hudsucker::hyper::header::{HeaderName, HeaderValue};
+    use scratchcrew_testing::Folder;
 
     const LIMITS: Limits = Limits { max_age: 100, max_entry: 10, max_total: 25 };
 
-    fn folder() -> PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-webcache-{}", scratchcrew_base::paths::random_hex(6)))
+    fn folder() -> Folder {
+        Folder::new("scratchcrew-webcache")
     }
 
     fn meta(key: &str, vary: &[(&str, &str)], stored: u64, size: u64) -> Meta {
@@ -258,7 +259,6 @@ mod tests {
         assert_eq!(found.status, 200);
         assert!(store.find("GET https://a/x", &request(&[("accept-encoding", "br")]), 10).is_none());
         assert!(store.find("GET https://a/y", &request(&[("accept-encoding", "gzip")]), 10).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -270,7 +270,6 @@ mod tests {
         assert!(store.find("GET https://a/x", &HeaderMap::new(), 100).is_none());
         assert!(!store.body(&id).exists());
         assert_eq!(store.usage(), (0, 0));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -289,7 +288,6 @@ mod tests {
         assert!(store.find("GET https://a/1", &HeaderMap::new(), 3).is_none());
         assert!(!store.body(&first).exists());
         assert!(store.find("GET https://a/3", &HeaderMap::new(), 3).is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -301,7 +299,6 @@ mod tests {
         assert_eq!(store.usage(), (1, 6));
         assert!(!store.body(&old).exists());
         assert_eq!(store.find("GET https://a/x", &HeaderMap::new(), 6).unwrap().1.size, 6);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -318,6 +315,5 @@ mod tests {
         let later = Store::open(&dir, LIMITS, 100).unwrap();
         assert_eq!(later.usage(), (0, 0));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

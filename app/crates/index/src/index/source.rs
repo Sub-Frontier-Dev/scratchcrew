@@ -680,10 +680,11 @@ mod tests {
         assert_eq!(hint_for("fatal: unable to access: Could not resolve host"), "");
     }
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_text_hit_keeps_a_path_with_spaces_and_letters_that_are_not_ascii() {
-        let repo = std::env::temp_dir().join(format!("scratchcrew-hits-{}", scratchcrew_base::paths::random_hex(6)));
+        let repo = Folder::new("scratchcrew-hits");
         std::fs::create_dir_all(repo.join("my mod/größe")).unwrap();
         std::fs::write(repo.join("my mod/größe/Helper.cs"), "class Helper {}\nHelper h;\n").unwrap();
         let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap().success());
@@ -691,7 +692,6 @@ mod tests {
         git(&["add", "--all"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "--quiet", "-m", "one"]);
         assert_eq!(word_hits(&repo, "Helper"), [("my mod/größe/Helper.cs".to_string(), 2)]);
-        std::fs::remove_dir_all(repo).unwrap();
         let whole = Source { url: "https://h/o/r".into(), place: "h/o/r".into(), reference: None, pins: Vec::new(), path: None };
         assert!(with_path(whole, Some("my mod")).is_err(), "a folder with a space is no path that the index takes");
     }

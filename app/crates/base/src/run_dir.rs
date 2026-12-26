@@ -10,6 +10,7 @@ pub struct RunDir(pub PathBuf);
 
 impl RunDir {
     /// Makes a new run folder, which only the user can read.
+    #[expect(clippy::disallowed_methods, reason = "the guard of the worker removes the folder at the end")]
     pub fn make() -> Result<RunDir> {
         let folder = std::env::temp_dir().join(format!("scratchcrew-run-{}", crate::paths::random_hex(6)));
         std::fs::DirBuilder::new().mode(0o700).create(&folder).with_context(|| format!("cannot make the run folder {}", folder.display()))?;

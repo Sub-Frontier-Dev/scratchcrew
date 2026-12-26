@@ -321,6 +321,7 @@ fn count_question(run: &RunDir, most: u32) -> Result<bool> {
 struct TempFolder(PathBuf);
 
 impl TempFolder {
+    #[expect(clippy::disallowed_methods, reason = "`Drop` removes the folder")]
     fn new() -> Result<TempFolder> {
         let folder = std::env::temp_dir().join(format!("scratchcrew-ask-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
@@ -398,6 +399,7 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_outline_of_the_answers_names_the_line_of_each_and_its_question() {
@@ -414,8 +416,8 @@ mod tests {
 
     /// A worker with a plan, its task and a fake scratchcrew that answers from the folder of the
     /// test. `planner` is the body of the planner script.
-    fn worker(planner: &str) -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-ask-test-{}", scratchcrew_base::paths::random_hex(8)));
+    fn worker(planner: &str) -> (Folder, Setup) {
+        let root = Folder::new("scratchcrew-ask-test");
         let fake = root.join("worker");
         std::fs::create_dir_all(fake.join("prompts")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
@@ -427,7 +429,7 @@ mod tests {
         let setup = Setup {
             scratchcrew: script,
             worker_dir: fake,
-            repo: root.clone(),
+            repo: root.to_path_buf(),
             plan: root.join("plan.md"),
             task: root.join("task.md"),
             answers: root.join("plan.answers.md"),
@@ -456,12 +458,11 @@ mod tests {
             let resume = command.get_envs().find(|(k, _)| *k == "RESUME_LATER").and_then(|(_, v)| v);
             assert_eq!(resume, Some(std::ffi::OsStr::new("1")), "the next question comes after a wait, so the answer compacts its long history");
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn an_answer_goes_to_the_worker_and_into_the_answers_file() {
-        let (root, setup) = worker(
+        let (_root, setup) = worker(
             "[ \"$1 $2\" = \"delegate planner\" ] || exit 1\n[ -z \"$SESSION_ID\" ] || exit 1\nprintf 'worktree: /w\\nStatus: done\\n\\nAnswer: Use findActive.\\n<!-- scratchcrew-session s /w /t -->\\n'",
         );
         let question = "Task 1 says findAll, but the code has only findActive. Which one?";
@@ -472,7 +473,6 @@ mod tests {
         ask(&setup, question).unwrap();
         assert_eq!(count(&std::fs::read_to_string(&setup.answers).unwrap()), 2);
         assert!(ask(&setup, question).unwrap().starts_with("You asked 2 questions already"), "the most of one worker");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -501,45 +501,41 @@ mod tests {
 
     #[test]
     fn the_session_of_the_plan_first_then_a_new_planner() {
-        let (root, setup) = worker("[ -n \"$SESSION_ID\" ] && exit 2\nprintf 'Answer: from a new planner\\n'");
+        let (_root, setup) = worker("[ -n \"$SESSION_ID\" ] && exit 2\nprintf 'Answer: from a new planner\\n'");
         std::fs::write(&setup.plan, "## Task 1: list\n<!-- scratchcrew-session s-1 /w /no/goal -->\n").unwrap();
         assert_eq!(ask(&setup, "Which file holds the user list of the plan?").unwrap(), "Answer: from a new planner");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_broken_count_reaches_the_limit_and_a_missing_one_starts_at_zero() {
-        let (root, setup) = worker("exit 0");
+        let (_root, setup) = worker("exit 0");
         assert!(count_question(&setup.run, 2).unwrap());
         std::fs::write(setup.run.ask_count(), "garbage").unwrap();
         assert!(!count_question(&setup.run, 2).unwrap(), "a broken count never lifts the limit");
         std::fs::write(setup.run.ask_count(), "1").unwrap();
         assert!(count_question(&setup.run, 2).unwrap());
         assert!(!count_question(&setup.run, 2).unwrap());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_plan_that_cannot_be_read_costs_no_question() {
-        let (root, setup) = worker("exit 0");
+        let (_root, setup) = worker("exit 0");
         std::fs::remove_file(&setup.plan).unwrap();
         assert!(ask(&setup, "Which file holds the user list of the plan?").is_err());
         assert!(!setup.run.ask_count().exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn no_answer_says_why_and_what_to_do() {
-        let (root, setup) = worker("echo 'the model is gone' >&2\nexit 7");
+        let (_root, setup) = worker("echo 'the model is gone' >&2\nexit 7");
         let text = ask(&setup, "Which file holds the user list of the plan?").unwrap();
         assert!(text.starts_with("The planner gave no answer (status 7: the model is gone)."), "{text}");
         assert!(!setup.answers.exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_task_of_the_planner_for_a_session_and_for_a_new_planner() {
-        let (root, setup) = worker("exit 0");
+        let (_root, setup) = worker("exit 0");
         let texts = Texts::load(&setup.worker_dir).unwrap();
         let continued = question_task(&texts, &setup, "TASK", "QUESTION?", true, "GOAL");
         assert!(continued.starts_with("# A question of a worker\n\nYou wrote a plan earlier in this session."), "{continued}");
@@ -550,13 +546,11 @@ mod tests {
         let new = question_task(&texts, &Setup { task_no: None, ..setup }, "TASK", "QUESTION?", false, "GOAL");
         assert!(new.contains("on a task of your plan,") && new.contains("TASK\n\n## The goal of the plan\n") && new.ends_with("\n\nGOAL\n"), "{new}");
         assert_eq!(entry(3, "coder", None, "why?\nreally?", "because"), "\n## Answer 3 (coder)\n\nQuestion:\n\n> why?\n> really?\n\nbecause\n");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_wait_for_the_answers_ends_at_the_deadline_of_the_whole_call() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-ask-lock-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-ask-lock");
         let path = dir.join("answers.lock");
         let other = scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&path).unwrap()).unwrap();
         let started = Instant::now();
@@ -568,6 +562,5 @@ mod tests {
             // The tool outlives the wait and both planners, each with its whole limit.
             assert!(Duration::from_secs(tool_seconds(seconds)) > QUEUE + call_limit(seconds) * PLANNERS);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

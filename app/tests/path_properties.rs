@@ -2,7 +2,8 @@
 //! paths, and which paths the view of the sandbox shows. They hold for each shape of a call and
 //! for each way to write a path.
 
-use std::path::{Path, PathBuf};
+use scratchcrew_testing::Folder;
+use std::path::Path;
 
 use proptest::prelude::*;
 use scratchcrew_sandbox::fence;
@@ -115,13 +116,13 @@ proptest! {
 /// A home folder with a work tree that the view shows, a folder beside it that it hides, and links
 /// from the work tree: to the hidden folder, to a file in it, out of the home folder, and in a loop.
 struct Home {
-    root: PathBuf,
+    root: Folder,
     view: View,
 }
 
 impl Home {
     fn make() -> Home {
-        let root = std::env::temp_dir().join(format!("scratchcrew-path-properties-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-path-properties");
         let home = root.join("home");
         for folder in ["home/work/src", "home/secret/keys", "outside"] {
             std::fs::create_dir_all(root.join(folder)).expect("a folder of the test");

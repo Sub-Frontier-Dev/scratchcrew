@@ -181,10 +181,11 @@ fn last_stop(summary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_wait_ends_with_the_run_and_shows_its_last_stop() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-wait");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let lock = folder.lock();
@@ -208,7 +209,6 @@ mod tests {
         let summary = "start: 3 tasks\nscratchcrew run: 1 of 3 tasks are merged\n- Task 2 is failed\nmilestone: x\nscratchcrew run: 3 of 3 tasks are merged\nNext: the review\n";
         assert_eq!(last_stop(summary), "scratchcrew run: 3 of 3 tasks are merged\nNext: the review\n");
         assert_eq!(last_stop(""), "scratchcrew run left no summary.\n");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -251,8 +251,7 @@ mod tests {
     #[test]
     fn the_wait_returns_at_each_new_escalation_while_the_run_goes_on() {
         use super::super::state::{Cause, State, Task};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-news-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-wait-news");
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n").unwrap();
         let folder = RunFolder::of(&plan);
@@ -279,12 +278,11 @@ mod tests {
         assert!(text.contains("- Task 1 (senior) is failed: a must fix remains.") && text.contains("- Task 2"), "{text}");
         assert_eq!(Shown::read(&folder).unwrap(), Shown { escalations: 2, answers: 0, looks: 0 });
         held.unlock().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_probe_of_scratchcrew_wait_never_makes_a_start_see_a_run_that_does_not_run() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-wait-probe-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-wait-probe");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -302,6 +300,5 @@ mod tests {
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         probes.join().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

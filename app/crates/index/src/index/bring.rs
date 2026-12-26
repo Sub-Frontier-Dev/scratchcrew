@@ -266,7 +266,7 @@ mod tests {
     }
 
     /// A worker whose catalog of the work folder lists `libraries`, or names a catalog that was never written.
-    fn with_catalog(libraries: Option<Vec<Entry>>) -> (std::path::PathBuf, Setup) {
+    fn with_catalog(libraries: Option<Vec<Entry>>) -> (scratchcrew_testing::Folder, Setup) {
         let (root, setup) = worker();
         let file = root.join("catalog.json");
         if let Some(libraries) = libraries {

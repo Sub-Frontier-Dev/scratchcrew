@@ -96,11 +96,12 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn the_authority_is_made_once_and_its_key_is_private() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-ca-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-ca");
         let first = load_or_create(&dir).unwrap();
         let again = load_or_create(&dir).unwrap();
         assert_eq!(first.cert_pem, again.cert_pem);
@@ -109,6 +110,5 @@ mod tests {
         let bundle = std::fs::read_to_string(write_bundle(&dir, &first).unwrap()).unwrap();
         assert!(bundle.ends_with(&first.cert_pem));
         assert_eq!(bundle.matches("BEGIN CERTIFICATE").count(), system_roots().len() + 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

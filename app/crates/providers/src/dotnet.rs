@@ -528,6 +528,7 @@ impl Provider for Dotnet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_newest_target_that_the_framework_can_use_fits_best() {
@@ -577,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_solution_can_have_one_folder_for_the_output_of_all_projects() {
-        let root = std::env::temp_dir().join(format!("dotnet-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("dotnet");
         let project = root.join("src/Pay/Pay.csproj");
         let shared = root.join("artifacts/obj/Pay/project.assets.json");
         let own = root.join("src/Pay/obj/project.assets.json");
@@ -587,7 +588,6 @@ mod tests {
             std::fs::write(file, "{}").unwrap();
             assert_eq!(assets_file(&root, &project).as_ref(), Some(file));
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

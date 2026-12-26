@@ -701,6 +701,7 @@ mod must_fix_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_blocked_worker_names_the_tasks_that_it_waits_for() {
@@ -808,8 +809,7 @@ mod tests {
 
     #[test]
     fn a_result_file_is_read() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-outcome-{}", scratchcrew_base::paths::random_hex(4)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-outcome");
         let file = dir.join("result.json");
         std::fs::write(&file, r#"{"exit":0,"status":"done","done":true,"verdict":null,"findings":0,"session":"session-1","worktree":"/w","worker":"w-1"}"#).unwrap();
         let outcome = Outcome::read(&file).unwrap();
@@ -821,7 +821,6 @@ mod tests {
         let read = Outcome::read(&file).unwrap();
         assert_eq!((read.exit, read.server), (Some(5), Some(server)), "the result file keeps what the model server said");
         assert!(Outcome::read(&dir.join("missing.json")).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

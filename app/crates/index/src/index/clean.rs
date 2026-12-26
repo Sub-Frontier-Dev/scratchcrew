@@ -366,6 +366,7 @@ impl Indexer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn project(name: &str, root: &Path) -> Project {
         Project { name: name.into(), root: root.to_path_buf(), bytes: 1 }
@@ -387,7 +388,7 @@ mod tests {
 
     #[test]
     fn only_projects_of_scratchcrew_go_and_a_used_library_stays_unless_forced() {
-        let cache = std::env::temp_dir().join(format!("scratchcrew-clean-{}", std::process::id()));
+        let cache = Folder::new("scratchcrew-clean");
         let repo = cache.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let used = project("lib-maven-a.b-1.0", &cache.join("lib/lib-maven-a.b-1.0"));
@@ -413,13 +414,11 @@ mod tests {
         assert!(matches!(verdict(&used, &named), Some(Verdict::Keep(why)) if why.contains("--force")));
         assert_eq!(verdict(&used, &Wanted { force: true, ..named.clone() }), Some(Verdict::Remove("named".into())));
         assert_eq!(verdict(&unused, &named), None, "another version is not named");
-        std::fs::remove_dir_all(cache).unwrap();
     }
 
     #[test]
     fn unused_removes_a_source_only_when_all_repositories_that_recorded_it_are_gone() {
-        let cache = std::env::temp_dir().join(format!("scratchcrew-clean-src-{}", std::process::id()));
-        std::fs::create_dir_all(&cache).unwrap();
+        let cache = Folder::new("scratchcrew-clean-src");
         let record = |name: &str, reference: &str| Indexed {
             project: name.into(),
             base: name.into(),
@@ -431,7 +430,7 @@ mod tests {
         let sources = [record("src-h-o-r-1", "1"), record("src-h-o-r-2", "2"), record("src-h-o-r-3", "3")];
         let link = |reference: &str| super::super::links::Link { place: "h/o/r".into(), reference: Some(reference.into()), current: true };
         let links = [
-            super::super::links::Links { home: cache.clone(), sources: vec![link("1")] },
+            super::super::links::Links { home: cache.to_path_buf(), sources: vec![link("1")] },
             super::super::links::Links { home: cache.join("gone"), sources: vec![link("1"), link("2")] },
         ];
         let uses = Uses::default().with_links(&links);
@@ -445,12 +444,11 @@ mod tests {
         let recorded =
             [Indexed { project: "src-x-1".into(), base: "src-x-1".into(), path: None, place: place.into(), url: format!("https://{place}"), reference: Some("1".into()) }];
         let link = super::super::links::Link { place: place.into(), reference: Some("1".into()), current: true };
-        let uses = Uses::default().with_links(&[super::super::links::Links { home: cache.clone(), sources: vec![link] }]);
+        let uses = Uses::default().with_links(&[super::super::links::Links { home: cache.to_path_buf(), sources: vec![link] }]);
         let named = Wanted { sources: vec![format!("https://{place}@1")], ..Wanted::default() };
         let decide_named = |w: &Wanted| decide(&project("src-x-1", &cache.join("src/src-x-1")), Kind::Source, &uses, w, &recorded);
         assert!(matches!(decide_named(&named), Some(Verdict::Keep(why)) if why.contains("--force")), "{:?}", decide_named(&named));
         assert_eq!(decide_named(&Wanted { force: true, ..named }), Some(Verdict::Remove("named".into())));
-        std::fs::remove_dir_all(cache).unwrap();
     }
 
     #[test]

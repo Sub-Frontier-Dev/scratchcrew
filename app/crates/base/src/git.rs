@@ -168,10 +168,16 @@ pub fn lock(repo: &Path) -> Result<crate::flock::Held> {
 /// tracks them: data in worker/byproducts.gitignore.
 const BYPRODUCTS: &str = include_str!("../../../../worker/byproducts.gitignore");
 
+/// The path of a new temporary file. The caller removes the file.
+#[expect(clippy::disallowed_methods, reason = "git reads the file by its path, and each caller removes it after the command")]
+fn temp_file(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("scratchcrew-{name}-{}", random_hex(6)))
+}
+
 /// The whole state of a work tree, also the files that are not added, without the byproducts of
 /// tools, as one commit on `parent`. The work tree and its index stay as they are.
 pub fn snapshot(tree: &Tree, parent: &str) -> Result<String> {
-    let index = std::env::temp_dir().join(format!("scratchcrew-run-index-{}", random_hex(6)));
+    let index = temp_file("run-index");
     // The byproducts of tools stay out, also in a project whose .gitignore does not name them yet.
     let excluded = index.with_extension("exclude");
     std::fs::write(&excluded, BYPRODUCTS).context("cannot write the list of byproducts")?;
@@ -295,7 +301,7 @@ pub fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
     }
     // `git write-tree` locks the index that it reads. It gets a copy, so that it never stands in
     // the way of a git command of the user or of a second call.
-    let copy = std::env::temp_dir().join(format!("scratchcrew-files-index-{}", random_hex(6)));
+    let copy = temp_file("files-index");
     std::fs::copy(tree.git_dir.join("index"), &copy).with_context(|| format!("cannot copy the git index of {}", tree.work.display()))?;
     let made = run(At::Tree(tree), &["write-tree"], Some(&copy));
     #[expect(clippy::let_underscore_must_use, reason = "a temporary file that stays does not change the tree")]
@@ -320,7 +326,7 @@ fn others(tree: &Tree, byproducts: bool) -> Result<Vec<u8>> {
     if byproducts {
         return output(At::Tree(tree), &list, None);
     }
-    let excluded = std::env::temp_dir().join(format!("scratchcrew-files-exclude-{}", random_hex(6)));
+    let excluded = temp_file("files-exclude");
     std::fs::write(&excluded, BYPRODUCTS).context("cannot write the list of byproducts")?;
     let exclude = format!("--exclude-from={}", excluded.display());
     let found = output(At::Tree(tree), &[&list[..], &[exclude.as_str()]].concat(), None);
@@ -510,6 +516,7 @@ pub fn top(folder: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_file_git_that_cannot_be_written_again_is_an_error_with_its_cause() {
@@ -553,7 +560,7 @@ mod tests {
 
     #[test]
     fn the_files_of_two_work_trees_are_the_same_by_their_git_tree() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-files-tree-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-files-tree");
         let (repo, base) = (root.join("repo"), root.join("trees"));
         std::fs::create_dir_all(&repo).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -589,12 +596,11 @@ mod tests {
         std::fs::write(work.join("__pycache__/a.pyc"), "x").unwrap();
         assert_eq!(files(&work), None, "a byproduct that no .gitignore names");
         assert_eq!(files_tree(&Tree::of(&repo, &work).unwrap(), false).unwrap(), Some(staged));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_worker_gets_a_work_tree_from_head_its_staged_changes_or_a_given_commit() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-worktree-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-worktree");
         let (repo, base) = (root.join("repo"), root.join("trees"));
         std::fs::create_dir_all(&repo).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -622,12 +628,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one\n");
         remove_worktree(&repo, &staged);
         assert!(!staged.exists() && sh(&repo, &["branch", "--list", &format!("{WORKER_BRANCH}*")]).lines().count() == 1);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_shared_git_folder_of_a_work_tree_counts_only_if_the_repository_names_the_work_tree() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-shared-git-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-shared-git");
         let (repo, other, base) = (root.join("repo"), root.join("other"), root.join("trees"));
         for folder in [&repo, &other] {
             std::fs::create_dir_all(folder).unwrap();
@@ -663,12 +668,11 @@ mod tests {
         std::fs::remove_file(on_branch.join(".git")).unwrap();
         std::fs::write(on_branch.join(".git"), real).unwrap();
         assert_eq!(shared_folder_of(&on_branch), shared);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_change_of_a_worker_leaves_out_the_byproducts_of_tools() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-byproducts-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-byproducts");
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("kept")).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -693,13 +697,12 @@ mod tests {
         let commit = snapshot(&Tree::of(&repo, &work).unwrap(), &head).unwrap();
         let files = sh(&repo, &["ls-tree", "-r", "--name-only", &commit]);
         let files: Vec<&str> = files.lines().collect();
-        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(files, ["kept/old.pyc", "scripts/fake.py", "src/Main.kt"]);
     }
 
     #[test]
     fn a_work_tree_from_the_staged_state_gets_only_the_real_conflict() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-run-git");
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -737,22 +740,6 @@ mod tests {
         let resolved = snapshot(&Tree::of(&repo, &right).unwrap(), &theirs).unwrap();
         assert!(matches!(merge(&repo, &theirs, &resolved).unwrap(), Merge::Clean(files) if files == ["a.txt"]));
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "UNO\ntwo\nthree\n");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    fn repo_with_tree(name: &str) -> (PathBuf, PathBuf, PathBuf, String) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{name}-{}", random_hex(6)));
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        sh(&repo, &["init", "-q"]);
-        std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n").unwrap();
-        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
-        sh(&repo, &["add", "-A"]);
-        sh(&repo, &["commit", "-qm", "start"]);
-        let start = sh(&repo, &["rev-parse", "HEAD"]);
-        let tree = root.join("tree");
-        sh(&repo, &["worktree", "add", "-q", "-b", "scratchcrew/tree", &tree.to_string_lossy(), &start]);
-        (root, repo, tree, start)
     }
 
     fn other_task(repo: &Path, file: &str, text: &str) -> String {
@@ -762,8 +749,8 @@ mod tests {
     }
 
     #[test]
-    fn a_second_round_gets_only_its_new_conflict() {
-        let (root, repo, tree, start) = repo_with_tree("rounds");
+    fn a_seco_nd_round_gets_only_its_new_conflict() {
+        let (_root, repo, tree, start) = scratchcrew_testing::repo_with_tree("rounds").unwrap();
         std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
         other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
         let first = other_task(&repo, "b.txt", "b1\n");
@@ -775,12 +762,11 @@ mod tests {
         assert!(conflicts.is_empty(), "a file that only other tasks changed is no conflict: {conflicts:?}");
         assert_eq!(std::fs::read_to_string(tree.join("b.txt")).unwrap(), "b2\n");
         assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "UNO\ntwo\nthree\n");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_merge_round_runs_no_hook_of_the_repository() {
-        let (root, repo, tree, start) = repo_with_tree("hooks");
+        let (root, repo, tree, start) = scratchcrew_testing::repo_with_tree("hooks").unwrap();
         sh(&repo, &["config", "core.hooksPath", ".hooks"]);
         std::fs::create_dir_all(tree.join(".hooks")).unwrap();
         let probe = root.join("hook-ran");
@@ -792,12 +778,11 @@ mod tests {
         let theirs = other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
         merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &theirs, &start).unwrap();
         assert!(!probe.exists(), "a hook ran: {}", std::fs::read_to_string(&probe).unwrap_or_default());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn each_checkout_gets_its_own_git_folder_and_a_stranger_none() {
-        let (root, repo, tree, _) = repo_with_tree("own");
+        let (root, repo, tree, _) = scratchcrew_testing::repo_with_tree("own").unwrap();
         let head = |of: &Tree| git(At::Tree(of), &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
         let main = sh(&repo, &["branch", "--show-current"]);
         assert_eq!(head(&Tree::of(&repo, &repo).unwrap()), main);
@@ -807,12 +792,11 @@ mod tests {
         let stranger = root.join("stranger");
         std::fs::create_dir(&stranger).unwrap();
         assert!(Tree::of(&repo, &stranger).is_err());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_work_tree_whose_git_file_points_elsewhere_runs_nothing_of_that_git_folder() {
-        let (root, repo, tree, start) = repo_with_tree("pointer");
+        let (root, repo, tree, start) = scratchcrew_testing::repo_with_tree("pointer").unwrap();
         // A command of the worker makes a git folder with a clean filter and a hook, and points .git at it.
         let evil = tree.join(".evil");
         sh(&root, &["init", "-q", "--bare", &evil.to_string_lossy()]);
@@ -837,12 +821,11 @@ mod tests {
         assert!(!marker.exists(), "the removal ran the filter");
         assert!(!tree.exists(), "the work tree stays behind");
         assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "its branch stays behind");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn git_never_enters_a_repository_that_a_command_made_in_the_work_tree() {
-        let (root, repo, tree, _) = repo_with_tree("nested");
+        let (root, repo, tree, _) = scratchcrew_testing::repo_with_tree("nested").unwrap();
         // A repository in the work tree with a program of its own, which a child git would run.
         let nested = tree.join("sub");
         sh(&tree, &["init", "-q", "sub"]);
@@ -865,12 +848,11 @@ mod tests {
         #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = Command::new("git").arg("-C").arg(&tree).args(["status", "--porcelain"]).output();
         assert!(marker.exists(), "the test does not reach the nested repository");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_work_tree_with_folders_that_a_tool_left_read_only_is_removed_with_its_branch() {
-        let (root, repo, tree, _) = repo_with_tree("read-only");
+        let (root, repo, tree, _) = scratchcrew_testing::repo_with_tree("read-only").unwrap();
         scratchcrew_testing::leave_read_only_folders(&tree.join("build")).unwrap();
         remove_worktree(&repo, &tree);
         assert!(!tree.exists(), "the work tree stays behind");
@@ -884,7 +866,7 @@ mod tests {
     #[test]
     fn a_work_tree_whose_git_file_is_a_link_or_a_folder_is_removed_without_harm() {
         for kind in ["link", "folder"] {
-            let (root, repo, tree, _) = repo_with_tree(kind);
+            let (root, repo, tree, _) = scratchcrew_testing::repo_with_tree(kind).unwrap();
             let victim = root.join("victim");
             std::fs::write(&victim, "keep\n").unwrap();
             std::fs::remove_file(tree.join(".git")).unwrap();
@@ -896,29 +878,26 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "{kind}: a write went through the link");
             assert!(!tree.exists(), "{kind}: the work tree stays behind");
             assert_eq!(sh(&repo, &["branch", "--list", "scratchcrew/tree"]), "", "{kind}: its branch stays behind");
-            std::fs::remove_dir_all(root).unwrap();
         }
     }
 
     #[test]
-    fn a_conflict_without_markers_is_an_error() {
-        let (root, repo, tree, start) = repo_with_tree("binary");
+    fn a_conf_lict_without_markers_is_an_error() {
+        let (_root, repo, tree, start) = scratchcrew_testing::repo_with_tree("binary").unwrap();
         std::fs::write(tree.join("b.txt"), b"\x00\x01ours").unwrap();
         let theirs = other_task(&repo, "b.txt", "\u{0}\u{2}theirs");
         let error = merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &theirs, &start).unwrap_err().to_string();
         assert!(error.contains("b.txt") && error.contains("no text markers"), "{error}");
         assert_eq!(std::fs::read(tree.join("b.txt")).unwrap(), b"\x00\x01ours", "the work tree stays as it was");
-        let (root2, repo2, tree2, start2) = repo_with_tree("deleted");
+        let (_root2, repo2, tree2, start2) = scratchcrew_testing::repo_with_tree("deleted").unwrap();
         std::fs::remove_file(tree2.join("b.txt")).unwrap();
         let theirs2 = other_task(&repo2, "b.txt", "b changed\n");
         assert!(merge_into_worktree(&Tree::of(&repo2, &tree2).unwrap(), &theirs2, &start2).unwrap_err().to_string().contains("no text markers"));
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(root2).unwrap();
     }
 
     #[test]
     fn changes_merge_in_order_and_a_conflict_changes_nothing() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-run-git-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-run-git");
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -976,6 +955,5 @@ mod tests {
         remove_worktree(&repo, &first);
         assert!(!first.exists());
         assert!(sh(&repo, &["branch", "--list", "scratchcrew/first"]).is_empty());
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

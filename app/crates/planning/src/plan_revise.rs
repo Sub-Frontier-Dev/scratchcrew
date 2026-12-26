@@ -143,6 +143,7 @@ fn revise_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     const PLAN: &str = include_str!("../../../tests/data/plan-tickets.md");
     use scratchcrew_plan::plan_check::Findings;
 
@@ -170,8 +171,7 @@ mod tests {
     /// Revise a plan whose mark says `done` rounds, or that has no mark, under a limit of `most`
     /// rounds, with a planner that answers each step with the same text.
     fn revise_after(done: Option<u32>, most: u32) -> Result<Revised> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-rounds-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-rounds");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let mark = done.map(|rounds| format!("<!-- scratchcrew-revisions {rounds} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{SESSION}\n{mark}", PLAN.trim_end())).unwrap();
@@ -179,9 +179,7 @@ mod tests {
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         config.plan.review_rounds = most;
         let answer = format!("Status: done\n\n{}\n{}", task_7(), findings(&[ROW_1, ROW_2]));
-        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()), &scratchcrew_plan::texts::Texts::built_in());
-        std::fs::remove_dir_all(dir).unwrap();
-        revised
+        revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()), &scratchcrew_plan::texts::Texts::built_in())
     }
 
     #[test]
@@ -203,8 +201,7 @@ mod tests {
 
     #[test]
     fn a_line_of_the_harness_that_the_planner_echoes_changes_no_limit_of_the_plan() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-echo-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-echo");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let block = |rounds: u32| format!("<!-- scratchcrew-revisions {rounds} -->\n<!-- scratchcrew-parts 5 -->\n{SESSION}\n");
         std::fs::write(&review, REVIEW).unwrap();
@@ -226,7 +223,6 @@ mod tests {
             );
             assert!(error.contains("cannot revise") && error.contains("holds a line of scratchcrew in a place where scratchcrew does not write one"), "{error}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Runs revise with a planner that answers each step from `answer`, given the step and whether
@@ -236,8 +232,7 @@ mod tests {
     }
 
     fn run_review(review_text: &str, answer: &dyn Fn(&str, Option<&str>) -> Result<String>) -> (Revised, Steps, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-revise");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let old_check = Findings { warnings: vec!["OLD-CHECK".into()], ..Findings::default() }.section(&scratchcrew_plan::texts::Texts::built_in());
         std::fs::write(&plan, format!("{}\n{old_check}\n{SESSION}\n", PLAN.trim_end())).unwrap();
@@ -259,7 +254,6 @@ mod tests {
             &scratchcrew_plan::texts::Texts::built_in(),
         )
         .unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         (revised, steps, texts)
     }
 
@@ -267,8 +261,7 @@ mod tests {
     fn a_revision_that_drops_a_rule_of_a_case_goes_back_to_the_planner_and_keeps_the_rule() {
         let model = |final_state: &str| format!("## Data model\n\nIdentity: one row is one playback.\nCases:\n- Repeat: one row per session.\n- Final state: {final_state}\n\n");
         let latch = "`completed` never goes back once it is true.";
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-cases-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-cases");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let (head, tasks) = PLAN.split_at(PLAN.find("## Task ").unwrap());
         std::fs::write(&plan, format!("{head}{}{tasks}\n{SESSION}\n", model(latch))).unwrap();
@@ -290,7 +283,6 @@ mod tests {
             &scratchcrew_plan::texts::Texts::built_in(),
         )
         .unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(texts.len(), 2, "one round of corrections");
         assert!(texts[1].contains("`Final state`") && texts[1].contains("never goes back") && texts[1].contains("the last poll win"), "{}", texts[1]);
         assert!(revised.done && revised.text.contains(latch) && !revised.text.contains("the last poll win"), "{}", revised.text);
@@ -303,8 +295,7 @@ mod tests {
     }
 
     fn revise_with_a_new_task_after(parts: Option<usize>, correction: &str, review_text: &str) -> (Revised, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-bound-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-bound");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         let mark = parts.map(|n| format!("<!-- scratchcrew-parts {n} -->\n")).unwrap_or_default();
         std::fs::write(&plan, format!("{}\n{mark}{SESSION}\n", PLAN.trim_end())).unwrap();
@@ -325,7 +316,6 @@ mod tests {
             &scratchcrew_plan::texts::Texts::built_in(),
         )
         .unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         (revised, texts)
     }
 
@@ -372,8 +362,7 @@ mod tests {
 
     #[test]
     fn a_checklist_whose_proof_can_drop_out_stops_the_revision_before_a_planner_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-escape-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-escape");
         let (plan, review, checklist) = (dir.join("plan.md"), dir.join("review.md"), dir.join("checklist.md"));
         std::fs::write(&plan, format!("{PLAN}\n{SESSION}\n")).unwrap();
         std::fs::write(&review, REVIEW).unwrap();
@@ -382,7 +371,6 @@ mod tests {
         let error = revise_with(&config, &plan, &review, Some(&checklist), &no_proofs(), &mut |_, _| panic!("no planner starts"), &scratchcrew_plan::texts::Texts::built_in())
             .unwrap_err()
             .to_string();
-        std::fs::remove_dir_all(dir).unwrap();
         assert!(error.contains("- C1: \"where possible\""), "{error}");
     }
 
@@ -440,8 +428,7 @@ mod tests {
 
     #[test]
     fn a_review_with_a_must_fix_without_a_number_stops_the_revision_before_a_planner_runs() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-revise-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-revise");
         let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
         std::fs::write(&plan, PLAN).unwrap();
         std::fs::write(&review, "Status: done\n\n- must fix: the header is wrong.\n\n**Verdict:** fix first\n").unwrap();
@@ -459,7 +446,6 @@ mod tests {
             },
             &scratchcrew_plan::texts::Texts::built_in(),
         );
-        std::fs::remove_dir_all(dir).unwrap();
         let error = format!("{:#}", result.expect_err("an unnumbered must fix is no pass"));
         assert!(error.contains("without a number") && asked == 0, "{error}");
     }

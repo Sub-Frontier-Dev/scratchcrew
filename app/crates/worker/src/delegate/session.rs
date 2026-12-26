@@ -66,12 +66,13 @@ pub(super) fn usage(sessions: &Path, id: &str, skip: usize) -> Result<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     const ANSWER: &str = r#"{"seq":1,"type":"assistant/message","time":2,"data":{"usage":{"inputTokens":500,"outputTokens":20,"cacheReadTokens":100},"message":{"content":[]}}}"#;
 
     #[test]
     fn a_worker_finds_its_session_by_its_mark_and_counts_only_its_own_records() {
-        let sessions = std::env::temp_dir().join(format!("scratchcrew-delegate-sessions-{}", scratchcrew_base::paths::random_hex(6)));
+        let sessions = Folder::new("scratchcrew-delegate-sessions");
         for (id, mark) in [("session-a", "<!-- scratchcrew run one -->"), ("session-b", "<!-- scratchcrew run two -->")] {
             std::fs::create_dir_all(sessions.join(id)).unwrap();
             let summary = ANSWER.replace("assistant/message", "compaction/summary");
@@ -88,6 +89,5 @@ mod tests {
         assert_eq!(count(0), Usage { requests: 3, input: 1500, output: 60, cached: 300 }, "a compaction is a request too");
         assert_eq!(count(2), Usage { requests: 2, input: 1000, output: 40, cached: 200 });
         assert_eq!(count(99), Usage::default());
-        std::fs::remove_dir_all(sessions).unwrap();
     }
 }

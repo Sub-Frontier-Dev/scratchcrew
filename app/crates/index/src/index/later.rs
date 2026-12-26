@@ -75,6 +75,7 @@ pub(super) fn take_ended(coming: &mut Vec<Coming>, session: &str) -> Vec<(String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn shell(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -84,8 +85,7 @@ mod tests {
 
     #[test]
     fn a_short_program_answers_at_once_and_a_long_one_is_collected_later() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-later-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-later");
         let Some(Started::Done(text)) = start(&mut shell("echo quick"), &dir.join("a.out"), "a", "s1", Duration::from_secs(5)) else { panic!("a short program ends in its time") };
         assert_eq!(text, "quick\n");
         assert!(!dir.join("a.out").exists(), "the file of an output that was read is removed");
@@ -107,6 +107,5 @@ mod tests {
         assert_eq!(take_ended(&mut coming, "s2"), [("c".to_string(), "other\n".to_string())]);
 
         assert!(start(&mut Command::new(dir.join("no-such-program")), &dir.join("d.out"), "d", "s1", Duration::from_secs(1)).is_none(), "a program that does not start");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

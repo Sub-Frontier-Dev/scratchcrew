@@ -609,10 +609,11 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_worker_without_an_end_runs_only_while_its_delegate_runs() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-workers-{}", std::process::id()));
+        let dir = Folder::new("scratchcrew-workers");
         let log = dir.join("events.jsonl");
         let me = std::process::id();
         let ticks = procs::start_ticks(me);
@@ -626,7 +627,6 @@ mod tests {
         assert_eq!(state("alive"), WorkerState::Running);
         assert_eq!(state("reused"), WorkerState::Lost, "another process has the pid");
         assert_eq!(state("old"), WorkerState::Running, "an event without ticks cannot tell");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -641,7 +641,8 @@ mod tests {
 
     #[test]
     fn the_sessions_of_a_work_tree_are_in_the_folder_of_its_real_path() {
-        let tree = std::env::temp_dir().join(format!("scratchcrew-sessions-{}", scratchcrew_base::paths::random_hex(4))).join("coder-abc123");
+        let folder = Folder::new("scratchcrew-sessions");
+        let tree = folder.join("coder-abc123");
         std::fs::create_dir_all(&tree).unwrap();
         let real = tree.canonicalize().unwrap();
         let folder = sessions_of(&tree.join("../coder-abc123")).unwrap();

@@ -204,6 +204,7 @@ impl Indexer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn each_direct_library_gets_its_turn() {
@@ -215,7 +216,7 @@ mod tests {
 
     #[test]
     fn a_job_runs_while_it_holds_its_lock_and_not_after() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-related-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-related");
         let file = dir.join("repo.json");
         assert!(!running(&file), "no lock file: no job");
         let job = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock")).unwrap()).unwrap().unwrap();
@@ -226,6 +227,5 @@ mod tests {
         assert!(!running(&file), "the job ended, also while a copy of its handle lives");
         assert!(Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock")).unwrap()).unwrap().is_some(), "after a look, the next job takes the lock at once");
         drop(forked);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

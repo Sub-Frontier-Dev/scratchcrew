@@ -107,6 +107,7 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn each_note_takes_its_values_and_leaves_no_name_open() {
@@ -145,11 +146,10 @@ mod tests {
 
     #[test]
     fn a_notes_file_without_a_part_stops_the_run_before_it_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-run-notes-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-run-notes");
         std::fs::create_dir_all(dir.join("prompts")).unwrap();
         std::fs::write(dir.join("prompts/notes.md"), "<!-- part run-no-service -->\ntext\n").unwrap();
         let error = Notes::load(&dir).err().map(|e| format!("{e:#}")).unwrap_or_default();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert!(error.contains("no note run-at-limit in"), "{error}");
     }
 }

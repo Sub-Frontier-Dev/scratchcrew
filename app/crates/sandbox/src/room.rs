@@ -271,12 +271,13 @@ impl Room {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     use std::collections::BTreeMap;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_long_name_of_a_work_tree_keeps_the_container_socket_of_its_room_short() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-room");
         let folders = Folders::new(&root.join("cache"));
         for (work, start) in [("a-very-long-name-of-a-checkout-of-a-service", "a-very-long-name"), ("ünïcödé-ünïcödé-ünïcödé", "ünïcödé-ünïcödé-"), ("coder-x", "coder-x")]
         {
@@ -286,12 +287,11 @@ pub(crate) mod tests {
             let beyond_cache = room.containers_socket().as_os_str().len() - folders.rooms().as_os_str().len();
             assert!(beyond_cache <= 1 + 16 * 2 + 1 + 12 + "/c.sock".len(), "{work}: {}", room.containers_socket().display());
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_room_is_made_with_its_variables_and_removed_only_in_its_place() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-room");
         let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
         let room = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
         assert!(room.tmp.is_dir() && room.folder().parent() == Some(folders.rooms().as_path()));
@@ -334,12 +334,11 @@ pub(crate) mod tests {
         let next = Room::make(&folders, &home, Path::new("/w/coder-y")).unwrap();
         assert_eq!(std::fs::read_to_string(jar(&next.tmp)).unwrap(), "jar");
         Room::remove(&folders, &next.tmp).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_room_whose_commands_left_read_only_folders_is_removed_and_a_link_out_of_it_is_not_followed() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-room");
         let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
         let room = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
         scratchcrew_testing::leave_read_only_folders(&room.tmp).unwrap();
@@ -353,12 +352,11 @@ pub(crate) mod tests {
         assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555, "a link was followed");
         assert_eq!(std::fs::read_to_string(outside.join("file")).unwrap(), "keep");
         std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_rooms_of_one_work_tree_own_the_same_containers_and_those_of_another_tree_do_not() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-room");
         let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
         let owner = |work: &str| {
             let room = Room::make(&folders, &home, Path::new(work)).unwrap();
@@ -378,12 +376,11 @@ pub(crate) mod tests {
         std::fs::remove_file(room.folder().join("owner")).unwrap();
         assert_eq!(room.owner(), room.folder().file_name().unwrap().to_string_lossy());
         Room::remove(&folders, &room.tmp).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_room_of_a_call_that_opens_no_cache_gets_none_and_leaves_the_snapshots_alone() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-room-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-room");
         let (folders, home, gradle) = (Folders::new(&root.join("cache")), root.join("home"), &OWN_CACHES[0]);
         // A worker with downloads gave a first snapshot.
         let first = Room::make(&folders, &home, Path::new("/w/coder-x")).unwrap();
@@ -405,6 +402,5 @@ pub(crate) mod tests {
         }
         assert!(in_own_cache(Path::new("/tmp/gradle-home/caches")) && in_own_cache(Path::new("/tmp/gradle-home")));
         assert!(!in_own_cache(Path::new("/tmp/gradle-homes")) && !in_own_cache(Path::new("/home/u/.gradle/caches")) && !in_own_cache(Path::new("/tmp")));
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

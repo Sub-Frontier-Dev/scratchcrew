@@ -73,9 +73,10 @@ pub fn held_elsewhere(file: &File) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
-    fn folder() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-flock-{}", crate::paths::random_hex(6)))
+    fn folder() -> Folder {
+        Folder::new("scratchcrew-flock")
     }
 
     #[test]
@@ -92,7 +93,6 @@ mod tests {
         assert!(Held::wait(open(&path).unwrap()).is_ok(), "a lock from try_take is free when it is dropped too");
         drop((forked, forked_too));
         assert!(path.exists(), "the lock file stays");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -109,7 +109,6 @@ mod tests {
         std::fs::write(&path, "kept").unwrap();
         drop(open(&path).unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept", "open does not truncate");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -193,10 +193,11 @@ pub fn counts_file(path: &Path) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn each_event_goes_out_and_comes_back_the_same() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-events-{}", std::process::id()));
+        let dir = Folder::new("scratchcrew-events");
         let file = dir.join("log/events.jsonl");
         let start = Start { id: "w-1".into(), pid: Some(7), ticks: Some(99), role: "coder".into(), task_no: Some(3), retry: 1, ..Start::default() };
         let counts = Map::from_iter([("requests", 4), ("input", 10), ("hand_reads", 2)].map(|(name, count)| (name.to_string(), Value::from(count))));
@@ -229,7 +230,6 @@ mod tests {
         let read: Vec<Event> = read(&file, 0.0).into_iter().map(|l| l.event).collect();
         assert_eq!(read, events);
         assert_eq!((end.count("requests"), end.count("hand_reads"), end.count("other")), (Some(4), Some(2), None));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

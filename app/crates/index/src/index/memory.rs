@@ -268,6 +268,7 @@ pub fn too_many_files(place: &str, files: usize, limit: usize, folders: &[(Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn jobs_are_refused_only_while_a_daemon_runs_outside_the_scope_with_the_limit() {
@@ -320,8 +321,7 @@ mod tests {
 
     #[test]
     fn a_job_that_cannot_take_the_lock_of_the_daemon_start_is_refused() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-lock-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-graph-lock");
         // A file where the folder of the lock must be: the lock cannot be made.
         std::fs::write(dir.join("not-a-folder"), "").unwrap();
         let error = format!("{:#}", lock_start(&dir.join("not-a-folder")).unwrap_err());
@@ -332,12 +332,11 @@ mod tests {
         // A lock that another job holds: the start waits for it, and does not go on without it.
         let other = lock_start(&dir).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let state = dir.clone();
+        let state = dir.to_path_buf();
         let waiting = std::thread::spawn(move || tx.send(lock_start(&state).is_ok()).unwrap());
         assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "it waits while another job holds the lock");
         drop(other);
         assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), "it takes the lock when the other job frees it");
         waiting.join().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

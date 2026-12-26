@@ -6,3 +6,8 @@ allow-indexing-slicing-in-tests = true
 
 # The most lines of a function, as AGENTS.md sets it. The crate roots turn the lint on outside tests.
 too-many-lines-threshold = 60
+
+# A folder of a test that nothing removes stays on the computer for good. `Folder` removes itself, also when the test fails.
+disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "a test takes `scratchcrew_testing::Folder`, which removes itself, and other code says in an exception who removes its file" },
+]

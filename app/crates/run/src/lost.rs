@@ -119,6 +119,7 @@ impl Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_lost_worker_goes_on_in_its_session_only_when_its_session_and_its_work_tree_are_left() {
@@ -136,7 +137,7 @@ mod tests {
 
     #[test]
     fn the_session_of_a_lost_worker_is_the_one_that_it_continued_or_the_one_with_its_mark() {
-        let sessions = std::env::temp_dir().join(format!("scratchcrew-lost-{}", scratchcrew_base::paths::random_hex(6)));
+        let sessions = Folder::new("scratchcrew-lost");
         let mark = "<!-- scratchcrew run r1 -->";
         std::fs::create_dir_all(sessions.join("session-a")).unwrap();
         std::fs::write(sessions.join("session-a").join("session.jsonl"), format!("{{\"type\":\"user/message\",\"data\":{{\"content\":\"{mark}\"}}}}\n")).unwrap();
@@ -153,6 +154,5 @@ mod tests {
         assert_eq!(session_of(&start(Some("session-gone"), None)), None, "a removed session folder");
         assert_eq!(session_of(&start(None, Some("<!-- scratchcrew run r2 -->"))), None, "no session holds the mark");
         assert_eq!(session_of(&Start { sessions: None, ..start(Some("session-b"), None) }), None, "no sessions folder");
-        std::fs::remove_dir_all(sessions).unwrap();
     }
 }

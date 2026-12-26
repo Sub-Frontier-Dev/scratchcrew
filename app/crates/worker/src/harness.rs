@@ -279,6 +279,7 @@ pub async fn launch(config: &scratchcrew_config::config::Config, worker: &Worker
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn shipped() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")
@@ -308,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_writes_in_the_sandbox_needs_a_work_tree_with_its_git_folder_outside() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-check-work-{}", scratchcrew_base::paths::random_hex(4)));
+        let root = Folder::new("scratchcrew-check-work");
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |folder: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(folder).args(args).status().unwrap().success());
@@ -323,12 +324,10 @@ mod tests {
         check_work_folder(&coder, &tree).unwrap();
         check_work_folder(&Worker { mode: Mode::ReadOnly, ..worker(&root, "reviewer") }, &repo).unwrap();
         check_work_folder(&Worker { sandboxed: false, ..coder.clone() }, &repo).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn run_dir(code: &str) -> PathBuf {
-        let run = std::env::temp_dir().join(format!("scratchcrew-harness-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&run).unwrap();
+    fn run_dir(code: &str) -> Folder {
+        let run = Folder::new("scratchcrew-harness");
         std::fs::write(run.join("code-tools"), code).unwrap();
         run
     }
@@ -380,7 +379,6 @@ mod tests {
         assert!(parts(&worker(&run, "coder"), &slow).is_err(), "a worker with ask_planner needs a number of seconds");
         std::fs::remove_file(run.join("code-tools")).unwrap();
         assert!(parts(&worker(&run, "coder"), &switches()).is_err(), "a missing list of code tools is an error");
-        std::fs::remove_dir_all(run).unwrap();
     }
 
     #[test]

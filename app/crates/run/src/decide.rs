@@ -412,6 +412,7 @@ impl Runner<'_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn decisions_are_read_from_the_arguments() {
@@ -481,7 +482,7 @@ pub(super) mod tests {
 
     #[test]
     fn decisions_go_to_a_running_run_in_whole_files_oldest_first() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-decide");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         assert!(folder.pending_decisions().unwrap().is_empty(), "no folder of decisions yet");
@@ -506,7 +507,6 @@ pub(super) mod tests {
         assert_eq!(folder.pending_decisions().unwrap().len(), 2, "a refused call hands over nothing, also not task 2");
         std::fs::write(&first, "{\"retry\": [], \"skip\": [3]}").unwrap();
         assert!(read(&first).is_err(), "an unknown key is no decision");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     pub(crate) fn runner<'a>(config: &'a scratchcrew_config::config::Config, plan: &Path, state: RunState) -> Runner<'a> {
@@ -576,8 +576,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_check_of_a_task_is_its_own_then_that_of_the_project() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-checks-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-decide-checks");
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\nCheck: `make test`\n\n## Task 2: two\n\nRole: coder\n").unwrap();
         let config = scratchcrew_config::config::Config::default();
@@ -589,12 +588,11 @@ pub(super) mod tests {
         assert_eq!(run.checks_of(1), ["make unit", "lint --all"], "a check of the orchestrator keeps the check of the project");
         run.state.project_check = Some("lint || true".into());
         assert_eq!((run.check_line(1), run.check_line(2)), ("(make unit) && (lint || true)".to_string(), "lint || true".to_string()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_new_check_of_the_project_is_refused_while_another_run_of_the_plan_runs() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-project-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-decide-project");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let tasks = BTreeMap::from([(2, Task { state: State::Failed, ..Task::new("coder") })]);
@@ -607,14 +605,12 @@ pub(super) mod tests {
         drop(held);
         let (_, state) = lock_or_hand_over(&folder, &decisions, true, || RunState::load(&folder.state())).unwrap().unwrap();
         assert_eq!(state.project_check.as_deref(), Some("lint"), "the state keeps the check of the project for a resume");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn each_answer_of_the_running_run_to_a_decision_wakes_scratchcrew_wait() {
         use super::super::wait::{Waited, wait};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-answer-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-decide-answer");
         let dir = dir.canonicalize().unwrap();
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: coder\n\n## Task 3: three\n\nRole: coder\n").unwrap();
@@ -663,14 +659,13 @@ pub(super) mod tests {
         assert_eq!(wait(&plan, std::time::Duration::from_secs(3)).unwrap().0, Waited::Runs, "no news after the answers were shown");
         assert!(begin.elapsed() >= std::time::Duration::from_secs(3));
         held.unlock().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The run before holds the gate and the lock, as the end of a run does, and saves `last` while a
     /// start with `decisions` waits at the gate. Then it frees the gate, and the lock too if it `ends`.
     /// Gives what the start took: the state of a start, or the tasks of a hand-over.
     fn start_while_the_run_saves(last: &RunState, decisions: Decisions, ends: bool) -> Result<Option<RunState>> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-decide-start-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-decide-start");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         RunState { tasks: BTreeMap::from([(2, Task { state: State::Running, ..Task::new("coder") })]), ..RunState::default() }.save(&folder.state()).unwrap();
@@ -698,7 +693,6 @@ pub(super) mod tests {
         let started = start.join().unwrap();
         drop(lock);
         let handed = folder.pending_decisions().unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         match (started?, handed.as_slice()) {
             (Some(state), []) => Ok(Some(state)),
             (None, [_]) => Ok(None),

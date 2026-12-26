@@ -124,6 +124,7 @@ pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_small_set_of_findings_with_files_goes_to_one_worker_and_all_else_to_the_planner() {
@@ -156,7 +157,7 @@ mod tests {
 
     /// The same with the text of the plan, or without a plan.
     fn run_with(review: &str, most: u32, plan: Option<&str>, check: Option<&str>) -> Result<Way> {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-fixes-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-plan-fixes");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         for file in ["src/a.txt", "src/b.txt", "src/c.txt"] {
             std::fs::write(dir.join(file), "a\n").unwrap();
@@ -166,9 +167,7 @@ mod tests {
         std::fs::write(&plan_file, plan.unwrap_or(PLAN)).unwrap();
         let mut config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
         config.review.direct_fixes = most;
-        let way = Work::of(plan.map(|_| plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work));
-        std::fs::remove_dir_all(dir).unwrap();
-        way
+        Work::of(plan.map(|_| plan_file.as_path()), check).and_then(|work| fixes(&config, &dir, &report, &work))
     }
 
     fn run(review: &str, most: u32, check: Option<&str>) -> Result<Way> {

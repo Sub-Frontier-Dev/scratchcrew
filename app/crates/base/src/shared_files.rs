@@ -105,6 +105,7 @@ pub fn open_up(folder: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_mark_that_is_not_there_is_fine_and_one_that_cannot_go_is_an_error() {
@@ -127,9 +128,8 @@ mod tests {
 
     #[test]
     fn no_write_goes_through_a_link_that_a_command_put_there() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-shared-{}", crate::paths::random_hex(4)));
+        let dir = Folder::new("scratchcrew-shared");
         let victim = dir.join("victim");
-        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&victim, "keep\n").unwrap();
         // A link at the new file, a link at the file itself, and a link as a lock.
         std::os::unix::fs::symlink(&victim, dir.join("seen.new")).unwrap();
@@ -140,12 +140,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "a write went through a link");
         assert_eq!(std::fs::read_to_string(dir.join("seen.json")).unwrap(), "{}");
         assert!(!std::fs::symlink_metadata(dir.join("seen.json")).unwrap().file_type().is_symlink());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn no_folder_is_made_through_a_link_on_its_way() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-folders-{}", crate::paths::random_hex(4)));
+        let dir = Folder::new("scratchcrew-folders");
         let (root, outside) = (dir.join("state"), dir.join("outside"));
         std::fs::create_dir_all(&outside).unwrap();
         make_folders(&root, &root.join("jvm/abc")).unwrap();
@@ -159,6 +158,5 @@ mod tests {
         assert!(make_folders(&root, &root.join("go/abc")).is_err());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "a folder was made through a link");
         assert!(make_folders(&root, &dir.join("elsewhere")).is_err(), "a folder not below the root");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

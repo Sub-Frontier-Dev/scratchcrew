@@ -1,5 +1,7 @@
 //! The tests of the code index: the catalog, the copies and the lookups.
 
+use scratchcrew_testing::Folder;
+
 #[test]
 fn a_switch_is_off_only_for_0_also_with_spaces_around() {
     for value in ["0", " 0", "0\n", "\t0 "] {
@@ -37,7 +39,7 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-paged-{}", scratchcrew_base::paths::random_hex(6)));
+    let dir = Folder::new("scratchcrew-paged");
     let tool = dir.join("graph");
     scratchcrew_testing::script(&tool, PAGED).unwrap();
     let indexer = super::Indexer {
@@ -67,27 +69,25 @@ async fn the_projects_of_the_graph_program_come_in_json_and_from_every_page() {
     let indexer = super::Indexer { tool: stuck, graph: Default::default(), ..indexer };
     let names: Vec<String> = indexer.all_projects(false).await.unwrap().into_iter().map(|p| p.name).collect();
     assert_eq!(names, ["p0", "p1"]);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_folder_is_large_by_its_files_or_its_text() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-large-{}", std::process::id()));
+    let dir = Folder::new("scratchcrew-large");
     std::fs::create_dir_all(dir.join("small")).unwrap();
     std::fs::write(dir.join("small/a.txt"), "x").unwrap();
     assert!(!super::is_large(&dir.join("small")));
     std::fs::create_dir_all(dir.join("big")).unwrap();
     std::fs::write(dir.join("big/blob.txt"), vec![b'x'; usize::try_from(super::copy::LARGE_BYTES + 1).unwrap()]).unwrap();
     assert!(super::is_large(&dir.join("big")));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_second_large_job_waits_for_the_slot_of_the_first() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-slot-{}", std::process::id()));
+    let dir = Folder::new("scratchcrew-slot");
     let first = super::big_slot(&dir).await.unwrap();
     let waiting = tokio::spawn({
-        let dir = dir.clone();
+        let dir = dir.to_path_buf();
         async move { super::big_slot(&dir).await.unwrap() }
     });
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -97,7 +97,6 @@ async fn a_second_large_job_waits_for_the_slot_of_the_first() {
     let second =
         tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.expect("the slot is free when it is dropped, also while a copy of its handle lives").unwrap();
     drop((second, forked));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -132,7 +131,7 @@ fn an_absent_library_of_a_platform_is_named_in_full() {
 /// A home folder that the view hides, with the cache of scratchcrew, two work trees, a project and a
 /// registry of the user, a folder that each command covers, and the reach of the workers of `tree`.
 struct Reaches {
-    root: std::path::PathBuf,
+    root: Folder,
     cache: std::path::PathBuf,
     tree: std::path::PathBuf,
     secret: std::path::PathBuf,
@@ -146,7 +145,7 @@ struct Reaches {
 
 impl Reaches {
     fn new() -> Reaches {
-        let root = std::env::temp_dir().join(format!("scratchcrew-reach-{}", scratchcrew_base::paths::random_hex(8)));
+        let root = Folder::new("scratchcrew-reach");
         let home = root.join("home");
         let (cache, tree, secret) = (home.join(".cache/scratchcrew"), home.join(".cache/scratchcrew-worktrees/mine"), home.join(".ssh"));
         let (other, project, registry, m2) = (home.join(".cache/scratchcrew-worktrees/other"), home.join("Documents/project"), home.join(".cargo/registry"), home.join(".m2"));
@@ -262,18 +261,17 @@ fn a_copy_takes_what_a_worker_may_read() {
 
 #[test]
 fn a_copy_over_its_limit_fails_and_says_why() {
-    let folder = std::env::temp_dir().join(format!("scratchcrew-copy-{}", scratchcrew_base::paths::random_hex(8)));
+    let folder = Folder::new("scratchcrew-copy");
     for name in ["a.x", "b.x", "c.x"] {
         std::fs::create_dir_all(folder.join("in")).unwrap();
         std::fs::write(folder.join("in").join(name), "0123456789").unwrap();
     }
     let library = super::provider::Library { source: Some(folder.join("in")), ..Default::default() };
-    let within = super::copy::Reach::Within(folder.clone());
+    let within = super::copy::Reach::Within(folder.to_path_buf());
     let error = super::copy_within(&library, &folder.join("out"), Some((2, 1000)), &within).unwrap_err();
     assert!(error.to_string().contains("too large: more than 2 text files"), "{error}");
     assert!(super::copy_within(&library, &folder.join("out"), Some((10, 25)), &within).is_err());
     assert_eq!(super::copy_within(&library, &folder.join("out"), Some((3, 30)), &within).unwrap(), 3);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -293,7 +291,7 @@ fn artifacts_have_all_words_and_short_names_come_first() {
 #[test]
 fn a_worker_sees_only_the_projects_of_its_repository() {
     use std::fs::{create_dir_all, write};
-    let folder = std::env::temp_dir().join(format!("scratchcrew-projects-{}", scratchcrew_base::paths::random_hex(8)));
+    let folder = Folder::new("scratchcrew-projects");
     let (main, linked, other) = (folder.join("main"), folder.join("linked"), folder.join("other"));
     create_dir_all(main.join(".git/worktrees/linked")).unwrap();
     create_dir_all(other.join(".git")).unwrap();
@@ -339,7 +337,6 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
     assert_eq!(copies, want, "lib-c belongs to another repository");
     assert!(indexer.copies_for(&[linked.clone(), folder.join("nowhere")]).is_empty(), "no git folder of a repository, no copies");
     assert_eq!(indexer.copies_for(&[other.join(".git")]), [folder.join("cache/lib/lib-c"), folder.join("cache/src/src-host-o-r-v1")]);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

@@ -381,6 +381,7 @@ pub fn with_proofs<T>(sandbox: &Sandbox, start: Start, outputs: Option<&Path>, c
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn plan(section: &str) -> String {
         format!("# Plan\n\n{section}\n\n## Task 1: a\n\nRole: senior\n\n## Task 2: b\n\nRole: coder\n")
@@ -514,9 +515,8 @@ mod tests {
             "silent" => Ok(Outcome { status: 0, stopped: false, output: String::new() }),
             _ => Ok(Outcome { status: 0, stopped: false, output: "tool 4\n".into() }),
         };
-        let folder = std::env::temp_dir().join(format!("scratchcrew-facts-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let proofs = Proofs { outputs: Some(folder.clone()), ..Proofs::new(Sandbox::default(), &run) };
+        let folder = Folder::new("scratchcrew-facts");
+        let proofs = Proofs { outputs: Some(folder.to_path_buf()), ..Proofs::new(Sandbox::default(), &run) };
         let text = plan(&format!(
             "{HEAD}| it builds | 1 | `build` | status 0 |\n| no word of a failure | 1 | `quiet` | status 0 |\n| no output | 1 | `silent` | `ready` |\n| the tool | 1 | `tool` | `tool 4` |\n"
         ));
@@ -541,7 +541,6 @@ mod tests {
         let mut found = Findings::default();
         Proofs::new(Sandbox::default(), &run).check(&text, &mut found);
         assert!(found.errors[0].contains("BUILD FAILED in 14s. If the fact is wrong"), "{}", found.errors[0]);
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -532,6 +532,7 @@ fn in_text(file: &Path, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_version_of_the_build_comes_before_another_version_from_a_registry() {
@@ -555,8 +556,7 @@ mod tests {
 
     #[test]
     fn a_library_of_several_compiled_files_holds_the_types_that_they_name() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-holds-{}", scratchcrew_base::paths::random_hex(8)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-holds");
         // A compiled library that keeps its names as plain text, as .NET does, and a jar.
         let dll = dir.join("Polly.Core.dll");
         std::fs::write(&dll, b"MZ\0\0<Module>\0Polly\0ResiliencePipelineBuilder\0RetryStrategyOptions`1\0").unwrap();
@@ -574,7 +574,6 @@ mod tests {
         }
         // One archive as the fetch key, as a provider of Java gives it.
         assert!(holds(&Library { fetch: Some(jar.display().to_string()), ..Library::default() }, "Widget"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

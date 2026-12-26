@@ -286,6 +286,7 @@ pub fn room(reading: &Reading) -> Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     const MINUTE: Duration = Duration::from_secs(60);
 
@@ -299,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_cgroup_with_a_memory_limit_bounds_the_memory_of_scratchcrew() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-cgroup-{}", crate::paths::random_hex(8)));
+        let root = Folder::new("scratchcrew-cgroup");
         let write = |folder: &str, file: &str, text: &str| {
             std::fs::create_dir_all(root.join(folder)).unwrap();
             std::fs::write(root.join(folder).join(file), text).unwrap();
@@ -333,7 +334,6 @@ mod tests {
         let limit = Memory { total_mb: 10240, available_mb: 8960, swap_mb: 1024, pressure: Some(Pressure { some: 0.0, full: 0.0 }) };
         assert_eq!(host.within(Some(limit)), Memory { total_mb: 10240, available_mb: 3000, swap_mb: 1024, pressure: limit.pressure });
         assert_eq!(host.within(None), host);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

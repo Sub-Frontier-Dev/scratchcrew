@@ -33,6 +33,7 @@ pub fn script(path: &Path, text: &str) -> Result<()> {
 pub struct Folder(pub PathBuf);
 
 impl Folder {
+    #[expect(clippy::disallowed_methods, reason = "this is the one place that makes the folder of a test, and `Drop` removes it")]
     pub fn new(prefix: &str) -> Folder {
         let path = std::env::temp_dir().join(format!("{prefix}-{}", scratchcrew_base::paths::random_hex(8)));
         std::fs::create_dir_all(&path).expect("a folder of a test");
@@ -50,6 +51,26 @@ impl Folder {
         let path = self.0.join(name);
         script(&path, text).expect("a script of a test");
         path
+    }
+}
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Folder {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Folder {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
     }
 }
 
@@ -81,9 +102,10 @@ pub fn git(folder: &Path, arguments: &[&str]) -> Result<String> {
 }
 
 /// A repository with one commit and a linked work tree at that commit, in a folder of its own:
-/// the folder, the repository, the work tree and the commit. The test removes the folder.
-pub fn repo_with_tree(name: &str) -> Result<(PathBuf, PathBuf, PathBuf, String)> {
-    let root = std::env::temp_dir().join(format!("scratchcrew-test-git-{name}-{}", scratchcrew_base::paths::random_hex(6)));
+/// the folder, the repository, the work tree and the commit. The test keeps the folder as long as it
+/// uses the others.
+pub fn repo_with_tree(name: &str) -> Result<(Folder, PathBuf, PathBuf, String)> {
+    let root = Folder::new(&format!("scratchcrew-test-git-{name}"));
     let (repo, tree) = (root.join("repo"), root.join("tree"));
     std::fs::create_dir_all(&repo)?;
     git(&repo, &["init", "-q"])?;
@@ -114,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_script_starts_at_once_while_other_threads_fork() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-script-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-script");
         // Threads that fork all the time, as other tests do.
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let forks: Vec<_> = (0..4)
@@ -137,6 +159,5 @@ mod tests {
         for fork in forks {
             fork.join().unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

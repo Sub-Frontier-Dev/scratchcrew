@@ -202,6 +202,7 @@ pub fn note(worker_dir: &Path, name: &str, text: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn each_note_comes_from_the_notes_file_with_its_value() {
@@ -262,22 +263,20 @@ mod tests {
     #[test]
     fn an_unknown_role_fails_and_braces_stay_as_written() {
         assert!(load(&shipped(), "nobody").is_err());
-        let dir = std::env::temp_dir().join(format!("scratchcrew-prompts-{}", std::process::id()));
+        let dir = Folder::new("scratchcrew-prompts");
         fs::create_dir_all(dir.join("prompts")).unwrap();
         fs::write(dir.join("prompts/roles.toml"), "[x]\nprompt = [\"x.md\"]\n").unwrap();
         fs::write(dir.join("prompts/x.md"), "Hello {{name}} and {persona}").unwrap();
         let text = load(&dir, "x").unwrap().text;
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(text, "Hello {{name}} and {persona}", "crewhand puts the persona into its prompt as it is");
     }
 
     #[test]
     fn skill_folder_links_and_hides() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-skills-{}", std::process::id()));
+        let dir = Folder::new("scratchcrew-skills");
         skill_folder(&shipped(), &dir, &["debugging".into()], &["planning".into()]).unwrap();
         let linked = fs::read_to_string(dir.join("debugging/SKILL.md")).unwrap();
         let stub = fs::read_to_string(dir.join("planning/SKILL.md")).unwrap();
-        fs::remove_dir_all(&dir).unwrap();
         assert!(linked.contains("name: debugging"));
         assert!(stub.contains("disable-model-invocation: true"));
     }

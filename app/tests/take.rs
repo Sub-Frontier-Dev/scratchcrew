@@ -1,9 +1,9 @@
 //! Bringing the changes of a worker back.
 
+use scratchcrew_testing::Folder;
 use std::path::Path;
 use std::process::Command;
 
-use scratchcrew_base::paths::random_hex;
 use scratchcrew_worker::take::take;
 
 fn git(folder: &Path, arguments: &[&str]) -> String {
@@ -14,7 +14,7 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
 
 #[test]
 fn changes_of_a_worker_arrive_without_a_commit() {
-    let root = std::env::temp_dir().join(format!("scratchcrew-take-{}", random_hex(6)));
+    let root = Folder::new("scratchcrew-take");
     let (here, worker, other) = (root.join("here"), root.join("worker"), root.join("other"));
     for repository in [&here, &other] {
         std::fs::create_dir_all(repository).unwrap();
@@ -51,5 +51,4 @@ fn changes_of_a_worker_arrive_without_a_commit() {
     // Work trees of another repository are refused, and so is the folder itself.
     assert!(take(&here, &other).is_err());
     assert!(take(&here, &here).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }

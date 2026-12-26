@@ -135,6 +135,7 @@ impl Indexer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     /// A graph program with one project `p` whose file src/bad.rs did not parse in line 3, where the
     /// text `hidden` is. The project `clean` has no such file, and `broken` gives no status.
@@ -164,7 +165,7 @@ for line in sys.stdin:
 
     #[tokio::test]
     async fn a_note_comes_for_the_files_of_an_answer_and_for_the_files_with_the_text_of_a_traced_name() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-gaps-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-gaps");
         let tool = dir.join("graph");
         scratchcrew_testing::script(&tool, PROGRAM).unwrap();
         let indexer = Indexer {
@@ -194,7 +195,6 @@ for line in sys.stdin:
         // Of several projects, only those that the answer names are asked.
         assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in clean: src/bad.rs").await, None);
         assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in p: src/bad.rs").await, line);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn gaps(files: &[(&str, &str)], count: usize) -> Gaps {

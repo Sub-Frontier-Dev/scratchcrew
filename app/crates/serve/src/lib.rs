@@ -43,6 +43,9 @@ pub struct App {
     index: Arc<Indexer>,
     pub pool: Pool,
     worker_dir: std::path::PathBuf,
+    /// The descriptions of the tools and the short answers of this server, from `worker/prompts/tools.md`.
+    texts: scratchcrew_base::prompts::Parts,
+    catalog_texts: scratchcrew_base::prompts::Parts,
     /// What the calls of web_fetch found out about the way to the web.
     pub web: Arc<Reach>,
 }
@@ -60,6 +63,8 @@ impl App {
             fetcher: Fetcher::new(guard.clone())?,
             pool: Pool::new(config, guard),
             worker_dir: config.worker_dir.clone(),
+            texts: scratchcrew_base::prompts::Parts::load(&config.worker_dir, TEXTS)?,
+            catalog_texts: scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?,
             web: Arc::default(),
             index: Arc::new(Indexer { answer_within: Some(std::time::Duration::from_secs(index::source::FILL_SECONDS)), ..index }),
         }))
@@ -73,7 +78,7 @@ impl App {
                     Outcome::Page(page) => Ok(Arc::new(page)),
                     Outcome::NeedsBrowser { reason, reach } => match self.pool.read_page(url).await {
                         Ok(page) => Ok(Arc::new(page)),
-                        Err(e) => Err(Unread { text: format!("{reason}, and the browser did not help: {e}"), reach: Some(reach) }),
+                        Err(e) => Err(Unread { text: self.texts.say("tool-and-the-browser-did-not", &[("REASON", &reason), ("E", &e)]), reach: Some(reach) }),
                     },
                 }
             })
@@ -183,7 +188,7 @@ impl App {
         let source = input.source.filter(|s| !s.trim().is_empty());
         if let (true, Some(source)) = (build, &source) {
             if input.library.is_some() {
-                return Err("give library or source, not both".into());
+                return Err(self.texts.say("tool-give-library-or-source-not", &[]));
             }
             // The repository of the caller records the source, so that its lookup searches one ref.
             let home = match (caller, input.repo.as_deref().filter(|r| r.is_absolute())) {
@@ -204,17 +209,17 @@ impl App {
         if let Caller::Repo(home) = caller
             && index::git_home(&tree).ok().as_ref() != Some(home)
         {
-            return Err(format!("{} is not a work tree of the repository of this worker", tree.display()));
+            return Err(self.texts.say("tool-is-not-a-work-tree", &[("DISPLAY", &tree.display())]));
         }
         if !build {
             return match self.index.catalog(&tree) {
-                Some(catalog) => Ok(catalog.text()),
-                None => Err("this repository has no index yet. Call code_index.".into()),
+                Some(catalog) => Ok(catalog.text(&self.catalog_texts)),
+                None => Err(self.texts.say("tool-this-repository-has-no-index", &[])),
             };
         }
         // No build folder: a call of an agent never runs the files of a repository.
         let wanted: Vec<String> = input.library.into_iter().collect();
-        self.index.build(&tree, &wanted, None).await.map(|c| c.text()).map_err(|e| self.failed(caller, e))
+        self.index.build(&tree, &wanted, None).await.map(|c| c.text(&self.catalog_texts)).map_err(|e| self.failed(caller, e))
     }
 
     /// The short lookup tools: one call of the graph program each, with few inputs. A worker
@@ -248,10 +253,10 @@ impl App {
         let mut text = self.index.graph_text_in(work, tool, input).await.map_err(|e| self.failed(caller, e))?;
         if let Some((cut, _)) = text.char_indices().nth(MOST_LOOKUP) {
             text.truncate(cut);
-            text.push_str("\n(cut here, ask for less)");
+            text.push_str(&format!("\n{}", self.texts.say("tool-cut-here-ask-for-less", &[])));
         }
         if name == "code_find" && found_nothing(tool, &text) {
-            text.push_str(&format!("\nNothing in {}. code_lookup searches all projects of the repository at once.", code(&project)));
+            text.push_str(&format!("\n{}", self.texts.say("tool-nothing-in-code-lookup-searches", &[("PROJECT", &code(&project))])));
         }
         Ok(self.with_gaps(&[&project], tool, &wanted, text).await)
     }
@@ -272,8 +277,8 @@ impl App {
         }
         let asked = asked_name(&arguments);
         let text = match self.index.graph_text_in(work, name, Value::Object(arguments)).await {
-            Ok(text) => without_other_projects(&text),
-            Err(e) => return Err(without_other_projects(&self.failed(caller, e))),
+            Ok(text) => without_other_projects(&text, &self.texts),
+            Err(e) => return Err(without_other_projects(&self.failed(caller, e), &self.texts)),
         };
         if !found_nothing(name, &text) {
             return Ok(self.with_gaps(&[&project], name, &traced, text).await);
@@ -297,7 +302,7 @@ impl App {
             repo: Option<std::path::PathBuf>,
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
-        let (tree, home) = repository(caller, input.repo)?;
+        let (tree, home) = repository(caller, input.repo, &self.texts)?;
         let found = self.index.lookup_in(tree.as_deref(), &home, &input.name).await.map_err(|e| self.failed(caller, e))?;
         let projects = self.index.projects_of(&home);
         let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
@@ -340,8 +345,8 @@ impl App {
         if let Some(section) = input.section.filter(|s| !s.trim().is_empty()) {
             return scratchcrew_docs::Docs::of(self.index.clone()).docs_section(&section).await.map_err(|e| format!("{e:#}"));
         }
-        let question = input.question.filter(|q| !q.trim().is_empty()).ok_or("give question: what you want to know, in plain words")?;
-        let (tree, home) = repository(caller, input.repo)?;
+        let question = input.question.filter(|q| !q.trim().is_empty()).ok_or(self.texts.say("tool-give-question-what-you-want", &[]))?;
+        let (tree, home) = repository(caller, input.repo, &self.texts)?;
         let catalogs = self.index.lookup_catalogs(tree.as_deref(), &home);
         let shown = if wanted_code(code).contains(&"manage") { scratchcrew_docs::SHOWN } else { scratchcrew_docs::SHOWN_FOR_A_TASK };
         scratchcrew_docs::Docs::of(self.index.clone()).search_docs(&catalogs, &home, &question, input.library.as_deref(), shown).await.map_err(|e| format!("{e:#}"))
@@ -355,7 +360,7 @@ impl App {
 
     async fn call(&self, owner: &str, caller: &Caller, (code, work): (Option<&str>, Option<&str>), name: &str, arguments: JsonObject) -> CallToolResult {
         // The work folder that the config of the worker names counts only as a work tree of its repository.
-        let work = repository(caller, work.map(std::path::PathBuf::from)).ok().and_then(|(tree, _)| tree);
+        let work = repository(caller, work.map(std::path::PathBuf::from), &self.texts).ok().and_then(|(tree, _)| tree);
         let result = match name {
             "web_search" => match parse::<Query>(&self.worker_dir, arguments) {
                 Ok(query) => match self.search.search(&query).await {
@@ -390,6 +395,10 @@ impl App {
         result.unwrap_or_else(|e| CallToolResult::error(vec![ContentBlock::text(e)]))
     }
 }
+
+/// The file of the texts of this server.
+const TEXTS: &str = "tools.md";
+type Texts = scratchcrew_base::prompts::Parts;
 
 fn failed_text(worker_dir: &std::path::Path, caller: &Caller, error: anyhow::Error) -> String {
     let refused = error.chain().any(|e| e.downcast_ref::<index::memory::Refused>().is_some());
@@ -488,7 +497,7 @@ fn code(project: &str) -> String {
 
 /// The answer of the graph program without its list of all projects of this computer, which it
 /// gives when it does not know a project.
-fn without_other_projects(text: &str) -> String {
+fn without_other_projects(text: &str, texts: &Texts) -> String {
     if !text.contains("available_projects") {
         return text.to_string();
     }
@@ -499,7 +508,7 @@ fn without_other_projects(text: &str) -> String {
             answer.remove("count");
             format!("{before}{}", Value::Object(answer))
         }
-        _ => "The graph program does not know this project. It may not be indexed yet.".to_string(),
+        _ => texts.say("tool-the-graph-program-does-not", &[]),
     }
 }
 
@@ -545,7 +554,7 @@ fn asked_name(arguments: &JsonObject) -> Option<String> {
 
 /// The work tree that a call names, if it names one, and the repository of the caller. A worker reaches
 /// only its own repository.
-fn repository(caller: &Caller, repo: Option<std::path::PathBuf>) -> Result<(Option<std::path::PathBuf>, std::path::PathBuf), String> {
+fn repository(caller: &Caller, repo: Option<std::path::PathBuf>, texts: &Texts) -> Result<(Option<std::path::PathBuf>, std::path::PathBuf), String> {
     let tree = match repo.filter(|r| r.is_absolute()) {
         Some(repo) => Some(index::work_tree(&repo).map_err(|e| format!("{e:#}"))?),
         None => None,
@@ -553,12 +562,12 @@ fn repository(caller: &Caller, repo: Option<std::path::PathBuf>) -> Result<(Opti
     let home = match (caller, &tree) {
         (Caller::Repo(home), _) => home.clone(),
         (Caller::Owner, Some(tree)) => index::git_home(tree).map_err(|e| format!("{e:#}"))?,
-        (Caller::Owner, None) => return Err("give repo: the full path of a folder in the repository".into()),
+        (Caller::Owner, None) => return Err(texts.say("tool-give-repo-the-full-path", &[])),
     };
     if let Some(tree) = &tree
         && index::git_home(tree).ok().as_ref() != Some(&home)
     {
-        return Err(format!("{} is not a work tree of the repository of this worker", tree.display()));
+        return Err(texts.say("tool-is-not-a-work-tree", &[("DISPLAY", &tree.display())]));
     }
     Ok((tree, home))
 }
@@ -578,7 +587,7 @@ fn parse<T: serde::de::DeserializeOwned>(worker_dir: &std::path::Path, arguments
     })
 }
 
-fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
+fn tool(name: &'static str, description: String, schema: Value) -> Tool {
     let schema = match schema {
         Value::Object(map) => map,
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => JsonObject::new(),
@@ -589,87 +598,87 @@ fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
 /// Longest answer of a short lookup tool, in characters.
 const MOST_LOOKUP: usize = 8000;
 
-fn lookup_tool(name: &'static str, description: &'static str, second: &'static str, what: &'static str) -> Tool {
+fn lookup_tool(name: &'static str, description: String, second: &'static str, what: String) -> Tool {
     let mut properties = serde_json::Map::new();
     properties.insert("project".into(), json!({"type": "string"}));
     properties.insert(second.into(), json!({"type": "string", "description": what}));
     tool(name, description, json!({"type": "object", "required": ["project", second], "properties": properties}))
 }
 
-fn lookup_all_tool() -> Tool {
+fn lookup_all_tool(texts: &Texts) -> Tool {
     tool(
         "code_lookup",
-        "Find a class, function or annotation in all code graph projects of your repository at once: its libraries first, then the repository. Any case, and a part of the name is enough. Gives the project, the file and the import line.",
+        texts.say("tool-find-a-class-function-or", &[]),
         json!({"type": "object", "required": ["name"], "properties": {
-            "name": {"type": "string", "description": "a name such as QuarkusTest, without package"},
-            "repo": {"type": "string", "description": "full path of a folder in the repository, to search its own project too"}
+            "name": {"type": "string", "description": texts.say("tool-a-name-such-as-quarkustest", &[])},
+            "repo": {"type": "string", "description": texts.say("tool-full-path-of-a-folder", &[])}
         }}),
     )
 }
 
-fn docs_tool() -> Tool {
+fn docs_tool(texts: &Texts) -> Tool {
     tool(
         "docs_search",
-        "Search the official documentation of the languages and libraries of your repository, in their versions. Good for how something is done: guides, settings and examples. For the exact signature of a name, use code_lookup.",
+        texts.say("tool-search-the-official-documentation-of", &[]),
         json!({"type": "object", "properties": {
-            "question": {"type": "string", "description": "what you want to know, with the words that the documentation would use, such as: retry a failed payment request"},
-            "library": {"type": "string", "description": "only the documentation of this library, language or tool, such as python or react. Add the version if the project uses several: react 18. One that the project does not use works too, such as postgresql, npm:zod, com.google.guava:guava or https://github.com/owner/repository@v1.2.3. Its first question can take two minutes"},
-            "section": {"type": "string", "description": "the id of a section from an earlier answer, to read all of it. Then no question is needed."},
-            "repo": {"type": "string", "description": "full path of a folder in the repository. A worker does not need it."}
+            "question": {"type": "string", "description": texts.say("tool-what-you-want-to-know", &[])},
+            "library": {"type": "string", "description": texts.say("tool-only-the-documentation-of-this", &[])},
+            "section": {"type": "string", "description": texts.say("tool-the-id-of-a-section", &[])},
+            "repo": {"type": "string", "description": texts.say("tool-full-path-of-a-folder-2", &[])}
         }}),
     )
 }
 
-fn short_tools() -> Vec<Tool> {
+fn short_tools(texts: &Texts) -> Vec<Tool> {
     vec![
-        lookup_tool("code_find", "Find classes and functions in a code graph project, with signatures.", "name", "name or regular expression"),
-        lookup_tool("code_show", "Show the source of one class or function.", "symbol", "full name from code_find"),
-        lookup_tool("code_callers", "Show who calls a function and what it calls.", "function", "function name"),
-        lookup_tool("code_search", "Find text in the files of a code graph project.", "text", "text to find"),
+        lookup_tool("code_find", texts.say("tool-find-classes-and-functions-in", &[]), "name", texts.say("tool-name-or-regular-expression", &[])),
+        lookup_tool("code_show", texts.say("tool-show-the-source-of-one", &[]), "symbol", texts.say("tool-full-name-from-code-find", &[])),
+        lookup_tool("code_callers", texts.say("tool-show-who-calls-a-function", &[]), "function", "function name".to_string()),
+        lookup_tool("code_search", texts.say("tool-find-text-in-the-files", &[]), "text", "text to find".to_string()),
     ]
 }
 
-fn own_tools() -> Vec<Tool> {
+fn own_tools(texts: &Texts) -> Vec<Tool> {
     vec![
         tool(
             "web_search",
-            "Search the web. Returns numbered results with title, address and a short text.",
+            texts.say("tool-search-the-web-returns-numbered", &[]),
             json!({"type": "object", "required": ["query"], "properties": {
                 "query": {"type": "string"},
-                "max_results": {"type": "integer", "description": "1 to 20, default 8"},
+                "max_results": {"type": "integer", "description": texts.say("tool-to-default", &[])},
                 "page": {"type": "integer"},
                 "time_range": {"type": "string", "enum": ["day", "week", "month", "year"]},
-                "language": {"type": "string", "description": "for example en or de"}
+                "language": {"type": "string", "description": texts.say("tool-for-example-en-or-de", &[])}
             }}),
         ),
         tool(
             "web_fetch",
-            "Read one web page as Markdown. Uses a real browser by itself when the site needs one. If you look for one name on a long page, set find. A file, such as source code, comes with line numbers: read a part of it with offset and limit.",
+            texts.say("tool-read-one-web-page-as", &[]),
             json!({"type": "object", "required": ["url"], "properties": {
-                "url": {"type": "string", "description": "full address with http or https"},
-                "start": {"type": "integer", "description": "character to start at, for long pages"},
-                "find": {"type": "string", "description": "show only the places with this word or phrase, with their positions"},
+                "url": {"type": "string", "description": texts.say("tool-full-address-with-http-or", &[])},
+                "start": {"type": "integer", "description": texts.say("tool-character-to-start-at-for", &[])},
+                "find": {"type": "string", "description": texts.say("tool-show-only-the-places-with", &[])},
                 "max_chars": {"type": "integer", "description": "default 12000"},
-                "offset": {"type": "integer", "description": "first line, from 1. The answer then numbers its lines"},
+                "offset": {"type": "integer", "description": texts.say("tool-first-line-from-the-answer", &[])},
                 "limit": {"type": "integer", "description": "most lines"}
             }}),
         ),
         tool(
             "code_libraries",
-            "List the code graph projects of a repository and of its libraries.",
+            texts.say("tool-list-the-code-graph-projects", &[]),
             json!({"type": "object", "required": ["repo"], "properties": {
-                "repo": {"type": "string", "description": "full path of a folder in the repository"}
+                "repo": {"type": "string", "description": texts.say("tool-full-path-of-a-folder-3", &[])}
             }}),
         ),
         tool(
             "code_index",
-            "Build the code graphs of a repository again. With library, also index that library or standard library. A library that the build does not use, or has only as signatures, comes from its package registry. With source, index a public source repository at a tag, branch or commit as its own project, for example a server or tool that is not a package.",
+            texts.say("tool-build-the-code-graphs-of", &[]),
             json!({"type": "object", "properties": {
-                "repo": {"type": "string", "description": "full path of a folder in the repository. Not needed with source."},
-                "library": {"type": "string", "description": "name as in its registry, version optional: group:artifact[:version], an npm, PyPI, crate, Go module or NuGet name such as serde@1.0.200, or rust-std, jdk"},
-                "source": {"type": "string", "description": "https address of a public git repository, ref optional: https://github.com/owner/repo@v1.2.3. Without a ref, the default branch."},
-                "path": {"type": "string", "description": "with source: one folder of the repository, such as core/runtime. A large repository is indexed one folder at a time."},
-                "upgrade": {"type": "boolean", "description": "with source: the repository moves to this ref for good, so code_lookup searches it in place of the ref that the repository used before. Without it, the first ref that the repository indexed stays the one that code_lookup searches."}
+                "repo": {"type": "string", "description": texts.say("tool-full-path-of-a-folder-4", &[])},
+                "library": {"type": "string", "description": texts.say("tool-name-as-in-its-registry", &[])},
+                "source": {"type": "string", "description": texts.say("tool-https-address-of-a-public", &[])},
+                "path": {"type": "string", "description": texts.say("tool-with-source-one-folder-of", &[])},
+                "upgrade": {"type": "boolean", "description": texts.say("tool-with-source-the-repository-moves", &[])}
             }}),
         ),
     ]
@@ -677,21 +686,21 @@ fn own_tools() -> Vec<Tool> {
 
 /// The tools of `scratchcrew` itself for a client. The header `X-Scratchcrew-Code` picks the code tools:
 /// "none", or a list of "manage", "basic" and "short". Without it, a client gets "manage".
-fn tools_for(code: Option<&str>) -> Vec<Tool> {
+fn tools_for(code: Option<&str>, texts: &Texts) -> Vec<Tool> {
     let wanted = wanted_code(code);
-    let mut tools = own_tools();
+    let mut tools = own_tools(texts);
     let builds = wanted.contains(&"manage") || wanted.contains(&"basic");
     if !builds {
         tools.retain(|t| !t.name.starts_with("code_"));
     }
     if wanted.contains(&"short") {
-        tools.extend(short_tools());
+        tools.extend(short_tools(texts));
     }
     if builds || wanted.contains(&"short") {
-        tools.push(lookup_all_tool());
+        tools.push(lookup_all_tool(texts));
     }
     if builds {
-        tools.push(docs_tool());
+        tools.push(docs_tool(texts));
     }
     tools
 }
@@ -723,16 +732,14 @@ struct Handler(Arc<App>);
 
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("scratchcrew", env!("CARGO_PKG_VERSION"))).with_instructions(
-            "Web tools and the code index. Use web_search to find pages and web_fetch to read them. \
-                 Use the browser tools only to click or type on a page. \
-                 Use code_libraries and code_index for the code graphs of a repository and its libraries.",
-        )
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("scratchcrew", env!("CARGO_PKG_VERSION")))
+            .with_instructions(self.0.texts.say("tool-web-tools-and-the-code", &[]))
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
         let code = code_set(&context);
-        let mut tools = tools_for(code);
+        let mut tools = tools_for(code, &self.0.texts);
         if GRAPH_TOOLS.iter().any(|tool| wants_graph_tool(code, tool)) {
             let graph = self.0.index.graph_tools().await;
             tools.extend(
@@ -814,6 +821,10 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, cancel: Can
 
 #[cfg(test)]
 mod tests {
+    fn texts() -> Texts {
+        Texts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), TEXTS).unwrap()
+    }
+
     use super::*;
 
     #[test]
@@ -906,7 +917,7 @@ mod tests {
         assert_eq!(offered("manage"), GRAPH_TOOLS);
         assert_eq!(offered("manage,short"), GRAPH_TOOLS);
         assert!(offered("short").is_empty() && offered("none").is_empty());
-        let own = |code: &str| tools_for(Some(code)).iter().map(|tool| tool.name.to_string()).collect::<Vec<_>>();
+        let own = |code: &str| tools_for(Some(code), &texts()).iter().map(|tool| tool.name.to_string()).collect::<Vec<_>>();
         assert_eq!(own("basic"), own("manage"));
     }
 
@@ -943,10 +954,10 @@ mod tests {
     #[test]
     fn graph_answers_lose_the_projects_of_the_computer_and_empty_searches_are_found() {
         let error = r#"{"error":"project not found","available_projects":["home-x-secret","repo-a"],"count":2}"#;
-        let clean = without_other_projects(error);
+        let clean = without_other_projects(error, &texts());
         assert!(!clean.contains("secret") && clean.contains("project not found"), "{clean}");
-        assert_eq!(without_other_projects("total: 3"), "total: 3");
-        assert!(!without_other_projects("available_projects: [home-x-secret]").contains("secret"));
+        assert_eq!(without_other_projects("total: 3", &texts()), "total: 3");
+        assert!(!without_other_projects("available_projects: [home-x-secret]", &texts()).contains("secret"));
         assert!(found_nothing("search_graph", "total: 0\nresults: 0"));
         assert!(found_nothing("search_code", r#"{"files":[],"total_results":0}"#));
         assert!(!found_nothing("search_graph", "total: 3\n"));

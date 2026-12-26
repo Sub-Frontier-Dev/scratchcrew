@@ -1,6 +1,7 @@
 //! The catalog of the code index of one repository: its libraries (`Entry`), their projects, and
 //! the texts that the agents read in front of a task and after a new index.
 
+use scratchcrew_base::prompts::Parts;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -77,25 +78,28 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub fn change_text(&self) -> String {
-        self.fresh_text() + &self.gaps_text()
+    /// The file of the sentences of a catalog, in the folder of the prompts.
+    pub const TEXTS: &str = "catalog.md";
+
+    pub fn change_text(&self, texts: &Parts) -> String {
+        self.fresh_text(texts) + &self.gaps_text(texts)
     }
 
-    fn fresh_text(&self) -> String {
+    fn fresh_text(&self, texts: &Parts) -> String {
         if self.fresh.is_empty() {
             return String::new();
         }
-        format!("New library projects since the last index: {}. Look up their API there before you use them.\n", self.fresh.join(", "))
+        texts.say("catalog-new-library-projects-since-the", &[("FRESH", &self.fresh.join(", "))]) + "\n"
     }
 
-    fn gaps_text(&self) -> String {
+    fn gaps_text(&self, texts: &Parts) -> String {
         let mut out = String::new();
         let missing: Vec<&Entry> = self.libraries.iter().filter(|e| e.direct && e.project.is_none()).collect();
         for entry in missing.iter().take(15) {
-            out += &format!("Not indexed: {} {} ({})\n", entry.name, entry.version, entry.note.as_deref().unwrap_or("not built yet"));
+            out += &(texts.say("catalog-not-indexed", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("YET", &entry.note.as_deref().unwrap_or("not built yet"))]) + "\n");
         }
         if missing.len() > 15 {
-            out += &format!("Not indexed: {} more libraries\n", missing.len() - 15);
+            out += &(texts.say("catalog-not-indexed-more-libraries", &[("MISSING", &(missing.len() - 15))]) + "\n");
         }
         for problem in &self.problems {
             out += &format!("Problem: {problem}\n");
@@ -103,42 +107,39 @@ impl Catalog {
         out
     }
 
-    pub fn text(&self) -> String {
+    pub fn text(&self, texts: &Parts) -> String {
         let mut out = format!("## Code index\n\nProject of this repository: {}\nFolder of this repository: {}\n", self.project, self.root.display());
         let ready: Vec<&str> = self.libraries.iter().filter_map(|e| e.project.as_deref()).collect();
         if !ready.is_empty() {
             out += &format!("Library projects: {}\n", ready.join(", "));
-            out += "Look up every name from a library in these projects before you use it. Do not write it from memory.\n";
+            out += &(texts.say("catalog-look-up-every-name-from", &[]) + "\n");
         }
-        out += &self.fresh_text();
+        out += &self.fresh_text(texts);
         let near: Vec<&str> = self.related.iter().filter_map(|e| e.project.as_deref()).collect();
         if !near.is_empty() {
             let shown = near.iter().take(MOST_LISTED).copied().collect::<Vec<_>>().join(", ");
             let more = near.len().saturating_sub(MOST_LISTED);
             let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-            out += &format!("Projects of related libraries (other modules of your libraries, and the libraries that they use): {shown}{more}\n");
+            out += &(texts.say("catalog-projects-of-related-libraries-other", &[("SHOWN", &shown), ("MORE", &more)]) + "\n");
         }
         if self.related_pending {
-            out += "More related libraries are being indexed in the background.\n";
+            out += &(texts.say("catalog-more-related-libraries-are-being", &[]) + "\n");
         }
         if !ready.is_empty() || !near.is_empty() {
-            out += "If you do not know the project of a name, call code_lookup with the name. It searches all of these projects at once.\n";
+            out += &(texts.say("catalog-if-you-do-not-know", &[]) + "\n");
         }
-        out += &self.gaps_text();
+        out += &self.gaps_text(texts);
         let other = self.libraries.iter().filter(|e| !e.direct && !e.resolved && e.project.is_none()).count();
         if other > 0 {
-            out += &format!("{other} libraries that other libraries use are not indexed yet.\n");
+            out += &(texts.say("catalog-libraries-that-other-libraries-use", &[("OTHER", &other)]) + "\n");
         }
         if !self.managed.is_empty() {
-            out += &format!(
-                "The platforms of this build manage {} libraries. To find the name of a library that the build needs, run: scratchcrew artifacts WORD\n",
-                self.managed.len()
-            );
+            out += &(texts.say("catalog-the-platforms-of-this-build", &[("MANAGED", &self.managed.len())]) + "\n");
         }
         for asked in &self.asked {
             out += &asked.text();
         }
-        out += "If you have the code_index tool of the web server, use it to index one more library or to build again. Give it the folder above and the library name. It also gets a library that the build does not use from its package registry.\n";
+        out += &(texts.say("catalog-if-you-have-the-code", &[]) + "\n");
         out
     }
 }

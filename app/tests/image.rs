@@ -10,6 +10,11 @@ use scratchcrew_index::index::Indexer;
 use scratchcrew_testing::Folder;
 use serde_json::Value;
 
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), scratchcrew_index::index::Catalog::TEXTS).unwrap()
+}
+
 /// The folder of the crate in the image. No computer has it.
 const IN_IMAGE: &str = "/scratchcrew-test-image/registry/real-1.2.3";
 
@@ -267,7 +272,7 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
         docs: None,
     });
     let catalog = indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
-    let text = catalog.text();
+    let text = catalog.text(&texts());
     assert!(text.contains("Library projects: ") && text.contains("lib-rust-real-1.2.3"), "{text}");
     assert!(!text.contains("Not indexed: real"), "{text}");
     let copy: PathBuf = cache.0.join("lib/lib-rust-real-1.2.3");
@@ -311,7 +316,7 @@ async fn a_read_that_fails_gives_the_same_note_as_a_crate_without_an_image() {
     // The image is gone, and the build learned its folders before: the read fails.
     std::fs::write(setup.image.0.join("gone"), "").unwrap();
     std::fs::remove_dir_all(cache.0.join("lib")).unwrap();
-    let text = indexer.build(&setup.project.0, &[], None).await.unwrap().text();
+    let text = indexer.build(&setup.project.0, &[], None).await.unwrap().text(&texts());
     let line = text.lines().find(|l| l.starts_with("Not indexed: real ")).unwrap_or_else(|| panic!("{text}"));
     let reason = line.strip_prefix("Not indexed: real 1.2.3 (in the image of the build, could not be read: ").and_then(|r| r.strip_suffix(')'));
     let reason = reason.unwrap_or_else(|| panic!("{line}"));

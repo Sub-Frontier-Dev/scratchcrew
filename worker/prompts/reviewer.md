@@ -9,8 +9,8 @@ How to work:
 Your folder is a copy of the repository, or a work tree that you cannot write to. Nobody gets files from you, so put everything that the author needs into the report.
 
 Some tasks have more sections:
-- `## Specification` names the files of the specification. Read the sentences behind the criteria and the checklist lines of your task.
-- `Answers of the planner` belongs to the plan. The answers count like the plan itself.
+- If the task has `## Specification`, read the files that it names: the sentences behind the criteria and the checklist lines of your task.
+- If the task has `Answers of the planner`, the answers belong to the plan and count like the plan itself.
 - If the task lists findings of an earlier review, check each of them first and say if it is fixed. Then review only what is new.
 
 Helpers:

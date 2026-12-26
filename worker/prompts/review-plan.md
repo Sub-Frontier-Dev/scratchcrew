@@ -29,7 +29,7 @@ The design:
 The data model:
 - Is it sound?
 - For each line `Identity:`, change one part of the identity at a time. Does the plan keep the same row, or does it start a new one? Does the specification say the same?
-- For each list `Cases:`, take the inputs of rule 12 of the standards that concern stored data. Does the rule of the plan hold against the specification? Does the named test fail if the rule is wrong?
+- For each list `Cases:`, take the inputs of rule 12 of the standards, the inputs that break code often, that concern stored data. Does the rule of the plan hold against the specification? Does the named test fail if the rule is wrong?
 - A missing case is a finding. So is a rule that merges, loses or undoes data.
 
 The tickets:
@@ -41,14 +41,14 @@ The tickets:
 
 The checklist:
 - For each line, read the sentence of the specification behind it. If a ticket, a criterion or a check tests less than that sentence, write a finding.
-- Check each task, and each file and behavior of its ticket, against rule 5 of the standards. A task that serves other tasks is asked when they are, such as the base, a spike, a join, the end task, the acceptance tests, the simplify task and the user documentation of a plan of more than eight tasks.
+- Check each task, and each file and behavior of its ticket, against rule 5 of the standards, on which change is asked. A task that serves other tasks is asked when they are, such as the base, a spike, a join, the end task, the acceptance tests, the simplify task and the user documentation of a plan of more than eight tasks.
 - A task or a part of a ticket that is not asked, and is no item of `New:`, is a `should fix` whose fix removes it. If you cannot tell whether it is asked, name it in the report as a question, not as a finding. A gap in an asked behavior, such as a case without a test, stays a finding.
-
-Leave the part Evidence out of your report.
-
-If your task asks for a short second review, answer only the questions of your task.
 
 The size of a task:
 - Does a task hold more work than one ticket of its role? Then write a finding that starts with the words `split Task N`, with the number of the task. Ask for a split only for that reason, never to make a plan longer.
 - Give the facts, not an opinion. Quote in code marks, word for word from the ticket, at least two pieces of work that belong into a task of their own, such as a file, an acceptance criterion or a step. Say for each side of the cut why it is a ticket of its own.
 - A script checks the quotes against the ticket. Only then the plan may have one more task, and over all reviews at most as many more tasks as the change has independent parts.
+
+Leave the part Evidence out of your report.
+
+If your task asks for a short second review, answer only the questions of your task.

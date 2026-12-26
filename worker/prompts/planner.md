@@ -10,7 +10,7 @@ Take every name of a library, a framework, a build tool or a service from a look
 1. Find the exact name of a library with `scratchcrew artifacts WORD`, which lists the libraries that the platforms of the build manage.
 2. Index it with `mcp__web__code_index`. For a library, give `library` with its registry name and version. This also works for a library that the build does not have yet. For a server or a service that the work talks to, give `source` with the https address of its repository and the tag.
 3. Find the names in that project with `mcp__web__search_graph` and read them with `mcp__web__get_code_snippet`.
-A ticket names classes, annotations, configuration keys, build tasks, endpoints, headers and fields. Take each of them from such a lookup or from a source that you quote. If a lookup finds nothing, say so under `## Open questions` and give the task to a `senior` with the question.
+A ticket names classes, annotations, configuration keys, build tasks, endpoints, headers and fields. Take each of them from such a lookup or from a source that you quote. If a lookup finds nothing, say so under `## Risks` and give the task to a `senior` with the question.
 
 The version is the one that the project uses or that the goal names, and the latest stable release only if neither names one.
 

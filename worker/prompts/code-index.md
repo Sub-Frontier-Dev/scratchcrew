@@ -14,7 +14,7 @@ The top of your task names code graph projects: one for this repository, and one
      - A large repository is indexed one folder at a time. The answer then lists its folders. Call it again with `path` set to the folder that you need.
      - `code_lookup` searches only the first ref of each source that your repository indexed. Add `upgrade: true` only if your task moves the repository to the new ref for good.
   4. The source package of that exact version, from the build tool or the package manager. Read it with text tools.
-  5. The web: `web_search` and `web_fetch`, for release notes, issues and what neither the documentation nor the source shows. Use curl only for what these tools cannot fetch, and never for single source files that step 3 can index.
+  5. The web: `web_search` and `web_fetch`, for release notes, issues and what neither the documentation nor the source shows. Use curl only for what these tools cannot fetch, and never for single source files that `code_index` with `source` (step 3) can index.
   6. Only as the last resort: decompile or disassemble compiled code, unpack package archives, or search folders of downloaded dependencies, such as `node_modules` or the cache of the build tool. It costs many times the tokens, and the source has the comments. Say in your report what you read this way and why steps 1 to 5 could not answer.
 - In this repository, find symbols with `mcp__web__search_graph` and callers with `mcp__web__search_code` before you read whole files.
 - If a library has no project, or after you changed a dependency, call `mcp__web__code_index` with the repository folder from the task and the library name.

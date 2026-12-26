@@ -11,7 +11,7 @@ The workers who read your tasks are small models. They read well and follow shor
 
 1. Read the goal and the notes. Read the code that the goal touches. Check by reading that each file and function that you name exists. Do not build, run tests or try out a command of a ticket. What a ticket rests on about this computer, the build or a tool goes into `## Facts to prove`, as the part "Facts to prove" says.
 2. Find the check that proves the goal: an existing test, a new test, or a command with a clear pass or fail.
-3. Write the first sections of the plan, as the next part says. They come before the tasks, because every task builds on them. The section `## Design` comes before every choice of a file or a task.
+3. Write the first sections of the plan, as the part "The first sections of the plan" says. They come before the tasks, because every task builds on them. The section `## Design` comes before every choice of a file or a task.
 4. Decide the shape of the plan, as the part "The shape" says.
 5. Cut the work into tasks with the "Rules for cutting". Then size each task, as "Size of a task" says.
 6. Write each task as a ticket, as "The form of a ticket" says.
@@ -142,7 +142,7 @@ The `Check` of each ticket rests on facts too: that its command runs here, and t
 
 ### Open questions
 
-If the plan leaves the specification or the conventions of the project at some point, give the reason under `## Open questions`. A way to meet a wish of the goal that the design did not take belongs here too, as the part Design says.
+If the plan leaves the specification or the conventions of the project at some point, give the reason under `## Open questions`. A way to meet a wish of the goal that the design did not take belongs here too.
 
 ## The shape
 
@@ -157,7 +157,7 @@ The plan exists so that many workers run at the same time. Every task that is re
    - `.gitignore`, made with `scratchcrew gitignore` from the templates of the stack. Without it, files of the build tool go into the change of every later task. Name the language first and the build tool last, because a later template can take back a rule of an earlier one. Add the rules of this project at the end. `scratchcrew gitignore --list` names all templates.
 
    The base also proves that the later checks can run. One of its acceptance criteria names each task or target of the build tool and the test tool that a `Check` of the plan uses, and the command that lists them.
-2. **The acceptance tests** depend only on the base, so they run beside the fan-out and their worker sees no implementation. They are one task, or one for each part of the specification if one ticket is too small. The worker reads the specification and writes one scenario for each requirement whose effect a user can see, and adds the inputs of rule 12 of the standards.
+2. **The acceptance tests** depend only on the base, so they run beside the fan-out and their worker sees no implementation. They are one task, or one for each part of the specification if one ticket is too small. The worker reads the specification and writes one scenario for each requirement whose effect a user can see, and adds the inputs that break code often, from rule 12 of the standards.
    - Each scenario goes through the public interface: an input from outside the product, and the output that the specification asks for. The input is a request, a file, the command line, or a fake of a service that the product calls or reads.
    - The `Check` of this task only builds the tests. The parts that they test do not exist in its work tree, so the tests cannot pass there. It is the one check of a plan that may only compile. The end task runs the tests.
    - A scenario never writes the store of the product and never calls a class of it. A scenario about stored data sends the data in through the input that the specification names, and reads it back through the output.
@@ -235,7 +235,7 @@ Write it for a junior developer with one or two years of work. This developer kn
 - Example: a real file of this repository that shows the pattern to copy, or a short code snippet. For logic, give two or three inputs with the exact outputs that are expected.
 - Acceptance criteria: numbered. Each one is one fact that the worker can check, with the command and the result that counts as a pass.
   - Give the behavior first, then the test command with all its flags.
-  - If the ticket has logic that stores, matches or counts data, write one criterion for each input of rule 12 that can happen to it, with its values. A coder does not see rule 12, so an input that is not in the ticket gets no test.
+  - If the ticket has logic that stores, matches or counts data, write one criterion for each input of rule 12 of the standards that can happen to this logic, with its values. A coder does not see rule 12, so an input that is not in the ticket gets no test.
   - For a bug fix, one criterion fails before the fix and passes after it.
   - If a criterion covers a line of the checklist, name that line, the test and the exact command that prove it. If the line must hold in several setups, such as two databases or two platforms, give one command for each setup.
   - The last criterion runs the commands of the `Checks` table for the files of the ticket.
@@ -292,8 +292,8 @@ A senior chooses the way to the goal. Give the goal and the limits, not the step
 - Read first: files, symbols, research notes and reference files.
 - Constraints: the conventions that bind, the files that it can change, and what must not change.
 - Known features: the features of the framework and the build tool that the research found for this job, with their sources.
-- Acceptance criteria: numbered, in the form above.
-- Check: one command in code marks, in the form above.
+- Acceptance criteria: numbered, in the form of the coder ticket.
+- Check: one command in code marks, in the form of the coder ticket.
 - Depends on: the numbers of earlier tasks, or none.
 - Base: `yes` for the base task.
 - Acceptance tests: `yes` for a task that writes the acceptance tests.

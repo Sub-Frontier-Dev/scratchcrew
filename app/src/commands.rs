@@ -75,7 +75,7 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         }
         None => indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?,
     };
-    print!("{}", catalog.text());
+    print!("{}", catalog.text(&scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?));
     Ok(())
 }
 
@@ -125,7 +125,7 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
     match indexer.after_change(&tree, &patterns, &files).await {
         Some(Ok(catalog)) => {
             println!("A build file changed, so the code index was built again.");
-            print!("{}", catalog.change_text());
+            print!("{}", catalog.change_text(&scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?));
         }
         Some(Err(e)) => println!("A build file changed, and the code index failed: {e:#}\nRun: scratchcrew index --build"),
         None if files.iter().any(|f| scratchcrew_index::index::provider::is_build_file(&patterns, f)) => println!("A build file changed. Run now: scratchcrew index --build"),

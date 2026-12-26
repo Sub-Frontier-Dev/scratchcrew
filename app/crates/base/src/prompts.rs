@@ -178,6 +178,13 @@ impl Parts {
         Parts { parts: parts(text).into_iter().map(|(n, b)| (n.to_string(), b.trim().to_string())).collect() }
     }
 
+    /// The part `name`, with each value at its place in braces, written as it prints.
+    pub fn say(&self, name: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
+        let written: Vec<(&str, String)> = values.iter().map(|(key, value)| (*key, value.to_string())).collect();
+        let values: Vec<(&str, &str)> = written.iter().map(|(key, value)| (*key, value.as_str())).collect();
+        self.get(name, &values)
+    }
+
     pub fn get(&self, name: &str, values: &[(&str, &str)]) -> String {
         let body = self.parts.iter().find(|(n, _)| n == name).map_or("", |(_, b)| b.as_str());
         fill(body, values).trim().to_string()

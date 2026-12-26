@@ -11,6 +11,11 @@ use scratchcrew_index::index::Indexer;
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), scratchcrew_index::index::Catalog::TEXTS).unwrap()
+}
+
 /// The folder of the packages in the image. No computer has it.
 const SITE: &str = "/scratchcrew-test-image/site-packages";
 
@@ -314,7 +319,7 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
         docs: None,
     });
     let catalog = indexer.build(&setup.project.0, &[], Some(&setup.project.0)).await.unwrap();
-    let text = catalog.text();
+    let text = catalog.text(&texts());
     assert!(text.contains("Library projects: ") && text.contains("lib-python-six-1.17.0") && text.contains("lib-python-jaraco-functools-4.1.0"), "{text}");
     assert!(!text.contains("Not indexed: six"), "{text}");
     let copy = cache.0.join("lib/lib-python-jaraco-functools-4.1.0");

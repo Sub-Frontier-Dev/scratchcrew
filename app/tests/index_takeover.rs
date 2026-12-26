@@ -12,6 +12,11 @@ use scratchcrew_index::index::{Catalog, Indexer};
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), scratchcrew_index::index::Catalog::TEXTS).unwrap()
+}
+
 const GRAPH: &str = include_str!("data/graph.py");
 
 fn git(folder: &Path, arguments: &[&str]) {
@@ -134,7 +139,7 @@ async fn a_new_work_tree_takes_over_the_graph_and_the_list_and_builds_nothing() 
     assert_eq!((catalog.project.as_str(), catalog.root.as_path(), catalog.lender.as_deref()), ("repo-repo", tree.as_path(), Some(bed.repo.as_path())));
     let projects: Vec<&str> = catalog.libraries.iter().filter_map(|e| e.project.as_deref()).collect();
     assert_eq!(projects, ["lib-x-one-1"]);
-    let text = catalog.text();
+    let text = catalog.text(&texts());
     assert!(text.contains("Not indexed: two 1 (not downloaded)"), "a library without sources stays named: {text}");
     assert!(text.contains(&format!("Folder of this repository: {}", tree.display())) && !text.contains(&format!("{}\n", bed.repo.display())), "{text}");
 
@@ -252,7 +257,7 @@ async fn a_start_that_is_not_at_the_files_of_the_checkout_builds_its_own_graph()
     for (name, libraries) in [("coder-6", Origin::Built), ("coder-7", Origin::Built), ("coder-8", Origin::Borrowed)] {
         let (catalog, start) = indexer.start(&bed.tree(name, "HEAD"), None).await.unwrap();
         assert_eq!((start.graph, start.libraries), (Origin::Borrowed, libraries), "{name}");
-        assert!(catalog.text().contains("Problem: provider y:") && catalog.text().contains("no toolchain"), "{name}: {}", catalog.text());
+        assert!(catalog.text(&texts()).contains("Problem: provider y:") && catalog.text(&texts()).contains("no toolchain"), "{name}: {}", catalog.text(&texts()));
     }
     std::fs::remove_file(bed.providers.0.join("y")).unwrap();
 

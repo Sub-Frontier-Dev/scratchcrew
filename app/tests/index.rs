@@ -12,6 +12,11 @@ use scratchcrew_index::index::source::Source;
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), scratchcrew_index::index::Catalog::TEXTS).unwrap()
+}
+
 /// The folders of an index test.
 trait IndexFolders {
     /// A new folder of an index test.
@@ -190,7 +195,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     assert!(keep.contains("!env/\n") && keep.contains("!src/\n"), "{keep}");
     assert_eq!(std::fs::read_to_string(cache.0.join("lib/lib-x-org.packed-2/pkg/Thing.x")).unwrap(), "class Thing");
     assert_eq!(std::fs::read_to_string(cache.0.join("lib/lib-x-made-3/made.x")).unwrap(), "made from key-7\n");
-    let text = catalog.text();
+    let text = catalog.text(&texts());
     assert!(text.contains("lib-x-folder-1.0") && text.contains("Not indexed: std 9 (install it)"), "{text}");
     assert!(text.contains("2 libraries that other libraries use") && text.contains("it is broken"), "{text}");
 
@@ -212,14 +217,14 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     // stays in the list.
     let catalog = indexer.build(&repo.0, &["extra 5".into()], None).await.unwrap();
     assert_eq!(indexed(&graph).last().unwrap(), "lib-x-extra-5");
-    assert!(catalog.text().contains("Library \"extra 5\": lib-x-extra-5 (from its package registry)"), "{}", catalog.text());
+    assert!(catalog.text(&texts()).contains("Library \"extra 5\": lib-x-extra-5 (from its package registry)"), "{}", catalog.text(&texts()));
     let asked = std::fs::read_to_string(graph.0.join("resolved")).unwrap();
     assert_eq!(asked.lines().last().unwrap(), format!("resolve {} extra 5", repo.0.display()));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(catalog.libraries.iter().any(|e| e.project.as_deref() == Some("lib-x-extra-5") && e.resolved));
     // A library with only signatures gets its sources from the registry.
     let catalog = indexer.build(&repo.0, &["org:sig".into()], None).await.unwrap();
-    assert!(catalog.text().contains("Library \"org:sig\": lib-x-org.sig-6 (from its package registry)\n"), "{}", catalog.text());
+    assert!(catalog.text(&texts()).contains("Library \"org:sig\": lib-x-org.sig-6 (from its package registry)\n"), "{}", catalog.text(&texts()));
     // A provider may run a build tool only when the caller names a folder for it.
     let seen = std::fs::read_to_string(graph.0.join("env")).unwrap();
     assert_eq!(seen.lines().filter(|l| *l != "build=no").collect::<Vec<_>>(), [format!("build={}", repo.0.display())]);
@@ -300,13 +305,13 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(catalog.fresh.is_empty(), "the first index has no new libraries: {:?}", catalog.fresh);
-    assert!(catalog.related.is_empty() && !catalog.text().contains("related libraries"));
+    assert!(catalog.related.is_empty() && !catalog.text(&texts()).contains("related libraries"));
 
     // The job indexes the related libraries that are not in the list yet.
     let said = indexer.index_related(&repo.0).await.unwrap();
     assert_eq!(said, "Related library projects: lib-x-core-deployment-1, lib-x-core-spi-1\n");
     let catalog = indexer.catalog(&repo.0).unwrap();
-    let text = catalog.text();
+    let text = catalog.text(&texts());
     assert!(text.contains("Projects of related libraries (other modules of your libraries, and the libraries that they use): lib-x-core-deployment-1, lib-x-core-spi-1"), "{text}");
     assert!(text.contains("call code_lookup with the name"), "{text}");
     let home = scratchcrew_index::index::git_home(&repo.0).unwrap();
@@ -332,7 +337,11 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     std::fs::write(&list, line("core", "") + "\n" + &line("extra", "") + "\n").unwrap();
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert_eq!(catalog.fresh, ["lib-x-extra-1"]);
-    assert!(catalog.text().contains("New library projects since the last index: lib-x-extra-1. Look up their API there before you use them."), "{}", catalog.text());
+    assert!(
+        catalog.text(&texts()).contains("New library projects since the last index: lib-x-extra-1. Look up their API there before you use them."),
+        "{}",
+        catalog.text(&texts())
+    );
     assert!(indexer.build(&repo.0, &[], None).await.unwrap().fresh.is_empty(), "only once in the same work tree");
     std::fs::remove_dir(&linked.0).unwrap();
     git(&repo.0, &["worktree", "add", "--quiet", "--detach", &linked.0.to_string_lossy()]);
@@ -703,14 +712,14 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
     };
     let built = || written("build");
     let catalog = indexer.build(&repo, &[], Some(&repo)).await.unwrap();
-    assert!(!catalog.text().contains("Problem"), "{}", catalog.text());
+    assert!(!catalog.text(&texts()).contains("Problem"), "{}", catalog.text(&texts()));
     assert_eq!(built(), "none", "no build in the checkout of the user");
     assert!(!repo.join("pwned").exists(), "a write through a link landed in the checkout of the user");
     indexer.build(&own, &[], Some(&own)).await.unwrap();
     assert_eq!(built(), "none", "no build in a linked work tree of the user");
     // A work tree of a worker inside the checkout: the build runs there, and no mount is refused.
     let catalog = indexer.build(&inner, &[], Some(&inner)).await.unwrap();
-    assert!(!catalog.text().contains("Problem"), "{}", catalog.text());
+    assert!(!catalog.text(&texts()).contains("Problem"), "{}", catalog.text(&texts()));
     assert_eq!(built(), inner.canonicalize().unwrap().display().to_string());
     assert_eq!(written("secret"), "hidden", "the build code of a worker reads a key");
     assert!(!repo.join("pwned").exists());
@@ -730,7 +739,7 @@ async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() 
         providers.program("x", "#!/bin/sh\nexit 0\n");
         let indexer = Arc::new(Indexer { providers_for_workers: for_workers, ..indexer_of(&graph, &cache, Some(&providers)) });
         let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
-        assert!(catalog.text().contains("link or a file"), "for workers: {for_workers}: {}", catalog.text());
+        assert!(catalog.text(&texts()).contains("link or a file"), "for workers: {for_workers}: {}", catalog.text(&texts()));
         assert_eq!(std::fs::read_dir(&outside.0).unwrap().count(), 0, "for workers: {for_workers}, a folder was made through the link");
     }
 }

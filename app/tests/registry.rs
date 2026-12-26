@@ -10,6 +10,11 @@ use std::process::Command;
 use scratchcrew_testing::Folder;
 use serde_json::Value;
 
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), scratchcrew_index::index::Catalog::TEXTS).unwrap()
+}
+
 /// The archives and the address of a folder of a registry.
 trait Registry {
     fn zip(&self, name: &str, entries: &[(&str, &str)]) -> PathBuf;
@@ -487,7 +492,7 @@ async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     let name = "io.quarkus:quarkus-smallrye-openapi-deployment:3.15.1";
     let catalog = indexer.build(&repo.0, &[name.to_string()], None).await.unwrap();
     let project = "lib-maven-io.quarkus.quarkus-smallrye-openapi-deployment-3.15.1";
-    assert!(catalog.text().contains(&format!("Library \"{name}\": {project} (from its package registry)")), "{}", catalog.text());
+    assert!(catalog.text(&texts()).contains(&format!("Library \"{name}\": {project} (from its package registry)")), "{}", catalog.text(&texts()));
     let copy = cache.0.join("lib").join(project);
     assert!(copy.join("io/quarkus/smallrye/openapi/deployment/SmallRyeOpenApiProcessor.java").is_file());
 }

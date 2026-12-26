@@ -5,6 +5,7 @@
 //! An error means that the plan is not fit to run. A warning is advice, such as a ticket that is
 //! too large. The lines of the checklist and the escapes of their proofs are in checklist.rs.
 
+use crate::texts::Texts;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod checklist;
@@ -56,8 +57,8 @@ impl Findings {
         (out, if self.errors.is_empty() { 0 } else { ERRORS })
     }
 
-    pub fn section(&self) -> String {
-        format!("\n## {SECTION}\n\nA script found these in the form of the plan.\n\n{}", self.report().0)
+    pub fn section(&self, texts: &Texts) -> String {
+        format!("\n## {SECTION}\n\n{}\n\n{}", texts.say("check-a-script-found-these", &[]), self.report().0)
     }
 }
 
@@ -105,8 +106,8 @@ pub enum Purpose {
     Any,
 }
 
-pub fn check(text: &str, checklist: Option<&str>) -> Findings {
-    check_for(text, checklist, Purpose::Any)
+pub fn check(text: &str, checklist: Option<&str>, texts: &Texts) -> Findings {
+    check_for(text, checklist, Purpose::Any, texts)
 }
 
 /// The purpose of a plan of `scratchcrew plan make`: one part if its checklist fits one coder task
@@ -119,19 +120,15 @@ pub fn goal_purpose(text: &str, checklist: Option<&str>) -> Purpose {
 /// Checks the plan text for its purpose. The checks of a plan for a goal hang on what makes it
 /// one, not on a line that its planner can leave out: a plan of `scratchcrew plan make` without a base
 /// is an error, not a plan of fixes.
-pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findings {
+pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose, texts: &Texts) -> Findings {
     let tasks = parse_plan(text);
     let mut found = Findings::default();
-    check_length(text, &mut found);
+    check_length(text, &mut found, texts);
     if tasks.is_empty() {
         // A planner sometimes puts the whole plan into one code block, where no heading counts.
         let fenced = text.lines().any(|l| l.starts_with("## Task "));
-        let error = if fenced {
-            "The plan has `## Task N` headings only inside a code block (```). Write the plan as plain Markdown, without a code block around it."
-        } else {
-            "The plan has no section `## Task N`."
-        };
-        found.errors.push(error.into());
+        let error = if fenced { texts.say("check-the-plan-has-task-n", &[]) } else { texts.say("check-the-plan-has-no-section", &[]) };
+        found.errors.push(error);
         found.shape = "no tasks.".into();
         return found;
     }
@@ -139,66 +136,55 @@ pub fn check_for(text: &str, checklist: Option<&str>, purpose: Purpose) -> Findi
     let numbers_seen: Vec<u64> = tasks.iter().map(|t| t.number).collect();
     let twice: BTreeSet<u64> = numbers_seen.iter().copied().filter(|n| numbers_seen.iter().filter(|m| *m == n).count() > 1).collect();
     for n in twice {
-        found.errors.push(format!("Task {n}: two sections have this number."));
+        found.errors.push(texts.say("check-task-two-sections-have-this", &[("N", &n)]));
     }
-    check_reads(&tasks, &mut found);
+    check_reads(&tasks, &mut found, texts);
     for task in &tasks {
         let before = found.errors.len();
-        check_ticket(task, &numbers_seen, &mut found);
-        check_paths(task, home.as_deref(), &mut found);
-        check_proof(task, &mut found);
+        check_ticket(task, &numbers_seen, &mut found, texts);
+        check_paths(task, home.as_deref(), &mut found, texts);
+        check_proof(task, &mut found, texts);
         if found.errors.len() > before {
             found.tickets.insert(task.number);
         }
     }
-    check_shape(&tasks, &mut found);
-    check_goal(text, checklist, &mut found);
+    check_shape(&tasks, &mut found, texts);
+    check_goal(text, checklist, &mut found, texts);
     // A plan of fixes has no base, and a check without a checklist judges no goal.
     if checklist.is_some() && (purpose != Purpose::Any || tasks.iter().any(|t| t.base)) {
         match purpose {
-            Purpose::OnePart => check_one_task(&tasks, &mut found),
-            Purpose::Goal | Purpose::Any => check_base(&tasks, &mut found),
+            Purpose::OnePart => check_one_task(&tasks, &mut found, texts),
+            Purpose::Goal | Purpose::Any => check_base(&tasks, &mut found, texts),
         }
-        check_acceptance(&tasks, &mut found);
-        check_documents(&tasks, &mut found);
-        check_specification(text, &mut found);
-        check_identity(text, &mut found);
-        check_cases(text, &mut found);
-        check_services(text, &mut found);
+        check_acceptance(&tasks, &mut found, texts);
+        check_documents(&tasks, &mut found, texts);
+        check_specification(text, &mut found, texts);
+        check_identity(text, &mut found, texts);
+        check_cases(text, &mut found, texts);
+        check_services(text, &mut found, texts);
     }
     found
 }
 
 /// One absolute limit of the size of a plan, for every purpose. The other size rules judge single
 /// tickets and the shape, and a plan can meet them all and still hold too much work for one run.
-fn check_length(text: &str, found: &mut Findings) {
+fn check_length(text: &str, found: &mut Findings, texts: &Texts) {
     let lines = text.lines().count();
     if lines > plan::MOST_PLAN_LINES {
-        found.errors.push(format!(
-            "The plan has {lines} lines, and a plan has at most {} lines. Split the work into iterations: plan a first part of the goal \
-             that works on its own, run it, and plan the rest after it. Or split it into plans of their own that run one after another.",
-            plan::MOST_PLAN_LINES
-        ));
+        found.errors.push(texts.say("check-the-plan-has-lines-and", &[("LINES", &lines), ("MOST_PLAN_LINES", &plan::MOST_PLAN_LINES)]));
     }
 }
 
-fn check_base(tasks: &[PlanTask], found: &mut Findings) {
+fn check_base(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     if !tasks.iter().any(|t| t.base) {
-        found.errors.push(
-            "No task has the line `Base: yes`. Mark the base, the early task that writes what all later tasks share, with that \
-             line, as the planning method says."
-                .into(),
-        );
+        found.errors.push(texts.say("check-no-task-has-the-line", &[]));
     }
 }
 
 /// The rule of a plan of one part in place of the base: the plan has one task.
-fn check_one_task(tasks: &[PlanTask], found: &mut Findings) {
+fn check_one_task(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     if tasks.len() != 1 {
-        found.errors.push(format!(
-            "The plan has {} tasks, and a plan for a goal of one part has one task: the whole change with its tests and the documents that it changes.",
-            tasks.len()
-        ));
+        found.errors.push(texts.say("check-the-plan-has-tasks-and", &[("VALUE", &tasks.len())]));
     }
 }
 
@@ -214,16 +200,11 @@ const SERVICES: &str = "Services";
 /// The table of the calls of the product to other services, with their headers and the fields of
 /// their answers, each from the source of the service at the target version. A wire format from
 /// memory is often one version off, and the tests then use fakes of the same wrong format.
-fn check_services(text: &str, found: &mut Findings) {
+fn check_services(text: &str, found: &mut Findings, texts: &Texts) {
     let conventions = section_text(text, CONVENTIONS).unwrap_or_default();
     let named = conventions.lines().any(|line| names_label(line, SERVICES));
     if !named {
-        found.errors.push(format!(
-            "The section `## {CONVENTIONS}` has no table `{SERVICES}`. List each call of the product to another service: the \
-             method and the path, the headers with the way it authenticates, and each field of the answer that the plan reads, \
-             each with the file and line of the source of that service at the target version. Write `{SERVICES}: none` if the \
-             product calls no other service."
-        ));
+        found.errors.push(texts.say("check-the-section-has-no-table", &[("CONVENTIONS", &CONVENTIONS), ("SERVICES", &SERVICES)]));
     }
 }
 
@@ -239,14 +220,10 @@ const DATA_MODEL: &str = "Data model";
 /// The identity of each record of the data model: what makes one row one thing, and which event
 /// starts a new row. A key chosen without it can merge two things into one row, and every test
 /// that follows the plan then agrees with that key.
-fn check_identity(text: &str, found: &mut Findings) {
+fn check_identity(text: &str, found: &mut Findings, texts: &Texts) {
     let Some(model) = section_text(text, DATA_MODEL) else { return };
     if !model.lines().any(|line| names_label(line, "Identity")) {
-        found.errors.push(format!(
-            "The section `## {DATA_MODEL}` has no line `Identity:`. For each table, name what makes one row one thing: the values \
-             that all rows of the same thing share, and each event that starts a new row, with the sentence of the specification \
-             that it rests on. Write `Identity: none` if the work stores no rows."
-        ));
+        found.errors.push(texts.say("check-the-section-has-no-line", &[("DATA_MODEL", &DATA_MODEL)]));
     }
 }
 
@@ -256,7 +233,7 @@ const CASES: [&str; 6] = ["Shared value", "Repeat", "Final state", "Restart", "E
 
 /// The cases of rule 12 for the records of the data model: what the product does with each input
 /// that often breaks stored data, and the test that proves it. The plan review checks them.
-fn check_cases(text: &str, found: &mut Findings) {
+fn check_cases(text: &str, found: &mut Findings, texts: &Texts) {
     let Some(model) = section_text(text, DATA_MODEL) else { return };
     let none = |line: &str| crate::label::value(line, "Identity").is_some_and(|v| v.trim_start().to_lowercase().starts_with("none"));
     let identities: Vec<&str> = model.lines().filter(|line| names_label(line, "Identity")).collect();
@@ -268,13 +245,8 @@ fn check_cases(text: &str, found: &mut Findings) {
     if listed && missing.is_empty() {
         return;
     }
-    let what = if listed { format!("Its list `Cases:` misses: {}.", missing.join(", ")) } else { "It has no list `Cases:`.".to_string() };
-    found.errors.push(format!(
-        "The section `## {DATA_MODEL}` does not name the cases of rule 12 of the standards. {what} Below the line `Identity:` of \
-         each table, write a list `Cases:` with one line for each input: {}. Each line says what the product does in that case and \
-         which task tests it, or `none` with the reason.",
-        CASES.join(", ")
-    ));
+    let what = if listed { texts.say("check-its-list-cases-misses", &[("MISSING", &missing.join(", "))]) } else { texts.say("check-it-has-no-list-cases", &[]) };
+    found.errors.push(texts.say("check-the-section-does-not-name", &[("DATA_MODEL", &DATA_MODEL), ("WHAT", &what), ("CASES", &CASES.join(", "))]));
 }
 
 fn case_lines(text: &str) -> Vec<(&'static str, String)> {
@@ -290,24 +262,20 @@ fn names_finding(line: &str) -> bool {
 /// The case lines that a revision changed, from the plan `before` to the plan `after`. A rule of a
 /// case is a decision of the plan, and a revision that answers another finding can drop it unseen.
 /// So a changed or lost line is an error, unless the new line names the finding that asks for it.
-pub fn check_cases_kept(before: &str, after: &str) -> Findings {
+pub fn check_cases_kept(before: &str, after: &str, texts: &Texts) -> Findings {
     let (old, new) = (case_lines(before), case_lines(after));
     let mut found = Findings::default();
     for (name, line) in old.iter().filter(|o| !new.contains(o)) {
         let now: Vec<&String> = new.iter().filter(|(n, l)| n == name && !old.iter().any(|(_, o)| o == l)).map(|(_, l)| l).collect();
         if !now.is_empty() && now.iter().all(|l| names_finding(l)) {
             for l in now {
-                found.warnings.push(format!(
-                    "The revision changed the case `{name}` for a finding of the review. It was: \"{line}\". It is now: \"{l}\". Check the new rule against the specification."
-                ));
+                found.warnings.push(texts.say("check-the-revision-changed-the-case", &[("NAME", &name), ("LINE", &line), ("L", &l)]));
             }
             continue;
         }
-        let is = if now.is_empty() { "It is gone.".to_string() } else { format!("It is now: \"{}\".", now.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\" and \"")) };
-        found.errors.push(format!(
-            "The revision changed the case `{name}` of the data model, and no finding of the review asks for it. It was: \"{line}\". {is} \
-             Keep the line as it was. If a finding of the review asks for the change, name it in the new line, as (finding N)."
-        ));
+        let is =
+            if now.is_empty() { "It is gone.".to_string() } else { texts.say("check-it-is-now", &[("_", &now.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\" and \""))]) };
+        found.errors.push(texts.say("check-the-revision-changed-the-case-2", &[("NAME", &name), ("LINE", &line), ("IS", &is)]));
     }
     found
 }
@@ -344,7 +312,7 @@ fn named_tasks(text: &str) -> BTreeSet<u64> {
 /// A ticket reads only what its own task or an earlier task of its chain writes. A file named in
 /// `Read first` or `Use` that only a parallel or later task writes does not exist yet when the worker
 /// starts, so the worker guesses it or writes it twice. The same holds for a task named there.
-fn check_reads(tasks: &[PlanTask], found: &mut Findings) {
+fn check_reads(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     let graph = plan::graph(tasks);
     let numbers: BTreeSet<u64> = tasks.iter().map(|t| t.number).collect();
     for task in tasks {
@@ -360,64 +328,43 @@ fn check_reads(tasks: &[PlanTask], found: &mut Findings) {
             }
             for named in named_tasks(text) {
                 if named != task.number && numbers.contains(&named) && !ancestors.contains(&named) {
-                    missing.insert(format!("the work of task {named}"), vec![named]);
+                    missing.insert(texts.say("check-the-work-of-task", &[("NAMED", &named)]), vec![named]);
                 }
             }
         }
         for (what, writers) in missing {
             let names: Vec<String> = writers.iter().map(u64::to_string).collect();
             found.tickets.insert(task.number);
-            found.errors.push(format!(
-                "Task {} reads {what}, which only task {} writes, and task {} does not depend on it. It does not exist when its worker \
-                 starts. Add the task to `Depends on`, or let the ticket use a fake of it.",
-                task.number,
-                names.join(" or task "),
-                task.number
-            ));
+            found.errors.push(texts.say("check-task-reads-which-only-task", &[("NUMBER", &task.number), ("WHAT", &what), ("NAMES", &names.join(" or task "))]));
         }
     }
 }
 
 /// The section that names the files of the specification. Every task gets it with its own
 /// section, so that its worker reads the part that the task touches when a ticket leaves a doubt.
-fn check_specification(text: &str, found: &mut Findings) {
+fn check_specification(text: &str, found: &mut Findings, texts: &Texts) {
     if section_text(text, plan::SPECIFICATION).is_none_or(|section| code_marks::spans(section).is_empty()) {
-        found.errors.push(format!(
-            "The plan has no section `## {0}` that names a file in code marks. Name each file of the specification there, \
-             with its path in the repository or in the folder of the goal, such as `docs/spec.md`. Every task gets the section \
-             `## {0}`, so that its worker can read the part of the specification that its task touches.",
-            plan::SPECIFICATION
-        ));
+        found.errors.push(texts.say("check-the-plan-has-no-section-2", &[("SPECIFICATION", &plan::SPECIFICATION)]));
     }
 }
 
 /// The acceptance tests of a plan for a goal: at least one task writes them from the specification,
 /// it depends only on the base, so that it sees no implementation, and a later task runs them. A
 /// small plan needs no such task: each of its tasks tests its own change.
-fn check_acceptance(tasks: &[PlanTask], found: &mut Findings) {
+fn check_acceptance(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     let writers: Vec<&PlanTask> = tasks.iter().filter(|t| t.acceptance).collect();
     if writers.is_empty() && tasks.len() > crate::skeleton::SMALL_PLAN_TASKS {
-        found.errors.push(
-            "The plan has no task with the line `Acceptance tests: yes`. Add one, as the planning method says: it depends only on \
-             the base, its worker writes acceptance tests from the specification alone, apart from the unit tests, and the end \
-             task depends on it and runs them."
-                .into(),
-        );
+        found.errors.push(texts.say("check-the-plan-has-no-task", &[]));
     }
     let bases: BTreeSet<u64> = tasks.iter().filter(|t| t.base).map(|t| t.number).collect();
     for task in writers {
         let other: Vec<String> = task.depends_named.iter().filter(|n| !bases.contains(n)).map(u64::to_string).collect();
         if !other.is_empty() {
             found.tickets.insert(task.number);
-            found.errors.push(format!(
-                "Task {} has the line `Acceptance tests: yes`, but it depends on task {}. It depends only on the base, so that its \
-                 tests come from the specification and not from an implementation.",
-                task.number,
-                other.join(", ")
-            ));
+            found.errors.push(texts.say("check-task-has-the-line-acceptance", &[("NUMBER", &task.number), ("OTHER", &other.join(", "))]));
         }
         if !tasks.iter().any(|t| t.depends.contains(&task.number)) {
-            found.errors.push(format!("No task depends on task {}, so nothing runs its acceptance tests. Let the end task depend on it and run them in its `Check`.", task.number));
+            found.errors.push(texts.say("check-no-task-depends-on-task", &[("NUMBER", &task.number)]));
         }
     }
 }
@@ -425,14 +372,9 @@ fn check_acceptance(tasks: &[PlanTask], found: &mut Findings) {
 /// The user documentation of a plan for a goal: one task writes it. No specification has to ask
 /// for it, because a product that nobody can start from its own document is not done. In a small
 /// plan the task that changes a behavior also changes its document.
-fn check_documents(tasks: &[PlanTask], found: &mut Findings) {
+fn check_documents(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     if tasks.len() > crate::skeleton::SMALL_PLAN_TASKS && !tasks.iter().any(|t| t.documents) {
-        found.errors.push(
-            "The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: after the end \
-             task, its worker writes the document that a user reads first, with each setting and the commands that start each \
-             thing that ships."
-                .into(),
-        );
+        found.errors.push(texts.say("check-the-plan-has-no-task-2", &[]));
     }
 }
 
@@ -442,7 +384,7 @@ pub const SECTION: &str = "Plan check";
 
 /// Errors of a revision after a plan review: each must fix of `review` needs a row in the table of
 /// `## Review findings`, with the task that fixes it and the test that proves the fix.
-pub fn check_review(text: &str, review: &str) -> Vec<String> {
+pub fn check_review(text: &str, review: &str, texts: &Texts) -> Vec<String> {
     let wanted = match crate::report::must_fix_numbers(review) {
         Ok(wanted) if wanted.is_empty() => return Vec::new(),
         Ok(wanted) => wanted,
@@ -467,14 +409,10 @@ pub fn check_review(text: &str, review: &str) -> Vec<String> {
     let mut errors = Vec::new();
     for n in wanted {
         match rows.get(&n) {
-            None => errors.push(format!(
-                "Must fix {n} of the plan review has no row in `## {REVIEW_FINDINGS}`. Add a row: the finding, the task and step that fix it, and the test that proves the fix."
-            )),
-            Some((named, _)) if !named.iter().any(|t| tasks.contains(t)) => {
-                errors.push(format!("Must fix {n} of the plan review: the row names no task of this plan. Name it as `Task N, step M`."))
-            }
+            None => errors.push(texts.say("check-must-fix-of-the-plan", &[("N", &n), ("REVIEW_FINDINGS", &REVIEW_FINDINGS)])),
+            Some((named, _)) if !named.iter().any(|t| tasks.contains(t)) => errors.push(texts.say("check-must-fix-of-the-plan-2", &[("N", &n)])),
             Some((_, test)) if test.is_empty() || ["none", "-", "n/a"].contains(&test.to_lowercase().as_str()) => {
-                errors.push(format!("Must fix {n} of the plan review: the row names no test. Name the test that proves the fix, in the task that fixes it."))
+                errors.push(texts.say("check-must-fix-of-the-plan-3", &[("N", &n)]))
             }
             Some(_) => {}
         }
@@ -502,14 +440,14 @@ fn fixed_in(cell: &str) -> Vec<u64> {
     tasks
 }
 
-fn check_ticket(task: &PlanTask, numbers_seen: &[u64], found: &mut Findings) {
+fn check_ticket(task: &PlanTask, numbers_seen: &[u64], found: &mut Findings, texts: &Texts) {
     let n = task.number;
     let field = |name: &str| task.fields.get(name).map(String::as_str).unwrap_or_default();
     let role = task.plan_role();
     let needs: &[&str] = match role {
         Some(role) => needed_fields(role),
         None => {
-            found.errors.push(format!("Task {n}: no `Role:` line with {}.", plan::ROLES.join(", ")));
+            found.errors.push(texts.say("check-task-no-role-line-with", &[("N", &n), ("ROLES", &plan::ROLES.join(", "))]));
             &["Depends on"]
         }
     };
@@ -518,92 +456,84 @@ fn check_ticket(task: &PlanTask, numbers_seen: &[u64], found: &mut Findings) {
         let given = !field(name).is_empty() || (*name == "Goal" && !field("Goal and problem").is_empty());
         if !given {
             let who = role.map_or("ticket", PlanRole::name);
-            found.errors.push(format!("Task {n}: no `{name}:` field, which a {who} ticket needs."));
+            found.errors.push(texts.say("check-task-no-field-which-a", &[("N", &n), ("NAME", &name), ("WHO", &who)]));
         }
     }
     for d in &task.depends_named {
         if !numbers_seen.contains(d) {
-            found.errors.push(format!("Task {n}: `Depends on` names task {d}, which does not exist."));
+            found.errors.push(texts.say("check-task-depends-on-names-task", &[("N", &n), ("D", &d)]));
         } else if *d >= n {
-            found.errors.push(format!("Task {n}: `Depends on` names task {d}, which is not an earlier task."));
+            found.errors.push(texts.say("check-task-depends-on-names-task-2", &[("N", &n), ("D", &d)]));
         }
     }
     for d in &task.joins {
         if !task.depends_named.contains(d) {
-            found.errors.push(format!("Task {n}: `Joins` names task {d}, which its `Depends on` does not name."));
+            found.errors.push(texts.say("check-task-joins-names-task-which", &[("N", &n), ("D", &d)]));
         }
     }
-    check_size(task, role, found);
+    check_size(task, role, found, texts);
     if task.fields.contains_key("Acceptance criteria") && !field("Acceptance criteria").lines().any(numbered) {
-        found.errors.push(format!("Task {n}: the acceptance criteria are not numbered."));
+        found.errors.push(texts.say("check-task-the-acceptance-criteria-are", &[("N", &n)]));
     }
 }
 
-fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings) {
+fn check_size(task: &PlanTask, role: Option<PlanRole>, found: &mut Findings, texts: &Texts) {
     let n = task.number;
     let field = |name: &str| task.fields.get(name).map(String::as_str).unwrap_or_default();
     let files = task.changed_files().len();
     match role {
         Some(PlanRole::Coder | PlanRole::Frontend) => {
             if files > plan::MOST_CODER_FILES {
-                found.warnings.push(format!("Task {n}: changes {files} files. A coder ticket changes at most {}.", plan::MOST_CODER_FILES));
+                found.warnings.push(texts.say("check-task-changes-files-a-coder", &[("N", &n), ("FILES", &files), ("MOST_CODER_FILES", &plan::MOST_CODER_FILES)]));
             }
             let steps = field("Steps").lines().filter(|l| numbered(l)).count();
             if steps > plan::MOST_STEPS {
-                found.warnings.push(format!("Task {n}: has {steps} steps. A coder ticket has at most {}.", plan::MOST_STEPS));
+                found.warnings.push(texts.say("check-task-has-steps-a-coder", &[("N", &n), ("STEPS", &steps), ("MOST_STEPS", &plan::MOST_STEPS)]));
             }
         }
         Some(PlanRole::Senior) if files > plan::MOST_SENIOR_FILES => {
-            found.warnings.push(format!("Task {n}: a senior ticket that changes {files} files. Give its parts to coders, or cut it into a base and a spike."));
+            found.warnings.push(texts.say("check-task-a-senior-ticket-that", &[("N", &n), ("FILES", &files)]));
         }
         _ => {}
     }
     if let (Some(role), Some(size)) = (role, task.size)
         && size > role.size()
     {
-        found.warnings.push(format!("Task {n}: the size {}. A {} ticket has at most the size {}. Cut it.", size.letter(), role.name(), role.size().letter()));
+        found.warnings.push(texts.say("check-task-the-size-a-ticket", &[("N", &n), ("SIZE", &size.letter()), ("ROLE", &role.name()), ("SIZE2", &role.size().letter())]));
     }
     match &task.check {
         Command::Missing if role.is_some() => {
-            found.warnings.push(format!("Task {n}: no `Check:` line with a command in code marks, so `scratchcrew run` merges it on the report alone."));
+            found.warnings.push(texts.say("check-task-no-check-line-with", &[("N", &n)]));
         }
-        Command::Unclear => found.errors.extend(unclear_check(task)),
+        Command::Unclear => found.errors.extend(unclear_check(task, texts)),
         Command::Given(command) if masks_failure(command) => {
             found.tickets.insert(n);
-            found.errors.push(format!(
-                "Task {n}: the check {} has a fallback after `||` that always succeeds, so it passes also when the command \
-                 before it fails. Let each command that proves the behavior fail when the behavior is wrong.",
-                code_marks::wrap(command)
-            ));
+            found.errors.push(texts.say("check-task-the-check-has-a", &[("N", &n), ("COMMAND", &code_marks::wrap(command))]));
         }
-        Command::Given(command) if forbids_text(command) => found.warnings.push(format!(
-            "Task {n}: the check {} passes only while a text is absent. It also fails on a comment, a test or a default that the specification asks for, and the worker cannot change it. Check the behavior, or name the one file and the line.",
-            code_marks::wrap(command)
-        )),
+        Command::Given(command) if forbids_text(command) => {
+            found.warnings.push(texts.say("check-task-the-check-passes-only", &[("N", &n), ("COMMAND", &code_marks::wrap(command))]))
+        }
         Command::Missing | Command::Given(_) => {}
     }
 }
 
 /// The error of a task whose `Check` line holds no command that can be read whole. `scratchcrew run`
 /// refuses such a plan too, so that no check runs cut.
-pub fn unclear_check(task: &PlanTask) -> Option<String> {
+pub fn unclear_check(task: &PlanTask, texts: &Texts) -> Option<String> {
     let line = task.fields.get("Check").map(|value| value.replace('\n', " ")).unwrap_or_default();
-    (task.check == Command::Unclear).then(|| format!("Task {}: the command of the line \"Check: {line}\" {UNCLEAR_MARKS}", task.number))
+    (task.check == Command::Unclear).then(|| texts.say("check-task-the-command-of-the", &[("NUMBER", &task.number), ("LINE", &line), ("UNCLEAR_MARKS", &UNCLEAR_MARKS)]))
 }
 
-fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings) {
+fn check_paths(task: &PlanTask, home: Option<&str>, found: &mut Findings, texts: &Texts) {
     let n = task.number;
-    if let Some(hidden) = task.check.given().and_then(|command| hidden_in_a_check(command, home)) {
+    if let Some(hidden) = task.check.given().and_then(|command| hidden_in_a_check(command, home, texts)) {
         found.errors.push(format!("Task {n}: {hidden}"));
     }
     // A file in the home folder or in /tmp is lost for later tasks. Another absolute path is one of
     // the system, such as a path inside a container that a test starts, and no file of the task.
     let files: Vec<&str> = task.changed_files().into_iter().filter(|f| f.starts_with("/tmp/") || !home_paths(f, home).is_empty()).collect();
     if !files.is_empty() {
-        found.errors.push(format!(
-            "Task {n}: it changes `{}`, outside the repository. A worker changes only the files of its work tree, and later tasks get only what is merged. Name each file by its path relative to the root of the repository, also a file of notes.",
-            files.join("`, `")
-        ));
+        found.errors.push(texts.say("check-task-it-changes-outside-the", &[("N", &n), ("FILES", &files.join("`, `"))]));
     }
 }
 
@@ -623,7 +553,7 @@ fn masks_failure(command: &str) -> bool {
 
 /// A warning for a check that only looks at files that its own task writes, such as `test -f` or
 /// `grep` on a document: it passes for any text in the file, so it proves no behavior.
-fn check_proof(task: &PlanTask, found: &mut Findings) {
+fn check_proof(task: &PlanTask, found: &mut Findings, texts: &Texts) {
     const LOOKS: [&str; 8] = ["test", "[", "grep", "ls", "cat", "head", "wc", "stat"];
     let Some(command) = task.check.given() else { return };
     let only_looks = command
@@ -633,24 +563,16 @@ fn check_proof(task: &PlanTask, found: &mut Findings) {
         .all(|part| part.split_whitespace().find(|w| !w.contains('=')).is_some_and(|program| LOOKS.contains(&program)));
     let own = task.changed_files().into_iter().any(|file| command.contains(file));
     if only_looks && own {
-        found.warnings.push(format!(
-            "Task {}: its check only looks at files that the task writes, so it passes for any text there and proves no behavior. Let the check run a test or a script that shows the behavior.",
-            task.number
-        ));
+        found.warnings.push(texts.say("check-task-its-check-only-looks", &[("NUMBER", &task.number)]));
     }
 }
 
 /// Why a check command cannot work, if it names a file in the home folder: the sandbox of a check
 /// hides that folder. Each source of a check command asks here: the plan and the options of
 /// `scratchcrew run`.
-pub fn hidden_in_a_check(command: &str, home: Option<&str>) -> Option<String> {
+pub fn hidden_in_a_check(command: &str, home: Option<&str>, texts: &Texts) -> Option<String> {
     let paths = home_paths(command, home);
-    (!paths.is_empty()).then(|| {
-        format!(
-            "the check names `{}`, outside the repository. The check runs in the work tree of the task, inside the sandbox, where the home folder is hidden. Name each file by its path relative to the root of the repository.",
-            paths.join("`, `")
-        )
-    })
+    (!paths.is_empty()).then(|| texts.say("check-the-check-names-outside-the", &[("PATHS", &paths.join("`, `"))]))
 }
 
 fn home_paths(command: &str, home: Option<&str>) -> Vec<String> {
@@ -668,29 +590,24 @@ fn home_paths(command: &str, home: Option<&str>) -> Vec<String> {
     paths
 }
 
-fn check_shape(tasks: &[PlanTask], found: &mut Findings) {
+fn check_shape(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     let graph = plan::graph(tasks);
     let width = graph.width();
     let chain = graph.chain();
     let limit = graph.most_chain();
     if chain.len() > limit {
         let names: Vec<String> = chain.iter().map(u64::to_string).collect();
-        found.errors.push(format!(
-            "The longest chain of `Depends on` has {} of {} tasks: {}. At most {width} tasks can run at the same time. \
-             Make it at most {limit} long, so that most tasks run at the same time. Put the names, signatures, files and \
-             settings that later tasks share into one early task. Then each later task depends only on that task and on \
-             what it really reads. Remove each edge that is not real.",
-            chain.len(),
-            tasks.len(),
-            names.join(" -> ")
-        ));
+        found.errors.push(
+            texts.say(
+                "check-the-longest-chain-of-depends",
+                &[("CHAIN", &chain.len()), ("VALUE", &tasks.len()), ("NAMES", &names.join(" -> ")), ("WIDTH", &width), ("LIMIT", &limit)],
+            ),
+        );
     }
     // Two tasks that can run at the same time and change one file conflict at the merge.
     for (a, b, file) in graph.clashes() {
         found.tickets.extend([a, b]);
-        found
-            .errors
-            .push(format!("Tasks {a} and {b} can run at the same time, and both change `{file}`. Give the file to one of them, or let the later task depend on the earlier one."));
+        found.errors.push(texts.say("check-tasks-and-can-run-at", &[("A", &a), ("B", &b), ("FILE", &file)]));
     }
     let mut roles: BTreeMap<&str, usize> = BTreeMap::new();
     for task in tasks {
@@ -700,31 +617,31 @@ fn check_shape(tasks: &[PlanTask], found: &mut Findings) {
     let roles: Vec<String> = roles.iter().map(|(k, v)| format!("{k} {v}")).collect();
     // All tasks against the longest chain: a plan gets a short chain cheaply with fewer, bigger
     // tasks, and then fewer workers run at once.
-    found.shape = format!(
-        "{} tasks in {} levels of {} tasks. Roles: {}. The longest chain: tasks {}. On average {:.1} workers are busy.",
-        tasks.len(),
-        counts.len(),
-        counts.join(", "),
-        roles.join(", "),
-        chain.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
-        tasks.len() as f64 / chain.len().max(1) as f64
+    found.shape = texts.say(
+        "check-tasks-in-levels-of-tasks",
+        &[
+            ("VALUE", &tasks.len()),
+            ("COUNTS", &counts.len()),
+            ("COUNTS2", &counts.join(", ")),
+            ("ROLES", &roles.join(", ")),
+            ("_", &chain.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")),
+            ("CHAIN", &format!("{:.1}", tasks.len() as f64 / chain.len().max(1) as f64)),
+        ],
     );
 }
 
-fn check_goal(text: &str, checklist: Option<&str>, found: &mut Findings) {
+fn check_goal(text: &str, checklist: Option<&str>, found: &mut Findings, texts: &Texts) {
     let Some(checklist) = checklist else { return };
     // The values that the plan chooses where the specification sets none. The orchestrator and the
     // plan review check each against the specification.
     if !text.lines().any(|l| l.strip_prefix("## ").is_some_and(|h| h.trim().eq_ignore_ascii_case(VALUES))) {
-        found.errors.push(format!(
-            "The plan has no section `## {VALUES}`. List each value that the plan chooses and the specification does not set, such as a threshold, a limit or a default, with the tasks that use it and the line it rests on. Write `none` if there is none."
-        ));
+        found.errors.push(texts.say("check-the-plan-has-no-section-3", &[("VALUES", &VALUES)]));
     }
-    found.errors.extend(crate::design::errors_of_plan(text));
+    found.errors.extend(crate::design::errors_of_plan(text, texts));
     let named: BTreeSet<String> = text.lines().flat_map(checklist_names).collect();
     for line in checklist::entries(checklist).into_iter().map(|e| e.name) {
         if !named.contains(&line) {
-            found.errors.push(format!("Checklist line {line} is named nowhere in the plan."));
+            found.errors.push(texts.say("check-checklist-line-is-named-nowhere", &[("LINE", &line)]));
         }
     }
 }

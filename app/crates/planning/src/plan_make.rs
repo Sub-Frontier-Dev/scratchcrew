@@ -6,6 +6,7 @@
 //! check runs with up to two rounds of corrections, which ask only for the tickets with errors. Each
 //! step is one call of `scratchcrew delegate planner`, with a text from a prompt file in worker/prompts.
 
+use scratchcrew_plan::texts::Texts;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,19 +86,20 @@ fn make_with(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathB
     for file in notes {
         given += &prompt(config, "plan-notes.md")?.replace("{FILE}", &file.display().to_string()).replace("{TEXT}", read(file)?.trim_end());
     }
+    let texts = &Texts::built_in();
     let choice = Choice::of(&checklist);
     match choice.form {
         Form::SeveralParts => {
             let first = step_file(goal, "skeleton", &format!("{}\n\n{given}", skeleton_prompt(config)?))?;
-            Ok(several_parts(config, goal, &checklist, proofs, ask, &first, None)?.output(goal, &choice))
+            Ok(several_parts(config, goal, &checklist, proofs, ask, &first, None)?.output(goal, &choice, texts))
         }
-        Form::OnePart => match one_part(config, goal, &checklist, &given, proofs, ask)? {
-            OnePart::Made(made) => Ok(made.output(goal, &choice)),
+        Form::OnePart => match one_part(config, goal, &checklist, &given, proofs, ask, texts)? {
+            OnePart::Made(made) => Ok(made.output(goal, &choice, texts)),
             OnePart::Split { noted, why } => {
                 eprintln!("scratchcrew plan make: the plan of one task does not fit: {why}. The planner writes the skeleton now.");
                 let text = format!("{}\n\n{}", prompt(config, "plan-one-part-split.md")?.replace("{WHY}", &why), skeleton_prompt(config)?);
                 let first = step_file(goal, "skeleton", &text)?;
-                Ok(several_parts(config, goal, &checklist, proofs, ask, &first, Some(noted))?.output(goal, &choice.split(why)))
+                Ok(several_parts(config, goal, &checklist, proofs, ask, &first, Some(noted))?.output(goal, &choice.split(why), texts))
             }
         },
     }
@@ -112,11 +114,11 @@ struct Made {
 }
 
 impl Made {
-    fn output(self, goal: &Path, choice: &Choice) -> String {
+    fn output(self, goal: &Path, choice: &Choice, texts: &Texts) -> String {
         let mut found = self.found;
-        found.form = choice.line();
+        found.form = choice.line(texts);
         // A planner that answers ask_planner later starts from the goal, not from the first step.
-        PlanMarks { session: Some(self.noted.with_goal(goal)), rounds: 0, parts: self.parts }.below(&self.plan, &found.section())
+        PlanMarks { session: Some(self.noted.with_goal(goal)), rounds: 0, parts: self.parts }.below(&self.plan, &found.section(texts))
     }
 }
 
@@ -127,7 +129,7 @@ enum OnePart {
 }
 
 /// One step writes the plan of one task, and the corrections follow while the check finds errors.
-fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: &Proofs, ask: &mut Ask) -> Result<OnePart> {
+fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: &Proofs, ask: &mut Ask, texts: &Texts) -> Result<OnePart> {
     let text = prompt(config, "plan-one-part.md")?
         .replace("{LINES}", &Choice::of(checklist).lines.to_string())
         .replace("{MOST_LINES}", &skeleton::MOST_LINES.to_string())
@@ -137,17 +139,17 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
     let answer = ask(&step_file(goal, "one-part", &format!("{text}\n\n{given}"))?, None)?;
     let noted = PlanSession::of_answer(&answer).context("the planner named no session, so the steps cannot go on in it")?;
     let plan = crate::plan_revise::written(&answer);
-    if let Some(why) = skeleton::split_needed(&scratchcrew_plan::plan::parse_plan(&plan)) {
+    if let Some(why) = skeleton::split_needed(&scratchcrew_plan::plan::parse_plan(&plan), texts) {
         return Ok(OnePart::Split { noted, why });
     }
     let check = |plan: &str| {
-        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::OnePart);
+        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::OnePart, texts);
         proofs.check(plan, &mut found);
         (found, Vec::new())
     };
     let session = noted.id.clone();
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, found, _) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct)?;
+    let (plan, found, _) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct, texts)?;
     Ok(OnePart::Made(Made { plan, found, parts: None, noted }))
 }
 
@@ -160,21 +162,22 @@ fn skeleton_prompt(config: &Config) -> Result<String> {
 /// corrections, all in one session. `first` is the step of the skeleton. `noted` is the session to
 /// go on in, or None for a new one, whose answer names it.
 fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs, ask: &mut Ask, first: &Path, noted: Option<PlanSession>) -> Result<Made> {
+    let texts = &Texts::built_in();
     let mut report = ask(first, noted.as_ref().map(|n| n.id.as_str()))?;
     let noted = match noted {
         Some(noted) => noted,
         None => PlanSession::of_answer(&report).context("the planner named no session, so the steps cannot go on in it")?,
     };
     let session = noted.id.clone();
-    let mut parts = skeleton::parts(&report);
-    let mut design = scratchcrew_plan::design::measure(&report);
+    let mut parts = skeleton::parts(&report, texts);
+    let mut design = scratchcrew_plan::design::measure(&report, texts);
     // The answer to a correction can hold the table alone, so the design of the last answer that stated one counts.
     let mut design_text = report.clone();
     let measured = |report: &str, parts: Option<&skeleton::Parts>, design: &Option<skeleton::Measure>, design_text: &str| {
         let rows = skeleton::parse(report);
-        let mut measures = skeleton::measure(&rows, checklist, parts);
-        measures.push(design.clone().unwrap_or_else(scratchcrew_plan::design::missing));
-        measures.extend(scratchcrew_plan::design::measure_files(design_text, &rows, |file| Path::new(file).exists()));
+        let mut measures = skeleton::measure(&rows, checklist, parts, texts);
+        measures.push(design.clone().unwrap_or_else(|| scratchcrew_plan::design::missing(texts)));
+        measures.extend(scratchcrew_plan::design::measure_files(design_text, &rows, |file| Path::new(file).exists(), texts));
         measures
     };
     let mut measures = measured(&report, parts.as_ref(), &design, &design_text);
@@ -182,32 +185,32 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         if measures.iter().all(|m| m.met) {
             break;
         }
-        eprintln!("scratchcrew plan make: the skeleton misses its targets, round {round} of {ROUNDS}:\n{}", skeleton::report(&measures));
-        let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures));
+        eprintln!("scratchcrew plan make: the skeleton misses its targets, round {round} of {ROUNDS}:\n{}", skeleton::report(&measures, texts));
+        let text = prompt(config, "plan-skeleton-fix.md")?.replace("{MEASURES}", &skeleton::report(&measures, texts));
         report = ask(&step_file(goal, &format!("skeleton-{round}"), &text)?, Some(&session))?;
-        parts = skeleton::Parts::corrected(parts, skeleton::parts(&report));
-        if let Some(again) = scratchcrew_plan::design::measure(&report) {
+        parts = skeleton::Parts::corrected(parts, skeleton::parts(&report, texts));
+        if let Some(again) = scratchcrew_plan::design::measure(&report, texts) {
             design = Some(again);
             design_text = report.clone();
         }
         measures = measured(&report, parts.as_ref(), &design, &design_text);
     }
-    eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures));
+    eprintln!("scratchcrew plan make: the skeleton:\n{}", skeleton::report(&measures, texts));
     let text = prompt(config, "plan-from-skeleton.md")?
-        .replace("{MEASURES}", &skeleton::report(&measures))
+        .replace("{MEASURES}", &skeleton::report(&measures, texts))
         .replace("{FIELDS}", &fields())
         .replace("{MOST_PLAN_LINES}", &scratchcrew_plan::plan::MOST_PLAN_LINES.to_string());
     let skeleton_rows = skeleton::parse(&report);
     let plan = ask(&step_file(goal, "tickets", &text)?, Some(&session))?;
     // The tickets can bring back the chains that the skeleton removed, and move its lines.
     let check = |plan: &str| {
-        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&scratchcrew_plan::plan::parse_plan(plan)), checklist, parts.as_ref());
-        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::Goal);
+        let drift = skeleton::drift(&skeleton_rows, &skeleton::rows_of_plan(&scratchcrew_plan::plan::parse_plan(plan)), checklist, parts.as_ref(), texts);
+        let mut found = plan_check::check_for(plan, Some(checklist), plan_check::Purpose::Goal, texts);
         proofs.check(plan, &mut found);
         (found, drift)
     };
     let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, mut found, drift) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct)?;
+    let (plan, mut found, drift) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct, texts)?;
     for left in drift {
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }

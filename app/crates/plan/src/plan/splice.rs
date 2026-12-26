@@ -8,6 +8,7 @@
 //! its own sections, so such a change would lose or double a ticket without a word. The title of
 //! a ticket is its identity.
 
+use crate::texts::Texts;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Heading, Section, sections};
@@ -51,12 +52,12 @@ pub(crate) enum Conflict {
 pub struct Refusal(pub(crate) Vec<Conflict>);
 
 impl Refusal {
-    pub fn lines(&self) -> String {
+    pub fn lines(&self, texts: &Texts) -> String {
         self.0
             .iter()
             .map(|c| match c {
-                Conflict::Overwritten { number, old, new } => format!("- Task {number}: `{old}` in the plan, `{new}` in the answer\n"),
-                Conflict::Copied { number, from, title } => format!("- Task {number}: `{title}`, which is still task {from} of the plan\n"),
+                Conflict::Overwritten { number, old, new } => texts.say("splice-task-in-the-plan-in", &[("NUMBER", &number), ("OLD", &old), ("NEW", &new)]) + "\n",
+                Conflict::Copied { number, from, title } => texts.say("splice-task-which-is-still-task", &[("NUMBER", &number), ("TITLE", &title), ("FROM", &from)]) + "\n",
             })
             .collect()
     }
@@ -225,6 +226,7 @@ pub fn splice(plan: &str, answer: &str) -> Result<Option<String>, Refusal> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::texts::tests::shipped;
 
     pub(crate) const PLAN: &str = include_str!("../../../../tests/data/plan-tickets.md");
     pub(crate) const ANSWER: &str = include_str!("../../../../tests/data/plan-tickets-answer.md");
@@ -246,12 +248,12 @@ pub(crate) mod tests {
     #[test]
     fn the_corrected_tickets_go_in_place_of_the_old_ones_and_the_rest_stays_byte_for_byte() {
         let broken = broken();
-        let found = crate::plan_check::check(&broken, Some(CHECKLIST));
+        let found = crate::plan_check::check(&broken, Some(CHECKLIST), &shipped());
         assert_eq!(found.tickets, BTreeSet::from([5, 6]), "{:?}", found.errors);
         assert_eq!(found.errors.len(), 4, "{:?}", found.errors);
         let spliced = splice(&broken, ANSWER).unwrap().unwrap();
         assert_eq!(spliced, PLAN, "the corrected tickets and every other section, as they were");
-        assert!(crate::plan_check::check(&spliced, Some(CHECKLIST)).errors.is_empty());
+        assert!(crate::plan_check::check(&spliced, Some(CHECKLIST), &shipped()).errors.is_empty());
     }
 
     #[test]
@@ -309,7 +311,7 @@ pub(crate) mod tests {
                 }
             }
             assert!(!spliced.contains("removed") && !spliced.contains("Task 9"), "{spliced}");
-            let found = crate::plan_check::check(&spliced, None);
+            let found = crate::plan_check::check(&spliced, None, &shipped());
             assert!(found.errors.iter().any(|e| e == "Task 4: `Depends on` names task 3, which does not exist."), "{:?}", found.errors);
         }
     }
@@ -332,7 +334,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(splice(SMALL, answer), Err(Refusal(expected)), "{answer}");
         }
-        let lines = Refusal(vec![overwritten(3, "c", "b two"), copied(5, 3, "c")]).lines();
+        let lines = Refusal(vec![overwritten(3, "c", "b two"), copied(5, 3, "c")]).lines(&shipped());
         assert_eq!(lines, "- Task 3: `c` in the plan, `b two` in the answer\n- Task 5: `c`, which is still task 3 of the plan\n");
     }
 

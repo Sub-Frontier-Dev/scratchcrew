@@ -5,6 +5,7 @@
 //! into a file of the run folder, and the run applies the file on its next step, as a resume does.
 //! Only an escalated task takes a decision then, because the steps of the other tasks still go.
 
+use scratchcrew_plan::texts::Texts;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ pub struct Decisions {
 impl Decisions {
     /// The decisions of the arguments of `scratchcrew run`. A note is read from its file now, so that a
     /// missing file fails before anything changes.
-    pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String], endpoints_ok: Vec<String>) -> Result<Decisions> {
+    pub fn from_args(retry: &[String], done: Vec<u64>, notes: &[String], set_checks: &[String], endpoints_ok: Vec<String>, texts: &Texts) -> Result<Decisions> {
         let home = scratchcrew_base::paths::home().ok().map(|h| h.to_string_lossy().into_owned());
         let notes = notes
             .iter()
@@ -67,7 +68,7 @@ impl Decisions {
         Ok(Decisions {
             retry: retry.iter().map(|r| parse_retry(r)).collect::<Result<_>>()?,
             notes,
-            set_checks: set_checks.iter().map(|c| parse_set_check(c, home.as_deref())).collect::<Result<_>>()?,
+            set_checks: set_checks.iter().map(|c| parse_set_check(c, home.as_deref(), texts)).collect::<Result<_>>()?,
             done,
             endpoints_ok,
         })
@@ -201,20 +202,20 @@ fn parse_retry(text: &str) -> Result<Retry> {
 /// fail on each work, and the worker would get fix rounds for a fault that is not its own.
 /// The error for a task that still needs its check while its `Check` line cannot be read whole and no
 /// check of the orchestrator replaces it. Such a check would run cut, so the run does not start.
-pub(super) fn unclear_check(tasks: &BTreeMap<u64, plan::PlanTask>, state: &RunState, decisions: &Decisions) -> Option<String> {
+pub(super) fn unclear_check(tasks: &BTreeMap<u64, plan::PlanTask>, state: &RunState, decisions: &Decisions, texts: &Texts) -> Option<String> {
     let replaced = |n: u64| decisions.set_checks.iter().any(|c| c.task == n) || state.tasks.get(&n).is_some_and(|t| t.check_command.is_some());
     let needed = |n: u64| !decisions.done.contains(&n) && state.tasks.get(&n).is_none_or(|t| t.state != State::Merged);
     let task = tasks.values().find(|t| t.check == Command::Unclear && !replaced(t.number) && needed(t.number))?;
-    Some(format!("{} Or set the check with --set-check {}=COMMAND.", scratchcrew_plan::plan_check::unclear_check(task)?, task.number))
+    Some(format!("{} Or set the check with --set-check {}=COMMAND.", scratchcrew_plan::plan_check::unclear_check(task, texts)?, task.number))
 }
 
-fn parse_set_check(text: &str, home: Option<&str>) -> Result<SetCheck> {
+fn parse_set_check(text: &str, home: Option<&str>, texts: &Texts) -> Result<SetCheck> {
     let (number, command) = text.split_once('=').with_context(|| format!("--set-check {text}: write N=COMMAND"))?;
     let command = command.trim();
     if command.is_empty() {
         bail!("--set-check {text}: the command is empty");
     }
-    if let Some(hidden) = scratchcrew_plan::plan_check::hidden_in_a_check(command, home) {
+    if let Some(hidden) = scratchcrew_plan::plan_check::hidden_in_a_check(command, home, texts) {
         bail!("--set-check {}: {hidden} Write a longer check into the command itself, such as `python3 -c '...'`.", number.trim());
     }
     Ok(SetCheck { task: number.trim().parse().with_context(|| format!("--set-check {text}: not a task number"))?, command: command.to_string() })
@@ -421,16 +422,19 @@ pub(super) mod tests {
         assert_eq!(parse_note("4=answer.md").unwrap(), (4, PathBuf::from("answer.md")));
         assert!(parse_note("4").is_err());
         let home = Some("/home/agent");
-        assert_eq!(parse_set_check(" 2 = make test ", home).unwrap(), SetCheck { task: 2, command: "make test".into() });
-        assert!(parse_set_check("2=  ", home).is_err());
+        assert_eq!(parse_set_check(" 2 = make test ", home, &scratchcrew_plan::texts::Texts::built_in()).unwrap(), SetCheck { task: 2, command: "make test".into() });
+        assert!(parse_set_check("2=  ", home, &scratchcrew_plan::texts::Texts::built_in()).is_err());
         for hidden in ["python3 /home/agent/run/check0.py", "./gradlew test && sh ~/run/check.sh", "test -f $HOME/notes.md"] {
-            let error = parse_set_check(&format!("0={hidden}"), home).unwrap_err().to_string();
+            let error = parse_set_check(&format!("0={hidden}"), home, &scratchcrew_plan::texts::Texts::built_in()).unwrap_err().to_string();
             assert!(error.starts_with("--set-check 0: the check names `") && error.contains("the home folder is hidden"), "{hidden}: {error}");
         }
         for seen in ["python3 scripts/check0.py", "python3 -c 'import yaml'", "test -f /deployments/config/application.yml", "grep -q agent /etc/passwd"] {
-            assert!(parse_set_check(&format!("0={seen}"), home).is_ok(), "{seen}");
+            assert!(parse_set_check(&format!("0={seen}"), home, &scratchcrew_plan::texts::Texts::built_in()).is_ok(), "{seen}");
         }
-        assert!(Decisions::from_args(&[], vec![], &["4=/no/such/note.md".into()], &[], vec![]).is_err(), "a missing note fails before the run");
+        assert!(
+            Decisions::from_args(&[], vec![], &["4=/no/such/note.md".into()], &[], vec![], &scratchcrew_plan::texts::Texts::built_in()).is_err(),
+            "a missing note fails before the run"
+        );
     }
 
     fn tasks() -> BTreeMap<u64, Task> {
@@ -555,10 +559,12 @@ pub(super) mod tests {
         let state_with = |n: u64, task: Task| RunState { tasks: BTreeMap::from([(n, task)]), ..RunState::default() };
         let merged = |n: u64| state_with(n, Task { state: State::Merged, ..Task::new("coder") });
         let set = |n: u64| Decisions { set_checks: vec![SetCheck { task: n, command: "make".into() }], ..Decisions::default() };
-        let refused = |state: &RunState, decisions: &Decisions| unclear_check(&tasks, state, decisions).map(|e| e.split(':').next().unwrap_or_default().to_string());
+        let refused = |state: &RunState, decisions: &Decisions| {
+            unclear_check(&tasks, state, decisions, &scratchcrew_plan::texts::Texts::built_in()).map(|e| e.split(':').next().unwrap_or_default().to_string())
+        };
         let none = Decisions::default();
         assert_eq!(refused(&RunState::default(), &none).as_deref(), Some("Task 1"));
-        assert!(unclear_check(&tasks, &RunState::default(), &none).unwrap().contains("--set-check 1=COMMAND"));
+        assert!(unclear_check(&tasks, &RunState::default(), &none, &scratchcrew_plan::texts::Texts::built_in()).unwrap().contains("--set-check 1=COMMAND"));
         assert_eq!(refused(&merged(1), &none).as_deref(), Some("Task 3"), "a merged task needs no check");
         assert_eq!(refused(&RunState::default(), &set(1)).as_deref(), Some("Task 3"), "a new check of the orchestrator replaces it");
         assert_eq!(refused(&state_with(1, Task { check_command: Some("make".into()), ..Task::new("coder") }), &none).as_deref(), Some("Task 3"));

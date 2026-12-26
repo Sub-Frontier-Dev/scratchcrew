@@ -40,7 +40,7 @@ const GROUPS: [Group; 19] = [
         &[],
     ),
     ("testing", &["testing"], &["base"]),
-    ("plan", &["design", "label", "plan", "plan_check", "plan_fix", "plan_marks", "report", "skeleton"], &["base"]),
+    ("plan", &["design", "label", "plan", "plan_check", "plan_fix", "plan_marks", "report", "skeleton", "texts"], &["base"]),
     ("config", &["config", "roles", "schedule", "user_hooks"], &["base", "plan"]),
     ("sched", &["sched"], &["base"]),
     ("web", &["browser", "fetch", "reach", "search"], &["base", "config"]),

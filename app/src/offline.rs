@@ -65,18 +65,19 @@ fn read(path: &Path) -> Result<String> {
 }
 
 fn plan_check(plan: &Path, checklist: Option<&Path>, review: Option<&Path>, form: &scratchcrew_plan::plan_check::Form) -> Result<i32> {
+    let texts = &scratchcrew_plan::texts::Texts::built_in();
     let text = read(plan)?;
     let checklist = checklist.map(std::fs::read_to_string).transpose().context("cannot read the checklist")?;
-    let mut found = scratchcrew_plan::plan_check::check(&text, checklist.as_deref());
+    let mut found = scratchcrew_plan::plan_check::check(&text, checklist.as_deref(), texts);
     if let Some(review) = review {
-        found.errors.extend(scratchcrew_plan::plan_check::check_review(&text, &read(review)?));
+        found.errors.extend(scratchcrew_plan::plan_check::check_review(&text, &read(review)?, texts));
     }
     let (report, status) = found.report();
     match form {
         scratchcrew_plan::plan_check::Form::Report => print!("{report}"),
         // A report that holds no plan, such as the report of a blocked planner, gets no section.
         scratchcrew_plan::plan_check::Form::Section if !scratchcrew_plan::plan::names_tasks(&text) => {}
-        scratchcrew_plan::plan_check::Form::Section => print!("{}", found.section()),
+        scratchcrew_plan::plan_check::Form::Section => print!("{}", found.section(texts)),
     }
     Ok(status)
 }

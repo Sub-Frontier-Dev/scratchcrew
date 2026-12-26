@@ -5,6 +5,7 @@
 //! tasks share a number, or no task has a section of its own, or the splice refused the last
 //! answer because it would lose or double a ticket. The texts are prompt files in worker/prompts.
 
+use crate::texts::Texts;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -79,8 +80,9 @@ pub fn rounds(
     left: Left,
     check: &dyn Fn(&str) -> (Findings, Vec<Drift>),
     ask: &mut dyn FnMut(usize, &str) -> Result<String>,
+    texts: &Texts,
 ) -> Result<(String, Findings, Vec<Drift>)> {
-    let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
+    let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
     for round in 1..=CORRECTIONS {
         if found.errors.is_empty() && !drift.iter().any(Drift::misses_target) && (drift.is_empty() || round > 1) {
             break;
@@ -94,22 +96,22 @@ pub fn rounds(
         }
         plan = applied.plan.unwrap_or(plan);
         refused = applied.left_out;
-        (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check)?;
+        (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
     }
     Ok((plan, found, drift))
 }
 
-fn checked(worker_dir: &Path, plan: &str, refused: Option<&Refusal>, check: &dyn Fn(&str) -> (Findings, Vec<Drift>)) -> Result<(Findings, Vec<Drift>)> {
+fn checked(worker_dir: &Path, plan: &str, refused: Option<&Refusal>, check: &dyn Fn(&str) -> (Findings, Vec<Drift>), texts: &Texts) -> Result<(Findings, Vec<Drift>)> {
     let (mut found, drift) = check(plan);
     if let Some(refusal) = refused {
-        found.errors.insert(0, prompts::note(worker_dir, "plan-refused", &refusal.lines())?);
+        found.errors.insert(0, prompts::note(worker_dir, "plan-refused", &refusal.lines(texts))?);
         found.tickets.extend(refusal.numbers());
     }
     Ok((found, drift))
 }
 
-pub fn for_report(worker_dir: &Path, text: &str, checklist: &str) -> Result<Option<String>> {
-    let found = plan_check::check(text, Some(checklist));
+pub fn for_report(worker_dir: &Path, text: &str, checklist: &str, texts: &Texts) -> Result<Option<String>> {
+    let found = plan_check::check(text, Some(checklist), texts);
     if !names_tasks(text) || found.errors.is_empty() {
         return Ok(None);
     }
@@ -118,6 +120,7 @@ pub fn for_report(worker_dir: &Path, text: &str, checklist: &str) -> Result<Opti
 
 #[cfg(test)]
 mod tests {
+    use crate::texts::tests::shipped;
     use std::path::PathBuf;
 
     use super::*;
@@ -129,7 +132,7 @@ mod tests {
 
     #[test]
     fn only_a_report_with_a_plan_with_errors_goes_back() {
-        let message = |text: &str| for_report(&worker_dir(), text, CHECKLIST).unwrap();
+        let message = |text: &str| for_report(&worker_dir(), text, CHECKLIST, &shipped()).unwrap();
         assert!(message(&broken()).is_some_and(|m| m.contains("- error: Task 5: no `Use:` field")));
         assert_eq!(message(PLAN), None, "a plan without errors");
         assert_eq!(message("Status: blocked\n\nThe goal names no checklist line C9.\n"), None, "no plan");
@@ -140,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_correction_of_a_real_plan_names_only_its_two_tickets_with_errors() {
-        let text = for_report(&worker_dir(), &broken(), CHECKLIST).unwrap().unwrap();
+        let text = for_report(&worker_dir(), &broken(), CHECKLIST, &shipped()).unwrap().unwrap();
         assert!(text.contains("The errors name the tickets of these tasks: 5, 6."), "{text}");
         assert!(text.contains("- error: Task 5: no `Use:` field") && text.contains("- error: Task 6: no `Steps:` field"), "{text}");
         assert!(!text.contains('{') && !text.contains("whole corrected plan"), "{text}");
@@ -184,7 +187,7 @@ mod tests {
                 messages.push(text.to_string());
                 Ok(answers[round - 1].to_string())
             };
-            let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, Left::Skeleton, &check, &mut ask).unwrap();
+            let (out, found, _) = rounds(&worker_dir(), plan.to_string(), None, Left::Skeleton, &check, &mut ask, &shipped()).unwrap();
             assert_eq!(out, expected, "the rest of the answer is in the plan, and the ticket of task 3 is as it was");
             assert!(messages[0].contains("tickets of these tasks: 2.") && messages[0].contains("`## Task N: removed`"), "{}", messages[0]);
             assert!(messages[1].contains("so the script left them out") && messages[1].contains("- Task 3: `c` in the plan, `b two` in the answer"), "{}", messages[1]);

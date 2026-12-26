@@ -18,3 +18,4 @@ pub mod plan_fix;
 pub mod plan_marks;
 pub mod report;
 pub mod skeleton;
+pub mod texts;

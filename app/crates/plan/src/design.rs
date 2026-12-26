@@ -8,6 +8,7 @@
 //! of what the precedent does without it.
 
 use crate::skeleton::{self, Measure, Row};
+use crate::texts::Texts;
 use scratchcrew_base::code_marks;
 
 /// The heading of the section in a plan, and of the lines in a skeleton.
@@ -67,48 +68,50 @@ fn body(text: &str) -> Option<Vec<&str>> {
 }
 
 /// The design of a text, or what its form lacks. None for a text without a design.
-pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
+pub fn read(text: &str, texts: &Texts) -> Option<Result<Design, Vec<String>>> {
     let lines = body(text)?;
     let mut errors = Vec::new();
     let precedent = match field(&lines, PRECEDENT) {
         None => {
-            errors.push(format!("the design has no line `{PRECEDENT}:`"));
+            errors.push(texts.say("design-the-design-has-no-line", &[("PRECEDENT", &PRECEDENT)]));
             Vec::new()
         }
         Some((_, value)) if is_none(value) => Vec::new(),
         Some((_, value)) => {
             let files: Vec<String> = code_marks::spans(value).into_iter().map(String::from).collect();
             if files.is_empty() {
-                errors.push(format!("`{PRECEDENT}:` names no file of the project in code marks, and does not say `{NONE}`"));
+                errors.push(texts.say("design-names-no-file-of-the", &[("PRECEDENT", &PRECEDENT), ("NONE", &NONE)]));
             }
             files
         }
     };
     match field(&lines, SHAPE).map(|(_, value)| value.split_whitespace().count()) {
-        None | Some(0) => errors.push(format!("the design has no line `{SHAPE}:` with the change in a few sentences")),
-        Some(words) if words > MOST_SHAPE_WORDS => errors.push(format!("`{SHAPE}:` has {words} words, and a design says its shape in at most {MOST_SHAPE_WORDS}")),
+        None | Some(0) => errors.push(texts.say("design-the-design-has-no-line-2", &[("SHAPE", &SHAPE)])),
+        Some(words) if words > MOST_SHAPE_WORDS => {
+            errors.push(texts.say("design-has-words-and-a-design", &[("SHAPE", &SHAPE), ("WORDS", &words), ("MOST_SHAPE_WORDS", &MOST_SHAPE_WORDS)]))
+        }
         Some(_) => {}
     }
     let mut new = Vec::new();
     match field(&lines, NEW) {
-        None => errors.push(format!("the design has no line `{NEW}:`")),
+        None => errors.push(texts.say("design-the-design-has-no-line-3", &[("NEW", &NEW)])),
         Some((_, value)) if is_none(value) => {}
         Some((at, _)) => {
             let other_field = |l: &&&str| [PRECEDENT, SHAPE].iter().any(|name| field(&[**l], name).is_some());
             let items: Vec<&str> = lines.iter().skip(at + 1).filter(|l| !l.trim().is_empty()).take_while(|l| !other_field(l)).map_while(|l| skeleton::list_item(l)).collect();
             if items.is_empty() {
-                errors.push(format!("`{NEW}:` lists nothing below it, and does not say `{NONE}`"));
+                errors.push(texts.say("design-lists-nothing-below-it-and", &[("NEW", &NEW), ("NONE", &NONE)]));
             }
             for item in items {
                 let name = name_of(item);
                 let words = quoted(item).map_or(0, |q| q.split_whitespace().count());
                 if words < FEWEST_WORDS {
-                    errors.push(format!("`{name}` under `{NEW}:` quotes no sentence of the specification that demands it"));
+                    errors.push(texts.say("design-under-quotes-no-sentence-of", &[("NAME", &name), ("NEW", &NEW)]));
                 } else if words > MOST_WORDS {
-                    errors.push(format!("`{name}` under `{NEW}:` quotes {words} words: quote the one sentence that demands it, in at most {MOST_WORDS} words"));
+                    errors.push(texts.say("design-under-quotes-words-quote-the", &[("NAME", &name), ("NEW", &NEW), ("WORDS", &words), ("MOST_WORDS", &MOST_WORDS)]));
                 }
                 if item.split_once(WITHOUT).is_none_or(|(_, rest)| rest.split_whitespace().count() < FEWEST_WORDS) {
-                    errors.push(format!("`{name}` under `{NEW}:` does not say after `{WITHOUT}` how the shape of the precedent meets that sentence without it, and what is lost"));
+                    errors.push(texts.say("design-under-does-not-say-after", &[("NAME", &name), ("NEW", &NEW), ("WITHOUT", &WITHOUT)]));
                 }
                 new.push(name);
             }
@@ -118,12 +121,16 @@ pub fn read(text: &str) -> Option<Result<Design, Vec<String>>> {
 }
 
 /// The design as one line of the measures of a skeleton. None for a text without a design.
-pub fn measure(text: &str) -> Option<Measure> {
-    let target = "a precedent in the project or `none`, the shape, and for each new thing the quoted sentence that demands it and what the precedent does without it".to_string();
-    Some(match read(text)? {
+pub fn measure(text: &str, texts: &Texts) -> Option<Measure> {
+    let target = texts.say("design-a-precedent-in-the-project", &[]);
+    Some(match read(text, texts)? {
         Ok(design) => {
             let after = if design.precedent.is_empty() { "no precedent".to_string() } else { format!("after `{}`", design.precedent.join("`, `")) };
-            Measure { met: true, what: format!("design {after}, new beside it: {}", if design.new.is_empty() { NONE.to_string() } else { design.new.join(", ") }), target }
+            Measure {
+                met: true,
+                what: texts.say("design-design-new-beside-it", &[("AFTER", &after), ("NEW", &if design.new.is_empty() { NONE.to_string() } else { design.new.join(", ") })]),
+                target,
+            }
         }
         Err(errors) => Measure { met: false, what: errors.join("; "), target },
     })
@@ -156,29 +163,31 @@ pub fn unlisted_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool)
 }
 
 /// The measure of the new files of product code of a skeleton. None for a skeleton without a design.
-pub fn measure_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool) -> Option<Measure> {
+pub fn measure_files(design: &str, rows: &[Row], exists: impl Fn(&str) -> bool, texts: &Texts) -> Option<Measure> {
     body(design)?;
     let unlisted = unlisted_files(design, rows, exists);
-    let target = format!("none: an item of `{NEW}:` names each one, with the sentence that demands it and its `{WITHOUT}`, or the change does without the file");
+    let target = texts.say("design-none-an-item-of-names", &[("NEW", &NEW), ("WITHOUT", &WITHOUT)]);
     let what = if unlisted.is_empty() { NONE.to_string() } else { format!("`{}`", unlisted.join("`, `")) };
-    Some(Measure { met: unlisted.is_empty(), what: format!("new files of product code that no item of `{NEW}:` names: {what}"), target })
+    Some(Measure { met: unlisted.is_empty(), what: texts.say("design-new-files-of-product-code", &[("NEW", &NEW), ("WHAT", &what)]), target })
 }
 
 /// The measure of a skeleton that states no design.
-pub fn missing() -> Measure {
-    Measure { met: false, what: format!("no lines `{SECTION}:` above the parts"), target: format!("`{PRECEDENT}:`, `{SHAPE}:` and `{NEW}:`, as the planning method says") }
+pub fn missing(texts: &Texts) -> Measure {
+    Measure {
+        met: false,
+        what: texts.say("design-no-lines-above-the-parts", &[("SECTION", &SECTION)]),
+        target: texts.say("design-and-as-the-planning-method", &[("PRECEDENT", &PRECEDENT), ("SHAPE", &SHAPE), ("NEW", &NEW)]),
+    }
 }
 
 /// What the section `## Design` of a plan lacks, as errors of the plan check.
-pub fn errors_of_plan(plan: &str) -> Vec<String> {
+pub fn errors_of_plan(plan: &str, texts: &Texts) -> Vec<String> {
     let section = plan.lines().position(|l| l.strip_prefix("## ").is_some_and(|h| h.trim().eq_ignore_ascii_case(SECTION)));
     let Some(at) = section else {
-        return vec![format!(
-            "The plan has no section `## {SECTION}`. Name the precedent in the project that the change follows, the shape of the change, and each new thing beside the precedent with the quoted sentence of the specification that demands it."
-        )];
+        return vec![texts.say("design-the-plan-has-no-section", &[("SECTION", &SECTION)])];
     };
     let text: String = plan.lines().skip(at).collect::<Vec<_>>().join("\n");
-    match read(&text) {
+    match read(&text, texts) {
         Some(Err(errors)) => errors.into_iter().map(|e| format!("`## {SECTION}`: {e}.")).collect(),
         Some(Ok(_)) | None => Vec::new(),
     }
@@ -187,22 +196,23 @@ pub fn errors_of_plan(plan: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::texts::tests::shipped;
 
     const GOOD: &str = "Design:\n- Precedent: `src/media/EmbyConfig.kt`, `src/media/JellyfinConfig.kt`\n- Shape: a second client beside the first, chosen by a setting.\n- New:\n  \
         - `Version` setting: \"The user must be able to choose the version of the server.\" Without it: the precedent has one fixed version, so a second server cannot be chosen.\n\nIndependent parts:\n- one: `a.kt`\n";
 
     #[test]
     fn a_design_names_its_precedent_and_each_new_thing() {
-        let design = read(GOOD).unwrap().unwrap();
+        let design = read(GOOD, &shipped()).unwrap().unwrap();
         assert_eq!(design, Design { precedent: vec!["src/media/EmbyConfig.kt".into(), "src/media/JellyfinConfig.kt".into()], new: vec!["Version".into()] });
-        let measure = measure(GOOD).unwrap();
+        let measure = measure(GOOD, &shipped()).unwrap();
         assert!(measure.met && measure.what.contains("new beside it: Version"), "{measure:?}");
     }
 
     #[test]
     fn a_text_without_a_design_has_none_and_a_plan_without_the_section_is_an_error() {
-        assert_eq!(read("Independent parts:\n- one: `a.kt`\n"), None);
-        assert!(errors_of_plan("# Plan\n\n## Chosen values\n\nnone\n")[0].contains("no section `## Design`"));
+        assert_eq!(read("Independent parts:\n- one: `a.kt`\n", &shipped()), None);
+        assert!(errors_of_plan("# Plan\n\n## Chosen values\n\nnone\n", &shipped())[0].contains("no section `## Design`"));
     }
 
     #[test]
@@ -235,7 +245,7 @@ mod tests {
             ),
         ];
         for (plan, expected) in cases {
-            let errors = errors_of_plan(plan);
+            let errors = errors_of_plan(plan, &shipped());
             match expected {
                 None => assert!(errors.is_empty(), "{plan}: {errors:?}"),
                 Some(text) => assert!(errors.iter().any(|e| e.contains(text)), "{plan}: {errors:?}"),
@@ -281,7 +291,7 @@ mod tests {
             ],
             "each new file of product code that no item names, and `Api` is not named by `ServerApi`"
         );
-        let measure = measure_files(&heavy, &skeleton::parse(&heavy), exists).unwrap();
+        let measure = measure_files(&heavy, &skeleton::parse(&heavy), exists, &shipped()).unwrap();
         assert!(!measure.met && measure.what.contains("`src/main/media/Api.kt`"), "{}", measure.what);
         // An item names a file by its path, by its type in the text of the item, or by a name that is no single word.
         let named = format!(
@@ -297,7 +307,7 @@ mod tests {
             ],
         );
         assert_eq!(unlisted(&all), Vec::<String>::new());
-        assert!(measure_files(&all, &skeleton::parse(&all), exists).unwrap().met);
+        assert!(measure_files(&all, &skeleton::parse(&all), exists, &shipped()).unwrap().met);
         // A new product has no precedent, and each of its files is new. That holds also while
         // another line of its design misses its form, and when the line names a folder to look at.
         let table = lean.split_once("\n\n").unwrap().1;
@@ -313,12 +323,12 @@ mod tests {
         // `New: none` with a precedent names nothing, and a text without a design has no measure.
         let none = skeleton(" none", &["1 | Client | senior | M | `src/main/media/ServerV2Client.kt` | C1 | none"]);
         assert_eq!(unlisted(&none), ["src/main/media/ServerV2Client.kt"]);
-        assert!(measure_files("| Task |\n", &[], exists).is_none());
+        assert!(measure_files("| Task |\n", &[], exists, &shipped()).is_none());
     }
 
     #[test]
     fn the_design_of_a_plan_ends_at_its_next_section() {
         let plan = "## Design\n\nPrecedent: `a.kt`\nShape: x\nNew: none\n\n## Task 1: a\n\nNew:\n- `Later`: no quote\n";
-        assert_eq!(errors_of_plan(plan), Vec::<String>::new());
+        assert_eq!(errors_of_plan(plan, &shipped()), Vec::<String>::new());
     }
 }

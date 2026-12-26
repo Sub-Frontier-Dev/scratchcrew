@@ -3,7 +3,7 @@
 //! The tests at the end download small real packages. They run only with
 //! SCRATCHCREW_TEST_NETWORK=1. Needs tar.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -66,6 +66,16 @@ fn resolve(provider: &str, tree: &Folder, cache: &Folder, arguments: &[&str], en
     let output = command.output().unwrap();
     let lines = String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     Answer { ok: output.status.success(), lines, errors: String::from_utf8_lossy(&output.stderr).into_owned() }
+}
+
+/// The libraries of "jvm related TREE" with these registries, and with the build in the folder `state`.
+fn related(tree: &Folder, cache: &Folder, registries: &str) -> Vec<Value> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+    command.args(["provider", "jvm", "related"]).arg(&tree.0).env("SCRATCHCREW_MAVEN_REPOSITORIES", registries);
+    command.env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
 }
 
 impl Answer {
@@ -180,35 +190,60 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
     repository.file("io/q/q-ext-parent/1.0/q-ext-parent-1.0.pom", &pom("<modules><module>deployment</module><module>runtime</module><module>spi</module></modules>"));
     repository.file("io/q/q-ext-deployment/1.0/q-ext-deployment-1.0.pom", &pom(""));
     repository.zip("io/q/q-ext-deployment/1.0/q-ext-deployment-1.0-sources.jar", &[("io/q/deployment/Step.java", "class Step {}")]);
-    let urls = repository.url();
-    let environment = [("SCRATCHCREW_MAVEN_REPOSITORIES", urls.as_str())];
-    let run = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
-        command
-            .args(["provider", "jvm"])
-            .arg("related")
-            .arg(&tree.0)
-            .env("SCRATCHCREW_CACHE", cache.0.join("cache"))
-            .env("SCRATCHCREW_STATE", cache.0.join("state"))
-            .env_remove("SCRATCHCREW_BUILD_IN");
-        for (key, value) in environment {
-            command.env(key, value);
-        }
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>()
-    };
-    let lines = run();
+    let lines = related(&tree, &cache, &repository.url());
     let names: Vec<(&str, &str)> = lines.iter().map(|l| (l["name"].as_str().unwrap(), l["near"].as_str().unwrap())).collect();
     assert_eq!(names, [("io.q.q-ext-deployment", "io.q.q-ext"), ("io.q.q-ext-spi", "io.q.q-ext"), ("org.used.used", "io.q.q-ext")]);
     let deployment = &lines[0];
     assert!(deployment["source"].as_str().unwrap().ends_with("q-ext-deployment-1.0-sources.jar"), "{deployment}");
     assert_eq!((&deployment["direct"], &deployment["import"]), (&Value::from(false), &Value::from("import {folder}.{name};")));
-    // The names that the registry does not have are not asked for again.
-    let absent = std::fs::read_to_string(cache.0.join("cache/maven-absent.json")).unwrap();
-    assert!(absent.contains("io.q:q-ext-runtime:1.0"), "{absent}");
     std::fs::remove_dir_all(repository.0.join("io/q/q-ext-deployment")).unwrap();
-    assert_eq!(run().len(), 3, "the downloaded module stays in the cache");
+    assert_eq!(related(&tree, &cache, &repository.url()).len(), 3, "the downloaded module stays in the cache");
+}
+
+/// A server that answers each call with this status and no file. It lives as long as the test program.
+fn answers(status: &'static str) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            // Read the call first, because a connection that closes with unread bytes is reset.
+            let mut call = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            while call.read_line(&mut line).is_ok_and(|bytes| bytes > 2) {
+                line.clear();
+            }
+            write!(&stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    url
+}
+
+#[test]
+fn only_the_registry_that_says_that_it_has_no_module_is_not_asked_for_it_again() {
+    let (_held, port) = scratchcrew_testing::closed_port();
+    let empty = Folder::new("scratchcrew-registry");
+    // The registries of the first call, and whether the second call, to the registry `own` alone, still
+    // asks for the module that `own` got in between.
+    let cases = [
+        ("the connection is refused", format!("http://127.0.0.1:{port}"), true),
+        ("the registry is overloaded", answers("503 Service Unavailable"), true),
+        ("the registry wants a login", answers("401 Unauthorized"), true),
+        ("another registry has no such module", empty.url(), true),
+        ("another registry has no such module, by HTTP", answers("404 Not Found"), true),
+        ("one registry has no such module and the next is away", format!("{} http://127.0.0.1:{port}", empty.url()), true),
+        ("the same registry had no such module", "own".into(), false),
+    ];
+    for (case, first, asks) in cases {
+        let (tree, cache, own) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+        let jar = own.zip("s.jar", &[("io/q/X.java", "class X {}")]);
+        let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "sources": jar, "binary": jar});
+        cache.file("state/resolved.json", &serde_json::json!({"libraries": [built], "managed": []}).to_string());
+        let first = if first == "own" { own.url() } else { first };
+        assert!(related(&tree, &cache, &first).is_empty(), "{case}");
+        own.file("io/q/q-ext-spi/1.0/q-ext-spi-1.0.pom", "<project/>");
+        own.zip("io/q/q-ext-spi/1.0/q-ext-spi-1.0-sources.jar", &[("io/q/Spi.java", "class Spi {}")]);
+        assert_eq!(related(&tree, &cache, &own.url()).len(), usize::from(asks), "{case}");
+    }
 }
 
 #[test]

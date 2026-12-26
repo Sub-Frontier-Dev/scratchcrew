@@ -112,5 +112,7 @@ if command -v podman >/dev/null && podman image exists "$image" 2>/dev/null; the
   [ "$closed_out" = unreachable ] || fail "a published port of a container is reachable without the container setting: $closed_out"
   echo "ok: a published port of a container is reachable with the container setting only"
 else
+  # CI gets both, so there a missing one is a fault of its setup and no reason to leave the test out.
+  [ -z "${CI:-}" ] || fail "no podman or no image $image on CI"
   echo "note: no podman or no image $image here, so the ports of containers are not tested"
 fi

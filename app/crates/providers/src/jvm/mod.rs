@@ -222,8 +222,7 @@ impl Provider for Jvm {
     /// runs no build tool.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
         let Some(build) = Build::saved(at)? else { return Ok(Vec::new()) };
-        let mut places = Repositories::of(at)?;
-        let mut absent = maven::Absent::read(at);
+        let mut places = Repositories::remembering(at)?;
         let find = |group: &str, artifact: &str| build.libraries.iter().find(|l| l.at.group == group && l.at.artifact == artifact);
         let mut told: BTreeSet<(String, String)> = build.libraries.iter().filter(|l| l.direct).map(|l| l.at.key()).collect();
         let mut found = Vec::new();
@@ -247,16 +246,12 @@ impl Provider for Jvm {
                 }
                 let next = match find(group, &at.artifact) {
                     Some(known) => Some(built(known, false, Some(&near))),
-                    None if absent.has(&at) => None,
                     None => sibling(&mut places, &at, &near),
                 };
-                match next {
-                    Some(next) => {
-                        told.insert(at.key());
-                        found.push(next);
-                        count += 1;
-                    }
-                    None => absent.add(&at),
+                if let Some(next) = next {
+                    told.insert(at.key());
+                    found.push(next);
+                    count += 1;
                 }
             }
             for dependency in root.into_iter().flat_map(|r| xml::all(r, "dependencies/dependency")) {
@@ -272,7 +267,7 @@ impl Provider for Jvm {
                 }
             }
         }
-        absent.write()?;
+        places.remember()?;
         Ok(found)
     }
 

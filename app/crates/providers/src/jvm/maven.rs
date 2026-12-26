@@ -55,6 +55,10 @@ pub(crate) struct Repositories {
     urls: Vec<String>,
     cache: PathBuf,
     problems: Vec<String>,
+    /// The addresses where a repository said that it has no such file. An address names its
+    /// repository, so the answer of one says nothing about another, and a repository that gave no
+    /// answer is not here.
+    absent: BTreeSet<String>,
 }
 
 impl Repositories {
@@ -77,7 +81,29 @@ impl Repositories {
                 urls
             }
         };
-        Ok(Repositories { urls, cache, problems: Vec::new() })
+        Ok(Repositories { urls, cache, problems: Vec::new(), absent: BTreeSet::new() })
+    }
+
+    /// The repositories with the absent files of earlier calls, which are not asked for again. It is
+    /// for guesses at many names. A list that is missing or broken is empty: this call fills it again.
+    pub(crate) fn remembering(at: &Place) -> Result<Repositories> {
+        let places = Repositories::of(at)?;
+        let absent = files::text(&places.absent_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Ok(Repositories { absent, ..places })
+    }
+
+    fn absent_file(&self) -> PathBuf {
+        self.cache.with_file_name("maven-absent.json")
+    }
+
+    /// Keeps the absent files for the next call of `remembering`.
+    pub(crate) fn remember(&self) -> Result<()> {
+        let file = self.absent_file();
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
+        }
+        let text = serde_json::to_string(&self.absent).context("cannot write the list of absent files")?;
+        std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))
     }
 
     /// One file of a library, from the first repository that has it, into the cache.
@@ -87,9 +113,15 @@ impl Repositories {
             return Some(local);
         }
         for url in &self.urls {
-            let address = path(Path::new(""), at, end);
-            match registry::download(&format!("{url}/{}", address.display()), &local, None) {
-                Ok(false) => continue,
+            let address = format!("{url}/{}", path(Path::new(""), at, end).display());
+            if self.absent.contains(&address) {
+                continue;
+            }
+            match registry::download(&address, &local, None) {
+                Ok(false) => {
+                    self.absent.insert(address);
+                    continue;
+                }
                 Err(e) => {
                     self.problems.push(format!("{e:#}"));
                     continue;
@@ -241,37 +273,6 @@ pub(crate) fn plugin(places: &mut Repositories, id: &str, version: Option<String
     let Some(file) = places.file(&Coordinate { group: id.into(), artifact, version }, ".pom") else { return Ok(None) };
     let text = files::text(&file)?;
     Ok(xml::parse(&text).and_then(|pom| Coordinate::of(*xml::all(pom.root_element(), "dependencies/dependency").first()?)))
-}
-
-/// Names that the registries do not have, so that the next call does not ask again.
-pub(crate) struct Absent {
-    file: PathBuf,
-    names: BTreeSet<String>,
-}
-
-impl Absent {
-    /// A list that is missing or broken is empty: the next calls fill it again.
-    pub(crate) fn read(at: &Place) -> Absent {
-        let file = at.cache.join("maven-absent.json");
-        let names = files::text(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Absent { file, names }
-    }
-
-    pub(crate) fn has(&self, at: &Coordinate) -> bool {
-        self.names.contains(&at.to_string())
-    }
-
-    pub(crate) fn add(&mut self, at: &Coordinate) {
-        self.names.insert(at.to_string());
-    }
-
-    pub(crate) fn write(&self) -> Result<()> {
-        if let Some(folder) = self.file.parent() {
-            std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
-        }
-        let text = serde_json::to_string(&self.names).context("cannot write the list of absent libraries")?;
-        std::fs::write(&self.file, text).with_context(|| format!("cannot write {}", self.file.display()))
-    }
 }
 
 #[cfg(test)]

@@ -128,9 +128,10 @@ fn wait_in(folder: &Path, start: Duration, limit: Duration) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
-    fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("scratchcrew-steps-{}", crate::paths::random_hex(6)))
+    fn temp() -> Folder {
+        Folder::new("scratchcrew-steps")
     }
 
     #[test]
@@ -139,7 +140,7 @@ mod tests {
         let short = begin_in(&dir, "scratchcrew delegate reviewer task.md").unwrap();
         let long = begin_in(&dir, "scratchcrew plan make goal.md").unwrap();
         assert_eq!(running(&dir).unwrap().len(), 2);
-        let folder = dir.clone();
+        let folder = dir.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(wait_in(&folder, Duration::from_secs(1), Duration::from_secs(30)).unwrap()).unwrap());
         std::thread::sleep(Duration::from_millis(500));
@@ -159,7 +160,6 @@ mod tests {
         );
         assert_eq!(running(&dir).unwrap().len(), 1, "the files of the ended steps are removed");
         drop(later);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -175,13 +175,12 @@ mod tests {
         std::fs::write(dir.join("stale.json"), "no json").unwrap();
         assert!(running(&dir).unwrap().is_empty(), "a file without a lock is no step");
         assert!(!dir.join("stale.json").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_step_that_starts_late_is_seen_within_the_start_time() {
         let dir = temp();
-        let folder = dir.clone();
+        let folder = dir.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(wait_in(&folder, Duration::from_secs(8), Duration::from_secs(30)).unwrap()).unwrap());
         std::thread::sleep(Duration::from_millis(1500));
@@ -190,6 +189,5 @@ mod tests {
         assert!(rx.try_recv().is_err(), "it found the step and waits for it");
         drop(step);
         assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("ended after 0 minutes: scratchcrew delegate researcher question.md\n"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

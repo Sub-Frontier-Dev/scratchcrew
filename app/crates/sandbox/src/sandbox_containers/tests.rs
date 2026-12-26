@@ -1,4 +1,5 @@
 use super::*;
+use scratchcrew_testing::Folder;
 use std::sync::{Arc, Mutex};
 
 /// A container service. The containers c1 and c2 and the volume v1 have the labels `rooms`.
@@ -47,7 +48,7 @@ async fn call(socket: &Path, request: &str) -> String {
 #[tokio::test]
 async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     // The service lies outside the room, as the room ends before its cleanup.
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
+    let base = Folder::new("scratchcrew-containers");
     let dir = base.join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
@@ -106,12 +107,11 @@ async fn a_worker_changes_only_its_own_containers_and_labels_the_new_ones() {
     let removed = calls.iter().position(|c| c.starts_with("DELETE /containers/c1?force=1&v=1"));
     assert!(killed.is_some() && killed < removed, "a container is killed, not stopped with grace, then removed: {calls:?}");
     assert!(!calls.iter().any(|c| c.starts_with("DELETE /containers/c2") || c.starts_with("DELETE /volumes/v1")), "the things of other rooms stay: {calls:?}");
-    std::fs::remove_dir_all(&base).unwrap();
 }
 
 #[tokio::test]
 async fn a_new_room_removes_only_what_gone_rooms_of_its_own_folder_left() {
-    let dir = scratchcrew_testing::Folder::new("scratchcrew-containers");
+    let dir = Folder::new("scratchcrew-containers");
     let (rooms, others) = (dir.0.join("cache/rooms"), dir.0.join("other-cache/rooms"));
     for there in [&rooms, &others] {
         std::fs::create_dir_all(there.join("room-a.1")).unwrap();
@@ -143,7 +143,7 @@ async fn a_new_room_removes_only_what_gone_rooms_of_its_own_folder_left() {
 #[tokio::test]
 async fn a_room_finds_the_gone_and_the_live_rooms_of_its_cache_folder_also_over_a_link() {
     use crate::room::Folders;
-    let dir = scratchcrew_testing::Folder::new("scratchcrew-containers");
+    let dir = Folder::new("scratchcrew-containers");
     let (cache, link) = (dir.0.join("cache"), dir.0.join("link"));
     std::fs::create_dir_all(&cache).unwrap();
     std::os::unix::fs::symlink(&cache, &link).unwrap();
@@ -173,7 +173,7 @@ async fn a_room_finds_the_gone_and_the_live_rooms_of_its_cache_folder_also_over_
 
 #[tokio::test]
 async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_waits() {
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
+    let base = Folder::new("scratchcrew-containers");
     let dir = base.join("rooms").join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     // A service that takes each call and never answers, as a slow removal of many things looks.
@@ -197,13 +197,12 @@ async fn the_socket_of_a_room_serves_at_once_while_the_removal_of_gone_rooms_wai
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     serving.abort();
-    std::fs::remove_dir_all(&base).unwrap();
     assert!(seen, "the socket was not there within a second");
 }
 
 #[tokio::test]
 async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
-    let base = std::env::temp_dir().join(format!("scratchcrew-containers-{}", scratchcrew_base::paths::random_hex(6)));
+    let base = Folder::new("scratchcrew-containers");
     let dir = base.join("room-a.1");
     std::fs::create_dir_all(&dir).unwrap();
     let (upstream, own) = (base.join("service.sock"), dir.join("c.sock"));
@@ -248,8 +247,6 @@ async fn a_container_on_podman_without_root_keeps_the_user_of_the_service() {
     std::fs::remove_dir_all(&dir).unwrap();
     #[expect(clippy::let_underscore_must_use, reason = "the test is over, and the server only gets time to end")]
     let _ = tokio::time::timeout(Duration::from_secs(10), serving).await;
-    #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
-    let _ = std::fs::remove_dir_all(base);
 }
 
 #[test]

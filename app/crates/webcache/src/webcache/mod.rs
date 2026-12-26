@@ -464,9 +464,10 @@ pub async fn serve(options: Options, listener: tokio::net::TcpListener, cancel: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
-    fn shared(public: &[&str]) -> (Shared, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-local-{}", scratchcrew_base::paths::random_hex(6)));
+    fn shared(public: &[&str]) -> (Shared, Folder) {
+        let dir = Folder::new("scratchcrew-local");
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();
@@ -475,17 +476,15 @@ mod tests {
 
     #[tokio::test]
     async fn local_hosts_are_never_opened() {
-        let (shared_hosts, dir) = shared(&[]);
+        let (shared_hosts, _dir) = shared(&[]);
         for host in ["models.example", "Models.Example.", "localhost", "a.localhost", "127.0.0.1", "10.1.2.3", "192.168.1.1", "[::1]", "fd00::1"] {
             assert!(shared_hosts.local(host, 443).await, "{host}");
         }
         assert!(!shared_hosts.local("8.8.8.8", 443).await);
         assert!(!shared_hosts.local("2001:4860::8888", 443).await);
-        std::fs::remove_dir_all(dir).unwrap();
-        let (test_hosts, dir) = shared(&["localhost:8443"]);
+        let (test_hosts, _dir) = shared(&["localhost:8443"]);
         assert!(!test_hosts.local("localhost", 8443).await);
         assert!(test_hosts.local("localhost", 443).await);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

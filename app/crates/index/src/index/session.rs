@@ -170,6 +170,7 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn an_answer_of_the_graph_program_reads_with_and_without_the_fields_that_it_may_leave_out() {
@@ -215,8 +216,7 @@ for line in sys.stdin:
 
     #[tokio::test]
     async fn queries_go_to_one_running_process_and_a_program_without_a_server_falls_back() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-session-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-session");
         let server = program(&dir, "server", SERVER);
         let pool = Pool::default();
         let first = text(&pool.call(&server, "search_graph", &json!({"project": "p"})).await.unwrap());
@@ -229,6 +229,5 @@ for line in sys.stdin:
         let without = Pool::default();
         assert!(without.call(&plain, "search_graph", &json!({})).await.is_none());
         assert!(without.broken.load(std::sync::atomic::Ordering::Relaxed), "it does not try again for each query");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

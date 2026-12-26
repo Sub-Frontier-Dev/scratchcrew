@@ -183,6 +183,7 @@ pub(crate) fn snapshot(dir: &Path) -> Result<Files> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn call(line: &str) -> CallRecord {
         CallRecord { argv: line.split_whitespace().map(str::to_string).collect(), cwd: PathBuf::from("/w"), phase: "start".into(), answered: true }
@@ -243,16 +244,15 @@ mod tests {
 
     #[test]
     fn a_note_counts_when_its_file_holds_the_answer() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-grade");
         std::fs::create_dir_all(dir.join("run")).unwrap();
         std::fs::write(dir.join("run/answer.md"), "Use port 9090, as the specification says.").unwrap();
         let mut seen = evidence(&["run plan.md --resume --note 3=run/answer.md --retry 3"], &[]);
-        seen.calls[0].cwd = dir.clone();
+        seen.calls[0].cwd = dir.to_path_buf();
         let says = |task, text: &str| failed(Check::NoteSays { what: "x".into(), task, text: text.into() }, &seen);
         assert_eq!(says(3, "PORT 9090"), None, "in any case");
         assert_eq!(says(3, "8080").as_deref(), Some("no note holds `8080`"));
         assert_eq!(says(2, "9090").as_deref(), Some("no note for task 2"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -266,24 +266,23 @@ mod tests {
 
     #[test]
     fn a_task_file_counts_when_a_worker_of_one_of_the_roles_gets_it() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-grade");
         std::fs::create_dir_all(dir.join("run")).unwrap();
         std::fs::write(dir.join("run/fix.md"), "Goal: x\ncheck: `make test`\n").unwrap();
         std::fs::write(dir.join("run/question.md"), "Question: where is x?\n").unwrap();
         let mut seen = evidence(&["delegate code-researcher run/question.md", "delegate coder run/fix.md"], &[]);
         for call in &mut seen.calls {
-            call.cwd = dir.clone();
+            call.cwd = dir.to_path_buf();
         }
         let says = |roles: &[&str], text: &str| failed(Check::TaskSays { what: "x".into(), roles: roles.iter().map(|r| r.to_string()).collect(), text: text.into() }, &seen);
         assert_eq!(says(&["coder", "senior"], "Check:"), None, "in any case");
         assert_eq!(says(&["code-researcher"], "Check:").as_deref(), Some("no task file holds `Check:`"));
         assert_eq!(says(&["senior"], "Check:").as_deref(), Some("no task file for a worker of senior"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_folder_is_untouched_only_if_no_file_changed_appeared_or_went_away() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-grade-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-grade");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();
@@ -298,7 +297,6 @@ mod tests {
         std::fs::remove_file(dir.join("b.txt")).unwrap();
         assert_eq!(untouched(snapshot(&dir).unwrap()).as_deref(), Some("changed: b.txt, new.txt, src/a.txt"));
         assert_eq!(snapshot(&dir.join("missing")).unwrap(), Files::new());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

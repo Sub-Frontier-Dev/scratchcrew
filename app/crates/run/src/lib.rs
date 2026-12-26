@@ -765,6 +765,7 @@ pub fn summary_line(merged: usize, tasks: usize, done: &str, minutes: f64) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_cause_of_a_failed_worker_is_the_last_line_above_the_end_lines_of_delegate() {
@@ -795,11 +796,9 @@ mod tests {
 
     #[test]
     fn a_report_loses_the_line_of_its_work_tree() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-run-report-{}", scratchcrew_base::paths::random_hex(4)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-run-report");
         let file = dir.join("out.md");
         std::fs::write(&file, "worktree: /w/coder-1\nStatus: done\n").unwrap();
         assert_eq!(report_text(&file), "Status: done\n");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

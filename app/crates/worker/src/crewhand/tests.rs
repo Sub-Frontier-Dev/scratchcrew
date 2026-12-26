@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::harness::{Mode, Switches, Worker};
+use scratchcrew_testing::Folder;
 
 fn shipped() -> PathBuf {
     std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker")).unwrap()
@@ -301,7 +302,8 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
     assert_eq!(scout["hide_tools"], json!(hidden_from(scratchcrew_base::prompts::Code::Short)));
     assert_eq!(scout["skill_dirs"], json!(["/run/helper-skills-scout", "/run/skills"]), "its own skills first, then those of its worker");
     assert_eq!(part["helpers"]["roles"][1]["skill_dirs"], json!(["/run/skills"]), "a helper without skills of its own sees those of its worker");
-    let file = std::env::temp_dir().join(format!("scratchcrew-models-{}.json", scratchcrew_base::paths::random_hex(6)));
+    let folder = Folder::new("scratchcrew-models");
+    let file = folder.join("models.json");
     write(&file, &models(&m).unwrap()).unwrap();
     assert_eq!(main_model(&file), Some(main.model.clone()), "the dashboard names the model of the worker");
     std::fs::remove_file(&file).unwrap();
@@ -317,9 +319,8 @@ fn the_models_part_names_the_models_the_prompts_and_the_helpers() {
     assert!(part.get("hooks").is_none() && part.get("permission").is_none(), "the other part holds these");
 }
 
-fn run_dir(code: &str) -> PathBuf {
-    let run = std::env::temp_dir().join(format!("scratchcrew-crewhand-{}", scratchcrew_base::paths::random_hex(6)));
-    std::fs::create_dir_all(&run).unwrap();
+fn run_dir(code: &str) -> Folder {
+    let run = Folder::new("scratchcrew-crewhand");
     std::fs::write(run.join("code-tools"), code).unwrap();
     run
 }
@@ -349,8 +350,8 @@ fn switches() -> Switches {
 #[test]
 fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_opens() {
     let run = run_dir("manage");
-    let home = std::env::temp_dir().join(format!("scratchcrew-copies-{}", scratchcrew_base::paths::random_hex(6)));
-    let inputs = scratchcrew_sandbox::sandbox::Inputs { home: home.clone(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
+    let home = Folder::new("scratchcrew-copies");
+    let inputs = scratchcrew_sandbox::sandbox::Inputs { home: home.to_path_buf(), cache: home.join(".cache/scratchcrew"), ..Default::default() };
     let view = scratchcrew_sandbox::sandbox::View::new(&inputs);
     let w = worker(&run, "coder");
     let s = Setup {
@@ -380,7 +381,7 @@ fn the_file_tools_show_the_folders_of_the_index_copies_so_that_a_later_copy_open
 fn a_worker_with_helpers_gets_the_note_after_a_run_of_lookups_for_its_main_agent_only() {
     let run = run_dir("none");
     std::fs::write(run.join("crewhand-models.json"), r#"{"agent": {"model": "m"}, "helpers": {"max_active": 2, "roles": [{"tool": "start_scout"}]}}"#).unwrap();
-    assert_eq!(scratchcrew_base::run_dir::RunDir(run.clone()).crewhand_models(), run.join("crewhand-models.json"), "the file of the models part");
+    assert_eq!(scratchcrew_base::run_dir::RunDir(run.to_path_buf()).crewhand_models(), run.join("crewhand-models.json"), "the file of the models part");
     let w = Worker { mode: Mode::ReadOnly, ..worker(&run, "reviewer") };
     let s = Setup {
         worker: &w,
@@ -507,7 +508,6 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     assert_eq!(part["tools"], json!([]));
     assert_eq!(part["sandbox"]["runner"], "auto");
     assert!(part["sandbox"].get("var_tmp_dir").is_none() && part["limits"].get("turn_timeout_secs").is_none());
-    std::fs::remove_dir_all(run).unwrap();
 }
 
 #[test]
@@ -650,7 +650,6 @@ fn each_part_reads_as_a_config_of_crewhand_alone_and_merged() {
     let (mut unknown, known) = (Vec::new(), serde_json::json!({"limits": {"turn_timeout_secs": 5}, "sessions": {"dir": "/s"}}));
     unknown_settings(&wrong, &known, "", &mut unknown);
     assert_eq!(unknown, ["limits.no_such_setting"], "the guard names the section and the field");
-    std::fs::remove_dir_all(run).unwrap();
 }
 
 /// The text of the worker part with the folders of this computer and of this test taken out.
@@ -670,7 +669,6 @@ fn neutral(part: &Part, run: &Path) -> String {
 fn the_worker_part_is_written_as_the_stored_text() {
     let run = run_dir("manage");
     let text = neutral(&worker_part(&run, true), &run);
-    std::fs::remove_dir_all(&run).unwrap();
     let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/crewhand-worker-part.json");
     if std::env::var_os("SCRATCHCREW_WRITE_EXPECTED").is_some() {
         std::fs::write(&stored, &text).unwrap();

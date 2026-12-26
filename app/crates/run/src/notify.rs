@@ -105,11 +105,10 @@ fn warn(log: &Path, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
-    fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-notify-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn folder() -> Folder {
+        Folder::new("scratchcrew-notify")
     }
 
     fn program(dir: &Path, name: &str, body: &str) -> Vec<String> {
@@ -140,7 +139,6 @@ mod tests {
             ]
         );
         assert!(!dir.join("log.txt").exists(), "no warning");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -167,6 +165,5 @@ mod tests {
         assert!(lines[0].contains("hangs did not end within 1 s"), "{warnings}");
         assert!(lines[1].contains("fails ended with exit status: 3"), "{warnings}");
         assert!(lines[2].contains("missing cannot start"), "{warnings}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

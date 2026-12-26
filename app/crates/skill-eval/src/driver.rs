@@ -448,16 +448,15 @@ fn turn_of(shared: &Shared, attempt: &Attempt, work: &Work, text: &str, session:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_persona_is_the_skill_without_its_front_matter() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-skill-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-skill");
         std::fs::write(dir.join("SKILL.md"), "---\nname: x\ndescription: y\n---\n\n# Mode\n\nDo it.\n").unwrap();
         assert_eq!(skill_text(&dir.join("SKILL.md")).unwrap(), "# Mode\n\nDo it.");
         std::fs::write(dir.join("SKILL.md"), "# Plain\n").unwrap();
         assert_eq!(skill_text(&dir.join("SKILL.md")).unwrap(), "# Plain");
-        std::fs::remove_dir_all(dir).unwrap();
         let real = skill_text(&eval_folder().join("../SKILL.md")).unwrap();
         assert!(real.starts_with("# Orchestration mode") && !real.contains("disable-model-invocation"), "{}", real.chars().take(80).collect::<String>());
     }

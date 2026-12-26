@@ -266,6 +266,7 @@ impl<'a> Session<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn only_an_end_without_a_result_is_tried_again() {
@@ -287,13 +288,10 @@ mod tests {
     }
 
     fn sh(script: &str, limit: Option<Duration>) -> Turn {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-turn-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = Folder::new("scratchcrew-turn");
         let launch = Launch { program: "sh".into(), args: vec!["-c".into(), script.into()], resume: "--resume".into() };
-        let (vars, run, left) = (Vars::default(), RunDir(folder.clone()), Leftovers::default());
-        let turn = Harness { launch: &launch, vars: &vars, work: &folder, run: &run, limit, left: &left }.turn("the task", None).unwrap();
-        std::fs::remove_dir_all(folder).unwrap();
-        turn
+        let (vars, run, left) = (Vars::default(), RunDir(folder.to_path_buf()), Leftovers::default());
+        Harness { launch: &launch, vars: &vars, work: &folder, run: &run, limit, left: &left }.turn("the task", None).unwrap()
     }
 
     #[test]

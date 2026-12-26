@@ -395,6 +395,7 @@ pub async fn serve(dash: Arc<Dash>, listener: tokio::net::TcpListener, cancel: C
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_line_of_the_own_session_reads_as_far_as_it_has_the_form_that_the_dashboard_knows() {
@@ -419,9 +420,7 @@ mod tests {
 
     #[test]
     fn a_task_of_the_plan_shows_the_state_that_scratchcrew_run_gave_it() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-plan-{}", std::process::id()));
-        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Folder::new("scratchcrew-dash-plan");
         std::fs::create_dir_all(dir.join("plan.run")).unwrap();
         let plan = dir.join("plan.md");
         let section = |n: u64, depends: &str| format!("## Task {n}: Part {n}\n\nRole: coder.\nGoal: g.\nDepends on: {depends}\n\n");
@@ -455,17 +454,13 @@ mod tests {
         // Without the state of the run, the plan guesses from the workers.
         std::fs::remove_file(scratchcrew_run::folder::RunFolder::of(&plan).state()).unwrap();
         let guessed = dash.snapshot()["plan"]["tasks"][1]["state"].clone();
-        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(shown, [(1, "merged".into()), (2, "fix".into()), (3, "reviewing".into()), (4, "waiting".into())]);
         assert_eq!(guessed, "done");
     }
 
     #[test]
     fn totals_by_role_count_each_role_on_its_own() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-test-{}", std::process::id()));
-        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Folder::new("scratchcrew-dash-test");
         let mut events = String::new();
         for (n, role, output) in [(1, "coder", 100), (2, "senior", 40), (3, "coder", 10)] {
             let folder = dir.join("sessions").join(format!("--w{n}--")).join(format!("session-{n}"));
@@ -496,8 +491,6 @@ mod tests {
         });
         std::fs::write(dir.join("web-cache.json"), r#"{"total":{"hits":9},"workers":{"w-1":{"hits":2,"misses":1,"hit_bytes":10},"w-x":{"hits":7}},"entries":3}"#).unwrap();
         let run = dash.snapshot();
-        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(run["by_role"]["coder"]["workers"], 2);
         assert_eq!(run["by_role"]["coder"]["output"], 110);
         assert_eq!(run["by_role"]["senior"]["workers"], 1);
@@ -515,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_worker_that_waits_for_its_review_does_not_count_as_running_and_a_quiet_one_does() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-wait-{}", scratchcrew_base::paths::random_hex(4)));
+        let dir = Folder::new("scratchcrew-dash-wait");
         // The session of w-3 ends in a call of a build that has no result yet.
         let quiet = dir.join("sessions/--w3--/session-3");
         std::fs::create_dir_all(&quiet).unwrap();
@@ -540,7 +533,6 @@ mod tests {
             quiet: QUIET,
         };
         let run = Dash::new(sources).snapshot();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((&run["running"], &run["quiet"], &run["waiting"]), (&json!(2), &json!(1), &json!(1)));
         let worker = |id: &str| run["workers"].as_array().unwrap().iter().find(|w| w["id"] == id).unwrap().clone();
         let (coder, reviewer, quiet) = (worker("w-1"), worker("w-2"), worker("w-3"));
@@ -564,9 +556,7 @@ mod tests {
 
     #[test]
     fn the_output_is_split_into_thinking_by_the_reported_count_or_an_estimate() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-thinking-{}", std::process::id()));
-        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Folder::new("scratchcrew-dash-thinking");
         let think = format!(r#"{{"type":"reasoning","text":"{}"}}"#, "t".repeat(300));
         let text = format!(r#"{{"type":"text","text":"{}"}}"#, "o".repeat(100));
         // A count of the server, which beats the lengths of the parts.
@@ -597,8 +587,6 @@ mod tests {
         });
         let run = dash.snapshot();
         let detail = dash.detail("w-2", false).unwrap();
-        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
-        let _ = std::fs::remove_dir_all(&dir);
         let role =
             |name: &str| (&run["by_role"][name]["output"], &run["by_role"][name]["thinking"], &run["by_role"][name]["thinking_estimated"], &run["by_role"][name]["output_split"]);
         assert_eq!(role("coder"), (&json!(1000), &json!(900), &json!(0), &json!(1000)), "the count of the server is used and is no estimate");
@@ -674,14 +662,10 @@ mod tests {
 
     #[test]
     fn the_helpers_of_a_worker_show_below_it_and_count_in_the_totals() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-dash-helpers-{}", std::process::id()));
-        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Folder::new("scratchcrew-dash-helpers");
         let dash = run_with_helpers(&dir);
         let run = dash.snapshot();
         let detail = dash.detail("h-0d-deep", true).unwrap();
-        #[expect(clippy::let_underscore_must_use, reason = "a folder that stays behind does not change the result of the test")]
-        let _ = std::fs::remove_dir_all(&dir);
         let list = run["workers"].as_array().unwrap();
         let shown = |id: &str| list.iter().find(|w| w["id"] == id).unwrap_or_else(|| panic!("the worker {id} is not shown"));
         let helper = |id: &str| {

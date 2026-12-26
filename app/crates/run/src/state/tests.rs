@@ -1,4 +1,5 @@
 use super::*;
+use scratchcrew_testing::Folder;
 
 fn notes() -> &'static Notes {
     static NOTES: std::sync::LazyLock<Notes> =
@@ -396,8 +397,7 @@ fn a_retry_starts_a_new_count_of_kills() {
 
 #[test]
 fn the_count_of_kills_survives_a_resume_and_an_old_state_loads() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-run-kills-{}", scratchcrew_base::paths::random_hex(4)));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new("scratchcrew-run-kills");
     let job =
         Job { kind: Kind::Check, pid: 1, ticks: None, started: 0.0, worker: None, out: dir.join("out"), err: dir.join("out"), result: None, new_worker: false, stopped: false };
     let mut state = RunState::default();
@@ -418,7 +418,6 @@ fn the_count_of_kills_survives_a_resume_and_an_old_state_loads() {
     .unwrap();
     let old = RunState::load(&file).unwrap();
     assert_eq!((old.tasks[&1].check_kills, old.tasks[&1].cause, old.tasks[&1].check_fixes), (0, Some(Cause::CheckFailed), 1), "a state of a version without the count loads");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -506,8 +505,7 @@ fn a_chain_task_gets_a_second_review_only_for_a_must_fix() {
 
 #[test]
 fn a_saved_state_resumes_and_lost_jobs_start_again() {
-    let dir = std::env::temp_dir().join(format!("scratchcrew-run-state-{}", scratchcrew_base::paths::random_hex(4)));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new("scratchcrew-run-state");
     let job = |kind, result: Option<PathBuf>, new_worker| Job {
         kind,
         pid: 1,
@@ -539,7 +537,6 @@ fn a_saved_state_resumes_and_lost_jobs_start_again() {
     assert!(t[&3].job.is_some(), "a worker that ended while the run was down gives its result");
     assert!(t[&4].job.is_none(), "a check runs again");
     assert!(t[&5].job.is_some(), "a review that still runs is watched again");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn to_senior() -> Handover<'static> {

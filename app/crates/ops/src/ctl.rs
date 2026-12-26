@@ -179,6 +179,7 @@ pub async fn status(config: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     async fn server(router: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -220,8 +221,8 @@ mod tests {
         assert!(pick_gpu(&GpuChoice::Node("/dev/dri/renderD129".into()), cards(&nvidia)).is_err());
     }
 
-    fn fake_computer(cards: &[(&str, &str)], nodes_in_dev: &[&str]) -> (PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-sys-{}", random_hex(6)));
+    fn fake_computer(cards: &[(&str, &str)], nodes_in_dev: &[&str]) -> (Folder, PathBuf, PathBuf) {
+        let root = Folder::new("scratchcrew-sys");
         let (sys, dev) = (root.join("sys"), root.join("dev"));
         for (name, id) in cards {
             let dir = sys.join("class/drm").join(name).join("device");
@@ -232,17 +233,16 @@ mod tests {
         for name in nodes_in_dev {
             std::fs::write(dev.join("dri").join(name), "").unwrap();
         }
-        (sys, dev)
+        (root, sys, dev)
     }
 
     #[test]
     fn render_nodes_come_from_sysfs() {
         let cards = [("renderD129", "0x1002"), ("renderD128", "0x8086"), ("card1", "0x8086")];
-        let (sys, dev) = fake_computer(&cards, &["renderD128", "renderD129", "card1"]);
+        let (_root, sys, dev) = fake_computer(&cards, &["renderD128", "renderD129", "card1"]);
         let dri = dev.join("dri");
         let want = [(dri.join("renderD128"), "intel"), (dri.join("renderD129"), "amd")];
         assert_eq!(render_nodes(&sys, &dev), want.iter().map(|(n, v)| Gpu { node: n.clone(), vendor: v }).collect::<Vec<_>>());
-        std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -250,21 +250,19 @@ mod tests {
         // Sysfs lists all cards of the computer, also in a container that got one node.
         let cards = [("renderD129", "0x1002"), ("renderD128", "0x8086")];
         for (passed, expect) in [(&["renderD129"][..], 1), (&["renderD128", "renderD129"][..], 2), (&[][..], 0)] {
-            let (sys, dev) = fake_computer(&cards, passed);
+            let (_root, sys, dev) = fake_computer(&cards, passed);
             let found = render_nodes(&sys, &dev);
             assert_eq!(found.len(), expect);
             assert!(found.iter().all(|g| g.node.exists()));
             assert_eq!(pick_gpu(&GpuChoice::Auto, found).is_ok(), expect > 0);
-            std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
         }
     }
 
     #[test]
     fn a_node_that_cannot_be_opened_stops_up() {
-        let (sys, dev) = fake_computer(&[], &["renderD128"]);
+        let (_root, _sys, dev) = fake_computer(&[], &["renderD128"]);
         assert!(check_access(&dev.join("dri/renderD128")).is_ok());
         let error = format!("{:#}", check_access(&dev.join("dri/renderD999")).unwrap_err());
         assert!(error.contains("keep-groups"), "{error}");
-        std::fs::remove_dir_all(sys.parent().unwrap()).unwrap();
     }
 }

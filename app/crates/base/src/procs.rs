@@ -218,12 +218,12 @@ pub fn spawn_written(command: &mut Command) -> std::io::Result<std::process::Chi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     use std::os::unix::process::CommandExt;
 
     #[test]
     fn scratchcrew_starts_the_program_that_an_update_put_in_its_place() {
-        let folder = std::env::temp_dir().join(format!("scratchcrew-own-{}", crate::paths::random_hex(8)));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = Folder::new("scratchcrew-own");
         let new = folder.join("scratchcrew");
         // Before the update is written, the old program is only gone: its name stays for the error.
         let gone = PathBuf::from(format!("{} (deleted)", new.display()));
@@ -233,7 +233,6 @@ mod tests {
         assert_eq!(after_update(new.clone()), new, "a program that was not replaced");
         let odd = folder.join("scratchcrew (deleted) copy");
         assert_eq!(after_update(odd.clone()), odd, "a name with the words inside");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

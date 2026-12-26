@@ -548,14 +548,11 @@ fn resolve_links(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     use std::fs;
 
-    pub(crate) fn scratch(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!("scratchcrew-sandbox-{name}-{}", std::process::id()));
-        #[expect(clippy::let_underscore_must_use, reason = "the folder is only there after a test that broke")]
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+    pub(crate) fn scratch(name: &str) -> Folder {
+        Folder::new(&format!("scratchcrew-sandbox-{name}"))
     }
 
     #[test]
@@ -600,7 +597,7 @@ pub(crate) mod tests {
         assert!(!reader.visible(&home.join(".cache/scratchcrew/cargo/registry/cache/c.crate")), "a reader sees the shared Cargo cache");
         given.tmp = Some(home.join("room/tmp"));
         let view = View::new(&given);
-        assert_eq!(view.hidden, vec![home.clone()]);
+        assert_eq!(view.hidden, vec![home.to_path_buf()]);
         for shown in [".sdkman", "work", "other", ".config/scratchcrew/scratchcrew.toml"] {
             assert!(view.readable.contains(&home.join(shown)), "{shown} not in {:?}", view.readable);
         }

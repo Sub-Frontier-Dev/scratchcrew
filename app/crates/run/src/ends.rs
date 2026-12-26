@@ -201,6 +201,7 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
 mod tests {
     use super::*;
     use report::Status;
+    use scratchcrew_testing::Folder;
     use scratchcrew_worker::delegate::LIMIT_REACHED;
 
     #[test]
@@ -235,8 +236,7 @@ mod tests {
 
     #[test]
     fn a_worker_whose_server_dropped_its_reasoning_is_told_to_the_orchestrator_once_with_its_role_and_endpoint() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-replay-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-replay");
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: senior\n").unwrap();
         let config: scratchcrew_config::config::Config =
@@ -269,6 +269,5 @@ mod tests {
         assert!(line.contains("senior") && line.contains("[endpoints.cloud]") && line.contains("w-7") && line.contains("12 steps"), "{line}");
         let news = super::super::wait::news_of(&run.state, "plan.md");
         assert!(news.contains("it asks you to look into this:") && news.contains(line.as_str()), "{news}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

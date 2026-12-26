@@ -632,6 +632,7 @@ pub fn after_tool(setup: &Setup, input: &Input) -> Result<Option<Answer>> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
     use serde_json::json;
 
     #[test]
@@ -654,7 +655,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_changed_build_file_counts_without_git_trusting_the_work_tree() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-git-{}", scratchcrew_base::paths::random_hex(6)));
+        let root = Folder::new("scratchcrew-notes-git");
         let (repo, tree) = (root.join("repo"), root.join("tree"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success(), "{args:?}");
@@ -681,7 +682,6 @@ pub(super) mod tests {
         assert!(!marker.exists(), "a filter of the git folder of the worker ran outside the sandbox");
         // A folder that is no work tree of the repository counts as changed: the index is built again.
         assert!(changed_before(&repo, &root, &patterns));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -773,8 +773,8 @@ pub(super) mod tests {
         assert_eq!(providers("ls node_modules/react ~/go/pkg/mod/a/b@v1.0.0 ~/.nuget/packages/x/1.0.0"), ["node", "go", "dotnet"]);
     }
 
-    pub(crate) fn worker() -> (PathBuf, Setup) {
-        let root = std::env::temp_dir().join(format!("scratchcrew-notes-{}", scratchcrew_base::paths::random_hex(8)));
+    pub(crate) fn worker() -> (Folder, Setup) {
+        let root = Folder::new("scratchcrew-notes");
         std::fs::create_dir_all(root.join("work")).unwrap();
         std::fs::create_dir_all(root.join("run")).unwrap();
         let scratchcrew = root.join("scratchcrew");
@@ -790,7 +790,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_library_that_takes_long_comes_with_a_later_call() {
-        let (root, setup) = worker();
+        let (_root, setup) = worker();
         let begin = Instant::now();
         let first = after_tool(&setup, &call("bash", json!({"command": "unzip -l slow-lib-1.0.jar"}), "", "a")).unwrap().unwrap().note;
         assert!(begin.elapsed() < Duration::from_millis(2500), "the call does not wait for the index");
@@ -801,13 +801,12 @@ pub(super) mod tests {
         let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
         assert!(later.starts_with("Code index: use the project lib-slow-lib for the library slow-lib, not the files."), "{later}");
         assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().is_none(), "the note comes once");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn the_first_read_by_hand_is_refused_once_for_each_agent_and_library() {
         use crate::index::hand_first::before_tool;
-        let (root, setup) = worker();
+        let (_root, setup) = worker();
         let unzip = call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "", "a");
         let refused = before_tool(&setup, &unzip).unwrap();
         let reason = refused.reason.as_deref().expect("the first read by hand is refused");
@@ -833,7 +832,6 @@ pub(super) mod tests {
         for (tool, arguments) in [("bash", json!({"command": "./gradlew test"})), ("read", json!({"path": "quarkus-arc-3.40.2.jar"}))] {
             assert_eq!(before_tool(&setup, &call(tool, arguments, "", "c")).unwrap().reason.as_deref(), None, "{tool} is no read by hand");
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     pub(crate) fn call(tool: &str, arguments: Value, result: &str, session: &str) -> Input {
@@ -842,7 +840,7 @@ pub(super) mod tests {
 
     #[test]
     fn notes_after_commands_with_their_counts() {
-        let (root, setup) = worker();
+        let (_root, setup) = worker();
         let unknown = call("bash", json!({"command": "make"}), "e: Unresolved reference: UserRepo", "a");
         let note = after_tool(&setup, &unknown).unwrap().unwrap().note;
         assert_eq!(note, "Code find: UserRepo is defined in lib-x");
@@ -859,12 +857,11 @@ pub(super) mod tests {
         let counts: Counts = serde_json::from_str(&std::fs::read_to_string(setup.run.index_counts()).unwrap()).unwrap();
         // Two notes named the code index: the library and the fetch hint.
         assert_eq!(counts, Counts { hand_reads: 2, index_lookups: 1, index_notes: 2, notes_followed: 1, notes_ignored: 1 });
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_call_that_did_not_run_gets_only_its_counts() {
-        let (root, setup) = worker();
+        let (_root, setup) = worker();
         let mut denied = call("bash", json!({"command": "unzip -l quarkus-arc-3.40.2.jar"}), "Error: denied", "a");
         denied.ran = false;
         assert!(after_tool(&setup, &denied).unwrap().is_none());
@@ -873,7 +870,6 @@ pub(super) mod tests {
         // The library was not claimed, so the call that runs gets its note.
         denied.ran = true;
         assert!(after_tool(&setup, &denied).unwrap().unwrap().note.starts_with("Code index: use the project lib-quarkus-arc"));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -903,7 +899,6 @@ pub(super) mod tests {
                 after_tool(&setup, &input).unwrap();
                 assert!(!root.join("built").exists(), "one build for one change");
             }
-            std::fs::remove_dir_all(root).unwrap();
         }
     }
 

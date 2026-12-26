@@ -1,4 +1,5 @@
 use super::*;
+use scratchcrew_testing::Folder;
 use std::os::unix::fs::MetadataExt;
 
 fn write(path: &Path, text: &str) {
@@ -12,7 +13,7 @@ const TOOL: OwnCache =
 
 #[test]
 fn a_cache_starts_from_the_snapshot_and_gives_back_the_next_one() {
-    let root = std::env::temp_dir().join(format!("scratchcrew-own-cache-{}", scratchcrew_base::paths::random_hex(6)));
+    let root = Folder::new("scratchcrew-own-cache");
     let (seeds, wrapper) = (Seeds::new(&root.join("cache"), &TOOL), root.join("shared"));
     let home = |name: &str| TOOL.home(&root.join(name).join("tmp"));
     let jar = |h: &Path, name: &str| h.join(TOOL.snapshot).join(TOOL.fixed).join("g/m/1").join(name);
@@ -70,5 +71,4 @@ fn a_cache_starts_from_the_snapshot_and_gives_back_the_next_one() {
     std::os::unix::fs::symlink(root.join("a/tmp/tool-home/caches/store"), linked.join(TOOL.snapshot)).unwrap();
     assert!(!seeds.give_back(&linked, Some(3)).unwrap());
     assert_eq!(seeds.current(), Some(3));
-    std::fs::remove_dir_all(root).unwrap();
 }

@@ -117,6 +117,7 @@ impl Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn each_pause_after_another_doubles_up_to_the_longest_and_an_answer_ends_it() {
@@ -155,8 +156,7 @@ mod tests {
 
     #[test]
     fn a_refused_endpoint_holds_only_its_own_jobs_and_is_one_escalation_until_the_decision() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-service-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-service");
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "## Task 1: one\n\nRole: coder\n\n## Task 2: two\n\nRole: senior\n").unwrap();
         let config: scratchcrew_config::config::Config = toml::from_str("[endpoints.paid]\nbase_url = \"http://127.0.0.1:1/v1\"\n\n[roles.senior]\nendpoint = \"paid\"\n").unwrap();
@@ -192,6 +192,5 @@ mod tests {
         run.heard_of_service(2, "senior", scratchcrew_worker::delegate::ACCOUNT_REFUSED, None);
         assert_eq!(run.state.escalations, 2, "a refusal after the decision is a new escalation");
         assert!(run.state.refusal_lines()[0].contains("for reasons of the account: the harness named no answer of the server."), "{:?}", run.state.refusal_lines());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

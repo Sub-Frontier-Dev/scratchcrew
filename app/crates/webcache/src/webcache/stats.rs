@@ -115,10 +115,12 @@ pub fn worker_id(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn counts_go_to_the_total_and_the_worker() {
-        let file = std::env::temp_dir().join(format!("scratchcrew-stats-{}.json", scratchcrew_base::paths::random_hex(6)));
+        let folder = Folder::new("scratchcrew-stats");
+        let file = folder.join("stats.json");
         let stats = Stats::open(&file);
         stats.add(Some("w-1-2"), Counts { hits: 1, hit_bytes: 10, ..Counts::default() });
         stats.add(None, Counts { misses: 1, miss_bytes: 5, ..Counts::default() });
@@ -131,7 +133,6 @@ mod tests {
         again.add(Some("w-1-2"), Counts { hits: 1, ..Counts::default() });
         again.flush((3, 15));
         assert_eq!(super::read(&file).unwrap().workers["w-1-2"].counts.hits, 2);
-        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

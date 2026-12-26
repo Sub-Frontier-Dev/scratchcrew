@@ -636,6 +636,7 @@ pub fn load_or_create_token(dir: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_hosted_server_gets_a_short_stream_limit_and_a_local_one_a_long_one() {
@@ -660,13 +661,12 @@ mod tests {
     #[test]
     fn token_is_stable_and_private() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("scratchcrew-token-{}", random_hex(6)));
+        let dir = Folder::new("scratchcrew-token");
         let first = load_or_create_token(&dir).unwrap();
         assert_eq!(first, load_or_create_token(&dir).unwrap());
         assert_eq!(first.len(), 64);
         let mode = std::fs::metadata(dir.join("token")).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

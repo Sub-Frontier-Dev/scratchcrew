@@ -221,6 +221,7 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     const PLAN: &str = "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n\n## Task 1: Base\n\nRole: senior, size L.\nBase: yes\n\
         Goal: the build (C1).\nRead first: `SPEC.md`\nConstraints: none\nAcceptance criteria:\n1. The build runs.\nCheck: `make test`\nDepends on: none\n\n\
@@ -262,8 +263,7 @@ mod tests {
 
     /// Runs make for `checklist`, with a file of notes of the text `notes`.
     fn run_in(checklist_text: &str, notes: Option<&str>, answer: &dyn Fn(&str) -> String) -> (String, Steps, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-make");
         let (goal, checklist, notes_file) = (dir.join("goal.md"), dir.join("checklist.md"), dir.join("research.md"));
         std::fs::write(&goal, "Build it.").unwrap();
         std::fs::write(&checklist, checklist_text).unwrap();
@@ -277,7 +277,6 @@ mod tests {
             Ok(answer(&step))
         })
         .unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
         (out, steps, texts)
     }
 
@@ -285,8 +284,7 @@ mod tests {
 
     #[test]
     fn a_checklist_whose_proof_can_drop_out_stops_the_plan_before_a_planner_starts() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-plan-make-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-plan-make");
         let (goal, checklist) = (dir.join("goal.md"), dir.join("checklist.md"));
         std::fs::write(&goal, "Build it.").unwrap();
         std::fs::write(&checklist, "- C1 the build. Check: `make`\n- C2 old CPUs. Check: it runs on an emulated CPU if an emulator is installed here.\n").unwrap();
@@ -298,7 +296,6 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(asked, 0, "no planner started");
         assert!(error.contains("- C2: \"if an emulator is installed here\"") && error.contains("must be able to fail here") && !error.contains("C1"), "{error}");
     }

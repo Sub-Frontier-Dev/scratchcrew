@@ -30,4 +30,5 @@ tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
+scratchcrew-testing.workspace = true
 toml.workspace = true

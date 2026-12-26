@@ -104,10 +104,11 @@ pub fn log_line(log: &Path, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_gate_is_held_by_one_side_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-gate-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-gate");
         let folder = RunFolder::of(&dir.join("plan.md"));
         std::fs::create_dir_all(folder.path()).unwrap();
         let gate = folder.take_gate().unwrap();
@@ -115,6 +116,5 @@ mod tests {
         drop(gate);
         assert!(Held::try_take(flock::open(&folder.gate()).unwrap()).unwrap().is_some(), "the gate is free when it is dropped");
         assert!(folder.gate().exists(), "the lock file stays");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

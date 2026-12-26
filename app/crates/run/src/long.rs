@@ -56,12 +56,12 @@ impl Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_long_session_gets_one_line_for_the_orchestrator_with_the_commands_for_its_worker() {
         use super::super::state::{RunState, State, Task};
-        let dir = std::env::temp_dir().join(format!("scratchcrew-long-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-long");
         let plan = dir.join("plan.md");
         std::fs::write(&plan, "# Plan\n\n## Task 3: Simplify\n\nRole: coder, size S.\nGoal: x\nDepends on: none\n").unwrap();
         std::fs::create_dir_all(super::super::folder::RunFolder::of(&plan).path()).unwrap();
@@ -86,7 +86,6 @@ mod tests {
         runner.look_at_long_sessions();
         runner.look_at_long_sessions();
         let looks = runner.state.looks.clone();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(looks.len(), 1, "one line for each worker: {looks:?}");
         for part in [
             "Task 3 (coder)",

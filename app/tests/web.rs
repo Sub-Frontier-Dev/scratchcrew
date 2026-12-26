@@ -1,5 +1,6 @@
 //! The whole server against fake SearXNG, fake web pages and fake browsers.
 
+use scratchcrew_testing::Folder;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -88,6 +89,14 @@ struct Setup {
     browsers: Vec<Log>,
 }
 
+/// Keeps a folder until the runtime of the test ends, because the server of the test uses it.
+fn keep(folder: Folder) {
+    tokio::spawn(async move {
+        let _folder = folder;
+        std::future::pending::<()>().await
+    });
+}
+
 fn fake_graph(folder: &std::path::Path) -> std::path::PathBuf {
     let program = folder.join("graph");
     scratchcrew_testing::script(&program, include_str!("data/graph.py")).unwrap();
@@ -127,12 +136,13 @@ async fn setup() -> Setup {
         ..Config::default()
     };
     // The graph program and the cache of the user stay out of the test.
-    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew_base::paths::random_hex(8)));
+    let folder = Folder::new("scratchcrew-web");
     let index = scratchcrew_index::index::Indexer {
         tool: fake_graph(&folder),
         cache: folder.join("cache"),
         ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
     };
+    keep(folder);
     let app = server::App::with_index(&config, TOKEN.into(), index).unwrap();
     let address = spawn(server::router(app, CancellationToken::new())).await;
     Setup { address, pages: format!("http://{pages}"), searches, browsers: vec![first_log, second_log] }
@@ -279,7 +289,7 @@ async fn a_challenge_asks_for_a_person() {
 #[tokio::test]
 async fn a_worker_token_opens_only_its_own_repository() {
     let s = setup().await;
-    let folder = std::env::temp_dir().join(format!("scratchcrew-scope-{}", scratchcrew_base::paths::random_hex(8)));
+    let folder = Folder::new("scratchcrew-scope");
     let (own, other) = (folder.join("own"), folder.join("other"));
     for repo in [&own, &other] {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
@@ -331,7 +341,6 @@ async fn a_worker_token_opens_only_its_own_repository() {
     let url = format!("http://{}/mcp", s.address);
     let status = client.post(&url).header("authorization", format!("Bearer {forged}")).body("{}").send().await.unwrap().status();
     assert_eq!(status, 401);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// A site that counts its requests and answers each with `status` and `page`.
@@ -349,12 +358,13 @@ async fn counted_site(status: u16, page: String) -> (String, Arc<AtomicUsize>) {
 /// A server without a browser that may reach `sites`, with the search server at `searxng`.
 async fn server_for(sites: &[String], searxng: &str) -> String {
     let config = Config { searxng_url: format!("http://{searxng}"), allow_hosts: sites.to_vec(), search_min_interval_ms: 0, notify: false, ..Config::default() };
-    let folder = std::env::temp_dir().join(format!("scratchcrew-web-{}", scratchcrew_base::paths::random_hex(8)));
+    let folder = Folder::new("scratchcrew-web");
     let index = scratchcrew_index::index::Indexer {
         tool: fake_graph(&folder),
         cache: folder.join("cache"),
         ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
     };
+    keep(folder);
     spawn(server::router(server::App::with_index(&config, TOKEN.into(), index).unwrap(), CancellationToken::new())).await
 }
 

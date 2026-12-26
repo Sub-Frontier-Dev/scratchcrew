@@ -193,6 +193,7 @@ fn unpack_and_place(archive: &[u8], asset: &str, dir: &Path, work: &Path) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn program(dir: &Path, name: &str, version_line: &str) -> PathBuf {
         let file = dir.join(name);
@@ -213,8 +214,7 @@ mod tests {
 
     #[test]
     fn a_missing_old_or_broken_program_is_an_error_that_names_the_fix() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-graph");
         let cases = [
             (dir.join("none"), "does not exist"),
             (program(&dir, "old", "codebase-memory-mcp 0.12.1"), "is version 0.12.1"),
@@ -228,7 +228,6 @@ mod tests {
         let good = program(&dir, "good", "codebase-memory-mcp 0.13.0");
         assert_eq!(check(&good), Found::Ready(Version(0, 13, 0)));
         assert_eq!(problem(&good, &check(&good)), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -250,8 +249,7 @@ mod tests {
         // A thread of scratchcrew that forks while scratchcrew writes the program gives its child the handle
         // until the child starts its own program. The test holds the handle itself, as that
         // child would. The program is a copy of /bin/sh, so that no other file is busy.
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-busy-{}", scratchcrew_base::paths::random_hex(6)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("scratchcrew-graph-busy");
         let script = dir.join("version.sh");
         std::fs::write(&script, "echo 'codebase-memory-mcp 0.13.0'\n").unwrap();
         for hold in [Duration::from_millis(20), Duration::from_millis(100), Duration::from_millis(250)] {
@@ -267,12 +265,11 @@ mod tests {
             assert_eq!(check_with(&tool, &[script.as_os_str()]), Found::Ready(Version(0, 13, 0)), "held for {hold:?}");
             holder.join().unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_checked_archive_is_unpacked_and_placed_in_one_rename() {
-        let dir = std::env::temp_dir().join(format!("scratchcrew-graph-install-{}", scratchcrew_base::paths::random_hex(6)));
+        let dir = Folder::new("scratchcrew-graph-install");
         let source = dir.join("source");
         std::fs::create_dir_all(&source).unwrap();
         program(&source, NAME, "codebase-memory-mcp 0.13.0");
@@ -287,6 +284,5 @@ mod tests {
         assert!(std::process::Command::new("tar").arg("-czf").arg(&empty).arg("-C").arg(&dir).arg("bin").status().unwrap().success());
         let error = unpack_and_place(&std::fs::read(&empty).unwrap(), "empty.tar.gz", &dir.join("bin2"), &dir.join("work2")).unwrap_err();
         assert!(error.to_string().contains("holds no file"), "{error}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

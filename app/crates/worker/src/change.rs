@@ -96,7 +96,7 @@ fn output_folders(paths: &[String], old: &BTreeSet<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scratchcrew_base::paths::random_hex;
+    use scratchcrew_testing::Folder;
     use std::process::Command;
 
     #[test]
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn the_change_of_a_task_leaves_out_the_staged_work_that_it_started_from() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-change-{}", random_hex(6)));
+        let root = Folder::new("scratchcrew-change");
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("src")).unwrap();
         sh(&repo, &["init", "-q"]);
@@ -186,7 +186,6 @@ mod tests {
         // of other tasks counts then, which is why the review names its start.
         assert!(of(&repo, &copy, None).unwrap().files.contains(&"src/other.txt".to_string()));
         assert!(of(&repo, &copy, Some("no-such-commit")).is_err());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -210,6 +209,5 @@ mod tests {
         #[expect(clippy::let_underscore_must_use, reason = "the test looks at what git ran, not at the answer")]
         let _ = Command::new("git").arg("-C").arg(&tree).args(["add", "-A"]).output();
         assert!(marker.exists(), "the test does not reach the filter");
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

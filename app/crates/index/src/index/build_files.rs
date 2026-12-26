@@ -75,10 +75,11 @@ pub(super) fn build_digest(folder: &Path, patterns: &[String]) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn a_link_to_a_folder_is_not_entered_by_the_stamp() {
-        let root = std::env::temp_dir().join(format!("scratchcrew-stamp-{}", scratchcrew_base::paths::random_hex(8)));
+        let root = Folder::new("scratchcrew-stamp");
         std::fs::create_dir_all(root.join("work/sub")).unwrap();
         std::fs::create_dir_all(root.join("outside")).unwrap();
         std::fs::write(root.join("outside/pom.xml"), "x").unwrap();
@@ -92,7 +93,6 @@ mod tests {
         std::fs::write(root.join("work/sub/Cargo.toml"), "x").unwrap();
         let stamp = build_stamp(&root.join("work"), &["*.rockspec".into()]);
         assert!(stamp.contains("app-1.0.rockspec") && !stamp.contains("Cargo.toml") && !stamp.contains("pom.xml"), "{stamp}");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

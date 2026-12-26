@@ -89,6 +89,7 @@ fn shortened(comment: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     fn above(text: &str) -> Option<String> {
         above_definition(&text.lines().collect::<Vec<_>>())
@@ -119,8 +120,8 @@ mod tests {
 
     #[test]
     fn an_answer_gets_the_comment_in_both_forms() {
-        let file = std::env::temp_dir().join(format!("comments-{}.go", scratchcrew_base::paths::random_hex(6)));
-        std::fs::write(&file, "package shop\n\n// Pay pays the order.\nfunc Pay() {}\n").unwrap();
+        let folder = Folder::new("scratchcrew-comments");
+        let file = folder.file("shop.go", "package shop\n\n// Pay pays the order.\nfunc Pay() {}\n");
         let path = file.display();
         let text = format!("name: Pay\nfile_path: {path}\nstart_line: 4\nend_line: 4\nsource: |\n  func Pay() {{}}\ncallers: 0");
         assert_eq!(
@@ -129,7 +130,6 @@ mod tests {
         );
         let json = serde_json::json!({"file_path": file, "start_line": 4, "source": "func Pay() {}"}).to_string();
         assert_eq!(serde_json::from_str::<Value>(&added(json)).unwrap()["comment"], "// Pay pays the order.");
-        std::fs::remove_file(&file).unwrap();
         let gone = "file_path: /no/such/file\nstart_line: 4\nsource: |\n  x".to_string();
         assert_eq!(added(gone.clone()), gone);
     }

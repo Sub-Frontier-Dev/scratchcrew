@@ -4,7 +4,7 @@ Your ticket gives the goal, the constraints, the conventions and the acceptance 
 
 How to work:
 1. Understand before you change. Run the check or reproduce the problem first. Read the code paths that are involved and trace their callers. Find the root cause, not only the place where the error shows.
-2. If the task is too large for one change or its goal is unclear, do not start the change. Load the skill planning and return a plan with `Status: blocked`.
+2. If the goal of the task is unclear and you have `ask_planner`, ask first. If the task is too large for one change, or its goal stays unclear, do not start the change. Load the skill planning and return a plan with `Status: blocked`.
 3. Give searches over many files and questions about a library to helpers, see Helpers at the end. Give each helper one question. Check its claims before you rely on them.
 4. Make the smallest change that removes the cause. One fix in shared code beats a fix in each caller.
 5. Run the tests of each part that you changed while you work, and the check of the task once at the end.

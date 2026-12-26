@@ -43,6 +43,8 @@ Variables that \"scratchcrew run\" sets for its workers:
   CHANGE_BASE=SHA                The commit that the change starts from, for the checks of the harness.
   RESUME_LATER=1                 The session goes on after a wait, so a long history is compacted at the end of
                                  the turn (compact_at_end_tokens of the role).
+  AFTER_WAIT=1                   The session goes on after a wait with a new job, so a long history is compacted
+                                 before the message of the turn (compact_at_end_tokens of the role).
   ASK_PLAN, ASK_TASK_NO          A session that goes on with a task of a plan, such as a fix, names the plan
                                  and the task here, and keeps the tool ask_planner.
   SCRATCHCREW_STAGE=STAGE        The stage of the worker in the event log, such as revision. scratchcrew plan

@@ -145,6 +145,8 @@ read_bytes = 16384
 
 After a review, `scratchcrew run` sends the findings into the session of the worker that made the change. The prompt cache of the server is gone by then, so the first request reads the whole history at full price. With `compact_at_end_tokens` in the table of a role, its worker compacts a history of more tokens right after its answer, while the cache still holds. Set it for the roles whose work gets reviewed, such as `coder`, `frontend` and `senior`, and for `planner`.
 
+The planner cannot know that a review follows its plan. So `scratchcrew plan revise` applies the same limit at the start of the revision: the planner compacts a longer history before it reads the findings. Without that, a history just below the window gets its summary in the middle of the revision, and the planner thinks and reads again.
+
 ### Reasoning in the history
 
 A model that reasons sends its reasoning in a field of its answer. `reasoning_history = "keep"` sends the reasoning of earlier answers back with each request. `"drop"` leaves it out and makes each request smaller. Some APIs ask for it back when a request has tools. `reasoning_field` names the field that it goes back in, such as `reasoning_content`. A list, such as `["reasoning_content", "reasoning"]`, sends it in each field, for a router whose servers read different fields.
@@ -249,7 +251,7 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 | `reasoning_history` | `"keep"` | `"keep"` or `"drop"` |
 | `reasoning_field` | the field of the server | The field that the reasoning goes back in, or a list of fields that each get it |
 | `max_tokens_field` | the field of the harness | The request field of `max_tokens`: `"max_tokens"` or `"max_completion_tokens"`. Set it for a server that ignores the field that the harness sends, so that `max_tokens` has an effect. |
-| `compact_at_end_tokens` | none | Compact a longer history at the end of a turn |
+| `compact_at_end_tokens` | none | Compact a longer history at the end of a turn that a wait follows, and at the start of a plan revision |
 
 The harness makes a long history shorter before the context window is full. For this, scratchcrew keeps one eighth of the window free, and 65,536 tokens at most.
 

@@ -75,21 +75,21 @@ fn check(worker: &Worker) -> Option<review_task::Check> {
     let command = scratchcrew_plan::plan::check_of_task(&text).given()?.to_string();
     eprintln!("the harness runs the check of the task before the review: {command}");
     let seconds = super::shell::CHECK_MINUTES * 60;
-    let (status, output) = match super::shell::limited(worker.role(), (&worker.repo, &worker.work), &command, seconds) {
+    let ended = match super::shell::limited(worker.role(), (&worker.repo, &worker.work), &command, seconds) {
         Ok(done) => done,
         Err(error) => {
             eprintln!("warning: the check of the task did not run: {error:#}");
             return Some(review_task::Check::new(command, &format!("{error:#}"), review_task::Ended::NoVerdict));
         }
     };
-    let stopped = (status.code() == Some(super::shell::TIME_OVER)).then_some(super::shell::CHECK_MINUTES);
-    let end = match super::check_end::CheckEnd::of(status, stopped, &output) {
+    let stopped = ended.stopped.then_some(super::shell::CHECK_MINUTES);
+    let end = match super::check_end::CheckEnd::of(ended.status, stopped, &ended.output) {
         CheckEnd::Passed => review_task::Ended::Passed,
         CheckEnd::Failed { status } => review_task::Ended::Failed { status },
         CheckEnd::TimedOut { minutes } => review_task::Ended::TimedOut { minutes },
         CheckEnd::Killed { .. } | CheckEnd::CannotStart => review_task::Ended::NoVerdict,
     };
-    Some(review_task::Check::new(command, &output, end))
+    Some(review_task::Check::new(command, &ended.output, end))
 }
 
 /// One review: a worker of its own, which starts from the change as one commit. `earlier` holds the

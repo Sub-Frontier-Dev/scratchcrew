@@ -28,7 +28,7 @@ EOF
 # Starts the run of plan $1, waits until its worker waits in its first command, and stops the run and
 # the worker hard, each with its process group.
 lose_worker() { # name
-  (cd "$dir/$1" && exec setsid env "${settings[@]}" "$scratchcrew" run "$dir/$1.md") >"$dir/$1.out1" 2>&1 &
+  (cd "$dir/$1" && exec setsid env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/$1.md") >"$dir/$1.out1" 2>&1 &
   runner=$!
   for _ in $(seq 1 120); do
     grep -q "WRITE=$1.txt" "$dir/log.jsonl" 2>/dev/null && break
@@ -44,7 +44,7 @@ lose_worker() { # name
 }
 
 resume() { # name
-  (cd "$dir/$1" && env "${settings[@]}" "$scratchcrew" run "$dir/$1.md" --resume) >"$dir/$1.out2" 2>&1 || fail "the resume of $1 failed: $(tail -5 "$dir/$1.out2")"
+  (cd "$dir/$1" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/$1.md" --resume) >"$dir/$1.out2" 2>&1 || fail "the resume of $1 failed: $(tail -5 "$dir/$1.out2")"
   grep -q '1 of 1 tasks are merged and reviewed' "$dir/$1.out2" || fail "the task of $1 did not end: $(cat "$dir/$1.out2")"
   grep -qx "$1.txt" <<<"$(git -C "$dir/$1" diff --cached --name-only)" || fail "the change of $1 is not staged: $(git -C "$dir/$1" status --short)"
 }

@@ -32,7 +32,7 @@ Goal: RUN-TEST WRITE=three.txt RUN-WAITS=2
 Check: `test -f three.txt && test -f two.txt`
 Depends on: Task 1
 PLAN
-(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "$dir/plan7.md") >"$dir/out11" 2>&1 || fail "the run failed: $(tail -5 "$dir/out11")"
+(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan7.md") >"$dir/out11" 2>&1 || fail "the run failed: $(tail -5 "$dir/out11")"
 log=$dir/plan7.run/log.txt
 grep -q '^[0-9:]* UTC: task 3: waits for the merge of tasks 2, then its check runs on their code' "$log" || fail "task 3 did not wait: $(cat "$log")"
 grep -q '^[0-9:]* UTC: task 3: merged tasks 2, which it waited for, into its work tree before its check' "$log" || fail "the code of task 2 did not reach task 3: $(cat "$log")"

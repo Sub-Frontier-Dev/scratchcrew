@@ -40,7 +40,7 @@ Goal: RUN-TEST WRITE=next.txt
 Check: `test -f next.txt`
 Depends on: 1
 EOF1
-(cd "$dir/repo" && env "${settings[@]}" "${indexed[@]}" "$scratchcrew" run "$dir/plan.md") >"$dir/out" 2>&1 || fail "the run failed: $(tail -5 "$dir/out")"
+(cd "$dir/repo" && env "${settings[@]}" "${indexed[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan.md") >"$dir/out" 2>&1 || fail "the run failed: $(tail -5 "$dir/out")"
 log="$dir/plan.run/log.txt"
 grep -q '2 of 2 tasks are merged' "$dir/out" || fail "the run did not merge both tasks: $(tail -5 "$dir/out")"
 [ -s "$dir/slow-index" ] || fail "the merge of a build file asked for no new index of the repository: $(cat "$log")"

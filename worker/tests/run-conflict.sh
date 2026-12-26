@@ -35,7 +35,7 @@ Check: \`$4test -f shared.txt && ! grep -q '^<<<<<<< ' shared.txt\`
 Depends on: Task 1
 EOF
   log=$dir/$name.run/log.txt
-  (cd "$repo" && env "${settings[@]}" "$scratchcrew" run "$dir/$name.md") >"$dir/$name.out" 2>&1 || fail "the run $name failed: $(tail -5 "$dir/$name.out")"
+  (cd "$repo" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/$name.md") >"$dir/$name.out" 2>&1 || fail "the run $name failed: $(tail -5 "$dir/$name.out")"
   grep -q '3 of 3 tasks are merged and reviewed' "$dir/$name.out" || fail "the conflict was not resolved: $(tail -8 "$dir/$name.out"; tail -8 "$log")"
   [ "$(grep -c 'of task' "$repo/shared.txt")" = 2 ] || fail "the resolved file lacks a part: $(cat "$repo/shared.txt")"
   ! grep -q '^<<<<<<< \|^>>>>>>> ' "$repo/shared.txt" || fail "conflict markers were merged: $(cat "$repo/shared.txt")"

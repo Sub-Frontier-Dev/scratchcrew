@@ -19,12 +19,12 @@ Check: `false`
 Depends on: none
 EOF
 status=0
-(cd "$dir/repo3" && env "${settings[@]}" "$scratchcrew" run "$dir/plan3.md") >"$dir/out5" 2>&1 || status=$?
+(cd "$dir/repo3" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan3.md") >"$dir/out5" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "a run with a blocked task ended with status 0"
 # shellcheck disable=SC2016  # the backticks are text of the message
 grep -q 'the worker says that the check is wrong: the check is `false`' "$dir/out5" || fail "no escalation with the reason of the worker: $(tail -5 "$dir/out5")"
 [ "$(grep -c 'worker starts' "$dir/plan3.run/log.txt")" = 1 ] || fail "more than one worker against a wrong check: $(cat "$dir/plan3.run/log.txt")"
-(cd "$dir/repo3" && env "${settings[@]}" "$scratchcrew" run "$dir/plan3.md" --resume --set-check '1=test -f base.txt') >"$dir/out6" 2>&1 || fail "the run with a new check failed: $(tail -5 "$dir/out6")"
+(cd "$dir/repo3" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan3.md" --resume --set-check '1=test -f base.txt') >"$dir/out6" 2>&1 || fail "the run with a new check failed: $(tail -5 "$dir/out6")"
 grep -q '1 of 1 tasks are merged and reviewed' "$dir/out6" || fail "the new check did not finish the task: $(tail -5 "$dir/out6")"
 [ "$(grep -c 'worker starts' "$dir/plan3.run/log.txt")" = 1 ] || fail "a new worker started for a new check: $(cat "$dir/plan3.run/log.txt")"
 echo "ok: a worker can say that its check is wrong, and the orchestrator can set a new check"
@@ -41,8 +41,8 @@ Goal: RUN-TEST WRITE=kept.txt RUN-CHECK-WRONG
 Check: `false`
 Depends on: none
 EOF5
-(cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "$dir/plan5.md") >"$dir/out8" 2>&1 || true
-(cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "$dir/plan5.md" --resume --done 1) >"$dir/out9" 2>&1 || fail "the run with --done failed: $(tail -5 "$dir/out9")"
+(cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan5.md") >"$dir/out8" 2>&1 || true
+(cd "$dir/repo5" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan5.md" --resume --done 1) >"$dir/out9" 2>&1 || fail "the run with --done failed: $(tail -5 "$dir/out9")"
 grep -qx kept.txt <<<"$(git -C "$dir/repo5" diff --cached --name-only)" || fail "the work of an accepted task is lost: $(git -C "$dir/repo5" status --short)"
 grep -q '^[0-9:]* UTC: task 1: the orchestrator accepts it as it is, and its change gets a review$' "$dir/plan5.run/log.txt" || fail "the accepted work got no review: $(cat "$dir/plan5.run/log.txt")"
 grep -q '^[0-9:]* UTC: task 1: review 1: ship$' "$dir/plan5.run/log.txt" || fail "the review of the accepted work did not ship: $(cat "$dir/plan5.run/log.txt")"
@@ -62,12 +62,12 @@ Goal: RUN-TEST WRITE=kept.txt RUN-CHECK-WRONG RUN-FIX
 Check: `false`
 Depends on: none
 EOF7
-(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "$dir/plan7.md") >"$dir/out10" 2>&1 || true
+(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan7.md") >"$dir/out10" 2>&1 || true
 status=0
-(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "$dir/plan7.md" --resume --done 1) >"$dir/out11" 2>&1 || status=$?
+(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan7.md" --resume --done 1) >"$dir/out11" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "a review with findings of accepted work ended the run: $(tail -5 "$dir/out11")"
 grep -q 'the review of the work that the orchestrator accepted found problems' "$dir/out11" || fail "no escalation with the findings: $(tail -8 "$dir/out11")"
-(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "$dir/plan7.md" --resume --done 1) >"$dir/out12" 2>&1 || fail "the second --done failed: $(tail -5 "$dir/out12")"
+(cd "$dir/repo7" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan7.md" --resume --done 1) >"$dir/out12" 2>&1 || fail "the second --done failed: $(tail -5 "$dir/out12")"
 [ "$(grep -c '^[0-9:]* UTC: task 1: review [0-9]* starts' "$dir/plan7.run/log.txt")" = 1 ] || fail "the second --done started another review: $(cat "$dir/plan7.run/log.txt")"
 grep -qx kept.txt <<<"$(git -C "$dir/repo7" diff --cached --name-only)" || fail "the work of the accepted task is lost: $(git -C "$dir/repo7" status --short)"
 echo "ok: the findings of the review of accepted work go to the orchestrator, and a second --done accepts it"

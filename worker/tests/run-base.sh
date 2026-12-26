@@ -26,7 +26,7 @@ Goal: RUN-TEST WRITE=part.txt RUN-AFTER=plan6.run/log.txt task 1: merged and rev
 Check: `test -f part.txt && grep -q fixed base.sh`
 Depends on: Task 1
 EOF
-(cd "$dir/repo6" && env "${settings[@]}" "$scratchcrew" run "$dir/plan6.md") >"$dir/out10" 2>&1 || fail "the run failed: $(tail -5 "$dir/out10")"
+(cd "$dir/repo6" && env "${settings[@]}" "$scratchcrew" run "${quick[@]}" "$dir/plan6.md") >"$dir/out10" 2>&1 || fail "the run failed: $(tail -5 "$dir/out10")"
 log=$dir/plan6.run/log.txt
 started=$(grep -n '^[0-9:]* UTC: task 2: coder worker starts' "$log" | cut -d: -f1)
 reviewed=$(grep -n -m 1 '^[0-9:]* UTC: task 1: review 1: ' "$log" | cut -d: -f1)

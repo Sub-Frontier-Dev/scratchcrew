@@ -19,7 +19,7 @@ The size of the plan follows that number. The plan has about one task for each p
 
 - A base only if the parts share new names, signatures or files. If the base would hold most of the work, the change is one task, or two or three in a row.
 - A join only if tasks that ran at the same time made work that must be put together.
-- In a project that already has a test suite, each task writes the tests of its own change. A task for acceptance tests alone is for a new product, and for criteria that no single task can test.
+- In a project that already has a test suite, each task writes the tests of its own change. A task for acceptance tests alone is for a new product, for criteria that no single task can test, and for each plan of more than eight tasks.
 - A plan of at most eight tasks needs no task for the user documentation alone: the task that changes a behavior changes each document that its change makes wrong.
 - No task that only runs what the final review runs anyway.
 

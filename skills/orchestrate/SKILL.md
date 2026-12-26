@@ -176,7 +176,7 @@ A script then checks the form of the plan.
 - Each ticket has the fields of its role, and each `Depends on` points to an earlier task.
 - The plan names each checklist line.
 - Each command of the section `## Facts to prove` ran here, and its fact holds.
-- The longest chain of `Depends on` is at most a quarter of the tasks, so that many workers run at once.
+- The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed, so that many workers run at once.
 - Two tasks that can run at the same time and change the same file are an error too.
 
 The planner gets one round to fix what the check finds, and a second one while errors remain. What remains is under `Plan check` below the plan, and goes to the plan review.

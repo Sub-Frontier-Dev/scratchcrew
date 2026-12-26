@@ -21,7 +21,7 @@ The workers who read your tasks are small models. They read well and follow shor
    - Each name that a task uses exists, or an earlier task creates it.
    - Tasks that run at the same time share no file.
    - Each `Depends on` points to an earlier task.
-   - The longest chain of `Depends on` is at most a quarter of the tasks. If it is longer, move more shared parts into the base. Then remove each edge that is not real.
+   - The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. If it is longer, move more shared parts into the base. Then remove each edge that is not real.
    - The plan file has at most 3000 lines. If the goal needs more, plan a first part that works on its own, and name the rest under `## Open questions`.
 8. If you get a checklist, name each of its lines, such as `C12`, in a task. A script checks this. A line without a task is a gap, so add the task.
 9. Name what you assumed and what is still open under `## Open questions`. Do not hide a decision inside a task. For each open decision, give your recommended answer and why.
@@ -250,8 +250,8 @@ Write it for a junior developer with one or two years of work. This developer kn
 - Depends on: the numbers of earlier tasks, or none.
 - Joins: only for a join task, the numbers of the tasks of its group.
 - Base: `yes` only for a task that many later tasks build on, such as the base. The tasks after it start when it is merged, and a fix after its review reaches them before their check. Without such a line, the first task is the base.
-- Acceptance tests: `yes` only for a task that writes the acceptance tests from the specification. A script checks that a plan for a goal has such a task, that it depends only on the base, and that a later task depends on it.
-- User documentation: `yes` for the task that writes the user documentation. A script checks that a plan for a goal has such a task.
+- Acceptance tests: `yes` only for a task that writes the acceptance tests from the specification. A script checks that a plan of more than eight tasks for a goal has such a task, that it depends only on the base, and that a later task depends on it.
+- User documentation: `yes` for the task that writes the user documentation. A script checks that a plan of more than eight tasks for a goal has such a task.
 
 An example of a coder ticket, here for a repository class. Copy its shape, not its content. The words in angle brackets stand for the real names of the project. A real ticket gives the real paths and the signatures in the language of the project. It also gives the exact commands of the `Checks` table and of the test tool.
 

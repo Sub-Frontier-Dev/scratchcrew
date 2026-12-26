@@ -2,7 +2,7 @@
 comment line that names it, and takes the values in braces. User: scratchcrew hook after-tool
 (app/crates/index/src/index/notes.rs). -->
 <!-- part how -->
-To find a name, call mcp__web__code_lookup with the name. It searches all projects at once. Then read it with mcp__web__get_code_snippet.
+To find a name, call mcp__web__code_lookup with the name. It searches all projects at once. Then read it with mcp__web__get_code_snippet, or with mcp__web__code_show if you have that tool in its place.
 <!-- part order -->
 Code index first. This command reads a library by hand. Find the name with mcp__web__code_lookup, then read it with mcp__web__get_code_snippet. A library without a project, or with only signatures, comes into the index with mcp__web__code_index, this folder and its registry name, such as group:artifact. Only if that fails, read the source package of that version with text tools. Decompile only as the last resort, and say why in your report.
 <!-- part rebuilt -->

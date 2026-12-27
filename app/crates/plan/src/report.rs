@@ -157,14 +157,34 @@ pub fn waits_for(text: &str) -> Vec<u64> {
     crate::plan::numbers(value)
 }
 
-/// True if the line `Not done:` names nothing, as in "Not done: none (each command ran)". Its value
-/// must end after that word: "none of the tests" names work. Without the line, something can be left.
+/// True if the first line `Not done:` of a report names no work. Its value can stand on the next line.
+/// A text that is not clear counts as work, so that the task gets a new worker as usual.
 pub fn nothing_left(text: &str) -> bool {
-    let Some(value) = text.lines().rev().find_map(|line| crate::label::value(line, "Not done")) else { return false };
+    let mut lines = text.lines();
+    let Some(value) = lines.find_map(|line| crate::label::value(line, "Not done")) else { return false };
     let bare = |c: char| c.is_whitespace() || "*`_".contains(c);
-    let value = value.trim_start_matches(bare).to_lowercase();
-    let after = ["none", "nothing"].iter().find_map(|word| value.strip_prefix(word)).map(|after| after.trim_matches(bare));
-    after.is_some_and(|after| after.is_empty() || after.starts_with(['.', '(', '\u{2014}', '\u{2013}']) || after.starts_with("- "))
+    let value = value.trim_matches(bare);
+    let next = || lines.map(|line| line.trim_matches(bare)).find(|line| !line.is_empty()).unwrap_or_default();
+    names_no_work(if value.is_empty() { next() } else { value })
+}
+
+/// The value of `Not done:` is a word for nothing, alone or with one reason after it, as in "none
+/// (the failures belong to Task 3)". A second sentence can name work, and so can a reason with an exception.
+fn names_no_work(value: &str) -> bool {
+    const TAKES_BACK: [&str; 14] = ["except", "exception", "excluding", "but", "besides", "apart", "aside", "however", "although", "though", "only", "unless", "until", "yet"];
+    let value = value.to_lowercase();
+    let value = value.strip_prefix("- ").unwrap_or(&value);
+    let Some(rest) = ["none", "nothing", "n/a", "-"].iter().find_map(|word| value.strip_prefix(word)) else { return false };
+    let rest = rest.trim_start_matches(['*', '`', '_']);
+    let rest = rest.strip_prefix(" within this ticket").unwrap_or(rest).trim();
+    if rest.is_empty() || rest == "." {
+        return true;
+    }
+    let Some(reason) = rest.strip_prefix([',', ';', ':', '(']) else { return false };
+    let reason = reason.trim().trim_end_matches(['.', ')']);
+    let one_sentence = ![". ", "! ", "? ", ".) "].iter().any(|end| reason.contains(end));
+    let takes_back = reason.contains("other than") || reason.split(|c: char| !c.is_alphabetic()).any(|word| TAKES_BACK.contains(&word));
+    !reason.is_empty() && one_sentence && !takes_back
 }
 
 /// The fewest words of a reason, so that "Check wrong: no." is no reason.
@@ -729,20 +749,48 @@ mod tests {
     }
 
     #[test]
-    fn a_report_leaves_nothing_only_if_its_not_done_line_names_nothing() {
-        for (report, nothing) in [
-            ("Status: partial\n\nNot done: none.\nNot checked: the second database", true),
-            ("- **Not done:** `none`", true),
-            ("Not done: None (the failing test belongs to Task 4)", true),
-            ("Not done: nothing \u{2014} each command of the ticket ran", true),
-            ("Not done: criterion 2. The report still adds a repeated refund.", false),
-            ("Not done: none of the tests are written", false),
-            ("Not done:\n- the second command", false),
-            ("Status: not done", false),
-            ("Status: partial", false),
+    fn a_report_leaves_nothing_only_if_its_first_not_done_line_clearly_names_no_work() {
+        for (value, nothing) in [
+            ("none", true),
+            ("none.", true),
+            ("nothing", true),
+            ("Nothing.", true),
+            ("-", true),
+            ("n/a", true),
+            ("N/A.", true),
+            ("`none`", true),
+            ("**none**.", true),
+            ("none, the failures belong to Task 3", true),
+            ("none; the failures belong to Task 3.", true),
+            ("none: each command of the ticket ran", true),
+            ("none (the failures above belong to other tasks)", true),
+            ("none (the failures above belong to other tasks).", true),
+            ("none within this ticket", true),
+            ("nothing within this ticket.", true),
+            ("none within this ticket (the rest is in Task 3)", true),
+            ("\nnone", true),
+            ("\n\n- none.", true),
+            ("none. Criterion 2 still fails.", false),
+            ("none, the build runs. Criterion 2 still fails.", false),
+            ("none (except criterion 2)", false),
+            ("none, but criterion 2 fails", false),
+            ("none other than criterion 2", false),
+            ("none (other than criterion 2)", false),
+            ("none of the tests are written", false),
+            ("nothing works yet", false),
+            ("none:", false),
+            ("none \u{2014} criterion 2 fails", false),
+            ("criterion 2. The report still adds a repeated refund.", false),
+            ("- the second command", false),
+            ("\n- the second command", false),
+            ("", false),
         ] {
-            assert_eq!(nothing_left(report), nothing, "{report}");
+            assert_eq!(nothing_left(&format!("Status: partial\n\nNot done: {value}")), nothing, "{value}");
         }
+        assert!(nothing_left("- **Not done:** none\n- **Not checked:** the second database"));
+        assert!(!nothing_left("Not done: criterion 2\n\nThe earlier report said:\n> Not done: none"), "a quoted report comes later");
+        assert!(!nothing_left("Status: partial\n\nNot done:\nNot checked: none"), "the next line has a label of its own");
+        assert!(!nothing_left("Status: not done"), "without the line, work can be left");
     }
 
     #[test]

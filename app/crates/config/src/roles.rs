@@ -333,7 +333,12 @@ mod tests {
         for role in BUILT_IN {
             let persona = scratchcrew_base::prompts::load(&shipped(), role).unwrap();
             let writes = persona.files == scratchcrew_base::prompts::Files::Write;
-            for rule in ["`Status: partial`: work is left that your ticket allows", "`Status: blocked`: you did all that your ticket allows", "Report `blocked`, not `partial`"] {
+            for rule in [
+                "`Status: partial`: work is left that your ticket allows",
+                "`Status: blocked`: you did all that your ticket allows",
+                "Report `blocked`, not `partial`",
+                "ask the planner before you report `blocked`",
+            ] {
                 assert_eq!(persona.text.contains(rule), writes, "{role}: {rule}");
             }
         }

@@ -147,7 +147,10 @@ If you revised the plan, use the newest file here and in all commands below, suc
 1. It starts the task when the tasks of its `Depends on` line are merged. It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
 2. When the worker reports `Status: done`, it runs the `Check` command in the work tree of the worker. First it merges the work that other tasks merged meanwhile, so the check sees the state that the merge will give.
 3. If the check passes, it merges the change into your repository and stages it. It commits nothing.
-4. A `task-reviewer` reads the change while the next tasks already run. A finding goes back to the same worker session. Only the base and the joins, which are tasks that combine a group, wait for their review.
+4. A `task-reviewer` reads the change while the next tasks already run. A finding goes back to the same worker session, and its fix merges after its check.
+   - A task starts when each task that it depends on is merged. So a task can start on code that a fix changes a little later. That fix comes into its work tree before its check.
+   - A join, which is a task that combines a group, starts only when each task that it depends on is merged and reviewed. So it proves the state that the reviews leave. The log says which reviews it waits for.
+   - The setting `wait_for_review` of `[review]` changes this: `"all"` lets every task wait for the reviews of its dependencies, and `"none"` lets a join start at the merge too. See [configuration](configuration.md#review).
 5. A task that fails a check or a review gets a fix. After the second review, only a `must fix` stops the task.
 
 ### When no model server answers

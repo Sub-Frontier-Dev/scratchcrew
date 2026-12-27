@@ -130,6 +130,10 @@ task_reviews = true
 final_review = true
 # A plan of at most 8 tasks goes straight to the final review.
 iteration_review = "auto"
+# Which tasks wait until the tasks that they depend on are merged and reviewed: "joins" (a join
+# proves the state that the reviews leave), "all" (no task builds on code that a review still
+# changes, which is slower) or "none".
+wait_for_review = "joins"
 # A review with at most this many findings is fixed by one worker in one
 # session. A larger one goes back to the planner.
 direct_fixes = 6

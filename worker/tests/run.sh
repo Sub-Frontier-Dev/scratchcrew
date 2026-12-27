@@ -128,8 +128,8 @@ if not max(first[2]["time"], first[3]["time"]) < min(end2, end3):
 merged = {n: min(e["time"] for e in events if e["event"] == "merge" and e["task_no"] == n) for n in range(1, 5)}
 if not first[4]["time"] > max(merged[2], merged[3]):
     fail("the join started before both parts were merged")
-if not first[4]["time"] < max(e["time"] for e in events if e["event"] == "review" and e["task_no"] == 2):
-    fail("the join waited for the review of a part, which does not block")
+if not first[4]["time"] > max(e["time"] for e in events if e["event"] == "review" and e["task_no"] in (2, 3)):
+    fail("the join started before the reviews of its parts were done")
 PY
 grep -q 'This task joins the tasks 2, 3 of the plan' "$dir/log.jsonl" || fail "the review of the join does not see its group"
 echo "ok: scratchcrew run starts the parts in parallel after the base, merges, fixes after a review, and resumes"

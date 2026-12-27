@@ -716,11 +716,19 @@ fn first_line(text: &str) -> &str {
 }
 
 /// True if each dependency of a task is merged, and each task that its worker waits for. A
-/// dependency that blocks, such as the base, does not have to be reviewed first: its review runs
-/// next to its dependents, and a fix of it reaches them at their merge.
-pub fn ready(task: &PlanTask, tasks: &BTreeMap<u64, Task>) -> bool {
+/// dependency does not have to be reviewed first: its review runs next to its dependents, and a
+/// fix of it reaches them at their merge. A task that waits for `reviewed` dependencies starts
+/// only when each one is merged and its review is done.
+pub fn ready(task: &PlanTask, tasks: &BTreeMap<u64, Task>, reviewed: bool) -> bool {
     let waits = tasks.get(&task.number).map(|t| t.waits_for.as_slice()).unwrap_or_default();
-    task.depends.iter().chain(waits).all(|d| tasks.get(d).is_some_and(|t| t.ever_merged))
+    let merged = |d: &u64| tasks.get(d).is_some_and(|t| t.ever_merged);
+    let done = |d: &u64| tasks.get(d).is_some_and(|t| if reviewed { t.state == State::Merged } else { t.ever_merged });
+    task.depends.iter().all(done) && waits.iter().all(merged)
+}
+
+/// The dependencies of a task that are merged and whose review is not done yet.
+pub fn in_review(task: &PlanTask, tasks: &BTreeMap<u64, Task>) -> Vec<u64> {
+    task.depends.iter().copied().filter(|d| tasks.get(d).is_some_and(|t| t.ever_merged && t.state != State::Merged)).collect()
 }
 
 /// The state of a run, kept in `PLAN.run/state.json`.

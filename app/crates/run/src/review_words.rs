@@ -10,7 +10,7 @@ pub fn lines(config: &Config) -> [String; 5] {
         format!("plan review  {}", plan_review(&config.plan)),
         format!("tests  {}", tests(config.plan.tests)),
         format!("iteration review  {}", iteration_review_line(&config.review)),
-        format!("task reviews  {}", task_reviews(&config.review)),
+        format!("task reviews  {}{}", task_reviews(&config.review), wait_for_review(&config.review)),
         format!("final review  {}", final_review(&config.review)),
     ]
 }
@@ -29,6 +29,19 @@ pub fn task_reviews(review: &scratchcrew_config::config::ReviewSettings) -> &'st
         "on: scratchcrew run has a task-reviewer review the change of each task after its check"
     } else {
         "off: a task is done when its check passes, and the review of the iteration is the first review of its change"
+    }
+}
+
+/// Which tasks wait for the reviews of their dependencies, as the end of the line of the task reviews.
+pub fn wait_for_review(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
+    use scratchcrew_config::config::WaitForReview;
+    if !review.task_reviews {
+        return "";
+    }
+    match review.wait_for_review {
+        WaitForReview::Joins => ". A join starts when each task that it depends on is reviewed, and each other task when its dependencies are merged",
+        WaitForReview::All => ". Each task starts when the tasks that it depends on are merged and reviewed",
+        WaitForReview::None => ". Each task starts when its dependencies are merged, before their reviews are done",
     }
 }
 
@@ -92,6 +105,27 @@ fn plan_review(plan: &scratchcrew_config::config::PlanSettings) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_says_which_tasks_wait_for_the_reviews_of_their_dependencies() {
+        let config = |text: &str| -> scratchcrew_config::config::Config { toml::from_str(text).unwrap() };
+        let line = |text: &str| lines(&config(text))[3].clone();
+        assert!(
+            line("").ends_with("after its check. A join starts when each task that it depends on is reviewed, and each other task when its dependencies are merged"),
+            "{}",
+            line("")
+        );
+        assert!(line("[review]\nwait_for_review = \"all\"\n").ends_with(". Each task starts when the tasks that it depends on are merged and reviewed"));
+        assert!(line("[review]\nwait_for_review = \"none\"\n").ends_with(". Each task starts when its dependencies are merged, before their reviews are done"));
+        assert!(line("[review]\ntask_reviews = false\nwait_for_review = \"all\"\n").ends_with("is the first review of its change"), "no review, no wait");
+        let review = |text: &str| config(text).review;
+        let waits = |text: &str| (review(text).waits_for_review(true), review(text).waits_for_review(false));
+        assert_eq!(waits(""), (true, false), "by default a join waits and a part does not");
+        assert_eq!(waits("[review]\nwait_for_review = \"all\"\n"), (true, true));
+        assert_eq!(waits("[review]\nwait_for_review = \"none\"\n"), (false, false));
+        assert_eq!(waits("[review]\ntask_reviews = false\nwait_for_review = \"all\"\n"), (false, false), "without task reviews no task waits for one");
+        assert!(toml::from_str::<scratchcrew_config::config::Config>("[review]\nwait_for_review = \"some\"\n").is_err(), "an unknown word is an error");
+    }
 
     #[test]
     fn the_status_names_the_reviewers_of_a_plan_and_its_rounds() {

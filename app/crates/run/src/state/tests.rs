@@ -89,9 +89,9 @@ fn a_blocked_change_that_needs_another_task_waits_for_its_merge_once() {
     assert_eq!((task.state, task.waits_for.clone(), task.base_moved), (State::Waiting, vec![4], Some(4)));
     let plan = scratchcrew_plan::plan::parse_plan("## Task 1: Base\n\nDepends on: none\n\n## Task 4: Four\n\nDepends on: 1\n\n## Task 7: Seven\n\nDepends on: 1\n");
     let mut tasks = BTreeMap::from([(1, Task { ever_merged: true, ..Task::default() }), (4, Task::default()), (7, task.clone())]);
-    assert!(!ready(&plan[2], &tasks));
+    assert!(!ready(&plan[2], &tasks, false));
     tasks.get_mut(&4).unwrap().ever_merged = true;
-    assert!(ready(&plan[2], &tasks));
+    assert!(ready(&plan[2], &tasks, false));
     task.state = State::Checking;
     assert_eq!(task.worker_ended(&waits(), true, None, notes()), Effect::Escalate);
     assert_eq!(task.cause, Some(Cause::Blocked));
@@ -455,21 +455,37 @@ fn without_task_reviews_a_task_is_done_when_its_merge_works() {
 }
 
 #[test]
-fn dependents_start_when_their_dependencies_are_merged_also_before_a_review() {
+fn dependents_start_when_their_dependencies_are_merged_or_when_they_are_reviewed_too() {
     let plan = |number, depends: Vec<u64>| PlanTask { number, depends, ..PlanTask::default() };
     let (base, part, join) = (plan(1, vec![]), plan(2, vec![1]), plan(4, vec![2, 3]));
     let mut tasks = BTreeMap::new();
     tasks.insert(1, Task { state: State::Running, ..Task::default() });
     tasks.insert(2, Task { state: State::Waiting, ..Task::default() });
     tasks.insert(3, Task { state: State::Running, ..Task::default() });
-    assert!(ready(&base, &tasks));
-    assert!(!ready(&part, &tasks), "the base is not merged yet");
+    assert!(ready(&base, &tasks, false) && ready(&base, &tasks, true), "a task without a dependency waits for nothing");
+    assert!(!ready(&part, &tasks, false), "the base is not merged yet");
     tasks.insert(1, Task { state: State::Reviewing, ever_merged: true, ..Task::default() });
-    assert!(ready(&part, &tasks), "the review of the base runs next to the parts");
+    assert!(ready(&part, &tasks, false), "the review of the base runs next to the parts");
+    assert!(!ready(&part, &tasks, true), "a part that waits for reviews does not start beside the review of the base");
     tasks.insert(2, Task { state: State::Reviewing, ever_merged: true, ..Task::default() });
-    assert!(!ready(&join, &tasks), "task 3 is not merged yet");
+    assert!(!ready(&join, &tasks, false), "task 3 is not merged yet");
     tasks.insert(3, Task { state: State::Fix, ever_merged: true, ..Task::default() });
-    assert!(ready(&join, &tasks));
+    assert!(ready(&join, &tasks, false));
+    // A join that waits for reviews starts on the state that the reviews leave, after each fix.
+    assert_eq!(in_review(&join, &tasks), [2, 3]);
+    assert!(!ready(&join, &tasks, true), "task 2 is in its review and task 3 in the fix of its review");
+    tasks.insert(2, Task { state: State::Merged, ever_merged: true, ..Task::default() });
+    assert!(!ready(&join, &tasks, true) && in_review(&join, &tasks) == [3], "task 3 is still in its fix");
+    tasks.insert(3, Task { state: State::Merged, ever_merged: true, ..Task::default() });
+    assert!(ready(&join, &tasks, true) && in_review(&join, &tasks).is_empty());
+    // A task that failed after its merge is not reviewed: the join waits for the decision of the orchestrator.
+    tasks.insert(3, Task { state: State::Failed, ever_merged: true, ..Task::default() });
+    assert!(ready(&join, &tasks, false) && !ready(&join, &tasks, true));
+    // A task that the worker of the join waits for only has to be merged, as it names code and no review.
+    tasks.insert(3, Task { state: State::Merged, ever_merged: true, ..Task::default() });
+    tasks.insert(9, Task { state: State::Reviewing, ever_merged: true, ..Task::default() });
+    tasks.insert(4, Task { state: State::Waiting, waits_for: vec![9], ..Task::default() });
+    assert!(ready(&join, &tasks, true));
 }
 
 #[test]

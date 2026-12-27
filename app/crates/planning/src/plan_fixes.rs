@@ -516,10 +516,20 @@ mod tests {
         });
         assert!(error.unwrap_err().to_string().contains("the planner named no session"));
         assert_eq!(steps, 1);
-        // A correction that fails gives no plan either.
+    }
+
+    #[test]
+    fn a_correction_that_fails_keeps_the_fix_tasks_with_their_errors() {
         let broken = format!("{SESSION}{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", PROSE, "none"));
-        let error = plan_by(&mut |_, session| if session.is_none() { Ok(broken.clone()) } else { bail!("the server is gone") });
-        assert_eq!(error.unwrap_err().to_string(), "the server is gone");
+        let mut steps = 0;
+        let fixes = plan_by(&mut |_, session| {
+            steps += 1;
+            if session.is_none() { Ok(broken.clone()) } else { bail!("the server is gone") }
+        })
+        .unwrap();
+        assert_eq!(steps, 2, "no second round after a failure");
+        assert!(!fixes.fit && fixes.text.contains("- error: Task 1: the command of the line"), "{}", fixes.text);
+        assert_eq!(plan::parse_plan(&fixes.text).len(), 1, "the plan of the first step stays: {}", fixes.text);
     }
 
     #[test]

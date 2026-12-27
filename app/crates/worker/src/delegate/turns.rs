@@ -157,6 +157,31 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Result<Option<ExitStatus>
     }
 }
 
+/// True if an answer that ended well is only the rest of a cut report and no report of its own: a
+/// part came before it, and it has no Status line. A tool call written as text is none, because
+/// the worker must hear that its call did not run.
+fn is_rest(part: &str, status: i32, answer: &str) -> bool {
+    !part.is_empty() && status == 0 && !report::has_status(answer) && call_as_text(answer).is_none()
+}
+
+/// The note that asks a session to go on. A worker that wrote a part of its report has done its
+/// work, also if it then gave nothing, so it is asked for the report and not sent back to the
+/// task. After a rest that was whole, no length limit cut the last answer.
+fn asks_again(part: &str, rest: bool) -> &'static str {
+    match (part.is_empty(), rest) {
+        (true, _) => "resume",
+        (false, true) => "report-gate",
+        (false, false) => "report-cut",
+    }
+}
+
+/// The part of a report that says more: the longer one, and the later one of two of the same
+/// length. A part of only white space is none.
+fn longer(earlier: String, later: String) -> String {
+    let later = if later.trim().is_empty() { String::new() } else { later };
+    if earlier.trim().len() > later.trim().len() { earlier } else { later }
+}
+
 /// The name of a tool that the report calls in plain text. A small model sometimes writes a call
 /// like this, and the server leaves it in the answer.
 fn call_as_text(report: &str) -> Option<&str> {
@@ -249,26 +274,32 @@ impl<'a> Session<'a> {
 
     /// A malformed tool call ends crewhand with an error, also after a long time of real work. A note of
     /// the orchestrator (`scratchcrew worker ID --note`) stops a turn too, and is then the next message.
-    /// A worker whose report was cut writes it again. True if the last turn ended well. If no turn
-    /// brings a report, the last part of one stays.
+    /// A worker whose report was cut writes it again. True if the last turn ended well. A model can
+    /// go on where its answer stopped, in place of writing the report again. So a rest counts as
+    /// one more part, and if no turn brings a whole report, the longest part stays.
     fn resume(&mut self) -> Result<bool> {
-        let mut part = None;
+        let (mut part, mut rest) = (String::new(), false);
         for resume in 1..=RESUMES {
             let turn = Turn { status: self.status, report: self.report.clone(), cut: self.cut, time: Duration::ZERO, server: None, replay: None };
             if self.status == 0 || self.id.is_none() || !turn.broke_off() {
                 break;
             }
             eprintln!("the {} worker ended with status {} and no {}, so its session goes on (resume {resume} of {RESUMES})", self.role, self.status, turn.lacks());
-            part = Some(turn.report).filter(|report| !report.trim().is_empty()).or(part);
+            part = longer(part, turn.report);
             let message = match self.harness.run.take_stop_note() {
                 Some(note) => note,
-                // A worker that wrote a part of its report has done its work, also if it then gave nothing.
-                None => note(self.worker_dir, if part.is_some() { "report-cut" } else { "resume" }, "")?,
+                None => note(self.worker_dir, asks_again(&part, rest), "")?,
             };
             self.send(&message)?;
+            rest = is_rest(&part, self.status, &self.report);
+            if rest {
+                (self.status, self.cut) = (NO_REPORT, true);
+            }
         }
-        if let Some(part) = part.filter(|_| self.report.trim().is_empty()) {
-            (self.report, self.cut) = (part, true);
+        if self.cut || self.report.trim().is_empty() {
+            let last = std::mem::take(&mut self.report);
+            self.report = longer(part, last);
+            self.cut = !self.report.is_empty();
         }
         Ok(self.status == 0)
     }
@@ -370,10 +401,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_report_is_asked_for_again_wherever_it_comes_and_its_last_part_stays() {
+    fn a_cut_report_is_asked_for_again_wherever_it_comes_and_its_longest_part_stays() {
         let (half, whole) = (Some(("Status: done\n\nHalf", true)), Some(("Status: done\n\nWhole", false)));
+        let (most, rest, whole_rest) = (Some(("Status: done\n\nLines 1 to 9", true)), Some(("Line 9", true)), Some(("Line 9", false)));
         let (empty, call, no_status) = (Some(("", false)), Some(("<function name=\"bash\">", false)), Some(("The helper agrees.", false)));
-        let cases: [(&str, &[Scripted], i32, &str, bool); 8] = [
+        let cases: [(&str, &[Scripted], i32, &str, bool); 17] = [
             ("a cut report and then only reasoning", &[half, Some(("", true)), whole], 0, "Status: done\n\nWhole\n", false),
             ("the first report", &[half, whole], 0, "Status: done\n\nWhole\n", false),
             ("each report", &[half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
@@ -382,6 +414,15 @@ mod tests {
             ("the answer to a nudge", &[call, half, whole], 0, "Status: done\n\nWhole\n", false),
             ("the answer of the report gate", &[no_status, half, whole], 0, "Status: done\n\nWhole\n", false),
             ("each answer of the report gate", &[no_status, half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
+            ("a cut report and then only its rest", &[most, rest, rest, rest], NO_REPORT, "Status: done\n\nLines 1 to 9\n", true),
+            ("a rest between two longer parts", &[half, rest, most, rest], NO_REPORT, "Status: done\n\nLines 1 to 9\n", true),
+            ("a longer part at the end", &[rest, half, half, most], NO_REPORT, "Status: done\n\nLines 1 to 9\n", true),
+            ("a cut report, its rest and then errors", &[most, rest, None, None], 1, "Status: done\n\nLines 1 to 9\n", true),
+            ("a rest that is whole, and then the report", &[most, whole_rest, whole], 0, "Status: done\n\nWhole\n", false),
+            ("only rests that are whole", &[most, whole_rest, whole_rest, whole_rest], NO_REPORT, "Status: done\n\nLines 1 to 9\n", true),
+            ("a rest that is whole, and then errors", &[most, whole_rest, None, None], 1, "Status: done\n\nLines 1 to 9\n", true),
+            ("a rest that is whole at the last question", &[most, rest, rest, whole_rest], NO_REPORT, "Status: done\n\nLines 1 to 9\n", true),
+            ("a tool call as text after a cut report", &[half, call, whole], 0, "Status: done\n\nWhole\n", false),
         ];
         for (name, turns, status, report, cut) in cases {
             let (got_status, got_report, got_cut, messages) = scripted(turns, |session| session.ask_until_whole().unwrap());
@@ -390,6 +431,47 @@ mod tests {
             let after_cut = turns.iter().position(|turn| turn.is_some_and(|(_, cut)| cut)).unwrap();
             assert!(messages[after_cut].starts_with("Your report reached the length limit"), "{name}: {}", messages[after_cut]);
         }
+        let (.., messages) = scripted(&[most, whole_rest, whole], |session| session.ask_until_whole().unwrap());
+        assert!(messages[1].starts_with("Your last message is not your report"), "no limit cut a rest that is whole: {}", messages[1]);
+        let (.., messages) = scripted(&[half, call, whole], |session| session.ask_until_whole().unwrap());
+        assert!(messages[1].contains("bash"), "the worker hears that its call did not run: {}", messages[1]);
+    }
+
+    #[test]
+    fn only_an_answer_without_a_status_line_after_a_part_is_a_rest() {
+        let part = "Status: done\n\nLines 1 to 9\n";
+        for (part, status, answer, rest) in [
+            (part, 0, "Line 9\n", true),
+            (part, 0, "I cannot write it in fewer words.\n", true),
+            (part, 0, "Status: done\n\nWhole\n", false),
+            (part, 0, "<function name=\"bash\">", false),
+            (part, NO_REPORT, "Line 9\n", false),
+            (part, 1, "", false),
+            ("", 0, "Line 9\n", false),
+            ("", 0, "The helper agrees.\n", false),
+        ] {
+            assert_eq!(is_rest(part, status, answer), rest, "{part:?} {status} {answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_is_asked_again_by_what_it_wrote_before() {
+        assert_eq!(asks_again("", false), "resume");
+        assert_eq!(asks_again("", true), "resume");
+        assert_eq!(asks_again("Status: done\n\nHalf\n", false), "report-cut");
+        assert_eq!(asks_again("Status: done\n\nHalf\n", true), "report-gate");
+    }
+
+    #[test]
+    fn the_longer_part_stays_and_the_later_one_of_two_of_the_same_length() {
+        let longer = |earlier: &str, later: &str| longer(earlier.into(), later.into());
+        assert_eq!(longer("Lines 1 to 9\n", "Line 9\n"), "Lines 1 to 9\n");
+        assert_eq!(longer("Line 9\n", "Lines 1 to 9\n"), "Lines 1 to 9\n");
+        assert_eq!(longer("Line 8\n", "Line 9\n"), "Line 9\n", "the later one of the same length");
+        assert_eq!(longer("Line 9", "Line 9  \n\n"), "Line 9  \n\n", "white space at the ends does not count");
+        assert_eq!(longer("Line 9\n", " \n\t\n"), "Line 9\n", "white space is no part");
+        assert_eq!(longer("", " \n"), "");
+        assert_eq!(longer("", ""), "");
     }
 
     #[test]
@@ -409,7 +491,13 @@ mod tests {
     #[test]
     fn a_cut_answer_to_a_review_is_asked_for_again_before_the_earlier_report_stays() {
         let (first, half, fixed) = (Some(("Status: done\n\nFirst", false)), Some(("Status: done\n\nHalf", true)), Some(("Status: done\n\nFixed", false)));
-        for (turns, report) in [(vec![first, half, fixed], "Status: done\n\nFixed\n"), (vec![first, half, half, half, half], "Status: done\n\nFirst\n")] {
+        let rest = Some(("The rest of it.", false));
+        for (turns, report) in [
+            (vec![first, half, fixed], "Status: done\n\nFixed\n"),
+            (vec![first, half, half, half, half], "Status: done\n\nFirst\n"),
+            (vec![first, half, rest, fixed], "Status: done\n\nFixed\n"),
+            (vec![first, half, rest, rest, rest], "Status: done\n\nFirst\n"),
+        ] {
             let (status, got, cut, _) = scripted(&turns, |session| {
                 let before = session.report.clone();
                 if !session.go_on("Fix the findings.").unwrap() {

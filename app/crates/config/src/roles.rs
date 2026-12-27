@@ -327,6 +327,18 @@ mod tests {
         }
     }
 
+    /// The run acts on the status of these roles, so they read what each status leads to.
+    #[test]
+    fn each_role_that_changes_code_and_no_other_reads_what_a_status_leads_to() {
+        for role in BUILT_IN {
+            let persona = scratchcrew_base::prompts::load(&shipped(), role).unwrap();
+            let writes = persona.files == scratchcrew_base::prompts::Files::Write;
+            for rule in ["`Status: partial`: work is left that your ticket allows", "`Status: blocked`: you did all that your ticket allows", "Report `blocked`, not `partial`"] {
+                assert_eq!(persona.text.contains(rule), writes, "{role}: {rule}");
+            }
+        }
+    }
+
     /// A small model loses the rule in a long sentence, and a reader of a change does too. The test
     /// reads each prompt as its role gets it.
     #[test]

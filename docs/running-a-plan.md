@@ -153,6 +153,23 @@ If you revised the plan, use the newest file here and in all commands below, suc
    - The setting `wait_for_review` of `[review]` changes this: `"all"` lets every task wait for the reviews of its dependencies, and `"none"` lets a join start at the merge too. See [configuration](configuration.md#review).
 5. A task that fails a check or a review gets a fix. After the second review, only a `must fix` stops the task.
 
+### What the status of a report leads to
+
+The first line of the report of a worker is its status. It says what is left of the task, and so who acts next:
+
+| Status | What is left | Who acts next |
+|---|---|---|
+| `done` | Nothing | The `Check` command of the task runs |
+| `partial` | Work that the ticket allows | A new worker goes on in the same work tree. After the second worker, the task needs your decision. |
+| `blocked` | A decision, or a change that the ticket does not allow | You decide. No new worker starts before that. |
+| `handover` | Work that needs a stronger role | A worker of that role, as [the states of a task](#the-states-of-a-task) explains |
+
+A common `blocked` task is one that only verifies the merged work and finds failures of other tasks. A new worker would have the same ticket and could only repeat the work. For the same reason, a report that says `partial` but names nothing on its line `Not done:` counts as `blocked`.
+
+A `blocked` report with a line `Waits for: Task N` is different. The task waits for the merge of task N, and then its check runs. This happens once for each task.
+
+The report of a `blocked` task names each open point. If it needs a decision, answer with `--note N=FILE` and `--retry N`. If another task must change first, have that task fixed, and then use `--retry N`.
+
 ### When no model server answers
 
 A worker whose model server gives no answer tries it again for some minutes. If the server stays away, the worker ends, and `scratchcrew run` starts no new worker on the endpoint of that server for a while: one minute first, and twice as long after each further such end, up to 15 minutes. If the server asked for a longer wait, the pause lasts that long. The roles on other endpoints go on, and checks still run. The task goes on after the pause, in the session of its worker if it has one, and the end does not count as a try. A worker on the endpoint that ends well ends its pause. A task whose workers and reviews ended this way more than six times in a row is an escalation. A worker or a review that a server answered sets the count back, and so does a decision of the orchestrator on the task.
@@ -236,7 +253,7 @@ The run keeps the command in its state. A `--resume` without the option keeps it
 | `fix` | A check or a review found problems, and a worker fixes them |
 | `merged` | The change is merged and its review said "ship" |
 | `failed` | The task needs a decision |
-| `blocked` | The worker reported `Status: blocked`. The task needs a decision. |
+| `blocked` | The worker did all that its ticket allows, and the rest needs a decision |
 
 A coder or a frontend worker that cannot finish its task can report `Status: handover` with a summary. A senior then takes the task over in the same work tree, with a session of its own, the summary and the list of files that other running tasks own. The harness accepts a handover only after it saw the work fail: a failed check, a review with findings, or an earlier worker that did not finish. A worker that asks before that goes on once. A task is handed over at most once, and the change of the new worker gets one review. The setting `hand_over_to` of a role names the role that takes over.
 

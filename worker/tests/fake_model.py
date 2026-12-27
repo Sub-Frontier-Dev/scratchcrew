@@ -127,6 +127,14 @@ def run_test(messages, system, users, last):
     # The worker leaves a finding of the automatic checks as it is, so that the review still gets it.
     if "A script of the harness found the points below" in last:
         return {"content": "Status: done\n\nLeft the finding of the script as it is.\n\nNot done: none\nNot checked: none"}
+    # With RUN-VERIFIES=STATUS, the task only verifies: the worker changes nothing, reports STATUS with
+    # a failure of another task, and names nothing that is not done.
+    verifies = re.search(r"RUN-VERIFIES=(\w+)", users)
+    if verifies:
+        return {"content": f"Status: {verifies.group(1)}\n\nChanged: none. A test of another task fails.\n\nNot done: none.\nNot checked: none"}
+    # With RUN-PARTIAL, the first worker of the task leaves work of its ticket to the next one.
+    if "RUN-PARTIAL" in users and "An earlier worker of this task ended before it finished" not in users:
+        return {"content": "Status: partial\n\nRead the ticket.\n\nNot done: the file of the task.\nNot checked: none"}
     target = re.search(r"WRITE=(\S+)", users).group(1)
     since = max(i for i, m in enumerate(messages) if m.get("role") == "user")
     fixing = "A task-reviewer checked the change" in last

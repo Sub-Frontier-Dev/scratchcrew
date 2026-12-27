@@ -235,7 +235,8 @@ pub enum How {
     Done,
     /// The worker ended well and its report asks to give the task to a stronger role: its text.
     Handover(String),
-    /// The report says blocked.
+    /// No worker of the task can do more: the report says blocked, or it names nothing that is
+    /// not done although the task is not finished.
     Blocked {
         /// The tasks whose merge the worker waits for. Only tasks that exist and do not wait
         /// for this one.
@@ -246,7 +247,7 @@ pub enum How {
     NoService,
     /// The hard limit of the user stopped the worker.
     AtLimit,
-    /// The worker failed, or its report does not say done.
+    /// The worker failed, or its report leaves work that a new worker of the task can do.
     #[default]
     Unfinished,
 }
@@ -333,7 +334,7 @@ impl Task {
         Effect::Escalate
     }
 
-    /// The end of a worker whose report says blocked.
+    /// The end of a worker after which no worker of the task can do more.
     fn blocked_ended(&mut self, end: &Ended, waits_for: &[u64], has_check: bool) -> Effect {
         // A complete change that builds only with the code of other tasks waits for their merge,
         // once. Then their code comes into its work tree, and its check runs. See `ready`.
@@ -345,8 +346,8 @@ impl Task {
         }
         self.state = State::Blocked;
         (self.cause, self.reason) = match &end.check_wrong {
-            Some(why) => (Some(Cause::CheckWrong), Some(format!("the report says blocked, because the worker says that the check is wrong: {why}"))),
-            None => (Some(Cause::Blocked), Some(format!("the report says blocked: {}", end.why))),
+            Some(why) => (Some(Cause::CheckWrong), Some(format!("{}, and the worker says that the check is wrong: {why}", end.why))),
+            None => (Some(Cause::Blocked), Some(end.why.clone())),
         };
         Effect::Escalate
     }

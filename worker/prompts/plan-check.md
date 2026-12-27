@@ -45,7 +45,7 @@ Task {NUMBER} has the line `Acceptance tests: yes`, but it depends on task {OTHE
 <!-- part check-no-task-depends-on-task -->
 No task depends on task {NUMBER}, so nothing runs its acceptance tests. Let the end task depend on it and run them in its `Check`.
 <!-- part check-the-plan-has-no-task-2 -->
-The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: after the end task, its worker writes the document that a user reads first, with each setting and the commands that start each thing that ships.
+The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: beside the end task, its worker writes the document that a user reads first, with each setting and the commands that start each thing that ships.
 <!-- part check-target-given-up -->
 The revision gives up a target that the plan met before its review, for must fix {N}: {TEXT}
 <!-- part check-must-fix-of-the-plan -->

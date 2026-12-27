@@ -286,11 +286,13 @@ When `scratchcrew wait` returns, read only what it prints: the milestones, the e
 
 Each escalation is a decision for you: a task that failed twice, a `blocked` task, findings that remain after two reviews, a merge conflict, a check that its worker calls wrong, or an endpoint that refused a worker for reasons of the account.
 
-A `blocked` task did all that its ticket allows, and the rest needs a decision or a change outside its ticket. A new worker has the same ticket, so `--retry N` alone ends the same way. Read the report that the escalation names. It gives each open point with its evidence, and the file or the task where the cause lies. Then decide:
+For a `blocked` task, read the report that the escalation names. It gives each open point with its evidence, and the file or the task where the cause lies. A new worker has the same ticket, so `--retry N` helps only if something changed for the task. Decide by what the report shows:
 
-- If the task needs a decision or a fact, answer with `--note N=FILE` and `--retry N`.
-- If the cause lies in one merged task M, open M again after the run has ended, with `--retry M` and the open points in `--note M=FILE`. A running run does not open a merged task. When M is merged again, give `--retry N`.
-- If the causes lie in several tasks and task N has no work of its own left, accept it with `--done N`. Give its report to the `planner` for fix tasks, as the step "6. Fix tasks" says.
+- A question or a missing fact: `--note N=FILE` with the answer, and `--retry N`.
+- A check that is wrong: `--set-check 'N=COMMAND'`.
+- Work that the ticket allows, or a request for a stronger role: `--retry N:senior`. If a senior did the task already, give it the missing fact or a smaller step with `--note N=FILE`.
+- A cause in the work of one merged task M: open M again after the run has ended, with `--retry M` and the open points in `--note M=FILE`. A running run does not open a merged task. When M is merged again, give `--retry N`. The new worker of N starts from the merged work.
+- Causes in the work of several merged tasks, and no work of its own left: accept the task with `--done N`. Give its report to the `planner` for fix tasks, as the step "6. Fix tasks" says.
 
 An endpoint that refused the account needs the user: a key that is not valid, a credit that is used up, or a model that the plan does not hold. The jobs of its roles wait, and the other roles go on. Tell the user the endpoint and the words of the server. Allow the endpoint again only after the user says that the account is fixed.
 

@@ -98,6 +98,10 @@ fn each_canned_output_is_what_the_real_command_prints_for_its_state() {
     for (name, file) in super::scenario::all(&eval_folder().join("scenarios")).unwrap() {
         let scenario = Scenario::load(&file).unwrap();
         for (i, reply) in scenario.reply.iter().enumerate() {
+            // The reply of the scenario stands for the files of the scenario. No call gets the common one behind it.
+            if scenario.reply.iter().take(i).any(|earlier| earlier.hides(reply)) {
+                continue;
+            }
             let real = render(&reply.shape, &scenario.files);
             match &reply.shape {
                 // The services of the computer are live. The lines of the settings are fixed.

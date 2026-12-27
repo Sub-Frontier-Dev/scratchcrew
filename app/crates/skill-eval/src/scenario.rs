@@ -80,6 +80,14 @@ pub(crate) struct Reply {
     pub shape: Shape,
 }
 
+impl Reply {
+    /// True if each call that `later` answers gets this reply first.
+    #[cfg(test)]
+    pub(crate) fn hides(&self, later: &Reply) -> bool {
+        self.call == later.call && self.with == later.with && (self.phase.is_none() || self.phase == later.phase)
+    }
+}
+
 /// A call of `scratchcrew`: the words of the command, and words that follow in this order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

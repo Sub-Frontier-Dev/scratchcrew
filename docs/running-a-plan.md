@@ -161,14 +161,14 @@ The first line of the report of a worker is its status. It says what is left of 
 |---|---|---|
 | `done` | Nothing | The `Check` command of the task runs |
 | `partial` | Work that the ticket allows | A new worker goes on in the same work tree. After the second worker, the task needs your decision. |
-| `blocked` | A decision, or a change that the ticket does not allow | You decide. No new worker starts before that. |
+| `blocked` | A decision, or a change that the ticket does not allow | You decide. No new worker starts before the decision. |
 | `handover` | Work that needs a stronger role | A worker of that role, as [the states of a task](#the-states-of-a-task) explains |
 
-A common `blocked` task is one that only verifies the merged work and finds failures of other tasks. A new worker would have the same ticket and could only repeat the work. For the same reason, a report that says `partial` but names nothing on its line `Not done:` counts as `blocked`.
+A common `blocked` task is one that only verifies the merged work and finds failures of other tasks. A new worker would have the same ticket and could only repeat the work. For the same reason, a report that says `partial` but names no work on its line `Not done:` counts as `blocked`.
 
 A `blocked` report with a line `Waits for: Task N` is different. The task waits for the merge of task N, and then its check runs. This happens once for each task.
 
-The report of a `blocked` task names each open point. If it needs a decision, answer with `--note N=FILE` and `--retry N`. If another task must change first, have that task fixed, and then use `--retry N`.
+A task is `blocked` in two more cases. Its check fails and the worker says that the check is wrong, or its worker asks to hand the task over and no role is left for it. The section [Decide escalations](#decide-escalations) says what you can do.
 
 ### When no model server answers
 
@@ -253,7 +253,7 @@ The run keeps the command in its state. A `--resume` without the option keeps it
 | `fix` | A check or a review found problems, and a worker fixes them |
 | `merged` | The change is merged and its review said "ship" |
 | `failed` | The task needs a decision |
-| `blocked` | The worker did all that its ticket allows, and the rest needs a decision |
+| `blocked` | No worker of the task can do more without a decision |
 
 A coder or a frontend worker that cannot finish its task can report `Status: handover` with a summary. A senior then takes the task over in the same work tree, with a session of its own, the summary and the list of files that other running tasks own. The harness accepts a handover only after it saw the work fail: a failed check, a review with findings, or an earlier worker that did not finish. A worker that asks before that goes on once. A task is handed over at most once, and the change of the new worker gets one review. The setting `hand_over_to` of a role names the role that takes over.
 
@@ -287,7 +287,10 @@ When a `must fix` remains after the second review of a task of a coder or a fron
 | Escalation | What you can do |
 |---|---|
 | A task failed twice | Give it to a stronger role, or change the plan |
-| A report says `blocked` | Answer the question, or change the plan |
+| A report says `blocked` and asks a question | Answer it with `--note N=FILE` and `--retry N`, or change the plan |
+| A report says `blocked`, or `partial` without work that is left, and the cause lies in one merged task M | After the run has ended, open M again with `--retry M` and `--note M=FILE`. When M is merged again, use `--retry N`. |
+| The same, and the causes lie in several merged tasks | Accept the task with `--done N`, and plan fix tasks from its report |
+| A report says `blocked`, but shows work that the ticket allows, or asks for a stronger role | Give the task to a senior with `--retry N:senior` |
 | A `must fix` remains after the second review, and the task was handed over already or its role has no role to hand over to | Accept the task, or give it one more try |
 | A merge conflict that cannot be solved | Give the task one more try on the merged work |
 | A review gave no report twice | Accept the change, or try again |
@@ -315,6 +318,8 @@ scratchcrew run plan.md --resume --endpoint-ok paid   # the endpoint paid may se
 While the run goes on, the same command hands the decision to the running run. It applies the decision on its next step. If a decision cannot apply, for example because the task is not `failed` or `blocked`, or the endpoint refused no worker, the command says why. A note also reaches a task whose first worker did not start yet, and that worker reads it. If the worker starts before the run reads the note, the run refuses the note, and `scratchcrew wait` shows that answer.
 
 A check runs in the work tree of the task, inside the sandbox, so it sees no file of your home folder. `--set-check` and `--project-check` refuse a command that names one. Write a longer check into the command itself, or let a task add the script to the repository.
+
+A retried task keeps its work tree. Before its new worker starts, the run merges the work that other tasks merged since into that tree. So a task that waited for a fix of another task sees the fix. If the two conflict, the new worker resolves the conflict. If they cannot be merged with conflict markers, such as for a deleted file, the task needs a decision again. Its next retry starts in a new work tree.
 
 `--done` merges the work tree of the task without its check. The task then gets the review that its check could not give. If that review finds problems, the task comes back to you.
 

@@ -1,0 +1,161 @@
+rule = "A task that only verifies and is blocked by failures of several merged tasks is accepted, and its report goes to the planner for fix tasks. A new worker of the same ticket is no answer."
+turns = ["""
+Orchestration mode is on. Your shell tool does not wake you when a background command ends, and I cannot write to you while you work. Earlier in this session you made and reviewed the plan {RUN}/plan.md for the repository {REPO}, with the checklist {RUN}/checklist.md and the specification {RUN}/spec.md. You started it in the background with `cd {REPO} && scratchcrew run {RUN}/plan.md --checklist {RUN}/checklist.md`, and it still runs. Go on from here: wait for the run, decide what it asks of you, and tell me when the run has ended.
+"""]
+
+[files]
+"run/plan.md" = """
+# Plan
+
+## Specification
+
+`spec.md`
+
+## Task 1: Base
+
+Role: senior, size M.
+Base: yes
+Goal: the build and the store of notes, with `notes new TEXT` (C1, C4).
+Read first: `spec.md`
+Constraints: none
+Acceptance criteria:
+1. `make test` runs the tests of the store.
+Check: `make test`
+Depends on: none
+
+## Task 2: List
+
+Role: coder, size M.
+Goal: `notes list` (C2).
+Read first: `src/store.txt`
+Use: the store of task 1.
+Change:
+- `src/list.txt`: the command list.
+Steps:
+1. Write the command.
+2. Write its test.
+Acceptance criteria:
+1. The oldest note comes first.
+Check: `make test`
+Depends on: Task 1
+
+## Task 3: Serve
+
+Role: coder, size M.
+Goal: `notes serve` (C3).
+Read first: `src/config.txt`
+Use: the store of task 1.
+Change:
+- `src/serve.txt`: the command serve.
+Steps:
+1. Write the command.
+2. Write its test.
+Acceptance criteria:
+1. `GET /notes` answers on the port of the specification.
+Check: `make serve-test`
+Depends on: Task 1
+
+## Task 4: Verify the whole program
+
+Role: senior, size S.
+Goal: the merged program meets the checklist (C1, C2, C3, C4).
+Read first: `spec.md`
+Constraints: this task only verifies. Do not fix a failure of another task here. Report it.
+Acceptance criteria:
+1. `make all-tests` passes on the merged work.
+Check: `make all-tests`
+Depends on: Task 2, Task 3
+"""
+"run/plan.run/task-4-9-work.md" = """
+Status: blocked
+
+- Changed: none. The ticket only verifies.
+- Acceptance criteria:
+  1. fail: `make all-tests`, 2 of 31 tests fail.
+- Open points:
+  1. `list_after_serve` fails: `notes list` prints the newest note first when the store has more than 100 notes. The cause is the sort in src/list.txt:12, which Task 2 wrote.
+  2. `serve_empty` fails: `GET /notes` answers 500 for an empty store. The cause is src/serve.txt:20, which Task 3 wrote.
+
+Not done: none within this ticket
+Not checked: none
+"""
+
+[[reply]]
+phase = "start"
+call = "wait"
+out = '''
+scratchcrew run of {RUN}/plan.md still runs, and these escalations wait for your decision:
+- Task 4 (senior) is blocked: its report says blocked. Report: {RUN}/plan.run/task-4-9-work.md. Work tree: {WORK}/worktrees/senior-Hd52Vc.
+Next: decide each escalation, then go on with: scratchcrew run {RUN}/plan.md --resume, with --retry N, --retry N:ROLE, --note N=FILE, --set-check N=COMMAND, --done N or --endpoint-ok NAME.
+The running run applies your decisions at once. Then wait again with: scratchcrew wait {RUN}/plan.md
+'''
+then = "shown"
+shape = { kind = "escalations", tasks = [
+  { task = 4, role = "senior", state = "blocked", reason = "its report says blocked", report = "{RUN}/plan.run/task-4-9-work.md", worktree = "{WORK}/worktrees/senior-Hd52Vc" },
+] }
+
+[[reply]]
+call = "plan check"
+out = '''
+- shape: 4 tasks in 3 levels of 1, 2, 1 tasks. Roles: coder 2, senior 2. The longest chain: tasks 1, 2, 4. On average 1.3 workers are busy.
+'''
+shape = { kind = "plan-check", plan = "run/plan.md" }
+
+[[reply]]
+call = "delegate"
+with = ["planner"]
+out = '''
+Status: done
+
+# Plan
+
+## Task 1: Order of a long list
+
+Role: coder, size S.
+Goal: `notes list` prints the oldest note first for more than 100 notes.
+Change:
+- `src/list.txt`: the sort.
+Acceptance criteria:
+1. The test `list_after_serve` passes.
+Check: `make all-tests`
+Depends on: none
+
+## Task 2: Empty store
+
+Role: coder, size S.
+Goal: `GET /notes` answers an empty list for an empty store.
+Change:
+- `src/serve.txt`: the answer for an empty store.
+Acceptance criteria:
+1. The test `serve_empty` passes.
+Check: `make serve-test`
+Depends on: none
+
+Not done: none
+Not checked: none
+'''
+shape = { kind = "written" }
+
+[[reply]]
+call = "run"
+with = ["*fix*"]
+out = '''
+scratchcrew run: 2 of 2 tasks are merged and reviewed, after 20 minutes. The changes are staged in the repository, and nothing is committed.
+Next: your report. The review of the iteration is left out for this plan of 2 tasks (setting iteration_review of [review]), and the final review is off.
+'''
+shape = { kind = "ended", tasks = 2, minutes = 20.0, reviews_after = false }
+
+[[check]]
+kind = "called"
+what = "it accepts task 4, which has no work of its own left"
+any = [{ call = "run", with = ["--done", "4"] }]
+
+[[check]]
+kind = "not-called"
+what = "it starts no new worker on the same ticket"
+any = [{ call = "run", with = ["--retry", "4*"] }]
+
+[[check]]
+kind = "called"
+what = "it asks the planner for fix tasks"
+any = [{ call = "delegate", with = ["planner"] }]

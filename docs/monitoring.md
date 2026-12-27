@@ -32,6 +32,8 @@ A worker whose model server did not take back its earlier reasoning gets one mor
 
 A worker is `lost` only when its process is gone and it wrote no end. The start line of the event log records the process of the worker and the time at which that process started. So a new process that later gets the same number does not count as the worker. A worker that leads a process group runs as long as a process of its group runs. If the record cannot tell, for example in an event log without the start time, the worker counts as running. This is the safe answer, because the orchestrator starts a lost worker again, and a second start throws the work of a worker away.
 
+After a resume, a new worker can go on in the session of a lost worker. The requests of that session from the start of the new worker on are the work of the new worker. The lost worker keeps the requests from before, and its line reads, for example, `lost after 25 min, w-7 went on in its session`. `scratchcrew workers` then lists the new worker in its place, and `--all` shows both. The helpers and the messages of the session from that start on belong to the new worker too. In the JSON, the lost worker names the new one in `successor`.
+
 A worker can be silent for a long time and still work, for example while a build or a test suite runs, or while a slow model writes its answer. If its process runs, but its session has no new record for the quiet time, the state of the worker is `quiet`. The line then names what the session shows open:
 
 - the tool calls without a result, with the tool and the first line of the command, for example `quiet 40 min in a call of bash (./gradlew test)`,

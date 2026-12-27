@@ -81,6 +81,9 @@ pub struct Worker {
     /// The line that told the orchestrator that the model server dropped the earlier reasoning of
     /// the worker, from the end event (`replay.rs`).
     pub(crate) replay_note: Option<String>,
+    /// The start and the id of the later worker that went on in the session of this one, which has
+    /// no end. From that start on, the requests of the session are the work of the later worker.
+    pub(crate) successor: Option<(f64, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -124,6 +127,8 @@ pub struct WorkerView {
     pub replay_note: Option<String>,
     pub last_tools: Vec<String>,
     pub last_request: Option<f64>,
+    /// The worker that went on in the session of this one, which was lost.
+    pub successor: Option<String>,
 }
 
 fn from_events(events: Vec<Line>) -> Vec<Worker> {
@@ -215,12 +220,23 @@ pub const INDEX_COUNTS: [&str; 5] = ["index_lookups", "hand_reads", "index_notes
 
 impl Worker {
     fn ran_at(&self, time: f64) -> bool {
-        time >= self.start - SLACK && time <= self.end.unwrap_or(f64::MAX) + SLACK
+        time >= self.start - SLACK && self.not_after(time)
     }
 
-    /// Its process may run: it wrote no end, and the process of its start is not surely gone.
+    /// Whether a record of its session at `time` is not later than its part of the session. That
+    /// part ends with the end of the worker, or where the worker that went on in its session starts.
+    fn not_after(&self, time: f64) -> bool {
+        match (self.end, &self.successor) {
+            (Some(end), _) => time <= end + SLACK,
+            (None, Some((start, _))) => time < *start,
+            (None, None) => true,
+        }
+    }
+
+    /// Its process may run: it wrote no end, the process of its start is not surely gone, and no
+    /// other worker went on in its session.
     fn alive(&self) -> bool {
-        self.end.is_none() && !self.life.gone()
+        self.end.is_none() && !self.life.gone() && self.successor.is_none()
     }
 }
 
@@ -255,6 +271,18 @@ fn helper(started: &Started, parent: &Worker, session: Option<&Session>) -> Work
         session: Some(started.child.clone()),
         life: if in_turn && !alive { Life::Gone } else { parent.life },
         ..Worker::default()
+    }
+}
+
+/// Names, for each worker without an end, the next worker that has the same session. A run that
+/// finds a worker lost lets a new worker go on in its session, so one session file then holds the
+/// work of both. `workers` is in the order of the starts.
+fn name_successors(workers: &mut [Worker]) {
+    let later = |i: usize, worker: &Worker| workers.iter().skip(i + 1).find(|w| w.session == worker.session).map(|w| (w.start, w.id.clone()));
+    let successors: Vec<Option<(f64, String)>> =
+        workers.iter().enumerate().map(|(i, worker)| if worker.end.is_none() && worker.session.is_some() { later(i, worker) } else { None }).collect();
+    for (worker, successor) in workers.iter_mut().zip(successors) {
+        worker.successor = successor;
     }
 }
 
@@ -398,6 +426,9 @@ impl Workers {
         let files = self.session_files(since - 60.0);
         let mut by_id = self.with_sessions(&mut workers, &files);
         let helpers = files.iter().filter(|(_, name, _)| !is_main(name)).filter_map(|(_, name, file)| Some((name.clone(), self.session(file)?))).collect();
+        // The successors come first: a helper belongs to the worker that had the session at its start.
+        workers.sort_by(|a, b| a.start.total_cmp(&b.start));
+        name_successors(&mut workers);
         add_helpers(&mut workers, &mut by_id, &helpers);
         workers.sort_by(|a, b| a.start.total_cmp(&b.start));
         (workers, by_id)
@@ -459,8 +490,10 @@ impl Workers {
 
     pub fn requests<'a>(worker: &Worker, session: Option<&'a Arc<Session>>) -> Vec<&'a Request> {
         let Some(session) = session else { return Vec::new() };
-        let end = worker.end.unwrap_or(f64::MAX);
-        session.requests.iter().filter(|r| r.done >= worker.start - SLACK && r.sent <= end + SLACK).collect()
+        // No request is open when another worker goes on in the session, so its answer tells whose it
+        // is. Its start can be the time of an earlier step.
+        let time = |r: &Request| if worker.successor.is_some() { r.done } else { r.sent };
+        session.requests.iter().filter(|r| r.done >= worker.start - SLACK && worker.not_after(time(r))).collect()
     }
 
     /// The view of each worker at the time `at`. A wait needs the states of the nested workers, so a
@@ -480,11 +513,8 @@ impl Workers {
         let requests = Self::requests(worker, session);
         let (mut count, mut input, mut output, mut cached) = (requests.len() as u64, 0, 0, 0);
         let (mut busy, mut split) = (0.0, Split::default());
-        let compactions = requests.iter().filter(|r| r.compaction).count();
         for r in &requests {
-            input += r.input;
-            output += r.output;
-            cached += r.cached;
+            (input, output, cached) = (input + r.input, output + r.output, cached + r.cached);
             split.add(r.output, r.thinking);
             busy += (r.done - r.sent).max(0.0);
         }
@@ -496,7 +526,7 @@ impl Workers {
         let last = requests.last();
         let named = requests.iter().rev().find(|r| r.served_model.is_some() || r.served_provider.is_some());
         let context = session.and_then(|s| s.context_window);
-        let (state, end) = state::state_of(worker, session.map(Arc::as_ref), at, wait.is_some(), quiet);
+        let (state, end) = state::state_of(worker, session.map(Arc::as_ref), last.map(|r| r.done), at, wait.is_some(), quiet);
         WorkerView {
             id: worker.id.clone(),
             parent: worker.parent.clone(),
@@ -520,7 +550,7 @@ impl Workers {
             pid: worker.pid,
             run: worker.run.clone(),
             requests: count,
-            compactions,
+            compactions: requests.iter().filter(|r| r.compaction).count(),
             input,
             output,
             cached,
@@ -535,6 +565,7 @@ impl Workers {
             replay_note: worker.replay_note.clone(),
             last_tools: last.map(|r| r.tools.clone()).unwrap_or_default(),
             last_request: last.map(|r| r.done),
+            successor: worker.successor.as_ref().map(|(_, id)| id.clone()),
         }
     }
 
@@ -570,12 +601,11 @@ impl Workers {
         let files = self.session_files(0.0);
         let Some((_, _, file)) = files.iter().find(|(_, name, _)| *name == session.id) else { return Value::Null };
         let Ok(text) = read_session_file(file) else { return Value::Null };
-        let end = worker.end.unwrap_or(f64::MAX) + 1.0;
         let mut list = Vec::new();
         for line in text.lines() {
             let Ok(line) = serde_json::from_str::<crewhand_protocol::session::Line>(line) else { continue };
             let time = seconds(line.time);
-            if time < worker.start - 1.0 || time > end {
+            if time < worker.start - SLACK || !worker.not_after(time) {
                 continue;
             }
             let (who, body) = match line.record {
@@ -659,6 +689,91 @@ mod tests {
 
     fn worker(id: &str, start: f64, end: Option<f64>) -> Worker {
         Worker { id: id.into(), start, end, ..Worker::default() }
+    }
+
+    #[test]
+    fn a_lost_worker_leaves_the_later_requests_of_its_session_to_the_worker_that_goes_on_in_it() {
+        let request = |sent: f64| Request { sent, done: sent + 10.0, output: 100, ..Request::default() };
+        let session = Arc::new(Session {
+            id: "session-1".into(),
+            last: 9_000.0,
+            requests: vec![request(1_100.0), request(1_200.0), request(5_000.0), request(8_990.0)],
+            ..Session::default()
+        });
+        let worker =
+            |id: &str, start: f64, end: Option<f64>, session: &str| Worker { id: id.into(), start, end, session: Some(session.into()), life: Life::Gone, ..Worker::default() };
+        // w-1 was lost at a stop of the run, w-2 went on in its session, and w-3 has another session.
+        let mut workers = vec![worker("w-1", 1_000.0, None, "session-1"), worker("w-3", 1_050.0, None, "session-3"), worker("w-2", 4_000.0, None, "session-1")];
+        name_successors(&mut workers);
+        let successors: Vec<Option<&str>> = workers.iter().map(|w| w.successor.as_ref().map(|(_, id)| id.as_str())).collect();
+        assert_eq!(successors, [Some("w-2"), None, None]);
+        assert_eq!(workers[0].successor.as_ref().map(|(start, _)| *start), Some(4_000.0));
+        let sessions: HashMap<String, Arc<Session>> = [("w-1", &session), ("w-2", &session)].into_iter().map(|(id, s)| (id.to_string(), s.clone())).collect();
+        let views = Workers::views(&workers, &sessions, 9_000.0, Duration::from_secs(600));
+        let (lost, later) = (&views[0], &views[2]);
+        assert_eq!((lost.requests, lost.output, lost.last_request), (2, 200, Some(1_210.0)), "only its own requests");
+        assert_eq!((&lost.state, lost.seconds, lost.successor.as_deref()), (&WorkerState::Lost, 210.0, Some("w-2")), "it lived until its last answer");
+        assert_eq!((later.requests, later.output, later.last_request), (2, 200, Some(9_000.0)));
+        // A request whose step started before the stop, and whose answer came to the later worker, is of that worker.
+        let late = Arc::new(Session { requests: vec![Request { sent: 1_200.0, done: 4_100.0, ..Request::default() }], ..Session::default() });
+        assert_eq!((Workers::requests(&workers[0], Some(&late)).len(), Workers::requests(&workers[2], Some(&late)).len()), (0, 1));
+        // The helpers of the session after that start are below the later worker, and so is a third worker.
+        let started = |child: &str, time: f64| Started { child: child.into(), time, tool: "start_scout".into() };
+        let with_helpers = Arc::new(Session { helpers: vec![started("a", 1_150.0), started("b", 5_000.0)], ..Session::default() });
+        let mut by_id: HashMap<String, Arc<Session>> = [("w-1", &with_helpers), ("w-2", &with_helpers)].into_iter().map(|(id, s)| (id.to_string(), s.clone())).collect();
+        let mut chain = vec![workers[0].clone(), workers[2].clone(), worker("w-4", 7_000.0, None, "session-1")];
+        name_successors(&mut chain);
+        assert_eq!(chain.iter().map(|w| w.successor.as_ref().map(|(start, _)| *start)).collect::<Vec<_>>(), [Some(4_000.0), Some(7_000.0), None]);
+        add_helpers(&mut chain, &mut by_id, &HashMap::new());
+        let parents: Vec<(&str, Option<&str>)> = chain.iter().filter(|w| w.helper).map(|w| (w.id.as_str(), w.parent.as_deref())).collect();
+        assert_eq!(parents, [("h-a", Some("w-1")), ("h-b", Some("w-2"))]);
+        assert!(!chain[0].alive() && !Worker { life: Life::Unknown, ..chain[0].clone() }.alive(), "a worker that gave its session away does not run");
+        // A worker with an end keeps its own bound, and a worker that is alone in its session keeps each request.
+        let mut ended = vec![worker("w-1", 1_000.0, Some(1_300.0), "session-1"), worker("w-2", 4_000.0, None, "session-1")];
+        name_successors(&mut ended);
+        assert!(ended.iter().all(|w| w.successor.is_none()), "an end is the bound of a worker that has one");
+        let mut alone = vec![worker("w-1", 1_000.0, None, "session-1")];
+        name_successors(&mut alone);
+        assert_eq!(Workers::requests(&alone[0], Some(&session)).len(), 4);
+    }
+
+    #[test]
+    fn the_reader_gives_a_resumed_session_to_the_worker_that_went_on_in_it() {
+        let dir = Folder::new("scratchcrew-workers-resumed");
+        let folder = dir.join("sessions/--w--/session-1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let user = |time: u64, text: &str| format!(r#"{{"seq":1,"type":"user/message","time":{time},"data":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let answer = |time: u64, output: u64| {
+            format!(
+                r#"{{"seq":1,"type":"step/start","time":{},"data":{{"turn":1,"step":1}}}}
+{{"seq":1,"type":"assistant/message","time":{time},"data":{{"usage":{{"inputTokens":5,"outputTokens":{output}}},"message":{{"content":[{{"type":"text","text":"answer {output}"}}]}}}}}}"#,
+                time - 1000
+            )
+        };
+        let lines = [
+            r#"{"type":"session","version":4,"id":"session-1","createdAt":1000000,"cwd":"/w/coder-AbC121","isSeeded":false,"delegationDepth":0,"labels":{"role":"coder"}}"#
+                .to_string(),
+            user(1_000_500, "the mark-of-w-1 and the task"),
+            answer(1_002_000, 100),
+            user(2_000_500, "go on with the task"),
+            answer(2_002_000, 40),
+        ];
+        std::fs::write(folder.join("session.v4.jsonl"), lines.join("\n")).unwrap();
+        // The first worker is found by its mark. The second one names the session at its start.
+        let events = [
+            r#"{"time":1000,"event":"start","id":"w-1","role":"coder","model":"m","mark":"mark-of-w-1"}"#,
+            r#"{"time":2000,"event":"start","id":"w-2","role":"coder","model":"m","session":"session-1"}"#,
+        ];
+        std::fs::write(dir.join("events.jsonl"), events.join("\n") + "\n").unwrap();
+        let reader = Workers::new(Some(dir.join("events.jsonl")), dir.join("sessions"), Some(0.0), state::QUIET);
+        let (workers, sessions) = reader.workers();
+        let views = Workers::views(&workers, &sessions, 2_100.0, state::QUIET);
+        let shown: Vec<(&str, &WorkerState, u64, u64, Option<f64>, Option<&str>)> =
+            views.iter().map(|v| (v.id.as_str(), &v.state, v.requests, v.output, v.last_request, v.successor.as_deref())).collect();
+        assert_eq!(shown, [("w-1", &WorkerState::Lost, 1, 100, Some(1_002.0), Some("w-2")), ("w-2", &WorkerState::Running, 1, 40, Some(2_002.0), None)]);
+        let messages = |id: &str| reader.find(id, true).unwrap().1.to_string();
+        assert!(messages("w-1").contains("answer 100") && !messages("w-1").contains("go on") && !messages("w-1").contains("answer 40"), "{}", messages("w-1"));
+        assert!(messages("w-2").contains("go on") && messages("w-2").contains("answer 40") && !messages("w-2").contains("answer 100"), "{}", messages("w-2"));
     }
 
     #[test]

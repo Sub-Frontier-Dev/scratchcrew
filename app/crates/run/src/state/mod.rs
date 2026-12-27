@@ -162,6 +162,9 @@ pub struct Task {
     pub in_session: bool,
     /// The next worker starts in a new work tree, after a merge conflict.
     pub new_tree: bool,
+    /// The orchestrator gave the task one more try. Before its new worker starts, the work that
+    /// other tasks merged since comes into its work tree, as the try often waits for that work.
+    pub refresh_tree: bool,
     pub worktree: Option<PathBuf>,
     pub session: Option<String>,
     pub worker: Option<String>,
@@ -535,6 +538,19 @@ impl Task {
         self.fix(note, Cause::Merge, reason)
     }
 
+    /// The work of other tasks came into the work tree before the new worker of a retry, which
+    /// starts with `note` and resolves the conflict markers in `files`.
+    pub fn tree_refreshed(&mut self, theirs: String, files: Vec<String>, note: &str, notes: &Notes) {
+        self.start = Some(theirs);
+        (self.merged, self.base_moved, self.refresh_tree) = (None, None, false);
+        let note = if files.is_empty() { note.to_string() } else { notes.base_conflict(note, &files) };
+        self.note = Some(match self.note.take() {
+            Some(earlier) => format!("{earlier}\n\n{note}"),
+            None => note,
+        });
+        self.conflicts.extend(files);
+    }
+
     pub fn markers_left(&mut self, files: Vec<String>, notes: &Notes) -> Effect {
         if !self.can_resolve() {
             self.new_tree = true;
@@ -685,6 +701,7 @@ impl Task {
             self.session = None;
             self.new_tree = false;
         }
+        self.refresh_tree = self.worktree.is_some();
         if let Some(earlier) = &self.note {
             text.push_str("\n\nThe last note to a worker of this task:\n\n");
             text.push_str(earlier);

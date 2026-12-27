@@ -34,7 +34,36 @@ impl Runner<'_> {
         self.children.insert(n, child);
     }
 
+    /// Before the new worker of a retry: the work that other tasks merged since comes into the work
+    /// tree of task `n`. False if the merge failed, so that no worker starts.
+    fn refresh_for_retry(&mut self, n: u64) -> Result<bool> {
+        let task = self.state.of(n);
+        let Some(tree) = task.worktree.clone().filter(|tree| task.refresh_tree && tree.exists()) else { return Ok(true) };
+        match self.bring_merged_work(n, &tree) {
+            Ok(None) => self.task(n).refresh_tree = false,
+            Ok(Some((theirs, files))) => {
+                let note = scratchcrew_base::prompts::note(&self.config.worker_dir, "retry-merged-work", "")?;
+                let conflict = if files.is_empty() { String::new() } else { format!(", with a conflict in {}", files.join(" ")) };
+                self.log(&format!("task {n}: merged the work of other tasks into its work tree before its new worker{conflict}"));
+                let notes = self.notes.clone();
+                self.task(n).tree_refreshed(theirs, files, &note, &notes);
+            }
+            Err(e) => {
+                let before = self.state.of(n).state;
+                let why = format!("the merge of the work of other tasks into its work tree failed: {e:#}");
+                let reviews = self.config.review.task_reviews;
+                let effect = self.task(n).merge_ended(Err(why), reviews);
+                self.after(n, before, effect);
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn start_worker(&mut self, n: u64, kind: Kind, model: Option<String>) -> Result<()> {
+        if !self.refresh_for_retry(n)? {
+            return Ok(());
+        }
         let (k, out, err, result) = self.files(n, if kind == Kind::Fix { "fix" } else { "work" });
         let id = format!("w-{}-r{k}", scratchcrew_base::clock::now_secs());
         let task = self.state.of(n).clone();

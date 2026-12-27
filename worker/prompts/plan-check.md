@@ -39,11 +39,13 @@ Task {NUMBER} reads {WHAT}, which only task {NAMES} writes, and task {NUMBER} do
 <!-- part check-the-plan-has-no-section-2 -->
 The plan has no section `## {SPECIFICATION}` that names a file in code marks. Name each file of the specification there, with its path in the repository or in the folder of the goal, such as `docs/spec.md`. Every task gets the section `## {SPECIFICATION}`, so that its worker can read the part of the specification that its task touches.
 <!-- part check-the-plan-has-no-task -->
-The plan has no task with the line `Acceptance tests: yes`. Add one, as the planning method says: it depends only on the base, its worker writes acceptance tests from the specification alone, apart from the unit tests, and the end task depends on it and runs them.
+The plan has no task with the line `Acceptance tests: yes`. Add one, as the planning method says: it depends only on the base, its worker writes acceptance tests from the specification alone, apart from the unit tests, and the join depends on it and runs them, or the end task of a plan without a join.
 <!-- part check-task-has-the-line-acceptance -->
 Task {NUMBER} has the line `Acceptance tests: yes`, but it depends on task {OTHER}. It depends only on the base, so that its tests come from the specification and not from an implementation.
 <!-- part check-no-task-depends-on-task -->
-No task depends on task {NUMBER}, so nothing runs its acceptance tests. Let the end task depend on it and run them in its `Check`.
+No task depends on task {NUMBER}, so nothing runs its acceptance tests. Let the join depend on it and run them in its `Check`, or the end task of a plan without a join.
+<!-- part check-no-join-depends-on-task -->
+No join depends on task {NUMBER}, so its acceptance tests run for the first time in a task that cannot fix a scenario. Let the last join depend on it and on every part that the scenarios use, directly or through an earlier join, and run the acceptance tests in its `Check`.
 <!-- part check-the-plan-has-no-task-2 -->
 The plan has no task with the line `User documentation: yes`. Add one, as the planning method says: beside the end task, its worker writes the document that a user reads first, with each setting and the commands that start each thing that ships.
 <!-- part check-target-given-up -->

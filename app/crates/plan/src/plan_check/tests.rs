@@ -316,6 +316,16 @@ fn a_plan_of_a_goal_has_acceptance_tests_beside_the_fan_out_that_a_later_task_ru
     assert!(late.len() == 1 && late[0].starts_with("Task 3 has the line `Acceptance tests: yes`, but it depends on task 2"), "{late:?}");
     let unrun = errors(&plan("Acceptance tests: yes\nDepends on: 1").replace("Depends on: 2, 3", "Depends on: 2"), checklist);
     assert!(unrun.len() == 1 && unrun[0].starts_with("No task depends on task 3"), "{unrun:?}");
+    // A join is the first task on the real parts, and only it can fix a scenario.
+    let join = |depends: &str| plan("Acceptance tests: yes\nDepends on: 1").replace("## Task 4: End", &format!("## Task 4: Join\n\nRole: senior\n{depends}\n\n## Task 5: End"));
+    assert!(errors(&join("Depends on: 2, 3\nJoins: 2, 3"), checklist).is_empty());
+    for beside in ["Depends on: 2\nJoins: 2", "Depends on: 1, 2\nJoins: 2"] {
+        let beside = errors(&join(beside), checklist);
+        assert!(beside.len() == 1 && beside[0].starts_with("No join depends on task 3"), "the end task runs them, and no join: {beside:?}");
+    }
+    assert!(check(&join("Depends on: 2\nJoins: 2"), checklist, &shipped()).tickets.contains(&4), "the correction asks for the ticket of the join");
+    let two = join("Depends on: 2\nJoins: 2").replace("## Task 5: End", "## Task 5: Last join\n\nRole: senior\nDepends on: 3, 4\nJoins: 3, 4\n\n## Task 6: End");
+    assert!(errors(&two, checklist).is_empty(), "one join of several is enough");
     // A plan of fixes has no base, and a check without a checklist judges no goal.
     assert!(errors(&plan("Depends on: 1").replace("Base: yes\n", ""), checklist).is_empty());
     assert!(errors(&plan("Depends on: 1"), None).is_empty());

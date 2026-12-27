@@ -30,7 +30,7 @@ For a plan with many parts, cut it in this shape:
 - many small tasks that depend only on the base and test against fakes,
 - beside them, one task that writes the acceptance tests from the specification,
 - one task for the user documentation, beside the join and the end task,
-- a join at the end, then the end task.
+- a join at the end, which depends on the parts and on the task of the acceptance tests, then the end task.
 
 A spike is a short senior task that checks facts. It can also start without a dependency.
 

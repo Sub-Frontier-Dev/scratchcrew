@@ -37,12 +37,19 @@ impl Runner<'_> {
     /// Before the new worker of a retry: the work that other tasks merged since comes into the work
     /// tree of task `n`. False if the merge failed, so that no worker starts.
     fn refresh_for_retry(&mut self, n: u64) -> Result<bool> {
-        let task = self.state.of(n);
-        let Some(tree) = task.worktree.clone().filter(|tree| task.refresh_tree && tree.exists()) else { return Ok(true) };
+        if !self.state.of(n).refresh_tree {
+            return Ok(true);
+        }
+        let Some(tree) = self.state.of(n).worktree.clone().filter(|tree| tree.exists()) else {
+            // No tree is left to bring the work into, and a later fix of the task must not ask for it.
+            self.task(n).refresh_tree = false;
+            return Ok(true);
+        };
+        // The note is read before the merge, so that a missing note leaves the tree as it is.
+        let note = scratchcrew_base::prompts::note(&self.config.worker_dir, "retry-merged-work", "")?;
         match self.bring_merged_work(n, &tree) {
             Ok(None) => self.task(n).refresh_tree = false,
             Ok(Some((theirs, files))) => {
-                let note = scratchcrew_base::prompts::note(&self.config.worker_dir, "retry-merged-work", "")?;
                 let conflict = if files.is_empty() { String::new() } else { format!(", with a conflict in {}", files.join(" ")) };
                 self.log(&format!("task {n}: merged the work of other tasks into its work tree before its new worker{conflict}"));
                 let notes = self.notes.clone();

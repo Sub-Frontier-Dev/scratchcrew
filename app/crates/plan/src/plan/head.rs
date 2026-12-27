@@ -78,8 +78,9 @@ fn cleaned(plan: &str) -> (String, Option<LeftOut>) {
     let Some(head) = all.first().filter(|first| first.heading == Heading::Start && !kept_tickets.is_empty()) else { return (plan.to_string(), None) };
     let status = report::status_line(head.text);
     let lines: Vec<&str> = head.text.lines().filter(|line| !line.trim().is_empty()).collect();
-    // A cut ticket can hold comments that look like a title, so only the last line beside the Status line is one.
-    let title = lines.iter().copied().rfind(|line| Some(*line) != status).filter(|line| line.starts_with("# "));
+    // A cut ticket can hold comments that look like a title, so only the first or the last line beside the Status line is one.
+    let beside: Vec<&str> = lines.iter().copied().filter(|line| Some(*line) != status).collect();
+    let title = [beside.first(), beside.last()].into_iter().flatten().copied().find(|line| line.starts_with("# "));
     let (kept, gone): (Vec<&str>, Vec<&str>) = lines.into_iter().partition(|line| Some(*line) == status || Some(*line) == title);
     let Some(first) = gone.first() else { return (plan.to_string(), None) };
     let hidden = gone.iter().filter_map(|line| heading_of(line)).filter_map(task_number).filter(|number| !kept_tickets.contains(number)).collect();
@@ -106,7 +107,8 @@ mod tests {
                 2,
                 "All errors are fixed.",
             ),
-            ("an introduction below the title", "Status: done\n\n# Plan\n\nIt has one task.\n", "Status: done\n\n", 2, "# Plan"),
+            ("an introduction below the title", "Status: done\n\n# Plan\n\nIt has one task.\n", "Status: done\n\n# Plan\n\n", 1, "It has one task."),
+            ("a comment of a cut ticket in the middle", "The rest:\n# start\n./run\n", "", 3, "The rest:"),
             ("a part of a table", "| C1 | a |\n| C2 | b |\n", "", 2, "| C1 | a |"),
         ];
         for (name, head, kept, lines, first) in cases {

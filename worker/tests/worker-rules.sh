@@ -40,12 +40,12 @@ grep -q 'its session goes on (resume 1 of 3)' "$dir/err" || fail "no resume note
 
 # A report that the length limit cut is no report: the worker writes it again, or fails and says that it is partial.
 printf '## Task\n\nCUT-REPORT: report.\n' >"$dir/cut.md"
-out=$(run coder "$dir/cut.md" SCRATCHCREW_QUICK_END=0 2>"$dir/err") || fail "a worker with a cut report failed: $(tail -3 "$dir/err")"
+out=$(run coder "$dir/cut.md" 2>"$dir/err") || fail "a worker with a cut report failed: $(tail -3 "$dir/err")"
 grep -q '^The whole report' <<<"$out" && ! grep -q 'The first half' <<<"$out" || fail "the report written again is not the report: $out"
-grep -q 'no whole report, so its session goes on (resume 1 of 3)' "$dir/err" || fail "the cut report did not go back: $(tail -3 "$dir/err")"
+grep -q 'no whole report, so its session goes on (resume 1 of 3)' "$dir/err" && ! grep -q '(try 2 of 3)' "$dir/err" || fail "the cut report did not go back: $(tail -3 "$dir/err")"
 printf '## Task\n\nCUT-REPORT CUT-ALWAYS: report.\n' >"$dir/cut-always.md"
 status=0
-out=$(run coder "$dir/cut-always.md" SCRATCHCREW_QUICK_END=0 RESULT="$dir/cut.json" 2>"$dir/err") || status=$?
+out=$(run coder "$dir/cut-always.md" RESULT="$dir/cut.json" 2>"$dir/err") || status=$?
 [ "$status" = 3 ] || fail "a worker whose report stays cut ended with status $status: $(tail -3 "$dir/err")"
 [ "$(grep -m 1 '^Status:' <<<"$out")" = 'Status: partial' ] && grep -q 'The first half' <<<"$out" || fail "the cut report does not say that it is partial: $out"
 grep -q '"status":"partial","done":false' "$dir/cut.json" || fail "the result file does not say that the report is partial: $(cat "$dir/cut.json")"

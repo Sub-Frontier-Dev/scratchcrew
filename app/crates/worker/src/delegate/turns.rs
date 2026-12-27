@@ -160,6 +160,8 @@ fn call_as_text(report: &str) -> Option<&str> {
 pub(super) struct Session<'a> {
     harness: &'a Harness<'a>,
     role: &'a str,
+    /// The folder of the notes.
+    worker_dir: &'a Path,
     pub id: Option<String>,
     pub status: i32,
     pub report: String,
@@ -184,8 +186,9 @@ impl<'a> Session<'a> {
                 break turn;
             }
             eprintln!("the {role} worker ended without a {} after {} s with status {} (try {tries} of {STARTS})", turn.lacks(), turn.time.as_secs(), turn.status);
-            // A turn that a note of the orchestrator stopped goes on in its session.
-            if tries == STARTS || turn.time >= settings.quick_end || harness.run.stop_note().exists() {
+            // A turn that a note of the orchestrator stopped goes on in its session. So does one with a
+            // cut report: the work is done, and the same prompt would lead to the same long report.
+            if turn.cut || tries == STARTS || turn.time >= settings.quick_end || harness.run.stop_note().exists() {
                 if turn.status == 0 {
                     turn.status = NO_REPORT;
                 }
@@ -204,12 +207,16 @@ impl<'a> Session<'a> {
             ),
             (Some(_), None) => {}
         }
-        Ok(Session { harness, role, id, status: turn.status, report: turn.report, cut: turn.cut, server: turn.server, replay: turn.replay })
+        Ok(Session { harness, role, worker_dir: &worker.worker_dir, id, status: turn.status, report: turn.report, cut: turn.cut, server: turn.server, replay: turn.replay })
     }
 
-    /// Sends one more message to the session. Its answer becomes the report. False: there is no
-    /// session, or the turn ended with an error.
+    /// Sends one more message to the session. Its answer becomes the report, and a cut one is asked
+    /// for again. False: there is no session, or the turn ended with an error.
     pub(crate) fn go_on(&mut self, message: &str) -> Result<bool> {
+        Ok(self.send(message)? || (self.cut && self.resume()?))
+    }
+
+    fn send(&mut self, message: &str) -> Result<bool> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
         (self.status, self.report, self.cut, self.server) = (turn.status, turn.report, turn.cut, turn.server);
@@ -219,9 +226,7 @@ impl<'a> Session<'a> {
 
     /// Asks the session until it has a report, or until the tries are used up.
     pub(crate) fn keep_going(&mut self, worker: &Worker) -> Result<()> {
-        self.resume(worker)?;
-        self.nudge(worker)?;
-        self.ask_for_report(worker)?;
+        self.ask_until_whole()?;
         if self.cut {
             // Each reader of the report finds this Status line first, not the one of the cut report.
             self.report = note(&worker.worker_dir, "report-not-whole", &self.report)? + "\n";
@@ -229,33 +234,45 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    fn ask_until_whole(&mut self) -> Result<()> {
+        self.resume()?;
+        self.nudge()?;
+        self.ask_for_report()
+    }
+
     /// A malformed tool call ends crewhand with an error, also after a long time of real work. A note of
     /// the orchestrator (`scratchcrew worker ID --note`) stops a turn too, and is then the next message.
-    /// A worker whose report was cut writes it again.
-    fn resume(&mut self, worker: &Worker) -> Result<()> {
+    /// A worker whose report was cut writes it again. True if the last turn ended well. If no turn
+    /// brings a report, the last part of one stays.
+    fn resume(&mut self) -> Result<bool> {
+        let mut part = None;
         for resume in 1..=RESUMES {
             let turn = Turn { status: self.status, report: self.report.clone(), cut: self.cut, time: Duration::ZERO, server: None, replay: None };
             if self.status == 0 || self.id.is_none() || !turn.broke_off() {
-                return Ok(());
+                break;
             }
             eprintln!("the {} worker ended with status {} and no {}, so its session goes on (resume {resume} of {RESUMES})", self.role, self.status, turn.lacks());
-            let message = match worker.run.take_stop_note() {
+            part = Some(turn.report).filter(|report| !report.trim().is_empty()).or(part);
+            let message = match self.harness.run.take_stop_note() {
                 Some(note) => note,
-                None => note(&worker.worker_dir, if self.cut { "report-cut" } else { "resume" }, "")?,
+                None => note(self.worker_dir, if self.cut { "report-cut" } else { "resume" }, "")?,
             };
-            self.go_on(&message)?;
+            self.send(&message)?;
             if self.status == 0 && self.report.trim().is_empty() {
                 self.status = NO_REPORT;
             }
         }
-        Ok(())
+        if let Some(part) = part.filter(|_| self.report.trim().is_empty()) {
+            (self.report, self.cut) = (part, true);
+        }
+        Ok(self.status == 0)
     }
 
-    fn nudge(&mut self, worker: &Worker) -> Result<()> {
+    fn nudge(&mut self) -> Result<()> {
         for nudge in 1..=NUDGES {
             let Some(name) = call_as_text(&self.report).filter(|_| self.status == 0) else { return Ok(()) };
             eprintln!("the {} worker wrote a tool call as text (nudge {nudge} of {NUDGES})", self.role);
-            let message = note(&worker.worker_dir, "tool-as-text", name)?;
+            let message = note(self.worker_dir, "tool-as-text", name)?;
             if !self.go_on(&message)? {
                 return Ok(());
             }
@@ -265,14 +282,16 @@ impl<'a> Session<'a> {
 
     /// A late message, such as a note on the result of a helper, can come after the report. The
     /// worker gets one chance to repeat it.
-    fn ask_for_report(&mut self, worker: &Worker) -> Result<()> {
+    fn ask_for_report(&mut self) -> Result<()> {
         if self.status != 0 || self.report.trim().is_empty() || report::has_status(&self.report) {
             return Ok(());
         }
         eprintln!("the {} worker ended without a Status line, so it is asked for its report again", self.role);
         let before = self.report.clone();
-        let message = note(&worker.worker_dir, "report-gate", "")?;
-        if !self.go_on(&message)? || self.report.trim().is_empty() {
+        let message = note(self.worker_dir, "report-gate", "")?;
+        let answered = self.go_on(&message)?;
+        // A part of the report says more than the message before it, which is no report.
+        if !self.cut && (!answered || self.report.trim().is_empty()) {
             self.keep(before);
         }
         Ok(())
@@ -311,6 +330,72 @@ mod tests {
         assert_eq!((whole.status, whole.cut, whole.broke_off()), (0, false, false), "an outcome without the field");
         let late = Turn { status: LIMIT_REACHED, ..ended(r#"{"status":"completed","report":"half","report_cut":true}"#, 0) };
         assert!(!late.broke_off(), "the hard limit stays a real result");
+    }
+
+    /// The end of one scripted turn: its report, and whether it is cut. None: a turn that fails.
+    type Scripted = Option<(&'static str, bool)>;
+
+    /// A session whose turns end as `turns` say, in their order. `ask` drives it after its first turn.
+    /// Gives its status, its report and the messages that it got.
+    fn scripted(turns: &[Scripted], ask: impl Fn(&mut Session)) -> (i32, String, bool, Vec<String>) {
+        let folder = Folder::new("scratchcrew-session");
+        for (n, turn) in turns.iter().enumerate() {
+            let outcome = match turn {
+                Some((report, cut)) => serde_json::json!({"status": "completed", "report": report, "report_cut": cut}),
+                None => serde_json::json!({"status": "malformed", "report": ""}),
+            };
+            std::fs::write(folder.join(format!("turn-{n}")), outcome.to_string()).unwrap();
+        }
+        let script = "n=$(ls | grep -c '^message-'); cat >message-$n; cat turn-$n; ! grep -q malformed turn-$n";
+        let launch = Launch { program: "sh".into(), args: vec!["-c".into(), script.into()], resume: "--resume".into() };
+        let run_folder = Folder::new("scratchcrew-session-run");
+        let (vars, run, left) = (Vars::default(), RunDir(run_folder.to_path_buf()), Leftovers::default());
+        let harness = Harness { launch: &launch, vars: &vars, work: &folder, run: &run, limit: None, left: &left };
+        let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
+        let mut session =
+            Session { harness: &harness, role: "coder", worker_dir: &worker_dir, id: Some("s".into()), status: 0, report: String::new(), cut: false, server: None, replay: None };
+        session.send("the task").unwrap();
+        ask(&mut session);
+        let messages = (1..turns.len()).filter_map(|n| std::fs::read_to_string(folder.join(format!("message-{n}"))).ok()).collect();
+        (session.status, session.report.clone(), session.cut, messages)
+    }
+
+    #[test]
+    fn a_cut_report_is_asked_for_again_wherever_it_comes_and_its_last_part_stays() {
+        let (half, whole) = (Some(("Status: done\n\nHalf", true)), Some(("Status: done\n\nWhole", false)));
+        let (empty, call, no_status) = (Some(("", false)), Some(("<function name=\"bash\">", false)), Some(("The helper agrees.", false)));
+        let cases: [(&str, &[Scripted], i32, &str, bool); 8] = [
+            ("the first report", &[half, whole], 0, "Status: done\n\nWhole\n", false),
+            ("each report", &[half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
+            ("a cut report and then nothing", &[half, empty, empty, empty], NO_REPORT, "Status: done\n\nHalf\n", true),
+            ("a cut report and then errors", &[half, None, None, None], 1, "Status: done\n\nHalf\n", true),
+            ("a cut without a text and then nothing", &[Some(("", true)), empty, empty, empty], NO_REPORT, "", false),
+            ("the answer to a nudge", &[call, half, whole], 0, "Status: done\n\nWhole\n", false),
+            ("the answer of the report gate", &[no_status, half, whole], 0, "Status: done\n\nWhole\n", false),
+            ("each answer of the report gate", &[no_status, half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
+        ];
+        for (name, turns, status, report, cut) in cases {
+            let (got_status, got_report, got_cut, messages) = scripted(turns, |session| session.ask_until_whole().unwrap());
+            assert_eq!((got_status, got_report.as_str(), got_cut), (status, report, cut), "{name}");
+            assert_eq!(messages.len(), turns.len() - 1, "{name}: each turn ran");
+            let after_cut = turns.iter().position(|turn| turn.is_some_and(|(_, cut)| cut)).unwrap();
+            assert!(messages[after_cut].starts_with("Your report reached the length limit"), "{name}: {}", messages[after_cut]);
+        }
+    }
+
+    /// As the review loop and the automatic checks do: a message, and the earlier report if no new one comes.
+    #[test]
+    fn a_cut_answer_to_a_review_is_asked_for_again_before_the_earlier_report_stays() {
+        let (first, half, fixed) = (Some(("Status: done\n\nFirst", false)), Some(("Status: done\n\nHalf", true)), Some(("Status: done\n\nFixed", false)));
+        for (turns, report) in [(vec![first, half, fixed], "Status: done\n\nFixed\n"), (vec![first, half, half, half, half], "Status: done\n\nFirst\n")] {
+            let (status, got, cut, _) = scripted(&turns, |session| {
+                let before = session.report.clone();
+                if !session.go_on("Fix the findings.").unwrap() {
+                    session.keep(before);
+                }
+            });
+            assert_eq!((status, got.as_str(), cut), (0, report, false));
+        }
     }
 
     #[test]

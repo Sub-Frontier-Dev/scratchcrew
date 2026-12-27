@@ -46,7 +46,7 @@ enum Way {
 /// The work that the review read, and the command that proves it.
 #[derive(Debug)]
 pub enum Work<'a> {
-    /// The work of a plan. Without a command, the check of the last task of the plan proves the
+    /// The work of a plan. Without a command, the check of the last task that has one proves the
     /// whole work, after the checks of the tasks whose files the findings name.
     Plan { file: &'a Path, text: String, check: Option<&'a str> },
     /// Work without a plan, such as the one task of a small goal. Only the caller knows its proof.
@@ -143,15 +143,63 @@ fn planned(config: &Config, report: &Path, review: &str, proof: &str, proofs: &P
     let step = prompts.get("step", &[("FIELDS", fields().trim_end()), ("CHECK", &code_marks::wrap(proof)), ("REPORT", review.trim())]);
     let answer = ask(&step_file(report, "fix-tasks", &step)?, None)?;
     let noted = PlanSession::of_answer(&answer).context("the planner named no session, so its plan cannot be corrected in it")?;
+    let marks = PlanMarks { session: Some(noted.with_goal(report)), rounds: 0, parts: None };
+    // A request for corrections asks for a plan, and a planner with a question then guesses the answer.
+    let with_question = |answer: &str| Fixes { text: marks.below(&written(answer), ""), fit: false };
+    if report_blocked(&answer) {
+        return Ok(with_question(&answer));
+    }
     let check = |plan: &str| {
         let mut found = plan_check::check(plan, None, texts);
+        check_last_task(plan, proof, &prompts, &mut found);
         proofs.check_given(plan, &mut found);
         (found, Vec::new())
     };
-    let (plan, found, _) = corrected(config, report, written(&answer), &noted.id, &check, ask)?;
-    let fit = found.errors.is_empty() && !report_blocked(&plan);
-    let marks = PlanMarks { session: Some(noted.with_goal(report)), rounds: 0, parts: None };
-    Ok(Fixes { text: marks.below(&plan, &found.section(texts)), fit })
+    let mut blocked = None;
+    let mut correct = |task: &Path, session: Option<&str>| {
+        let answer = ask(task, session)?;
+        if !report_blocked(&answer) {
+            return Ok(answer);
+        }
+        blocked = Some(answer);
+        // An answer without a section ends the rounds.
+        Ok(String::new())
+    };
+    let (plan, found, _) = corrected(config, report, written(&answer), &noted.id, &check, &mut correct)?;
+    Ok(match blocked {
+        Some(answer) => with_question(&answer),
+        None => Fixes { text: marks.below(&plan, &found.section(texts)), fit: found.errors.is_empty() },
+    })
+}
+
+/// The rule of the last fix task: it depends on each other task and runs `proof`, so that the
+/// command proves the work with every fix.
+fn check_last_task(text: &str, proof: &str, prompts: &Parts, found: &mut plan_check::Findings) {
+    let tasks = plan::parse_plan(text);
+    let Some(last) = tasks.iter().max_by_key(|task| task.number) else { return };
+    let number = last.number.to_string();
+    if !last.check.given().is_some_and(|command| ends_with_proof(command, proof)) {
+        found.errors.push(prompts.get("last-task-check", &[("N", &number), ("CHECK", &code_marks::wrap(proof))]));
+        found.tickets.insert(last.number);
+    }
+    let before = plan::graph(&tasks).ancestors(last.number);
+    let missing: Vec<String> = tasks.iter().map(|task| task.number).filter(|n| *n != last.number && !before.contains(n)).map(|n| n.to_string()).collect();
+    if !missing.is_empty() {
+        found.errors.push(prompts.get("last-task-depends", &[("N", &number), ("MISSING", &missing.join(", "))]));
+        found.tickets.insert(last.number);
+    }
+}
+
+/// True if `command` fails whenever `proof` fails: it is `proof`, or `proof` stands at its end after
+/// an `&&`. There, a `proof` of several commands needs parentheses, because an `||` or a `;` of it
+/// would else take in what stands before it.
+fn ends_with_proof(command: &str, proof: &str) -> bool {
+    let (command, proof) = (command.trim(), proof.trim());
+    let after_and = |own: &str| own.trim_end().ends_with("&&");
+    let one_command = !["||", ";", "\n"].iter().any(|separator| proof.contains(separator));
+    command == proof
+        || command.strip_suffix(&format!("( {proof} )")).is_some_and(|own| own.is_empty() || after_and(own))
+        || (one_command && command.strip_suffix(proof).is_some_and(after_and))
 }
 
 /// The way for the findings of the text `review` of `report` on `work` in `repository`.
@@ -334,6 +382,16 @@ mod tests {
         )
     }
 
+    /// The last ticket of three: it depends on the others and runs the proof after its own check.
+    fn last() -> String {
+        ticket(3, "src/3.txt", "SPEC.md", "", "Task 1, Task 2").replace("`make fix3`", "`( make fix3 ) && ( make all )`")
+    }
+
+    /// The plan of one ticket, which runs the proof.
+    fn alone() -> String {
+        format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none").replace("`make fix1`", "`make all`"))
+    }
+
     fn proofs() -> Proofs<'static> {
         Proofs::new(Default::default(), &|_, _| Ok(crate::plan_facts::Outcome { status: 1, stopped: false, output: "no such tool".into() }))
     }
@@ -373,15 +431,24 @@ mod tests {
                 "## Facts to prove\n\nnone\n".into(),
                 "- error: The fact `the tool is there` does not hold here",
             ),
+            ("a last task without the proof", good(1) + &good(2) + &last().replace(" && ( make all )", ""), last(), "- error: Task 3 is the last task"),
+            ("a last task with another command", good(1) + &good(2) + &last().replace("( make all )", "make all-fast"), last(), "- error: Task 3 is the last task"),
+            (
+                "a last task beside another",
+                good(1) + &good(2) + &last().replace("Task 1, Task 2", "Task 1"),
+                last(),
+                "- error: Task 3 is the last task, but it does not depend on these tasks: 2.",
+            ),
         ];
         for (name, first, correction, error) in cases {
-            let first = format!("{HEAD}{first}");
+            let end = if first.contains("## Task 3") { String::new() } else { last() };
+            let first = format!("{HEAD}{first}{end}");
             let (fixes, texts, sessions) = plan_with(&first, &correction);
             assert_eq!(sessions, [None, Some("session-f".to_string())], "{name}: one round, in the session of the plan");
             assert!(texts[1].contains(error), "{name}: {}", texts[1]);
             assert!(fixes.fit && !fixes.text.contains("- error"), "{name}: {}", fixes.text);
             assert_eq!(plan_check::check(&fixes.text, None, &Texts::built_in()).errors, Vec::<String>::new(), "{name}");
-            assert_eq!(plan::parse_plan(&fixes.text).len(), 2, "{name}: the ticket without an error stays");
+            assert_eq!(plan::parse_plan(&fixes.text).len(), 3, "{name}: the ticket without an error stays");
             // A planner that keeps the errors gets two rounds, and the plan is not fit to run.
             let (fixes, texts, _) = plan_with(&first, &first);
             assert_eq!(texts.len(), 3, "{name}: two rounds of corrections");
@@ -393,9 +460,48 @@ mod tests {
     fn a_planner_that_is_blocked_gives_no_plan_to_run_and_its_question_comes_out() {
         let question = "Which of the two orders is right?";
         let task = ticket(1, "src/1.txt", "SPEC.md", "", "none");
-        for tasks in ["", &task] {
-            let (fixes, _, _) = plan_with(&format!("Status: blocked\n\n{question}\n\n{tasks}"), "I cannot.");
-            assert!(!fixes.fit && fixes.text.contains(question), "{}", fixes.text);
+        for tasks in ["", &task, &alone()] {
+            // The planner gets no request for corrections, which it would answer with an invented plan.
+            let (fixes, texts, _) = plan_with(&format!("Status: blocked\n\n{question}\n\n{tasks}"), &alone());
+            assert!(!fixes.fit && fixes.text.contains(question) && texts.len() == 1, "{}", fixes.text);
+        }
+        // A planner that is blocked in a correction, with a ticket that repairs the plan, with a whole plan, or without a section.
+        let broken = format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", PROSE, "none"));
+        let fixed = ticket(1, "src/1.txt", "SPEC.md", "", "none").replace("`make fix1`", "`make all`");
+        for tasks in [fixed, alone(), String::new()] {
+            let mut steps = 0;
+            let fixes = plan_by(&mut |_, _| {
+                steps += 1;
+                Ok(if steps == 1 { format!("{SESSION}{broken}") } else { format!("Status: blocked\n\n{question}\n\n{tasks}") })
+            })
+            .unwrap();
+            assert!(!fixes.fit && fixes.text.starts_with("Status: blocked") && fixes.text.contains(question), "{}", fixes.text);
+            assert_eq!((steps, fixes.text.matches("scratchcrew-session").count()), (2, 1), "{}", fixes.text);
+        }
+    }
+
+    #[test]
+    fn a_check_ends_with_the_proof_only_if_it_fails_whenever_the_proof_fails() {
+        let two = "( make unit || make slow ) && ( make all )";
+        for (command, proof, expected) in [
+            ("make all", "make all", true),
+            ("( make all )", "make all", true),
+            ("make fix && make all", "make all", true),
+            ("( make fix ) && ( make all )", "make all", true),
+            ("( make fix ) && ( ( make unit || make slow ) && ( make all ) )", two, true),
+            ("make a || make b", "make a || make b", true),
+            ("make fix && ( make a || make b )", "make a || make b", true),
+            ("make fix && make a || make b", "make a || make b", false),
+            ("make fix && make a; make b", "make a; make b", false),
+            ("make fix; make all", "make all", false),
+            ("make fix || make all", "make all", false),
+            ("make all || true", "make all", false),
+            ("make all && make fix", "make all", false),
+            ("make all-fast", "make all", false),
+            ("remake all", "make all", false),
+            ("make fix", "make all", false),
+        ] {
+            assert_eq!(ends_with_proof(command, proof), expected, "`{command}` for `{proof}`");
         }
     }
 
@@ -418,11 +524,11 @@ mod tests {
 
     #[test]
     fn a_plan_of_fix_tasks_needs_nothing_that_only_a_plan_for_a_goal_has() {
-        let (fixes, texts, _) = plan_with(&format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none")), "");
+        let (fixes, texts, _) = plan_with(&alone(), "");
         assert!(fixes.fit && texts.len() == 1, "no base, no design, no facts and no correction: {}", fixes.text);
         assert!(fixes.text.lines().last().unwrap().ends_with("/review.md -->"), "a question of a worker later starts from the report: {}", fixes.text);
         assert!(texts[0].contains("- coder: `Role:`, `Goal:`") && texts[0].ends_with("echo {CHECK}."), "the report stays as it is: {}", texts[0]);
-        assert!(texts[0].contains("This command proves the whole work: `make all`\n") && texts[0].contains("its `Depends on` names each other task"), "{}", texts[0]);
+        assert!(texts[0].contains("This command proves the whole work: `make all`\n") && texts[0].contains("Its `Depends on` names each other task"), "{}", texts[0]);
     }
 
     #[test]

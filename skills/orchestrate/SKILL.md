@@ -352,12 +352,13 @@ Make the plan of the fix tasks with `scratchcrew plan fixes`, in the repository,
 - For a small report, `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed.
 - For a larger report, the command starts the `planner`, which turns the findings into fix tasks. A script checks its plan, and the planner gets at most two rounds to correct it, as for the first plan.
 
-With `--plan`, the check of the last fix task runs the checks of the tasks whose files the findings name, and then the check of the last task of the plan. So you do not run those checks again yourself.
+With `--plan`, the check of the last fix task runs the checks of the tasks whose files the findings name, and then the check of the last task of the plan that has one. So you do not run those checks again yourself.
 
 The exit status says if the plan is fit to run:
 
 - Exit status 0: run `fixes.md` like the first plan: `scratchcrew run fixes.md --checklist <checklist-file>`. If the planner wrote questions under `## Open questions`, read them first. If the answer is not the one that the planner recommends, do the steps below in place of the run.
 - Any other exit status: there is no plan that is fit to run. With the exit status 3, `fixes.md` says why. The planner reports `Status: blocked` or asks a question, or the lines `- error:` under `Plan check` name the errors that are left. With another status, standard error says why.
+- If standard error names a fault of the call, such as an option that you must give, correct the call first. An example is `--check '<command>'` for a plan without a usable `Check`. Such a call started no planner, so it does not count as a try in the steps below.
 
 The steps for a plan that you cannot run:
 

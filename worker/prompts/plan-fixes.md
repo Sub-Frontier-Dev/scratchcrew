@@ -1,5 +1,6 @@
 <!-- The step in which the planner writes the fix tasks for a review report that is too large for one worker
-(app/crates/planning/src/plan_fixes.rs). {CHECK} is the command that proves the whole work. -->
+(app/crates/planning/src/plan_fixes.rs). {CHECK} is the command that proves the whole work. The other parts
+are errors of the check of this plan. -->
 <!-- part step -->
 # The plan of the fix tasks
 
@@ -22,8 +23,12 @@ A script checks the plan. It refuses a ticket that misses one of these fields of
 
 This command proves the whole work: {CHECK}
 
-The last task of the plan runs this command in its `Check`, and its `Depends on` names each other task. So the command runs on the work with every fix.
+The last task of the plan, the one with the highest number, runs this command after its own check. Its `Check` is `( OWN CHECK ) && ( THIS COMMAND )`, or this command alone if the task needs no check of its own. Its `Depends on` names each other task. So the command runs on the work with every fix. The script refuses a plan whose last task does not do this.
 
 ## The review report
 
 {REPORT}
+<!-- part last-task-check -->
+Task {N} is the last task, but its `Check` does not end with the command that proves the whole work: {CHECK}. Write its `Check` as `( OWN CHECK ) && ( THAT COMMAND )`, or as that command alone.
+<!-- part last-task-depends -->
+Task {N} is the last task, but it does not depend on these tasks: {MISSING}. Its check would prove the work without their fixes. Add them to its `Depends on`.

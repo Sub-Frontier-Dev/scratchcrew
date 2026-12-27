@@ -92,15 +92,21 @@ printf '%s\n' "$out" >"$dir/fixes.md"
 grep -q '^- error: Task 1: the command of the line' "$dir/fixes-report.corrections-1.md" || fail "the check with prose did not go back: $(cat "$dir/fixes-report.corrections-1.md")"
 grep -q '^- error: Task 2 reads `src/UserOrder.kt`, which only task 1 writes' "$dir/fixes-report.corrections-1.md" || fail "the missing dependency did not go back: $(cat "$dir/fixes-report.corrections-1.md")"
 grep -q "^<!-- scratchcrew-session session-.* $dir/fixes-report.md -->" <<<"$out" || fail "the fix tasks do not name the session of their planner: $out"
+grep -q '^- error: Task 2 is the last task, but its `Check` does not end with' "$dir/fixes-report.corrections-1.md" || fail "the missing proof of the work did not go back: $(cat "$dir/fixes-report.corrections-1.md")"
 fixes_of wrong-report 'FIXES-REPORT FIXES-STAY-WRONG' 7 --check 'make test'
 [ "$status" = 3 ] || fail "fix tasks with errors gave the exit status $status"
 grep -q '^- error: Task 1: the command of the line' <<<"$out" || fail "the plan does not name the errors that are left: $out"
+fixes_of blocked-report 'FIXES-REPORT FIXES-BLOCKED' 7 --check 'make test'
+[ "$status" = 3 ] && grep -q '^Which order is right?' <<<"$out" || fail "the question of a planner that is blocked in a correction does not come out, with the exit status $status: $out"
 # With the plan of the work, the planner gets that plan and the check of its last task. The settings of the
-# caller for another worker do not reach the planner.
-PLAN="$dir/one-part-goal.md" CHECKLIST="$dir/checklist.md" fixes_of plan-report FIXES-REPORT 7 --plan "$dir/fixes.md"
+# caller for another worker reach neither the first step nor the correction: delegate refuses the task number.
+printf '# Plan\n\nFOREIGN-PLAN\n' >"$dir/foreign.md"
+TASK_NO=3 PLAN="$dir/foreign.md" CHECKLIST="$dir/checklist.md" fixes_of plan-report FIXES-REPORT 7 --plan "$dir/fixes.md"
 [ "$status" = 0 ] || fail "scratchcrew plan fixes with a plan gave the exit status $status: $(tail -5 "$dir/plan-report.err")"
-grep -q '^This command proves the whole work: `grep -q count src/UserCount.kt && true`$' "$dir/plan-report.fix-tasks.md" || fail "the planner did not get the check of the work: $(cat "$dir/plan-report.fix-tasks.md")"
+grep -q '^This command proves the whole work: `( grep -q count src/UserCount.kt ) && ( make test )`$' "$dir/plan-report.fix-tasks.md" || fail "the planner did not get the check of the work: $(cat "$dir/plan-report.fix-tasks.md")"
 grep -q 'The plan of the whole work.*Task 2: count in the order.*The plan of the fix tasks' "$dir/log.jsonl" || fail "the planner did not get the plan of the work"
+[ -f "$dir/plan-report.corrections-1.md" ] || fail "the planner with the plan of the work got no correction: $(ls "$dir")"
+! grep -q 'FOREIGN-PLAN' "$dir/log.jsonl" || fail "the plan of the caller reached the planner"
 ! grep -q 'the plan has errors of form' "$dir/plan-report.err" || fail "the checklist of the caller reached the planner: $(cat "$dir/plan-report.err")"
 fixes_of small-report FIXES-REPORT 1 --check 'make test'
 [ "$status" = 0 ] && [ "$(grep -c '^## Task ' <<<"$out")" = 1 ] && [ ! -e "$dir/small-report.fix-tasks.md" ] || fail "a small report did not give the plan of one task without a planner: $out"

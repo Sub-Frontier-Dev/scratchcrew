@@ -768,9 +768,11 @@ mod tests {
         let reader = Workers::new(Some(dir.join("events.jsonl")), dir.join("sessions"), Some(0.0), state::QUIET);
         let (workers, sessions) = reader.workers();
         let views = Workers::views(&workers, &sessions, 2_100.0, state::QUIET);
-        let shown: Vec<(&str, &WorkerState, u64, u64, Option<f64>, Option<&str>)> =
-            views.iter().map(|v| (v.id.as_str(), &v.state, v.requests, v.output, v.last_request, v.successor.as_deref())).collect();
-        assert_eq!(shown, [("w-1", &WorkerState::Lost, 1, 100, Some(1_002.0), Some("w-2")), ("w-2", &WorkerState::Running, 1, 40, Some(2_002.0), None)]);
+        let (lost, later) = (&views[0], &views[1]);
+        assert_eq!((lost.id.as_str(), &lost.state, lost.successor.as_deref()), ("w-1", &WorkerState::Lost, Some("w-2")));
+        assert_eq!((lost.requests, lost.output, lost.last_request), (1, 100, Some(1_002.0)));
+        assert_eq!((later.id.as_str(), &later.state, later.successor.as_deref()), ("w-2", &WorkerState::Running, None));
+        assert_eq!((later.requests, later.output, later.last_request), (1, 40, Some(2_002.0)));
         let messages = |id: &str| reader.find(id, true).unwrap().1.to_string();
         assert!(messages("w-1").contains("answer 100") && !messages("w-1").contains("go on") && !messages("w-1").contains("answer 40"), "{}", messages("w-1"));
         assert!(messages("w-2").contains("go on") && messages("w-2").contains("answer 40") && !messages("w-2").contains("answer 100"), "{}", messages("w-2"));

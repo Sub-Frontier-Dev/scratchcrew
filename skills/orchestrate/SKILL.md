@@ -123,7 +123,7 @@ Then write no goal file, no checklist and no plan:
 2. Start one worker: `REVIEW=1 scratchcrew delegate <role> <task-file>`, or without `REVIEW=1` when the task reviews are off.
 3. Bring in the change: `scratchcrew take <worktree>`, then `git worktree remove --force <worktree>`.
 4. Start the final review, if it is on, as the step "7. Final review" says, without `PLAN`. Its task file names the task file of the worker and the commit that the work started from.
-   - If it has a `must fix` or a `should fix`, ask `scratchcrew` for the fix task as the step "6. Fix tasks" says, without `--plan`: `scratchcrew plan fixes <review-report-file> --check '<command>' > fixes.md`. The command proves the acceptance criteria of the task file. Run `fixes.md` with `scratchcrew run fixes.md`, also if the planner wrote it because the findings are too many for one worker. Do one such round.
+   - If it has a `must fix` or a `should fix`, ask `scratchcrew` for the fix task as the step "6. Fix tasks" says, without `--plan`: `scratchcrew plan fixes <review-report-file> --check '<command>' > fixes.md`. The command proves the acceptance criteria of the task file. If the exit status is 0, run `fixes.md` with `scratchcrew run fixes.md`, also if the planner wrote it because the findings are too many for one worker. Do one such round.
 5. Report, as the step "8. Report" says.
 
 If the worker or a review shows that the goal is not small, stop this path. For example, the change needs a second part of the code or a choice of design. Then go on with the goal file and the plan, and give the report of the worker to `scratchcrew plan make` as research notes.
@@ -349,15 +349,23 @@ The last line of `scratchcrew run` names the next step. If it names the final re
 
 Make the plan of the fix tasks with `scratchcrew plan fixes`, in the repository, as a background command: `cd <repository> && scratchcrew plan fixes <review-report-file> --plan <plan-file> > fixes.md`. Then wait for it with `scratchcrew wait`. For work without a plan, such as a small goal, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
 
-- For a small report, `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed. With `--plan`, the check of this task runs the checks of the tasks whose files the findings name, and then the check of the last task. So you do not run those checks again yourself.
-- For a larger report, the command starts the `planner`, which turns the findings into fix tasks. A script checks its plan, and the planner corrects it, as for the first plan.
+- For a small report, `fixes.md` is a plan of one task. One worker fixes the findings in one session, and no planner is needed.
+- For a larger report, the command starts the `planner`, which turns the findings into fix tasks. A script checks its plan, and the planner gets at most two rounds to correct it, as for the first plan.
+
+With `--plan`, the check of the last fix task runs the checks of the tasks whose files the findings name, and then the check of the last task of the plan. So you do not run those checks again yourself.
 
 The exit status says if the plan is fit to run:
 
-- Exit status 0: run `fixes.md` like the first plan: `scratchcrew run fixes.md --checklist <checklist-file>`.
-- Exit status 3: the plan of the planner still has errors after its corrections. They are the lines `- error:` under `Plan check` below the plan. Do not run it. Write each error into one file as a numbered `must fix`, and give the file to the planner: `scratchcrew plan revise fixes.md <errors-file> > fixes-v2.md`. Run `fixes-v2.md` when its `Plan check` has no error.
+- Exit status 0: run `fixes.md` like the first plan: `scratchcrew run fixes.md --checklist <checklist-file>`. If the planner wrote questions under `## Open questions`, read them first. If the answer is not the one that the planner recommends, do the steps below in place of the run.
+- Any other exit status: there is no plan that is fit to run. With the exit status 3, `fixes.md` says why. The planner reports `Status: blocked` or asks a question, or the lines `- error:` under `Plan check` name the errors that are left. With another status, standard error says why.
 
-Do not write or correct fix tasks yourself.
+The steps for a plan that you cannot run:
+
+1. Read the report of the planner in `fixes.md`. If it asks a question, write your answer into a copy of the review report, below the findings. A decision that belongs to the user comes from the user.
+2. Run the same command once more, with that copy if you made one, and write to a new file, `fixes-2.md`. A new planner then writes the plan. If the exit status is 0, run `fixes-2.md`.
+3. If the exit status is not 0 again, stop the work here. Tell the user the findings that are still open, and the errors or the question of the planner.
+
+Never run a plan with errors, and never edit it. Do not write fix tasks yourself.
 
 A finding below `should fix`, such as a nit, gets no fix task. Name it in your report. A review that says ship and has no `must fix` and no `should fix` ends the work.
 

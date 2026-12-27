@@ -1,6 +1,5 @@
 <!-- The step in which the planner writes the fix tasks for a review report that is too large for one worker
-(app/crates/planning/src/plan_fixes.rs). The part step is the task. Its {PROOF} is the part proof if
-the caller gave the command that proves the work, or empty. -->
+(app/crates/planning/src/plan_fixes.rs). {CHECK} is the command that proves the whole work. -->
 <!-- part step -->
 # The plan of the fix tasks
 
@@ -21,10 +20,10 @@ A script checks the plan. It refuses a ticket that misses one of these fields of
 
 {FIELDS}
 
-{PROOF}
+This command proves the whole work: {CHECK}
+
+The last task of the plan runs this command in its `Check`, and its `Depends on` names each other task. So the command runs on the work with every fix.
 
 ## The review report
 
 {REPORT}
-<!-- part proof -->
-This command proves the whole work. The last task runs it in its `Check`: {CHECK}

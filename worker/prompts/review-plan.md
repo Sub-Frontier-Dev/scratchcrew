@@ -35,7 +35,7 @@ The data model:
 The tickets:
 - Is each ticket small and clear? Is it one piece of work that a worker of its role finishes in one session?
 - Does a senior get work that coders could do?
-- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. The task with `Acceptance tests: yes` is the one exception: its worker sees no implementation, so its check only builds the tests, and the end task runs them.
+- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. Two tasks are exceptions. The worker of the task with `Acceptance tests: yes` sees no implementation, so its check only builds the tests, and the end task runs them. The check of the task with `User documentation: yes` only tests that the document names each required setting and each thing that ships.
 - Does each acceptance scenario start with an input from outside the product? A scenario that writes the store of the product or calls its classes is a finding.
 - Can about as many tasks run at the same time as the goal has independent parts? More tasks than workers are fine.
 

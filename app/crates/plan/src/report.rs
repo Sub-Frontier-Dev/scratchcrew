@@ -489,7 +489,7 @@ pub fn has_status(text: &str) -> bool {
     text.lines().any(|l| after_status(l, true).is_some())
 }
 
-fn status_line(text: &str) -> Option<&str> {
+pub(crate) fn status_line(text: &str) -> Option<&str> {
     text.lines().find(|l| after_status(l, false).is_some())
 }
 

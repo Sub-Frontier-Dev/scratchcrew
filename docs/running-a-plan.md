@@ -89,6 +89,8 @@ The planner first counts the independent parts of the change, the pieces that a 
 
 It prints the errors and warnings, and a line `shape` with the tasks at each level. A plan for a goal, as `scratchcrew plan make` writes it, needs a base, a task that writes the acceptance tests and a task that writes the user documentation, marked with `Base: yes`, `Acceptance tests: yes` and `User documentation: yes`. A plan of at most eight tasks needs only the base: each of its tasks tests its own change and changes each document that its change makes wrong. A plan without `Base: yes`, such as the small example, is checked as a list of tasks only. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. The exit status is 0 if the plan has no error.
 
+A worker gets sections of the plan, so `scratchcrew plan make` and `scratchcrew plan revise` keep only the Status line and the title before the first section. They take any other text there out of the plan, and a warning names it.
+
 A plan for a larger goal has more sections, such as `## Specification`, `## Conventions` and `## Data model`. A planner writes them. You do not write them by hand.
 
 ## Make the plan

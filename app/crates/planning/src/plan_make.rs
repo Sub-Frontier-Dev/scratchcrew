@@ -481,6 +481,29 @@ mod tests {
         assert!(out.contains("- form: several parts: the checklist has 6 lines, more than the 5 of one coder task."), "{out}");
     }
 
+    /// The end of a ticket whose start was in an answer before it.
+    const TAIL: &str = "This goes on where the last answer stopped.\n\n```sh\n# start it\n./run &\n```\n\nCheck: `make smoke`\nDepends on: Task 1.\n\n";
+
+    #[test]
+    fn a_text_before_the_first_section_does_not_stay_in_the_plan_and_the_check_names_it() {
+        let (start, tasks) = PLAN.split_at(PLAN.find("## Task 2").unwrap());
+        let (out, steps) = run(&|step| match step {
+            "skeleton" => format!("{SESSION}\nStatus: done\n"),
+            s if s.starts_with("skeleton-") => "Status: done\n".into(),
+            "tickets" => format!("{TAIL}{tasks}"),
+            _ => format!("Status: done\n\n{start}"),
+        });
+        assert!(names(&steps).contains(&"corrections-1"), "the missing sections come back: {steps:?}");
+        assert!(out.contains("## Task 1: Base") && out.contains("## Task 3: End"), "{out}");
+        assert!(out.starts_with("## ") && !out.contains("make smoke"), "{out}");
+        assert!(out.contains("- warning: The text before the first `## ` heading (lines: 7)") && out.contains("This goes on where the last answer stopped."), "{out}");
+
+        let answer = format!("{SESSION}\nStatus: done\n\n{TAIL}{ONE}\n");
+        let (out, _, _) = run_in(TWO, None, &|_| answer.clone());
+        assert!(out.starts_with("Status: done\n\n# Plan\n\n## Specification") && !out.contains("make smoke"), "a plan of one part: {out}");
+        assert!(out.contains("- warning: The text before the first `## ` heading (lines: 7)"), "{out}");
+    }
+
     #[test]
     fn an_answer_without_tasks_keeps_the_plan_before_it() {
         let broken = PLAN.replace("Steps:\n1. Write.\n", "");

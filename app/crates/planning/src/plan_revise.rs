@@ -464,6 +464,21 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_takes_the_text_before_the_first_section_out_of_the_plan() {
+        let dir = Folder::new("scratchcrew-plan-loose");
+        let (plan, review) = (dir.join("plan.md"), dir.join("review.md"));
+        let sections = PLAN.trim_start_matches("Status: done\n\n");
+        std::fs::write(&plan, format!("The rest of a ticket.\n\nDepends on: Task 1.\n\n{}\n{SESSION}\n", sections.trim_end())).unwrap();
+        std::fs::write(&review, REVIEW).unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
+        let answer = format!("Status: done\n\n{}{}", task_7(), findings(&[ROW_1, ROW_2]));
+        let revised = revise_with(&config, &plan, &review, None, &no_proofs(), &mut |_, _| Ok(answer.clone()), &Texts::built_in()).unwrap();
+        assert!(revised.done && revised.text.starts_with("# Plan: "), "{}", revised.text);
+        assert!(revised.text.contains("- warning: The text before the first `## ` heading (lines: 2)"), "{}", revised.text);
+        assert_eq!(section_of(&revised.text, "## Task 5:"), section_of(PLAN, "## Task 5:"), "the sections stay as they were");
+    }
+
+    #[test]
     fn reasons_of_the_orchestrator_without_a_must_fix_need_no_row() {
         let reasons = "1. should fix: task 7 does two jobs. Keep its goal to one record per session.\n";
         let (revised, steps, texts) = run_review(reasons, &|_, _| Ok(format!("Status: done\n\n{}", task_7())));

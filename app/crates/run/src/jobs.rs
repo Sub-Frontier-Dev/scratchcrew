@@ -95,24 +95,30 @@ impl Runner<'_> {
         Ok((scratchcrew_base::prompts::note(&self.config.worker_dir, "base-moved", &moved.to_string())?, format!("the fixed task {moved}")))
     }
 
+    /// Merges the work that other tasks merged into the work tree `tree` of task `n`: the next start
+    /// of the tree, and the files with conflict markers. None if no such work came since its start.
+    fn bring_merged_work(&self, n: u64, tree: &Path) -> Result<Option<(String, Vec<String>)>> {
+        // A task that merged before compares with its own last merge, as its next merge does, so its
+        // earlier change does not count as the work of others.
+        let theirs = git::current(&self.repo)?;
+        let base = match self.state.of(n).merged.clone() {
+            Some(merged) => merged,
+            None => self.start_of(n, tree)?,
+        };
+        if self.state.of(n).base_moved.is_none() && git::same_files(&self.repo, &theirs, &base)? {
+            return Ok(None);
+        }
+        git::merge_into_worktree(&git::Tree::of(&self.repo, tree)?, &theirs, &base).map(Some)
+    }
+
     pub(super) fn start_check(&mut self, n: u64) -> Result<()> {
         let commands = self.checks_of(n);
         anyhow::ensure!(!commands.is_empty(), "no check");
         let tree = self.state.of(n).worktree.clone().context("the worker named no work tree")?;
-        // The check runs on what the merge of the change will give: the work that other tasks
-        // merged while this one worked comes into its work tree first. A task that this one
-        // builds on and that changed after its review has its own note.
-        // A task that merged before, and now checks a fix, compares with its own last merge, as
-        // its next merge does, so its earlier change does not count as the work of others.
-        let theirs = git::current(&self.repo)?;
-        let base = match self.state.of(n).merged.clone() {
-            Some(merged) => merged,
-            None => self.start_of(n, &tree)?,
-        };
-        let moved = self.state.of(n).base_moved;
-        if moved.is_some() || !git::same_files(&self.repo, &theirs, &base)? {
-            let (theirs, files) = git::merge_into_worktree(&git::Tree::of(&self.repo, &tree)?, &theirs, &base)?;
-            let (note, what) = match moved {
+        // The check runs on what the merge of the change will give. A task that this one builds on
+        // and that changed after its review has its own note.
+        if let Some((theirs, files)) = self.bring_merged_work(n, &tree)? {
+            let (note, what) = match self.state.of(n).base_moved {
                 Some(moved) => self.moved_note(n, moved)?,
                 None => (scratchcrew_base::prompts::note(&self.config.worker_dir, "merged-work", "")?, "the work of other tasks".to_string()),
             };

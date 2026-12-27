@@ -559,16 +559,25 @@ impl Runner<'_> {
         })
     }
 
+    /// True if a task that waits for reviews depends on task `n`, so that the review of `n` holds it.
+    fn review_awaited(&self, n: u64) -> bool {
+        let waits = |t: &PlanTask| self.state.of(t.number).state == State::Waiting && self.config.review.waits_for_review(!t.joins.is_empty());
+        self.tasks.values().any(|t| t.depends.contains(&n) && waits(t))
+    }
+
     fn promote(&mut self) {
         let waiting: Vec<PlanTask> = self.tasks.values().filter(|t| self.state.of(t.number).state == State::Waiting).cloned().collect();
         for task in waiting {
             let n = task.number;
             let reviewed = self.config.review.waits_for_review(!task.joins.is_empty());
+            let said = format!("waits for reviews {n}");
             if state::ready(&task, &self.state.tasks, reviewed) {
+                // A dependency that is reopened later makes the task wait again, and the log says so again.
+                self.state.said.remove(&said);
                 self.set_state(n, self.state.of(n).state_when_ready());
-            } else if reviewed && state::ready(&task, &self.state.tasks, false) && self.state.said.insert(format!("waits for reviews {n}")) {
+            } else if reviewed && state::ready(&task, &self.state.tasks, false) && self.state.said.insert(said) {
                 let open = list(state::in_review(&task, &self.state.tasks));
-                self.log(&format!("task {n}: its dependencies are merged, and it starts when the review of tasks {open} is done"));
+                self.log(&format!("task {n}: its dependencies are merged, and it waits for tasks {open}, whose review is not done"));
             }
         }
     }
@@ -648,7 +657,7 @@ impl Runner<'_> {
             if task.job.is_some() {
                 continue;
             }
-            let blocks = self.blocking.contains(n);
+            let blocks = self.blocking.contains(n) || self.review_awaited(*n);
             let (class, kind, role) = match task.state {
                 State::Checking => (Class::Check, Kind::Check, None),
                 State::Fix => (Class::Urgent, Kind::Fix, Some(task.role.clone())),
@@ -729,9 +738,13 @@ impl Runner<'_> {
             lines.extend(escalated.iter().map(|n| tasks[n].escalation_line(*n)));
             lines.extend(refused);
         }
-        let stuck: Vec<u64> = tasks.iter().filter(|(_, t)| t.state == State::Waiting).map(|(n, _)| *n).collect();
+        let waiting = |n: &u64| tasks.get(n).is_some_and(|t| t.state == State::Waiting);
+        let (unreviewed, stuck): (Vec<&PlanTask>, Vec<&PlanTask>) = self.tasks.values().filter(|t| waiting(&t.number)).partition(|t| state::ready(t, tasks, false));
         if !stuck.is_empty() {
-            lines.push(format!("- Tasks {} wait for tasks that are not merged.", list(stuck)));
+            lines.push(format!("- Tasks {} wait for tasks that are not merged.", list(stuck.iter().map(|t| t.number))));
+        }
+        for task in unreviewed {
+            lines.push(format!("- Task {} waits for tasks {}, which are merged, but whose review is not done.", task.number, list(state::in_review(task, tasks))));
         }
         for (n, t) in tasks {
             if let Some(box_minutes) = self.tasks.get(n).filter(|task| task.size.is_some()).map(|task| task.timebox())

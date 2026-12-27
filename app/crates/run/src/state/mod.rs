@@ -727,7 +727,7 @@ pub fn ready(task: &PlanTask, tasks: &BTreeMap<u64, Task>, reviewed: bool) -> bo
 }
 
 /// The dependencies of a task that are merged and whose review is not done yet.
-pub fn in_review(task: &PlanTask, tasks: &BTreeMap<u64, Task>) -> Vec<u64> {
+pub(crate) fn in_review(task: &PlanTask, tasks: &BTreeMap<u64, Task>) -> Vec<u64> {
     task.depends.iter().copied().filter(|d| tasks.get(d).is_some_and(|t| t.ever_merged && t.state != State::Merged)).collect()
 }
 

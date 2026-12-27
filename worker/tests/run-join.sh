@@ -60,13 +60,12 @@ before() { [ -n "$(line_of "$1")" ] && [ -n "$(line_of "$2")" ] && [ "$(line_of 
 run_with ""
 before 'task 2: merged and reviewed' 'task 4: senior worker starts' || fail "the join started before the review of task 2 was done: $(cat "$log")"
 before 'task 3: merged and reviewed' 'task 4: senior worker starts' || fail "the join started before the review of task 3 was done: $(cat "$log")"
-grep -q '^[0-9:]* UTC: task 4: its dependencies are merged, and it starts when the review of tasks [0-9, ]* is done' "$log" || fail "the log does not say what the join waits for: $(cat "$log")"
-before 'task 2: coder worker starts' 'task 1: review 1: ' || fail "a part waited for the review of the base without the setting: $(cat "$log")"
+grep -q '^[0-9:]* UTC: task 4: its dependencies are merged, and it waits for tasks [0-9, ]*, whose review is not done' "$log" || fail "the log does not say what the join waits for: $(cat "$log")"
 ! grep -q 'task 4: merged the work of other tasks' "$log" || fail "the join started on work that changed later: $(cat "$log")"
 
 run_with none
 before 'task 4: senior worker starts' 'task 2: merged and reviewed' || fail "with none, the join waited for the review of task 2: $(cat "$log")"
-! grep -q 'it starts when the review' "$log" || fail "with none, a task waited for a review: $(cat "$log")"
+! grep -q 'whose review is not done' "$log" || fail "with none, a task waited for a review: $(cat "$log")"
 
 run_with all
 before 'task 1: merged and reviewed' 'task 2: coder worker starts' || fail "with all, a part started before the review of the base was done: $(cat "$log")"

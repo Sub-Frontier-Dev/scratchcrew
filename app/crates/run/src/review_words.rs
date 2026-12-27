@@ -33,7 +33,7 @@ pub fn task_reviews(review: &scratchcrew_config::config::ReviewSettings) -> &'st
 }
 
 /// Which tasks wait for the reviews of their dependencies, as the end of the line of the task reviews.
-pub fn wait_for_review(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
+fn wait_for_review(review: &scratchcrew_config::config::ReviewSettings) -> &'static str {
     use scratchcrew_config::config::WaitForReview;
     if !review.task_reviews {
         return "";

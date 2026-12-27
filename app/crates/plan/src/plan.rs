@@ -411,8 +411,9 @@ fn push_line(value: &mut String, line: &str) {
     value.push_str(line);
 }
 
-/// The tasks whose dependents wait for their review: the base and the joins. The base is
-/// each task with `Base: yes`, or the first task if no task has that line.
+/// The tasks that many others build on or that the end of a plan waits for: the base and the joins.
+/// Their review goes first and is shorter. The base is each task with `Base: yes`, or the first task
+/// if no task has that line.
 pub fn blocking(tasks: &[PlanTask]) -> BTreeSet<u64> {
     let mut found: BTreeSet<u64> = tasks.iter().filter(|t| t.base).map(|t| t.number).collect();
     if found.is_empty()

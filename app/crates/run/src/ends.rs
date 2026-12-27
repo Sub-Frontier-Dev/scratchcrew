@@ -96,17 +96,18 @@ impl Runner<'_> {
         let report = report_text(&job.out);
         let done = outcome.done.unwrap_or_else(|| report::report_done(&report));
         let status = outcome.status.or_else(|| report::report_status(&report));
+        let how = how(exit, done, status, &report, || self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }));
         let why = if exit != 0 {
             format!("the worker ended with status {exit}: {}", failure(&job.err))
         } else if !done {
             match report::status_word(&report) {
                 w if w.is_empty() => "its report has no Status line".to_string(),
+                w if status != Some(report::Status::Blocked) && matches!(how, How::Blocked { .. }) => format!("its report says {w}, and it names nothing that is not done"),
                 w => format!("its report says {w}"),
             }
         } else {
             String::new()
         };
-        let how = how(exit, done, status, &report, || self.waits(n, if outcome.waits_for.is_empty() { report::waits_for(&report) } else { outcome.waits_for.clone() }));
         let check_wrong = outcome.check_wrong.clone().or_else(|| report::check_wrong(&report));
         (Ended { how, why, check_wrong, new_worker: job.new_worker }, done)
     }
@@ -180,11 +181,13 @@ impl Runner<'_> {
 /// How a worker ended, from its exit status, whether its report says done, and the status of the
 /// report. The order decides when more than one sign holds: a report that says blocked counts
 /// whatever the exit status is, and a request for a handover counts only from a worker that ended
-/// well. `waits_for` gives the tasks that a blocked worker waits for.
+/// well. A worker that ended well, did not finish and names nothing that is not done is blocked too:
+/// a new worker has the same ticket, so it could only repeat the work. `waits_for` gives the tasks
+/// that a blocked worker waits for.
 fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, waits_for: impl FnOnce() -> Vec<u64>) -> How {
     if exit == 0 && status == Some(report::Status::Handover) {
         How::Handover(report.to_string())
-    } else if status == Some(report::Status::Blocked) {
+    } else if status == Some(report::Status::Blocked) || (exit == 0 && unfinished_with_nothing_left(status, report)) {
         How::Blocked { waits_for: waits_for() }
     } else if scratchcrew_worker::delegate::unserved(exit) {
         How::NoService
@@ -195,6 +198,10 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
     } else {
         How::Unfinished
     }
+}
+
+fn unfinished_with_nothing_left(status: Option<report::Status>, report: &str) -> bool {
+    matches!(status, Some(report::Status::Partial | report::Status::Failed)) && report::nothing_left(report)
 }
 
 #[cfg(test)]
@@ -231,6 +238,32 @@ mod tests {
         ];
         for (exit, done, status, expected) in table {
             assert_eq!(how(exit, done, status, "the report", || vec![4]), expected, "exit {exit}, done {done}, status {status:?}");
+        }
+    }
+
+    #[test]
+    fn a_worker_that_did_all_that_its_ticket_allows_is_blocked_and_one_that_names_work_is_unfinished() {
+        let blocked = |waits_for: &[u64]| How::Blocked { waits_for: waits_for.to_vec() };
+        let verified = "Status: partial\n\nCause: two tests of Task 3 fail on the merged work. The ticket only verifies.\nChanged: none\n\nNot done: none.\nNot checked: none";
+        let table = [
+            ("a task that only verifies found failures of other tasks", 0, verified, blocked(&[])),
+            (
+                "the check fails for a cause in the file of another task",
+                0,
+                "Status: partial\n\n- Changed: `src/total`\n  2. fail: the check, `src/parse` of Task 4 drops the last line.\n\n**Not done:** none (the rest is in Task 4)",
+                blocked(&[]),
+            ),
+            ("the ticket forbids the change that would fix it", 0, "Status: failed\n\nThe ticket forbids a change of the schema.\n\nNot done: nothing", blocked(&[])),
+            ("the rest is the code of a named task", 0, "Status: partial\n\nWaits for: Task 4\n\nNot done: none", blocked(&[4])),
+            ("work of the ticket is left", 0, "Status: partial\n\nNot done: criterion 2. The total is still wrong.", How::Unfinished),
+            ("a list of work is left", 0, "Status: partial\n\nNot done:\n- the second command", How::Unfinished),
+            ("the report does not say what is left", 0, "Status: partial\n\nThe steps ran out.", How::Unfinished),
+            ("the worker ended with an error", 1, verified, How::Unfinished),
+            ("the limit of the user stopped the worker", LIMIT_REACHED, verified, How::AtLimit),
+            ("all is done", 0, "Status: done\n\nNot done: none", How::Done),
+        ];
+        for (case, exit, text, expected) in table {
+            assert_eq!(how(exit, report::report_done(text), report::report_status(text), text, || report::waits_for(text)), expected, "{case}");
         }
     }
 

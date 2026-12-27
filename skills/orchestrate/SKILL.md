@@ -280,11 +280,17 @@ Step in only when it is stuck.
 
 #### Read what `scratchcrew wait` prints
 
-When `scratchcrew wait` returns, read only what it prints: the milestones, the escalations and the notes. Do not read the reports or the diffs.
+When `scratchcrew wait` returns, read only what it prints: the milestones, the escalations and the notes. Do not read the diffs, and read no report except the one of a `blocked` task.
 
 #### Escalations
 
-Each escalation is a decision for you: a task that failed twice, a report that says `blocked`, findings that remain after two reviews, a merge conflict, a check that its worker calls wrong, or an endpoint that refused a worker for reasons of the account.
+Each escalation is a decision for you: a task that failed twice, a `blocked` task, findings that remain after two reviews, a merge conflict, a check that its worker calls wrong, or an endpoint that refused a worker for reasons of the account.
+
+A `blocked` task did all that its ticket allows, and the rest needs a decision or a change outside its ticket. A new worker has the same ticket, so `--retry N` alone ends the same way. Read the report that the escalation names. It gives each open point with its evidence, and the file or the task where the cause lies. Then decide:
+
+- If the task needs a decision or a fact, answer with `--note N=FILE` and `--retry N`.
+- If the cause lies in one merged task M, open M again after the run has ended, with `--retry M` and the open points in `--note M=FILE`. A running run does not open a merged task. When M is merged again, give `--retry N`.
+- If the causes lie in several tasks and task N has no work of its own left, accept it with `--done N`. Give its report to the `planner` for fix tasks, as the step "6. Fix tasks" says.
 
 An endpoint that refused the account needs the user: a key that is not valid, a credit that is used up, or a model that the plan does not hold. The jobs of its roles wait, and the other roles go on. Tell the user the endpoint and the words of the server. Allow the endpoint again only after the user says that the account is fixed.
 

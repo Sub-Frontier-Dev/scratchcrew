@@ -157,6 +157,16 @@ pub fn waits_for(text: &str) -> Vec<u64> {
     crate::plan::numbers(value)
 }
 
+/// True if the line `Not done:` names nothing, as in "Not done: none (each command ran)". Its value
+/// must end after that word: "none of the tests" names work. Without the line, something can be left.
+pub fn nothing_left(text: &str) -> bool {
+    let Some(value) = text.lines().rev().find_map(|line| crate::label::value(line, "Not done")) else { return false };
+    let bare = |c: char| c.is_whitespace() || "*`_".contains(c);
+    let value = value.trim_start_matches(bare).to_lowercase();
+    let after = ["none", "nothing"].iter().find_map(|word| value.strip_prefix(word)).map(|after| after.trim_matches(bare));
+    after.is_some_and(|after| after.is_empty() || after.starts_with(['.', '(', '\u{2014}', '\u{2013}']) || after.starts_with("- "))
+}
+
 /// The fewest words of a reason, so that "Check wrong: no." is no reason.
 const REASON_WORDS: usize = 3;
 
@@ -716,6 +726,23 @@ mod tests {
             assert_eq!(waits_for(line), tasks, "{line}");
         }
         assert!(waits_for("Status: blocked\nThe code waits for task 4.").is_empty(), "only the line of its own");
+    }
+
+    #[test]
+    fn a_report_leaves_nothing_only_if_its_not_done_line_names_nothing() {
+        for (report, nothing) in [
+            ("Status: partial\n\nNot done: none.\nNot checked: the second database", true),
+            ("- **Not done:** `none`", true),
+            ("Not done: None (the failing test belongs to Task 4)", true),
+            ("Not done: nothing \u{2014} each command of the ticket ran", true),
+            ("Not done: criterion 2. The report still adds a repeated refund.", false),
+            ("Not done: none of the tests are written", false),
+            ("Not done:\n- the second command", false),
+            ("Status: not done", false),
+            ("Status: partial", false),
+        ] {
+            assert_eq!(nothing_left(report), nothing, "{report}");
+        }
     }
 
     #[test]

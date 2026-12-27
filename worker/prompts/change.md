@@ -15,6 +15,23 @@
 - Do not commit, push, or change branches or git history. Leave your changes in the working tree.
 - Files that `.gitignore` ignores do not reach your change. If your change needs such a file, add a line `!` and its path at the end of `.gitignore`.
 - If a check still fails after three different attempts, stop and report what you tried.
-- Two lines in your report help the harness:
-  - If you are sure that the check of the task itself is wrong, write `Check wrong: <reason, with the line of the task or the specification>`. Do not change correct code to make it pass.
-  - If your change is complete, but its check needs code that another task of the plan writes, write `Waits for: Task N` with `Status: blocked`. Do not write that code yourself.
+
+## The status of your report
+
+What is left of the task decides the status:
+- `Status: done`: nothing is left, and each acceptance criterion passes. The harness then runs the check of the task.
+- `Status: partial`: work is left that your ticket allows. A new worker with the same ticket goes on in your work tree. Name that work under `Not done:`.
+- `Status: blocked`: you did all that your ticket allows, and the rest needs a decision or a change that your ticket does not allow. The person or the agent who runs the plan gets your report and decides. No new worker starts before that.
+
+Work that you can still do within your ticket is yours: go on with it before you report `partial` or `blocked`. If your own change causes a failure, fix your change, also if the failure shows in the code of another task.
+
+Report `blocked`, not `partial`, in cases such as these:
+- Your ticket only verifies, and what fails is the work of another task.
+- The check fails for a cause in a file that your ticket does not let you change.
+- The ticket forbids the change that would fix the failure.
+
+For each open point of a `blocked` report, name what fails, the evidence, and the file or the task where the cause lies.
+
+Two more lines in your report help the harness:
+- If you are sure that the check of the task itself is wrong, write `Check wrong: <reason, with the line of the task or the specification>`. Do not change correct code to make it pass.
+- If your change is complete, but its check needs code that another task of the plan writes, write `Waits for: Task N` with `Status: blocked`. Do not write that code yourself.

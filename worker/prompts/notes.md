@@ -110,6 +110,14 @@ Code index: it read these files only in part. Definitions and calls in the lines
 Code index: it read {TEXT} files of this project only in part, so this answer can lack definitions and calls. Before you say that something does not exist, search the text of the project too.
 <!-- part resume -->
 The harness stopped after your last message, probably because a tool call was not valid JSON. Go on with your task from where you are. Check the state of your work first.
+<!-- part report-cut -->
+Your report reached the length limit of an answer, and its end is missing. Write your full report again, from its first line to its last, in the form of your role, and start it with the Status line. Keep each part that your role asks for, and use fewer words. Do not do the work again.
+<!-- part report-not-whole -->
+Status: partial
+
+The length limit of the model cut the report of this worker, and its end is missing. The worker wrote:
+
+{TEXT}
 <!-- part lost-worker -->
 The harness stopped while you worked, for example because the computer stopped. Your session holds your work up to then, and your work tree holds your changes. A command or a change of a file may be half done. Check the state of your work tree first: what changed, and what a command left behind. Then go on with your task from where you are, and end with your report as before.
 <!-- part lost-worker-note -->

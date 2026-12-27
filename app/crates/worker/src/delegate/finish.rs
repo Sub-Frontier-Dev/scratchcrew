@@ -198,6 +198,9 @@ fn explain(worker: &Worker, session: &Session, end: &End) {
             let next = session.id.as_ref().map_or("Its session was not found.".to_string(), |id| format!("Its session {id} stays: continue it with SESSION_ID={id}"));
             eprintln!("the {role} worker reached the hard limit of {} (hard_limit_minutes of the role, or SCRATCHCREW_TIMEOUT). {next}", end.limit);
         }
+        _ if session.cut => eprintln!(
+            "the {role} worker failed with status {status}: the length limit of the model cut its report, and the worker wrote no whole one when it was asked again. A higher max_tokens of the role or a smaller task gives the report more room."
+        ),
         _ => eprintln!(
             "the {role} worker failed with status {status}. The error output above says why. A connection error means that the scheduler or the model server did not answer, which is no fault of the model. Without an error and without an answer, the model may have reached max_tokens of the role."
         ),

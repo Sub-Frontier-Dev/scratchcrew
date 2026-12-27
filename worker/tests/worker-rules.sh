@@ -38,6 +38,19 @@ out=$(run coder "$dir/late.md" SCRATCHCREW_QUICK_END=2 2>"$dir/err") || fail "a 
 grep -q '^Resumed the session' <<<"$out" || fail "the session did not go on after a late break: $out"
 grep -q 'its session goes on (resume 1 of 3)' "$dir/err" || fail "no resume note: $(tail -3 "$dir/err")"
 
+# A report that the length limit cut is no report: the worker writes it again, or fails and says that it is partial.
+printf '## Task\n\nCUT-REPORT: report.\n' >"$dir/cut.md"
+out=$(run coder "$dir/cut.md" SCRATCHCREW_QUICK_END=0 2>"$dir/err") || fail "a worker with a cut report failed: $(tail -3 "$dir/err")"
+grep -q '^The whole report' <<<"$out" && ! grep -q 'The first half' <<<"$out" || fail "the report written again is not the report: $out"
+grep -q 'no whole report, so its session goes on (resume 1 of 3)' "$dir/err" || fail "the cut report did not go back: $(tail -3 "$dir/err")"
+printf '## Task\n\nCUT-REPORT CUT-ALWAYS: report.\n' >"$dir/cut-always.md"
+status=0
+out=$(run coder "$dir/cut-always.md" SCRATCHCREW_QUICK_END=0 RESULT="$dir/cut.json" 2>"$dir/err") || status=$?
+[ "$status" = 3 ] || fail "a worker whose report stays cut ended with status $status: $(tail -3 "$dir/err")"
+[ "$(grep -m 1 '^Status:' <<<"$out")" = 'Status: partial' ] && grep -q 'The first half' <<<"$out" || fail "the cut report does not say that it is partial: $out"
+grep -q '"status":"partial","done":false' "$dir/cut.json" || fail "the result file does not say that the report is partial: $(cat "$dir/cut.json")"
+grep -q 'the length limit of the model cut its report' "$dir/err" || fail "the worker does not say why it failed: $(tail -3 "$dir/err")"
+
 # A worker stops only at a hard limit, and its session stays for the orchestrator.
 printf '## Task\n\nPROBE-BASH: sleep 60\nPROBE-READ: x\n' >"$dir/hard.md"
 status=0
@@ -122,4 +135,4 @@ printf '## Task\n\nCONTEXT-NOTE: read a file.\n' >"$dir/context.md"
 out=$(run coder "$dir/context.md" 2>"$dir/err") || fail "the coder with a full context failed: $(tail -3 "$dir/err")"
 grep -q 'Context note: 60% of your context window is in use' <<<"$out" || fail "no context note: $out"
 grep -q '^scratchcrew-usage: role=coder requests=2 input=60010 ' "$dir/err" || fail "wrong token count: $(grep scratchcrew-usage "$dir/err")"
-echo "ok: the report gate, the resumes, the hard limit, the inspection, the notes, the nudge, the context note, the stop without the graph program, an update of scratchcrew during a run, the end at a signal, and the quiet and lost states work"
+echo "ok: the report gate, the resumes, the cut report, the hard limit, the inspection, the notes, the nudge, the context note, the stop without the graph program, an update of scratchcrew during a run, the end at a signal, and the quiet and lost states work"

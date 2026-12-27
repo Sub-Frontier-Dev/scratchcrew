@@ -292,6 +292,14 @@ def reply(body):
                                     "function": {"name": "bash", "arguments": json.dumps({"description": "wait", "command": "sleep 4"})}}]}, tools
         return {"tool_calls": [{"id": "call_2", "type": "function",
                                 "function": {"name": "bash", "arguments": '{"command": "ls -la /home/x'}}]}, tools
+    if "CUT-REPORT" in users:
+        # Any role: the length limit cuts the report, and nothing comes for its rest. With CUT-ALWAYS, so
+        # does each new report.
+        if "Its whole lines are kept" in last:
+            return {"content": ""}, tools
+        if "Your report reached the length limit" in last and "CUT-ALWAYS" not in users:
+            return {"content": "Status: done\n\nThe whole report.\n\nNot done: none\nNot checked: none"}, tools
+        return {"content": "Status: done\n\nThe first half.\nThe sec", "finish": "length"}, tools
     if "You are a coder" in system and "MALFORMED" in users and "MALFORMED" not in MALFORMED_SEEN:
         MALFORMED_SEEN.add("MALFORMED")
         return {"tool_calls": [{"id": "call_1", "type": "function",
@@ -402,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "messages": len(body.get("messages", [])),
                                   "user": " ".join(text_of(m.get("content")) for m in body.get("messages", []) if m.get("role") == "user"),
                                   "answer": message}) + "\n")
-        finish = "tool_calls" if "tool_calls" in message else "stop"
+        finish = "tool_calls" if "tool_calls" in message else message.pop("finish", "stop")
         if not body.get("stream"):
             data = json.dumps({"id": "x", "object": "chat.completion", "model": body.get("model"),
                                "choices": [{"index": 0, "message": {"role": "assistant", **message},

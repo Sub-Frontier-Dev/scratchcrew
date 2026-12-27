@@ -24,7 +24,7 @@ scratchcrew run  ->  scratchcrew delegate  ->  crewhand
 1. `scratchcrew run` starts one process of `scratchcrew delegate` for each task, as `TASK_NO=N scratchcrew delegate ROLE plan.md`. A person or an orchestrator can start one too.
 2. `scratchcrew delegate` chooses the model and writes the configuration of crewhand into a run folder: the models, the prompts, the helpers, the hooks, the command tools and the limits.
 3. It makes a work tree for the worker, builds the code index, cuts the section of the task out of the plan, and sets up the sandbox.
-4. It runs crewhand with the task on standard input. A model that breaks off without a report starts again or goes on in its session.
+4. It runs crewhand with the task on standard input. A model that breaks off without a report starts again or goes on in its session. So does a model whose report the length limit cut. If no whole report comes, the worker fails, and its report starts with `Status: partial`.
 5. When crewhand ends, it checks that the report has a status line, runs the review loop if it was asked to, writes the result file and an event, and keeps the change of the worker under a ref of your repository.
 
 The code is in `app/crates/worker/src/delegate`, with one file for each of these steps. `scratchcrew delegate --help` lists the variables that set up a worker.

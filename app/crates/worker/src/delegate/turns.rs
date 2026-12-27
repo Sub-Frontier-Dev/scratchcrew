@@ -32,7 +32,7 @@ pub const ACCOUNT_REFUSED: i32 = Exit::Refused.code();
 const CONFIG_REFUSED: i32 = Exit::Usage.code();
 /// The status when crewhand itself cannot start, as a shell gives it.
 const NO_HARNESS: i32 = 127;
-/// The status of a worker whose harness ended well, but without a report.
+/// The status of a worker whose harness ended well, but without a whole report.
 const NO_REPORT: i32 = 3;
 
 const STARTS: u32 = 3;
@@ -55,6 +55,8 @@ pub(super) struct Harness<'a> {
 struct Turn {
     status: i32,
     report: String,
+    /// The length limit of the model cut the report, and its rest did not arrive.
+    cut: bool,
     time: Duration,
     server: Option<Server>,
     replay: Option<ReplaySummary>,
@@ -65,7 +67,12 @@ impl Turn {
     /// harness and a model server that does not serve are real results: the harness tried the
     /// server often already, or the server refused the account, and the caller decides when to go on.
     fn broke_off(&self) -> bool {
-        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS) && !unserved(self.status) && self.report.trim().is_empty()
+        !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS) && !unserved(self.status) && (self.cut || self.report.trim().is_empty())
+    }
+
+    /// What the turn lacks, for the lines on standard error.
+    fn lacks(&self) -> &'static str {
+        if self.cut { "whole report" } else { "report" }
     }
 }
 
@@ -101,6 +108,9 @@ impl Harness<'_> {
         let output = std::fs::read(&report).with_context(|| format!("cannot read {}", report.display()))?;
         let outcome = crewhand_outcome::read(&String::from_utf8_lossy(&output));
         let status = crewhand_outcome::status_with(status, outcome.as_ref());
+        let cut = outcome.as_ref().is_some_and(|o| o.report_cut);
+        // A part of a report can say done, so it never comes with the status of a turn that ended well.
+        let status = if cut && status == 0 { NO_REPORT } else { status };
         let (report, error, session, server, replay) = outcome.map(|o| (o.report, o.error, o.session_id, o.server, o.reasoning_replay)).unwrap_or_default();
         if let Some(error) = &error {
             // The error output of the worker names the cause, as crewhand says it without JSON.
@@ -108,7 +118,7 @@ impl Harness<'_> {
         }
         // As in the text output of crewhand, the report ends with a newline, and the sections after it start there.
         let report = if report.is_empty() { report } else { format!("{report}\n") };
-        Ok(Turn { status, report, time: started.elapsed(), server, replay })
+        Ok(Turn { status, report, cut, time: started.elapsed(), server, replay })
     }
 
     fn wait(&self, mut child: Child) -> Result<i32> {
@@ -153,6 +163,8 @@ pub(super) struct Session<'a> {
     pub id: Option<String>,
     pub status: i32,
     pub report: String,
+    /// The report is not whole, and `status` is an error.
+    pub cut: bool,
     /// What the model server said when it did not serve the last turn.
     pub server: Option<Server>,
     /// Whether the model server took back the earlier reasoning, over the whole session, as the
@@ -171,7 +183,7 @@ impl<'a> Session<'a> {
             if !turn.broke_off() {
                 break turn;
             }
-            eprintln!("the {role} worker ended without a report after {} s with status {} (try {tries} of {STARTS})", turn.time.as_secs(), turn.status);
+            eprintln!("the {role} worker ended without a {} after {} s with status {} (try {tries} of {STARTS})", turn.lacks(), turn.time.as_secs(), turn.status);
             // A turn that a note of the orchestrator stopped goes on in its session.
             if tries == STARTS || turn.time >= settings.quick_end || harness.run.stop_note().exists() {
                 if turn.status == 0 {
@@ -192,7 +204,7 @@ impl<'a> Session<'a> {
             ),
             (Some(_), None) => {}
         }
-        Ok(Session { harness, role, id, status: turn.status, report: turn.report, server: turn.server, replay: turn.replay })
+        Ok(Session { harness, role, id, status: turn.status, report: turn.report, cut: turn.cut, server: turn.server, replay: turn.replay })
     }
 
     /// Sends one more message to the session. Its answer becomes the report. False: there is no
@@ -200,7 +212,7 @@ impl<'a> Session<'a> {
     pub(crate) fn go_on(&mut self, message: &str) -> Result<bool> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
-        (self.status, self.report, self.server) = (turn.status, turn.report, turn.server);
+        (self.status, self.report, self.cut, self.server) = (turn.status, turn.report, turn.cut, turn.server);
         self.replay = turn.replay.or(self.replay.take());
         Ok(self.status == 0)
     }
@@ -209,23 +221,32 @@ impl<'a> Session<'a> {
     pub(crate) fn keep_going(&mut self, worker: &Worker) -> Result<()> {
         self.resume(worker)?;
         self.nudge(worker)?;
-        self.ask_for_report(worker)
+        self.ask_for_report(worker)?;
+        if self.cut {
+            // Each reader of the report finds this Status line first, not the one of the cut report.
+            self.report = note(&worker.worker_dir, "report-not-whole", &self.report)? + "\n";
+        }
+        Ok(())
     }
 
     /// A malformed tool call ends crewhand with an error, also after a long time of real work. A note of
     /// the orchestrator (`scratchcrew worker ID --note`) stops a turn too, and is then the next message.
+    /// A worker whose report was cut writes it again.
     fn resume(&mut self, worker: &Worker) -> Result<()> {
         for resume in 1..=RESUMES {
-            let turn = Turn { status: self.status, report: self.report.clone(), time: Duration::ZERO, server: None, replay: None };
+            let turn = Turn { status: self.status, report: self.report.clone(), cut: self.cut, time: Duration::ZERO, server: None, replay: None };
             if self.status == 0 || self.id.is_none() || !turn.broke_off() {
                 return Ok(());
             }
-            eprintln!("the {} worker ended with status {} and no report, so its session goes on (resume {resume} of {RESUMES})", self.role, self.status);
+            eprintln!("the {} worker ended with status {} and no {}, so its session goes on (resume {resume} of {RESUMES})", self.role, self.status, turn.lacks());
             let message = match worker.run.take_stop_note() {
                 Some(note) => note,
-                None => note(&worker.worker_dir, "resume", "")?,
+                None => note(&worker.worker_dir, if self.cut { "report-cut" } else { "resume" }, "")?,
             };
             self.go_on(&message)?;
+            if self.status == 0 && self.report.trim().is_empty() {
+                self.status = NO_REPORT;
+            }
         }
         Ok(())
     }
@@ -259,7 +280,7 @@ impl<'a> Session<'a> {
 
     /// Takes an earlier report back, after a message that brought no better one.
     pub(crate) fn keep(&mut self, report: String) {
-        (self.status, self.report, self.server) = (0, report, None);
+        (self.status, self.report, self.cut, self.server) = (0, report, false, None);
     }
 }
 
@@ -270,13 +291,26 @@ mod tests {
 
     #[test]
     fn only_an_end_without_a_result_is_tried_again() {
-        let turn = |status, report: &str| Turn { status, report: report.into(), time: Duration::ZERO, server: None, replay: None }.broke_off();
+        let turn = |status, report: &str| Turn { status, report: report.into(), cut: false, time: Duration::ZERO, server: None, replay: None }.broke_off();
         for (status, report) in [(0, ""), (0, " \n\t\n"), (1, ""), (143, "")] {
             assert!(turn(status, report), "{status} {report:?}");
         }
         for (status, report) in [(0, "Status: done"), (1, "half a report"), (LIMIT_REACHED, ""), (CONFIG_REFUSED, ""), (NO_HARNESS, ""), (NO_SERVICE, ""), (ACCOUNT_REFUSED, "")] {
             assert!(!turn(status, report), "{status} {report:?}");
         }
+    }
+
+    #[test]
+    fn a_turn_with_a_cut_report_is_no_good_end_and_is_tried_again() {
+        let ended = |outcome: &str, exit: i32| sh(&format!("printf '%s' '{outcome}'; exit {exit}"), None);
+        for (report, kept) in [("Status: done\\n\\n## Task 1", "Status: done\n\n## Task 1\n"), ("", "")] {
+            let turn = ended(&format!(r#"{{"status":"completed","report":"{report}","report_cut":true}}"#), 0);
+            assert_eq!((turn.status, turn.report.as_str(), turn.cut, turn.broke_off(), turn.lacks()), (NO_REPORT, kept, true, true, "whole report"), "{report:?}");
+        }
+        let whole = ended(r#"{"status":"completed","report":"Status: done"}"#, 0);
+        assert_eq!((whole.status, whole.cut, whole.broke_off()), (0, false, false), "an outcome without the field");
+        let late = Turn { status: LIMIT_REACHED, ..ended(r#"{"status":"completed","report":"half","report_cut":true}"#, 0) };
+        assert!(!late.broke_off(), "the hard limit stays a real result");
     }
 
     #[test]

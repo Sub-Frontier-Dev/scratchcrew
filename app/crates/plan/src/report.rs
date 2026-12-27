@@ -120,7 +120,8 @@ impl Outcome {
 
     pub fn of(report: &str, worker: &Worker) -> Outcome {
         let word = status_word(report);
-        let reviewed = is_reviewer(worker.role) && !report.trim().is_empty();
+        // A reviewer that failed can have left a part of its review, whose findings are not all there.
+        let reviewed = is_reviewer(worker.role) && worker.exit == 0 && !report.trim().is_empty();
         Outcome {
             exit: Some(worker.exit),
             status: Some(word).filter(|w| !w.is_empty()).map(Status::from),
@@ -907,12 +908,14 @@ mod tests {
     }
 
     #[test]
-    fn the_result_of_a_worker_holds_a_verdict_only_for_a_reviewer_with_a_report() {
-        let of = |role, report: &str| Outcome::of(report, &Worker { role, exit: 0, session: Some(""), worktree: "/w", worker: "w-1", server: None, replay: None });
+    fn the_result_of_a_worker_holds_a_verdict_only_for_a_reviewer_with_a_whole_report() {
+        let ended = |role, exit, report: &str| Outcome::of(report, &Worker { role, exit, session: Some(""), worktree: "/w", worker: "w-1", server: None, replay: None });
+        let of = |role, report: &str| ended(role, 0, report);
         let review = of("task-reviewer", "Status: done\n\nVerdict: `ship`\n");
         assert_eq!((review.verdict, review.done, review.session), (Some(Verdict::Ship), Some(true), None));
         assert_eq!(of("final-reviewer", "Verdict: fix first: 1").verdict, Some(Verdict::FixFirst));
         assert_eq!((of("task-reviewer", " \n").verdict, of("coder", "Verdict: ship").verdict), (None, None));
+        assert_eq!(ended("task-reviewer", 3, "Status: partial\n\nVerdict: ship").verdict, None, "a reviewer that failed");
     }
 
     #[test]

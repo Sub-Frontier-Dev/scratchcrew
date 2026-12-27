@@ -11,7 +11,8 @@ use scratchcrew_base::free_memory::Room;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Class {
     Check,
-    /// A fix, or the review of a task that other tasks wait for.
+    /// A fix, or the review of a task that other tasks wait for: the base, a join, and a task whose
+    /// review a waiting task needs before it starts.
     Urgent,
     Work,
     Review,

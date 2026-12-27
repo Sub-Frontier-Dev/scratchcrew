@@ -251,7 +251,7 @@ Then wait for it with `scratchcrew wait <plan-file>`, as the section "Wait" says
 - It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
 - It runs the `Check` command of each task, stages each change in the repository and commits nothing.
 - With the task reviews on, it then has the change reviewed by a `task-reviewer`, while the tasks that build on it already run.
-- Only the base and each join wait for their review.
+- A join starts only when each task that it depends on is merged and reviewed. The log names the tasks that it waits for. The setting `wait_for_review` of `[review]` can let every task wait so, or none.
 - A review that says "fix first" goes back to the same worker session.
 - With them off, a task is done when its check passes.
 - See [docs/running-a-plan.md](../../docs/running-a-plan.md).

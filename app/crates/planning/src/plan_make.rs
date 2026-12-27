@@ -19,6 +19,7 @@ use scratchcrew_plan::plan::PlanRole;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 use scratchcrew_plan::skeleton::{Choice, Form};
 use scratchcrew_plan::{plan_check, plan_fix, skeleton};
+use scratchcrew_worker::harness::WORKER_VARS;
 use scratchcrew_worker::stages::{STAGE_VAR, Stage};
 
 const ROUNDS: usize = 2;
@@ -27,8 +28,8 @@ const ROUNDS: usize = 2;
 /// the report, and fails on an error status. The next step follows within seconds, while the server
 /// still holds the prompt cache, so no step sets `RESUME_LATER`: a compaction would save nothing and
 /// the planner would lose the reasoning behind the tickets. Only the step itself says that it
-/// follows a wait (`AFTER_WAIT`), never the caller of the command. The same holds for the files and
-/// the session of a step (`OF_A_STEP`).
+/// follows a wait (`AFTER_WAIT`), never the caller of the command. The same holds for each other
+/// setting of one worker (`WORKER_VARS`).
 pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Result<String> {
     let mut command = planner_command(&scratchcrew_base::procs::own_program()?, stage, task, env);
     let out = command.stdin(Stdio::null()).stderr(Stdio::inherit()).output().context("cannot start the planner")?;
@@ -39,16 +40,12 @@ pub(crate) fn planner(stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Resu
     Ok(report)
 }
 
-/// The settings that a step names in `env` if it has them. One that the caller of the command set for
-/// another worker would give the planner a foreign plan, checklist or session.
-const OF_A_STEP: [&str; 4] = ["PLAN", "CHECKLIST", "SESSION_ID", "WORKTREE"];
-
 fn planner_command(scratchcrew: &Path, stage: Stage, task: &Path, env: &[(&str, &OsStr)]) -> Command {
     let mut command = scratchcrew_worker::delegate::command(scratchcrew, "planner", task);
-    for name in OF_A_STEP {
+    for name in WORKER_VARS {
         command.env_remove(name);
     }
-    command.env_remove("AFTER_WAIT").envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
+    command.envs(env.iter().copied()).env_remove("RESUME_LATER").env(STAGE_VAR, stage.name());
     command
 }
 
@@ -261,7 +258,7 @@ mod tests {
             assert_eq!(set("AFTER_WAIT"), Some(None), "a step that does not name the wait removes that of its caller: {env:?}");
             assert_eq!(set(STAGE_VAR), Some(Some(OsStr::new("revision"))), "the step names the stage of its planner");
             assert_eq!(set("SESSION_ID"), Some((!env.is_empty()).then_some(OsStr::new("s"))), "{env:?}");
-            for name in ["PLAN", "CHECKLIST", "WORKTREE"] {
+            for name in ["PLAN", "CHECKLIST", "WORKTREE", "TASK_NO", "TASK_NOTE", "RESULT", "SCRATCHCREW_WORKER_ID", "ASK_PLAN", "JOBS"] {
                 assert_eq!(set(name), Some(None), "a step does not take {name} from the caller of the command");
             }
         }

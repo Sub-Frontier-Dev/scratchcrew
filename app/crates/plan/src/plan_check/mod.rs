@@ -350,8 +350,9 @@ fn check_specification(text: &str, found: &mut Findings, texts: &Texts) {
 }
 
 /// The acceptance tests of a plan for a goal: at least one task writes them from the specification,
-/// it depends only on the base, so that it sees no implementation, and a later task runs them. A
-/// small plan needs no such task: each of its tasks tests its own change.
+/// it depends only on the base, so that it sees no implementation, and a later task runs them. In
+/// a plan with joins that task is a join, because a join can fix a scenario. A small plan needs no
+/// such task: each of its tasks tests its own change.
 fn check_acceptance(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
     let writers: Vec<&PlanTask> = tasks.iter().filter(|t| t.acceptance).collect();
     if writers.is_empty() && tasks.len() > crate::skeleton::SMALL_PLAN_TASKS {
@@ -364,8 +365,12 @@ fn check_acceptance(tasks: &[PlanTask], found: &mut Findings, texts: &Texts) {
             found.tickets.insert(task.number);
             found.errors.push(texts.say("check-task-has-the-line-acceptance", &[("NUMBER", &task.number), ("OTHER", &other.join(", "))]));
         }
+        let joins: Vec<&PlanTask> = tasks.iter().filter(|t| !t.joins.is_empty()).collect();
         if !tasks.iter().any(|t| t.depends.contains(&task.number)) {
             found.errors.push(texts.say("check-no-task-depends-on-task", &[("NUMBER", &task.number)]));
+        } else if let Some(last) = joins.last().filter(|_| !joins.iter().any(|join| join.depends.contains(&task.number))) {
+            found.tickets.insert(last.number);
+            found.errors.push(texts.say("check-no-join-depends-on-task", &[("NUMBER", &task.number)]));
         }
     }
 }

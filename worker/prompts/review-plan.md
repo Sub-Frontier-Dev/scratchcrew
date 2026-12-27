@@ -35,7 +35,8 @@ The data model:
 The tickets:
 - Is each ticket small and clear? Is it one piece of work that a worker of its role finishes in one session?
 - Does a senior get work that coders could do?
-- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. Two tasks are exceptions. The worker of the task with `Acceptance tests: yes` sees no implementation, so its check only builds the tests, and the end task runs them. The check of the task with `User documentation: yes` only tests that the document names each required setting and each thing that ships.
+- Does the ticket of a join, or of the end task of a plan without a join, let it fix a mismatch between parts and a fault of a test of the whole? Does it forbid a new feature and a weaker test? A join that only verifies is a finding.
+- Does the `Check` of each ticket fail if its behavior is wrong? A check that only compiles, lints or looks at a file does not. Two tasks are exceptions. The worker of the task with `Acceptance tests: yes` sees no implementation, so its check only builds the tests, and the task after the parts runs them: the join, or the end task of a plan without a join. The check of the task with `User documentation: yes` only tests that the document names each required setting and each thing that ships.
 - Does each acceptance scenario start with an input from outside the product? A scenario that writes the store of the product or calls its classes is a finding.
 - Can about as many tasks run at the same time as the goal has independent parts? More tasks than workers are fine.
 

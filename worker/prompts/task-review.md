@@ -42,6 +42,11 @@ This task joins the tasks {TASKS} of the plan. `git diff {BASE} HEAD` shows thei
 - a name, a format or a setting that differs between parts,
 - two parts that disagree about behavior.
 
+This task can fix what only the whole shows. In its own change, which `git diff HEAD~1` shows, each of these is a `must fix`:
+- a fix that adds a feature, such as a new endpoint, command or setting,
+- a fix that removes, skips or weakens a test,
+- a changed input or expected output of an acceptance scenario, if you cannot quote the sentence of the specification that says so.
+
 <!-- part checklist -->
 ## Lines of the checklist of this task
 

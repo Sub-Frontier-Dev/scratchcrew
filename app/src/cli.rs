@@ -385,7 +385,7 @@ pub(crate) enum PlanAction {
         #[arg(long)]
         plan: Option<PathBuf>,
         /// The command that proves the work. Default: the checks of the tasks of the plan whose files
-        /// the findings name, and then the check of its last task. The one task runs it, and for a
+        /// the findings name, and then the check of its last task that has one. The one task runs it, and for a
         /// larger report the last fix task does, after all others. Without
         /// --plan, it is needed
         #[arg(long)]

@@ -314,10 +314,10 @@ impl<'a> Proofs<'a> {
         }
     }
 
-    /// Proves the facts as `check` does, for a plan that can be one of fix tasks. Such a plan has no
-    /// checklist and needs no facts, so without a checklist, a missing section is no error.
-    pub fn check_for(&self, plan: &str, checklist: Option<&str>, found: &mut Findings) {
-        if checklist.is_some() || section(plan).is_some() {
+    /// Proves the facts as `check` does, for a plan of fix tasks. Such a plan needs no facts, so a
+    /// missing section is no error.
+    pub fn check_given(&self, plan: &str, found: &mut Findings) {
+        if section(plan).is_some() {
             self.check(plan, found);
         }
     }

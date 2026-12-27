@@ -1,8 +1,9 @@
 //! `scratchcrew plan fixes REPORT [--plan PLAN] [--check COMMAND]`: the plan of the fix tasks for the
 //! findings of a review. This module owns the rule for when one worker fixes them in one session: it
 //! then writes the plan of that one task from `worker/prompts/fix-ticket.md`. A planner needs many
-//! minutes for a base and a join, so it writes only the plan for a larger report, and that plan goes
-//! through the plan check and the rounds of corrections of a first plan.
+//! minutes, so it writes only the plan for a larger report, and that plan goes through the plan check
+//! and the rounds of corrections of a first plan. A plan that is not fit after them ends here: no
+//! review and no revision follows it.
 
 use scratchcrew_plan::texts::Texts;
 use std::collections::BTreeSet;
@@ -17,6 +18,7 @@ use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::{self, PlanRole};
 use scratchcrew_plan::plan_check::{self, unclear_check};
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
+use scratchcrew_plan::report::report_blocked;
 use scratchcrew_worker::stages::Stage;
 
 use crate::plan_facts::{Proofs, Start, with_proofs};
@@ -27,7 +29,8 @@ use crate::plan_revise::written;
 #[derive(Debug, PartialEq)]
 pub struct Fixes {
     pub text: String,
-    /// False if the plan check still finds errors after the corrections, so the plan must not run.
+    /// False if the plan check still finds errors after the corrections, or if the planner says that
+    /// it is blocked. The plan must not run then.
     pub fit: bool,
 }
 
@@ -36,8 +39,8 @@ pub struct Fixes {
 enum Way {
     /// One worker fixes them in one session. The text is the plan of that one task.
     Direct(String),
-    /// The planner cuts them into fix tasks. The text says why.
-    Planner(String),
+    /// The planner cuts them into fix tasks. `why` says why, and `check` proves the whole work.
+    Planner { why: String, check: String },
 }
 
 /// The work that the review read, and the command that proves it.
@@ -114,13 +117,13 @@ fn named_files(text: &str, repository: &Path) -> BTreeSet<String> {
 /// The plan of the fix tasks for the findings of `report` on `work` in `repository`.
 pub fn fixes(config: &Config, repository: &Path, report: &Path, work: &Work) -> Result<Fixes> {
     let review = std::fs::read_to_string(report).with_context(|| format!("cannot read {}", report.display()))?;
-    let why = match way(config, repository, report, &review, work)? {
+    let (why, check) = match way(config, repository, report, &review, work)? {
         Way::Direct(text) => return Ok(Fixes { text, fit: true }),
-        Way::Planner(why) => why,
+        Way::Planner { why, check } => (why, check),
     };
     eprintln!("scratchcrew plan fixes: {why}. The planner writes the fix tasks now.");
     let mut ask = |task: &Path, session: Option<&str>| planner(Stage::Planning, task, &step_env(session, work));
-    with_proofs(&config.sandbox, Start::NewPlan, report.parent(), |proofs| planned(config, report, &review, work, proofs, &mut ask))
+    with_proofs(&config.sandbox, Start::NewPlan, report.parent(), |proofs| planned(config, report, &review, &check, proofs, &mut ask))
 }
 
 /// The settings of one step of the planner. The first step gets the plan of the work as its
@@ -133,25 +136,22 @@ fn step_env<'a>(session: Option<&'a str>, work: &Work<'a>) -> Vec<(&'static str,
     }
 }
 
-/// The fix tasks of the planner. The check has no checklist, because a plan of fixes needs no base
-/// and names no line of the goal.
-fn planned(config: &Config, report: &Path, review: &str, work: &Work, proofs: &Proofs, ask: &mut Ask) -> Result<Fixes> {
+/// The fix tasks of the planner, whose last task runs `proof`. The plan check has no checklist,
+/// because a plan of fixes needs no base and names no line of the goal.
+fn planned(config: &Config, report: &Path, review: &str, proof: &str, proofs: &Proofs, ask: &mut Ask) -> Result<Fixes> {
     let (prompts, texts) = (Parts::load(&config.worker_dir, "plan-fixes.md")?, &Texts::built_in());
-    let proof = match work {
-        Work::Plan { check: Some(check), .. } | Work::Alone { check } => prompts.get("proof", &[("CHECK", &code_marks::wrap(check))]),
-        Work::Plan { check: None, .. } => String::new(),
-    };
-    let step = prompts.get("step", &[("FIELDS", fields().trim_end()), ("PROOF", &proof), ("REPORT", review.trim())]);
+    let step = prompts.get("step", &[("FIELDS", fields().trim_end()), ("CHECK", &code_marks::wrap(proof)), ("REPORT", review.trim())]);
     let answer = ask(&step_file(report, "fix-tasks", &step)?, None)?;
     let noted = PlanSession::of_answer(&answer).context("the planner named no session, so its plan cannot be corrected in it")?;
     let check = |plan: &str| {
         let mut found = plan_check::check(plan, None, texts);
-        proofs.check_for(plan, None, &mut found);
+        proofs.check_given(plan, &mut found);
         (found, Vec::new())
     };
     let (plan, found, _) = corrected(config, report, written(&answer), &noted.id, &check, ask)?;
+    let fit = found.errors.is_empty() && !report_blocked(&plan);
     let marks = PlanMarks { session: Some(noted.with_goal(report)), rounds: 0, parts: None };
-    Ok(Fixes { text: marks.below(&plan, &found.section(texts)), fit: found.errors.is_empty() })
+    Ok(Fixes { text: marks.below(&plan, &found.section(texts)), fit })
 }
 
 /// The way for the findings of the text `review` of `report` on `work` in `repository`.
@@ -161,10 +161,10 @@ fn way(config: &Config, repository: &Path, report: &Path, review: &str, work: &W
         bail!("{} names no `must fix` and no `should fix` finding, so there is nothing to fix", report.display());
     }
     let files = named_files(review, repository);
-    if let Some(why) = planner_needed(findings, files.len(), config.review.direct_fixes) {
-        return Ok(Way::Planner(why));
-    }
     let check = work.check(&files, &Texts::built_in())?;
+    if let Some(why) = planner_needed(findings, files.len(), config.review.direct_fixes) {
+        return Ok(Way::Planner { why, check });
+    }
     let full = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf()).display().to_string();
     let listed: Vec<String> = files.iter().map(|file| format!("`{file}`")).collect();
     let texts = Parts::load(&config.worker_dir, "fix-ticket.md")?;
@@ -299,18 +299,26 @@ mod tests {
             assert_eq!(error, "without --plan, give the command that proves the work with --check");
         }
         let many: String = (1..=7).map(|n| format!("{n}. `must fix`, `src/a.txt:{n}`: wrong.\n")).collect();
-        assert!(matches!(run_on(&many, 6, false, Some("make test")).unwrap(), Way::Planner(why) if why.contains("7 findings")));
-        let Way::Planner(why) = run_on("1. `must fix`, src/a.txt line 3: wrong.\n", 6, false, Some("make test")).unwrap() else { panic!("no file in code marks") };
+        assert!(matches!(run_on(&many, 6, false, Some("make test")).unwrap(), Way::Planner { why, check } if why.contains("7 findings") && check == "make test"));
+        let Way::Planner { why, .. } = run_on("1. `must fix`, src/a.txt line 3: wrong.\n", 6, false, Some("make test")).unwrap() else { panic!("no file in code marks") };
         assert!(why.contains("in code marks, as `<path>:<line>`"), "the reason names the form of a finding: {why}");
     }
 
     #[test]
     fn a_report_of_many_findings_or_without_a_file_goes_to_the_planner() {
         let many: String = (1..=7).map(|n| format!("{n}. `must fix`, `src/a.txt:{n}`: wrong.\n")).collect();
-        assert!(matches!(run(&many, 6, None).unwrap(), Way::Planner(why) if why.contains("7 findings")));
-        assert!(matches!(run("1. must fix: the design is wrong.\n", 6, None).unwrap(), Way::Planner(why) if why.contains("no file")));
-        assert!(matches!(run("1. `must fix`, `/etc/passwd`: outside.\n", 6, None).unwrap(), Way::Planner(why) if why.contains("no file")));
-        assert!(matches!(run("1. `must fix`, `src/a.txt:3`: wrong.\n", 0, None).unwrap(), Way::Planner(why) if why.contains("is 0")));
+        for (review, most, reason) in [
+            (many.as_str(), 6, "7 findings"),
+            ("1. must fix: the design is wrong.\n", 6, "no file"),
+            ("1. `must fix`, `/etc/passwd`: outside.\n", 6, "no file"),
+            ("1. `must fix`, `src/a.txt:3`: wrong.\n", 0, "is 0"),
+        ] {
+            // Without a command of the caller, the check of the last task of the plan proves the work.
+            for (given, expected) in [(None, "make test"), (Some("make mine"), "make mine")] {
+                let Way::Planner { why, check } = run(review, most, given).unwrap() else { panic!("{review} goes to the planner") };
+                assert!(why.contains(reason) && check == expected, "{why}, {check}");
+            }
+        }
         assert!(run("All is fine.\n", 6, None).unwrap_err().to_string().contains("nothing to fix"));
     }
 
@@ -332,19 +340,21 @@ mod tests {
 
     /// Runs the planner path on a report, with a planner that gives `first` and then `correction` to
     /// each round. Gives the result, the texts of the steps and their sessions.
-    fn plan_with(check: Option<&str>, first: &str, correction: &str) -> (Fixes, Vec<String>, Vec<Option<String>>) {
-        let dir = Folder::new("scratchcrew-plan-fixes");
-        let (report, file) = (dir.join("review.md"), dir.join("plan.md"));
-        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
+    fn plan_with(first: &str, correction: &str) -> (Fixes, Vec<String>, Vec<Option<String>>) {
         let (mut texts, mut sessions) = (Vec::new(), Vec::new());
-        let work = Work::Plan { file: &file, text: PLAN.into(), check };
-        let fixes = planned(&config, &report, "1. `must fix`, `src/a.txt:3`: echo {CHECK}.\n", &work, &proofs(), &mut |task, session| {
+        let fixes = plan_by(&mut |task, session| {
             texts.push(std::fs::read_to_string(task).unwrap());
             sessions.push(session.map(String::from));
             Ok(if texts.len() == 1 { format!("{SESSION}{first}") } else { format!("Status: done\n\n{correction}") })
-        })
-        .unwrap();
-        (fixes, texts, sessions)
+        });
+        (fixes.unwrap(), texts, sessions)
+    }
+
+    /// Runs the planner path on a report with the planner `ask`.
+    fn plan_by(ask: &mut Ask) -> Result<Fixes> {
+        let dir = Folder::new("scratchcrew-plan-fixes");
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
+        planned(&config, &dir.join("review.md"), "1. `must fix`, `src/a.txt:3`: echo {CHECK}.\n", "make all", &proofs(), ask)
     }
 
     #[test]
@@ -366,30 +376,53 @@ mod tests {
         ];
         for (name, first, correction, error) in cases {
             let first = format!("{HEAD}{first}");
-            let (fixes, texts, sessions) = plan_with(None, &first, &correction);
+            let (fixes, texts, sessions) = plan_with(&first, &correction);
             assert_eq!(sessions, [None, Some("session-f".to_string())], "{name}: one round, in the session of the plan");
             assert!(texts[1].contains(error), "{name}: {}", texts[1]);
             assert!(fixes.fit && !fixes.text.contains("- error"), "{name}: {}", fixes.text);
             assert_eq!(plan_check::check(&fixes.text, None, &Texts::built_in()).errors, Vec::<String>::new(), "{name}");
             assert_eq!(plan::parse_plan(&fixes.text).len(), 2, "{name}: the ticket without an error stays");
             // A planner that keeps the errors gets two rounds, and the plan is not fit to run.
-            let (fixes, texts, _) = plan_with(None, &first, &first);
+            let (fixes, texts, _) = plan_with(&first, &first);
             assert_eq!(texts.len(), 3, "{name}: two rounds of corrections");
             assert!(!fixes.fit && fixes.text.contains(error), "{name}: {}", fixes.text);
         }
-        let (fixes, _, _) = plan_with(None, "Status: blocked\n\nThe report names no work.\n", "I cannot.");
-        assert!(!fixes.fit, "a report without a task is no plan: {}", fixes.text);
+    }
+
+    #[test]
+    fn a_planner_that_is_blocked_gives_no_plan_to_run_and_its_question_comes_out() {
+        let question = "Which of the two orders is right?";
+        let task = ticket(1, "src/1.txt", "SPEC.md", "", "none");
+        for tasks in ["", &task] {
+            let (fixes, _, _) = plan_with(&format!("Status: blocked\n\n{question}\n\n{tasks}"), "I cannot.");
+            assert!(!fixes.fit && fixes.text.contains(question), "{}", fixes.text);
+        }
+    }
+
+    #[test]
+    fn a_planner_that_fails_or_names_no_session_is_an_error_with_its_cause() {
+        let error = plan_by(&mut |_, _| bail!("the planner ended with exit status: 1")).unwrap_err().to_string();
+        assert_eq!(error, "the planner ended with exit status: 1");
+        let mut steps = 0;
+        let error = plan_by(&mut |_, _| {
+            steps += 1;
+            Ok(format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none")))
+        });
+        assert!(error.unwrap_err().to_string().contains("the planner named no session"));
+        assert_eq!(steps, 1);
+        // A correction that fails gives no plan either.
+        let broken = format!("{SESSION}{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", PROSE, "none"));
+        let error = plan_by(&mut |_, session| if session.is_none() { Ok(broken.clone()) } else { bail!("the server is gone") });
+        assert_eq!(error.unwrap_err().to_string(), "the server is gone");
     }
 
     #[test]
     fn a_plan_of_fix_tasks_needs_nothing_that_only_a_plan_for_a_goal_has() {
-        let (fixes, texts, _) = plan_with(None, &format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none")), "");
+        let (fixes, texts, _) = plan_with(&format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none")), "");
         assert!(fixes.fit && texts.len() == 1, "no base, no design, no facts and no correction: {}", fixes.text);
         assert!(fixes.text.lines().last().unwrap().ends_with("/review.md -->"), "a question of a worker later starts from the report: {}", fixes.text);
         assert!(texts[0].contains("- coder: `Role:`, `Goal:`") && texts[0].ends_with("echo {CHECK}."), "the report stays as it is: {}", texts[0]);
-        assert!(!texts[0].contains("proves the whole work"), "{}", texts[0]);
-        let (_, texts, _) = plan_with(Some("make all"), &format!("{HEAD}{}", ticket(1, "src/1.txt", "SPEC.md", "", "none")), "");
-        assert!(texts[0].contains("This command proves the whole work. The last task runs it in its `Check`: `make all`\n"), "{}", texts[0]);
+        assert!(texts[0].contains("This command proves the whole work: `make all`\n") && texts[0].contains("its `Depends on` names each other task"), "{}", texts[0]);
     }
 
     #[test]

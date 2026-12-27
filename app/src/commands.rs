@@ -296,7 +296,7 @@ pub(crate) fn plan(config: &Config, action: PlanAction) -> Result<()> {
             let fixes = scratchcrew_planning::plan_fixes::fixes(config, &repository, &report, &work)?;
             print!("{}", fixes.text);
             if !fixes.fit {
-                eprintln!("scratchcrew plan fixes: the plan still has errors after the corrections of its planner, so do not run it. They are below the plan.");
+                eprintln!("scratchcrew plan fixes: the plan is not fit to run. Read the report of the planner, which can hold a question, and the lines `- error:` below it.");
                 std::process::exit(scratchcrew_base::exit::NO);
             }
         }

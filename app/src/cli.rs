@@ -49,7 +49,7 @@ Variables that \"scratchcrew run\" sets for its workers:
   ASK_PLAN, ASK_TASK_NO          A session that goes on with a task of a plan, such as a fix, names the plan
                                  and the task here, and keeps the tool ask_planner.
   SCRATCHCREW_STAGE=STAGE        The stage of the worker in the event log, such as revision. scratchcrew plan
-                                 make, plan revise and ask_planner set it for their planner.
+                                 make, plan revise, plan fixes and ask_planner set it for their planner.
 
 Exit status: 0 if the worker ended well, 2 for a wrong call, such as a task that names a file that
 the sandbox of the worker hides, 124 at the hard limit. At its end, a line \"scratchcrew-usage: ...\"
@@ -132,8 +132,8 @@ pub(crate) enum Task {
     /// With a plan it prints the summary of the stop. It also returns when a new escalation waits for a
     /// decision while the run goes on, and prints it, and when the run still runs after MINUTES, so that the caller can look at the workers.
     ///
-    /// Without a plan it waits for each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that runs at the call and that no
-    /// worker started, and prints which of them ended. Use it in place of a sleep.
+    /// Without a plan it waits for each `scratchcrew delegate`, `scratchcrew plan make`, `scratchcrew plan revise` and `scratchcrew plan fixes` that runs
+    /// at the call and that no worker started, and prints which of them ended. Use it in place of a sleep.
     Wait {
         /// The plan that scratchcrew run runs
         plan: Option<PathBuf>,
@@ -375,17 +375,18 @@ pub(crate) enum PlanAction {
     /// one worker fixes them in one session. For a larger report, the planner writes the fix tasks,
     /// and the plan gets the plan check and the rounds of corrections of `scratchcrew plan make`. The
     /// reason is on standard error. Run it in the repository, then run the plan with
-    /// `scratchcrew run`. Exit status 3 if the plan still has errors after the corrections. They are
-    /// below the plan. For work without a plan, such as the one task of a small goal, leave out
-    /// --plan and give --check.
+    /// `scratchcrew run`. Exit status 3 if the plan is not fit to run: it still has errors after the
+    /// corrections, which are below the plan, or the planner is blocked and asks a question. For work
+    /// without a plan, such as the one task of a small goal, leave out --plan and give --check.
     Fixes {
         /// The report of the review
         report: PathBuf,
         /// The plan whose work the review read
         #[arg(long)]
         plan: Option<PathBuf>,
-        /// The command that proves the work. Default: for one task, the check of the last task of the
-        /// plan after the checks of the tasks whose files the findings name. Without
+        /// The command that proves the work. Default: the checks of the tasks of the plan whose files
+        /// the findings name, and then the check of its last task. The one task runs it, and for a
+        /// larger report the last fix task does, after all others. Without
         /// --plan, it is needed
         #[arg(long)]
         check: Option<String>,

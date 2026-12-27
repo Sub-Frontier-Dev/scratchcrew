@@ -11,6 +11,7 @@ const FILES: [(&str, &str, &[&str]); 3] = [
             include_str!("../crates/plan/src/skeleton.rs"),
             include_str!("../crates/plan/src/design.rs"),
             include_str!("../crates/plan/src/plan/splice.rs"),
+            include_str!("../crates/plan/src/plan/head.rs"),
         ],
     ),
     (include_str!("../../worker/prompts/tools.md"), "tools.md", &[include_str!("../crates/serve/src/lib.rs")]),

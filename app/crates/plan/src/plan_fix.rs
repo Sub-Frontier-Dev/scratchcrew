@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::plan::splice::Refusal;
-use crate::plan::{names_tasks, parse_plan, splice};
+use crate::plan::{head, names_tasks, parse_plan, splice};
 use crate::plan_check::{self, Findings};
 use crate::skeleton::Drift;
 use scratchcrew_base::prompts;
@@ -73,15 +73,18 @@ const CORRECTIONS: usize = 2;
 /// the answer that gave the plan, if the splice refused it. A drift alone gets one round, unless it
 /// misses a target of the skeleton, which counts as an error. A refused
 /// answer leaves the plan as it was, counts as an error, and the next round asks for the whole plan.
+/// The plan that comes out has a clean head, and a warning names each text that `head` took out.
 pub fn rounds(
     worker_dir: &Path,
-    mut plan: String,
+    plan: String,
     mut refused: Option<Refusal>,
     left: Left,
     check: &dyn Fn(&str) -> (Findings, Vec<Drift>),
     ask: &mut dyn FnMut(usize, &str) -> Result<String>,
     texts: &Texts,
 ) -> Result<(String, Findings, Vec<Drift>)> {
+    let (mut plan, left_out) = head::cleaned(&plan);
+    let mut left_out: Vec<head::LeftOut> = left_out.into_iter().collect();
     let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
     for round in 1..=CORRECTIONS {
         if found.errors.is_empty() && !drift.iter().any(Drift::misses_target) && (drift.is_empty() || round > 1) {
@@ -94,10 +97,16 @@ pub fn rounds(
         if applied.plan.is_none() && applied.left_out.is_none() {
             break;
         }
-        plan = applied.plan.unwrap_or(plan);
+        if let Some(next) = applied.plan {
+            let (next, gone) = head::cleaned(&next);
+            plan = next;
+            left_out.extend(gone);
+        }
         refused = applied.left_out;
         (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
     }
+    // The report of the check shows only the first warnings, so what the plan lost stands in front.
+    found.warnings.splice(0..0, left_out.iter().map(|gone| gone.line(texts)));
     Ok((plan, found, drift))
 }
 

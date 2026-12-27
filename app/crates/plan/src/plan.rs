@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scratchcrew_base::code_marks::{self, Command, Fences};
 
 pub mod graph;
+pub(crate) mod head;
 pub mod splice;
 
 #[derive(Debug, Clone, Default, PartialEq)]

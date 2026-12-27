@@ -73,7 +73,8 @@ const CORRECTIONS: usize = 2;
 /// the answer that gave the plan, if the splice refused it. A drift alone gets one round, unless it
 /// misses a target of the skeleton, which counts as an error. A refused
 /// answer leaves the plan as it was, counts as an error, and the next round asks for the whole plan.
-/// The plan that comes out has a clean head, and a warning names each text that `head` took out.
+/// The plan that comes out has a clean head. A warning names each text that `head` took out, and a
+/// ticket in such a text is an error.
 pub fn rounds(
     worker_dir: &Path,
     plan: String,
@@ -83,9 +84,9 @@ pub fn rounds(
     ask: &mut dyn FnMut(usize, &str) -> Result<String>,
     texts: &Texts,
 ) -> Result<(String, Findings, Vec<Drift>)> {
-    let (mut plan, left_out) = head::cleaned(&plan);
-    let mut left_out: Vec<head::LeftOut> = left_out.into_iter().collect();
-    let (mut found, mut drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
+    let mut heads = head::Heads::default();
+    let mut plan = heads.clean(&plan);
+    let (mut found, mut drift) = checked(worker_dir, &plan, (refused.as_ref(), &heads), check, texts)?;
     for round in 1..=CORRECTIONS {
         if found.errors.is_empty() && !drift.iter().any(Drift::misses_target) && (drift.is_empty() || round > 1) {
             break;
@@ -97,25 +98,31 @@ pub fn rounds(
         if applied.plan.is_none() && applied.left_out.is_none() {
             break;
         }
+        heads.heard(&answer);
         if let Some(next) = applied.plan {
-            let (next, gone) = head::cleaned(&next);
-            plan = next;
-            left_out.extend(gone);
+            plan = heads.clean(&next);
         }
         refused = applied.left_out;
-        (found, drift) = checked(worker_dir, &plan, refused.as_ref(), check, texts)?;
+        (found, drift) = checked(worker_dir, &plan, (refused.as_ref(), &heads), check, texts)?;
     }
     // The report of the check shows only the first warnings, so what the plan lost stands in front.
-    found.warnings.splice(0..0, left_out.iter().map(|gone| gone.line(texts)));
+    found.warnings.splice(0..0, heads.warnings(texts));
     Ok((plan, found, drift))
 }
 
-fn checked(worker_dir: &Path, plan: &str, refused: Option<&Refusal>, check: &dyn Fn(&str) -> (Findings, Vec<Drift>), texts: &Texts) -> Result<(Findings, Vec<Drift>)> {
+fn checked(
+    worker_dir: &Path,
+    plan: &str,
+    (refused, heads): (Option<&Refusal>, &head::Heads),
+    check: &dyn Fn(&str) -> (Findings, Vec<Drift>),
+    texts: &Texts,
+) -> Result<(Findings, Vec<Drift>)> {
     let (mut found, drift) = check(plan);
     if let Some(refusal) = refused {
         found.errors.insert(0, prompts::note(worker_dir, "plan-refused", &refusal.lines(texts))?);
         found.tickets.extend(refusal.numbers());
     }
+    heads.name_lost(&mut found, texts);
     Ok((found, drift))
 }
 

@@ -498,6 +498,18 @@ mod tests {
         assert!(out.starts_with("## ") && !out.contains("make smoke"), "{out}");
         assert!(out.contains("- warning: The text before the first `## ` heading (lines: 7)") && out.contains("This goes on where the last answer stopped."), "{out}");
 
+        // The answer starts inside a code block, whose end hides the heading of task 1 up to the next block.
+        let hides = format!("./run\n```\n\n{}\n```sh\nx\n```\n\n{tasks}", start.split_at(start.find("## Task 1").unwrap()).1);
+        let (out, _, texts) = run_with_texts(&|step| match step {
+            "skeleton" => format!("{SESSION}\nStatus: done\n"),
+            s if s.starts_with("skeleton-") => "Status: done\n".into(),
+            "tickets" => hides.clone(),
+            _ => format!("Status: done\n\n{start}"),
+        });
+        let asked = texts.last().unwrap();
+        assert!(asked.contains("- error: Task 1: its heading was inside a code block") && asked.contains("tickets of these tasks: 1"), "{asked}");
+        assert!(out.contains("## Task 1: Base") && !out.contains("- error: Task 1: its heading"), "{out}");
+
         let answer = format!("{SESSION}\nStatus: done\n\n{TAIL}{ONE}\n");
         let (out, _, _) = run_in(TWO, None, &|_| answer.clone());
         assert!(out.starts_with("Status: done\n\n# Plan\n\n## Specification") && !out.contains("make smoke"), "a plan of one part: {out}");

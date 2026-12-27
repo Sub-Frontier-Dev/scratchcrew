@@ -208,6 +208,8 @@ at most {MOST}: one task for each part, and at most {SHARED} that serve all part
 - {MET}: {WHAT} (target: {TARGET})
 <!-- part head-lines-before-the-first-heading -->
 The text before the first `## ` heading (lines: {LINES}) was in no section, so no worker would get it, and the script took it out of the plan. It starts with "{FIRST}". If the plan needs it, it belongs in a section.
+<!-- part head-ticket-in-a-code-block -->
+Task {NUMBER}: its heading was inside a code block before the first `## ` heading, so the script took the ticket out of the plan. Write the ticket again in full. Give each code block a line of three backticks at its start and at its end.
 <!-- part splice-task-in-the-plan-in -->
 - Task {NUMBER}: `{OLD}` in the plan, `{NEW}` in the answer
 <!-- part splice-task-which-is-still-task -->

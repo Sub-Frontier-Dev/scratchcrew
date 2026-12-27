@@ -109,7 +109,7 @@ code graph   up
 plan review  plan-reviewer only, at most 5 rounds of review and revision of one plan
 tests  full: the planner and the reviewers ask for the tests that the specification needs
 iteration review  off: no reviewer reads the merged change of an iteration. The final review is off too, so only the task reviews read a change
-task reviews  on: scratchcrew run has a task-reviewer review the change of each task after its check
+task reviews  on: scratchcrew run has a task-reviewer review the change of each task after its check. A join starts when each task that it depends on is reviewed, and each other task when its dependencies are merged
 final review  off: the run ends after the review of its last iteration, and no final-reviewer starts
 """
 shape = { kind = "status", reviews_after = false }

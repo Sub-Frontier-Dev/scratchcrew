@@ -560,9 +560,16 @@ impl Runner<'_> {
     }
 
     fn promote(&mut self) {
-        let ready: Vec<u64> = self.tasks.values().filter(|t| self.state.of(t.number).state == State::Waiting && state::ready(t, &self.state.tasks)).map(|t| t.number).collect();
-        for n in ready {
-            self.set_state(n, self.state.of(n).state_when_ready());
+        let waiting: Vec<PlanTask> = self.tasks.values().filter(|t| self.state.of(t.number).state == State::Waiting).cloned().collect();
+        for task in waiting {
+            let n = task.number;
+            let reviewed = self.config.review.waits_for_review(!task.joins.is_empty());
+            if state::ready(&task, &self.state.tasks, reviewed) {
+                self.set_state(n, self.state.of(n).state_when_ready());
+            } else if reviewed && state::ready(&task, &self.state.tasks, false) && self.state.said.insert(format!("waits for reviews {n}")) {
+                let open = list(state::in_review(&task, &self.state.tasks));
+                self.log(&format!("task {n}: its dependencies are merged, and it starts when the review of tasks {open} is done"));
+            }
         }
     }
 

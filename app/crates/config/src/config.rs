@@ -92,6 +92,19 @@ pub enum IterationReview {
     Never,
 }
 
+/// Which tasks start only when each task that they depend on is merged and reviewed. Each other
+/// task starts when its dependencies are merged, while their reviews still run. Users:
+/// `ReviewSettings::waits_for_review`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitForReview {
+    /// A join, which proves the work of a group of tasks together.
+    #[default]
+    Joins,
+    All,
+    None,
+}
+
 /// Which reviews a run gets after its plan. A review costs mostly input tokens, because the change,
 /// the ticket and the plan go into each request. Users: `scratchcrew run`, `Role::resolve`, `scratchcrew status`.
 #[derive(Debug, Clone, Deserialize)]
@@ -112,6 +125,10 @@ pub struct ReviewSettings {
     /// When the review of an iteration runs. It and the final review read the same change of a
     /// small plan, and each brings a round of fixes, so `auto` leaves it out there.
     pub iteration_review: IterationReview,
+    /// Which tasks wait for the reviews of their dependencies before they start. A fix after a
+    /// review changes code that a task already built on, and a join that started before it proves
+    /// an older state. Waiting costs the time of those reviews and of their fixes.
+    pub wait_for_review: WaitForReview,
     /// The most `must fix` and `should fix` findings of a review that one worker fixes in one
     /// session, without a planner. A larger report goes to the planner, which cuts it into tasks.
     /// 0 sends every report to the planner.
@@ -120,11 +137,29 @@ pub struct ReviewSettings {
 
 impl Default for ReviewSettings {
     fn default() -> Self {
-        ReviewSettings { task_reviews: true, final_review: true, iteration_runs_product: false, iteration_review: IterationReview::Auto, direct_fixes: DIRECT_FIXES }
+        ReviewSettings {
+            task_reviews: true,
+            final_review: true,
+            iteration_runs_product: false,
+            iteration_review: IterationReview::Auto,
+            wait_for_review: WaitForReview::Joins,
+            direct_fixes: DIRECT_FIXES,
+        }
     }
 }
 
 impl ReviewSettings {
+    /// True if a task starts only when each of its dependencies is merged and reviewed. `join` says
+    /// whether the task is a join. Without task reviews no review comes, so no task waits for one.
+    pub fn waits_for_review(&self, join: bool) -> bool {
+        self.task_reviews
+            && match self.wait_for_review {
+                WaitForReview::Joins => join,
+                WaitForReview::All => true,
+                WaitForReview::None => false,
+            }
+    }
+
     /// Whether a plan of this many tasks gets a review of its iteration. With `auto`, a small plan
     /// goes to the final review alone. Without a final review, `auto` keeps the review of the
     /// iteration, so that a reviewer reads the whole change.

@@ -92,7 +92,14 @@ pub fn rounds(
             break;
         }
         let whole = tickets_to_fix(&plan, &found, &drift).is_none();
-        let answer = ask(round, &message_for(worker_dir, &plan, &found, &drift, left, whole)?)?;
+        let answer = match ask(round, &message_for(worker_dir, &plan, &found, &drift, left, whole)?) {
+            Ok(answer) => answer,
+            // The plan is long work, and its check names what is still wrong.
+            Err(error) => {
+                eprintln!("the correction of the plan failed, so the plan stays as it was, with its errors: {error:#}");
+                break;
+            }
+        };
         // An answer to the request for the whole plan is the plan: a section that it leaves out is gone.
         let applied = if whole { splice::Applied { plan: splice::whole(&answer), left_out: None } } else { splice::apply(&plan, &answer) };
         if applied.plan.is_none() && applied.left_out.is_none() {
@@ -183,6 +190,21 @@ mod tests {
         let plan_wide = Findings { errors: vec!["The plan has no section `## Chosen values`.".into()], ..Findings::default() };
         let text = message(&worker_dir(), PLAN, &plan_wide, &[]).unwrap();
         assert!(text.contains("tickets of these tasks: none.") && text.contains("such as `## Chosen values`"), "{text}");
+    }
+
+    #[test]
+    fn a_correction_that_fails_keeps_the_last_plan_with_its_errors() {
+        let check = |plan: &str| (Findings { errors: vec![format!("{} lines", plan.lines().count())], ..Findings::default() }, Vec::new());
+        let fixed = "Status: done\n\n## Task 1: a\n\nRole: senior\nGoal: b.\n";
+        for (fails_at, expected) in [(1, "Status: done\n\n## Task 1: a\n\nRole: coder\n"), (2, fixed)] {
+            let mut ask = |round: usize, _: &str| {
+                if round == fails_at { anyhow::bail!("the planner ended with exit status: 3. Its last report:\nStatus: partial") } else { Ok(fixed.to_string()) }
+            };
+            let plan = "Status: done\n\n## Task 1: a\n\nRole: coder\n".to_string();
+            let (out, found, _) = rounds(&worker_dir(), plan, None, Left::Skeleton, &check, &mut ask, &shipped()).unwrap();
+            assert_eq!(out, expected, "round {fails_at} fails");
+            assert_eq!(found.errors, [format!("{} lines", expected.lines().count())]);
+        }
     }
 
     #[test]

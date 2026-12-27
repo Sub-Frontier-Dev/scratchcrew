@@ -1,14 +1,15 @@
 //! The section `## Facts to prove` of a plan: facts about the computer, the build and the libraries
-//! that the tickets rest on, each with a command that proves it. `scratchcrew plan make` and
-//! `scratchcrew plan revise` run the commands before any coder starts, in a copy of the repository and in
-//! the sandbox of the role of each task that rests on the fact. A fact that does not hold goes back to
-//! the planner as an error of the plan.
+//! that the tickets rest on, each with a command that proves it. `scratchcrew plan make`,
+//! `scratchcrew plan revise` and `scratchcrew plan fixes` run the commands before any coder starts, in
+//! a copy of the repository and in the sandbox of the role of each task that rests on the fact. A
+//! fact that does not hold goes back to the planner as an error of the plan.
 //!
 //! A plan comes back several times: after each answer of its planner and after each review. A proof
 //! that held is kept in the cache folder for the commit of the repository, so that a later call
 //! runs only the commands that are new or that failed. The proofs live as long as their plan:
-//! `scratchcrew plan make` starts with none, and each `scratchcrew plan revise` reads those of before. No
-//! clock decides: how long a plan and its commands take says nothing about what is still true.
+//! `scratchcrew plan make` and `scratchcrew plan fixes` start with none, and each
+//! `scratchcrew plan revise` reads those of before. No clock decides: how long a plan and its
+//! commands take says nothing about what is still true.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -310,6 +311,14 @@ impl<'a> Proofs<'a> {
                 }
                 break;
             }
+        }
+    }
+
+    /// Proves the facts as `check` does, for a plan that can be one of fix tasks. Such a plan has no
+    /// checklist and needs no facts, so without a checklist, a missing section is no error.
+    pub fn check_for(&self, plan: &str, checklist: Option<&str>, found: &mut Findings) {
+        if checklist.is_some() || section(plan).is_some() {
+            self.check(plan, found);
         }
     }
 }

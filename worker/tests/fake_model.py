@@ -89,6 +89,54 @@ GOOD_PLAN = BAD_PLAN.replace("Read first: `src/UserRepository.kt`.\nChange: crea
     .replace("Role: coder. One method.\nGoal: `UserService.all()`", "Role: coder. One method.\nBase: yes\nGoal: `UserService.all()`") \
     .replace("Depends on: Task 4", "Depends on: Task 1, Task 2").replace("number of users.", "number of users (C2).") \
     .replace("# Plan\n", "# Plan\n\n## Specification\n\n`SPEC.md`\n\n## Conventions\n\nServices: none\n\n## Design\n\nPrecedent: none, a new product\nShape: one base and its parts.\nNew: none\n\n## Chosen values\n\nnone\n\n## Facts to prove\n\nnone\n")
+# Fix tasks for a review report, with two errors: prose is joined to the check of task 1, and task 2
+# reads a file that only task 1 writes, without a dependency on it. It has none of the sections and
+# tasks that only a plan for a goal needs. The second plan is the correction.
+BAD_FIXES = """Status: done
+
+# Plan
+
+## Specification
+
+`SPEC.md`
+
+## Conventions
+
+Kotlin, one class per file.
+
+## Task 1: keep the order
+
+Role: coder, size M.
+Goal: `UserRepository.findAll()` gives the users in the order of their names.
+Read first: `src/UserRepository.kt`.
+Use: nothing
+Change:
+- `src/UserOrder.kt`: the sorted users
+Steps:
+1. Sort the users.
+Acceptance criteria:
+1. The users come in the order of their names.
+Check: `grep -q sorted src/UserOrder.kt && true`
+If `sorted` is not there, look into `src/UserRepository.kt` first.
+Depends on: none
+
+## Task 2: count in the order
+
+Role: coder, size M.
+Goal: the count uses the same order.
+Read first: `src/UserOrder.kt`.
+Use: nothing
+Change:
+- `src/UserCount.kt`: the count
+Steps:
+1. Count the users.
+Acceptance criteria:
+1. The count is right.
+Check: `grep -q count src/UserCount.kt && true`
+Depends on: none
+"""
+GOOD_FIXES = BAD_FIXES.replace("If `sorted` is not there, look into `src/UserRepository.kt` first.\n", "") \
+    .replace("1. The count is right.\nCheck: `grep -q count src/UserCount.kt && true`\nDepends on: none", "1. The count is right.\nCheck: `grep -q count src/UserCount.kt && true`\nDepends on: Task 1")
 # A plan of one task for a goal of one part: the first task of the good plan, which names both lines.
 ONE_PART_PLAN = GOOD_PLAN[:GOOD_PLAN.index("## Task 2")].replace("Base: yes\n", "").replace("the active users (C1)", "the active users (C1, C2)")
 
@@ -282,6 +330,10 @@ def reply(body):
         # scratchcrew plan revise in the session of the plan: one changed ticket and the row of the must fix.
         ticket = GOOD_PLAN[GOOD_PLAN.index("## Task 3"):].replace("the number of users", "the number of active users")
         return {"content": "Status: done\n\n" + ticket + "\n## Review findings\n\n| Finding | Fixed in | Test |\n|---|---|---|\n| 1 | Task 3, step 1 | `UserServiceTest.countsActive` |\n"}, tools
+    if "You are a planner" in system and "FIXES-REPORT" in users:
+        # A report with FIXES-STAY-WRONG keeps its errors after each correction.
+        corrected = "A script checked your plan" in last and "FIXES-STAY-WRONG" not in users
+        return {"content": GOOD_FIXES if corrected else BAD_FIXES}, tools
     if "You are a planner" in system and "BAD-PLAN" in users:
         return {"content": GOOD_PLAN if "A script checked your plan" in last else BAD_PLAN}, tools
     if "You are a coder" in system and "LATE-BREAK" in users:

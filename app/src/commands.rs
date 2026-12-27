@@ -278,8 +278,8 @@ pub(crate) async fn install_graph(version: Option<String>, dir: Option<PathBuf>)
     index::program::install(version.as_deref().unwrap_or(index::program::TESTED), &dir, &work, &home).await
 }
 
-/// The plan commands that read scratchcrew.toml: make a plan, or revise it. A revision that is not done
-/// ends with the status NO.
+/// The plan commands that read scratchcrew.toml: make a plan, revise it, or plan the fixes of
+/// a review. A revision that is not done and a plan of fixes with errors end with the status NO.
 pub(crate) fn plan(config: &Config, action: PlanAction) -> Result<()> {
     match action {
         PlanAction::Make { goal, checklist, notes } => print!("{}", scratchcrew_planning::plan_make::make(config, &goal, &checklist, &notes)?),
@@ -293,12 +293,11 @@ pub(crate) fn plan(config: &Config, action: PlanAction) -> Result<()> {
         PlanAction::Fixes { report, plan, check } => {
             let repository = std::env::current_dir().context("cannot read the current folder")?;
             let work = scratchcrew_planning::plan_fixes::Work::of(plan.as_deref(), check.as_deref())?;
-            match scratchcrew_planning::plan_fixes::fixes(config, &repository, &report, &work)? {
-                scratchcrew_planning::plan_fixes::Way::Direct(text) => print!("{text}"),
-                scratchcrew_planning::plan_fixes::Way::Planner(why) => {
-                    eprintln!("scratchcrew plan fixes: {why}. Give the report to the planner: scratchcrew delegate planner {}", report.display());
-                    std::process::exit(scratchcrew_base::exit::NO);
-                }
+            let fixes = scratchcrew_planning::plan_fixes::fixes(config, &repository, &report, &work)?;
+            print!("{}", fixes.text);
+            if !fixes.fit {
+                eprintln!("scratchcrew plan fixes: the plan still has errors after the corrections of its planner, so do not run it. They are below the plan.");
+                std::process::exit(scratchcrew_base::exit::NO);
             }
         }
         #[expect(clippy::unreachable, reason = "main gives only the plan commands that need the settings to this function")]

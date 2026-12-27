@@ -369,20 +369,23 @@ pub(crate) enum PlanAction {
     /// its role, its goal, its acceptance criteria, its check and what it depends on. For a reader
     /// who compares a result with the plan.
     Brief { plan: PathBuf },
-    /// Write the plan for a small set of review findings, without a planner
+    /// Write the plan of the fix tasks for the findings of a review
     ///
     /// If the report has few findings that name their files, the output is a plan of one task:
-    /// one worker fixes them in one session. Run it in the repository, then run the plan with
-    /// `scratchcrew run`. Exit status 3 if the report is too large for one worker. The reason is on
-    /// standard error, and the report then goes to the planner. For work without a plan, such as
-    /// the one task of a small goal, leave out --plan and give --check.
+    /// one worker fixes them in one session. For a larger report, the planner writes the fix tasks,
+    /// and the plan gets the plan check and the rounds of corrections of `scratchcrew plan make`. The
+    /// reason is on standard error. Run it in the repository, then run the plan with
+    /// `scratchcrew run`. Exit status 3 if the plan still has errors after the corrections. They are
+    /// below the plan. For work without a plan, such as the one task of a small goal, leave out
+    /// --plan and give --check.
     Fixes {
         /// The report of the review
         report: PathBuf,
         /// The plan whose work the review read
         #[arg(long)]
         plan: Option<PathBuf>,
-        /// The command that proves the work. Default: the check of the last task of the plan. Without
+        /// The command that proves the work. Default: for one task, the check of the last task of the
+        /// plan after the checks of the tasks whose files the findings name. Without
         /// --plan, it is needed
         #[arg(long)]
         check: Option<String>,

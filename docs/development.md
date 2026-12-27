@@ -104,6 +104,7 @@ The files of `worker/prompts` reach these roles:
 | `final-reviewer.md`, `review-run.md` | The final reviewer. Its task also says what the review checks against: the plan, or the task file of work without a plan. |
 | `task-review.md` | The task of a `task-reviewer`, filled by `scratchcrew` |
 | `fix-ticket.md` | The one task that `scratchcrew plan fixes` writes for a small set of review findings, filled by `scratchcrew` |
+| `plan-fixes.md` | The planner of `scratchcrew plan fixes` for a larger set of review findings: the step that writes the fix tasks. Filled by `scratchcrew` |
 | `plan-one-part.md`, `plan-one-part-split.md`, `plan-notes.md` | The planner of `scratchcrew plan make` for a goal of one part: the step that writes the plan of one task, the step that goes on with the skeleton when that task does not fit, and the frame of each file of research notes. Filled by `scratchcrew` |
 | `code-index.md` | Every role that plans, researches or reviews, and the senior. The coder and the frontend worker get `code-index-coder.md`, and the scout gets `code-index-small.md`. |
 | `helpers.md` | Every role with helpers |
@@ -167,7 +168,7 @@ A script that needs two tasks of a run in a certain order names the event, not a
 
 | Changed part | Scripts |
 |---|---|
-| `scratchcrew plan make`, the skeleton | `planner.sh` |
+| `scratchcrew plan make`, `scratchcrew plan fixes`, the skeleton | `planner.sh` |
 | `worker/checks` | `checks.sh` |
 | The sandbox, the fence, the room, the network, the keys | `sandbox.sh`, `sandbox-room.sh`, `sandbox-net.sh`, `sandbox-keys.sh`, `sandbox-workers.sh` |
 | `scratchcrew delegate` | `worker-rules.sh`, `review-loop.sh`, `review-base.sh` |

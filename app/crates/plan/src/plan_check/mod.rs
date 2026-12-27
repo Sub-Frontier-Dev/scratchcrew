@@ -579,9 +579,13 @@ fn masks_failure(command: &str) -> bool {
 }
 
 /// A warning for a check that only looks at files that its own task writes, such as `test -f` or
-/// `grep` on a document: it passes for any text in the file, so it proves no behavior.
+/// `grep` on a document: it passes for any text in the file, so it proves no behavior. The task of
+/// the user documentation is the exception: its worker runs nothing, and its document is its work.
 fn check_proof(task: &PlanTask, found: &mut Findings, texts: &Texts) {
     const LOOKS: [&str; 8] = ["test", "[", "grep", "ls", "cat", "head", "wc", "stat"];
+    if task.documents {
+        return;
+    }
     let Some(command) = task.check.given() else { return };
     let only_looks = command
         .split(['&', '|', ';'])

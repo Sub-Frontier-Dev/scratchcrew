@@ -168,9 +168,10 @@ The plan exists so that many workers run at the same time. Every task that is re
 4. **The join** is one task after a group of parallel tasks. It builds the whole, runs all tests, and adds the tests that need the real parts together. Its line `Joins:` names the tasks of the group. Its review then covers the change of the whole group.
 5. **The end** is a task whose `Check` runs the acceptance tests and the built product, as the checklist names it for each thing that ships. After it comes the simplify task.
 6. **The user documentation** is one task with the line `User documentation: yes`. A plan of more than eight tasks has it, also when the specification asks for no document. Its worker writes the document that a user reads first, such as `README.md`: what the product does, each setting with its default, and the commands that build and start each thing that ships.
-   - The worker reads and writes. It takes the settings and the commands from the code, the configuration and the scripts of the repository, and it runs no command of the product. The final review runs each command of the document.
-   - So the task depends only on the tasks that write the files that it reads. It does not depend on the join or on the end task, and it runs beside them.
-   - Its `Check` tests that the document names each required setting and each thing that ships.
+   - The worker only reads the repository and writes the document. It takes the settings and the commands from the code, the configuration and the scripts, and it runs no command of the product. The ticket says so under `Do not`, or under `Constraints` for a senior. A review that runs the product runs the commands of the document.
+   - The task depends on each task that creates or changes a file that it reads, such as the configuration, the build files, the container files and the CI workflows. A task that fills in a stub of the base counts too.
+   - The task does not depend on the join or on the end task. It runs beside the join and the end task, and its number is lower than the number of the end task.
+   - Its `Check` tests that the document names each required setting and each thing that ships. It is the one check of a plan that may search a file for a text.
    - In a smaller plan, the task that changes a behavior changes each document that its change makes wrong.
 
 A task depends on another task only if it needs code that the other task writes and the base does not fix. A test is no reason for an edge, because a test uses a fake. The longest chain of `Depends on` is at most a quarter of the tasks, and 4 is always allowed. A script checks this.
@@ -202,7 +203,7 @@ A task depends on another task only if it needs code that the other task writes 
 - Do not ask for a placeholder test, such as one that checks `1 + 1`. A build task proves itself with the build and the real check of the next task. A worker may not delete a test, so a placeholder stays forever.
 - Do not ask for tests that fix a column order or a count of files. Logic that does not touch a database is tested once. Only database tests run once for each vendor.
 - Make the last task of the last iteration a simplify task for a `senior`. It removes duplicated code and mechanisms that nobody needs, and the notes of spikes, and all tests stay green.
-- A proof of behavior is a test or a script that the `Check` runs. A check that only tests that a file of the same task exists, or greps it, passes for any text and proves nothing. `scratchcrew plan check` warns about it.
+- A proof of behavior is a test or a script that the `Check` runs. A check that only tests that a file of the same task exists, or greps it, passes for any text and proves nothing. `scratchcrew plan check` warns about it. The task with `User documentation: yes` is the one exception, because its document is its work.
 - A revision after a plan review has a section `## Review findings`: a table with one row for each must fix of the review, with the finding number, the task and step that fix it, and the test that proves the fix. A must fix can name more than one case. The fix and its test cover each case.
 - Name the role of each task: `coder` or `frontend` for a clear task, `senior` for the base, a hard design, or work that touches many files. Say why in one line. Most tasks are for a `coder`, because many coders run at once and fewer seniors.
 - A `senior` ticket is no place for the large parts. Give a senior the base, a hard design or a short spike. Give the parts themselves to coders.
@@ -246,7 +247,7 @@ Write it for a junior developer with one or two years of work. This developer kn
   - Join the commands of the criteria with `&&`.
   - If the command holds a backtick, open and close the code marks with two backticks and a space, as in `` grep -F '`name`' notes.md ``. `scratchcrew plan check` refuses a line with more than one pair of code marks or with a backtick without its pair.
   - `scratchcrew run` runs it in the work tree of the worker before it merges the change.
-  - Test the behavior. Do not search for a text. A check such as `! grep -r` also fails on a comment, a test or a default that the specification asks for, and the worker cannot change the check.
+  - Test the behavior. Do not search for a text, except in the task with `User documentation: yes`. A check such as `! grep -r` also fails on a comment, a test or a default that the specification asks for, and the worker cannot change the check.
   - Leave the field out only if no command can prove the criteria.
 - Do not: the files not to touch, the refactors not to make, and the extra work that looks useful but is out of scope. Never remove, skip or weaken a test.
 - Blocked: if the ticket needs a new dependency, a schema change or another file, the worker asks with `ask_planner`. Without an answer, it reports `Status: blocked`.

@@ -25,6 +25,8 @@ Your main question is: do the tests of the change prove its acceptance criteria?
    - If reading cannot tell, write a `should fix` that names the test and why reading cannot tell.
 3. Try the inputs of rule 12 of the standards, the inputs that break code often, against the code and against the tests. One input that fails is a finding for its kind. Then go on to the next kind.
 
+A task with the line `User documentation: yes` writes a document and no test. Judge the document against the files that it describes: each setting, each default and each command of the document is in the code, the configuration or a script of the repository, as the document gives it. A difference is a `must fix`.
+
 <!-- part chain -->
 Other tasks or the end of the run wait for this review, so keep it short. Check the change against the task, its acceptance criteria, and the names, signatures, files and settings that later tasks use.
 - A `must fix` is a fault that breaks the task, a later task, the build or a test. A criterion that no test proves is a `must fix` too.

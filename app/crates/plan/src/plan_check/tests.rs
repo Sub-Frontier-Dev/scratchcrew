@@ -8,6 +8,8 @@ fn a_check_that_only_reads_its_own_document_is_a_warning() {
     assert!(warned("test -f docs/proof.md && grep -qi compatibility docs/proof.md"));
     assert!(!warned("./gradlew test --tests ProofTest && grep -q x docs/proof.md"), "a test runs");
     assert!(!warned("grep -q x README.md"), "a file of another task");
+    let document = "## Task 4: Readme\nRole: coder\nUser documentation: yes\nChange:\n- `README.md`: the settings.\nCheck: `grep -q poll-interval README.md`\n";
+    assert!(!check(document, None, &shipped()).warnings.iter().any(|w| w.contains("proves no behavior")), "the document is the work of its task");
 }
 
 #[test]

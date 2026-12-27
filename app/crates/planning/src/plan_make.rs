@@ -18,7 +18,7 @@ use scratchcrew_config::config::Config;
 use scratchcrew_plan::plan::PlanRole;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 use scratchcrew_plan::skeleton::{Choice, Form};
-use scratchcrew_plan::{plan_check, skeleton};
+use scratchcrew_plan::{plan_check, plan_fix, skeleton};
 use scratchcrew_worker::stages::{STAGE_VAR, Stage};
 
 const ROUNDS: usize = 2;
@@ -77,7 +77,22 @@ pub fn make(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBu
     with_proofs(&config.sandbox, Start::NewPlan, goal.parent(), |proofs| make_with(config, goal, checklist_file, notes, proofs, &mut ask))
 }
 
-type Ask<'a> = dyn FnMut(&Path, Option<&str>) -> Result<String> + 'a;
+/// One step of the planner: the task file, and the session to go on in, or None for a new one.
+pub(crate) type Ask<'a> = dyn FnMut(&Path, Option<&str>) -> Result<String> + 'a;
+
+/// The rounds of corrections of a new plan in the session of its planner, each with a step file
+/// next to `task`. Gives the plan and what its last check still found.
+pub(crate) fn corrected(
+    config: &Config,
+    task: &Path,
+    plan: String,
+    session: &str,
+    check: &dyn Fn(&str) -> (plan_check::Findings, Vec<skeleton::Drift>),
+    ask: &mut Ask,
+) -> Result<(String, plan_check::Findings, Vec<skeleton::Drift>)> {
+    let mut correct = |round: usize, text: &str| ask(&step_file(task, &format!("corrections-{round}"), text)?, Some(session));
+    plan_fix::rounds(&config.worker_dir, plan, None, plan_fix::Left::Skeleton, check, &mut correct, &Texts::built_in())
+}
 
 fn make_with(config: &Config, goal: &Path, checklist_file: &Path, notes: &[PathBuf], proofs: &Proofs, ask: &mut Ask) -> Result<String> {
     let read = |file: &Path| std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()));
@@ -148,9 +163,7 @@ fn one_part(config: &Config, goal: &Path, checklist: &str, given: &str, proofs: 
         proofs.check(plan, &mut found);
         (found, Vec::new())
     };
-    let session = noted.id.clone();
-    let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, found, _) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct, texts)?;
+    let (plan, found, _) = corrected(config, goal, plan, &noted.id, &check, ask)?;
     Ok(OnePart::Made(Made { plan, found, parts: None, noted }))
 }
 
@@ -210,8 +223,7 @@ fn several_parts(config: &Config, goal: &Path, checklist: &str, proofs: &Proofs,
         proofs.check(plan, &mut found);
         (found, drift)
     };
-    let mut correct = |round: usize, text: &str| ask(&step_file(goal, &format!("corrections-{round}"), text)?, Some(&session));
-    let (plan, mut found, drift) = scratchcrew_plan::plan_fix::rounds(&config.worker_dir, plan, None, scratchcrew_plan::plan_fix::Left::Skeleton, &check, &mut correct, texts)?;
+    let (plan, mut found, drift) = corrected(config, goal, plan, &session, &check, ask)?;
     for left in drift {
         let text = format!("The plan left its skeleton: {}", left.text);
         if left.misses_target() { found.errors.push(text) } else { found.warnings.push(text) }

@@ -1,5 +1,5 @@
-//! The steps that an orchestrator starts by hand: one `scratchcrew delegate`, one `scratchcrew plan make` or
-//! one `scratchcrew plan revise`. This module owns the rule of how a step says that it runs, and
+//! The steps that an orchestrator starts by hand: one `scratchcrew delegate`, one `scratchcrew plan make`,
+//! one `scratchcrew plan revise` or one `scratchcrew plan fixes`. This module owns the rule of how a step says that it runs, and
 //! `scratchcrew wait` without a plan reads it, so that a caller needs no sleep of a guessed length.
 //!
 //! A step writes one file into the folder `steps` of the state folder and holds its lock until
@@ -103,7 +103,7 @@ fn wait_in(folder: &Path, start: Duration, limit: Duration) -> Result<String> {
     }
     if first.is_empty() {
         return Ok(
-            "No step runs: no `scratchcrew delegate`, `scratchcrew plan make` or `scratchcrew plan revise` that you started. Read the output of the step that you waited for.\n"
+            "No step runs: no `scratchcrew delegate`, `scratchcrew plan make`, `scratchcrew plan revise` or `scratchcrew plan fixes` that you started. Read the output of the step that you waited for.\n"
                 .into(),
         );
     }

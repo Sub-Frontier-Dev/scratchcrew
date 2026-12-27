@@ -41,7 +41,7 @@ async fn main() -> Result<()> {
         std::process::exit(done?);
     }
     // A step holds its lock until the process ends, so that `scratchcrew wait` sees its end.
-    let is_step = matches!(&cli.command, Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } });
+    let is_step = matches!(&cli.command, Task::Delegate(_) | Task::Plan { action: PlanAction::Make { .. } | PlanAction::Revise { .. } | PlanAction::Fixes { .. } });
     let _step = is_step.then(|| scratchcrew_base::steps::begin(&step_name())).and_then(|begun| {
         begun.unwrap_or_else(|e| {
             eprintln!("scratchcrew: `scratchcrew wait` will not see this step: {e:#}");

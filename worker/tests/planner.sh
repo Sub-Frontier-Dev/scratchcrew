@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the plan check of a planner and scratchcrew plan make, with the fake model.
+# Tests the plan check of a planner, scratchcrew plan make and scratchcrew plan fixes, with the fake model.
 # Run it from any folder: worker/tests/planner.sh
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -74,4 +74,27 @@ grep -q '^- form: one part: the checklist has 2 lines' <<<"$out" || fail "the pl
 ! grep -q '^- error' <<<"$out" || fail "the plan of one part has errors: $out"
 [ "$(grep -c '^## Task ' <<<"$out")" = 1 ] || fail "the plan of one part has more than one task: $out"
 grep -q 'RESEARCH-NOTE' "$dir/log.jsonl" || fail "the notes of the research did not reach the planner"
-echo "ok: a planner gets its plan check, scratchcrew plan revise splices the changed tickets, scratchcrew plan make goes from a plan of one task that does not fit to the skeleton and the tickets in one session, and writes a plan of one part in one step"
+
+# scratchcrew plan fixes: a report that is too large for one worker goes to a planner, whose plan gets the
+# plan check and the rounds of corrections. A plan that stays wrong ends with exit status 3.
+fixes_of() { # name, first line of the report, number of findings
+  { printf 'Status: done\n\n%s\n\n' "$2"; for n in $(seq "$3"); do printf '%s. `must fix`, `src/UserRepository.kt:%s`: wrong.\n' "$n" "$n"; done; } >"$dir/$1.md"
+  status=0
+  out=$(scratchcrew_in_repo plan fixes "$dir/$1.md" --check 'make test' 2>"$dir/$1.err") || status=$?
+}
+fixes_of fixes-report FIXES-REPORT 7
+[ "$status" = 0 ] || fail "scratchcrew plan fixes gave the exit status $status for a plan that its planner corrected: $(tail -5 "$dir/fixes-report.err")"
+grep -q 'the report has 7 findings' "$dir/fixes-report.err" || fail "scratchcrew plan fixes does not say why the planner writes the fix tasks: $(cat "$dir/fixes-report.err")"
+printf '%s\n' "$out" >"$dir/fixes.md"
+"$scratchcrew" plan check "$dir/fixes.md" >"$dir/fixes.check" || fail "the fix tasks of the planner have errors: $(cat "$dir/fixes.check")"
+[ "$(grep -c '^## Task ' <<<"$out")" = 2 ] || fail "the plan does not hold the two fix tasks of the planner: $out"
+[ -f "$dir/fixes-report.corrections-1.md" ] && [ ! -e "$dir/fixes-report.corrections-2.md" ] || fail "the planner did not get one round of corrections: $(ls "$dir")"
+grep -q '^- error: Task 1: the command of the line' "$dir/fixes-report.corrections-1.md" || fail "the check with prose did not go back: $(cat "$dir/fixes-report.corrections-1.md")"
+grep -q '^- error: Task 2 reads `src/UserOrder.kt`, which only task 1 writes' "$dir/fixes-report.corrections-1.md" || fail "the missing dependency did not go back: $(cat "$dir/fixes-report.corrections-1.md")"
+grep -q "^<!-- scratchcrew-session session-.* $dir/fixes-report.md -->" <<<"$out" || fail "the fix tasks do not name the session of their planner: $out"
+fixes_of wrong-report 'FIXES-REPORT FIXES-STAY-WRONG' 7
+[ "$status" = 3 ] || fail "fix tasks with errors gave the exit status $status"
+grep -q '^- error: Task 1: the command of the line' <<<"$out" || fail "the plan does not name the errors that are left: $out"
+fixes_of small-report FIXES-REPORT 1
+[ "$status" = 0 ] && [ "$(grep -c '^## Task ' <<<"$out")" = 1 ] && [ ! -e "$dir/small-report.fix-tasks.md" ] || fail "a small report did not give the plan of one task without a planner: $out"
+echo "ok: a planner gets its plan check, scratchcrew plan revise splices the changed tickets, scratchcrew plan make goes from a plan of one task that does not fit to the skeleton and the tickets in one session, writes a plan of one part in one step, and scratchcrew plan fixes checks the fix tasks of the planner"

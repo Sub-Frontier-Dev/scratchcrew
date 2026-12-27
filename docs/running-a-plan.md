@@ -20,7 +20,7 @@ The orchestrator does these steps in orchestration mode. Without one, you do the
 
 Steps 2, 4 and 5 can take a long time. Start them as background commands.
 
-Wait for a step that you started in the background with `scratchcrew wait`, without a plan. It returns when each `scratchcrew delegate`, `scratchcrew plan make` and `scratchcrew plan revise` that ran at its call has ended, and it names them. So no script needs a sleep of a guessed length. After 30 minutes it returns with a line for each step that still runs.
+Wait for a step that you started in the background with `scratchcrew wait`, without a plan. It returns when each `scratchcrew delegate`, `scratchcrew plan make`, `scratchcrew plan revise` and `scratchcrew plan fixes` that ran at its call has ended, and it names them. So no script needs a sleep of a guessed length. After 30 minutes it returns with a line for each step that still runs.
 
 ## An example
 
@@ -377,7 +377,9 @@ When all tasks are merged:
 
 1. A `reviewer` reads the whole change against the plan and the specification. Start it with `PLAN=plan.md scratchcrew delegate reviewer task-file.md`. The last line of `scratchcrew run` says if this review is left out. By default a small plan goes to the final review without it.
    A reviewer reads the plan with `scratchcrew plan brief plan.md`, which leaves the working steps of the tickets out.
-2. Turn its findings into fix tasks. For a few findings that name their files, `scratchcrew plan fixes review-report.md --plan plan.md > fixes.md` writes a plan of one task, and one worker fixes them in one session. Its check runs the checks of the tasks whose files the findings name, and then the check of the last task. It ends with exit status 3 for a larger report. Then give the report to the planner: `scratchcrew delegate planner review-report.md > fixes.md`. For work without a plan, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
+2. Turn its findings into fix tasks: `scratchcrew plan fixes review-report.md --plan plan.md > fixes.md`. For work without a plan, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
+   For a few findings that name their files, the command writes a plan of one task, and one worker fixes them in one session. The check of this task runs the checks of the tasks whose files the findings name, and then the check of the last task.
+   For a larger report, the command starts the planner, which can take many minutes. The plan of the planner gets the same check and the same rounds of corrections as a first plan. The command ends with exit status 3 if the plan still has errors after them. The errors are below the plan. Do not run such a plan. Give the errors to the planner as findings with `scratchcrew plan revise`.
 3. Run the fix tasks like the first ones: `scratchcrew run fixes.md --checklist checklist.md`.
 4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
 5. Read the staged changes and commit them.

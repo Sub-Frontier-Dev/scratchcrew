@@ -57,7 +57,8 @@ pub(crate) fn prompt(config: &Config, name: &str) -> Result<String> {
     std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))
 }
 
-fn fields() -> String {
+/// The fields that the plan check demands of the ticket of each role, one role on a line.
+pub(crate) fn fields() -> String {
     let roles = scratchcrew_plan::plan::ROLES.iter().filter_map(|name| PlanRole::of(name));
     roles
         .map(|role| {

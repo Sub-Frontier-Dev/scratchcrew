@@ -141,7 +141,7 @@ fn revise_with(
         let kept = plan_check::check_cases_kept(&base, plan, texts);
         found.errors.extend(kept.errors);
         found.warnings.extend(kept.warnings);
-        proofs.check(plan, &mut found);
+        proofs.check_for(plan, checklist.as_deref(), &mut found);
         let lost = skeleton::lost_targets(&base_rows, &rows(plan), lines, parts.as_ref(), texts);
         let (given_up, lost) = plan_check::give_up(plan, &base, &review, lost, texts);
         found.warnings.extend(given_up);
@@ -486,6 +486,21 @@ mod tests {
         assert!(texts[0].contains("task 7 does two jobs"), "{}", texts[0]);
         assert!(revised.done && revised.text.contains("a completed record stays closed"), "{}", revised.text);
         assert_eq!(section_of(&revised.text, "## Task 5:"), section_of(PLAN, "## Task 5:"));
+    }
+
+    #[test]
+    fn a_revision_demands_the_facts_to_prove_only_of_a_plan_for_a_goal() {
+        let dir = Folder::new("scratchcrew-plan-no-facts");
+        let (plan, review, checklist) = (dir.join("fixes.md"), dir.join("errors.md"), dir.join("checklist.md"));
+        std::fs::write(&plan, format!("# Plan\n\n{}\n{SESSION}\n", section_of(PLAN, "## Task 7").replace("Depends on: 1", "Depends on: none"))).unwrap();
+        std::fs::write(&review, "1. should fix: task 7 does two jobs.\n").unwrap();
+        std::fs::write(&checklist, "- C1 the tracker\n").unwrap();
+        let config = Config { worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), ..Config::default() };
+        for (checklist, demanded) in [(None, false), (Some(checklist.as_path()), true)] {
+            let revised = revise_with(&config, &plan, &review, checklist, &no_proofs(), &mut |_, _| Ok("Status: done\n".into()), &Texts::built_in()).unwrap();
+            assert_eq!(revised.text.contains("no section `## Facts to prove`"), demanded, "{checklist:?}: {}", revised.text);
+            assert_eq!(revised.text.contains("- error"), demanded, "{checklist:?}: {}", revised.text);
+        }
     }
 
     #[test]

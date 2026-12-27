@@ -137,7 +137,11 @@ fn state_text(worker: &WorkerView, at: f64) -> String {
     match (&worker.state, &worker.waits_for) {
         (WorkerState::Waiting, Some(wait)) => format!("{word} {} for {} {}, {all} in all", minutes(at - wait.since), wait.role, wait.id),
         (WorkerState::Quiet { doing }, _) => format!("{word} {}, {all} in all", doing_text(doing, at)),
-        (WorkerState::Running | WorkerState::Waiting | WorkerState::Lost | WorkerState::Done | WorkerState::Failed, _) => format!("{word} {all}"),
+        (WorkerState::Lost, _) => match &worker.successor {
+            Some(id) => format!("{word} after {all}, {id} went on in its session"),
+            None => format!("{word} after {all}"),
+        },
+        (WorkerState::Running | WorkerState::Waiting | WorkerState::Done | WorkerState::Failed, _) => format!("{word} {all}"),
     }
 }
 
@@ -154,14 +158,14 @@ fn doing_text(doing: &Doing, at: f64) -> String {
 }
 
 /// How long the list shows a lost worker after its last sign of life. Later it is history, and
-/// `--all` shows it.
+/// `--all` shows it. So is a lost worker whose session another worker took over.
 const LOST_SHOWN: f64 = 3600.0;
 
 /// A worker of the short list: one that runs or waits, or one that was lost a short time ago.
 fn listed(view: &WorkerView, at: f64) -> bool {
     match &view.state {
         WorkerState::Running | WorkerState::Waiting | WorkerState::Quiet { .. } => true,
-        WorkerState::Lost => at - view.last_request.unwrap_or(view.start) < LOST_SHOWN,
+        WorkerState::Lost => view.successor.is_none() && at - view.last_request.unwrap_or(view.start) < LOST_SHOWN,
         WorkerState::Done | WorkerState::Failed => false,
     }
 }
@@ -266,6 +270,8 @@ mod tests {
         assert!(listed(&view(WorkerState::Quiet { doing: Doing::Model { since: 0.0 } }, 0.0, Some(0.0)), at), "a quiet worker lives");
         assert!(listed(&view(WorkerState::Lost, 0.0, Some(at - 3599.0)), at), "lost a short time ago");
         assert!(!listed(&view(WorkerState::Lost, 0.0, Some(at - 3600.0)), at), "lost long ago");
+        let taken_over = WorkerView { successor: Some("w-2".into()), ..view(WorkerState::Lost, 0.0, Some(at - 60.0)) };
+        assert!(!listed(&taken_over, at), "the worker that went on in its session is listed in its place");
         assert!(listed(&view(WorkerState::Lost, at - 60.0, None), at), "lost before its first answer: the start counts");
         assert!(!listed(&view(WorkerState::Lost, at - 7200.0, None), at));
         assert!(!listed(&view(WorkerState::Done, at, Some(at)), at) && !listed(&view(WorkerState::Failed, at, Some(at)), at));
@@ -339,7 +345,9 @@ mod tests {
             assert_eq!(line, format!("w-1  coder  task 4  {text}  last answer 10 min ago  40 requests, 9000 output tokens, context 42%\n"));
         }
         let line = describe(&WorkerView { state: WorkerState::Lost, ..worker.clone() }, at, &std::collections::HashMap::new());
-        assert!(line.starts_with("w-1  coder  task 4  lost 60 min  "), "{line}");
+        assert!(line.starts_with("w-1  coder  task 4  lost after 60 min  "), "{line}");
+        let line = describe(&WorkerView { state: WorkerState::Lost, successor: Some("w-9".into()), ..worker.clone() }, at, &std::collections::HashMap::new());
+        assert!(line.starts_with("w-1  coder  task 4  lost after 60 min, w-9 went on in its session  "), "{line}");
         let split = Split { thinking: 6000, thinking_estimated: 6000, output_split: 9000 };
         let line = describe(&WorkerView { split, ..worker }, 1000.0 + 600.0, &std::collections::HashMap::new());
         assert!(line.contains("40 requests, 9000 output tokens, of it thinking ~6000 (67%, estimated), context 42%"), "{line}");

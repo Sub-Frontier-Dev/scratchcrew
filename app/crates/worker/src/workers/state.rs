@@ -73,12 +73,13 @@ impl WorkerState {
 /// The state of a worker and the time of its end, at the time `at`. A worker that `waits` for a nested
 /// worker is silent for as long as that one works, so it waits and is not quiet. A process that the
 /// record cannot judge counts as one that lives, because the orchestrator starts a lost worker again.
-pub(super) fn state_of(worker: &Worker, session: Option<&Session>, at: f64, waits: bool, quiet: Duration) -> (WorkerState, f64) {
+pub(super) fn state_of(worker: &Worker, session: Option<&Session>, own_last: Option<f64>, at: f64, waits: bool, quiet: Duration) -> (WorkerState, f64) {
     let last = session.map(|s| s.last);
     let state = match (worker.end, worker.status) {
         (Some(_), Some(0) | None) => WorkerState::Done,
         (Some(_), Some(_)) => WorkerState::Failed,
-        (None, _) if worker.life.gone() => WorkerState::Lost,
+        // A run lets a worker go on in the session of another one only after it found that one lost.
+        (None, _) if worker.life.gone() || worker.successor.is_some() => WorkerState::Lost,
         (None, _) if waits => WorkerState::Waiting,
         (None, _) => match session.filter(|s| at - s.last > quiet.as_secs_f64()) {
             Some(session) => WorkerState::Quiet { doing: session.doing.clone() },
@@ -86,7 +87,11 @@ pub(super) fn state_of(worker: &Worker, session: Option<&Session>, at: f64, wait
         },
     };
     let end = match &state {
-        WorkerState::Lost => last.unwrap_or(at),
+        WorkerState::Lost => match &worker.successor {
+            // The later records of the session are the work of the worker that went on in it.
+            Some(_) => own_last.unwrap_or(worker.start),
+            None => last.unwrap_or(at),
+        },
         WorkerState::Done | WorkerState::Failed => worker.end.unwrap_or(at),
         WorkerState::Running | WorkerState::Waiting | WorkerState::Quiet { .. } => at,
     };
@@ -131,8 +136,15 @@ mod tests {
             ("the record cannot tell, and its session is busy", worker(Life::Unknown, None, None), Some(session(at, &model)), false, WorkerState::Running, at),
         ];
         for (name, worker, session, waits, state, end) in cases {
-            assert_eq!(state_of(&worker, session.as_ref(), at, waits, quiet), (state, end), "{name}");
+            assert_eq!(state_of(&worker, session.as_ref(), None, at, waits, quiet), (state, end), "{name}");
         }
+        // Another worker went on in the session, so its last record is no sign of the lost worker.
+        let left = Worker { successor: Some((9_500.0, "w-2".into())), ..worker(Life::Gone, None, None) };
+        let busy = session(at - 5.0, &tools);
+        assert_eq!(state_of(&left, Some(&busy), Some(3_000.0), at, false, quiet), (WorkerState::Lost, 3_000.0), "the last answer of the lost worker");
+        assert_eq!(state_of(&left, Some(&busy), None, at, false, quiet), (WorkerState::Lost, 1_000.0), "lost before its first answer");
+        let unsure = Worker { successor: Some((9_500.0, "w-2".into())), ..worker(Life::Unknown, None, None) };
+        assert_eq!(state_of(&unsure, Some(&busy), Some(3_000.0), at, false, quiet).0, WorkerState::Lost, "the record cannot tell, but the run gave its session away");
     }
 
     #[test]

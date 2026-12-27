@@ -502,6 +502,56 @@ fn a_fixed_base_goes_into_the_work_of_a_task_and_wins_a_conflict() {
 }
 
 #[test]
+fn a_retried_task_gets_the_merged_work_into_its_tree_before_its_new_worker() {
+    let stopped = || Task { state: State::Blocked, cause: Some(Cause::Blocked), reason: Some("its report says blocked".into()), base_moved: Some(1), ..with_session("coder") };
+    // A task that did not merge yet, one whose merged change gets a fix, and one that goes to another role.
+    for (merged, role) in [(None, None), (Some("c1"), None), (None, Some("senior"))] {
+        let mut task = Task { merged: merged.map(str::to_string), ever_merged: merged.is_some(), ..stopped() };
+        task.retry(role, Some("Task 1 is fixed."));
+        assert!(task.refresh_tree && task.worktree.is_some(), "{merged:?} {role:?}");
+        let mut conflict = task.clone();
+        task.tree_refreshed("c2".into(), Vec::new(), "The merged work came in.", notes());
+        assert_eq!((task.refresh_tree, task.base_moved, task.merged.clone(), task.start.as_deref()), (false, None, None, Some("c2")), "it comes in once");
+        let note = task.note.as_deref().unwrap_or_default();
+        assert!(note.contains("Task 1 is fixed.") && note.ends_with("The merged work came in."), "{note}");
+        conflict.tree_refreshed("c2".into(), vec!["a.kt".into()], "The merged work came in.", notes());
+        assert!(!conflict.in_session && conflict.conflicts == ["a.kt"], "the new worker resolves it, and the merge looks for markers that stay");
+        assert!(conflict.note.as_deref().is_some_and(|n| n.contains("Task 1 is fixed.") && n.contains("conflict markers") && n.contains("a.kt")), "{:?}", conflict.note);
+    }
+    // After a merge conflict, the new worker starts in a new tree, which has the merged work already.
+    let mut anew = Task { new_tree: true, ..stopped() };
+    anew.retry(None, None);
+    assert!(!anew.refresh_tree && anew.worktree.is_none());
+    // A second worker without a decision of the orchestrator goes on in the tree as it is.
+    let mut second = with_session("coder");
+    second.worker_ended(&failed("no report"), true, None, notes());
+    assert!(!second.refresh_tree);
+}
+
+#[test]
+fn a_worker_that_can_do_no_more_goes_to_the_orchestrator_in_each_round_and_role() {
+    let tasks = [
+        ("the first worker", with_session("coder")),
+        ("a fix after a failed check", Task { state: State::Fix, check_fixes: 1, in_session: true, ..with_session("coder") }),
+        ("a fix after the merge", Task { state: State::Fix, ever_merged: true, reviews: 1, in_session: true, ..with_session("coder") }),
+    ];
+    for (name, start) in tasks {
+        let mut task = start.clone();
+        let end = Ended { how: says_blocked(), why: "its report says blocked".into(), ..Ended::default() };
+        assert_eq!(task.worker_ended(&end, true, Some(&to_senior()), notes()), Effect::Escalate, "{name}");
+        assert_eq!((task.state, task.role.as_str(), task.handed_over), (State::Blocked, "coder", false), "{name}: a stronger role has the same ticket");
+        task.retry(None, None);
+        assert_eq!(task.state, if start.ever_merged { State::Fix } else { State::Running }, "{name}");
+        // A worker that leaves work of its ticket still gets the second worker, who can hand the task over.
+        let mut unfinished = start;
+        assert_eq!(unfinished.worker_ended(&failed("its report says failed"), true, Some(&to_senior()), notes()), Effect::Wait, "{name}");
+        unfinished.worker_started(false, "w-2".into());
+        assert_eq!(unfinished.worker_ended(&asks(), true, Some(&to_senior()), notes()), Effect::Wait, "{name}");
+        assert_eq!((unfinished.role.as_str(), unfinished.handed_over), ("senior", true), "{name}");
+    }
+}
+
+#[test]
 fn a_chain_task_gets_a_second_review_only_for_a_must_fix() {
     let reviewed = || Task { state: State::Reviewing, ever_merged: true, session: Some("s".into()), worktree: Some("/w".into()), tries: 1, ..Task::new("senior") };
     let mut settled = reviewed();

@@ -127,18 +127,28 @@ def run_test(messages, system, users, last):
     # The worker leaves a finding of the automatic checks as it is, so that the review still gets it.
     if "A script of the harness found the points below" in last:
         return {"content": "Status: done\n\nLeft the finding of the script as it is.\n\nNot done: none\nNot checked: none"}
+    last_result = next((text_of(m.get("content")) for m in reversed(messages) if m.get("role") == "tool"), None)
     # With RUN-VERIFIES=STATUS, the task only verifies: the worker changes nothing, reports STATUS with
     # a failure of another task, and names nothing that is not done.
     verifies = re.search(r"RUN-VERIFIES=(\w+)", users)
     if verifies:
         return {"content": f"Status: {verifies.group(1)}\n\nChanged: none. A test of another task fails.\n\nNot done: none.\nNot checked: none"}
+    # With RUN-NEEDS=FILE, the task only verifies that FILE is there. Without it, the worker is blocked.
+    needs = re.search(r"RUN-NEEDS=(\S+)", users)
+    if needs:
+        if last_result is None:
+            return {"tool_calls": [{"id": "call_1", "type": "function",
+                                    "function": {"name": "bash", "arguments": json.dumps({"description": "look", "command": f"test -f {needs.group(1)} && echo SEEN || echo ABSENT"})}}]}
+        status = "done" if "SEEN" in last_result else "blocked"
+        return {"content": f"Status: {status}\n\nChanged: none.\n\nNot done: none\nNot checked: none"}
     # With RUN-PARTIAL, the first worker of the task leaves work of its ticket to the next one.
     if "RUN-PARTIAL" in users and "An earlier worker of this task ended before it finished" not in users:
         return {"content": "Status: partial\n\nRead the ticket.\n\nNot done: the file of the task.\nNot checked: none"}
     target = re.search(r"WRITE=(\S+)", users).group(1)
     since = max(i for i, m in enumerate(messages) if m.get("role") == "user")
     fixing = "A task-reviewer checked the change" in last
-    resolving = "conflict markers" in last
+    # A new worker can get its note in a message before the last one.
+    resolving = "conflict markers" in (last if any(m.get("role") == "assistant" for m in messages) else users)
     # With UNIQUE, each task writes its own line, so two tasks that write one file conflict.
     # The section of the task comes after the plan, so its heading is the last one.
     numbers = re.findall(r"## Task (\d+)", users)

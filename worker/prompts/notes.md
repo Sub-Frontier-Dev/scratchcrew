@@ -189,6 +189,8 @@ Review {TEXT} of the task-reviewer: ship.
 Your change waited for tasks {TEXT} of the plan. They are merged now, and the harness merged their code into your work tree. Their code is the intended state and takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part merged-work -->
 Other tasks of the plan merged their work while you worked. Before your check, the harness merged that work into your work tree. So the check runs on what the merge of your change will give. Their work takes priority over yours. Where the two conflict, keep their names, signatures, files and behavior, and adapt your work to them. Then make sure that your own change still holds.
+<!-- part retry-merged-work -->
+Before you started, the harness merged the work of the other tasks of the plan into your work tree. An earlier report or note of this task can describe older code, so check again what it says. The work of the other tasks takes priority over the earlier change of this task. Where the two conflict, keep their names, signatures, files and behavior, and adapt the change of this task to them.
 <!-- part base-moved -->
 Task {TEXT} of the plan, which your task builds on, changed after its review, and the harness merged that change into your work tree. Its change is the intended state of the code and takes priority over yours. Where the two conflict, keep the names, signatures, files and behavior of task {TEXT}, and adapt your work to them. Then make sure that your own change still holds.
 <!-- part bad-arguments -->

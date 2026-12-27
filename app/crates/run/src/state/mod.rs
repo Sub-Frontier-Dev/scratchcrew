@@ -238,8 +238,8 @@ pub enum How {
     Done,
     /// The worker ended well and its report asks to give the task to a stronger role: its text.
     Handover(String),
-    /// No worker of the task can do more: the report says blocked, or it names nothing that is
-    /// not done although the task is not finished.
+    /// No worker of the task can do more: the report says blocked, or it says partial and
+    /// names no work that is left.
     Blocked {
         /// The tasks whose merge the worker waits for. Only tasks that exist and do not wait
         /// for this one.

@@ -21,17 +21,18 @@
 What is left of the task decides the status:
 - `Status: done`: nothing is left, and each acceptance criterion passes. The harness then runs the check of the task.
 - `Status: partial`: work is left that your ticket allows. A new worker with the same ticket goes on in your work tree. Name that work under `Not done:`.
-- `Status: blocked`: you did all that your ticket allows, and the rest needs a decision or a change that your ticket does not allow. The person or the agent who runs the plan gets your report and decides. No new worker starts before that.
+- `Status: blocked`: you did all that your ticket allows, and the rest needs a decision or a change that your ticket does not allow. The orchestrator gets your report and decides. No new worker starts before the decision.
+- `Status: blocked` with a line `Waits for: Task N`: your change is complete, but its check needs code that Task N of the plan writes. The harness waits for the merge of Task N and then runs the check. Nobody has to decide. Do not write that code yourself.
 
 Work that you can still do within your ticket is yours: go on with it before you report `partial` or `blocked`. If your own change causes a failure, fix your change, also if the failure shows in the code of another task.
 
-Report `blocked`, not `partial`, in cases such as these:
+If you have `ask_planner`, ask the planner before you report `blocked`: the answer can give the decision, or allow a change in another file. Then go on with the answer. You need no question for a failure of another task when your ticket only verifies, and none for a line `Waits for:`.
+
+Report `blocked`, not `partial`, if one of these remains:
 - Your ticket only verifies, and what fails is the work of another task.
-- The check fails for a cause in a file that your ticket does not let you change.
-- The ticket forbids the change that would fix the failure.
+- The check fails for a cause in a file that neither the ticket nor the planner lets you change.
+- The ticket forbids the change that would fix the failure, and the planner did not allow it.
 
 For each open point of a `blocked` report, name what fails, the evidence, and the file or the task where the cause lies.
 
-Two more lines in your report help the harness:
-- If you are sure that the check of the task itself is wrong, write `Check wrong: <reason, with the line of the task or the specification>`. Do not change correct code to make it pass.
-- If your change is complete, but its check needs code that another task of the plan writes, write `Waits for: Task N` with `Status: blocked`. Do not write that code yourself.
+If you are sure that the check of the task itself is wrong, write a line `Check wrong: <reason, with the line of the task or the specification>`. Do not change correct code to make it pass.

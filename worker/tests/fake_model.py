@@ -129,7 +129,7 @@ def run_test(messages, system, users, last):
         return {"content": "Status: done\n\nLeft the finding of the script as it is.\n\nNot done: none\nNot checked: none"}
     last_result = next((text_of(m.get("content")) for m in reversed(messages) if m.get("role") == "tool"), None)
     # With RUN-VERIFIES=STATUS, the task only verifies: the worker changes nothing, reports STATUS with
-    # a failure of another task, and names nothing that is not done.
+    # a failure of another task, and names no work that is left.
     verifies = re.search(r"RUN-VERIFIES=(\w+)", users)
     if verifies:
         return {"content": f"Status: {verifies.group(1)}\n\nChanged: none. A test of another task fails.\n\nNot done: none.\nNot checked: none"}

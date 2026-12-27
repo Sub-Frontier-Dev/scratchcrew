@@ -102,7 +102,7 @@ impl Runner<'_> {
         } else if !done {
             match report::status_word(&report) {
                 w if w.is_empty() => "its report has no Status line".to_string(),
-                w if status != Some(report::Status::Blocked) && matches!(how, How::Blocked { .. }) => format!("its report says {w}, and it names nothing that is not done"),
+                w if status != Some(report::Status::Blocked) && matches!(how, How::Blocked { .. }) => format!("its report says {w}, but its line `Not done:` names no work"),
                 w => format!("its report says {w}"),
             }
         } else {
@@ -181,13 +181,13 @@ impl Runner<'_> {
 /// How a worker ended, from its exit status, whether its report says done, and the status of the
 /// report. The order decides when more than one sign holds: a report that says blocked counts
 /// whatever the exit status is, and a request for a handover counts only from a worker that ended
-/// well. A worker that ended well, did not finish and names nothing that is not done is blocked too:
-/// a new worker has the same ticket, so it could only repeat the work. `waits_for` gives the tasks
-/// that a blocked worker waits for.
+/// well. A worker that ended well and says partial, but names no work that is left, is blocked too: a
+/// new worker has the same ticket, so it could only repeat the work. A report that says failed is
+/// not, as its own change can be wrong. `waits_for` gives the tasks that a blocked worker waits for.
 fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, waits_for: impl FnOnce() -> Vec<u64>) -> How {
     if exit == 0 && status == Some(report::Status::Handover) {
         How::Handover(report.to_string())
-    } else if status == Some(report::Status::Blocked) || (exit == 0 && unfinished_with_nothing_left(status, report)) {
+    } else if status == Some(report::Status::Blocked) || (exit == 0 && status == Some(report::Status::Partial) && report::nothing_left(report)) {
         How::Blocked { waits_for: waits_for() }
     } else if scratchcrew_worker::delegate::unserved(exit) {
         How::NoService
@@ -198,10 +198,6 @@ fn how(exit: i32, done: bool, status: Option<report::Status>, report: &str, wait
     } else {
         How::Unfinished
     }
-}
-
-fn unfinished_with_nothing_left(status: Option<report::Status>, report: &str) -> bool {
-    matches!(status, Some(report::Status::Partial | report::Status::Failed)) && report::nothing_left(report)
 }
 
 #[cfg(test)]
@@ -253,7 +249,8 @@ mod tests {
                 "Status: partial\n\n- Changed: `src/total`\n  2. fail: the check, `src/parse` of Task 4 drops the last line.\n\n**Not done:** none (the rest is in Task 4)",
                 blocked(&[]),
             ),
-            ("the ticket forbids the change that would fix it", 0, "Status: failed\n\nThe ticket forbids a change of the schema.\n\nNot done: nothing", blocked(&[])),
+            ("the ticket forbids the change that would fix it", 0, "Status: partial\n\nThe ticket forbids a change of the schema.\n\nNot done: nothing", blocked(&[])),
+            ("the change of the worker itself is wrong", 0, "Status: failed\n\nMy test of the total fails.\n\nNot done: none", How::Unfinished),
             ("the rest is the code of a named task", 0, "Status: partial\n\nWaits for: Task 4\n\nNot done: none", blocked(&[4])),
             ("work of the ticket is left", 0, "Status: partial\n\nNot done: criterion 2. The total is still wrong.", How::Unfinished),
             ("a list of work is left", 0, "Status: partial\n\nNot done:\n- the second command", How::Unfinished),

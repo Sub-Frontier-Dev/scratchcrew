@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests who acts after a worker that did not finish: the orchestrator at once if its report names
-# nothing that is not done, and a new worker if it names work of the ticket.
+# no work that is left, and a new worker if it names work of the ticket.
 # Run it from any folder: worker/tests/run-status.sh
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=run-lib.sh
@@ -24,13 +24,17 @@ EOF
 }
 workers() { grep -c 'worker starts' "$log"; }
 
-for word in partial failed blocked; do
+for word in partial blocked; do
   run_goal "$word" "RUN-VERIFIES=$word"
   [ "$status" != 0 ] || fail "a run with a blocked task ended with status 0"
   [ "$(workers)" = 1 ] || fail "$word: a second worker repeated the work of the first: $(cat "$log")"
   grep -q "Task 1 (senior) is blocked: its report says $word" "$out" || fail "$word: the orchestrator did not get the report: $(tail -5 "$out")"
 done
-echo "ok: a report that names nothing that is not done goes to the orchestrator after the first worker"
+echo "ok: a report that names no work that is left goes to the orchestrator after the first worker"
+
+run_goal failed "RUN-VERIFIES=failed"
+[ "$(workers)" = 2 ] || fail "failed: no second worker for a change that can be wrong: $(cat "$log")"
+echo "ok: a report that says failed gets a second worker"
 
 run_goal left "RUN-PARTIAL WRITE=out.txt"
 [ "$status" = 0 ] || fail "the run failed: $(tail -5 "$out")"

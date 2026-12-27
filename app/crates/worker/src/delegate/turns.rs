@@ -55,7 +55,8 @@ pub(super) struct Harness<'a> {
 struct Turn {
     status: i32,
     report: String,
-    /// The length limit of the model cut the report, and its rest did not arrive.
+    /// The length limit of the model cut the report, and its rest did not arrive. False for a turn
+    /// without a text: a model that only reasoned up to the limit was still at work.
     cut: bool,
     time: Duration,
     server: Option<Server>,
@@ -68,6 +69,13 @@ impl Turn {
     /// server often already, or the server refused the account, and the caller decides when to go on.
     fn broke_off(&self) -> bool {
         !matches!(self.status, LIMIT_REACHED | CONFIG_REFUSED | NO_HARNESS) && !unserved(self.status) && (self.cut || self.report.trim().is_empty())
+    }
+
+    /// True if a turn that broke off starts over with the same prompt: a quick end, while tries are
+    /// left. A turn that a note of the orchestrator stopped goes on in its session. So does one with a
+    /// cut report: the work is done, and the same prompt would lead to the same long report.
+    fn starts_over(&self, tries: u32, quick_end: Duration, stopped_by_note: bool) -> bool {
+        !self.cut && !stopped_by_note && tries < STARTS && self.time < quick_end
     }
 
     /// What the turn lacks, for the lines on standard error.
@@ -108,7 +116,7 @@ impl Harness<'_> {
         let output = std::fs::read(&report).with_context(|| format!("cannot read {}", report.display()))?;
         let outcome = crewhand_outcome::read(&String::from_utf8_lossy(&output));
         let status = crewhand_outcome::status_with(status, outcome.as_ref());
-        let cut = outcome.as_ref().is_some_and(|o| o.report_cut);
+        let cut = outcome.as_ref().is_some_and(|o| o.report_cut && !o.report.trim().is_empty());
         // A part of a report can say done, so it never comes with the status of a turn that ended well.
         let status = if cut && status == 0 { NO_REPORT } else { status };
         let (report, error, session, server, replay) = outcome.map(|o| (o.report, o.error, o.session_id, o.server, o.reasoning_replay)).unwrap_or_default();
@@ -186,9 +194,7 @@ impl<'a> Session<'a> {
                 break turn;
             }
             eprintln!("the {role} worker ended without a {} after {} s with status {} (try {tries} of {STARTS})", turn.lacks(), turn.time.as_secs(), turn.status);
-            // A turn that a note of the orchestrator stopped goes on in its session. So does one with a
-            // cut report: the work is done, and the same prompt would lead to the same long report.
-            if turn.cut || tries == STARTS || turn.time >= settings.quick_end || harness.run.stop_note().exists() {
+            if !turn.starts_over(tries, settings.quick_end, harness.run.stop_note().exists()) {
                 if turn.status == 0 {
                     turn.status = NO_REPORT;
                 }
@@ -219,7 +225,8 @@ impl<'a> Session<'a> {
     fn send(&mut self, message: &str) -> Result<bool> {
         let Some(id) = &self.id else { return Ok(false) };
         let turn = self.harness.turn(&format!("{message}\n"), Some(id))?;
-        (self.status, self.report, self.cut, self.server) = (turn.status, turn.report, turn.cut, turn.server);
+        let status = if turn.status == 0 && turn.report.trim().is_empty() { NO_REPORT } else { turn.status };
+        (self.status, self.report, self.cut, self.server) = (status, turn.report, turn.cut, turn.server);
         self.replay = turn.replay.or(self.replay.take());
         Ok(self.status == 0)
     }
@@ -255,12 +262,10 @@ impl<'a> Session<'a> {
             part = Some(turn.report).filter(|report| !report.trim().is_empty()).or(part);
             let message = match self.harness.run.take_stop_note() {
                 Some(note) => note,
-                None => note(self.worker_dir, if self.cut { "report-cut" } else { "resume" }, "")?,
+                // A worker that wrote a part of its report has done its work, also if it then gave nothing.
+                None => note(self.worker_dir, if part.is_some() { "report-cut" } else { "resume" }, "")?,
             };
             self.send(&message)?;
-            if self.status == 0 && self.report.trim().is_empty() {
-                self.status = NO_REPORT;
-            }
         }
         if let Some(part) = part.filter(|_| self.report.trim().is_empty()) {
             (self.report, self.cut) = (part, true);
@@ -322,10 +327,14 @@ mod tests {
     #[test]
     fn a_turn_with_a_cut_report_is_no_good_end_and_is_tried_again() {
         let ended = |outcome: &str, exit: i32| sh(&format!("printf '%s' '{outcome}'; exit {exit}"), None);
-        for (report, kept) in [("Status: done\\n\\n## Task 1", "Status: done\n\n## Task 1\n"), ("", "")] {
-            let turn = ended(&format!(r#"{{"status":"completed","report":"{report}","report_cut":true}}"#), 0);
-            assert_eq!((turn.status, turn.report.as_str(), turn.cut, turn.broke_off(), turn.lacks()), (NO_REPORT, kept, true, true, "whole report"), "{report:?}");
-        }
+        let half = ended(r#"{"status":"completed","report":"Status: done\n\n## Task 1","report_cut":true}"#, 0);
+        assert_eq!((half.status, half.report.as_str(), half.cut, half.broke_off(), half.lacks()), (NO_REPORT, "Status: done\n\n## Task 1\n", true, true, "whole report"));
+        let only_reasoned = ended(r#"{"status":"completed","report":"","report_cut":true}"#, 0);
+        assert_eq!((only_reasoned.cut, only_reasoned.broke_off(), only_reasoned.lacks()), (false, true, "report"), "a model that only reasoned did not report");
+        let quick = Duration::from_secs(120);
+        assert!(only_reasoned.starts_over(1, quick, false) && !only_reasoned.starts_over(STARTS, quick, false) && !only_reasoned.starts_over(1, quick, true));
+        assert!(!only_reasoned.starts_over(1, Duration::ZERO, false), "a late end goes on in its session");
+        assert!(!half.starts_over(1, quick, false), "a cut report goes on in its session");
         let whole = ended(r#"{"status":"completed","report":"Status: done"}"#, 0);
         assert_eq!((whole.status, whole.cut, whole.broke_off()), (0, false, false), "an outcome without the field");
         let late = Turn { status: LIMIT_REACHED, ..ended(r#"{"status":"completed","report":"half","report_cut":true}"#, 0) };
@@ -365,11 +374,11 @@ mod tests {
         let (half, whole) = (Some(("Status: done\n\nHalf", true)), Some(("Status: done\n\nWhole", false)));
         let (empty, call, no_status) = (Some(("", false)), Some(("<function name=\"bash\">", false)), Some(("The helper agrees.", false)));
         let cases: [(&str, &[Scripted], i32, &str, bool); 8] = [
+            ("a cut report and then only reasoning", &[half, Some(("", true)), whole], 0, "Status: done\n\nWhole\n", false),
             ("the first report", &[half, whole], 0, "Status: done\n\nWhole\n", false),
             ("each report", &[half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
             ("a cut report and then nothing", &[half, empty, empty, empty], NO_REPORT, "Status: done\n\nHalf\n", true),
             ("a cut report and then errors", &[half, None, None, None], 1, "Status: done\n\nHalf\n", true),
-            ("a cut without a text and then nothing", &[Some(("", true)), empty, empty, empty], NO_REPORT, "", false),
             ("the answer to a nudge", &[call, half, whole], 0, "Status: done\n\nWhole\n", false),
             ("the answer of the report gate", &[no_status, half, whole], 0, "Status: done\n\nWhole\n", false),
             ("each answer of the report gate", &[no_status, half, half, half, half], NO_REPORT, "Status: done\n\nHalf\n", true),
@@ -380,6 +389,19 @@ mod tests {
             assert_eq!(messages.len(), turns.len() - 1, "{name}: each turn ran");
             let after_cut = turns.iter().position(|turn| turn.is_some_and(|(_, cut)| cut)).unwrap();
             assert!(messages[after_cut].starts_with("Your report reached the length limit"), "{name}: {}", messages[after_cut]);
+        }
+    }
+
+    #[test]
+    fn a_worker_that_only_reasoned_up_to_the_limit_goes_on_with_its_task() {
+        let (reasoned, empty, whole) = (Some(("", true)), Some(("", false)), Some(("Status: done\n\nWhole", false)));
+        for (turns, status, report) in
+            [(vec![reasoned, reasoned, whole], 0, "Status: done\n\nWhole\n"), (vec![reasoned, empty, whole], 0, "Status: done\n\nWhole\n"), (vec![reasoned; 4], NO_REPORT, "")]
+        {
+            let (got_status, got_report, cut, messages) = scripted(&turns, |session| session.ask_until_whole().unwrap());
+            assert_eq!((got_status, got_report.as_str(), cut), (status, report, false), "{turns:?}");
+            assert_eq!(messages.len(), turns.len() - 1);
+            assert!(messages.iter().all(|message| message.starts_with("The harness stopped after your last message")), "{messages:?}");
         }
     }
 

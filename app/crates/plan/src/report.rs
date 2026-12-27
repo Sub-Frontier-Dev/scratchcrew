@@ -168,8 +168,9 @@ pub fn nothing_left(text: &str) -> bool {
     names_no_work(if value.is_empty() { next() } else { value })
 }
 
-/// The value of `Not done:` is a word for nothing, alone or with one reason after it, as in "none
-/// (the failures belong to Task 3)". A second sentence can name work, and so can a reason with an exception.
+/// The value of `Not done:` is a word for nothing, alone or with one reason that puts what fails on
+/// another task, as in "none (the failures belong to Task 3)". Each other reason can name work, and so
+/// can a second sentence or an exception.
 fn names_no_work(value: &str) -> bool {
     const TAKES_BACK: [&str; 14] = ["except", "exception", "excluding", "but", "besides", "apart", "aside", "however", "although", "though", "only", "unless", "until", "yet"];
     let value = value.to_lowercase();
@@ -184,7 +185,8 @@ fn names_no_work(value: &str) -> bool {
     let reason = reason.trim().trim_end_matches(['.', ')']);
     let one_sentence = ![". ", "! ", "? ", ".) "].iter().any(|end| reason.contains(end));
     let takes_back = reason.contains("other than") || reason.split(|c: char| !c.is_alphabetic()).any(|word| TAKES_BACK.contains(&word));
-    !reason.is_empty() && one_sentence && !takes_back
+    let other_task = reason.contains("other task") || reason.split("task ").skip(1).any(|after| after.starts_with(|c: char| c.is_ascii_digit()));
+    other_task && one_sentence && !takes_back
 }
 
 /// The fewest words of a reason, so that "Check wrong: no." is no reason.
@@ -762,7 +764,13 @@ mod tests {
             ("**none**.", true),
             ("none, the failures belong to Task 3", true),
             ("none; the failures belong to Task 3.", true),
-            ("none: each command of the ticket ran", true),
+            ("none: each command of the ticket ran", false),
+            ("none, criterion 2 still fails", false),
+            ("none (the README is missing)", false),
+            ("none; the tests still have to be written", false),
+            ("nothing, I ran out of time for criterion 2", false),
+            ("none, but Task 3 needs a change of mine", false),
+            ("nothing (the cause is in the work of another task)", true),
             ("none (the failures above belong to other tasks)", true),
             ("none (the failures above belong to other tasks).", true),
             ("none within this ticket", true),

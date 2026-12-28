@@ -75,12 +75,15 @@ impl At<'_> {
             }
             At::Tree(tree) => {
                 command.arg("--git-dir").arg(&tree.git_dir).arg("--work-tree").arg(&tree.work).current_dir(&tree.work);
-                command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
                 // A repository that a command makes in the work tree has a config of its own. Git
                 // starts a child git in it for a gitlink, so it is never entered.
                 command.args(["-c", "diff.ignoreSubmodules=all", "-c", "submodule.recurse=false"]);
             }
         }
+        // A step of scratchcrew runs no hook and no file system monitor, also in the repository itself:
+        // a project can keep its hooks in the repository, where a change of a worker reaches them,
+        // and a merge would run them outside the sandbox.
+        command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
         command.args(IDENTITY);
         command
     }
@@ -777,6 +780,29 @@ mod tests {
         std::fs::write(tree.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
         let theirs = other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
         merge_into_worktree(&Tree::of(&repo, &tree).unwrap(), &theirs, &start).unwrap();
+        assert!(!probe.exists(), "a hook ran: {}", std::fs::read_to_string(&probe).unwrap_or_default());
+    }
+
+    #[test]
+    fn a_step_in_the_repository_runs_no_hook_that_the_project_keeps_there() {
+        let (root, repo, _tree, start) = scratchcrew_testing::repo_with_tree("tracked-hooks").unwrap();
+        // The project keeps its hooks in the repository, as many do.
+        sh(&repo, &["config", "core.hooksPath", ".hooks"]);
+        std::fs::create_dir_all(repo.join(".hooks")).unwrap();
+        let probe = root.join("hook-ran");
+        for hook in ["post-checkout", "post-index-change", "post-merge", "pre-commit", "post-commit", "reference-transaction"] {
+            scratchcrew_testing::script(&repo.join(".hooks").join(hook), &format!("#!/bin/sh\necho {hook} >> {}\n", probe.display())).unwrap();
+        }
+        // Plain git shows that the hooks work here, so the steps below prove something.
+        assert!(Command::new("git").arg("-C").arg(&repo).args(["checkout", "-q", "-b", "side"]).status().unwrap().success());
+        assert!(probe.exists(), "git itself runs the hooks of the project");
+        std::fs::remove_file(&probe).unwrap();
+        let base = root.join("trees");
+        let work = add_worktree(&repo, &base, "coder", TreeKind::Branch, None).unwrap();
+        let theirs = other_task(&repo, "a.txt", "uno\ntwo\nthree\n");
+        merge(&repo, &start, &theirs).unwrap();
+        keep_work(&repo, "w-1", &theirs).unwrap();
+        remove_worktree(&repo, &work);
         assert!(!probe.exists(), "a hook ran: {}", std::fs::read_to_string(&probe).unwrap_or_default());
     }
 

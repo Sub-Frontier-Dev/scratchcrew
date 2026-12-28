@@ -1,0 +1,226 @@
+//! C and C++: the headers of the compiler in use, the libraries that CMake and Meson download with
+//! their sources, and the headers of the libraries of the system. There is no registry and no lock file
+//! for all of them, so the provider reads the compile database of a build, the wraps, `_deps` and the
+//! files of pkg-config. Only with a build folder it runs `cmake` or `meson setup`.
+
+mod build;
+mod compiler;
+mod database;
+mod fetched;
+mod pkgconfig;
+mod sources;
+mod standard;
+mod system;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+
+use self::build::Facts;
+use self::compiler::{Invocation, Search};
+use self::sources::Include;
+use self::system::System;
+use super::{Place, Provider, files, origin};
+use scratchcrew_index::index::provider::{Library, Origin};
+
+pub(crate) struct C;
+
+/// The ecosystem of the libraries of both languages, as one library often serves both.
+const ECOSYSTEM: &str = "c";
+
+/// Folders without build files or code of the project itself.
+const SKIP: [&str; 4] = ["node_modules", "target", "CMakeFiles", fetched::DEPS];
+/// Sources lie deeper than the build files that name them.
+const SOURCE_DEPTH: usize = 8;
+
+const BUILD_FILES: [&str; 10] =
+    ["CMakeLists.txt", "*.cmake", "meson.build", "meson.options", "meson_options.txt", "*.wrap", "conanfile.*", "conan.lock", "vcpkg.json", database::NAME];
+
+fn is_build_file(name: &str) -> bool {
+    BUILD_FILES.iter().any(|pattern| match pattern.split_once('*') {
+        Some((start, end)) => name.len() > start.len() + end.len() && name.starts_with(start) && name.ends_with(end),
+        None => name == *pattern,
+    })
+}
+
+/// The files of a project in C or C++.
+#[derive(Debug, Default)]
+struct Project {
+    tree: PathBuf,
+    /// The build files that a person writes.
+    build_files: Vec<PathBuf>,
+    wraps: Vec<PathBuf>,
+    databases: Vec<PathBuf>,
+    /// The code and the headers of the project itself.
+    sources: Vec<PathBuf>,
+}
+
+impl Project {
+    /// None for a project in another language: it has no build file of C or C++, or no code.
+    fn of(tree: &Path) -> Result<Option<Project>> {
+        let found = files::find(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == "CMakeCache.txt")?;
+        let named = |name: &str| found.iter().filter(|path| files::name(path) == name).cloned().collect::<Vec<_>>();
+        let mut databases = named(database::NAME);
+        // Many projects have a link at the root to the file in the build folder.
+        databases.extend(tree.join(database::NAME).canonicalize().ok().filter(|path| path.is_file() && !databases.contains(path)));
+        let wraps: Vec<PathBuf> = found.iter().filter(|path| path.extension().is_some_and(|end| end == "wrap")).cloned().collect();
+        let mut foreign: Vec<PathBuf> = fetched::of_meson(&wraps)?.into_iter().map(|library| library.source).collect();
+        foreign.extend(databases.iter().chain(&named("CMakeCache.txt")).filter_map(|path| path.parent()).filter(|folder| *folder != tree).map(Path::to_path_buf));
+        let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
+        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && ![database::NAME, "CMakeCache.txt"].contains(&files::name(path).as_str())).cloned().collect();
+        if build_files.is_empty() && databases.is_empty() {
+            return Ok(None);
+        }
+        let sources: Vec<PathBuf> = files::find(tree, &SKIP, SOURCE_DEPTH, &sources::is_source)?.into_iter().filter(is_own).collect();
+        Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, sources }).filter(|project| !project.sources.is_empty()))
+    }
+
+    fn cmake_texts(&self) -> Result<Vec<String>> {
+        self.build_files.iter().filter(|path| ["txt", "cmake"].iter().any(|end| path.extension().is_some_and(|own| own == *end))).map(|path| files::text(path)).collect()
+    }
+
+    /// The compiler of a project whose build is not known.
+    fn usual_compiler(&self) -> Option<Invocation> {
+        let is_cpp = |path: &PathBuf| sources::is_cpp(&files::name(path));
+        Invocation::usual(self.sources.iter().any(|path| is_cpp(path) == Some(true)) || !self.sources.iter().any(|path| is_cpp(path) == Some(false)))
+    }
+
+    /// What the files of the project include and what is no file of the project.
+    fn includes(&self) -> BTreeSet<Include> {
+        let mut own: BTreeMap<String, Vec<&PathBuf>> = BTreeMap::new();
+        for path in &self.sources {
+            own.entry(files::name(path)).or_default().push(path);
+        }
+        let is_own = |include: &Include| {
+            let path = Path::new(&include.path);
+            let inside: PathBuf = path.components().filter(|part| matches!(part, std::path::Component::Normal(_))).collect();
+            own.get(&files::name(path)).is_some_and(|files| files.iter().any(|file| file.ends_with(&inside)))
+        };
+        let all: BTreeSet<Include> = self.sources.iter().flat_map(|path| sources::included_by(path)).collect();
+        all.into_iter().filter(|include| !is_own(include)).collect()
+    }
+}
+
+/// What a project uses: the build facts, the compiler and why one of them is not known.
+struct Seen {
+    project: Project,
+    facts: Option<Facts>,
+    failure: Option<String>,
+    is_cpp: bool,
+    search: Result<(Invocation, Search), String>,
+}
+
+impl Seen {
+    fn of(at: &Place) -> Result<Option<Seen>> {
+        let Some(project) = Project::of(&at.tree)? else { return Ok(None) };
+        let closed = scratchcrew_web::reach::refusal_for_unnamed_site().is_some();
+        let (facts, failure) = build::facts(at, &project, closed)?;
+        let call = facts.as_ref().and_then(|facts| facts.compiler.clone()).or_else(|| project.usual_compiler());
+        let is_cpp = call.as_ref().is_none_or(|call| call.is_cpp);
+        let kept = facts.as_ref().and_then(|facts| facts.search.clone());
+        let search = match call {
+            Some(call) => call.search(&at.tree, at.build_in.is_some()).map_err(|e| format!("{e:#}")).or_else(|why| kept.ok_or(why)).map(|search| (call, search)),
+            None => Err("there is no C or C++ compiler on PATH".to_string()),
+        };
+        Ok(Some(Seen { project, facts, failure, is_cpp, search }))
+    }
+
+    /// The libraries of the system, for the folders that the compiler searches.
+    fn packages(&self) -> Vec<pkgconfig::Package> {
+        let Ok((_, search)) = &self.search else { return Vec::new() };
+        let folders: Vec<PathBuf> = search.shared().chain(self.facts.iter().flat_map(|facts| &facts.includes)).cloned().collect();
+        pkgconfig::packages(&folders, &search.target)
+    }
+
+    fn system(&self) -> Result<Vec<Library>> {
+        let Ok((_, search)) = &self.search else { return Ok(Vec::new()) };
+        let shared: Vec<PathBuf> = search.shared().cloned().collect();
+        let includes = self.facts.as_ref().filter(|facts| facts.compiler.is_some()).map(|facts| facts.includes.as_slice());
+        let mut found = System::of(&self.packages(), &shared).used(&self.project.includes(), includes);
+        if self.facts.is_none() {
+            // The build downloads its own version of such a library.
+            let calls = fetched::declared(&self.project.cmake_texts()?);
+            found.retain(|library| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| fetched::names(call, name))));
+        }
+        Ok(found)
+    }
+
+    /// The libraries that the build downloads. Without a build, the wrap files of the project name theirs.
+    fn fetched(&self) -> Result<Vec<fetched::Fetched>> {
+        let mut found = self.facts.as_ref().map(|facts| facts.fetched.clone()).unwrap_or_default();
+        for library in fetched::of_meson(&self.project.wraps)? {
+            if !found.iter().any(|known| known.name == library.name) && (self.facts.is_none() || library.source.is_dir()) {
+                found.push(library);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Why the list can lack libraries that the build downloads.
+    fn unknown(&self) -> Result<Option<Library>> {
+        let entry = Library { ecosystem: ECOSYSTEM.into(), name: "dependencies".into(), version: "unresolved".into(), direct: true, ..Default::default() };
+        Ok(match (&self.failure, &self.facts) {
+            (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
+            (None, None) if !fetched::declared(&self.project.cmake_texts()?).is_empty() => {
+                let download = Some("run once in the repository: scratchcrew index --build".to_string());
+                Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
+            }
+            (Some(_), Some(_)) | (None, _) => None,
+        })
+    }
+}
+
+impl Provider for C {
+    fn name(&self) -> &'static str {
+        "c"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &BUILD_FILES
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let Some(seen) = Seen::of(at)? else { return Ok(Vec::new()) };
+        let mut found = vec![match &seen.search {
+            Ok((call, search)) => standard::library(call, search)?,
+            Err(why) => standard::missing(seen.is_cpp, why),
+        }];
+        found.extend(seen.unknown()?);
+        found.extend(seen.fetched()?.iter().map(fetched::Fetched::library));
+        found.extend(seen.system()?);
+        Ok(found)
+    }
+
+    fn related(&self, _at: &Place) -> Result<Vec<Library>> {
+        Ok(Vec::new())
+    }
+
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
+        let Some(seen) = Seen::of(at)? else { return Ok(Origin::default()) };
+        if library.signatures {
+            let url = seen.packages().into_iter().find(|package| package.name == library.name).and_then(|package| package.url);
+            return Ok(origin::of(None, [url.as_deref(), None]));
+        }
+        let of_library = |found: &fetched::Fetched| found.library().project() == library.project();
+        let url = seen.fetched()?.into_iter().find(of_library).and_then(|found| found.url);
+        Ok(origin::of(url.as_deref(), [None, None]))
+    }
+
+    /// There is no registry that all projects share. A project in C or C++ gets that as the reason, and
+    /// for any other project the answer of the other providers counts.
+    fn resolve(&self, at: &Place, _name: &str, _version: Option<&str>) -> Result<Option<Library>> {
+        if Project::of(&at.tree)?.is_some() {
+            bail!("C and C++ have no package registry, so only a library that this project uses can come into the index");
+        }
+        Ok(None)
+    }
+
+    fn is_public(&self, _ecosystem: &str, _name: &str, _version: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        standard::write(key, target)
+    }
+}

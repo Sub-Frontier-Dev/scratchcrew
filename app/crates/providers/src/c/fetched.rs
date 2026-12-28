@@ -1,0 +1,336 @@
+//! The libraries whose sources a build downloads: those of FetchContent in a build folder of CMake, and
+//! the wraps of Meson. This module only reads, and it owns the layout of both.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use super::sources;
+use crate::{files, is_word, origin};
+use scratchcrew_index::index::copy::{self, Reach};
+use scratchcrew_index::index::provider::Library;
+
+/// The folder of FetchContent in a build folder.
+pub(super) const DEPS: &str = "_deps";
+/// Folders with tests of a library. They hold many names that no program uses.
+const NOT_WANTED: [&str; 4] = ["test", "tests", "testing", "unittests"];
+
+/// A library that comes as sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Fetched {
+    /// The name in the build files of the project.
+    pub(super) name: String,
+    pub(super) version: String,
+    /// Where the build downloads it from.
+    pub(super) url: Option<String>,
+    /// The folder of the sources, which can be missing before a build.
+    pub(super) source: PathBuf,
+    pub(super) direct: bool,
+}
+
+impl Fetched {
+    /// `owner/name` of its repository, as two projects can give one name to two libraries.
+    fn full_name(&self) -> String {
+        let repository = self.url.as_deref().and_then(|url| origin::of(Some(url), [None, None]).repository);
+        repository.and_then(|url| url.splitn(4, '/').nth(3).map(str::to_string)).unwrap_or_else(|| self.name.clone())
+    }
+
+    pub(super) fn library(&self) -> Library {
+        let name = self.full_name();
+        let library = Library {
+            ecosystem: super::ECOSYSTEM.into(),
+            version: self.version.clone(),
+            direct: self.direct,
+            names: Some(self.name.clone()).filter(|own| *own != name).into_iter().collect(),
+            name,
+            ..Default::default()
+        };
+        if !self.source.is_dir() {
+            let download = "run once in the repository: scratchcrew index --build".to_string();
+            return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
+        }
+        let include = sources::endings().map(String::from).chain([".md".into()]).collect();
+        Library { source: Some(self.source.clone()), include, exclude: crate::strings(&NOT_WANTED), ..library }
+    }
+
+    /// Copy the sources into a folder below `kept` that has its name from their content. The next build,
+    /// also one of another work tree, changes the folder of the download while the index can still read it.
+    pub(super) fn freeze(&mut self, kept: &Path) -> Result<()> {
+        let new = kept.join("new");
+        copy::copy(&self.library(), &new, &Reach::Within(self.source.clone()))?;
+        let files = files::find(&new, &[], usize::MAX, &|_| true)?;
+        let paths: Vec<_> = files.iter().filter_map(|file| file.strip_prefix(&new).ok()).map(|path| format!("{}\n", path.display())).collect();
+        let place = kept.join(files::digest(&paths.iter().map(String::as_str).collect::<Vec<_>>(), &files)?);
+        if !place.is_dir() {
+            std::fs::rename(&new, &place).with_context(|| format!("cannot keep {}", place.display()))?;
+        }
+        self.source = place;
+        Ok(())
+    }
+}
+
+/// The part of an address or a tag that looks like a version, without the ending of an archive.
+fn version_in(text: &str) -> Option<String> {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:[._]\d+)+(?:-?(?:rc|alpha|beta|pre)[.\d]*)?").expect("the pattern is valid"));
+    text.rsplit('/').find_map(|part| VERSION.find(part)).map(|found| found.as_str().trim_end_matches('.').to_string())
+}
+
+/// The version of a git revision: a tag without its `v`, or the start of a commit.
+fn version_of_revision(revision: &str) -> String {
+    match is_commit(revision) {
+        true => revision.chars().take(12).collect(),
+        false => version_in(revision).unwrap_or_else(|| revision.to_string()),
+    }
+}
+
+fn is_commit(text: &str) -> bool {
+    [40, 64].contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The version of an archive, from its address, else from a mark of the address.
+fn version_of_archive(url: &str) -> Result<String> {
+    let commit = || url.split(['/', '.', '-']).find(|part| is_commit(part)).map(version_of_revision);
+    let digest = || files::digest(&[url], &[]).map(|digest| digest.chars().take(12).collect());
+    version_in(url).or_else(commit).map_or_else(digest, Ok)
+}
+
+/// The version of a checkout: the tag of its commit, else the start of the commit. It reads the files of
+/// git, as git itself would run programs that the settings of a repository name.
+fn version_of_checkout(folder: &Path) -> Option<String> {
+    let git = folder.join(".git");
+    let line = |path: &Path| std::fs::read_to_string(path).ok().map(|text| text.trim().to_string());
+    let packed = line(&git.join("packed-refs")).unwrap_or_default();
+    let head = line(&git.join("HEAD"))?;
+    let commit = match head.strip_prefix("ref: ") {
+        Some(name) => line(&git.join(name)).or_else(|| packed.lines().find_map(|l| l.strip_suffix(name)).map(|l| l.trim().to_string()))?,
+        None => head,
+    };
+    // An annotated tag has the line of its commit after its own one: `^commit`.
+    let (mut last, mut tags) = (None, Vec::new());
+    for entry in packed.lines() {
+        let tag = entry.split_once(" refs/tags/");
+        last = tag.map(|(_, tag)| tag).or(last.filter(|_| entry.starts_with('^')));
+        if tag.is_some_and(|(at, _)| at == commit) || entry.strip_prefix('^') == Some(&commit) {
+            tags.extend(last.map(String::from));
+        }
+    }
+    let loose = files::entries(&git.join("refs/tags"), |_| true);
+    tags.extend(loose.iter().filter(|tag| line(tag).as_ref() == Some(&commit)).map(|tag| files::name(tag)));
+    let tag = tags.iter().find(|tag| version_in(tag).is_some()).or(tags.first());
+    is_commit(&commit).then(|| version_of_revision(tag.unwrap_or(&commit)))
+}
+
+/// The address that CMake wrote down for the download of `name`. CMake 3.30 has the file at another place.
+fn address(build: &Path, deps: &Path, name: &str) -> Option<String> {
+    let old = deps.join(format!("{name}-subbuild/{name}-populate-prefix/src/{name}-populate-stamp"));
+    let new = build.join("CMakeFiles/fc-stamp").join(name);
+    let of = |folder: PathBuf| files::entries(&folder, |file| file.ends_with("-gitinfo.txt") || file.ends_with("-urlinfo.txt")).into_iter().next();
+    let text = files::text(&of(new).or_else(|| of(old))?).ok()?;
+    let value = text.lines().find_map(|line| line.strip_prefix("repository=").or_else(|| line.strip_prefix("url(s)=")))?;
+    // Several addresses of one archive stand in a list of CMake.
+    value.split(';').map(|url| url.trim_matches('\'')).find(|url| url.starts_with("https://") || url.starts_with("http://")).map(String::from)
+}
+
+/// The libraries of FetchContent in the folder `build`. `cmake` holds the build files of the project,
+/// which name the direct libraries.
+pub(super) fn of_cmake(build: &Path, cmake: &[String]) -> Result<Vec<Fetched>> {
+    let deps = build.join(DEPS);
+    let mut found = Vec::new();
+    for source in files::entries(&deps, |name| name.ends_with("-src")).into_iter().filter(|folder| folder.is_dir()) {
+        let folder = files::name(&source);
+        let name = folder.trim_end_matches("-src");
+        // CMake makes the folder before the download.
+        if !is_word(name, "_", "._+-") || files::entries(&source, |_| true).is_empty() {
+            continue;
+        }
+        let url = address(build, &deps, name);
+        let version = match (version_of_checkout(&source), &url) {
+            (Some(version), _) => version,
+            (None, Some(url)) => version_of_archive(url)?,
+            (None, None) => "unknown".into(),
+        };
+        found.push(Fetched { name: name.into(), version, url, direct: cmake.iter().any(|text| names(text, name)), source });
+    }
+    Ok(found)
+}
+
+/// The calls in build files of CMake that download a library, each with its arguments.
+pub(super) fn declared(cmake: &[String]) -> Vec<String> {
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage)\s*\(([^)]*)\)").expect("the pattern is valid"));
+    cmake.iter().flat_map(|text| CALL.captures_iter(text).map(|call| call[1].to_string())).collect()
+}
+
+/// True if a build file has `name` as a word, in small or capital letters.
+pub(super) fn names(text: &str, name: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || "._+-".contains(c))).map(|word| word.trim_end_matches(".git")).any(|word| word.eq_ignore_ascii_case(name))
+}
+
+/// The first section of a wrap file.
+#[derive(Default)]
+struct Wrap {
+    kind: String,
+    values: Vec<(String, String)>,
+}
+
+impl Wrap {
+    fn read(text: &str) -> Wrap {
+        let mut wrap = Wrap::default();
+        for line in text.lines().map(str::trim) {
+            if let Some(section) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
+                if !wrap.kind.is_empty() {
+                    break;
+                }
+                wrap.kind = section.into();
+            } else if let Some((name, value)) = line.split_once('=').filter(|_| !line.starts_with(['#', ';'])) {
+                wrap.values.push((name.trim().into(), value.trim().into()));
+            }
+        }
+        wrap
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values.iter().find(|(own, _)| own == name).map(|(_, value)| value.as_str()).filter(|value| !value.is_empty())
+    }
+
+    fn version(&self, source: &Path, folder: &str, name: &str) -> Result<String> {
+        if let Some(revision) = self.value("revision") {
+            // A branch, or `head`, says nothing about the state that is here.
+            return Ok(version_of_checkout(source).unwrap_or_else(|| version_of_revision(revision)));
+        }
+        let of_folder = folder.strip_prefix(name).and_then(version_in);
+        let release = self.value("wrapdb_version").map(|version| version.rsplit_once('-').map_or(version, |(version, _)| version).to_string());
+        of_folder.or(release).map_or_else(|| version_of_archive(self.value("source_url").unwrap_or(folder)), Ok)
+    }
+}
+
+/// The name of a folder or a file beside the wrap file. A value that leaves the folder is none.
+fn beside(wrap: &Path, value: &str) -> Option<PathBuf> {
+    let inside = !value.is_empty() && Path::new(value).components().all(|part| matches!(part, Component::Normal(_)));
+    inside.then_some(wrap.with_file_name(value))
+}
+
+/// The library of a wrap file. Meson writes a file of the kind `wrap-redirect` for a wrap that a library
+/// brings itself.
+fn of_wrap(path: &Path) -> Result<Option<Fetched>> {
+    let name = files::name(path).trim_end_matches(".wrap").to_string();
+    let (mut wrap, mut direct) = (Wrap::read(&files::text(path)?), true);
+    if wrap.kind == "wrap-redirect" {
+        let Some(target) = wrap.value("filename").and_then(|file| beside(path, file)).filter(|file| file.is_file()) else { return Ok(None) };
+        (wrap, direct) = (Wrap::read(&files::text(&target)?), false);
+    }
+    let folder = wrap.value("directory").unwrap_or(&name).to_string();
+    let Some(source) = beside(path, &folder).filter(|_| is_word(&name, "_", "._+-")) else { return Ok(None) };
+    let version = wrap.version(&source, &folder, &name)?;
+    let url = wrap.value("url").or_else(|| wrap.value("source_url")).map(String::from);
+    // A wrap without an address only names a folder of the project itself.
+    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct }))
+}
+
+/// The libraries of the wrap files of a project. A library can have wrap files too, and they do not count.
+pub(super) fn of_meson(wraps: &[PathBuf]) -> Result<Vec<Fetched>> {
+    let mut wraps: Vec<&PathBuf> = wraps.iter().collect();
+    wraps.sort_by_key(|path| (path.components().count(), path.as_path()));
+    let mut found: Vec<Fetched> = Vec::new();
+    for path in wraps {
+        if !found.iter().any(|library| path.starts_with(&library.source)) {
+            found.extend(of_wrap(path)?);
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMIT: &str = "0c9fce2ffefecfdce794e1859584e25877b7b592";
+    const TAG: &str = "a33701196adfad74917046096bf5a2aa0ab0bb50";
+
+    #[test]
+    fn an_address_gives_a_version_in_each_form() {
+        for (url, version) in [
+            ("https://github.com/shop/pay/releases/download/v3.11.3/json.tar.xz", "3.11.3"),
+            ("https://github.com/shop/pay/archive/refs/tags/release-1.12.1.zip", "1.12.1"),
+            ("https://shop.example/pay-2.0-rc1.tar.gz", "2.0-rc1"),
+            ("https://shop.example/pay_1_85_0.tar.gz", "1_85_0"),
+            (&format!("https://github.com/shop/pay/archive/{COMMIT}.zip"), "0c9fce2ffefe"),
+        ] {
+            assert_eq!(version_of_archive(url).unwrap(), version, "{url}");
+        }
+        let other = |url| version_of_archive(url).unwrap();
+        assert_eq!(other("https://shop.example/latest.zip").len(), 12);
+        assert_ne!(other("https://shop.example/latest.zip"), other("https://shop.example/newest.zip"));
+        assert_eq!((version_of_revision("v11.0.2"), version_of_revision("r58"), version_of_revision("main")), ("11.0.2".into(), "r58".into(), "main".into()));
+    }
+
+    #[test]
+    fn a_checkout_gives_its_tag_else_its_commit() {
+        let root = scratchcrew_testing::Folder::new("c-checkout");
+        let version = || version_of_checkout(&root.0);
+        assert_eq!(version(), None);
+        root.file(".git/HEAD", &format!("{COMMIT}\n"));
+        assert_eq!(version().as_deref(), Some("0c9fce2ffefe"));
+        root.file(".git/packed-refs", &format!("# pack-refs\n{TAG} refs/tags/9.1.0\n{COMMIT} refs/remotes/origin/main\n{TAG} refs/tags/v2.0\n^{COMMIT}\n"));
+        assert_eq!(version().as_deref(), Some("2.0"));
+        root.file(".git/packed-refs", "");
+        root.file(".git/refs/tags/stable", COMMIT);
+        assert_eq!(version().as_deref(), Some("stable"));
+        root.file(".git/refs/tags/v2.1", COMMIT);
+        assert_eq!(version().as_deref(), Some("2.1"));
+        root.file(".git/HEAD", "ref: refs/heads/main\n");
+        assert_eq!(version(), None);
+        root.file(".git/refs/heads/main", TAG);
+        assert_eq!(version().as_deref(), Some("a33701196adf"));
+    }
+
+    #[test]
+    fn both_layouts_of_fetch_content_name_the_address() {
+        let root = scratchcrew_testing::Folder::new("c-deps");
+        root.file("_deps/fmt-src/include/fmt/core.h", "");
+        root.file("_deps/fmt-src/.git/HEAD", COMMIT);
+        root.file("CMakeFiles/fc-stamp/fmt/fmt-gitinfo.txt", "method=git\nrepository=https://github.com/fmtlib/fmt.git\n");
+        root.file("_deps/json-src/json.hpp", "");
+        root.file(
+            "_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-urlinfo.txt",
+            "url(s)='https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz;https://mirror.example/x'\n",
+        );
+        root.file("_deps/fmt-build/x.h", "");
+        std::fs::create_dir_all(root.0.join("_deps/later-src")).unwrap();
+        let found = of_cmake(&root.0, &["FetchContent_Declare(FMT GIT_TAG x)\nset(my-json 1)".into()]).unwrap();
+        let shown: Vec<_> = found.iter().map(|f| (f.library().name, f.version.as_str(), f.direct)).collect();
+        assert_eq!(shown, [("fmtlib/fmt".into(), "0c9fce2ffefe", true), ("nlohmann/json".into(), "3.11.3", false)]);
+        assert!(found[1].library().matches("json") && found[0].library().names == ["fmt"]);
+        assert!(of_cmake(&root.0.join("gone"), &[]).unwrap().is_empty());
+        let calls = declared(&["fetchcontent_declare (\n  json\n  URL https://a.example/nlohmann/json.zip)\nfind_package(ZLIB)\nCPMAddPackage(\"gh:fmtlib/fmt.git#10.1\")".into()]);
+        assert!(names(&calls[0], "nlohmann") && names(&calls[1], "fmt") && calls.len() == 2);
+    }
+
+    #[test]
+    fn a_wrap_names_its_library_before_and_after_the_download() {
+        let root = scratchcrew_testing::Folder::new("c-wraps");
+        let file = |name: &str, text: &str| root.file(&format!("subprojects/{name}"), text);
+        let wraps = [
+            file(
+                "tinyxml2.wrap",
+                "[wrap-file]\ndirectory = tinyxml2-10.0.0\nsource_url = https://github.com/leethomason/tinyxml2/archive/10.0.0.tar.gz\nwrapdb_version = 10.0.0-1\n\n[provide]\nurl = no\n",
+            ),
+            file("inih.wrap", "[wrap-git]\n# url = no\nurl = https://git.example/inih.git\nrevision = r58\n"),
+            file("zlib.wrap", "[wrap-file]\ndirectory = zlib-src\nsource_url = https://shop.example/z.tar.gz\nwrapdb_version = 1.3.1-2\n"),
+            file("inih/subprojects/deep.wrap", "[wrap-git]\nurl = https://git.example/deep.git\nrevision = head\n"),
+            file("deep.wrap", "[wrap-redirect]\nfilename = inih/subprojects/deep.wrap\n"),
+            file("evil.wrap", "[wrap-file]\ndirectory = ../../..\nsource_url = https://shop.example/1.0.zip\n"),
+            file("own.wrap", "[wrap-file]\ndirectory = own\n"),
+        ];
+        let shown = || of_meson(&wraps).unwrap().iter().map(|f| (f.library().name, f.version.clone(), f.direct, f.library().missing.is_none())).collect::<Vec<_>>();
+        let expected = |have: bool| {
+            [("deep", "head", false, false), ("inih", "r58", true, true), ("leethomason/tinyxml2", "10.0.0", true, have), ("zlib", "1.3.1", true, false)]
+                .map(|(name, version, direct, here)| (name.to_string(), version.to_string(), direct, here))
+        };
+        assert_eq!(shown(), expected(false));
+        root.file("subprojects/tinyxml2-10.0.0/tinyxml2.h", "");
+        assert_eq!(shown(), expected(true));
+    }
+}

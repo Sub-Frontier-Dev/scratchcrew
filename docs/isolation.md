@@ -83,6 +83,10 @@ Rocks of LuaRocks are not shared. LuaRocks names its cache only after the addres
 
 Ruby gems stay apart for each work tree too. `gem install` and `bundle install` write into a gem folder of the work tree, so a check or a later worker of the task finds the gems of an earlier one. A project that sets a path of its own for Bundler, such as `vendor/bundle`, keeps that path. Workers share only the gem files that Bundler downloaded from rubygems.org. A gem from a folder, a Git repository or another gem server stays with its work tree, and so does what a gem compiled. If a project tells Bundler to use a mirror of rubygems.org, Bundler keeps the gems of the mirror as gems of rubygems.org. Then workers share those gems too, so use a mirror only if it serves the same gems. Gems that you installed yourself are visible to workers only if they lie in a folder that workers may read, such as the folder of a Ruby version manager.
 
+The build tools of C and C++ share no downloads. CMake and Meson write their downloads into the work tree. Conan and vcpkg keep their packages in the home folder of the worker, so no worker takes a package that another one built. This has two effects. Each work tree downloads its libraries itself. And vcpkg works only from a folder that the worker can write, such as a copy in the project.
+
+Do not set `MESON_PACKAGE_CACHE_DIR` or `VCPKG_DOWNLOADS` to one folder for all workers. Both tools find an archive there by its file name. Two libraries can have an archive with the same name, such as `1.0.0.tar.gz`. Meson then stops with an error. vcpkg takes the archive of the other library if the port does not check the hash.
+
 A command that cleans a shared cache removes files that a build of another worker reads at that moment. Examples are `npm cache clean --force`, `go clean -modcache` and `mvn dependency:purge-local-repository`.
 
 ## What it does not protect you from

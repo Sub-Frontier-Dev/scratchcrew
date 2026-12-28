@@ -1,3 +1,9 @@
+## Design
+
+Precedent: none. The program is a new product.
+Shape: a package `wcount` with one function that counts the words, and a command line that calls the function.
+New: none
+
 ## Chosen values
 
 none

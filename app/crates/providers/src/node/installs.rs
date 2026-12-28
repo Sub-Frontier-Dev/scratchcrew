@@ -21,7 +21,8 @@ pub(super) struct Installs {
 
 /// One folder with a `node_modules` folder that a package manager filled.
 struct Install {
-    known: Vec<Known>,
+    /// The packages of each install that can be the last one.
+    known: Vec<Vec<Known>>,
     /// The names of the patch files of the project.
     patches: Vec<String>,
 }
@@ -48,7 +49,7 @@ impl Installs {
             return None;
         }
         let place = folder.strip_prefix(root).ok()?.to_str()?;
-        install.find(place, name, version).cloned()
+        install.source(place, name, version).cloned()
     }
 }
 
@@ -59,17 +60,24 @@ impl Install {
         Install { known: records::read(root), patches: patches.iter().map(|p| files::name(p)).collect() }
     }
 
-    /// The source of the package at `place`. Some package managers write no places. Then all their
-    /// packages of this name and version must have one source.
-    fn find(&self, place: &str, name: &str, version: &str) -> Option<&Source> {
-        if let Some(known) = self.known.iter().find(|known| known.place.as_deref() == Some(place)) {
-            return Some(&known.source);
-        }
-        let fits = |known: &&Known| known.place.is_none() && known.name == name && known.version.as_deref().is_none_or(|v| v == version);
-        let mut sources = self.known.iter().filter(fits).map(|known| &known.source);
-        let first = sources.next()?;
-        sources.all(|source| source == first).then_some(first)
+    /// The source of the package at `place`. If two installs can be the last one, both must name one content.
+    fn source(&self, place: &str, name: &str, version: &str) -> Option<&Source> {
+        let mut sources = self.known.iter().map(|known| find(known, place, name, version));
+        let first = sources.next()??;
+        sources.all(|source| source.is_some_and(|source| source.is(first))).then_some(first)
     }
+}
+
+/// The source of the package at `place` in one install. Some package managers write no places. Then all
+/// their packages of this name and version must have one source.
+fn find<'a>(known: &'a [Known], place: &str, name: &str, version: &str) -> Option<&'a Source> {
+    if let Some(known) = known.iter().find(|known| known.place.as_deref() == Some(place)) {
+        return Some(&known.source);
+    }
+    let fits = |known: &&Known| known.place.is_none() && known.name == name && known.version.as_deref().is_none_or(|v| v == version);
+    let mut sources = known.iter().filter(fits).map(|known| &known.source);
+    let first = sources.next()?;
+    sources.all(|source| source == first).then_some(first)
 }
 
 /// The folder that holds the outermost `node_modules` folder of a path.

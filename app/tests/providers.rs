@@ -232,14 +232,19 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     };
     package("site.lib", "https://api.nuget.org/v3/index.json");
     package("local.lib", &project.0.join("feed").display().to_string());
+    // A package of a folder whose name and version another work tree got from a site: the build
+    // of this work tree uses its own one.
+    package("clash.lib", &project.0.join("feed").display().to_string());
+    cache.file("workers/nuget-shared/clash.lib/1.0.0/lib/net8.0/clash.lib.dll", "the one of the site");
     let assets = serde_json::json!({
         "packageFolders": {own.to_str().unwrap(): {}, shared.to_str().unwrap(): {}},
         "targets": {"net8.0": {
             "Site.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/site.lib.dll": {}}},
-            "Local.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/local.lib.dll": {}}}
+            "Local.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/local.lib.dll": {}}},
+            "Clash.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/clash.lib.dll": {}}}
         }},
-        "libraries": {"Site.Lib/1.0.0": {"path": "site.lib/1.0.0"}, "Local.Lib/1.0.0": {"path": "local.lib/1.0.0"}},
-        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0", "Local.Lib >= 1.0.0"]}
+        "libraries": {"Site.Lib/1.0.0": {"path": "site.lib/1.0.0"}, "Local.Lib/1.0.0": {"path": "local.lib/1.0.0"}, "Clash.Lib/1.0.0": {"path": "clash.lib/1.0.0"}},
+        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0", "Local.Lib >= 1.0.0", "Clash.Lib >= 1.0.0"]}
     });
     project.file("App/obj/project.assets.json", &assets.to_string());
     let environment = [("SCRATCHCREW_ILSPY", ilspy.as_path()), ("NUGET_PACKAGES", own.as_path()), ("NUGET_FALLBACK_PACKAGES", shared.as_path())];
@@ -248,6 +253,52 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     let key = |name: &str| serde_json::from_str::<Vec<std::path::PathBuf>>(one(&lines, name)["fetch"].as_str().unwrap()).unwrap();
     assert_eq!(key("Site.Lib"), [shared.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]);
     assert_eq!(key("Local.Lib"), [own.join("local.lib/1.0.0/lib/net8.0/local.lib.dll")]);
+    assert_eq!(key("Clash.Lib"), [own.join("clash.lib/1.0.0/lib/net8.0/clash.lib.dll")]);
+    // The provider names both folders as the places of its packages.
+    let caches = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+        .args(["provider", "dotnet", "caches"])
+        .env("NUGET_PACKAGES", &own)
+        .env("NUGET_FALLBACK_PACKAGES", &shared)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&caches.stdout).lines().collect::<Vec<_>>(), [own.to_str().unwrap(), shared.to_str().unwrap()]);
+    // The saved list of the last build can name the folder of a work tree that is gone. A
+    // package that is nowhere is not in the list then.
+    std::fs::remove_file(project.0.join("App/obj/project.assets.json")).unwrap();
+    let dead = cache.0.join("workers/nuget-trees/gone.0000/packages/dead.lib/1.0.0/lib/net8.0/dead.lib.dll");
+    let saved = serde_json::json!([
+        {"name": "Dead.Lib", "version": "1.0.0", "direct": true, "dlls": [dead]},
+        {"name": "Site.Lib", "version": "1.0.0", "direct": true, "dlls": [shared.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]}
+    ]);
+    project.file(".state/packages.json", &saved.to_string());
+    let from_saved = provider("dotnet", &project, &environment);
+    assert!(from_saved.iter().any(|l| l["name"] == "Site.Lib") && from_saved.iter().all(|l| l["name"] != "Dead.Lib"), "{from_saved:?}");
+    // A restore of the provider itself: the package that it downloads has its shared place in
+    // the list that the provider saves at once.
+    let built = Folder::new("scratchcrew-providers");
+    built.file("App/App.csproj", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"New.Lib\" Version=\"1.0.0\" /></ItemGroup></Project>");
+    let assets = serde_json::json!({
+        "packageFolders": {own.to_str().unwrap(): {}, shared.to_str().unwrap(): {}},
+        "targets": {"net8.0": {"New.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/new.lib.dll": {}}}}},
+        "libraries": {"New.Lib/1.0.0": {"path": "new.lib/1.0.0"}},
+        "projectFileDependencyGroups": {"net8.0": ["New.Lib >= 1.0.0"]}
+    });
+    let written = tools.file("assets.json", &assets.to_string());
+    let dotnet = tools.program(
+        "dotnet",
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = restore ] || exit 0\nmkdir -p '{own}/new.lib/1.0.0/lib/net8.0' obj && : > '{own}/new.lib/1.0.0/lib/net8.0/new.lib.dll'\n\
+             echo '{{\"version\": 2, \"source\": \"https://api.nuget.org/v3/index.json\"}}' > '{own}/new.lib/1.0.0/.nupkg.metadata'\ncp '{written}' obj/project.assets.json\n",
+            own = own.display(),
+            written = written.display()
+        ),
+    );
+    let with_build = [environment[0], environment[1], environment[2], ("SCRATCHCREW_DOTNET", dotnet.as_path()), ("SCRATCHCREW_BUILD_IN", built.0.as_path())];
+    let lines = provider("dotnet", &built, &with_build);
+    let place = shared.join("new.lib/1.0.0/lib/net8.0/new.lib.dll");
+    assert_eq!(serde_json::from_str::<Vec<std::path::PathBuf>>(one(&lines, "New.Lib")["fetch"].as_str().unwrap()).unwrap(), std::slice::from_ref(&place));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(built.0.join(".state/packages.json")).unwrap()).unwrap();
+    assert_eq!(saved[0]["dlls"], serde_json::json!([place]));
     assert!(own.join("site.lib/1.0.0/lib/net8.0/site.lib.dll").is_file() && !shared.join("local.lib").exists(), "the work tree keeps its copy, and the local package stays there");
     // The packages folder of a user is no folder of a work tree: nothing is copied from it.
     let user = Folder::new("scratchcrew-providers");

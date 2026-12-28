@@ -10,7 +10,7 @@ Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | `jvm` | Java, Kotlin | `.sdkmanrc`, `.java-version`, the Gradle toolchain or `pom.xml`, in this order, else the Java of the build | Gradle or Maven, their plugins and their own API |
 | `node` | JavaScript, TypeScript | The packages `typescript`, `@types/node` and `@types/bun` of the project | `node_modules`, and what npm, pnpm, Yarn or Bun wrote about the origin of each package |
 | `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build. The lock files name the package index of each package |
-| `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
+| `go` | Go | `toolchain` and `go` lines of `go.mod` and `go.work` | `go.mod`, `go.work`, the module cache and the vendor folder |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
 | `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
@@ -24,13 +24,23 @@ If a project asks for a version that this computer does not have, the provider s
 - `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven 3.6.3 or newer, or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set (see [Calls](#calls)), it installs a missing JDK (Temurin) or build tool. It does not change your default version.
 - `rust`: `cargo`, if the project builds in a container image. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `python`: a virtual environment in the folder `.venv` or `venv` of the project. The rest of this document writes `.venv` for both. For a project without one, it needs a `python3` or `python` in the build, version 3.8 or newer. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
-- `go`: Go.
+- `go`: Go. See [Go modules](#go-modules).
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 - `node`: the packages that npm 7 or newer, pnpm, Yarn or Bun installed in `node_modules`. If the provider cannot read where a package came from, the package counts as one of its work tree. Examples are all packages of Yarn with the setting `nodeLinker: pnpm`, because Yarn then leaves no state in `node_modules`, and a package for which `bun.lock` and the state of another package manager name two sources.
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
 - `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).
 - `c`: GCC or Clang. In a build of the index it also needs CMake or Meson, if the project uses one of them. See [C and C++](#c-and-c).
+
+## Go modules
+
+A Go build does not always take the published code of a module. A line `replace` in `go.mod` or `go.work` can put a folder or another module in its place, a workspace builds its own modules from their folders, and a vendor folder holds a copy of each module. The provider follows the rules of Go for this, so the index has the code that the build takes. The library keeps the name that your code imports.
+
+- Another version of the same module is a usual library with that version.
+- Another module gets a mark after its version, such as `v2.0.0#0a1b2c3d4e5f`. The mark stands for the module and for its hash in `go.sum`.
+- A folder outside of the repository belongs to its work tree. The mark stands for the files in the folder, so two work trees with other code in it do not read the code of each other.
+- A folder of the repository is no library, because the index has its code from there.
+- A module in the vendor folder also belongs to its work tree, and its mark stands for the files of the copy.
 
 ## Lua projects
 
@@ -171,7 +181,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `node` | `name[@version]`, `@scope/name[@version]` | npmjs |
 | `python` | `name[@version]`, `name[==version]`, or a well-known import name such as `yaml` | PyPI |
 | `rust` | `name[@version]` | crates.io |
-| `go` | `module[@version]`, or a package path in the module | The module proxy of `GOPROXY` |
+| `go` | `module[@version]`, or a package path in the module, also after the version, as in `golang.org/x/text@v0.14.0/language` | The module proxy of `GOPROXY` |
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
 | `php` | `vendor/name[@version]` | Packagist |
 | `lua` | `name[@version]`, `user/name[@version]`. A version without its revision, such as `3.1.0` for `3.1.0-1`, means the newest revision. | luarocks.org |

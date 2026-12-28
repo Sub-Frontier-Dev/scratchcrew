@@ -1,9 +1,12 @@
-//! Go: the standard library of the Go version of the project, and the modules of `go.mod` in the
-//! module cache. With a build folder it runs `go mod download`.
+//! Go: the standard library of the Go version of the project, and the modules of `go.mod` with the code
+//! that a build takes for them. With a build folder it runs `go mod download`.
 
+mod code;
 mod manifest;
+mod modules;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,13 +15,18 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use self::manifest::{Manifest, manifests, parse};
+use self::code::Code;
+use self::manifest::{Manifest, VENDORED};
+use self::modules::Modules;
+use super::exact::{only_release, released};
 use super::registry::Address;
 use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Go;
 
+/// The endings of the files that the index reads.
+const KINDS: [&str; 2] = [".go", ".md"];
 const SKIP: [&str; 4] = ["target", "node_modules", "vendor", "testdata"];
 
 fn safe(text: &str) -> bool {
@@ -54,18 +62,14 @@ fn root() -> PathBuf {
     setting("GOROOT").unwrap_or("/usr/local/go".into()).into()
 }
 
+/// The folder of a module in the module cache.
+fn cached(path: &str, version: &str) -> String {
+    format!("{}@{}", escape(path), escape(version))
+}
+
 /// The module cache writes a capital letter as "!" and the small letter.
 fn escape(path: &str) -> String {
     path.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['!', c.to_ascii_lowercase()] } else { vec![c] }).collect()
-}
-
-/// The modules of all manifests by path and version, and whether the project names them itself.
-fn listed(manifests: &[Manifest]) -> BTreeMap<(String, String), bool> {
-    let mut modules = BTreeMap::new();
-    for module in manifests.iter().flat_map(|m| &m.modules) {
-        *modules.entry((module.path.clone(), module.version.clone())).or_default() |= module.direct;
-    }
-    modules
 }
 
 /// A Go file imports a package: the folder of the module path. The name is used with it.
@@ -74,25 +78,11 @@ fn library(name: &str, version: &str) -> Library {
         ecosystem: "go".into(),
         name: name.into(),
         version: version.into(),
-        include: strings(&[".go", ".md"]),
+        include: strings(&KINDS),
         exclude: strings(&["testdata"]),
         import: Some(format!("import \"{name}/{{folder/}}\"")),
         ..Default::default()
     }
-}
-
-/// One module of the module cache. None if its name cannot be a part of a path.
-fn module(cache: &Path, path: &str, version: &str, direct: bool, near: Option<&str>) -> Option<Library> {
-    if !safe(version) || !safe_path(path) {
-        return None;
-    }
-    let folder = cache.join(format!("{}@{}", escape(path), escape(version)));
-    let source = folder.is_dir().then_some(folder);
-    let (missing, download) = match source {
-        None => (Some("not downloaded".to_string()), Some("run: go mod download".to_string())),
-        Some(_) => (None, None),
-    };
-    Some(Library { direct, source, missing, download, near: near.map(String::from), ..library(path, version) })
 }
 
 fn standard_library(cache: &Path, language: Option<&str>, toolchain: Option<&str>) -> Library {
@@ -140,10 +130,12 @@ fn is_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_digit())
 }
 
-/// The lines of the `go.sum` files: module, version and hash.
+const SUMS: [&str; 2] = ["go.sum", "go.work.sum"];
+
+/// The lines of the files `go.sum` and `go.work.sum`: module, version and hash.
 fn sums(tree: &Path) -> Result<Vec<[String; 3]>> {
     let mut found = Vec::new();
-    for file in files::find(tree, &SKIP, files::DEPTH, &|n| n == "go.sum")? {
+    for file in files::find(tree, &SKIP, files::DEPTH, &|n| SUMS.contains(&n))? {
         for line in files::text(&file)?.lines() {
             if let [module, version, hash] = line.split_whitespace().collect::<Vec<_>>()[..] {
                 found.push([module, version, hash].map(String::from));
@@ -153,15 +145,33 @@ fn sums(tree: &Path) -> Result<Vec<[String; 3]>> {
     Ok(found)
 }
 
-/// The module and version that `go.mod` or `go.sum` of the project names for a module path.
-fn required(tree: &Path, path: &str, sums: &[[String; 3]]) -> Result<(String, Option<String>)> {
-    for module in manifests(tree)?.into_iter().flat_map(|m| m.modules) {
-        if same_module(&module.path, path) {
-            return Ok((module.path, Some(module.version)));
-        }
+/// The module and the newest version that `go.sum` of the project names for a module path. A module that
+/// `go.mod` does not name can be there, such as one that only another module needs.
+fn summed(path: &str, sums: &[[String; 3]]) -> (String, Option<String>) {
+    let newest = sums.iter().filter(|[m, v, _]| same_module(m, path) && !v.ends_with("/go.mod")).max_by(|[_, one, _], [_, other, _]| code::order(one, other));
+    newest.map_or((path.to_string(), None), |[m, v, _]| (m.clone(), Some(v.clone())))
+}
+
+/// The folder of a module in the module cache, or in the copy of that cache below `at`, where it comes from
+/// the module proxy. None if the proxy does not have it.
+fn downloaded(at: &Place, sums: &[[String; 3]], module: &str, version: &str) -> Result<Option<PathBuf>> {
+    let (base, folder) = (proxy(), cached(module, version));
+    let installed = module_cache()?.join(&folder);
+    if installed.is_dir() {
+        return Ok(Some(installed));
     }
-    let newest = sums.iter().filter(|[m, v, _]| same_module(m, path) && !v.ends_with("/go.mod")).max_by_key(|[_, v, _]| numbers(v));
-    Ok(newest.map_or((path.to_string(), None), |[m, v, _]| (m.clone(), Some(v.clone()))))
+    let place = at.cache.join("modules").join(&folder);
+    let archive = place.with_file_name(format!("{}.zip", files::name(&place)));
+    if !registry::download(&base.at(format!("{}/@v/{}.zip", escape(module), escape(version))), &archive, None)? {
+        return Ok(None);
+    }
+    if let Some([_, _, expected]) = sums.iter().find(|[m, v, _]| *m == module && *v == version)
+        && hash1(&archive).with_context(|| format!("cannot read {}", archive.display()))? != *expected
+    {
+        std::fs::remove_file(&archive).with_context(|| format!("cannot remove {}", archive.display()))?;
+        bail!("the zip of {module} {version} does not match go.sum of the project");
+    }
+    registry::unpack(&archive, &place, module.split('/').count(), registry::LARGEST_SOURCE).map(Some)
 }
 
 /// The modules that a path can mean, longest first. A package path names a module with a shorter
@@ -232,7 +242,7 @@ impl Provider for Go {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["go.mod", "go.sum", "go.work"]
+        &["go.mod", "go.sum", "go.work", "go.work.sum", VENDORED]
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
@@ -240,19 +250,20 @@ impl Provider for Go {
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
-        let manifests = manifests(&at.tree)?;
+        let mut manifests = Manifest::all(&at.tree, "go.mod")?;
         if manifests.is_empty() {
             return Ok(Vec::new());
         }
+        manifests.extend(Manifest::all(&at.tree, "go.work")?);
         // While the way to the web is closed, the download could only fail, and the modules that the
         // cache holds come in without it.
         if let Some(build) = &at.build_in
             && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
-            // A module of the repository whose download fails does not stop the downloads of the others.
+            // A build whose download fails does not stop the downloads of the others.
             let mut failed = Vec::new();
-            for manifest in files::find(build, &SKIP, files::DEPTH, &|n| n == "go.mod")? {
-                let done = tool::run(Command::new(go()).args(["mod", "download"]).current_dir(manifest.parent().unwrap_or(build)))?;
+            for folder in code::downloads(build)? {
+                let done = tool::run(Command::new(go()).args(["mod", "download"]).current_dir(folder))?;
                 if !done.status.success() {
                     failed.push(tool::lines(&done).join("\n"));
                 }
@@ -264,38 +275,49 @@ impl Provider for Go {
         let cache = module_cache()?;
         let newest = manifests.iter().max_by_key(|m| numbers(m.toolchain.as_deref().or(m.language.as_deref()).unwrap_or("0")));
         let mut found: Vec<Library> = newest.map(|m| standard_library(&cache, m.language.as_deref(), m.toolchain.as_deref())).into_iter().collect();
-        found.extend(listed(&manifests).iter().filter_map(|((path, version), direct)| module(&cache, path, version, *direct, None)));
+        let modules = Modules::of(at)?;
+        let mut libraries: Vec<Library> = modules.all.iter().filter_map(|module| modules.library(module)).collect();
+        libraries.sort_by(|one, other| (&one.name, &one.version).cmp(&(&other.name, &other.version)));
+        libraries.dedup_by(|one, other| (&one.name, &one.version) == (&other.name, &other.version));
+        found.extend(libraries);
         Ok(found)
     }
 
     /// The modules that the direct modules require, one level, as far as this repository lists them too.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
-        let (cache, modules) = (module_cache()?, listed(&manifests(&at.tree)?));
-        let versions: BTreeMap<&str, &str> = modules.keys().map(|(path, version)| (path.as_str(), version.as_str())).collect();
-        let mut told: BTreeSet<&str> = modules.iter().filter(|(_, direct)| **direct).map(|((path, _), _)| path.as_str()).collect();
+        let modules = Modules::of(at)?;
+        let (direct, others): (Vec<_>, Vec<_>) = modules.all.iter().partition(|module| module.direct);
+        let mut told: BTreeSet<&str> = direct.iter().map(|module| module.name.as_str()).collect();
         let mut found = Vec::new();
-        for ((path, version), _) in modules.iter().filter(|(_, direct)| **direct) {
-            let manifest = cache.join(format!("{}@{}", escape(path), escape(version))).join("go.mod");
-            if !manifest.is_file() {
-                continue;
-            }
-            for used in parse(&files::text(&manifest)?).modules {
-                if let Some((used, version)) = versions.get_key_value(used.path.as_str())
-                    && told.insert(used)
+        for module in &direct {
+            let folder = match &module.code {
+                Code::Cached { path, version } => modules.cache.join(cached(path, version)),
+                Code::Outside(folder) | Code::Own(folder) => folder.clone(),
+            };
+            for used in Manifest::of(&folder, "go.mod")?.map(|manifest| manifest.modules).unwrap_or_default() {
+                if let Some(used) = others.iter().find(|other| other.name == used.path)
+                    && told.insert(&used.name)
                 {
-                    found.extend(module(&cache, used, version, false, Some(path)));
+                    found.extend(modules.library(used).map(|library| Library { near: Some(module.name.clone()), ..library }));
                 }
             }
         }
         Ok(found)
     }
 
-    fn origin(&self, _at: &Place, library: &Library) -> Result<Origin> {
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
+        let (modules, released) = (Modules::of(at)?, released(&library.version));
+        let (name, version) = match modules.all.iter().find(|module| module.name == library.name && module.code_version() == released).map(|module| &module.code) {
+            Some(Code::Cached { path, version }) => (path.as_str(), version.as_str()),
+            // Nothing says where the code of a folder is from.
+            Some(Code::Outside(_) | Code::Own(_)) => return Ok(Origin::default()),
+            None => (library.name.as_str(), released),
+        };
         // The go command keeps what the proxy said about a version, with the repository of the module.
-        let file = module_cache()?.join("cache/download").join(escape(&library.name)).join("@v").join(format!("{}.info", escape(&library.version)));
+        let file = modules.cache.join("cache/download").join(escape(name)).join("@v").join(format!("{}.info", escape(version)));
         let info = files::text(&file).ok().and_then(|t| serde_json::from_str::<Info>(&t).ok());
         let told = origin::of(info.and_then(|i| i.origin).map(|o| o.url).as_deref(), [None, None]);
-        Ok(if told.repository.is_some() { told } else { origin::of(hosted(&library.name).as_deref(), [None, None]) })
+        Ok(if told.repository.is_some() { told } else { origin::of(hosted(name).as_deref(), [None, None]) })
     }
 
     /// Only the proxy of the Go project is public, and Go must use it for each module.
@@ -307,19 +329,29 @@ impl Provider for Go {
         Ok(registry::get(&Address::new(PUBLIC_PROXY).at(format!("{}/@v/{}.info", escape(name), escape(version))))?.is_some())
     }
 
-    /// From the module cache, else from the module proxy. The name is a module or package path.
-    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+    /// A package path can go on after the version, as in `golang.org/x/text@v0.14.0/language`.
+    fn parts<'a>(&self, text: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+        let (module, rest) = text.split_once('@').unwrap_or((text, ""));
+        let (version, package) = rest.split_once('/').unwrap_or((rest, ""));
+        let name = if package.is_empty() { module.into() } else { format!("{module}/{package}").into() };
+        (name, Some(version).filter(|version| !version.is_empty()))
+    }
+
+    /// The code that a build of the project takes, else the module from the module cache or the module proxy.
+    /// The name is a module or package path.
+    fn resolve(&self, at: &Place, name: &str, asked: Option<&str>) -> Result<Option<Library>> {
         let path = name.trim_matches('/');
         // The first part of a module path is a host name, with a dot.
         let is_path = path.split('/').next().is_some_and(|host| host.contains('.')) && path.split('/').all(safe);
-        if !is_path || version.is_some_and(|v| !safe(v)) {
+        if !is_path || asked.is_some_and(|v| !safe(released(v))) {
             return Ok(None);
         }
-        let sums = sums(&at.tree)?;
-        let (path, version) = match version {
-            Some(version) => (path.to_string(), Some(version.to_string())),
-            None => required(&at.tree, path, &sums)?,
-        };
+        let modules = Modules::of(at)?;
+        if let Some(library) = modules.meant(at, path, asked)? {
+            return Ok(Some(library));
+        }
+        only_release(path, asked)?;
+        let (path, version) = asked.map_or_else(|| summed(path, &modules.sums), |version| (path.to_string(), Some(version.to_string())));
         let base = proxy();
         // The proxy has most of the candidates not, and it answers some of them with an error.
         let known = |module: &str, wanted: &Option<String>| {
@@ -333,23 +365,7 @@ impl Provider for Go {
         let Some((module, version)) = found else {
             bail!("{}", format!("the module proxy {base} has no module for {path} {}", version.unwrap_or_default()).trim());
         };
-        let folder = format!("{}@{}", escape(&module), escape(&version));
-        let installed = module_cache()?.join(&folder);
-        if installed.is_dir() {
-            return Ok(Some(Library { source: Some(installed), ..library(&module, &version) }));
-        }
-        let place = at.cache.join("modules").join(&folder);
-        let archive = place.with_file_name(format!("{}.zip", files::name(&place)));
-        if !registry::download(&base.at(format!("{}/@v/{}.zip", escape(&module), escape(&version))), &archive, None)? {
-            bail!("the module proxy {base} has no zip of {module} {version}");
-        }
-        if let Some([_, _, expected]) = sums.iter().find(|[m, v, _]| *m == module && *v == version)
-            && hash1(&archive).with_context(|| format!("cannot read {}", archive.display()))? != *expected
-        {
-            std::fs::remove_file(&archive).with_context(|| format!("cannot remove {}", archive.display()))?;
-            bail!("the zip of {module} {version} does not match go.sum of the project");
-        }
-        let source = registry::unpack(&archive, &place, module.split('/').count(), registry::LARGEST_SOURCE)?;
+        let source = downloaded(at, &modules.sums, &module, &version)?.with_context(|| format!("the module proxy {base} has no zip of {module} {version}"))?;
         Ok(Some(Library { source: Some(source), ..library(&module, &version) }))
     }
 }

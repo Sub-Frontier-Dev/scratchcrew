@@ -148,9 +148,17 @@ fn ruby() -> Bed {
     bed.with("GEM_HOME", gems).with("GEM_PATH", "").with("SCRATCHCREW_RUBY", "/nonexistent/ruby")
 }
 
+fn go() -> Bed {
+    let bed = Bed::new("a.org/lib", |version| format!("a.org/lib@{version}"));
+    bed.tree.file("go.mod", "module a.org/shop\ngo 1.23\nrequire a.org/lib v1.0.0\nreplace a.org/lib => b.org/fork v2.0.0\n");
+    bed.home.file("modules/b.org/fork@v2.0.0/lib.go", "package lib\n");
+    let modules = bed.home.join("modules");
+    bed.with("GOMODCACHE", modules).with("GOPROXY", "file:///no/such/proxy").with("SCRATCHCREW_GO", "/nonexistent/go")
+}
+
 /// The providers whose libraries can have a mark, and that get one library by its name.
 fn beds() -> Vec<(&'static str, Bed)> {
-    vec![("node", node()), ("python", python()), ("rust", rust()), ("dotnet", dotnet()), ("jvm", jvm()), ("php", php()), ("lua", lua()), ("ruby", ruby())]
+    vec![("node", node()), ("python", python()), ("rust", rust()), ("dotnet", dotnet()), ("jvm", jvm()), ("php", php()), ("lua", lua()), ("ruby", ruby()), ("go", go())]
 }
 
 #[test]
@@ -184,7 +192,7 @@ fn a_version_with_a_mark_gives_its_content_or_an_error() {
 /// A new provider needs a project above, unless it gives no library by its name.
 #[test]
 fn each_provider_has_a_project_with_a_mark() {
-    let mut known: Vec<&str> = beds().iter().map(|(provider, _)| *provider).chain(["c", "go"]).collect();
+    let mut known: Vec<&str> = beds().iter().map(|(provider, _)| *provider).chain(["c"]).collect();
     let mut all: Vec<&str> = scratchcrew_providers::names().collect();
     known.sort_unstable();
     all.sort_unstable();

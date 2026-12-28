@@ -73,7 +73,7 @@ pub struct Library {
 /// provider gives the same files another list, another `version` or another `of_tree` than before, or when a provider
 /// is new. No work tree then takes over a list of the older rules, which can lend the code of one work tree to
 /// all others, and the first start builds the list of the checkout again.
-pub(super) const RULES: u32 = 1;
+pub(super) const RULES: u32 = 2;
 
 /// A version without the mark of its content. A provider adds the mark after a `#` if the version alone does
 /// not say which content it has.

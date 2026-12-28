@@ -431,3 +431,23 @@ fn the_signature_files_of_php_come_with_a_build_and_stay() {
     std::fs::remove_dir_all(bed.packagist.0.join("p2")).unwrap();
     assert_eq!(bed.call("list", &[]).one("std"), standard, "a later list needs no Packagist");
 }
+
+/// An unpack writes into a folder beside its target, and a stopped one leaves that folder.
+#[test]
+fn an_unfinished_unpack_of_the_signature_files_does_not_count() {
+    let bed = Bed::new();
+    let stubs = "jetbrains/phpstorm-stubs";
+    bed.json("composer.json", &json!({"require": {"php": "^8.1"}}));
+    bed.publish(stubs, &json!([{"name": stubs, "version": "v2026.3.1", "version_normalized": "2026.3.1.0", "dist": {"type": "zip", "url": bed.url("stubs.zip")}}]));
+    zip(&bed.packagist.0.join("stubs.zip"), &[("x-1/Core/Core.php", "<?php")]);
+    for unfinished in [".v2026.3.1.9f3a1c", ".v2026.3.1.zip.0b", ".v9999.1.77"] {
+        bed.cache.file(&format!("cache/stubs/{unfinished}/Core/Core.php"), "<?php // a part");
+    }
+    let list = || bed.call("list", &[]);
+    assert!(list().one("std")["source"].is_null() && list().one("std")["missing"].is_string(), "{:?}", list().lines);
+    let built = answer(bed.command("list", &[]).env("SCRATCHCREW_BUILD_IN", &bed.tree.0));
+    for answer in [built, list()] {
+        assert_eq!(answer.one("std")["version"], "8.1-stubs-2026.3.1");
+        assert!(answer.source("std").ends_with("stubs/v2026.3.1"), "{:?}", answer.lines);
+    }
+}

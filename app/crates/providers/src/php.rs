@@ -421,9 +421,10 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(String, PathBuf)>> 
             return Ok(Some((package.exact_version(&at.tree), folder)));
         }
     }
-    // Only releases of Packagist lie here, each in a folder with the name of its version.
+    // Only releases of Packagist lie here, each in a folder with the name of its version. The folder of an
+    // unpack that is not finished starts with a dot, so its name is not `safe`.
     let own = at.cache.join("stubs");
-    let kept = files::entries(&own, |_| true).into_iter().filter(|folder| folder.is_dir());
+    let kept = files::entries(&own, safe).into_iter().filter(|folder| folder.is_dir());
     if let Some(newest) = kept.max_by_key(|folder| numbers(&files::name(folder))) {
         return Ok(Some((files::name(&newest), newest)));
     }

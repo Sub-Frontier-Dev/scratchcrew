@@ -28,9 +28,20 @@ const PACKAGES: &str = "packages";
 /// The file in the folder of a work tree with the path of that work tree.
 const TREE_FILE: &str = "tree";
 
-/// The packages folder of the work tree with this `owner` (`Room::owner`).
+/// The most characters of the owner in the name of the folder of its work tree.
+const NAME_CHARS: usize = 16;
+
+/// The folder of the work tree with this `owner` (`Room::owner`). Its name starts with the safe
+/// characters of the owner and ends with a number of the whole owner, so that it is short, a
+/// valid name of a folder, and the name of one owner only.
+fn tree(workers: &Path, owner: &str) -> PathBuf {
+    let start: String = owner.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(NAME_CHARS).collect();
+    workers.join(TREES).join(format!("{start}.{:012x}", scratchcrew_base::paths::hash(owner.as_bytes()) & 0xffff_ffff_ffff))
+}
+
+/// The packages folder of the work tree with this `owner`.
 pub(crate) fn own(workers: &Path, owner: &str) -> PathBuf {
-    workers.join(TREES).join(owner).join(PACKAGES)
+    tree(workers, owner).join(PACKAGES)
 }
 
 /// The folder with the packages that all workers read.
@@ -51,18 +62,31 @@ pub(crate) fn prepare(workers: &Path, owner: &str, work: &Path) -> Result<()> {
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
     }
     let work = work.canonicalize().unwrap_or_else(|_| work.to_path_buf());
-    let file = workers.join(TREES).join(owner).join(TREE_FILE);
-    std::fs::write(&file, work.as_os_str().as_encoded_bytes()).with_context(|| format!("cannot write {}", file.display()))
+    let (file, path) = (tree(workers, owner).join(TREE_FILE), work.as_os_str().as_encoded_bytes());
+    // Another room reads this file at any moment, so it is never empty or half written.
+    if std::fs::read(&file).is_ok_and(|written| written == path) {
+        return Ok(());
+    }
+    scratchcrew_base::shared_files::write_whole(&file, path)
+}
+
+/// True if the file of a work tree says that this work tree is gone. Only a full path that
+/// certainly names nothing says so. A work tree that cannot be read for another reason still has
+/// files that name its packages folder.
+fn is_gone(work: &str) -> bool {
+    Path::new(work).is_absolute() && matches!(std::fs::symlink_metadata(work), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Removes the folder of each work tree that is gone. A folder without the file of its work tree
-/// stays: a room is making it at this moment. So does the folder of a work tree that cannot be
-/// read for another reason, because the files of that work tree still name it.
+/// stays: a room is making it at this moment.
 fn remove_gone(workers: &Path) {
     for folder in folders(&workers.join(TREES)) {
         let Ok(work) = std::fs::read_to_string(folder.join(TREE_FILE)) else { continue };
-        let gone = matches!(std::fs::symlink_metadata(&work), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        if gone && let Err(e) = scratchcrew_base::shared_files::remove_tree(&folder) {
+        // Two rooms can remove the same folder at the same moment.
+        if is_gone(&work)
+            && let Err(e) = scratchcrew_base::shared_files::remove_tree(&folder)
+            && folder.exists()
+        {
             eprintln!("scratchcrew: cannot remove {}: {e:#}", folder.display());
         }
     }
@@ -75,19 +99,42 @@ struct Origin {
 }
 
 impl Origin {
-    /// True for a package of a site, which is the same for each worker. A package of a folder
-    /// can be a build of the work tree. So can one of a feed on this computer, because each
-    /// worker has a loopback of its own. An address that does not parse counts as such a one.
+    /// True for a package of a public site, which is the same for each worker. A package of a
+    /// folder can be a build of the work tree. So can one of a feed on this computer or in a
+    /// container, because each worker has a loopback and containers of its own. A name or an
+    /// address that is not public counts as such a feed, and so does an address that does not
+    /// parse: a package that stays with its work tree costs only a download.
     fn is_shared(&self) -> bool {
         let Ok(address) = url::Url::parse(&self.source) else { return false };
-        let own_computer = match address.host() {
-            Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost"),
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
-            None => true,
+        let public = match address.host() {
+            Some(url::Host::Domain(name)) => is_public_name(name),
+            Some(url::Host::Ipv4(ip)) => is_public(ip),
+            Some(url::Host::Ipv6(ip)) => match ip.to_ipv4_mapped() {
+                Some(mapped) => is_public(mapped),
+                None => !(ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()),
+            },
+            None => false,
         };
-        matches!(address.scheme(), "http" | "https") && !own_computer
+        matches!(address.scheme(), "http" | "https") && public
     }
+}
+
+fn is_public(ip: std::net::Ipv4Addr) -> bool {
+    !(ip.is_loopback() || ip.is_unspecified() || ip.is_private() || ip.is_link_local())
+}
+
+/// True for a name of the public web: more than one part, and no end that names a private
+/// network or this computer.
+fn is_public_name(name: &str) -> bool {
+    const PRIVATE: [&str; 9] = ["localhost", "localdomain", "local", "internal", "lan", "home", "arpa", "test", "invalid"];
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name.rsplit_once('.').is_some_and(|(_, end)| !PRIVATE.contains(&end))
+}
+
+/// True if the package in this folder (`name/version` in a packages folder) came from a public
+/// site, so that the shared folder gets a copy of it.
+pub fn is_shared(package: &Path) -> bool {
+    std::fs::read_to_string(package.join(ORIGIN_FILE)).ok().and_then(|text| serde_json::from_str::<Origin>(&text).ok()).is_some_and(|origin| origin.is_shared())
 }
 
 /// The folders in `folder`. A link is none, as a command can put it there.
@@ -120,10 +167,9 @@ pub(crate) fn hand_over(own: &Path, shared: &Path) -> Result<()> {
     let mut failed = Vec::new();
     for name in folders(own) {
         for version in folders(&name) {
-            let origin = std::fs::read_to_string(version.join(ORIGIN_FILE)).ok().and_then(|text| serde_json::from_str::<Origin>(&text).ok());
             let (Some(name), Some(number)) = (name.file_name(), version.file_name()) else { continue };
             let target = shared.join(name).join(number);
-            if !origin.is_some_and(|origin| origin.is_shared()) || target.exists() {
+            if !is_shared(&version) || target.exists() {
                 continue;
             }
             // Beside the packages and in the same file system, so that the last step is one rename.
@@ -155,9 +201,9 @@ pub(crate) fn hand_over(own: &Path, shared: &Path) -> Result<()> {
 pub fn hand_over_of_command(variable: impl Fn(&str) -> Option<String>) -> Result<()> {
     let (Some(own), Some(shared)) = (variable("NUGET_PACKAGES").map(PathBuf::from), variable("NUGET_FALLBACK_PACKAGES").map(PathBuf::from)) else { return Ok(()) };
     let workers = shared.parent().filter(|_| shared.file_name().is_some_and(|name| name == SHARED));
-    let owner = own.parent().filter(|_| own.file_name().is_some_and(|name| name == PACKAGES)).and_then(|tree| tree.file_name()?.to_str());
-    match (workers, owner) {
-        (Some(workers), Some(owner)) if self::own(workers, owner) == own => hand_over(&own, &shared),
+    let trees = own.parent().filter(|_| own.file_name().is_some_and(|name| name == PACKAGES)).and_then(Path::parent);
+    match (workers, trees) {
+        (Some(workers), Some(trees)) if trees == workers.join(TREES) => hand_over(&own, &shared),
         _ => Ok(()),
     }
 }
@@ -187,20 +233,40 @@ mod tests {
     }
 
     #[test]
-    fn only_a_package_of_a_site_is_the_same_for_each_worker() {
-        let shared =
-            ["https://api.nuget.org/v3/index.json", "HTTP://feed.example/v3/index.json", "https://user:word@feed.example/index.json", "http://192.168.1.20:5000/v3/index.json"];
+    fn only_a_package_of_a_public_site_is_the_same_for_each_worker() {
+        let shared = [
+            "https://api.nuget.org/v3/index.json",
+            "HTTP://feed.example/v3/index.json",
+            "https://user:word@feed.example.org./index.json",
+            "https://pkgs.dev.azure.com/org/_packaging/feed/nuget/v3/index.json",
+            "http://8.8.8.8:5000/v3/index.json",
+            "http://[2606:4700::1111]/index.json",
+        ];
         let own = [
             "/work/feed",
             "file:///work/feed",
             "../feed",
             "http://localhost:5000/v3/index.json",
             "http://LocalHost/index.json",
+            "http://localhost./index.json",
             "http://feed.localhost/index.json",
+            "http://localhost.localdomain/index.json",
+            "http://ip6-localhost/index.json",
+            "http://feed/index.json",
+            "http://host.docker.internal:5000/index.json",
+            "http://host.containers.internal/index.json",
+            "http://nas.local/index.json",
             "http://127.0.0.1:5000/index.json",
             "http://127.8.8.8/index.json",
-            "http://[::1]:5000/index.json",
             "http://0.0.0.0:5000/index.json",
+            "http://192.168.1.20:5000/v3/index.json",
+            "http://172.17.0.2/index.json",
+            "http://10.0.0.5/index.json",
+            "http://169.254.1.1/index.json",
+            "http://[::1]:5000/index.json",
+            "http://[::ffff:127.0.0.1]/index.json",
+            "http://[fd00::1]/index.json",
+            "http://[fe80::1]/index.json",
             "ftp://feed.example/index.json",
             "",
         ];
@@ -249,7 +315,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(shared.join("from.site/1.0.0/lib/code.dll")).unwrap(), "from.site/1.0.0");
         // A second call, and a work tree without packages, change nothing and leave nothing behind.
         hand_over(&own, &shared).unwrap();
-        hand_over(&root.join("workers/nuget-trees/none/packages"), &shared).unwrap();
+        hand_over(&tree(&workers, "none").join(PACKAGES), &shared).unwrap();
         assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 2, "{:?}", std::fs::read_dir(&shared).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>());
     }
 
@@ -284,18 +350,42 @@ mod tests {
         for work in [&stays, &goes] {
             std::fs::create_dir_all(work).unwrap();
         }
-        prepare(&workers, "stays.1", &stays).unwrap();
+        // The file holds the real path of the work tree, also for a path with a detour.
+        prepare(&workers, "stays.1", &root.0.join("trees/goes/../stays")).unwrap();
         prepare(&workers, "goes.2", &goes).unwrap();
         package(&own(&workers, "goes.2"), "from.folder/1.0.0", None);
-        // A folder that a room is making has no file of its work tree yet.
-        std::fs::create_dir_all(own(&workers, "new.3")).unwrap();
         assert!(shared(&workers).is_dir() && own(&workers, "stays.1").is_dir());
-        assert_eq!(std::fs::read_to_string(workers.join("nuget-trees/stays.1/tree")).unwrap(), stays.canonicalize().unwrap().to_str().unwrap());
+        assert_eq!(std::fs::read_to_string(tree(&workers, "stays.1").join(TREE_FILE)).unwrap(), stays.canonicalize().unwrap().to_str().unwrap());
+        // These folders stay: one that a room is making, which has no file of its work tree yet,
+        // and those whose file does not name a place that is certainly gone.
+        std::fs::create_dir_all(own(&workers, "new.3")).unwrap();
+        let file = root.file("trees/a-file", "");
+        for (owner, work) in [("empty.4", ""), ("relative.5", "no/such/folder"), ("file.6", file.to_str().unwrap())] {
+            std::fs::create_dir_all(own(&workers, owner)).unwrap();
+            std::fs::write(tree(&workers, owner).join(TREE_FILE), work).unwrap();
+        }
+        assert!(is_gone(root.0.join("no-such").to_str().unwrap()) && !is_gone("") && !is_gone("no/such/folder") && !is_gone(file.to_str().unwrap()));
+        // A path below a file gives another error than "not found".
+        assert!(!is_gone(file.join("below").to_str().unwrap()));
         std::fs::remove_dir_all(&goes).unwrap();
         prepare(&workers, "stays.1", &stays).unwrap();
-        let mut left: Vec<String> = folders(&workers.join(TREES)).iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        left.sort();
-        assert_eq!(left, ["new.3", "stays.1"]);
+        let folder = |owner: &str| tree(&workers, owner).is_dir();
+        assert!(!folder("goes.2"), "the folder of a work tree that is gone stays");
+        assert!(["stays.1", "new.3", "empty.4", "relative.5", "file.6"].into_iter().all(folder));
+        assert!(own(&workers, "stays.1").is_dir());
+    }
+
+    #[test]
+    fn the_folder_of_a_work_tree_has_a_short_and_safe_name_of_its_own() {
+        let workers = Path::new("/cache/workers");
+        let name = |owner: &str| tree(workers, owner).file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name("coder-1a2b3c.0123456789ab"), format!("coder-1a2b3c0123.{:012x}", scratchcrew_base::paths::hash(b"coder-1a2b3c.0123456789ab") & 0xffff_ffff_ffff));
+        let long = "x".repeat(300);
+        assert!(name(&long).len() == 16 + 1 + 12 && name(&long) != name(&"x".repeat(301)), "{}", name(&long));
+        let odd = name(" a tree/with\u{fc} marks.f00d");
+        assert!(odd.starts_with("atreewithmarksf0.") && odd.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'), "{odd}");
+        assert_ne!(name(" tree.f00d"), name("tree.f00d"));
+        assert_eq!(own(workers, "t.1").parent(), Some(tree(workers, "t.1").as_path()));
     }
 
     #[test]

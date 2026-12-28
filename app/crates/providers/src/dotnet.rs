@@ -54,13 +54,22 @@ fn package_folders() -> Result<Vec<PathBuf>> {
     Ok(std::iter::once(own).chain(fallback_folders()).collect())
 }
 
-/// The place of the file `below` a packages folder, in the first of `folders` that has it. A
-/// fallback folder comes first: a package of a site lies there for all work trees, so its path
-/// is the same in the list of each of them.
+/// The place of the file `below` a packages folder (`name/version/...`) in `folders`. NuGet takes
+/// the folder that it writes before a fallback folder, and so does this. One case differs: a
+/// package of the own folder that came from a site has a copy in the fallback folder, and that
+/// place counts, because it is the same for each work tree.
 fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
     let fallback = fallback_folders();
     let (shared, own): (Vec<&PathBuf>, Vec<&PathBuf>) = folders.iter().partition(|folder| fallback.iter().any(|f| f.components().eq(folder.components())));
-    shared.into_iter().chain(own).map(|folder| folder.join(below)).find(|path| path.exists())
+    fn first<'a>(folders: &[&'a PathBuf], below: &Path) -> Option<(&'a PathBuf, PathBuf)> {
+        folders.iter().map(|folder| (*folder, folder.join(below))).find(|(_, path)| path.exists())
+    }
+    let package: PathBuf = below.components().take(2).collect();
+    match (first(&own, below), first(&shared, below)) {
+        (Some((folder, _)), Some((_, copy))) if scratchcrew_sandbox::nuget::is_shared(&folder.join(package)) => Some(copy),
+        (Some((_, path)), _) | (None, Some((_, path))) => Some(path),
+        (None, None) => None,
+    }
 }
 
 fn nuget() -> Address {
@@ -197,7 +206,11 @@ fn packages(at: &Place) -> Result<Vec<Package>> {
     if !found.is_empty() || !saved.is_file() {
         return Ok(found);
     }
-    serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))
+    // The list of the last build can come from another work tree. A package of a folder lies
+    // only in the packages folder of that work tree, which can be gone.
+    let mut packages: Vec<Package> = serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))?;
+    packages.retain(|package| package.dlls.iter().any(|dll| dll.is_file()));
+    Ok(packages)
 }
 
 fn saved(at: &Place) -> PathBuf {

@@ -162,8 +162,9 @@ impl Room {
         for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.maven(), folders.kotlin(), kotlin_of_user(home)] {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
-        crate::nuget::prepare(&folders.workers(), &Room::owner_of(work), work)?;
-        Room::bare(folders, work)
+        let room = Room::bare(folders, work)?;
+        crate::nuget::prepare(&folders.workers(), &room.owner(), work)?;
+        Ok(room)
     }
 
     /// Makes a room for the container socket of a worker that only reads: its owner, its socket and

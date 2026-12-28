@@ -11,7 +11,7 @@ use serde::de::IgnoredAny;
 
 use super::rocks::Rockspec;
 use super::version::{Dependency, moves_on, newest, split_revision};
-use super::{files, is_version, library, marked, plain};
+use super::{code, files, is_version, library, marked, plain};
 use crate::registry::{self, Address};
 use crate::{Place, set, strings};
 use scratchcrew_index::index::provider::Library;
@@ -91,9 +91,11 @@ fn stored(at: &Place, name: &str, version: &str, ending: &str) -> Result<Option<
 
 /// The places for the rockspec of a rock that an earlier call got from the server: in its source rock,
 /// or alone. A rockspec alone lies beside the folder, because a folder that exists counts as unpacked.
-pub(super) fn rockspecs(at: &Place, name: &str, version: &str) -> [PathBuf; 2] {
+/// The mark of a version can be that of the code from another host, and then the rockspec has none.
+pub(super) fn rockspecs(at: &Place, name: &str, version: &str) -> [PathBuf; 4] {
     let (_, short) = folder(name);
-    [kept(at, name, version, "").join(format!("{short}-{}{ROCKSPEC}", plain(version))), kept(at, name, version, ROCKSPEC)]
+    let inside = |of: &str| kept(at, name, of, "").join(format!("{short}-{}{ROCKSPEC}", plain(version)));
+    [inside(version), kept(at, name, version, ROCKSPEC), inside(plain(version)), kept(at, name, plain(version), ROCKSPEC)]
 }
 
 /// A rock from the server. Its source rock holds the rockspec, and the code as files or as one archive.
@@ -111,17 +113,33 @@ pub(super) fn get(at: &Place, name: &str, version: &str) -> Result<Library> {
         if !files::find(&source, &[], DEEPEST, &|file| CODE.iter().any(|end| file.ends_with(end)))?.is_empty() {
             return Ok(Library { source: Some(source), include: strings(&CODE), ..bare(&version) });
         }
-        let [spec, _] = rockspecs(at, name, &version);
+        let [spec, ..] = rockspecs(at, name, &version);
         let held: Vec<String> = files::entries(&source, |file| !file.ends_with(ROCKSPEC)).iter().map(|file| files::name(file)).collect();
         let why = format!("its source rock has no code that scratchcrew can read, only: {}", held.join(", "));
-        return Ok(Library { missing: Some(why), download: spec.is_file().then(|| code_at(&spec)).transpose()?.flatten(), ..bare(&version) });
+        return if spec.is_file() { elsewhere(at, name, &version, &spec, &why) } else { Ok(Library { missing: Some(why), ..bare(&version) }) };
     }
     let Some((version, path)) = stored(at, name, version, ROCKSPEC)? else { bail!("luarocks.org has no {name} {version}: {}", address(name, version, ROCK)) };
-    Ok(Library { missing: Some("luarocks.org has only its rockspec".into()), download: code_at(&path)?, ..bare(&version) })
+    elsewhere(at, name, &version, &path, "luarocks.org has only its rockspec")
 }
 
-/// Where the code of a rock is, by its rockspec.
-fn code_at(rockspec: &Path) -> Result<Option<String>> {
+/// A rock whose code the server does not have, for the reason `why`: from the address in its rockspec. The
+/// version gets the mark of the code, as the host of the code can change it. The cache keeps the code of
+/// a release, so a later call needs no host.
+fn elsewhere(at: &Place, name: &str, version: &str, rockspec: &Path, why: &str) -> Result<Library> {
+    let bare = |version: &str| Library { import: None, ..library(name, version) };
+    let with = |content: &str| marked(plain(version), content).version;
+    let folder = |content: &str| kept(at, name, &with(content), ".code");
+    let note = kept(at, name, version, ".content");
+    let known = files::text(&note).ok().filter(|content| !moves_on(version) && folder(content).is_dir());
     let spec = Rockspec::read(rockspec)?;
-    Ok(spec.code.map(|code| format!("whose code is at {code}{}", spec.reference.map(|r| format!(" at {r}")).unwrap_or_default())))
+    let content = match known.map_or_else(|| code::get(&spec, folder), Ok) {
+        Ok(content) => content,
+        Err(e) if e.is::<registry::NoAnswer>() => return Err(e),
+        Err(e) => {
+            let address = spec.code.map(|code| format!("whose code is at {code}{}", spec.reference.map(|r| format!(" at {r}")).unwrap_or_default()));
+            return Ok(Library { missing: Some(format!("{why}, and {e:#}")), download: address, ..bare(version) });
+        }
+    };
+    registry::keep(content.as_bytes(), &note)?;
+    Ok(Library { source: Some(folder(&content)), include: strings(&CODE), ..bare(&with(&content)) })
 }

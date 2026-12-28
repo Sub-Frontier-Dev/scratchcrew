@@ -2,11 +2,13 @@
 //! standard library. The files of LuaRocks are Lua code. This provider reads them as data (`data`) and
 //! never runs them, and it does not run LuaRocks.
 
+mod code;
 mod data;
 mod project;
 mod rocks;
 mod signatures;
 mod site;
+mod system;
 mod version;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,14 +16,26 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use self::project::{LOCK, Project};
+use self::project::{LOCK, Project, Runtime};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::version::Dependency;
 use super::exact::{Exact, has_content, only_release};
 use super::{Place, Provider, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
-pub(crate) struct Lua;
+pub(crate) struct Lua {
+    /// The root folders where the computer has Lua code for all users, in the order in which Lua looks.
+    system: &'static [&'static str],
+}
+
+impl Lua {
+    pub(crate) const HERE: Lua = Lua { system: &["/usr/local", "/usr"] };
+
+    /// The roots of the trees that all projects of this computer share: that of the user comes first.
+    fn shared_roots(&self) -> Result<Vec<PathBuf>> {
+        Ok(std::iter::once(scratchcrew_base::paths::home()?.join(".luarocks")).chain(self.system.iter().map(PathBuf::from)).collect())
+    }
+}
 
 /// The name of a rock, with or without the namespace of a user: `name` or `user/name`.
 fn is_name(name: &str) -> bool {
@@ -71,23 +85,21 @@ fn of_tree(rock: &Installed) -> Library {
     }
 }
 
-/// The trees that all projects of this computer share: the one of the user, then the one of the system.
-fn shared_roots() -> Result<[PathBuf; 2]> {
-    Ok([scratchcrew_base::paths::home()?.join(".luarocks"), "/usr/local".into()])
-}
-
 /// The trees that Lua looks into for a project, in this order, for its version of Lua.
 struct Trees {
     own: Vec<Tree>,
     shared: Vec<Tree>,
+    /// The Lua files of the computer that belong to no rock.
+    loose: Vec<Library>,
 }
 
 impl Trees {
-    fn of(project: &Project) -> Result<Trees> {
-        let lua = project.runtime().map(|runtime| runtime.lua);
-        let fits = |tree: &Tree| lua.as_ref().is_none_or(|lua| *lua == tree.lua);
-        let shared = if lua.is_some() { shared_roots()?.iter().flat_map(|root| Tree::all(root)).filter(fits).collect() } else { Vec::new() };
-        Ok(Trees { own: project.trees.iter().filter(|tree| fits(tree)).cloned().collect(), shared })
+    fn of(here: &Lua, project: &Project) -> Result<Trees> {
+        let Some(Runtime { lua, .. }) = project.runtime() else { return Ok(Trees { own: project.trees.clone(), shared: Vec::new(), loose: Vec::new() }) };
+        let fits = |tree: &Tree| tree.lua == lua;
+        let shared = here.shared_roots()?.iter().flat_map(|root| Tree::all(root)).filter(fits).collect();
+        let loose = here.system.iter().filter_map(|root| system::modules(Path::new(root), &lua).transpose()).collect::<Result<_>>()?;
+        Ok(Trees { own: project.trees.iter().filter(|tree| fits(tree)).cloned().collect(), shared, loose })
     }
 
     /// The first tree that has a wanted version of the rock counts, as for Lua.
@@ -117,15 +129,19 @@ fn is_direct(project: &Project, trees: &Trees) -> impl Fn(&str) -> bool {
 /// The rocks of a project, each with its place in a tree. The lock file has the exact versions. It can lack
 /// a rock that the rockspec names, such as one for tests. Then, and without a lock file, the installed rocks
 /// are the truth.
-fn listed(project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Option<Installed>)>> {
-    let trees = Trees::of(project)?;
+fn listed(here: &Lua, project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Option<Installed>)>> {
+    let trees = Trees::of(here, project)?;
+    let not_installed = || match trees.loose.iter().map(|library| library.name.as_str()).collect::<Vec<_>>().join(" and ") {
+        names if names.is_empty() => "not installed".to_string(),
+        names => format!("not installed as a rock. If a package of the system installed it, its code is in {names}"),
+    };
     let is_direct = is_direct(project, &trees);
     let present = |rock: Installed| (of_tree(&rock), Some(rock));
     let mut found: BTreeMap<String, (Library, Option<Installed>)> = BTreeMap::new();
     let lock = project.lock.as_ref().and_then(|lock| lock.as_ref().ok());
     for (name, version) in lock.into_iter().flatten().filter(|(name, _)| *name != "lua" && !own.contains(short(name))) {
         let rock = trees.find(name, |v| v == version);
-        found.insert(short(name).into(), rock.map_or_else(|| (absent(name, version, "not installed".into()), None), present));
+        found.insert(short(name).into(), rock.map_or_else(|| (absent(name, version, not_installed()), None), present));
     }
     let dependencies = project.dependencies().unwrap_or_default();
     for name in dependencies.iter().map(|d| &d.name).filter(|name| !own.contains(short(name))) {
@@ -136,7 +152,7 @@ fn listed(project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Opt
         let entry = match (trees.find(name, fits), trees.find(name, |_| true)) {
             (Some(rock), _) => present(rock),
             (None, Some(other)) => (absent(name, "missing", format!("the installed version {} does not fit the rockspec", other.version)), None),
-            (None, None) => (absent(name, "missing", "not installed".into()), None),
+            (None, None) => (absent(name, "missing", not_installed()), None),
         };
         found.insert(short(name).into(), entry);
     }
@@ -149,7 +165,10 @@ fn listed(project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Opt
             }
         }
     }
-    Ok(found.into_iter().map(|(name, (library, rock))| (Library { direct: is_direct(&name), ..library }, rock)).collect())
+    let is_whole = found.values().all(|(library, _)| library.missing.is_none()) && (lock.is_some() || project.dependencies().is_some());
+    let rocks = found.into_iter().map(|(name, (library, rock))| (Library { direct: is_direct(&name), ..library }, rock));
+    // Nothing else says that the project uses these files, so they count only while something is not known.
+    Ok(rocks.chain(trees.loose.iter().filter(|_| !is_whole).map(|library| (library.clone(), None))).collect())
 }
 
 /// The rocks that the repository makes itself. `luarocks make` puts them into the tree of the project.
@@ -199,7 +218,7 @@ impl Provider for Lua {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(shared_roots()?.iter().flat_map(|root| rocks::folders_of(root)).collect())
+        Ok(self.shared_roots()?.iter().flat_map(|root| rocks::folders_of(root)).collect())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -211,7 +230,7 @@ impl Provider for Lua {
         let mut found: BTreeMap<(String, String), Library> = BTreeMap::new();
         let mut unknown = Vec::new();
         for project in &projects {
-            let rocks = listed(project, &own)?;
+            let rocks = listed(self, project, &own)?;
             unknown.extend(problem(project, !rocks.is_empty()).map(unread));
             for (library, _) in rocks {
                 let known = found.entry((library.name.clone(), library.version.clone())).or_insert(library.clone());
@@ -227,7 +246,7 @@ impl Provider for Lua {
         let own = own_rocks(&projects);
         let (mut told, mut found) = (BTreeSet::new(), Vec::new());
         for project in &projects {
-            let (direct, others): (Vec<_>, Vec<_>) = listed(project, &own)?.into_iter().partition(|(library, _)| library.direct);
+            let (direct, others): (Vec<_>, Vec<_>) = listed(self, project, &own)?.into_iter().partition(|(library, _)| library.direct);
             let named: BTreeSet<String> = direct.iter().map(|(library, _)| short(&library.name).to_string()).collect();
             for (library, rock) in direct.iter().filter_map(|(library, rock)| Some((library, rock.as_ref()?))) {
                 let needed = rock.tree.uses().into_iter().find(|(name, version, _)| *name == rock.short && *version == rock.version);
@@ -250,7 +269,7 @@ impl Provider for Lua {
         }
         let mut installed = Vec::new();
         for project in project::all(&at.tree)? {
-            installed.extend(Trees::of(&project)?.find(&library.name, |v| v == plain(&library.version)).map(|rock| rock.rockspec()));
+            installed.extend(Trees::of(self, &project)?.find(&library.name, |v| v == plain(&library.version)).map(|rock| rock.rockspec()));
         }
         let kept = site::rockspecs(at, &library.name, &library.version);
         let Some(path) = installed.into_iter().chain(kept).find(|path| path.is_file()) else { return Ok(Origin::default()) };
@@ -286,7 +305,7 @@ impl Provider for Lua {
         for project in &projects {
             // A rock with only compiled modules has its code in its source rock.
             let is_meant = |library: &Library| library.missing.is_none() && asked.is_none_or(|asked| has_content(asked, &library.version));
-            if let Some(library) = Trees::of(project)?.each(&name, fits).map(|rock| of_tree(&rock)).find(is_meant) {
+            if let Some(library) = Trees::of(self, project)?.each(&name, fits).map(|rock| of_tree(&rock)).find(is_meant) {
                 return Ok(Some(library));
             }
         }

@@ -1,5 +1,6 @@
 //! The files of a project, as the providers look for them.
 
+use std::fs::{DirEntry, FileType};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -11,11 +12,20 @@ pub(crate) const DEPTH: usize = 4;
 /// and the folders `skip` stay out.
 pub(crate) fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    walk(root, skip, depth, wanted, &mut found)?;
+    walk(root, skip, depth, &|entry, kind| kind.is_file() && wanted(&name(&entry.path())), &mut found)?;
     Ok(found)
 }
 
-fn walk(folder: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool, found: &mut Vec<PathBuf>) -> Result<()> {
+/// Like [`find`], with the links to files whose real place lies below `home`.
+pub(crate) fn find_linked(root: &Path, home: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+    let home = std::fs::canonicalize(home).with_context(|| format!("cannot find the folder {}", home.display()))?;
+    let leads_home = |link: &Path| std::fs::canonicalize(link).is_ok_and(|target| target.starts_with(&home) && target.is_file());
+    let mut found = Vec::new();
+    walk(root, skip, depth, &|entry, kind| wanted(&name(&entry.path())) && (kind.is_file() || kind.is_symlink() && leads_home(&entry.path())), &mut found)?;
+    Ok(found)
+}
+
+fn walk(folder: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&DirEntry, FileType) -> bool, found: &mut Vec<PathBuf>) -> Result<()> {
     let read = || format!("cannot read the folder {}", folder.display());
     let mut entries: Vec<_> = std::fs::read_dir(folder).with_context(read)?.collect::<Result<_, _>>().with_context(read)?;
     entries.sort_by_key(|e| e.file_name());
@@ -25,7 +35,7 @@ fn walk(folder: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> boo
         let name = name.to_string_lossy();
         if kind.is_dir() && depth > 0 && !skip.contains(&name.as_ref()) && !name.starts_with('.') {
             walk(&entry.path(), skip, depth - 1, wanted, found)?;
-        } else if kind.is_file() && wanted(&name) {
+        } else if wanted(&entry, kind) {
             found.push(entry.path());
         }
     }

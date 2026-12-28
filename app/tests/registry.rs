@@ -568,7 +568,7 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
         r#"{"commands": {}, "modules": {}, "repository": {"zz-plain": {"1.2-1": [{"arch": "src"}], "1.2-3": [{"arch": "src"}], "1.10-1": [], "1.11rc1-1": [], "2.0-1": [], "scm-1": []}, "zz-bare": {"1.0-1": [{"arch": "rockspec"}]}}}"#,
     );
     server.file("manifests/somebody/manifest-5.4.json", r#"{"repository": {"zz-plain": {"7.0-1": []}}}"#);
-    let spec = |name: &str| format!("package = \"{name}\"\nsource = {{ url = \"git+https://github.com/somebody/{name}\", tag = \"v1\" }}\n");
+    let spec = |name: &str| format!("package = \"{name}\"\nsource = {{ url = \"git+https://127.0.0.1/somebody/{name}\", tag = \"v1\" }}\n");
     let plain = spec("zz-plain");
     // A path that leaves the folder never gets out of it.
     server.zip("zz-plain-1.10-1.src.rock", &[("zz-plain-1.10-1.rockspec", &plain), ("zz-plain/src/plain.lua", "-- 1.10"), ("../../escaped.lua", "-- out")]);
@@ -606,13 +606,14 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
         server.zip(&format!("{name}-1.0-1.src.rock"), &[(&format!("{name}-1.0-1.rockspec"), &spec(name)), (held, "x")]);
         let answer = resolve(&[&format!("{name}@1.0-1")]);
         let rock = answer.one();
-        assert!(rock["missing"].as_str().unwrap().ends_with(held) && rock["source"].is_null(), "{rock}");
-        assert_eq!(rock["download"], format!("whose code is at git+https://github.com/somebody/{name} at v1"));
+        let why = rock["missing"].as_str().unwrap();
+        assert!(why.contains(&format!("only: {held}, and refused: 127.0.0.1 is a private or local address")) && rock["source"].is_null(), "{rock}");
+        assert_eq!(rock["download"], format!("whose code is at git+https://127.0.0.1/somebody/{name} at v1"));
     }
 
     let bare = resolve(&["zz-bare"]);
-    assert_eq!(bare.one()["missing"], "luarocks.org has only its rockspec");
-    assert_eq!(bare.one()["download"], "whose code is at git+https://github.com/somebody/zz-bare at v1");
+    assert_eq!(bare.one()["missing"], "luarocks.org has only its rockspec, and refused: 127.0.0.1 is a private or local address");
+    assert_eq!(bare.one()["download"], "whose code is at git+https://127.0.0.1/somebody/zz-bare at v1");
     server.zip("zz-bare-1.0-1.src.rock", &[("zz-bare/bare.lua", "-- bare")]);
     assert_eq!(resolve(&["zz-bare"]).read("zz-bare/bare.lua"), "-- bare", "the code came to the server later");
     for (name, part) in [
@@ -625,6 +626,47 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
         assert!(!answer.ok && answer.errors.contains(part), "{name}: {}", answer.errors);
     }
     assert!(resolve(&["../zz-plain"]).lines.is_empty(), "no name of a rock");
+}
+
+/// The server has only the rockspec, and another host has the code.
+#[test]
+fn lua_gets_the_code_from_the_address_in_a_rockspec() {
+    let (tree, cache, server) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    let code = std::sync::Arc::new(std::sync::Mutex::new("-- one"));
+    let served = code.clone();
+    let archives = Folder::new("scratchcrew-registry");
+    let host = scratchcrew_testing::http_server(move |path| {
+        let code = *served.lock().unwrap();
+        match path {
+            "/tool-1.0.tar.gz" => ("200 OK", std::fs::read(archives.tgz("a.tgz", "tool-1.0", &[("tool.lua", code)])).unwrap()),
+            "/tool.lua?raw=1" => ("200 OK", code.into()),
+            "/page" => ("200 OK", b"<html>".to_vec()),
+            "/login.zip" => ("401 Unauthorized", Vec::new()),
+            _ => ("404 Not Found", Vec::new()),
+        }
+    });
+    let (url, allowed) = (server.url(), format!("[\"{host}\"]"));
+    let get = |name: &str, path: &str, allowed: &str| {
+        server.file(&format!("{}.rockspec", name.replace('@', "-")), &format!("source = {{ url = 'http://{host}/{path}' }}"));
+        resolve("lua", &tree, &cache, &[name], &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap()), ("SCRATCHCREW_ALLOW_HOSTS", allowed)])
+    };
+    for (name, path, why) in [("no-login@1-1", "login.zip", "asks for a login"), ("no-file@1-1", "none.zip", "is not there"), ("no-code@1-1", "page", "cannot unpack")] {
+        assert!(get(name, path, &allowed).one()["missing"].as_str().unwrap().contains(why), "{path}");
+    }
+    // The address can lead to a service of this computer, so a private one needs the permission of the user.
+    assert!(get("tool@1.0-1", "tool-1.0.tar.gz", "[]").one()["missing"].as_str().unwrap().contains("private or local address"));
+    let release = get("tool@1.0-1", "tool-1.0.tar.gz", &allowed);
+    let file = get("tool@2.0-1", "tool.lua?raw=1", &allowed);
+    let moving = get("tool@scm-1", "tool.lua?raw=1", &allowed);
+    assert_eq!([release.read("tool-1.0/tool.lua"), file.read("tool.lua"), moving.read("tool.lua")], ["-- one", "-- one", "-- one"]);
+    // The host can change the file. The cache keeps that of a release, and the version names the content.
+    *code.lock().unwrap() = "-- two";
+    assert_eq!(get("tool@1.0-1", "tool-1.0.tar.gz", "[]").one()["version"], release.one()["version"]);
+    let moved = get("tool@scm-1", "tool.lua?raw=1", &allowed);
+    assert_eq!((moved.read("tool.lua"), moving.read("tool.lua")), ("-- two".into(), "-- one".into()));
+    assert!(moved.one()["version"].as_str().unwrap().starts_with("scm-1#") && moved.one()["version"] != moving.one()["version"]);
+    let origin = call("lua", "origin", &tree, &cache, &[&format!("tool@{}", release.one()["version"].as_str().unwrap())], &[("HOME", server.0.to_str().unwrap())]);
+    assert!(origin.ok, "{}", origin.errors);
 }
 
 /// The code of a version in development moves on, and the index keeps one copy of each version.

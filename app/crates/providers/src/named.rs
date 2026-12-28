@@ -3,12 +3,13 @@
 //! service of this computer. The address guard of the web tools decides: only public addresses count, and
 //! the hosts that the user allows. Each redirect passes the same rule. A provider has no login.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::guard::Guard;
-use scratchcrew_index::index::source::has_login;
+use scratchcrew_index::index::source::{files_of, has_login};
 use scratchcrew_web::fetch::{Failure, client, follow};
 
 use super::registry::{Address, LARGEST, NoAnswer};
@@ -39,8 +40,18 @@ fn get_with(guard: Guard, url: &str) -> Result<Answer> {
     if shown.is_closed() {
         bail!("{shown} was not asked, as the way to the web is closed");
     }
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().context("cannot start a download")?;
-    runtime.block_on(ask(&Arc::new(guard), url, &shown))
+    run(ask(&Arc::new(guard), url, &shown))
+}
+
+/// Gets the files of a public Git repository at a tag or a branch, or at its newest commit, into the new
+/// folder `target`. Gives the commit.
+pub(crate) fn repository(address: &str, reference: Option<&str>, target: &Path) -> Result<String> {
+    let named = reference.map_or(address.to_string(), |reference| format!("{address}@{reference}"));
+    run(files_of(&named, target))
+}
+
+fn run<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().context("cannot start a download")?.block_on(work)
 }
 
 async fn ask(guard: &Arc<Guard>, url: &str, shown: &Address) -> Result<Answer> {

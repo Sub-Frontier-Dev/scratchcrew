@@ -306,7 +306,7 @@ impl Indexer {
     pub async fn index_source(&self, source: &Source) -> Result<String> {
         let folder = self.layout().src();
         std::fs::create_dir_all(&folder)?;
-        let asked = self.remote(source, &folder).await;
+        let asked = remote(source, &folder).await;
         let label = match (&asked, &source.reference) {
             (Ok(remote), _) => remote.label.clone(),
             (Err(_), Some(reference)) => label_of(reference),
@@ -354,7 +354,7 @@ impl Indexer {
         let clone_lock = scratchcrew_base::flock::open(&layout.clone_lock(&base))?;
         let clone_lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(clone_lock)).await??;
         let target = layout.copy(super::cache::Copy::Source, name);
-        let made = self.download(source, remote, &clone, &target).await;
+        let made = download(source, remote, &clone, &target).await;
         // Only a source that is indexed one folder at a time needs its clone for later folders. Its
         // lock holds until the clone is gone, so that no folder job copies from it meanwhile.
         if source.path.is_none() && made.is_ok() {
@@ -477,79 +477,106 @@ impl Indexer {
         }
         None
     }
+}
 
-    async fn remote(&self, source: &Source, home: &Path) -> Result<Remote> {
-        let Some(reference) = &source.reference else {
-            let text = git(source, home, None, &["ls-remote", "--symref", "--", &source.url, "HEAD"]).await?;
-            let branch = text.lines().find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD")).map(String::from);
-            let id = text.lines().find_map(|l| l.strip_suffix("\tHEAD").filter(|id| is_commit(id))).context("the host names no default branch")?;
-            let label = label_of(branch.as_deref().unwrap_or(id));
-            let kind = branch.map_or("the default branch".into(), |b| format!("the default branch {b}"));
-            return Ok(Remote { label, kind, fetch: "HEAD".into(), id: id.to_string() });
-        };
-        let (tag, branch) = (format!("refs/tags/{reference}"), format!("refs/heads/{reference}"));
-        let text = git(source, home, None, &["ls-remote", "--", &source.url, &tag, &branch]).await?;
-        let found = |wanted: &str| text.lines().find_map(|l| l.split_once('\t').filter(|(_, r)| *r == wanted).map(|(id, _)| id.to_string()));
-        let named = |kind: &str, fetch: String, id: String| Remote { label: label_of(reference), kind: format!("{kind} {reference}"), fetch, id };
-        if let Some(id) = found(&tag) {
-            return Ok(named("tag", tag, id));
-        }
-        if let Some(id) = found(&branch) {
-            return Ok(named("branch", branch, id));
-        }
-        if is_commit(reference) && matches!(reference.len(), 40 | 64) {
-            let commit = reference.to_ascii_lowercase();
-            return Ok(Remote { label: commit.get(..12).unwrap_or(&commit).to_string(), kind: format!("commit {commit}"), fetch: commit.clone(), id: commit });
-        }
-        if is_commit(reference) {
-            bail!("the repository has no tag or branch {reference}. For a commit, give the full hash");
-        }
-        bail!("the repository has no tag or branch {reference}")
+async fn remote(source: &Source, home: &Path) -> Result<Remote> {
+    let Some(reference) = &source.reference else {
+        let text = git(source, home, None, &["ls-remote", "--symref", "--", &source.url, "HEAD"]).await?;
+        let branch = text.lines().find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD")).map(String::from);
+        let id = text.lines().find_map(|l| l.strip_suffix("\tHEAD").filter(|id| is_commit(id))).context("the host names no default branch")?;
+        let label = label_of(branch.as_deref().unwrap_or(id));
+        let kind = branch.map_or("the default branch".into(), |b| format!("the default branch {b}"));
+        return Ok(Remote { label, kind, fetch: "HEAD".into(), id: id.to_string() });
+    };
+    let (tag, branch) = (format!("refs/tags/{reference}"), format!("refs/heads/{reference}"));
+    let text = git(source, home, None, &["ls-remote", "--", &source.url, &tag, &branch]).await?;
+    let found = |wanted: &str| text.lines().find_map(|l| l.split_once('\t').filter(|(_, r)| *r == wanted).map(|(id, _)| id.to_string()));
+    let named = |kind: &str, fetch: String, id: String| Remote { label: label_of(reference), kind: format!("{kind} {reference}"), fetch, id };
+    if let Some(id) = found(&tag) {
+        return Ok(named("tag", tag, id));
     }
+    if let Some(id) = found(&branch) {
+        return Ok(named("branch", branch, id));
+    }
+    if is_commit(reference) && matches!(reference.len(), 40 | 64) {
+        let commit = reference.to_ascii_lowercase();
+        return Ok(Remote { label: commit.get(..12).unwrap_or(&commit).to_string(), kind: format!("commit {commit}"), fetch: commit.clone(), id: commit });
+    }
+    if is_commit(reference) {
+        bail!("the repository has no tag or branch {reference}. For a commit, give the full hash");
+    }
+    bail!("the repository has no tag or branch {reference}")
+}
 
-    /// Fetch the ref into `clone` and copy its text files into `target`. Gives the commit
-    /// and the number of files.
-    async fn download(&self, source: &Source, remote: &Remote, clone: &Path, target: &Path) -> Result<(String, usize)> {
-        let home = clone.parent().unwrap_or(clone);
-        let at = clone.to_string_lossy().into_owned();
-        // A clone of the same object from an earlier call is used again.
-        // The file of the commit, as the layout names it: `<base>.clone-id` next to `<base>.clone`.
-        let fetched = clone.with_extension("clone-id");
-        if std::fs::read_to_string(&fetched).ok().as_deref() != Some(remote.id.as_str()) || !clone.join(".git").is_dir() {
-            scratchcrew_base::shared_files::remove_mark(&fetched)?;
-            #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
+/// Fetch the ref into `clone` and copy its text files into `target`. Gives the commit
+/// and the number of files.
+async fn download(source: &Source, remote: &Remote, clone: &Path, target: &Path) -> Result<(String, usize)> {
+    // A clone of the same object from an earlier call is used again.
+    // The file of the commit, as the layout names it: `<base>.clone-id` next to `<base>.clone`.
+    let fetched = clone.with_extension("clone-id");
+    if std::fs::read_to_string(&fetched).ok().as_deref() != Some(remote.id.as_str()) || !clone.join(".git").is_dir() {
+        scratchcrew_base::shared_files::remove_mark(&fetched)?;
+        #[expect(clippy::let_underscore_must_use, reason = "both are usually not there, and create_dir_all below fails if the folder cannot be used")]
+        let _ = std::fs::remove_dir_all(clone);
+        std::fs::create_dir_all(clone)?;
+        if let Err(e) = fill_clone(source, remote, clone, &[]).await {
+            #[expect(clippy::let_underscore_must_use, reason = "the error of the fetch is the answer, and the next download starts the clone anew")]
             let _ = std::fs::remove_dir_all(clone);
-            std::fs::create_dir_all(clone)?;
-            git(source, home, None, &["-C", &at, "init", "--quiet"]).await?;
-            let fetch = ["-C", &at, "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", &source.url, &remote.fetch];
-            let fetched_now = git(source, home, Some(clone), &fetch).await;
-            if let Err(e) = fetched_now {
-                #[expect(clippy::let_underscore_must_use, reason = "the error of the fetch is the answer, and the next download starts the clone anew")]
-                let _ = std::fs::remove_dir_all(clone);
-                return Err(e);
-            }
-            git(source, home, None, &["-C", &at, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", "FETCH_HEAD"]).await?;
-            std::fs::write(&fetched, &remote.id)?;
+            return Err(e);
         }
-        let commit = git(source, home, None, &["-C", &at, "rev-parse", "HEAD"]).await?.trim().to_string();
-        let from = match &source.path {
-            Some(path) => clone.join(path),
-            None => clone.to_path_buf(),
-        };
-        if !from.is_dir() {
-            let folders: Vec<String> = folder_sizes(clone).into_iter().map(|(name, _)| name).collect();
-            bail!("{} at {} has no folder {}. Its top folders: {}", source.place, remote.kind, from.strip_prefix(clone).unwrap_or(&from).display(), folders.join(", "));
-        }
-        let copied = Library { source: Some(from), exclude: COPIED_IN.map(String::from).to_vec(), ..Library::default() };
-        let to = target.to_path_buf();
-        let reach = super::copy::Reach::Within(clone.to_path_buf());
-        let files = tokio::task::spawn_blocking(move || super::copy_within(&copied, &to, Some((MOST_FILES, MOST_TEXT)), &reach)).await?;
-        let files = files.with_context(|| format!("{} at {} cannot be indexed", source.place, remote.kind))?;
-        if files == 0 {
-            bail!("{} at {} has no text files", source.place, remote.kind);
-        }
-        Ok((commit, files))
+        std::fs::write(&fetched, &remote.id)?;
     }
+    let commit = commit_of(source, clone).await?;
+    let from = match &source.path {
+        Some(path) => clone.join(path),
+        None => clone.to_path_buf(),
+    };
+    if !from.is_dir() {
+        let folders: Vec<String> = folder_sizes(clone).into_iter().map(|(name, _)| name).collect();
+        bail!("{} at {} has no folder {}. Its top folders: {}", source.place, remote.kind, from.strip_prefix(clone).unwrap_or(&from).display(), folders.join(", "));
+    }
+    let copied = Library { source: Some(from), exclude: COPIED_IN.map(String::from).to_vec(), ..Library::default() };
+    let to = target.to_path_buf();
+    let reach = super::copy::Reach::Within(clone.to_path_buf());
+    let files = tokio::task::spawn_blocking(move || super::copy_within(&copied, &to, Some((MOST_FILES, MOST_TEXT)), &reach)).await?;
+    let files = files.with_context(|| format!("{} at {} cannot be indexed", source.place, remote.kind))?;
+    if files == 0 {
+        bail!("{} at {} has no text files", source.place, remote.kind);
+    }
+    Ok((commit, files))
+}
+
+/// Gets the files of the ref into the empty folder `clone`. `settings` are more settings for git.
+async fn fill_clone(source: &Source, remote: &Remote, clone: &Path, settings: &[&str]) -> Result<()> {
+    let (home, at) = (clone.parent().unwrap_or(clone), clone.to_string_lossy().into_owned());
+    git(source, home, None, &["-C", &at, "init", "--quiet"]).await?;
+    let fetch = ["-C", &at, "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", &source.url, &remote.fetch];
+    git(source, home, Some(clone), &fetch).await?;
+    let checkout = [&["-C", &at, "-c", "advice.detachedHead=false"], settings, &["checkout", "--quiet", "--detach", "FETCH_HEAD"]].concat();
+    git(source, home, None, &checkout).await.map(|_| ())
+}
+
+async fn commit_of(source: &Source, clone: &Path) -> Result<String> {
+    let (home, at) = (clone.parent().unwrap_or(clone), clone.to_string_lossy().into_owned());
+    Ok(git(source, home, None, &["-C", &at, "rev-parse", "HEAD"]).await?.trim().to_string())
+}
+
+/// Gets the files of a public repository for a provider into the new folder `target`, without the data of
+/// git, and gives the commit. The address passes the same rules as one that an agent gives. A link of the
+/// repository comes as a plain file with its target as text, because a link can lead out of the folder.
+pub async fn files_of(raw: &str, target: &Path) -> Result<String> {
+    let mut source = parse(raw)?;
+    check(&mut source).await?;
+    files_of_source(&source, target).await
+}
+
+async fn files_of_source(source: &Source, target: &Path) -> Result<String> {
+    std::fs::create_dir_all(target).with_context(|| format!("cannot make {}", target.display()))?;
+    let remote = remote(source, target).await?;
+    fill_clone(source, &remote, target, &["-c", "core.symlinks=false"]).await?;
+    let commit = commit_of(source, target).await?;
+    std::fs::remove_dir_all(target.join(".git")).context("cannot remove the data of git")?;
+    Ok(commit)
 }
 
 fn label_of(reference: &str) -> String {
@@ -681,6 +708,32 @@ mod tests {
     }
     use super::*;
     use scratchcrew_testing::Folder;
+
+    #[tokio::test]
+    async fn the_files_for_a_provider_hold_no_link_and_no_data_of_git() {
+        let (root, repo, _, commit) = scratchcrew_testing::repo_with_tree("files").unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", repo.join("link.lua")).unwrap();
+        scratchcrew_testing::git(&repo, &["add", "-A"]).unwrap();
+        scratchcrew_testing::git(&repo, &["commit", "-qm", "link"]).unwrap();
+        scratchcrew_testing::git(&repo, &["tag", "-a", "v1", "-m", "v1", &commit]).unwrap();
+        let source = |reference: Option<&str>| Source {
+            url: format!("file://{}", repo.display()),
+            place: "x/y".into(),
+            reference: reference.map(String::from),
+            pins: Vec::new(),
+            path: None,
+        };
+        let (newest, tagged) = (root.join("newest"), root.join("tagged"));
+        assert_ne!(files_of_source(&source(None), &newest).await.unwrap(), commit);
+        assert_eq!(std::fs::read_to_string(newest.join("link.lua")).unwrap(), "/etc/passwd");
+        assert!(!newest.join(".git").exists() && newest.join("a.txt").is_file());
+        assert_eq!(files_of_source(&source(Some("v1")), &tagged).await.unwrap(), commit, "the commit and not the tag");
+        assert!(files_of_source(&source(Some("v2")), &root.join("none")).await.is_err());
+        // The address of a package passes the rules for an address of an agent.
+        for refused in ["file:///etc", "https://user:word@example.org/a/b", "https://127.0.0.1/a/b"] {
+            assert!(files_of(refused, &root.join("none")).await.is_err(), "{refused}");
+        }
+    }
 
     #[test]
     fn a_text_hit_keeps_a_path_with_spaces_and_letters_that_are_not_ascii() {

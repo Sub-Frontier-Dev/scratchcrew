@@ -129,6 +129,11 @@ pub(super) fn folders_of(root: &Path) -> [PathBuf; 2] {
 }
 
 impl Tree {
+    /// The tree with this root folder for one version of Lua. It can hold no rock.
+    pub(super) fn at(root: &Path, lua: &str) -> Tree {
+        Tree { root: root.to_path_buf(), lua: lua.into() }
+    }
+
     /// The trees with this root folder, one for each version of Lua.
     pub(super) fn all(root: &Path) -> Vec<Tree> {
         let versions = files::entries(&root.join(ROCKS), |name| name.starts_with("rocks-"));

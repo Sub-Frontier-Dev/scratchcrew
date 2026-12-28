@@ -3,6 +3,8 @@
 use super::*;
 use scratchcrew_testing::Folder;
 
+/// The provider on a computer without Lua code for all users.
+const ALONE: Lua = Lua { system: &[] };
 const ROCKS: &str = "lua_modules/lib/luarocks/rocks-5.4";
 const MODULES: &str = "lua_modules/share/lua/5.4";
 
@@ -16,7 +18,7 @@ fn place(at: &Folder) -> Place {
 }
 
 fn list(at: &Folder) -> Vec<Library> {
-    Lua.list(&place(at)).unwrap()
+    ALONE.list(&place(at)).unwrap()
 }
 
 fn one<'a>(libraries: &'a [Library], name: &str) -> &'a Library {
@@ -64,7 +66,7 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     assert!(!one(&found, "helper").direct);
     let checker = one(&found, "checker");
     assert_eq!((checker.version.as_str(), checker.direct, why(checker)), ("2.0-1", true, "not installed"));
-    let related = Lua.related(&place(&at)).unwrap();
+    let related = ALONE.related(&place(&at)).unwrap();
     assert_eq!(names(&related), ["helper"]);
     assert_eq!((related[0].near.as_deref(), related[0].direct), (Some("tool"), false));
 }
@@ -139,7 +141,7 @@ fn the_mark_of_the_content_is_no_part_of_the_version_that_people_name() {
     let found = list(&at);
     let tool = one(&found, "tool");
     for asked in ["tool", "tool@1.0.2-1", "tool@1.0.2", &format!("tool@{}", tool.version)] {
-        assert_eq!(crate::resolved(&Lua, &place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
+        assert_eq!(crate::resolved(&ALONE, &place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
     }
     for asked in ["tool-1.0.2-1", "tool@1.0.2-1", "tool 1.0.2-1", &format!("tool@{}", tool.version)] {
         assert!(tool.matches(asked), "{asked}");
@@ -221,7 +223,7 @@ fn a_repository_without_luarocks_gets_no_wrong_entry() {
     let at = Folder::new("scratchcrew-lua");
     at.file("tool.lua", "require('socket')");
     at.file("config.lua", "return {}");
-    assert!(list(&at).is_empty() && Lua.related(&place(&at)).unwrap().is_empty());
+    assert!(list(&at).is_empty() && ALONE.related(&place(&at)).unwrap().is_empty());
     at.file(".luarc.json", r#"{"runtime.version": "LuaJIT"}"#);
     let found = list(&at);
     assert_eq!((names(&found), found[0].version.as_str()), (vec!["std"], "5.1-luajit"));
@@ -237,7 +239,7 @@ fn the_signatures_of_the_standard_library_come_from_the_unpacked_templates() {
     at.file(".cache/luals/3.19.4/meta/template/bit32.lua", "---#if VERSION ~= 5.2 then DISABLE() end\nbit32 = {}\n");
     let target = at.0.join("out");
     std::fs::create_dir(&target).unwrap();
-    Lua.fetch(list(&at)[0].fetch.as_deref().unwrap(), &target).unwrap();
+    ALONE.fetch(list(&at)[0].fetch.as_deref().unwrap(), &target).unwrap();
     assert_eq!(std::fs::read_to_string(target.join("table.lua")).unwrap(), "function table.unpack(list) end\n");
     assert!(!target.join("bit32.lua").exists());
 }
@@ -248,11 +250,46 @@ fn the_origin_of_a_rock_is_the_repository_or_the_page_of_its_rockspec() {
     let found = list(&at);
     let origin = |spec: &str| {
         at.file(&format!("{ROCKS}/tool/1.0.2-1/tool-1.0.2-1.rockspec"), spec);
-        Lua.origin(&place(&at), one(&found, "tool"))
+        ALONE.origin(&place(&at), one(&found, "tool"))
     };
     let known = origin("source = { url = 'git+https://github.com/somebody/tool.git' }\ndescription = { homepage = 'https://tool.example.org' }").unwrap();
     assert_eq!((known.repository.as_deref(), known.pages.as_deref()), (Some("https://github.com/somebody/tool"), Some("https://tool.example.org")));
     assert_eq!(origin("source = { url = 'git+https://github.com/' .. user }").unwrap(), Origin::default());
     assert_eq!(origin("source = { url = 'https://example.org/tool.tar.gz' }\ndescription = { homepage = 'https://luarocks.org/modules/x/tool' }").unwrap(), Origin::default());
     assert!(origin("source = {").is_err());
+}
+
+#[test]
+fn the_lua_code_of_the_system_counts_with_and_without_the_files_of_luarocks() {
+    let (at, system) = (Folder::new("scratchcrew-lua"), Folder::new("scratchcrew-lua"));
+    let root: &'static str = Box::leak(system.0.display().to_string().into_boxed_str());
+    let here = Lua { system: Box::leak(Box::new([root])) };
+    let of = |spec: &str| {
+        at.file("shop-dev-1.rockspec", &format!("package = 'shop'\ndependencies = {{ 'lua == 5.4', {spec} }}\n"));
+        here.list(&place(&at)).unwrap()
+    };
+    // A distribution can install a rock with the files of LuaRocks, and others without them.
+    system.file("lib/luarocks/rocks-5.4/tool/1.0-1/rock_manifest", "rock_manifest = { lua = { [\"tool.lua\"] = \"0\" } }");
+    for file in ["tool.lua", "socket/http.lua", "pl/init.lua", "luarocks/core/cfg.lua", "notes.txt"] {
+        system.file(&format!("share/lua/5.4/{file}"), "return {}");
+    }
+    system.file("share/lua/5.3/old.lua", "return {}");
+    // A distribution can link each file from the folder of another version of Lua. A link out of the
+    // folders of the system and one to nothing give no module.
+    at.file("mine.lua", "return {}");
+    for (link, target) in
+        [("ltn12.lua", "../5.3/old.lua"), ("socket/tp.lua", "../../5.3/old.lua"), ("gone.lua", "../5.3/gone.lua"), ("mine.lua", at.join("mine.lua").to_str().unwrap())]
+    {
+        std::os::unix::fs::symlink(target, system.join("share/lua/5.4").join(link)).unwrap();
+    }
+    let found = of("'tool', 'luasocket'");
+    let (tool, socket, loose) = (one(&found, "tool"), one(&found, "luasocket"), &found[1..].iter().find(|l| l.ecosystem == "lua").unwrap());
+    assert_eq!((plain(&tool.version), tool.source.clone()), ("1.0-1", Some(system.join("share/lua/5.4"))));
+    assert_eq!((parts(loose), plain(&loose.version), loose.of_tree), (["ltn12.lua", "pl/init.lua", "socket/http.lua", "socket/tp.lua"].map(String::from).to_vec(), "5.4", false));
+    assert!(why(socket).contains(&loose.name) && loose.name.starts_with("modules-of-"), "{socket:?}");
+    // An update of a package of the system gives another version.
+    system.file("share/lua/5.4/pl/init.lua", "return { new = true }");
+    assert_ne!(of("'tool', 'luasocket'").iter().find(|l| l.name == loose.name).unwrap().version, loose.version);
+    // A project that has all its rocks does not need the other files.
+    assert_eq!(names(&of("'tool'")), ["std", "tool"]);
 }

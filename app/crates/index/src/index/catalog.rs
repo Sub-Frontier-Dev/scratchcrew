@@ -61,6 +61,9 @@ pub struct Catalog {
     /// The build files and the providers that the list of libraries was made from (`Indexer::list_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_files: Option<String>,
+    /// The rules of the providers that made the list (`provider::RULES`). An older scratchcrew wrote none.
+    #[serde(default)]
+    pub rules: u32,
     /// The providers could run the build tool for the list of libraries.
     #[serde(default)]
     pub build_tool: bool,

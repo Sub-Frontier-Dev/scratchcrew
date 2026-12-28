@@ -13,7 +13,7 @@ use toml::{Table, Value};
 
 use super::exact::{Exact, is_digest};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings, tool};
+use super::{Place, Provider, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -501,13 +501,11 @@ impl Provider for Rust {
         Ok(ecosystem == "rust" && safe(name) && registry::get(&places(name).2)?.is_some())
     }
 
-    /// From the folders of Cargo, else from crates.io. The name is `name` or `name@version`.
+    /// From the folders of Cargo, else from crates.io.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, pinned) = at_version(name);
         if !safe(name) {
             return Ok(None);
         }
-        let version = version.or(pinned);
         let mut packages = locked(&at.tree)?;
         packages.retain(|p| p.name == name && version.is_none_or(|v| v == p.version || v == p.exact(&at.tree).version));
         let package = packages.into_iter().max_by_key(|p| numbers(&p.version));

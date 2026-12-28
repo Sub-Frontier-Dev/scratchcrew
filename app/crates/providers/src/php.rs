@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::exact::{Exact, hash, is_digest, mark};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, at_version, files, is_word, numbers, origin, set, strings, tool};
+use super::{Place, Provider, files, is_word, numbers, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Php;
@@ -571,11 +571,9 @@ impl Provider for Php {
         Ok(releases(name)?.is_some_and(|all| all.iter().any(|p| same_version(&p.version, version))))
     }
 
-    /// The installed package, else the archive that Packagist names. The name is `vendor/name`, with
-    /// `@version` or not.
+    /// The installed package, else the archive that Packagist names. The name is `vendor/name`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, given) = at_version(name);
-        let (name, version) = (name.to_lowercase(), version.or(given));
+        let name = name.to_lowercase();
         if !is_name(&name) {
             return Ok(None);
         }

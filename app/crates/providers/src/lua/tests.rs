@@ -139,7 +139,7 @@ fn the_mark_of_the_content_is_no_part_of_the_version_that_people_name() {
     let found = list(&at);
     let tool = one(&found, "tool");
     for asked in ["tool", "tool@1.0.2-1", "tool@1.0.2", &format!("tool@{}", tool.version)] {
-        assert_eq!(Lua.resolve(&place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
+        assert_eq!(crate::resolved(&Lua, &place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
     }
     for asked in ["tool-1.0.2-1", "tool@1.0.2-1", "tool 1.0.2-1", &format!("tool@{}", tool.version)] {
         assert!(tool.matches(asked), "{asked}");

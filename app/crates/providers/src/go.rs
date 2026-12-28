@@ -342,11 +342,9 @@ impl Provider for Go {
         Ok(registry::get(&Address::new(PUBLIC_PROXY).at(format!("{}/@v/{}.info", escape(name), escape(version))))?.is_some())
     }
 
-    /// From the module cache, else from the module proxy. The name is a module or package path, with
-    /// `@version` or not.
+    /// From the module cache, else from the module proxy. The name is a module or package path.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (path, pinned) = super::at_version(name.trim_matches('/'));
-        let version = version.or(pinned);
+        let path = name.trim_matches('/');
         // The first part of a module path is a host name, with a dot.
         let is_path = path.split('/').next().is_some_and(|host| host.contains('.')) && path.split('/').all(safe);
         if !is_path || version.is_some_and(|v| !safe(v)) {

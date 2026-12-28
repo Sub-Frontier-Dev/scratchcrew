@@ -356,9 +356,8 @@ impl Provider for Ruby {
     /// name there can be another one. An installed gem counts after the server, as nothing says
     /// where it is from.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, pinned) = super::at_version(name);
         // The mark says which copy the index has. The gem is asked by the version of its author.
-        let version = version.or(pinned).map(without_mark);
+        let version = version.map(without_mark);
         if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
             return Ok(None);
         }

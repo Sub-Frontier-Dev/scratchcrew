@@ -35,6 +35,8 @@ The provider looks for a rockspec or a `luarocks.lock` in the repository. In the
 
 With a lock file, the list has exactly the rocks of that file. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks` or `/usr/local`. It does not list other rocks from there, because they can belong to another project.
 
+`luarocks make` installs the code of a folder under the version of its rockspec, so two work trees can have different code of `helper 1.0-1`. The list adds a mark of the installed Lua files to the version of each installed rock, and the index then keeps both.
+
 A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org. The answer then names the repository that has the code, and you can index that one as a source.
 
 Luau, the language of Roblox, has another package system. The provider does not cover it.
@@ -162,7 +164,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 |---|---|---|
 | `ecosystem` | Yes | Short name, such as `rust` or `nuget` |
 | `name` | Yes | Library name. Use `std` for the standard library. |
-| `version` | No | Exact version that the project uses |
+| `version` | No | Exact version that the project uses. If the same version can have other content in another work tree, add `#` and a mark of the content, such as `1.0-1#3f2a9c`. A request finds the library with and without the mark. |
 | `direct` | No | `true`: the project names the library itself. `scratchcrew` indexes these at once. |
 | `standard` | No | `true` for a library that comes with the language |
 | `source` | No | Full path of a folder or a zip archive with the sources |

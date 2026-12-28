@@ -57,7 +57,7 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     let std = one(&found, "std");
     assert_eq!((std.version.as_str(), std.standard, std.direct), ("5.4", true, true));
     let tool = one(&found, "tool");
-    assert_eq!((tool.ecosystem.as_str(), tool.version.as_str(), tool.direct), ("luarocks", "1.0.2-1", true));
+    assert_eq!((tool.ecosystem.as_str(), plain(&tool.version), tool.direct), ("luarocks", "1.0.2-1", true));
     assert_eq!((tool.source.clone(), parts(tool)), (Some(at.0.join(MODULES)), vec!["tool.lua".to_string()]));
     assert_eq!(tool.import.as_deref(), Some("require(\"{module}\")"));
     assert!(!one(&found, "helper").direct);
@@ -74,7 +74,7 @@ fn without_a_lock_file_the_installed_rocks_are_the_truth() {
     std::fs::remove_file(at.0.join("luarocks.lock")).unwrap();
     let found = list(&at);
     assert_eq!(names(&found), ["std", "checker", "helper", "tool"]);
-    assert_eq!((one(&found, "tool").version.as_str(), one(&found, "helper").direct), ("1.0.9-1", false), "the newest version that fits");
+    assert_eq!((plain(&one(&found, "tool").version), one(&found, "helper").direct), ("1.0.9-1", false), "the newest version that fits");
     assert_eq!((one(&found, "checker").version.as_str(), why(one(&found, "checker"))), ("missing", "not installed"));
     at.file("shop-dev-1.rockspec", "package = 'shop'\ndependencies = { 'tool >= 2' }\n");
     assert!(why(one(&list(&at), "tool")).contains("1.0.9-1 does not fit"));
@@ -83,6 +83,42 @@ fn without_a_lock_file_the_installed_rocks_are_the_truth() {
     std::fs::remove_dir_all(at.0.join(ROCKS).join("tool/1.0.9-1")).unwrap();
     let found = list(&at);
     assert_eq!(found.iter().filter(|l| l.direct).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["std", "shop", "tool"]);
+}
+
+/// The names in the graph of the rocks of a new tree: the version of each rock, its files, and their code.
+fn projects(rocks: &[(&str, &str, &str)]) -> Vec<String> {
+    let at = Folder::new("scratchcrew-lua");
+    for (version, file, code) in rocks {
+        // LuaRocks notes the checksum when it installs the rock, so a file that somebody changes later keeps it.
+        install(&at, "helper", version, &format!("[\"{file}\"] = \"0\""));
+        at.file(&format!("{MODULES}/{file}"), code);
+    }
+    list(&at).iter().filter(|l| l.name == "helper").map(Library::project).collect()
+}
+
+#[test]
+fn a_rock_has_one_name_in_the_graph_for_each_code_and_not_for_each_version() {
+    let of = |version: &str, file: &str, code: &str| projects(&[(version, file, code)]).remove(0);
+    let one = of("1.0-1", "helper.lua", "-- one");
+    assert_eq!(of("1.0-1", "helper.lua", "-- one"), one, "the same rock in another tree");
+    for (version, file, code) in [("1.0-1", "helper.lua", "-- two"), ("1.0-1", "helped.lua", "-- one"), ("1.0-2", "helper.lua", "-- one")] {
+        assert_ne!(of(version, file, code), one, "{version} {file} {code}");
+    }
+    assert_ne!(of("scm-1", "helper.lua", "-- one"), of("scm-1", "helper.lua", "-- two"), "a version in development");
+}
+
+#[test]
+fn the_mark_of_the_content_is_no_part_of_the_version_that_people_name() {
+    let at = locked();
+    let found = list(&at);
+    let tool = one(&found, "tool");
+    for asked in ["tool", "tool@1.0.2-1", "tool@1.0.2", &format!("tool@{}", tool.version)] {
+        assert_eq!(Lua.resolve(&place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
+    }
+    for asked in ["tool-1.0.2-1", "tool@1.0.2-1", "tool 1.0.2-1", &format!("tool@{}", tool.version)] {
+        assert!(tool.matches(asked), "{asked}");
+    }
+    assert!(!tool.matches("tool@1.0.2") && !tool.matches("tool 1.0.9-1"));
 }
 
 #[test]

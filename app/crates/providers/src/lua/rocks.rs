@@ -2,13 +2,16 @@
 //! All rocks of a tree put their modules into one folder, and the `rock_manifest` of each one says
 //! which files are its own.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use ring::digest::{Context as Digest, SHA256};
 
 use super::data::{self, Table, Value};
 use super::version::{Dependency, newest};
 use super::{files, is_name, is_version};
+use crate::registry::LARGEST_SOURCE;
 
 /// What a rockspec says, as far as it can be read without running it.
 #[derive(Debug, Default)]
@@ -87,7 +90,9 @@ pub(super) struct Installed {
 /// The files of a rock that a tree holds.
 #[derive(Debug, Default)]
 pub(super) struct Modules {
-    /// The Lua files, from the folder of modules of the tree.
+    /// The folder of modules of the tree.
+    pub(super) folder: PathBuf,
+    /// The Lua files below it.
     pub(super) lua: Vec<PathBuf>,
     pub(super) has_compiled: bool,
 }
@@ -178,7 +183,7 @@ impl Installed {
         }
         let folder = self.tree.modules();
         let lua = lua.iter().filter_map(|file| [self.beside(file), file.clone()].into_iter().find(|f| folder.join(f).is_file())).collect();
-        Ok(Modules { lua, has_compiled: manifest.table("lib").is_some_and(|lib| !lib.named.is_empty()) })
+        Ok(Modules { folder, lua, has_compiled: manifest.table("lib").is_some_and(|lib| !lib.named.is_empty()) })
     }
 
     /// The place of a module file while another rock, or another version of this one, has the file of
@@ -186,6 +191,26 @@ impl Installed {
     fn beside(&self, file: &Path) -> PathBuf {
         let rock = format!("{}_{}", self.short, self.version).replace(['-', '.'], "_");
         PathBuf::from(format!("{rock}-{}", file.display()))
+    }
+}
+
+impl Modules {
+    /// The paths and the bytes of the Lua files. The checksums of the `rock_manifest` do not count: they
+    /// are of the time when LuaRocks installed the rock.
+    pub(super) fn content(&self) -> Result<Digest> {
+        let mut digest = Digest::new(&SHA256);
+        for file in &self.lua {
+            let path = self.folder.join(file);
+            let read = || format!("cannot read {}", path.display());
+            let mut bytes = Vec::new();
+            // The index takes no larger file, so what follows makes no other library.
+            std::fs::File::open(&path).with_context(read)?.take(LARGEST_SOURCE).read_to_end(&mut bytes).with_context(read)?;
+            for part in [file.as_os_str().as_encoded_bytes(), &bytes] {
+                digest.update(&part.len().to_le_bytes());
+                digest.update(part);
+            }
+        }
+        Ok(digest)
     }
 }
 

@@ -395,7 +395,7 @@ fn lua_finds_the_rocks_of_the_user_that_the_project_names() {
         "a rock of the user that the project does not name can belong to anything"
     );
     let named = one(&lines, "zz-named");
-    assert_eq!((&named["version"], &named["parts"]), (&"5.3-1".into(), &serde_json::json!(["zz-named.lua"])));
+    assert_eq!((named["version"].as_str().unwrap().split_once('#').unwrap().0, &named["parts"]), ("5.3-1", &serde_json::json!(["zz-named.lua"])));
     assert!(named["source"].as_str().unwrap().ends_with(".luarocks/share/lua/5.3"));
 }
 

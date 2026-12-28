@@ -228,7 +228,10 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     std::fs::create_dir_all(&shared).unwrap();
     let package = |name: &str, source: &str| {
         cache.file(&format!("workers/nuget-trees/tree.f00d/packages/{name}/1.0.0/lib/net8.0/{name}.dll"), "dll");
-        cache.file(&format!("workers/nuget-trees/tree.f00d/packages/{name}/1.0.0/.nupkg.metadata"), &format!(r#"{{"version": 2, "source": "{source}"}}"#));
+        cache.file(
+            &format!("workers/nuget-trees/tree.f00d/packages/{name}/1.0.0/.nupkg.metadata"),
+            &format!(r#"{{"version": 2, "contentHash": "hash of {name}", "source": "{source}"}}"#),
+        );
     };
     package("site.lib", "https://api.nuget.org/v3/index.json");
     package("local.lib", &project.0.join("feed").display().to_string());
@@ -236,15 +239,27 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     // of this work tree uses its own one.
     package("clash.lib", &project.0.join("feed").display().to_string());
     cache.file("workers/nuget-shared/clash.lib/1.0.0/lib/net8.0/clash.lib.dll", "the one of the site");
+    cache.file("workers/nuget-shared/clash.lib/1.0.0/.nupkg.metadata", r#"{"version": 2, "contentHash": "hash of clash.lib", "source": "https://api.nuget.org/v3/index.json"}"#);
+    // A package of a site whose name and version another work tree got from another site, with
+    // other content: this work tree uses its own one too.
+    package("twice.lib", "https://feed.example.org/index.json");
+    cache.file("workers/nuget-shared/twice.lib/1.0.0/lib/net8.0/twice.lib.dll", "the one of the other site");
+    cache.file("workers/nuget-shared/twice.lib/1.0.0/.nupkg.metadata", r#"{"version": 2, "contentHash": "another hash", "source": "https://api.nuget.org/v3/index.json"}"#);
     let assets = serde_json::json!({
         "packageFolders": {own.to_str().unwrap(): {}, shared.to_str().unwrap(): {}},
         "targets": {"net8.0": {
             "Site.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/site.lib.dll": {}}},
             "Local.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/local.lib.dll": {}}},
-            "Clash.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/clash.lib.dll": {}}}
+            "Clash.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/clash.lib.dll": {}}},
+            "Twice.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/twice.lib.dll": {}}}
         }},
-        "libraries": {"Site.Lib/1.0.0": {"path": "site.lib/1.0.0"}, "Local.Lib/1.0.0": {"path": "local.lib/1.0.0"}, "Clash.Lib/1.0.0": {"path": "clash.lib/1.0.0"}},
-        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0", "Local.Lib >= 1.0.0", "Clash.Lib >= 1.0.0"]}
+        "libraries": {
+            "Site.Lib/1.0.0": {"path": "site.lib/1.0.0"},
+            "Local.Lib/1.0.0": {"path": "local.lib/1.0.0"},
+            "Clash.Lib/1.0.0": {"path": "clash.lib/1.0.0"},
+            "Twice.Lib/1.0.0": {"path": "twice.lib/1.0.0"}
+        },
+        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0", "Local.Lib >= 1.0.0", "Clash.Lib >= 1.0.0", "Twice.Lib >= 1.0.0"]}
     });
     project.file("App/obj/project.assets.json", &assets.to_string());
     let environment = [("SCRATCHCREW_ILSPY", ilspy.as_path()), ("NUGET_PACKAGES", own.as_path()), ("NUGET_FALLBACK_PACKAGES", shared.as_path())];
@@ -254,6 +269,7 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     assert_eq!(key("Site.Lib"), [shared.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]);
     assert_eq!(key("Local.Lib"), [own.join("local.lib/1.0.0/lib/net8.0/local.lib.dll")]);
     assert_eq!(key("Clash.Lib"), [own.join("clash.lib/1.0.0/lib/net8.0/clash.lib.dll")]);
+    assert_eq!(key("Twice.Lib"), [own.join("twice.lib/1.0.0/lib/net8.0/twice.lib.dll")]);
     // The provider names both folders as the places of its packages.
     let caches = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
         .args(["provider", "dotnet", "caches"])
@@ -266,13 +282,16 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     // package that is nowhere is not in the list then.
     std::fs::remove_file(project.0.join("App/obj/project.assets.json")).unwrap();
     let dead = cache.0.join("workers/nuget-trees/gone.0000/packages/dead.lib/1.0.0/lib/net8.0/dead.lib.dll");
+    // A package in a folder that this call cannot see, such as the one of the user, stays in the list.
     let saved = serde_json::json!([
         {"name": "Dead.Lib", "version": "1.0.0", "direct": true, "dlls": [dead]},
+        {"name": "Hidden.Lib", "version": "1.0.0", "direct": true, "dlls": ["/no/such/home/.nuget/packages/hidden.lib/1.0.0/lib/net8.0/hidden.lib.dll"]},
         {"name": "Site.Lib", "version": "1.0.0", "direct": true, "dlls": [shared.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]}
     ]);
     project.file(".state/packages.json", &saved.to_string());
     let from_saved = provider("dotnet", &project, &environment);
-    assert!(from_saved.iter().any(|l| l["name"] == "Site.Lib") && from_saved.iter().all(|l| l["name"] != "Dead.Lib"), "{from_saved:?}");
+    let listed = |name: &str| from_saved.iter().any(|l| l["name"] == name);
+    assert!(listed("Site.Lib") && listed("Hidden.Lib") && !listed("Dead.Lib"), "{from_saved:?}");
     // A restore of the provider itself: the package that it downloads has its shared place in
     // the list that the provider saves at once.
     let built = Folder::new("scratchcrew-providers");
@@ -288,7 +307,7 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
         "dotnet",
         &format!(
             "#!/bin/sh\n[ \"$1\" = restore ] || exit 0\nmkdir -p '{own}/new.lib/1.0.0/lib/net8.0' obj && : > '{own}/new.lib/1.0.0/lib/net8.0/new.lib.dll'\n\
-             echo '{{\"version\": 2, \"source\": \"https://api.nuget.org/v3/index.json\"}}' > '{own}/new.lib/1.0.0/.nupkg.metadata'\ncp '{written}' obj/project.assets.json\n",
+             echo '{{\"version\": 2, \"contentHash\": \"new\", \"source\": \"https://api.nuget.org/v3/index.json\"}}' > '{own}/new.lib/1.0.0/.nupkg.metadata'\ncp '{written}' obj/project.assets.json\n",
             own = own.display(),
             written = written.display()
         ),

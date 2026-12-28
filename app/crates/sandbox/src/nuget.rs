@@ -63,11 +63,20 @@ pub(crate) fn prepare(workers: &Path, owner: &str, work: &Path) -> Result<()> {
     }
     let work = work.canonicalize().unwrap_or_else(|_| work.to_path_buf());
     let (file, path) = (tree(workers, owner).join(TREE_FILE), work.as_os_str().as_encoded_bytes());
-    // Another room reads this file at any moment, so it is never empty or half written.
+    // Another room reads this file at any moment, so it is never empty or half written: a new
+    // file takes its place in one step. Two rooms can write at the same moment, so each one has
+    // a name of its own for the new file.
     if std::fs::read(&file).is_ok_and(|written| written == path) {
         return Ok(());
     }
-    scratchcrew_base::shared_files::write_whole(&file, path)
+    let new = file.with_extension(scratchcrew_base::paths::random_hex(6));
+    std::fs::write(&new, path).and_then(|()| std::fs::rename(&new, &file)).with_context(|| format!("cannot write {}", file.display()))
+}
+
+/// True for a path in the packages folder of a work tree, which goes away with that work tree.
+pub fn is_of_work_tree(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+    parts.windows(3).any(|at| matches!(at, [trees, _, packages] if *trees == TREES && *packages == PACKAGES))
 }
 
 /// True if the file of a work tree says that this work tree is gone. Only a full path that
@@ -92,10 +101,18 @@ fn remove_gone(workers: &Path) {
     }
 }
 
-/// Where a package came from, as NuGet wrote it down.
+/// Where a package came from and a mark of its content, as NuGet wrote them down.
 #[derive(Deserialize)]
 struct Origin {
     source: String,
+    #[serde(rename = "contentHash", default)]
+    content: String,
+}
+
+impl Origin {
+    fn of(package: &Path) -> Option<Origin> {
+        serde_json::from_str(&std::fs::read_to_string(package.join(ORIGIN_FILE)).ok()?).ok()
+    }
 }
 
 impl Origin {
@@ -103,7 +120,8 @@ impl Origin {
     /// folder can be a build of the work tree. So can one of a feed on this computer or in a
     /// container, because each worker has a loopback and containers of its own. A name or an
     /// address that is not public counts as such a feed, and so does an address that does not
-    /// parse: a package that stays with its work tree costs only a download.
+    /// parse. A package that stays with its work tree costs a download for each work tree, and
+    /// the code index reads it again for each of them.
     fn is_shared(&self) -> bool {
         let Ok(address) = url::Url::parse(&self.source) else { return false };
         let public = match address.host() {
@@ -134,7 +152,14 @@ fn is_public_name(name: &str) -> bool {
 /// True if the package in this folder (`name/version` in a packages folder) came from a public
 /// site, so that the shared folder gets a copy of it.
 pub fn is_shared(package: &Path) -> bool {
-    std::fs::read_to_string(package.join(ORIGIN_FILE)).ok().and_then(|text| serde_json::from_str::<Origin>(&text).ok()).is_some_and(|origin| origin.is_shared())
+    Origin::of(package).is_some_and(|origin| origin.is_shared())
+}
+
+/// True if the package folder `copy` holds the same package as `package`, which came from a
+/// public site. Two sites can serve two packages under one name and version.
+pub fn is_copy_of(copy: &Path, package: &Path) -> bool {
+    let (Some(own), Some(other)) = (Origin::of(package), Origin::of(copy)) else { return false };
+    own.is_shared() && !own.content.is_empty() && own.content == other.content
 }
 
 /// The folders in `folder`. A link is none, as a command can put it there.
@@ -271,10 +296,10 @@ mod tests {
             "",
         ];
         for source in shared {
-            assert!(Origin { source: source.into() }.is_shared(), "{source}");
+            assert!(Origin { source: source.into(), content: String::new() }.is_shared(), "{source}");
         }
         for source in own {
-            assert!(!Origin { source: source.into() }.is_shared(), "{source}");
+            assert!(!Origin { source: source.into(), content: String::new() }.is_shared(), "{source}");
         }
     }
 
@@ -373,6 +398,51 @@ mod tests {
         assert!(!folder("goes.2"), "the folder of a work tree that is gone stays");
         assert!(["stays.1", "new.3", "empty.4", "relative.5", "file.6"].into_iter().all(folder));
         assert!(own(&workers, "stays.1").is_dir());
+    }
+
+    #[test]
+    fn a_shared_package_is_a_copy_only_with_the_same_content_from_a_public_site() {
+        let root = Folder::new("scratchcrew-nuget");
+        let workers = root.0.join("workers");
+        let (own, shared) = (own(&workers, "tree.f00d"), shared(&workers));
+        let site = "https://api.nuget.org/v3/index.json";
+        let with = |hash: &str, source: &str| format!(r#"{{"version": 2, "contentHash": "{hash}", "source": "{source}"}}"#);
+        for (name, of_tree, of_all) in [
+            ("same/1.0.0", Some(with("h1", site)), Some(with("h1", "https://feed.example.org/index.json"))),
+            ("other.content/1.0.0", Some(with("h1", site)), Some(with("h2", site))),
+            ("from.folder/1.0.0", Some(with("h1", "/work/feed")), Some(with("h1", site))),
+            (
+                "no.hash/1.0.0",
+                Some(r#"{"version": 2, "source": "https://api.nuget.org/v3/index.json"}"#.to_string()),
+                Some(r#"{"version": 2, "source": "https://api.nuget.org/v3/index.json"}"#.to_string()),
+            ),
+            ("not.shared/1.0.0", Some(with("h1", site)), None),
+        ] {
+            package(&own, name, of_tree.as_deref());
+            if of_all.is_some() {
+                package(&shared, name, of_all.as_deref());
+            }
+            assert_eq!(is_copy_of(&shared.join(name), &own.join(name)), name == "same/1.0.0", "{name}");
+        }
+        assert!(is_shared(&own.join("same/1.0.0")) && !is_shared(&own.join("from.folder/1.0.0")) && !is_shared(&own.join("none/1.0.0")));
+        // A path in the packages folder of a work tree, and paths that only look alike.
+        assert!(is_of_work_tree(&own.join("a/1.0.0/lib/a.dll")));
+        for other in [
+            shared.join("a/1.0.0/lib/a.dll"),
+            PathBuf::from("/home/u/.nuget/packages/a/1.0.0/lib/a.dll"),
+            workers.join("nuget-trees/packages"),
+            PathBuf::from("packages/nuget-trees/x"),
+        ] {
+            assert!(!is_of_work_tree(&other), "{}", other.display());
+        }
+        // The folder of a work tree holds its packages and the file of its work tree, and no
+        // rest of a write.
+        prepare(&workers, "tree.f00d", &root.0).unwrap();
+        prepare(&workers, "tree.f00d", &workers).unwrap();
+        let mut held: Vec<String> = std::fs::read_dir(tree(&workers, "tree.f00d")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        held.sort();
+        assert_eq!(held, ["packages", "tree"]);
+        assert_eq!(std::fs::read_to_string(tree(&workers, "tree.f00d").join(TREE_FILE)).unwrap(), workers.canonicalize().unwrap().to_str().unwrap());
     }
 
     #[test]

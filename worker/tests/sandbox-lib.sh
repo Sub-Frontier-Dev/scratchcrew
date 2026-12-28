@@ -34,7 +34,9 @@ echo 'gpu = "auto"' >"$fake/.config/scratchcrew/scratchcrew.toml"
 echo work-file >"$fake/work/a.txt"
 printf '#!/bin/sh\necho java-runs\n' >"$fake/.sdkman/candidates/java/bin/java"
 chmod +x "$fake/.sdkman/candidates/java/bin/java"
-tmp=$(HOME="$fake" SCRATCHCREW_CACHE_DIR="$fake/.cache/scratchcrew" "$SCRATCHCREW_SANDBOX_BIN" sandbox room make "$fake/work")
+# This room starts without a container service, also on a computer that has one: a room with a
+# service starts its container socket, and the tests of a room without that socket need this one.
+tmp=$(HOME="$fake" SCRATCHCREW_CACHE_DIR="$fake/.cache/scratchcrew" DOCKER_HOST="unix://$dir/run/no-service.sock" "$SCRATCHCREW_SANDBOX_BIN" sandbox room make "$fake/work")
 socket=$dir/run/podman/podman.sock
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$socket"
 

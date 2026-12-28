@@ -17,7 +17,9 @@ use anyhow::{Context, Result, bail};
 use self::project::{LOCK, Project};
 use self::rocks::{Installed, Rockspec, Tree};
 use self::version::Dependency;
+use super::registry::hex;
 use super::{Place, Provider, at_version, files, is_word, origin, tool};
+use ring::digest::Context as Digest;
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Lua;
@@ -30,6 +32,21 @@ fn is_name(name: &str) -> bool {
 
 fn is_version(version: &str) -> bool {
     is_word(version, "", "._+-")
+}
+
+/// How many digits of a hash mark a content. They tell the few contents of one version apart.
+const MARK: usize = 12;
+
+/// The version of a rock whose name and version do not say which code it has, such as `1.0-1#0f3a…`. The
+/// index keeps one copy of each version for all work trees.
+fn marked(version: &str, content: Digest) -> String {
+    let digits = hex(content.finish().as_ref());
+    format!("{version}#{}", digits.get(..MARK).unwrap_or(&digits))
+}
+
+/// The version as LuaRocks writes it.
+fn plain(version: &str) -> &str {
+    version.split_once('#').map_or(version, |(version, _)| version)
 }
 
 fn library(name: &str, version: &str) -> Library {
@@ -45,16 +62,18 @@ fn unread(why: String) -> Library {
     Library { direct: true, missing: Some(why), ..library("dependencies", "unresolved") }
 }
 
-/// A rock of a tree, with the files that are its own.
+/// A rock of a tree, with the files that are its own. `luarocks make` installs the code of a folder, so
+/// two trees can have other code under the same version.
 fn of_tree(rock: &Installed) -> Library {
     let bare = library(&rock.name(), &rock.version);
-    match rock.modules() {
+    let modules = rock.modules().and_then(|modules| Ok((marked(&rock.version, modules.content()?), modules)));
+    match modules {
         Err(e) => Library { missing: Some(format!("{e:#}")), ..bare },
-        Ok(modules) if modules.lua.is_empty() => {
+        Ok((_, modules)) if modules.lua.is_empty() => {
             let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
             Library { missing: Some(why.into()), ..bare }
         }
-        Ok(modules) => Library { source: Some(rock.tree.modules()), parts: modules.lua, ..bare },
+        Ok((version, modules)) => Library { version, source: Some(modules.folder), parts: modules.lua, ..bare },
     }
 }
 
@@ -228,7 +247,7 @@ impl Provider for Lua {
         }
         let mut installed = Vec::new();
         for project in project::all(&at.tree)? {
-            installed.extend(Trees::of(&project)?.find(&library.name, |v| v == library.version).map(|rock| rock.rockspec()));
+            installed.extend(Trees::of(&project)?.find(&library.name, |v| v == plain(&library.version)).map(|rock| rock.rockspec()));
         }
         let kept = site::rockspecs(at, &library.name, &library.version);
         let Some(path) = installed.into_iter().chain(kept).find(|path| path.is_file()) else { return Ok(Origin::default()) };
@@ -237,14 +256,14 @@ impl Provider for Lua {
     }
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        Ok(ecosystem == "luarocks" && is_name(name) && is_version(version) && site::has(&name.to_lowercase(), version)?)
+        Ok(ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && site::has(&name.to_lowercase(), plain(version))?)
     }
 
     /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`, with or
     /// without `@version`. A version without its revision means the newest revision.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
-        let (name, version) = (name.to_lowercase(), version.or(pinned));
+        let (name, version) = (name.to_lowercase(), version.or(pinned).map(plain));
         if !is_name(&name) {
             return Ok(None);
         }

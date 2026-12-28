@@ -77,6 +77,13 @@ impl Library {
         super::project_name(&format!("{}{}-{name}-{}", super::cache::Copy::Library.prefix(), self.ecosystem, self.version))
     }
 
+    /// The version, and the one without the mark of its content. A provider adds the mark after a `#` if
+    /// the version alone does not say which content it has.
+    fn versions(&self) -> impl Iterator<Item = &str> {
+        let without = self.version.split_once('#').map(|(version, _)| version);
+        std::iter::once(self.version.as_str()).chain(without)
+    }
+
     pub fn matches(&self, wanted: &str) -> bool {
         let wanted = wanted.trim();
         // Java names come as "group:artifact" or "group:artifact:version" too.
@@ -85,7 +92,7 @@ impl Library {
         wanted == self.name
             || self.names.iter().any(|n| n == wanted)
             || wanted == self.project()
-            || [format!("{}-{}", self.name, self.version), format!("{}@{}", self.name, self.version), format!("{} {}", self.name, self.version)].contains(&wanted.to_string())
+            || self.versions().any(|version| ["-", "@", " "].iter().any(|between| wanted == format!("{}{between}{version}", self.name)))
             || (self.standard && (wanted == format!("{}-{}", self.ecosystem, self.name) || (self.name == "std" && wanted == self.ecosystem)))
             // Long names such as "group.artifact" or "host/owner/module": the end is enough.
             || ['.', '/'].iter().any(|s| self.name.ends_with(&format!("{s}{wanted}")))

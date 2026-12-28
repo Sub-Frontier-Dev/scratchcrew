@@ -99,7 +99,8 @@ fn one_origin(provider: &dyn Provider, at: &Place, name: &str, version: Option<&
 }
 
 fn named_origin(provider: &dyn Provider, at: &Place, library: &Library) -> Result<Origin> {
-    let version = library.version.trim_end_matches("-signatures").into();
+    // The search for the documentation looks for the tag of the release.
+    let version = exact::documented(library.version.trim_end_matches("-signatures")).into();
     Ok(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version, ..provider.origin(at, library)? })
 }
 

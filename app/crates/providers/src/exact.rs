@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use scratchcrew_index::index::provider::without_mark;
 use scratchcrew_sandbox::nuget::is_public_site;
 
 /// The digits of a SHA-1, which Git uses. A commit or a checksum in hexadecimal digits has at least as many.
@@ -39,6 +40,13 @@ impl Exact {
         };
         Exact { version: format!("{version}#{mark}"), of_tree }
     }
+}
+
+/// The version that the documentation of a library has: a release without its mark. The version of a branch
+/// keeps the mark, because its documentation changes with the commit.
+pub(crate) fn documented(version: &str) -> &str {
+    let release = without_mark(version);
+    if release.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()) { release } else { version }
 }
 
 /// True for a commit or a checksum in hexadecimal digits.
@@ -77,6 +85,7 @@ mod tests {
             assert_eq!((one.of_tree, one != two), (of_tree, of_tree), "{content:?} {address}");
             assert!(one.version.strip_prefix("1.0.0#").is_some_and(|mark| mark.len() == MARK), "{}", one.version);
         }
+        assert_eq!(["1.0.0#0123456789ab", "v2.1#0123456789ab", "main#0123456789ab", "1.0.0"].map(documented), ["1.0.0", "v2.1", "main#0123456789ab", "1.0.0"]);
         assert_eq!(of(Some(sha), "../b", "/w/one").version, "1.0.0#0123456789ab", "a commit stays readable");
         // Two checksums that start in the same way, two addresses and two folders are two contents.
         assert_ne!(of(Some("sha512-Zm9vYmFyYmF6"), "", "/w"), of(Some("sha512-Zm9vYmFyYmF7"), "", "/w"));

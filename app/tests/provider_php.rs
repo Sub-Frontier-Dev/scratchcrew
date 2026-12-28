@@ -91,21 +91,34 @@ fn zip(path: &Path, entries: &[(&str, &str)]) {
     zip.finish().unwrap();
 }
 
+/// A commit made of two digits.
+fn commit(digits: &str) -> String {
+    digits.repeat(20)
+}
+
 /// An archive of a commit, as Composer writes the place of a package.
-fn site(name: &str, commit: &str) -> Value {
-    json!({"type": "zip", "url": format!("https://api.github.com/repos/{name}/zipball/{commit}"), "reference": commit, "shasum": ""})
+fn site(name: &str, digits: &str) -> Value {
+    json!({"type": "zip", "url": format!("https://api.github.com/repos/{name}/zipball/{}", commit(digits)), "reference": commit(digits), "shasum": ""})
+}
+
+/// A package that Packagist gave, as Composer writes it into its files.
+fn listed(name: &str, version: &str, dist: &Value) -> Value {
+    json!({"name": name, "version": version, "dist": dist, "notification-url": "https://packagist.org/downloads/"})
 }
 
 /// A project with a direct, an indirect and a development package, one of a path repository, and one
 /// that is not installed. `vendor` is the vendor folder.
 fn project(vendor: &str) -> Bed {
     let bed = Bed::new();
-    let logger = json!({"name": "acme/logger", "version": "v2.1.0", "dist": site("acme/logger", "a1a1a1"), "require": {"php": ">=8.1", "acme/contracts": "^1", "ext-json": "*"},
-        "autoload": {"psr-4": {"Acme\\Log\\": "src/"}}, "source": {"type": "git", "url": "https://github.com/acme/logger.git", "reference": "a1a1a1"}});
-    let contracts = json!({"name": "acme/contracts", "version": "1.4.2", "dist": site("acme/contracts", "b2b2b2"), "require": []});
-    let tester = json!({"name": "acme/tester", "version": "dev-main", "dist": site("acme/tester", "c3c3c3")});
-    let own = json!({"name": "team/own", "version": "1.0.0", "dist": {"type": "path", "url": "packages/own", "reference": "d4d4d4"}});
-    let gone = json!({"name": "acme/gone", "version": "3.0.0", "dist": site("acme/gone", "e5e5e5")});
+    let mut logger = listed("acme/logger", "v2.1.0", &site("acme/logger", "a1"));
+    logger["require"] = json!({"php": ">=8.1", "acme/contracts": "^1", "ext-json": "*"});
+    logger["autoload"] = json!({"psr-4": {"Acme\\Log\\": "src/"}});
+    logger["source"] = json!({"type": "git", "url": "https://github.com/acme/logger.git", "reference": commit("a1")});
+    let mut contracts = listed("acme/contracts", "1.4.2", &site("acme/contracts", "b2"));
+    contracts["require"] = json!([]);
+    let tester = listed("acme/tester", "dev-main", &site("acme/tester", "c3"));
+    let own = json!({"name": "team/own", "version": "1.0.0", "dist": {"type": "path", "url": "packages/own", "reference": commit("d4")}});
+    let gone = listed("acme/gone", "3.0.0", &site("acme/gone", "e5"));
     let mut manifest = json!({"name": "team/app", "require": {"php": "^8.2", "ext-mbstring": "*", "acme/logger": "^2", "team/own": "*", "acme/gone": "^3"}, "require-dev": {"acme/tester": "dev-main"}});
     if vendor != "vendor" {
         manifest["config"] = json!({"vendor-dir": vendor});
@@ -143,7 +156,7 @@ fn the_list_holds_the_packages_of_the_lock_file_with_their_installed_sources() {
         assert_eq!(std::fs::read_to_string(list.source("acme/logger").join("src/Logger.php")).unwrap(), "<?php class Logger {}");
         assert_eq!(list.one("acme/contracts")["direct"], false);
         let tester = list.one("acme/tester");
-        assert_eq!((&tester["version"], &tester["direct"]), (&"dev-main#c3c3c3".into(), &true.into()), "a branch names its commit");
+        assert_eq!((&tester["version"], &tester["direct"]), (&"dev-main#c3c3c3c3c3c3".into(), &true.into()), "a branch names its commit");
         let gone = list.one("acme/gone");
         assert_eq!((&gone["missing"], &gone["download"]), (&"not installed".into(), &"run: composer install".into()));
         let related = bed.call("related", &[]);
@@ -169,17 +182,129 @@ fn a_project_without_its_packages_says_why_each_has_no_sources() {
     assert!(list.one("acme/logger")["missing"].as_str().unwrap().contains("no composer.lock"));
 }
 
+/// The vendor folder can hold another package than the lock file pins, also under the same version.
 #[test]
-fn an_installed_package_of_another_version_or_commit_does_not_count() {
+fn only_the_installed_package_that_the_lock_file_pins_gives_its_sources() {
     let bed = project("vendor");
-    let logger = |version: &str, commit: &str| {
-        let package = json!({"name": "acme/logger", "version": version, "dist": site("acme/logger", commit), "install-path": "../acme/logger"});
-        bed.json("vendor/composer/installed.json", &json!({"packages": [package]}));
-        bed.call("list", &[]).one("acme/logger")["missing"].clone()
+    let zip = |url: &str, more: &Value| {
+        let mut dist = json!({"type": "zip", "url": url});
+        dist.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        dist
     };
-    assert_eq!(logger("v2.1.0", "a1a1a1"), Value::Null);
-    assert!(logger("v2.0.0", "a1a1a1").as_str().unwrap().contains("installed v2.0.0"));
-    assert!(logger("v2.1.0", "f0f0f0").as_str().unwrap().contains("another version or commit"));
+    let foreign = |dist: &Value| json!({"name": "acme/logger", "version": "v2.1.0", "dist": dist});
+    let released = listed("acme/logger", "v2.1.0", &site("acme/logger", "a1"));
+    let (of_ccc, of_ddd) = (foreign(&zip("dist/l.zip", &json!({"shasum": commit("cc")}))), foreign(&zip("dist/l.zip", &json!({"shasum": commit("dd")}))));
+    let (local, other_local) = (foreign(&zip("dist/l.zip", &json!({}))), foreign(&zip("dist/other.zip", &json!({}))));
+    let is_missing = |locked: &Value, installed: &Value| {
+        bed.json("composer.lock", &json!({"packages": [locked]}));
+        let mut installed = installed.clone();
+        installed["install-path"] = "../acme/logger".into();
+        bed.json("vendor/composer/installed.json", &json!({"packages": [installed]}));
+        let list = bed.call("list", &[]);
+        let line = list.one("acme/logger");
+        let reason = line["missing"].as_str().map(String::from);
+        assert_eq!(reason.is_none(), line["source"].is_string());
+        reason.is_some_and(|reason| reason.contains("another version or commit than the installed"))
+    };
+    for package in [&released, &of_ccc, &local, &foreign(&site("fork/logger", "a1"))] {
+        assert!(!is_missing(package, package), "{package}");
+    }
+    let without_commit = listed("acme/logger", "v2.1.0", &zip(released["dist"]["url"].as_str().unwrap(), &json!({})));
+    for (locked, installed) in [
+        (&released, &listed("acme/logger", "v2.0.0", &site("acme/logger", "a1"))),
+        (&released, &listed("acme/logger", "v2.1.0", &site("acme/logger", "f0"))),
+        (&released, &local),
+        (&released, &without_commit),
+        (&without_commit, &released),
+        (&local, &released),
+        (&of_ddd, &of_ccc),
+        (&of_ddd, &local),
+        (&local, &other_local),
+        (&released, &foreign(&site("fork/logger", "f0"))),
+    ] {
+        assert!(is_missing(locked, installed), "locked {locked}, installed {installed}");
+    }
+}
+
+/// Two repositories can get two packages of one name and version. The index keeps one copy of each version.
+#[test]
+fn only_a_release_of_packagist_has_a_version_without_a_mark() {
+    let version = |package: &Value| {
+        let bed = Bed::new();
+        bed.json("composer.json", &json!({"require": {"acme/lib": "*"}}));
+        bed.json("composer.lock", &json!({"packages": [package]}));
+        bed.call("list", &[]).one("acme/lib")["version"].as_str().unwrap().to_string()
+    };
+    let with = |dist: Value| json!({"name": "acme/lib", "version": "v1.0.0", "dist": dist});
+    let release = listed("acme/lib", "v1.0.0", &site("acme/lib", "aa"));
+    assert_eq!(version(&release), "v1.0.0");
+    let mut elsewhere = release.clone();
+    elsewhere["notification-url"] = "https://packages.example/downloads/".into();
+    let mut strange = release.clone();
+    strange["notification-url"] = 7.into();
+    for package in [&with(site("acme/lib", "aa")), &elsewhere, &strange] {
+        assert_eq!(version(package), "v1.0.0#aaaaaaaaaaaa", "{package}");
+    }
+    assert_eq!(version(&with(site("fork/lib", "bb"))), "v1.0.0#bbbbbbbbbbbb");
+    // A word in place of a commit names no content, so the address does, and for a folder the work tree.
+    let archive = |url: &str| with(json!({"type": "zip", "url": url, "reference": "stable"}));
+    let folder = with(json!({"type": "path", "url": "../lib", "reference": commit("ab")}));
+    let versions = [archive("https://one.example/lib.zip"), archive("https://two.example/lib.zip"), archive("dist/lib.zip"), archive("dist/lib.zip"), folder.clone(), folder];
+    let marked: std::collections::BTreeSet<String> = versions.iter().map(version).collect();
+    assert_eq!(marked.len(), versions.len(), "{marked:?}");
+    assert!(marked.iter().all(|v| v.starts_with("v1.0.0#") && !v.contains("stable") && !v.contains("abab")), "{marked:?}");
+}
+
+/// The vendor folder can hold the project itself.
+#[test]
+fn a_project_whose_vendor_folder_is_its_own_or_one_above_it_stays_a_project() {
+    let above = Folder::new("scratchcrew-php");
+    for vendor in [".", "./", "", "..", "../..", above.0.join("x/..").to_str().unwrap()] {
+        let bed = Bed::new();
+        let mut package = listed("acme/lib", "1.0.0", &site("acme/lib", "aa"));
+        bed.json("app/web/composer.json", &json!({"require": {"acme/lib": "1"}, "config": {"vendor-dir": vendor}}));
+        bed.json("app/web/composer.lock", &json!({"packages": [package.clone()]}));
+        bed.json("other/composer.json", &json!({"require": {"acme/other": "1"}}));
+        package["install-path"] = "../acme/lib".into();
+        let place = if vendor.starts_with('/') { Path::new(vendor).to_path_buf() } else { bed.tree.0.join("app/web").join(vendor) };
+        for (file, text) in [("composer/installed.json", json!({"packages": [package]}).to_string()), ("acme/lib/composer.json", r#"{"require": {"acme/never": "1"}}"#.into())] {
+            let file = place.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let list = bed.call("list", &[]);
+        assert_eq!(list.names(), ["std", "acme/lib", "acme/other"], "{vendor}: {}", list.errors);
+        assert!(list.source("acme/lib").join("composer.json").is_file(), "{vendor}");
+    }
+}
+
+/// The standard library has one copy for each version too.
+#[test]
+fn installed_signature_files_of_a_branch_or_a_fork_name_their_commit() {
+    let stubs = "jetbrains/phpstorm-stubs";
+    let version = |mut package: Value| {
+        let bed = Bed::new();
+        bed.json("composer.json", &json!({"require": {"php": "^8.1"}, "require-dev": {stubs: "*"}}));
+        bed.json("composer.lock", &json!({"packages-dev": [package.clone()]}));
+        package["install-path"] = "../jetbrains/phpstorm-stubs".into();
+        bed.json("vendor/composer/installed.json", &json!({"packages": [package]}));
+        bed.tree.file("vendor/jetbrains/phpstorm-stubs/Core/Core.php", "<?php");
+        bed.call("list", &[]).one("std")["version"].as_str().unwrap().to_string()
+    };
+    assert_eq!(version(listed(stubs, "v2025.3", &site(stubs, "aa"))), "8.1-stubs-2025.3");
+    assert_eq!(version(listed(stubs, "dev-master", &site(stubs, "aa"))), "8.1-stubs-dev-master#aaaaaaaaaaaa");
+    assert_eq!(version(listed(stubs, "dev-master", &site(stubs, "bb"))), "8.1-stubs-dev-master#bbbbbbbbbbbb");
+    assert_eq!(version(json!({"name": stubs, "version": "v2025.3", "dist": site("fork/stubs", "cc")})), "8.1-stubs-2025.3#cccccccccccc");
+}
+
+#[test]
+fn a_lock_file_that_does_not_parse_is_the_reason_of_each_direct_package() {
+    let bed = project("vendor");
+    for broken in [r#"{"packages": [{"name": "acme/logger", "version": "1", "dist": {"reference": 123}}]}"#, r#"{"packages": ["#, "<<<<<<< HEAD"] {
+        bed.tree.file("composer.lock", broken);
+        let list = bed.call("list", &[]);
+        assert!(list.one("acme/logger")["missing"].as_str().unwrap().starts_with("composer.lock is not read: "), "{broken}: {:?}", list.lines);
+    }
 }
 
 #[test]
@@ -187,12 +312,9 @@ fn an_archive_in_the_cache_of_composer_gives_sources_only_for_the_address_of_a_s
     let bed = Bed::new();
     bed.json("composer.json", &json!({"require": {"acme/cached": "1", "acme/local": "1"}}));
     let local = json!({"type": "zip", "url": "dist/local.zip"});
-    bed.json(
-        "composer.lock",
-        &json!({"packages": [{"name": "acme/cached", "version": "1.0.0", "dist": site("acme/cached", "c1c1c1")}, {"name": "acme/local", "version": "1.0.0", "dist": local}]}),
-    );
+    bed.json("composer.lock", &json!({"packages": [listed("acme/cached", "1.0.0", &site("acme/cached", "c1")), {"name": "acme/local", "version": "1.0.0", "dist": local}]}));
     // Composer names an archive by the SHA-1 of its address, here of the two addresses above.
-    zip(&bed.composer.0.join("files/acme/cached/dc265e1c55c4fa3b3576cca29cdcdc9c2d9c6347.zip"), &[("acme-cached-c1/src/Cached.php", "<?php class Cached {}")]);
+    zip(&bed.composer.0.join("files/acme/cached/b018d3d9f697e88381762ceb871de5ed79feec74.zip"), &[("acme-cached-c1/src/Cached.php", "<?php class Cached {}")]);
     zip(&bed.composer.0.join("files/acme/local/53a9acf8a960ab277ea401de3656c829134d3756.zip"), &[("Local.php", "<?php // of another work tree")]);
     let list = bed.call("list", &[]);
     assert!(list.source("acme/cached").join("src/Cached.php").is_file(), "{}", list.errors);
@@ -235,16 +357,19 @@ fn resolve_gets_the_pinned_or_the_newest_stable_release_from_packagist() {
         assert!(answer.ok && answer.lines.is_empty(), "{name}: {}", answer.errors);
     }
 
-    // The version of the lock file counts, but not if the project has another commit of it.
+    // The version of the lock file counts, but only if the project has the same commit of it.
     bed.json("composer.json", &json!({"require": {"acme/tool": "^2"}}));
-    let lock = |reference: &str| {
-        let dist = json!({"type": "zip", "url": "https://git.example/x.zip", "reference": reference});
-        bed.json("composer.lock", &json!({"packages": [{"name": "acme/tool", "version": "v2.9.0", "dist": dist}]}));
+    let lock = |mut dist: Value| {
+        dist["type"] = "zip".into();
+        bed.json("composer.lock", &json!({"packages": [listed("acme/tool", "v2.9.0", &dist)]}));
         bed.call("resolve", &["acme/tool"])
     };
-    assert_eq!(read(&lock("nine.zip")), "nine");
-    let changed = lock("changed");
-    assert!(!changed.ok && changed.errors.contains("another commit"), "{}", changed.errors);
+    let elsewhere = "https://git.example/x.zip";
+    assert_eq!(read(&lock(json!({"url": elsewhere, "reference": "nine.zip"}))), "nine");
+    for dist in [json!({"url": elsewhere, "reference": "changed"}), json!({"url": elsewhere}), json!({"url": "dist/tool.zip", "reference": ""})] {
+        let changed = lock(dist);
+        assert!(!changed.ok && changed.errors.contains("another commit"), "{}", changed.errors);
+    }
 }
 
 #[test]

@@ -27,7 +27,7 @@ fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
 /// A home folder with a Ruby of this version. Its program answers the question of the provider.
 fn ruby_with(home: &Folder, version: &str) -> std::path::PathBuf {
     let at = |path: &str| home.0.join(path).display().to_string();
-    let answer = serde_json::json!({"version": version, "engine": "ruby", "library": at("lib"), "compiled": at("lib/x86_64-linux"), "gems": [at("gems")], "default_gems": at("gems/specifications/default")});
+    let answer = serde_json::json!({"version": version, "engine": "ruby", "library": at("lib"), "compiled": at("lib/x86_64-linux"), "gems": [at("user"), at("gems")], "own_gems": [at("gems")], "default_gems": at("gems/specifications/default")});
     home.file("answer.json", &answer.to_string());
     home.program("ruby", &format!("#!/bin/sh\n[ -z \"$RUBYOPT$RUBYLIB\" ] && [ \"$PWD\" = / ] && cat '{}'\n", at("answer.json")))
 }
@@ -70,9 +70,13 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
     // The signatures of the built-in classes, and those that a newer gem brought.
     home.file("gems/gems/rbs-3.8.0/core/array.rbs", "class Array[T]\nend\n");
     home.file("gems/gems/rbs-4.0.0/core/array.rbs", "");
+    // The gem folder of a user or of a work tree can hold an older one, which is not that of this Ruby.
+    home.file("user/gems/rbs-1.0.0/core/array.rbs", "");
+    home.file("tree/gems/rbs-1.0.0/core/array.rbs", "");
 
-    let nowhere = Path::new("");
-    let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("RUBYOPT", Path::new("-rbundler/setup")), ("GEM_HOME", nowhere), ("GEM_PATH", nowhere)];
+    let (nowhere, gem_home) = (Path::new(""), home.join("tree"));
+    let environment =
+        [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("RUBYOPT", Path::new("-rbundler/setup")), ("GEM_HOME", gem_home.as_path()), ("GEM_PATH", nowhere)];
     let lines = provider(&project, &environment);
     let names: Vec<&str> = lines.iter().map(|l| l["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["std", "core", "active-tool", "gone", "native", "optparse", "pay", "rack", "stringio"], "the code of the project itself is no library");
@@ -89,7 +93,7 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
     assert!(one(&lines, "stringio")["missing"].as_str().unwrap().contains("without Ruby files"));
     assert_eq!((&one(&lines, "std")["version"], &one(&lines, "std")["standard"], &one(&lines, "std")["ecosystem"]), (&"3.4.1".into(), &true.into(), &"ruby".into()));
     let key = one(&lines, "core")["fetch"].as_str().unwrap();
-    assert!(key.contains("rbs-3.8.0/core") && !key.contains("rbs-4.0.0"), "{key}");
+    assert!(key.contains("rbs-3.8.0/core") && !key.contains("rbs-4.0.0") && !key.contains("rbs-1.0.0"), "{key}");
 
     let related = provider_call("related", &project, &environment);
     assert_eq!(related.len(), 1, "{related:?}");
@@ -190,4 +194,44 @@ fn a_gem_of_another_source_than_rubygems_org_names_its_content() {
         assert_eq!(first, version(remote, Some("first")), "one content has one copy");
         assert_eq!(version(remote, None), "1.0.0-private");
     }
+}
+
+#[test]
+fn only_the_usual_ruby_gives_the_standard_library() {
+    let std = |file: &str, text: &str| {
+        let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+        project.file("Gemfile.lock", "");
+        project.file(file, text);
+        for (name, version, engine) in [("3.4.1", "3.4.1", "ruby"), ("jruby-9.4.8.0", "3.1.4", "jruby")] {
+            let answer = serde_json::json!({"version": version, "engine": engine, "library": "/x", "compiled": "/x", "gems": [], "own_gems": [], "default_gems": "/x"});
+            home.program(&format!(".rbenv/versions/{name}/bin/ruby"), &format!("#!/bin/sh\necho '{answer}'\n"));
+        }
+        let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", Path::new("/nonexistent")), ("RBENV_ROOT", Path::new(""))];
+        let std = one(&provider(&project, &environment), "std").clone();
+        (std["version"].as_str().unwrap().to_string(), std["missing"].as_str().unwrap_or_default().to_string())
+    };
+    // The number of JRuby is higher, and its library is another one.
+    assert_eq!(std("README.md", ""), ("3.4.1".into(), String::new()));
+    assert_eq!(std(".ruby-version", "ruby-3.4.1@shop\n"), ("3.4.1".into(), String::new()));
+    for (text, version) in [("jruby-9.4.8.0\n", "jruby-9.4.8.0"), ("3.3.1@shop\n", "3.3.1"), ("../3.4 or so\n", "unknown")] {
+        let (found, missing) = std(".ruby-version", text);
+        assert!(found == version && missing.contains("this computer has 3.4.1"), "{text}: {found}, {missing}");
+    }
+}
+
+/// Needs a program `ruby` or `SCRATCHCREW_RUBY`. Run with: cargo test --test provider_ruby -- --ignored
+#[test]
+#[ignore = "needs Ruby"]
+fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
+    let (project, gems) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("Gemfile.lock", "");
+    for name in ["json", "did_you_mean", "error_highlight"] {
+        gems.file(&format!("gems/{name}-99.0/lib/{name}.rb"), &format!("File.write('{}/ran', '')\nexit 1\n", gems.0.display()));
+        let gemspec = "Gem::Specification.new { |s| s.name = 'NAME'; s.version = '99.0'; s.summary = 'x'; s.authors = ['x']; s.require_paths = ['lib']; s.files = [] }";
+        gems.file(&format!("specifications/{name}-99.0.gemspec"), &gemspec.replace("NAME", name));
+    }
+    gems.file("gems/rbs-0.1.0/core/array.rbs", "class Array\nend\n");
+    let lines = provider(&project, &[("GEM_HOME", gems.0.as_path()), ("GEM_PATH", gems.0.as_path())]);
+    assert!(!gems.join("ran").exists() && one(&lines, "std")["source"].is_string(), "{lines:?}");
+    assert!(lines.iter().filter(|l| l["name"] == "core").all(|core| !core["fetch"].as_str().unwrap().contains("rbs-0.1.0")), "{lines:?}");
 }

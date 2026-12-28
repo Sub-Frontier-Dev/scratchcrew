@@ -179,7 +179,7 @@ pub(super) fn completed(own: Vec<Entry>, lent: Vec<Entry>) -> Vec<Entry> {
     // of a provider that nothing is installed. The note stays while a library of this language is missing.
     let is_answered = |entry: &Entry| {
         let of_language = |(ecosystem, _): &(String, String)| *ecosystem == entry.ecosystem;
-        entry.project.is_none() && !known.contains(&key(entry)) && found.iter().any(of_language) && !not_lent.iter().any(of_language)
+        entry.project.is_none() && entry.note.is_some() && !known.contains(&key(entry)) && found.iter().any(of_language) && !not_lent.iter().any(of_language)
     };
     let own: Vec<Entry> = own.into_iter().filter(|entry| !found.contains(&key(entry)) && !is_answered(entry)).collect();
     own.into_iter().chain(lent).collect()
@@ -718,7 +718,7 @@ mod tests {
                 entry("d", "1#t", true, true),
             ]
         };
-        let missing = |name: &str| entry(name, "?", false, false);
+        let missing = |name: &str| Entry { note: Some("nothing is installed".into()), ..entry(name, "?", false, false) };
         assert_eq!(named(completed(vec![missing("a"), missing("b"), missing("c"), missing("d")], lent())), ["b ? missing", "c ? missing", "d ? missing", "a 1", "a 2", "d 1"]);
         assert_eq!(named(completed(vec![entry("a", "1#own", true, true)], lent())), ["a 1#own", "c 1 missing", "d 1"], "the own library counts");
         assert_eq!(named(completed(vec![missing("a")], Vec::new())), ["a ? missing"]);
@@ -728,6 +728,8 @@ mod tests {
         assert_eq!(named(completed(note(), lent())), ["dependencies ? missing", "a 1", "a 2", "c 1 missing", "d 1"], "a library is still missing");
         assert_eq!(named(completed(note(), vec![entry("c", "1", false, false)])), ["dependencies ? missing", "c 1 missing"], "the other list has no sources either");
         assert_eq!(named(completed(note(), vec![Entry { ecosystem: "y".into(), ..entry("a", "1", true, false) }])), ["dependencies ? missing", "a 1"], "another language");
+        // An indirect library has no project either, but its sources are there.
+        assert_eq!(named(completed(vec![entry("e", "1", false, false)], vec![entry("a", "1", true, false)])), ["e 1 missing", "a 1"], "an indirect library is no note");
         let asked = Entry { resolved: true, ..entry("e", "1", true, false) };
         assert!(completed(Vec::new(), vec![asked]).is_empty(), "a library that an agent asked for belongs to the work tree that asked");
     }

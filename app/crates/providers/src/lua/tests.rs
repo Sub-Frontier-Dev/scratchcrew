@@ -122,6 +122,22 @@ fn the_mark_of_the_content_is_no_part_of_the_version_that_people_name() {
 }
 
 #[test]
+fn a_package_in_a_subfolder_uses_the_rocks_of_the_folders_above_it() {
+    let at = Folder::new("scratchcrew-lua");
+    at.file(".luarocks/default-lua-version.lua", "return '5.4'");
+    for (folder, needs) in [("packages/a", "tool"), ("packages/b", "tool < 2")] {
+        at.file(&format!("{folder}/x-1.0-1.rockspec"), &format!("package = 'x'\ndependencies = {{ 'lua >= 5.1', '{needs}' }}\n"));
+    }
+    install(&at, "tool", "2.0-1", "[\"tool.lua\"] = \"0\"");
+    at.file(&format!("{MODULES}/tool.lua"), "-- top");
+    at.file(&format!("packages/b/{ROCKS}/tool/1.0-1/rock_manifest"), "rock_manifest = { lua = { [\"tool.lua\"] = \"0\" } }");
+    at.file(&format!("packages/b/{MODULES}/tool.lua"), "-- own");
+    let found = list(&at);
+    let versions: Vec<_> = found.iter().map(|l| (l.name.as_str(), plain(&l.version), l.direct, why(l))).collect();
+    assert_eq!(versions, [("std", "5.4", true, "its signatures are not here"), ("tool", "1.0-1", true, ""), ("tool", "2.0-1", true, "")]);
+}
+
+#[test]
 fn rocks_of_one_tree_name_only_their_own_files() {
     let at = Folder::new("scratchcrew-lua");
     install(&at, "alpha", "2.0-1", "[\"tool.lua\"] = \"0\", tool = { [\"a.lua\"] = \"0\", [\"gone.lua\"] = \"0\" }");

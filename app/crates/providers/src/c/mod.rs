@@ -9,6 +9,7 @@ mod compiler;
 mod database;
 mod distribution;
 mod fetched;
+mod inputs;
 mod pkgconfig;
 mod sources;
 mod standard;
@@ -26,7 +27,7 @@ use self::compiler::{Invocation, Search};
 use self::distribution::Distribution;
 use self::sources::Include;
 use self::system::{System, Used};
-use super::{Place, Provider, files, origin};
+use super::{Place, Provider, files, origin, set};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct C;
@@ -72,7 +73,7 @@ impl Project {
         // Many projects have a link at the root to the file in the build folder.
         databases.extend(tree.join(database::NAME).canonicalize().ok().filter(|path| path.is_file() && !databases.contains(path)));
         let wraps: Vec<PathBuf> = found.iter().filter(|path| path.extension().is_some_and(|end| end == "wrap")).cloned().collect();
-        let mut foreign: Vec<PathBuf> = wraps::of_meson(&wraps)?.into_iter().map(|library| library.source).collect();
+        let mut foreign: Vec<PathBuf> = wraps::of_meson(&wraps, tree)?.into_iter().map(|library| library.source).collect();
         let builds: Vec<PathBuf> = named(cmake::CACHE).iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
         foreign.extend(databases.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).chain(builds.clone()).filter(|folder| folder != tree));
         let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
@@ -84,8 +85,10 @@ impl Project {
         Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, builds, sources }).filter(|project| !project.sources.is_empty()))
     }
 
-    fn cmake_texts(&self) -> Result<Vec<String>> {
-        self.build_files.iter().filter(|path| ["txt", "cmake"].iter().any(|end| path.extension().is_some_and(|own| own == *end))).map(|path| files::text(path)).collect()
+    fn cmake_texts(&self) -> Result<cmake::Texts> {
+        let of_cmake: Vec<&PathBuf> = self.build_files.iter().filter(|path| ["txt", "cmake"].iter().any(|end| path.extension().is_some_and(|own| own == *end))).collect();
+        let folders = of_cmake.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
+        Ok(cmake::Texts { tree: self.tree.clone(), folders, cmake: of_cmake.into_iter().map(|path| files::text(path)).collect::<Result<_>>()? })
     }
 
     /// The compiler of a project whose build is not known.
@@ -148,7 +151,7 @@ impl Seen {
         let mut found = System::of(&self.packages(), &shared).used(&self.project.includes(), includes, &Distribution::of(Path::new("/")));
         if self.facts.is_none() {
             // The build downloads its own version of such a library.
-            let calls = cmake::declared(&self.project.cmake_texts()?);
+            let calls = cmake::declared(&self.project.cmake_texts()?.cmake);
             found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| cmake::names(call, name))));
         }
         Ok(found)
@@ -157,7 +160,7 @@ impl Seen {
     /// The libraries that the build downloads. Without a build, the wrap files of the project name theirs.
     fn fetched(&self) -> Result<Vec<fetched::Fetched>> {
         let mut found = self.facts.as_ref().map(|facts| facts.fetched.clone()).unwrap_or_default();
-        for library in wraps::of_meson(&self.project.wraps)? {
+        for library in wraps::of_meson(&self.project.wraps, &self.project.tree)? {
             if !found.iter().any(|known| known.name == library.name) && (self.facts.is_none() || library.source.is_dir()) {
                 found.push(library);
             }
@@ -168,9 +171,14 @@ impl Seen {
     /// Why the list can lack libraries that the build downloads.
     fn unknown(&self) -> Result<Option<Library>> {
         let entry = Library { ecosystem: ECOSYSTEM.into(), name: "dependencies".into(), version: "unresolved".into(), direct: true, ..Default::default() };
+        let cmake::Texts { tree, folders, cmake } = self.project.cmake_texts()?;
+        let calls = cmake::declared(&cmake);
+        // A build that failed because of a patch works again after a change of it.
+        let inputs = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths.into_iter().collect();
+        let entry = Library { inputs, ..entry };
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
-            (None, None) if !cmake::declared(&self.project.cmake_texts()?).is_empty() => {
+            (None, None) if !calls.is_empty() => {
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
                 Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
             }
@@ -186,6 +194,23 @@ impl Provider for C {
 
     fn build_files(&self) -> &'static [&'static str] {
         &BUILD_FILES
+    }
+
+    fn names_uses(&self) -> bool {
+        true
+    }
+
+    /// The headers of the libraries of the system: a build file need not name such a library.
+    fn uses(&self, at: &Place) -> Result<Vec<String>> {
+        let Some(project) = Project::of(&at.tree)? else { return Ok(Vec::new()) };
+        let paths: BTreeSet<String> = project.includes().into_iter().map(|include| include.path).filter(|path| !standard::is_name(path)).collect();
+        Ok(paths.into_iter().collect())
+    }
+
+    /// The one folder outside a build folder from which the list can name sources: the cache of CPM. All others
+    /// are copied into the state folder.
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(set("CPM_SOURCE_CACHE").map(PathBuf::from).into_iter().collect())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

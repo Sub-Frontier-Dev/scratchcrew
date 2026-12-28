@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::inputs::Inputs;
 use super::sources;
 use crate::content;
 use crate::exact::Exact;
@@ -19,7 +20,7 @@ pub(super) const UNKNOWN: &str = "unknown";
 const NOT_WANTED: [&str; 4] = ["test", "tests", "testing", "unittests"];
 
 /// A library that comes as sources.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Fetched {
     /// The name in the build files of the project.
     pub(super) name: String,
@@ -35,6 +36,12 @@ pub(super) struct Fetched {
     /// The digest of the sources, once they are a copy that no build changes.
     #[serde(default)]
     pub(super) digest: Option<String>,
+    /// The files of the project that it is made from, such as a patch.
+    #[serde(default)]
+    pub(super) inputs: Inputs,
+    /// One of `inputs` changed after the build, so the sources are old.
+    #[serde(skip)]
+    pub(super) is_stale: bool,
 }
 
 impl Fetched {
@@ -77,13 +84,15 @@ impl Fetched {
             version: self.version.clone(),
             direct: self.direct,
             of_tree: !self.is_fixed,
+            inputs: self.inputs.paths.iter().cloned().collect(),
             names: Some(self.name.clone()).filter(|own| *own != name).into_iter().collect(),
             name,
             ..Default::default()
         };
-        if !self.source.is_dir() {
+        if self.is_stale || !self.source.is_dir() {
+            let why = if self.is_stale { "a file of the project that it is made from changed after the build" } else { "the build did not download it yet" };
             let download = "run once in the repository: scratchcrew index --build".to_string();
-            return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
+            return Library { missing: Some(why.into()), download: Some(download), ..library };
         }
         let (Exact { version, of_tree, .. }, languages) = match self.digest().and_then(|digest| Ok((digest, self.languages()?))) {
             Ok((digest, languages)) => (Exact::of_files(&self.version, &digest, library.of_tree), languages),

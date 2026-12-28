@@ -125,7 +125,14 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
     else
         cp "$2/CMakeLists.txt" "$4/_deps/$name-src/fmt.h"
         patch=
-        grep -q PATCH "$2/CMakeLists.txt" && patch=x && touch "$4/_deps/$name-src/patched.h"
+        if grep -q PATCH "$2/CMakeLists.txt"; then
+            patch="patch;-i;$2/fixes/a.patch"
+            # CMake does not patch again if the patch changed, and sources that have the patch refuse it.
+            if [ ! -e "$4/CMakeFiles/fc-stamp/$name/done" ]; then
+                cat "$2/fixes/a.patch" > "$4/_deps/$name-src/patched.h" 2> /dev/null
+            fi
+            touch "$4/CMakeFiles/fc-stamp/$name/done"
+        fi
         echo "command=$patch" > "$4/CMakeFiles/fc-stamp/$name/$name-patch-info.txt"
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
@@ -477,4 +484,41 @@ fn a_patch_of_one_work_tree_reaches_no_other_one_and_old_build_folders_go() {
     assert_eq!(std::fs::read_dir(bed.at("state/trees")).unwrap().count(), 4);
     // The answer of a tree stays without its build folder.
     assert!(is_patched("tree-1") && bed.calls().iter().filter(|call| call.starts_with("cmake")).count() == 6);
+}
+
+/// A patch is no build file, and CMake does not see that it changed.
+#[test]
+fn a_changed_patch_gives_new_sources_though_no_build_file_changed() {
+    let bed = Bed::new();
+    bed.cmake();
+    let runs = || bed.calls().iter().filter(|call| call.starts_with("cmake")).count();
+    let patched = |tree: &str, build: bool| std::fs::read_to_string(bed.header(tree, "fmt", build).0.with_file_name("patched.h")).unwrap();
+    for tree in ["one", "two"] {
+        bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/CMakeLists.txt"), "FetchContent_Declare(fmt PATCH_COMMAND patch -i ${CMAKE_SOURCE_DIR}/fixes/a.patch)\n");
+        bed.root.file(&format!("{tree}/fixes/a.patch"), &format!("int of_{tree};\n"));
+        // A first build can fail because of the patch.
+        assert_eq!(one(&bed.of_tree(tree, false), "dependencies")["inputs"], json!(["fixes/a.patch"]));
+        assert_eq!(patched(tree, true), format!("int of_{tree};\n"));
+        assert_eq!(one(&bed.of_tree(tree, false), "fmt")["inputs"], json!(["fixes/a.patch"]));
+    }
+    let version = |build: bool| one(&bed.of_tree("one", build), "fmt")["version"].clone();
+    let first = version(false);
+    runs();
+    version(true);
+    assert_eq!(runs(), 0, "nothing changed");
+    bed.root.file("one/fixes/a.patch", "int next;\n");
+    let old = bed.of_tree("one", false);
+    assert!(one(&old, "fmt")["missing"].as_str().unwrap().contains("changed after the build") && one(&old, "fmt")["source"].is_null(), "old sources are no answer");
+    assert_eq!((patched("one", true), runs()), ("int next;\n".to_string(), 1));
+    assert_ne!(version(false), first);
+    assert_eq!(patched("two", false), "int of_two;\n");
+    // A build that failed because of the patch runs again after the patch changed.
+    bed.root.file("one/fixes/a.patch", "bad");
+    bed.root.file("broken", "");
+    assert!(one(&bed.of_tree("one", true), "fmt")["source"].is_null() && one(&bed.of_tree("one", true), "fmt")["source"].is_null());
+    assert_eq!(runs(), 1, "the reason stays for the same files");
+    std::fs::remove_file(bed.at("broken")).unwrap();
+    bed.root.file("one/fixes/a.patch", "int good;\n");
+    assert_eq!(patched("one", true), "int good;\n");
 }

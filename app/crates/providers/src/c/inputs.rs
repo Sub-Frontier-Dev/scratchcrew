@@ -1,0 +1,152 @@
+//! The files of a project that a downloaded library is made from, such as a patch or an archive. They are no
+//! build files, so nothing else tells that such a library changed when one of them did.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::content;
+use crate::files;
+
+/// Files that name no other file. Any other one can be a script.
+const NO_SCRIPT: [&str; 11] = ["patch", "diff", "zip", "tar", "gz", "tgz", "xz", "bz2", "zst", "h", "hpp"];
+/// The longest script that is read for names of files.
+const LONGEST: u64 = 1024 * 1024;
+
+/// Files and folders of a project, and their state at the time of the build.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Inputs {
+    /// The paths below the folder of the project.
+    pub(super) paths: BTreeSet<PathBuf>,
+    pub(super) digest: String,
+}
+
+impl Inputs {
+    /// `paths` with their state of now. One that is not in the project does not count.
+    pub(super) fn of(tree: &Path, paths: BTreeSet<PathBuf>) -> Inputs {
+        let paths = paths.iter().filter_map(|path| path.strip_prefix(tree).ok()).filter(|path| !path.as_os_str().is_empty()).map(Path::to_path_buf).collect();
+        let mut inputs = Inputs { paths, digest: String::new() };
+        inputs.digest = inputs.state(tree);
+        inputs
+    }
+
+    /// The files of the project that commands name, such as `patch -i /project/a.patch`, and those that a
+    /// script among them names.
+    pub(super) fn named_in(tree: &Path, commands: &[String]) -> Inputs {
+        let start = format!("{}/", tree.display());
+        let mut found = BTreeSet::new();
+        for command in commands {
+            for (at, _) in command.match_indices(&start) {
+                let path = command.get(at..).unwrap_or_default().split([';', '"', '\'', '<', '>', '|', '&', ' ', '\n']).next().unwrap_or_default();
+                add(tree, &tree.join(path.trim_end_matches('/')), &mut found);
+            }
+        }
+        Inputs::of(tree, found)
+    }
+
+    /// The files of the project that a call in a build file names. `folders` are those of the build files.
+    pub(super) fn named_by(tree: &Path, folders: &BTreeSet<PathBuf>, call: &str) -> Inputs {
+        let mut found = BTreeSet::new();
+        add_named(tree, folders, call, &mut found);
+        Inputs::of(tree, found)
+    }
+
+    /// True if the files are as they were at the time of the build.
+    pub(super) fn is_current(&self, tree: &Path) -> bool {
+        self.paths.is_empty() || self.state(tree) == self.digest
+    }
+
+    /// The state of the files. One that is missing is a state too.
+    fn state(&self, tree: &Path) -> String {
+        let below = |path: &PathBuf| match tree.join(path) {
+            folder if folder.is_dir() => files::find(&folder, &[], usize::MAX, &|_| true).unwrap_or_default(),
+            file => vec![file],
+        };
+        let files: Vec<PathBuf> = self.paths.iter().flat_map(below).filter(|path| path.is_file()).collect();
+        content::digest(tree, &files).unwrap_or_else(|e| format!("{e:#}"))
+    }
+}
+
+/// Adds `path` and the files that it names, if it lies in the project.
+fn add(tree: &Path, path: &Path, found: &mut BTreeSet<PathBuf>) {
+    let is_inside = path.strip_prefix(tree).is_ok_and(|path| path.components().all(|part| matches!(part, Component::Normal(_))));
+    if !is_inside || path == tree || !path.exists() || !found.insert(path.to_path_buf()) || !path.is_file() {
+        return;
+    }
+    let is_script = !path.extension().is_some_and(|end| NO_SCRIPT.iter().any(|no_script| end == *no_script));
+    if is_script && let Ok(text) = script(path) {
+        let folders = path.parent().map(Path::to_path_buf).into_iter().chain([tree.to_path_buf()]).collect();
+        add_named(tree, &folders, &text, found);
+    }
+}
+
+/// Adds the files that `text` names by a path below one of the `folders`, often after a variable: `${DIR}/a.h`.
+fn add_named(tree: &Path, folders: &BTreeSet<PathBuf>, text: &str, found: &mut BTreeSet<PathBuf>) {
+    for word in text.split(|c: char| c.is_whitespace() || "\"'();=<>|&,".contains(c)).filter(|word| word.contains(['.', '/'])) {
+        let word = word.rsplit('}').next().unwrap_or(word).trim_start_matches("./").trim_matches('/');
+        for named in folders.iter().filter(|_| !word.is_empty()).map(|folder| folder.join(word)).filter(|path| path.is_file()) {
+            add(tree, &named, found);
+        }
+    }
+}
+
+fn script(path: &Path) -> Result<String> {
+    let is_long = path.metadata().with_context(|| format!("cannot read {}", path.display()))?.len() > LONGEST;
+    if is_long { Ok(String::new()) } else { files::text(path) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scratchcrew_testing::Folder;
+
+    fn shown(inputs: &Inputs) -> Vec<String> {
+        inputs.paths.iter().map(|path| path.display().to_string()).collect()
+    }
+
+    #[test]
+    fn a_command_names_its_files_and_a_script_names_more() {
+        let root = Folder::new("c-inputs");
+        let tree = &root.0;
+        for (name, text) in [
+            ("fixes/a.patch", "--- a/fixes/no.h\n"),
+            ("fixes/no.h", ""),
+            ("fixes/run.cmake", "file(COPY \"${CMAKE_CURRENT_LIST_DIR}/extra.h\" DESTINATION x)\ninclude(${ROOT}/cmake/more.cmake)\n"),
+            ("fixes/extra.h", ""),
+            ("cmake/more.cmake", "include(fixes/run.cmake)\n"),
+            ("third/z.zip", "PK"),
+            ("whole/b.h", ""),
+        ] {
+            root.file(name, text);
+        }
+        let at = tree.display();
+        for (command, files) in [
+            (format!("command=patch;-p1;<;{at}/fixes/a.patch"), &["fixes/a.patch"][..]),
+            (format!("command=sh;-c;\"git apply {at}/fixes/a.patch\""), &["fixes/a.patch"]),
+            (format!("command=cmake;-P;{at}/fixes/run.cmake"), &["cmake/more.cmake", "fixes/extra.h", "fixes/run.cmake"]),
+            (format!("url(s)='{at}/third/z.zip'"), &["third/z.zip"]),
+            (format!("command=cp;-r;{at}/whole/;."), &["whole"]),
+            (format!("command=ls;{at}/;{at}/none.patch;{at}/../x;/etc/passwd"), &[]),
+            ("command=".into(), &[]),
+        ] {
+            assert_eq!(shown(&Inputs::named_in(tree, std::slice::from_ref(&command))), files, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_changed_a_new_and_a_missing_file_are_each_another_state() {
+        let root = Folder::new("c-inputs-state");
+        root.file("fixes/a.patch", "1");
+        let file = Inputs::of(&root.0, BTreeSet::from([root.0.join("fixes/a.patch")]));
+        let folder = Inputs::of(&root.0, BTreeSet::from([root.0.join("fixes")]));
+        assert!(file.is_current(&root.0) && folder.is_current(&root.0));
+        root.file("fixes/b.patch", "");
+        assert!(file.is_current(&root.0) && !folder.is_current(&root.0));
+        root.file("fixes/a.patch", "2");
+        assert!(!file.is_current(&root.0));
+        std::fs::remove_file(root.0.join("fixes/a.patch")).unwrap();
+        assert!(!file.is_current(&root.0) && Inputs::default().is_current(&root.0));
+    }
+}

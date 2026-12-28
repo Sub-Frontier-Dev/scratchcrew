@@ -59,6 +59,13 @@ pub(super) fn version_of_checkout(folder: &Path) -> Option<String> {
     is_commit(&commit).then(|| version_of_revision(tag.unwrap_or(&commit)))
 }
 
+/// The address that a checkout came from. It reads the file of git itself, for the same reason.
+pub(super) fn origin_of_checkout(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join(".git/config")).ok()?;
+    let lines = text.lines().map(str::trim).skip_while(|line| *line != "[remote \"origin\"]").skip(1).take_while(|line| !line.starts_with('['));
+    lines.filter_map(|line| line.split_once('=')).find(|(key, _)| key.trim() == "url").map(|(_, url)| url.trim().to_string()).filter(|url| url.starts_with("http"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

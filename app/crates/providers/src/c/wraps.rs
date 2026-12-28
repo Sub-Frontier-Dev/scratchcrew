@@ -5,9 +5,13 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::Result;
 
 use super::fetched::Fetched;
+use super::inputs::Inputs;
 use super::versions::{is_commit, version_in, version_of_archive, version_of_checkout, version_of_revision};
 use crate::{files, is_word};
 use scratchcrew_sandbox::nuget::is_public_site;
+
+/// The folder beside the wrap files with the patches and archives of the project.
+const FILES: &str = "packagefiles";
 
 /// The first section of a wrap file.
 #[derive(Default)]
@@ -43,6 +47,17 @@ impl Wrap {
         is_exact && !has_local_patch && ["patch_directory", "diff_files"].iter().all(|name| self.value(name).is_none())
     }
 
+    /// The files of the project that change the library. They lie in a folder beside the file `path`, which can
+    /// be a link to the one in the project.
+    fn inputs(&self, path: &Path, tree: &Path) -> Inputs {
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let of = |field: &str| self.value(field).into_iter().flat_map(|value| value.split(',')).map(str::trim);
+        // A file with an address of its own comes from the web.
+        let local = |field: &str, url: &str| self.value(url).is_none().then(|| of(field)).into_iter().flatten().collect::<Vec<_>>();
+        let names = of("diff_files").chain(of("patch_directory")).chain(local("patch_filename", "patch_url")).chain(local("source_filename", "source_url"));
+        Inputs::of(tree, names.filter_map(|name| below(&real.with_file_name(FILES), name)).collect())
+    }
+
     fn version(&self, source: &Path, folder: &str, name: &str) -> Result<String> {
         if let Some(revision) = self.value("revision") {
             // A branch, or `head`, says nothing about the state that is here.
@@ -54,15 +69,19 @@ impl Wrap {
     }
 }
 
-/// The name of a folder or a file beside the wrap file. A value that leaves the folder is none.
-fn beside(wrap: &Path, value: &str) -> Option<PathBuf> {
+/// The file or folder with the path `value` in `folder`. A value that leaves the folder is none.
+fn below(folder: &Path, value: &str) -> Option<PathBuf> {
     let inside = !value.is_empty() && Path::new(value).components().all(|part| matches!(part, Component::Normal(_)));
-    inside.then_some(wrap.with_file_name(value))
+    inside.then(|| folder.join(value))
+}
+
+fn beside(wrap: &Path, value: &str) -> Option<PathBuf> {
+    below(wrap.parent()?, value)
 }
 
 /// The library of a wrap file. Meson writes a file of the kind `wrap-redirect` for a wrap that a library
 /// brings itself.
-fn of_wrap(path: &Path) -> Result<Option<Fetched>> {
+fn of_wrap(path: &Path, tree: &Path) -> Result<Option<Fetched>> {
     let name = files::name(path).trim_end_matches(".wrap").to_string();
     let (mut wrap, mut direct) = (Wrap::read(&files::text(path)?), true);
     if wrap.kind == "wrap-redirect" {
@@ -75,17 +94,17 @@ fn of_wrap(path: &Path) -> Result<Option<Fetched>> {
     let url = wrap.value("url").or_else(|| wrap.value("source_url")).map(String::from);
     let is_fixed = url.as_deref().is_some_and(is_public_site) && wrap.is_pinned();
     // A wrap without an address only names a folder of the project itself.
-    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, is_fixed, digest: None }))
+    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, is_fixed, inputs: wrap.inputs(path, tree), ..Fetched::default() }))
 }
 
-/// The libraries of the wrap files of a project. A library can have wrap files too, and they do not count.
-pub(super) fn of_meson(wraps: &[PathBuf]) -> Result<Vec<Fetched>> {
+/// The libraries of the wrap files of the project `tree`. A library can have wrap files too, and they do not count.
+pub(super) fn of_meson(wraps: &[PathBuf], tree: &Path) -> Result<Vec<Fetched>> {
     let mut wraps: Vec<&PathBuf> = wraps.iter().collect();
     wraps.sort_by_key(|path| (path.components().count(), path.as_path()));
     let mut found: Vec<Fetched> = Vec::new();
     for path in wraps {
         if !found.iter().any(|library| path.starts_with(&library.source)) {
-            found.extend(of_wrap(path)?);
+            found.extend(of_wrap(path, tree)?);
         }
     }
     Ok(found)
@@ -108,7 +127,7 @@ mod tests {
             ("[wrap-git]\nurl = https://git.example/x.git\nrevision = v1.2.0\ndiff_files = a.diff", false),
         ] {
             root.file("x.wrap", wrap);
-            assert_eq!(of_wrap(&root.0.join("x.wrap")).unwrap().unwrap().is_fixed, is_fixed, "{wrap}");
+            assert_eq!(of_wrap(&root.0.join("x.wrap"), &root.0).unwrap().unwrap().is_fixed, is_fixed, "{wrap}");
         }
     }
 
@@ -128,7 +147,7 @@ mod tests {
             file("evil.wrap", "[wrap-file]\ndirectory = ../../..\nsource_url = https://shop.example/1.0.zip\n"),
             file("own.wrap", "[wrap-file]\ndirectory = own\n"),
         ];
-        let shown = || of_meson(&wraps).unwrap().iter().map(|f| (f.library().name, f.version.clone(), f.direct, f.library().missing.is_none())).collect::<Vec<_>>();
+        let shown = || of_meson(&wraps, &root.0).unwrap().iter().map(|f| (f.library().name, f.version.clone(), f.direct, f.library().missing.is_none())).collect::<Vec<_>>();
         let expected = |have: bool| {
             [("deep", "head", false, false), ("inih", "r58", true, true), ("leethomason/tinyxml2", "10.0.0", true, have), ("zlib", "1.3.1", true, false)]
                 .map(|(name, version, direct, here)| (name.to_string(), version.to_string(), direct, here))

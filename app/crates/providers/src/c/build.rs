@@ -13,6 +13,7 @@ use super::cmake;
 use super::compiler::{Invocation, Search};
 use super::database::{self, Database};
 use super::fetched::Fetched;
+use super::inputs::Inputs;
 use super::wraps;
 use crate::content;
 use crate::{Place, build_failure, files, tool};
@@ -20,13 +21,15 @@ use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "4";
+const FORMAT: &str = "5";
 /// How many answers stay. An index run copies the sources soon after its answer.
 const ANSWERS: usize = 30;
 /// How many work trees keep their build folder with its downloads.
 const FOLDERS: usize = 4;
 /// The folder with the build folders of the work trees.
 const TREES: &str = "trees";
+/// The build folder in the folder of a work tree.
+const BUILD: &str = "build";
 /// The folder of Meson for its libraries and their wrap files.
 const SUBPROJECTS: &str = "subprojects";
 
@@ -54,7 +57,7 @@ impl Facts {
         let build = calls.build(builds).context("a compile database without a folder")?;
         let mut fetched = cmake::of_cmake(&build, &project.cmake_texts()?)?;
         // Meson downloads a wrap only if the system does not have the library.
-        fetched.extend(wraps::of_meson(&project.wraps)?.into_iter().filter(|library| library.source.is_dir()));
+        fetched.extend(wraps::of_meson(&project.wraps, &project.tree)?.into_iter().filter(|library| library.source.is_dir()));
         let mut foreign: Vec<PathBuf> = fetched.iter().map(|library| library.source.clone()).collect();
         foreign.push(build.join(cmake::DEPS));
         let Database { compiler, includes } = database::of_project(calls, &foreign)?;
@@ -75,7 +78,12 @@ impl Facts {
     /// True if a new build would tell the same. An archive in the project, for one, can change while its
     /// build files stay.
     fn is_current(&self, stamp: &str, closed: bool) -> bool {
-        self.stamp == stamp && (closed || !self.offline) && self.fetched.iter().all(|library| library.is_named() && library.source.is_dir())
+        self.stamp == stamp && (closed || !self.offline) && self.fetched.iter().all(|library| library.is_named() && !library.is_stale && library.source.is_dir())
+    }
+
+    /// The names of the libraries whose files in the project changed after this answer.
+    fn stale(&self) -> Vec<String> {
+        self.fetched.iter().filter(|library| library.is_stale).map(|library| library.name.clone()).collect()
     }
 }
 
@@ -88,9 +96,13 @@ struct Answers {
 
 impl Answers {
     /// The answer of this work tree for these build files, else its newest one.
-    fn of(&self, tree: &Path, stamp: &str) -> Option<&Facts> {
+    fn of(&self, tree: &Path, stamp: &str) -> Option<Facts> {
         let of_tree = || self.builds.iter().filter(|facts| facts.tree == tree);
-        of_tree().find(|facts| facts.stamp == stamp).or(of_tree().next())
+        let mut facts = of_tree().find(|facts| facts.stamp == stamp).or(of_tree().next())?.clone();
+        for library in &mut facts.fetched {
+            library.is_stale = !library.inputs.is_current(tree);
+        }
+        Some(facts)
     }
 
     fn file(state: &Path) -> PathBuf {
@@ -100,7 +112,7 @@ impl Answers {
     /// Keep `facts` with sources that no later build changes. The caller holds the lock of the build.
     fn keep(mut self, mut facts: Facts, state: &Path) -> Result<Facts> {
         let kept = state.join("kept");
-        for library in facts.fetched.iter_mut().filter(|library| library.source.starts_with(state) && !library.source.starts_with(&kept)) {
+        for library in facts.fetched.iter_mut().filter(|library| library.source.is_dir() && !library.source.starts_with(&facts.tree) && !library.source.starts_with(&kept)) {
             library.freeze(&kept)?;
         }
         self.builds.retain(|other| other.stamp != facts.stamp);
@@ -138,7 +150,7 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
     let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
     // The tree is a part of it, as the memory of a failed build has only this mark.
     let stamp = files::digest(&[FORMAT, &at.tree.to_string_lossy(), &content::digest(&project.tree, &project.build_files)?], &[])?;
-    let saved = answers.of(&at.tree, &stamp).cloned();
+    let saved = answers.of(&at.tree, &stamp);
     let own = Facts::of_tree(project);
     let Some(folder) = &at.build_in else {
         let fits = saved.as_ref().is_some_and(|facts| facts.stamp == stamp);
@@ -157,18 +169,27 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
     if saved.as_ref().is_some_and(|facts| facts.is_current(&stamp, closed)) {
         return Ok((saved, None));
     }
+    let stale = saved.as_ref().map(Facts::stale).unwrap_or_default();
+    // A build also fails because of a patch, which is no build file.
+    let build = folder_of(&at.tree, &at.state)?.join(BUILD);
+    let known_inputs: Vec<Inputs> = saved.iter().flat_map(|facts| &facts.fetched).map(|library| library.inputs.clone()).collect();
+    let of_wraps: Vec<Inputs> = wraps::of_meson(&project.wraps, &at.tree)?.into_iter().map(|library| library.inputs).collect();
+    let of_failure = || {
+        let all: Vec<Inputs> = [cmake::inputs(&build, &at.tree), known_inputs.clone(), of_wraps.clone()].concat();
+        files::digest(&[&stamp, &Inputs::of(&at.tree, all.iter().flat_map(|inputs| &inputs.paths).map(|path| at.tree.join(path)).collect()).digest], &[])
+    };
     let known = own.map(|(facts, _)| facts).or(saved);
     let Some(tool) = Tool::of(project, folder) else { return known.map_or_else(|| Ok((None, None)), |facts| keep(facts).map(|facts| (Some(facts), None))) };
-    let why = match build_failure::held(&at.state, &stamp, closed) {
+    let why = match build_failure::held(&at.state, &of_failure()?, closed) {
         Some(kept) => kept,
-        None => match tool.run(at, closed) {
+        None => match tool.run(at, closed, &stale) {
             Ok(facts) => {
                 build_failure::clear(&at.state)?;
                 return keep(Facts { offline: closed, ..facts }).map(|facts| (Some(facts), None));
             }
             Err(problem) => {
                 let text = build_failure::told(&problem, folder);
-                build_failure::keep(&at.state, stamp, &text, closed);
+                build_failure::keep(&at.state, of_failure()?, &text, closed);
                 text
             }
         },
@@ -204,12 +225,12 @@ impl Tool {
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, closed: bool) -> Result<Facts> {
+    fn run(&self, at: &Place, closed: bool, stale: &[String]) -> Result<Facts> {
         let own = folder_of(&at.tree, &at.state)?;
-        let build = own.join("build");
+        let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
-            Kind::CMake => (self.folder.clone(), self.cmake(&build, closed)?),
+            Kind::CMake => (self.folder.clone(), self.cmake(&build, closed, stale)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, closed)?,
         };
         let done = tool::run(&mut { command })?;
@@ -238,17 +259,16 @@ impl Tool {
         Ok(facts)
     }
 
-    fn cmake(&self, build: &Path, closed: bool) -> Result<Command> {
+    fn cmake(&self, build: &Path, closed: bool, stale: &[String]) -> Result<Command> {
         // They also name the libraries of earlier runs. The downloads beside them stay.
         for file in [cmake::CACHE, database::NAME] {
             scratchcrew_base::shared_files::remove_mark(build.join(file))?;
         }
-        // While the web is closed, CMake takes only what is there.
-        if !closed {
-            cmake::forget_unnamed(build)?;
-        }
+        cmake::forget(build, closed, stale)?;
         let mut command = program("cmake")?;
         command.arg("-S").arg(&self.folder).arg("-B").arg(build).arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON").current_dir(build);
+        // A project can set a folder of its own for the downloads, and nothing goes into the project.
+        command.arg(format!("-DFETCHCONTENT_BASE_DIR={}", build.join(cmake::DEPS).display()));
         // Without a generator, CMake takes make, and it fails if there is only Ninja.
         if tool::which("make").is_none() && tool::which("ninja").is_some() {
             command.args(["-G", "Ninja"]);

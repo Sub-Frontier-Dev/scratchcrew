@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use ring::digest::SHA256;
+use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::rocks::Rockspec;
 use super::version::{Dependency, moves_on, newest, split_revision};
-use super::{Digest, files, is_version, library, marked, plain};
+use super::{files, is_version, library, marked, plain};
 use crate::registry::{self, Address};
 use crate::{Place, set, strings};
 use scratchcrew_index::index::provider::Library;
@@ -83,9 +83,7 @@ fn stored(at: &Place, name: &str, version: &str, ending: &str) -> Result<Option<
         return Ok(registry::download(&url, &path, None)?.then(|| (version.into(), path)));
     }
     let Some(body) = registry::get(&url)? else { return Ok(None) };
-    let mut content = Digest::new(&SHA256);
-    content.update(&body);
-    let version = marked(version, content);
+    let version = marked(version, &registry::hex(digest(&SHA256, &body).as_ref())).version;
     let path = kept(at, name, &version, ending);
     registry::keep(&body, &path)?;
     Ok(Some((version, path)))

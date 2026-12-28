@@ -12,7 +12,7 @@ use ring::digest::{Context as Digest, SHA256};
 use super::data::{self, Table, Value};
 use super::version::{Dependency, newest};
 use super::{files, is_name, is_version};
-use crate::registry::LARGEST_SOURCE;
+use crate::registry::{LARGEST_SOURCE, hex};
 
 /// What a rockspec says, as far as it can be read without running it.
 #[derive(Debug, Default)]
@@ -219,9 +219,9 @@ impl Installed {
 }
 
 impl Modules {
-    /// The paths and the bytes of the Lua files. The checksums of the `rock_manifest` do not count: they
-    /// are of the time when LuaRocks installed the rock.
-    pub(super) fn content(&self) -> Result<Digest> {
+    /// The checksum of the paths and the bytes of the Lua files. The checksums of the `rock_manifest` do not
+    /// count: they are of the time when LuaRocks installed the rock.
+    pub(super) fn content(&self) -> Result<String> {
         let mut digest = Digest::new(&SHA256);
         for file in &self.lua {
             let path = self.folder.join(file);
@@ -234,7 +234,7 @@ impl Modules {
                 digest.update(part);
             }
         }
-        Ok(digest)
+        Ok(hex(digest.finish().as_ref()))
     }
 }
 

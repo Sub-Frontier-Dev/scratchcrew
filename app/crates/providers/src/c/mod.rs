@@ -6,6 +6,7 @@
 mod build;
 mod compiler;
 mod database;
+mod distribution;
 mod fetched;
 mod pkgconfig;
 mod sources;
@@ -19,8 +20,9 @@ use anyhow::{Result, bail};
 
 use self::build::Facts;
 use self::compiler::{Invocation, Search};
+use self::distribution::Distribution;
 use self::sources::Include;
-use self::system::System;
+use self::system::{System, Used};
 use super::{Place, Provider, files, origin};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -136,15 +138,15 @@ impl Seen {
         pkgconfig::packages(&folders, &search.target)
     }
 
-    fn system(&self) -> Result<Vec<Library>> {
+    fn system(&self) -> Result<Vec<Used>> {
         let Ok((_, search)) = &self.search else { return Ok(Vec::new()) };
         let shared: Vec<PathBuf> = search.shared().cloned().collect();
         let includes = self.facts.as_ref().filter(|facts| facts.compiler.is_some()).map(|facts| facts.includes.as_slice());
-        let mut found = System::of(&self.packages(), &shared).used(&self.project.includes(), includes);
+        let mut found = System::of(&self.packages(), &shared).used(&self.project.includes(), includes, &Distribution::of(Path::new("/")));
         if self.facts.is_none() {
             // The build downloads its own version of such a library.
             let calls = fetched::declared(&self.project.cmake_texts()?);
-            found.retain(|library| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| fetched::names(call, name))));
+            found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| fetched::names(call, name))));
         }
         Ok(found)
     }
@@ -191,7 +193,7 @@ impl Provider for C {
         }];
         found.extend(seen.unknown()?);
         found.extend(seen.fetched()?.iter().map(fetched::Fetched::library));
-        found.extend(seen.system()?);
+        found.extend(seen.system()?.into_iter().map(|used| used.library));
         for library in &mut found {
             library.of_tree |= library.source.as_ref().is_some_and(|source| source.starts_with(&at.tree));
         }
@@ -205,7 +207,7 @@ impl Provider for C {
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
         let Some(seen) = Seen::of(at)? else { return Ok(Origin::default()) };
         if library.signatures {
-            let url = seen.packages().into_iter().find(|package| package.name == library.name).and_then(|package| package.url);
+            let url = seen.system()?.into_iter().find(|used| used.library.name == library.name).and_then(|used| used.url);
             return Ok(origin::of(None, [url.as_deref(), None]));
         }
         let of_library = |found: &fetched::Fetched| found.library().project() == library.project();

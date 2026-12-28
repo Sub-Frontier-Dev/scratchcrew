@@ -17,6 +17,13 @@ pub(crate) fn digest(root: &Path, files: &[PathBuf]) -> Result<String> {
     files::digest(&names.iter().map(String::as_str).collect::<Vec<_>>(), files)
 }
 
+/// A digest of `state`, which names the content of `files`, and of their paths, sizes and times.
+pub(super) fn digest_of_state(state: &str, files: &[PathBuf]) -> Result<String> {
+    let about = |file: &PathBuf| file.metadata().map(|about| (about.len(), about.modified().ok())).ok();
+    let names: Vec<String> = files.iter().map(|file| format!("{} {:?}\n", file.display(), about(file))).collect();
+    files::digest(&std::iter::once(state).chain(names.iter().map(String::as_str)).collect::<Vec<_>>(), &[])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

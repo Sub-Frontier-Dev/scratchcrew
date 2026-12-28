@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Where a gem of a lock file comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
-    /// A gem server.
-    Server,
+    /// The gem servers of a section. An old lock file can name several for one gem.
+    Server { addresses: Vec<String> },
     /// A Git repository. A clone can hold several gems.
     Git { address: String, revision: String },
     /// A folder of the repository or of the computer: code of the project itself.
@@ -49,7 +49,7 @@ fn name_and_version(line: &str) -> Option<(&str, &str, &str)> {
 impl Lock {
     pub(super) fn parse(text: &str) -> Lock {
         let mut lock = Lock::default();
-        let (mut section, mut address, mut revision) = ("", String::new(), String::new());
+        let (mut section, mut addresses, mut revision) = ("", Vec::new(), String::new());
         let mut last: Option<(String, String)> = None;
         for line in text.lines() {
             let content = line.trim();
@@ -57,7 +57,7 @@ impl Lock {
                 _ if content.is_empty() => {}
                 0 => {
                     section = content;
-                    (address, revision, last) = (String::new(), String::new(), None);
+                    (addresses, revision, last) = (Vec::new(), String::new(), None);
                 }
                 // The version of Ruby has three spaces, and two in the files of newer versions of Bundler.
                 2 | 3 if section == "RUBY VERSION" => lock.ruby = ruby_version(content),
@@ -66,15 +66,15 @@ impl Lock {
                     lock.named.insert(name.to_string());
                 }
                 2 => match content.split_once(": ") {
-                    Some(("remote", value)) => address = value.to_string(),
+                    Some(("remote", value)) => addresses.push(value.to_string()),
                     Some(("revision", value)) => revision = value.to_string(),
                     _ => {}
                 },
                 4 => {
                     let source = match section {
-                        "GIT" => Source::Git { address: address.clone(), revision: revision.clone() },
+                        "GIT" => Source::Git { address: addresses.join(" "), revision: revision.clone() },
                         "PATH" => Source::Folder,
-                        "GEM" | "PLUGIN SOURCE" => Source::Server,
+                        "GEM" | "PLUGIN SOURCE" => Source::Server { addresses: addresses.clone() },
                         // `CHECKSUMS` and a section of a later version of Bundler.
                         _ => continue,
                     };
@@ -108,6 +108,15 @@ impl Lock {
     pub(super) fn direct(&self) -> BTreeSet<&str> {
         let own = self.gems.values().filter(|gem| gem.source == Source::Folder).flat_map(|gem| &gem.uses);
         own.chain(&self.named).map(String::as_str).collect()
+    }
+}
+
+impl Source {
+    /// True for a gem that only rubygems.org gives. Another server, a Git repository and a folder can
+    /// have other code under the name and version of a public gem.
+    pub(super) fn is_public(&self) -> bool {
+        let is_rubygems = |address: &String| url::Url::parse(address).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("rubygems.org"));
+        matches!(self, Source::Server { addresses } if !addresses.is_empty() && addresses.iter().all(is_rubygems))
     }
 }
 
@@ -183,6 +192,12 @@ BUNDLED WITH
         assert_eq!(gem("nokogiri").uses.iter().collect::<Vec<_>>(), ["racc"]);
         assert_eq!(gem("rack").platforms.iter().collect::<Vec<_>>(), [""]);
         assert_eq!(gem("pay").source, Source::Git { address: "https://github.com/shop/pay.git".into(), revision: "0123456789abcdef0123456789abcdef01234567".into() });
+        assert!(gem("rack").source.is_public() && !gem("pay").source.is_public());
+        for remotes in ["http://rubygems.org/", "https://gems.example.org/", "https://rubygems.org.example.org/", "https://rubygems.org/\n  remote: https://gems.example.org/", ""]
+        {
+            let other = Lock::parse(&LOCK.replace("https://rubygems.org/", remotes));
+            assert!(!other.gems().any(|g| g.source.is_public()), "{remotes}");
+        }
         // The file of Windows, and one of a merge that nobody ended.
         assert_eq!(Lock::parse(&LOCK.replace('\n', "\r\n")).gems().count(), 5);
         let merge = LOCK.replace("    tilt (2.6.0)\n", "<<<<<<< ours\n    tilt (2.6.0)\n=======\n    tilt (2.5.0)\n>>>>>>> theirs\n");

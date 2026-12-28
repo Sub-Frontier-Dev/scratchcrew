@@ -61,10 +61,14 @@ struct Answer {
     errors: String,
 }
 
-/// Run "PROVIDER resolve TREE ARGUMENTS" with a cache and a state folder of its own.
 fn resolve(provider: &str, tree: &Folder, cache: &Folder, arguments: &[&str], environment: &[(&str, &str)]) -> Answer {
+    call(provider, "resolve", tree, cache, arguments, environment)
+}
+
+/// Run "PROVIDER CALL TREE ARGUMENTS" with a cache and a state folder of its own.
+fn call(provider: &str, call: &str, tree: &Folder, cache: &Folder, arguments: &[&str], environment: &[(&str, &str)]) -> Answer {
     let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
-    command.args(["provider", provider]).arg("resolve").arg(&tree.0).args(arguments);
+    command.args(["provider", provider]).arg(call).arg(&tree.0).args(arguments);
     command.env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
     std::fs::create_dir_all(cache.0.join("state")).unwrap();
     for (key, value) in environment {
@@ -692,6 +696,42 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
         assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
     }
+}
+
+#[test]
+fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    for name in ["demo", "indirect", "private", "cloned"] {
+        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), "")]);
+        registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
+    }
+    tree.file(
+        "Gemfile.lock",
+        "GIT\n  remote: https://example.org/cloned\n  revision: 0123456789abcdef\n  specs:\n    cloned (1.0)\n\n\
+         GEM\n  remote: https://gems.example.org/\n  specs:\n    private (1.0)\n\n\
+         GEM\n  remote: https://rubygems.org/\n  specs:\n    absent (1.0)\n    demo (1.0)\n      indirect\n    indirect (1.0)\n\n\
+         DEPENDENCIES\n  absent\n  cloned!\n  demo\n  private!\n",
+    );
+    let (address, own, build_in) = (registry.url(), home.0.to_str().unwrap(), tree.0.to_str().unwrap());
+    let environment = [
+        ("SCRATCHCREW_RUBYGEMS_URL", address.as_str()),
+        ("HOME", own),
+        ("SCRATCHCREW_RUBY", "/nonexistent/ruby"),
+        ("GEM_HOME", ""),
+        ("GEM_PATH", ""),
+        ("SCRATCHCREW_BUILD_IN", build_in),
+    ];
+    let with_sources = |environment: &[(&str, &str)]| {
+        let answer = call("ruby", "list", &tree, &cache, &[], environment);
+        assert!(answer.ok, "{}", answer.errors);
+        answer.lines.iter().filter(|l| l["source"].is_string()).map(|l| l["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+
+    // A list without the build tool only reads files.
+    assert!(with_sources(&environment[..5]).is_empty());
+    // A gem of another source can be another one than the public gem of its name.
+    assert_eq!(with_sources(&environment), ["demo"]);
+    assert_eq!(with_sources(&environment[..5]), ["demo"]);
 }
 
 /// Downloads of small real packages. Run with: cargo test --test registry -- --ignored

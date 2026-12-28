@@ -11,9 +11,9 @@ mod signatures;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
-use super::{Place, Provider, files, is_word, origin, strings};
+use super::{Place, Provider, files, is_word, origin, set, strings};
 use gem::Installed;
 use installed::{Choice, Computer};
 use lock::{Gem, Lock, Source};
@@ -65,29 +65,30 @@ fn part_of_ruby(name: &str, version: &str) -> Library {
 fn version_of(gem: &Gem) -> String {
     match &gem.source {
         Source::Git { revision, .. } => format!("{}-git-{}", gem.version, revision.get(..7).unwrap_or(revision)),
-        Source::Server | Source::Folder => gem.version.clone(),
+        Source::Server { .. } | Source::Folder => gem.version.clone(),
     }
 }
 
 /// The gems of one project, with the places where they can be.
 struct Gems<'a> {
+    at: &'a Place,
     project: &'a Project,
     homes: Vec<PathBuf>,
     ruby: Option<&'a installed::Ruby>,
 }
 
 impl<'a> Gems<'a> {
-    fn of(project: &'a Project, ruby: Option<&'a installed::Ruby>, computer: &Computer) -> Result<Gems<'a>> {
+    fn of(at: &'a Place, project: &'a Project, ruby: Option<&'a installed::Ruby>, computer: &Computer) -> Result<Gems<'a>> {
         let mut homes = installed::bundle_folders(Some(&project.root));
         homes.extend(ruby.into_iter().flat_map(|ruby| ruby.gems.clone()));
         homes.extend(computer.gem_folders()?);
-        Ok(Gems { project, homes, ruby })
+        Ok(Gems { at, project, homes, ruby })
     }
 
     fn find(&self, gem: &Gem) -> Option<Installed> {
         match &gem.source {
             Source::Git { .. } => gem::find_clone(&self.homes, gem),
-            Source::Server | Source::Folder => gem::find(&self.homes, &gem.name, &gem.version, &gem.platforms),
+            Source::Server { .. } | Source::Folder => gem::find(&self.homes, &gem.name, &gem.version, &gem.platforms),
         }
     }
 
@@ -96,8 +97,11 @@ impl<'a> Gems<'a> {
         if let Some(found) = self.find(gem) {
             return found.sources(library);
         }
+        if let Some(folder) = remote::held(self.at, &gem.name, &gem.version).filter(|_| gem.source.is_public()) {
+            return gem::sources_of_server(&folder, library);
+        }
         // A gem of the standard library has its files there.
-        if let Some(ruby) = self.ruby.filter(|_| gem.source == Source::Server)
+        if let Some(ruby) = self.ruby.filter(|_| matches!(gem.source, Source::Server { .. }))
             && let Some(parts) = gem::default_files(&ruby.default_gems, &ruby.library, &gem.name, &gem.version)
         {
             return if parts.is_empty() {
@@ -107,6 +111,29 @@ impl<'a> Gems<'a> {
             };
         }
         Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..library }
+    }
+}
+
+/// One gem from the gem server, or the newest version of it.
+fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library> {
+    let Some((version, folder)) = remote::fetch(at, name, version)? else {
+        bail!("{}", format!("{} has no gem {name} {}", remote::server(), version.unwrap_or_default()).trim());
+    };
+    Ok(gem::sources_of_server(&folder, gem_library(name, &version)))
+}
+
+/// Gets the direct gems that are not installed, such as in a new work tree, so that the index has
+/// them from the start. This runs no code of the project, as `bundle install` would do. A gem that the
+/// server does not have stays missing. A server that fails would fail for each gem, so that ends it.
+fn bring(gems: &Gems) {
+    let direct = gems.project.lock.direct();
+    for gem in gems.project.lock.gems().filter(|gem| gem.source.is_public() && direct.contains(gem.name.as_str())) {
+        if gems.library(gem).download.is_some()
+            && let Err(e) = remote::fetch(gems.at, &gem.name, Some(&gem.version))
+        {
+            eprintln!("the gems that are not installed did not come: {e:#}");
+            return;
+        }
     }
 }
 
@@ -179,7 +206,10 @@ impl Provider for Ruby {
             found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", "unknown") });
         }
         for project in &projects {
-            let gems = Gems::of(project, choice.ruby(), computer)?;
+            let gems = Gems::of(at, project, choice.ruby(), computer)?;
+            if at.build_in.is_some() {
+                bring(&gems);
+            }
             found.extend(project.lock.gems().map(|gem| gems.library(gem)));
         }
         Ok(found)
@@ -195,7 +225,7 @@ impl Provider for Ruby {
         let choice = choose(computer, &at.tree, &projects);
         let mut found = Vec::new();
         for project in &projects {
-            let gems = Gems::of(project, choice.ruby(), computer)?;
+            let gems = Gems::of(at, project, choice.ruby(), computer)?;
             let by_name: BTreeMap<&str, &Gem> = project.lock.gems().map(|gem| (gem.name.as_str(), gem)).collect();
             let direct = project.lock.direct();
             let mut told: BTreeSet<&str> = direct.clone();
@@ -225,7 +255,7 @@ impl Provider for Ruby {
             if let Source::Git { address, .. } = &gem.source {
                 return Ok(origin::of(Some(address), [None, None]));
             }
-            if let Some(found) = Gems::of(&project, None, computer)?.find(gem) {
+            if let Some(found) = Gems::of(at, &project, None, computer)?.find(gem) {
                 return Ok(found.origin());
             }
         }
@@ -241,19 +271,26 @@ impl Provider for Ruby {
         if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
             return Ok(None);
         }
+        let computer = Computer::look()?;
         let projects = projects(&at.tree)?;
-        let locked = projects.iter().flat_map(|project| project.lock.gems()).find(|gem| gem.name == name && gem.source == Source::Server);
-        let version = version.map(String::from).or_else(|| locked.map(|gem| gem.version.clone()));
-        if let Some(version) = &version {
-            let mut homes: Vec<PathBuf> = projects.iter().flat_map(|project| installed::bundle_folders(Some(&project.root))).collect();
-            homes.extend(Computer::look()?.gem_folders()?);
-            let platforms = locked.filter(|gem| gem.version == *version).map_or_else(gem::for_all_platforms, |gem| gem.platforms.clone());
-            if let Some(found) = gem::find(&homes, name, version, &platforms) {
-                return Ok(Some(found.sources(gem_library(name, version))));
+        for project in &projects {
+            let Some(gem) = project.lock.gems().find(|gem| gem.name == name && version.is_none_or(|v| v == gem.version || v == version_of(gem))) else { continue };
+            let library = Gems::of(at, project, choose(computer, &at.tree, &projects).ruby(), computer)?.library(gem);
+            if library.source.is_some() {
+                return Ok(Some(library));
             }
+            // The gem of this name on the public server can be another one.
+            if !gem.source.is_public() && set("SCRATCHCREW_RUBYGEMS_URL").is_none() {
+                bail!("the project does not get the gem {name} from rubygems.org, and it is not installed");
+            }
+            return from_server(at, name, Some(&gem.version)).map(Some);
         }
-        let (version, folder) = remote::fetch(at, name, version.as_deref())?;
-        Ok(Some(gem::sources_of_server(&folder, gem_library(name, &version))))
+        if let Some(version) = version
+            && let Some(found) = gem::find(&computer.gem_folders()?, name, version, &gem::for_all_platforms())
+        {
+            return Ok(Some(found.sources(gem_library(name, version))));
+        }
+        from_server(at, name, version).map(Some)
     }
 
     /// A gem of a Git repository has a version that rubygems.org never has.

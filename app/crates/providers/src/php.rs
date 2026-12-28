@@ -478,6 +478,9 @@ fn from_servers(projects: &[Project], name: &str) -> Result<Option<Vec<Package>>
 /// because a name of unknown source can be a private one.
 fn from_server(projects: &[Project], tree: &Path, name: &str, version: Option<&str>) -> Result<Option<Library>> {
     let Some(releases) = from_servers(projects, name)? else {
+        if let Some(broken) = projects.iter().find_map(|project| project.broken_lock.as_ref()) {
+            bail!("{broken}. So nothing says whether {name} is a package of the project, and Packagist was not asked");
+        }
         if projects.iter().any(|project| project.uses(name)) {
             bail!("the project has {name}, and no composer.lock says where it comes from. Run: composer update");
         }

@@ -694,6 +694,14 @@ fn packagist_does_not_learn_a_name_that_can_belong_to_a_private_server() {
         assert!(!errors.contains("pass"), "{errors}");
     }
 
+    // A lock file that is not readable can hold any name.
+    private.project(&json!([plain]));
+    for broken in ["<<<<<<< HEAD", r#"{"packages": 3}"#] {
+        private.bed.tree.file("composer.lock", broken);
+        let (errors, asked) = ask(&private, "corp/unknown");
+        assert!(errors.contains("composer.lock is not read") && asked.is_empty(), "{errors} {asked:?}");
+    }
+
     // A package from the web address of a server is a private one, whatever its description says.
     let mut release = private.release("1.2.0");
     release["dist"]["shasum"] = "".into();

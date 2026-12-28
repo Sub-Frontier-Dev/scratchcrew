@@ -2,7 +2,7 @@
 //! and its source rock. The server gives no checksums.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ring::digest::SHA256;
@@ -18,6 +18,8 @@ use scratchcrew_index::index::provider::Library;
 
 /// Lua and C, and the documents beside them.
 const CODE: [&str; 11] = [".lua", ".tl", ".moon", ".c", ".h", ".cc", ".cpp", ".hpp", ".rs", ".md", ".rst"];
+/// How many folders deep a source rock can have its code.
+const DEEPEST: usize = 12;
 /// The archives that a source rock can hold beside its rockspec, and that `registry::unpack` reads.
 const ARCHIVES: [&str; 4] = [".tar.gz", ".tgz", ".zip", ".tar"];
 
@@ -108,10 +110,20 @@ pub(super) fn get(at: &Place, name: &str, version: &str) -> Result<Library> {
             Some(archive) => registry::unpack(&archive, &kept(at, name, &version, ".code"), 0, registry::LARGEST_SOURCE)?,
             None => folder,
         };
-        return Ok(Library { source: Some(source), include: strings(&CODE), ..bare(&version) });
+        if !files::find(&source, &[], DEEPEST, &|file| CODE.iter().any(|end| file.ends_with(end)))?.is_empty() {
+            return Ok(Library { source: Some(source), include: strings(&CODE), ..bare(&version) });
+        }
+        let [spec, _] = rockspecs(at, name, &version);
+        let held: Vec<String> = files::entries(&source, |file| !file.ends_with(ROCKSPEC)).iter().map(|file| files::name(file)).collect();
+        let why = format!("its source rock has no code that scratchcrew can read, only: {}", held.join(", "));
+        return Ok(Library { missing: Some(why), download: spec.is_file().then(|| code_at(&spec)).transpose()?.flatten(), ..bare(&version) });
     }
     let Some((version, path)) = stored(at, name, version, ROCKSPEC)? else { bail!("luarocks.org has no {name} {version}: {}", address(name, version, ROCK)) };
-    let spec = Rockspec::read(&path)?;
-    let code = spec.code.map(|code| format!("whose code is at {code}{}", spec.reference.map(|r| format!(" at {r}")).unwrap_or_default()));
-    Ok(Library { missing: Some("luarocks.org has only its rockspec".into()), download: code, ..bare(&version) })
+    Ok(Library { missing: Some("luarocks.org has only its rockspec".into()), download: code_at(&path)?, ..bare(&version) })
+}
+
+/// Where the code of a rock is, by its rockspec.
+fn code_at(rockspec: &Path) -> Result<Option<String>> {
+    let spec = Rockspec::read(rockspec)?;
+    Ok(spec.code.map(|code| format!("whose code is at {code}{}", spec.reference.map(|r| format!(" at {r}")).unwrap_or_default())))
 }

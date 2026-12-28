@@ -2,6 +2,7 @@
 //! the functions and classes that come with PHP. It never runs Composer, because Composer runs
 //! plugins and scripts of the project and writes into its folder.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,7 @@ use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, release
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, files, is_word, numbers, origin, set, strings};
 use archive::Key;
-use scratchcrew_index::index::provider::{Library, Origin, without_mark};
+use scratchcrew_index::index::provider::{InstallNote, Library, Origin, without_mark};
 use servers::{Repositories, Servers};
 
 mod archive;
@@ -31,6 +32,9 @@ const STUBS: &str = "jetbrains/phpstorm-stubs";
 const HINTS: &str = "meta";
 /// Composer writes this address into its files for each package that Packagist gave.
 const PACKAGIST: &str = "https://packagist.org/downloads/";
+
+/// The file in the vendor folder in which Composer notes what it installed: see [`Installed`].
+const INSTALLED_LIST: &str = "composer/installed.json";
 
 fn safe(text: &str) -> bool {
     is_word(text, "", "._+-")
@@ -272,7 +276,7 @@ impl Project {
         let lock = or_missing(lock).unwrap_or_default();
         let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty());
         let locked = locked.map(|p| servers.signed(p)).collect();
-        let installed: Installed = or_missing(read(&vendor.join("composer/installed.json"))).unwrap_or_default();
+        let installed: Installed = or_missing(read(&vendor.join(INSTALLED_LIST))).unwrap_or_default();
         let installed = installed.packages.into_iter().map(|p| (p.name.clone(), servers.signed(p))).collect();
         Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed, servers })
     }
@@ -517,6 +521,11 @@ impl Provider for Php {
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
         &SKIP
+    }
+
+    fn install_note(&self) -> Option<&'static InstallNote> {
+        static INSTALLED: InstallNote = InstallNote { file: Cow::Borrowed(INSTALLED_LIST), packages: Cow::Borrowed("packages"), folder: Cow::Borrowed("install-path") };
+        Some(&INSTALLED)
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

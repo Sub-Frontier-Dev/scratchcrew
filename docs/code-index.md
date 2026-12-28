@@ -250,7 +250,6 @@ A worker cannot read the code index of another repository. It sees the index of 
 - In TypeScript type files, the methods of an interface are not separate entries. To see them, find the interface, then search its text.
 - Decompiled files and the signature files of Java and Kotlin show no comments.
 - The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.
-- If the vendor folder of a PHP project has another name than `vendor`, each `composer install` looks like a change of the build files. The index is then built again, and a work tree without the installed packages builds its own list.
 - A package of npm, PHP, Python or Go that comes from a folder of the repository is not in the list of libraries, because the index has its code from the repository.
 - A rockspec can compute its dependencies with Lua code. scratchcrew does not run that code, so without a lock file and without installed rocks it lists no rocks of such a project. It then says so.
 - The signatures of the standard library of Lua come from the Lua language server. The first `scratchcrew index --build` in a Lua project downloads them from GitHub.

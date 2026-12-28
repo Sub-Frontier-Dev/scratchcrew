@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use scratchcrew_index::index::provider::{BuiltIn, Library, Origin, Providers};
+use scratchcrew_index::index::provider::{BuiltIn, InstallNote, Library, Origin, Providers};
 
 /// One language or package system.
 trait Provider: Sync {
@@ -50,6 +50,11 @@ trait Provider: Sync {
     /// Folders that never hold build files of the repository in this language.
     fn build_files_not_in(&self) -> &'static [&'static str] {
         &[]
+    }
+
+    /// The file in which the build tool notes the folders of the packages that it installed.
+    fn install_note(&self) -> Option<&'static InstallNote> {
+        None
     }
 
     /// The folders of packages that this provider reads sources from.
@@ -139,7 +144,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
 /// name patterns of its build files.
 pub fn built_in() -> Vec<BuiltIn> {
-    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files(), not_in: p.build_files_not_in() }).collect()
+    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files(), not_in: p.build_files_not_in(), installs: p.install_note() }).collect()
 }
 
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings

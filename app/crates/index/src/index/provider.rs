@@ -2,6 +2,7 @@
 //! `scratchcrew`, and a person can add programs. The index knows no language itself, and it starts
 //! both kinds in the same way. The format is described in `docs/providers.md`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -169,6 +170,19 @@ pub struct BuiltIn {
     pub build_files: &'static [&'static str],
     /// Folders in which a file with such a name is none of the repository.
     pub not_in: &'static [&'static str],
+    pub installs: Option<&'static InstallNote>,
+}
+
+/// A JSON file in which a build tool notes where it installed each package. A project can choose these
+/// folders, so their names do not tell them. A build file in one of them is none of the repository.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InstallNote {
+    /// The place of the file, from the folder that the project chose.
+    pub file: Cow<'static, str>,
+    /// The field with the list of the packages.
+    pub packages: Cow<'static, str>,
+    /// The field of a package with its folder, from the folder of the file.
+    pub folder: Cow<'static, str>,
 }
 
 /// The build files of one name pattern, such as `*.gradle.kts`, `Cargo.toml` or `.tool/settings.toml`. A `*`
@@ -181,11 +195,13 @@ pub struct BuildFiles {
     /// code of the repository for another language.
     #[serde(default)]
     pub not_in: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installs: Option<InstallNote>,
 }
 
 impl BuildFiles {
     pub fn named(name: impl Into<String>) -> BuildFiles {
-        BuildFiles { name: name.into(), not_in: Vec::new() }
+        BuildFiles { name: name.into(), not_in: Vec::new(), installs: None }
     }
 
     /// The folder of the file, if the pattern names it, and the pattern of the file name.
@@ -205,7 +221,7 @@ impl BuildFiles {
     }
 
     /// `path` starts at the folder of the repository.
-    fn holds(&self, path: &str) -> bool {
+    pub(super) fn holds(&self, path: &str) -> bool {
         let (wanted, pattern) = self.parts();
         let mut folders = path.rsplit('/');
         let name = folders.next().unwrap_or(path);
@@ -408,7 +424,7 @@ pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<Buil
     // The patterns of a provider that comes with scratchcrew are fixed data, so no process starts.
     if let Program::BuiltIn(built_in) = provider {
         let not_in: Vec<String> = built_in.not_in.iter().map(|folder| (*folder).to_string()).collect();
-        return Ok(built_in.build_files.iter().map(|name| BuildFiles { name: (*name).to_string(), not_in: not_in.clone() }).collect());
+        return Ok(built_in.build_files.iter().map(|name| BuildFiles { name: (*name).to_string(), not_in: not_in.clone(), installs: built_in.installs.cloned() }).collect());
     }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(BuildFiles::named).filter(BuildFiles::is_known).collect())
@@ -475,7 +491,7 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[] }), &answer, &cache).unwrap();
+        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None }), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();
@@ -531,12 +547,12 @@ mod tests {
             secrets: Vec::new(),
             allow_hosts: Vec::new(),
         };
-        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"] };
+        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None };
         assert_eq!(
             super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
-            ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()] })
+            ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], installs: None })
         );
-        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[] };
+        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

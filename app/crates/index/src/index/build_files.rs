@@ -2,38 +2,94 @@
 //! walk that finds them. The notes of the code index use the stamp to see a change in one folder,
 //! and the takeover of a list of libraries uses the digest to compare two folders.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::provider::{BuildFiles, is_build_file};
+use scratchcrew_sandbox::sandbox::absolute;
+use serde_json::Value;
+
+use super::provider::{BuildFiles, InstallNote, is_build_file};
+use super::read_json;
 
 /// Folders that the walk does not enter: build output and downloaded dependencies.
 const SKIP: [&str; 7] = ["node_modules", "build", "target", "out", "dist", "bin", "obj"];
+/// The most bytes of a file in which a build tool notes what it installed.
+const MOST_NOTE_BYTES: u64 = 32 * 1024 * 1024;
 /// How many folders deep the walk looks for build files.
 const DEPTH: u32 = 4;
 
 /// The build files of the folder, in a fixed order.
 fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    walk(folder, "", DEPTH, patterns, &mut found);
-    found
+    let mut walk = Walk { patterns, found: Vec::new(), installed: BTreeMap::new() };
+    walk.enter(folder, "", DEPTH);
+    let Walk { mut found, installed, .. } = walk;
+    found.retain(|(path, below)| counts(patterns, &installed, path, below));
+    found.into_iter().map(|(path, _)| path).collect()
 }
 
-/// `below` is the path from the folder of the work tree to `folder`, with a `/` at its end.
-fn walk(folder: &Path, below: &str, depth: u32, patterns: &[BuildFiles], found: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(folder) else { return };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        // A link to a folder is not entered: it can lead out of the work tree.
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth > 0 && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
-                walk(&entry.path(), &format!("{below}{name}/"), depth - 1, patterns, found);
-            } else if patterns.iter().any(|pattern| pattern.folder() == Some(name.as_str())) {
-                walk(&entry.path(), &format!("{below}{name}/"), 0, patterns, found);
+/// True if one of `files`, which are paths below `folder`, is a build file of it.
+pub(super) fn any_build_file<'a>(folder: &Path, patterns: &[BuildFiles], files: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut named = files.into_iter().filter(|file| is_build_file(patterns, file)).peekable();
+    if named.peek().is_none() {
+        return false;
+    }
+    let mut walk = Walk { patterns, found: Vec::new(), installed: BTreeMap::new() };
+    walk.enter(folder, "", DEPTH);
+    named.any(|file| counts(patterns, &walk.installed, &folder.join(file), file))
+}
+
+/// The folders of the packages that a build tool installed, by the file that notes them.
+type Installed<'a> = BTreeMap<&'a InstallNote, Vec<PathBuf>>;
+
+/// True if a pattern names the file, and its build tool did not install it.
+fn counts(patterns: &[BuildFiles], installed: &Installed<'_>, path: &Path, below: &str) -> bool {
+    let is_installed =
+        |pattern: &BuildFiles| pattern.installs.as_ref().and_then(|note| installed.get(note)).is_some_and(|folders| folders.iter().any(|folder| path.starts_with(folder)));
+    patterns.iter().any(|pattern| pattern.holds(below) && !is_installed(pattern))
+}
+
+struct Walk<'a> {
+    patterns: &'a [BuildFiles],
+    /// The files that a pattern names, each with its path below the folder of the work tree.
+    found: Vec<(PathBuf, String)>,
+    installed: Installed<'a>,
+}
+
+impl Walk<'_> {
+    /// `below` is the path from the folder of the work tree to `folder`, with a `/` at its end.
+    fn enter(&mut self, folder: &Path, below: &str, depth: u32) {
+        self.note_installed(folder);
+        let Ok(entries) = std::fs::read_dir(folder) else { return };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().to_string();
+            // A link to a folder is not entered: it can lead out of the work tree.
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth > 0 && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
+                    self.enter(&entry.path(), &format!("{below}{name}/"), depth - 1);
+                } else if self.patterns.iter().any(|pattern| pattern.folder() == Some(name.as_str())) {
+                    self.enter(&entry.path(), &format!("{below}{name}/"), 0);
+                } else {
+                    self.note_installed(&entry.path());
+                }
+            } else if is_build_file(self.patterns, &format!("{below}{name}")) {
+                self.found.push((entry.path(), format!("{below}{name}")));
             }
-        } else if is_build_file(patterns, &format!("{below}{name}")) {
-            found.push(entry.path());
+        }
+    }
+
+    /// Reads which packages a build tool installed from `folder`. They can lie anywhere in the work tree.
+    fn note_installed(&mut self, folder: &Path) {
+        let notes: BTreeSet<&InstallNote> = self.patterns.iter().filter_map(|pattern| pattern.installs.as_ref()).collect();
+        for note in notes {
+            let file = folder.join(&*note.file);
+            let is_usual = std::fs::symlink_metadata(&file).is_ok_and(|about| about.is_file() && about.len() <= MOST_NOTE_BYTES);
+            let Some(list) = is_usual.then(|| read_json::<Value>(&file)).flatten() else { continue };
+            let packages = list.get(&*note.packages).and_then(Value::as_array).into_iter().flatten();
+            let base = file.parent().unwrap_or(folder);
+            let folders = packages.filter_map(|package| package.get(&*note.folder)?.as_str()).map(|path| absolute(&base.join(path)));
+            self.installed.entry(note).or_default().extend(folders);
         }
     }
 }
@@ -155,7 +211,7 @@ mod tests {
         // The folder of the work tree itself can lie in a folder of that name.
         let root = Folder::new("scratchcrew-not-in");
         let tree = root.join("packages/tree");
-        let own = BuildFiles { name: "own.json".into(), not_in: vec!["packages".into()] };
+        let own = BuildFiles { name: "own.json".into(), not_in: vec!["packages".into()], installs: None };
         let patterns = [own, BuildFiles::named("pom.xml")];
         std::fs::create_dir_all(tree.join("sub/packages/a/b")).unwrap();
         std::fs::write(tree.join("own.json"), "1").unwrap();
@@ -171,6 +227,46 @@ mod tests {
             std::fs::write(tree.join(code), "3").unwrap();
             let now = both();
             assert!(now.0 != before.0 && now.1 != before.1, "{code}");
+        }
+    }
+
+    /// A project chooses the folder of its packages, and a package can have a place of its own.
+    #[test]
+    fn a_build_file_of_an_installed_package_does_not_count_wherever_it_lies() {
+        let note = InstallNote { file: "tool/list.json".into(), packages: "packages".into(), folder: "at".into() };
+        let patterns = [BuildFiles { installs: Some(note), ..BuildFiles::named("own.json") }, BuildFiles::named("other.json")];
+        for folder in ["vendor2", "lib/php", ".hidden", "build", "."] {
+            let root = Folder::new("scratchcrew-installed");
+            let tree = root.join("tree");
+            root.file("tree/own.json", "x");
+            root.file("tree/app/own.json", "x");
+            let both = || (build_stamp(&tree, &patterns), build_digest(&tree, &patterns));
+            let before = both();
+            let up = if folder == "." {
+                ""
+            } else if folder.contains('/') {
+                "../../"
+            } else {
+                "../"
+            };
+            let packages = ["../acme/one".to_string(), format!("../{up}web/modules/two"), "../../../outside".to_string()];
+            let list = serde_json::json!({"packages": packages.map(|at| serde_json::json!({"at": at})), "more": 1});
+            root.file(&format!("tree/{folder}/tool/list.json"), &list.to_string());
+            for file in [format!("{folder}/acme/one/own.json"), format!("{folder}/acme/one/sub/own.json"), "web/modules/two/own.json".into()] {
+                root.file(&format!("tree/{file}"), "x");
+                assert!(!any_build_file(&tree, &patterns, [file.as_str()]), "{folder}: {file}");
+            }
+            assert_eq!(both(), before, "{folder}: an install changes no build file");
+            for file in ["web/modules/own.json", "web/modules/two/other.json"] {
+                let before = both();
+                root.file(&format!("tree/{file}"), "x");
+                let after = both();
+                assert!(before.0 != after.0 && before.1 != after.1 && any_build_file(&tree, &patterns, ["a.txt", file]), "{folder}: {file} is of the repository");
+            }
+            for broken in ["{", "{}", r#"{"packages": 3}"#, r#"{"packages": [{"at": 1}, {}]}"#] {
+                root.file(&format!("tree/{folder}/tool/list.json"), broken);
+                assert!(any_build_file(&tree, &patterns, ["web/modules/two/own.json"]), "{broken}: nothing says that it is installed");
+            }
         }
     }
 }

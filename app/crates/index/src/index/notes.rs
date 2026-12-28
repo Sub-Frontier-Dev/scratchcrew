@@ -45,10 +45,8 @@ fn changed_before(repo: &Path, folder: &Path, patterns: &[BuildFiles]) -> bool {
     use scratchcrew_base::git::{At, Tree, output};
     let status = Tree::of(repo, folder).and_then(|tree| output(At::Tree(&tree), &["status", "--porcelain", "--untracked-files=all"], None));
     status.map_or(true, |out| {
-        String::from_utf8_lossy(&out).lines().any(|line| {
-            let file = line.get(3..).unwrap_or("");
-            super::provider::is_build_file(patterns, file)
-        })
+        let out = String::from_utf8_lossy(&out);
+        super::build_files::any_build_file(folder, patterns, out.lines().map(|line| line.get(3..).unwrap_or("")))
     })
 }
 

@@ -115,29 +115,33 @@ fn is_direct(project: &Project, trees: &Trees) -> impl Fn(&str) -> bool {
     move |name| named.as_ref().map_or_else(|| !needed.contains(short(name)), |named| named.contains(short(name)))
 }
 
-/// The rocks of a project, each with its place in a tree. The lock file has the exact versions. Without
-/// one, the installed rocks are the truth.
+/// The rocks of a project, each with its place in a tree. The lock file has the exact versions. It can lack
+/// a rock that the rockspec names, such as one for tests. Then, and without a lock file, the installed rocks
+/// are the truth.
 fn listed(project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Option<Installed>)>> {
     let trees = Trees::of(project)?;
     let is_direct = is_direct(project, &trees);
     let present = |rock: Installed| (of_tree(&rock), Some(rock));
     let mut found: BTreeMap<String, (Library, Option<Installed>)> = BTreeMap::new();
-    if let Some(Ok(lock)) = &project.lock {
-        for (name, version) in lock.iter().filter(|(name, _)| *name != "lua" && !own.contains(short(name))) {
-            let rock = trees.find(name, |v| v == version);
-            found.insert(short(name).into(), rock.map_or_else(|| (absent(name, version, "not installed".into()), None), present));
+    let lock = project.lock.as_ref().and_then(|lock| lock.as_ref().ok());
+    for (name, version) in lock.into_iter().flatten().filter(|(name, _)| *name != "lua" && !own.contains(short(name))) {
+        let rock = trees.find(name, |v| v == version);
+        found.insert(short(name).into(), rock.map_or_else(|| (absent(name, version, "not installed".into()), None), present));
+    }
+    let dependencies = project.dependencies().unwrap_or_default();
+    for name in dependencies.iter().map(|d| &d.name).filter(|name| !own.contains(short(name))) {
+        if found.contains_key(short(name)) {
+            continue;
         }
-    } else {
-        let dependencies = project.dependencies().unwrap_or_default();
-        for name in dependencies.iter().map(|d| &d.name).filter(|name| !own.contains(short(name))) {
-            let fits = |version: &str| dependencies.iter().filter(|d| d.name == *name).all(|d| d.allows(version));
-            let entry = match (trees.find(name, fits), trees.find(name, |_| true)) {
-                (Some(rock), _) => present(rock),
-                (None, Some(other)) => (absent(name, "missing", format!("the installed version {} does not fit the rockspec", other.version)), None),
-                (None, None) => (absent(name, "missing", "not installed".into()), None),
-            };
-            found.insert(short(name).into(), entry);
-        }
+        let fits = |version: &str| dependencies.iter().filter(|d| d.name == *name).all(|d| d.allows(version));
+        let entry = match (trees.find(name, fits), trees.find(name, |_| true)) {
+            (Some(rock), _) => present(rock),
+            (None, Some(other)) => (absent(name, "missing", format!("the installed version {} does not fit the rockspec", other.version)), None),
+            (None, None) => (absent(name, "missing", "not installed".into()), None),
+        };
+        found.insert(short(name).into(), entry);
+    }
+    if lock.is_none() {
         for tree in &trees.own {
             for name in tree.installed().into_iter().map(|rock| rock.short).filter(|name| !own.contains(name)) {
                 if !found.contains_key(&name) {

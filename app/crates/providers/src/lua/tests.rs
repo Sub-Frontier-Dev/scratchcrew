@@ -35,12 +35,12 @@ fn why(library: &Library) -> &str {
     library.missing.as_deref().unwrap_or_default()
 }
 
-/// A project with a lock file: one direct rock, one that it needs, one that is not installed and the
-/// rock of the project itself.
+/// A project with a lock file: one direct rock, one that it needs, one for tests that is not installed and
+/// the rock of the project itself.
 fn locked() -> Folder {
     let at = Folder::new("scratchcrew-lua");
     at.file("shop-dev-1.rockspec", "package = 'Shop'\nversion = 'dev-1'\ndependencies = { 'lua >= 5.1', 'Tool ~> 1.0' }\ntest_dependencies = { 'checker' }\n");
-    at.file("luarocks.lock", "return {\n  dependencies = {\n    checker = \"2.0-1\", helper = \"0.3-1\", lua = \"5.4-1\", shop = \"dev-1\", tool = \"1.0.2-1\"\n  }\n}\n");
+    at.file("luarocks.lock", "return {\n   dependencies = {\n      helper = \"0.3-1\",\n      lua = \"5.4-1\",\n      shop = \"dev-1\",\n      tool = \"1.0.2-1\"\n   },\n   test_dependencies = {\n      checker = \"2.0-1\"\n   }\n}\n");
     for (name, version) in [("tool", "1.0.2-1"), ("tool", "1.0.9-1"), ("helper", "0.3-1"), ("shop", "dev-1")] {
         install(&at, name, version, &format!("[\"{name}.lua\"] = \"0\""));
         at.file(&format!("{MODULES}/{name}.lua"), "return {}");
@@ -66,6 +66,31 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     let related = Lua.related(&place(&at)).unwrap();
     assert_eq!(names(&related), ["helper"]);
     assert_eq!((related[0].near.as_deref(), related[0].direct), (Some("tool"), false));
+}
+
+#[test]
+fn a_lock_file_can_have_any_of_its_tables_and_lack_a_rock_of_the_rockspec() {
+    let at = locked();
+    install(&at, "checker", "2.0-1", "[\"checker.lua\"] = \"0\"");
+    at.file(&format!("{MODULES}/checker.lua"), "return {}");
+    let rocks = |lock: &str| -> Vec<(String, String, bool)> {
+        at.file("luarocks.lock", lock);
+        list(&at).iter().skip(1).map(|l| (l.name.clone(), plain(&l.version).to_string(), l.direct)).collect()
+    };
+    let rock = |name: &str, version: &str, direct: bool| (name.to_string(), version.to_string(), direct);
+    let (checker, tool) = (rock("checker", "2.0-1", true), rock("tool", "1.0.9-1", true));
+    // `luarocks make --pin` writes no rocks for tests, and an empty lock file for a project without rocks.
+    assert_eq!(rocks("return {}\n"), [checker.clone(), tool.clone()]);
+    assert_eq!(rocks("return { dependencies = { tool = '1.0.2-1' } }"), [checker.clone(), rock("tool", "1.0.2-1", true)]);
+    assert_eq!(rocks("return { test_dependencies = { checker = '3.0-1' } }"), [rock("checker", "3.0-1", true), tool.clone()]);
+    assert_eq!(
+        rocks("return { build_dependencies = { builder = '1.0-1', tool = '1.0-1' }, dependencies = { tool = '1.0.9-1' } }"),
+        [rock("builder", "1.0-1", false), checker, tool]
+    );
+    for unknown in ["return { dependencies = make() }", "return make()", "x = 1"] {
+        at.file("luarocks.lock", unknown);
+        assert!(why(one(&list(&at), "dependencies")).contains("luarocks.lock"), "{unknown}");
+    }
 }
 
 #[test]

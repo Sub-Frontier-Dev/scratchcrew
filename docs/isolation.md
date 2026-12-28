@@ -71,10 +71,9 @@ crewhand runs tools such as `read` and `grep` in its own process, outside bubble
 
 Workers do not use your own caches, such as `~/.m2` or `~/.npm`. They share a separate set in `~/.cache/scratchcrew`, so they download each library only once. A worker that misbehaves can put a bad file into that shared set, and another worker can then use it. Your own builds cannot use it.
 
-The shared set has limits that you can meet without any bad intent:
+What a Maven or Gradle build installs itself stays apart for each worker. `mvn install` writes into a folder of its worker in the shared repository, which goes away with the worker. `publishToMavenLocal` of Gradle writes into the home folder of the worker. So no worker takes the Maven or Gradle build of another worker as a library. A build of one part of a project finds the other parts only in its own work tree, for example with `mvn -pl PART -am`, or in what its own worker installed. A check of the task starts without what the worker installed. Maven before 3.9 and an older Maven wrapper do not know this separation. They keep everything in the home folder of the worker, so they share no downloads. NuGet has no such folder: a package of the project that a build restores from a local folder goes into the shared set, and another worker can take it.
 
-- A command that installs the project itself into such a cache, such as `mvn install`, puts its own build there. Another worker that builds one part of the project can then take that build in place of the code of its work tree.
-- A command that cleans a cache, such as `npm cache clean --force` or `go clean -modcache`, removes files that a build of another worker reads at that moment.
+A command that cleans a shared cache removes files that a build of another worker reads at that moment. Examples are `npm cache clean --force`, `go clean -modcache` and `mvn dependency:purge-local-repository`.
 
 ## What it does not protect you from
 

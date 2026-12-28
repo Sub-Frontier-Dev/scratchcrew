@@ -97,6 +97,10 @@ Your user has no right to use the card. On your computer, join the group that ow
 
 Look at the output of `scratchcrew status`. If SearXNG, the search server, is `DOWN`, run `scratchcrew up` and wait some seconds. If your network address sends too many searches, a search engine can block it for a while.
 
+### A Maven build takes an old version of a part of your own project
+
+The workers share one Maven repository for their downloads, in `~/.cache/scratchcrew/workers/m2`. What a build installs itself goes into a folder of its worker, not to the top of that repository. If an artifact of your own project lies at the top, Maven 3.9 takes it in place of the code of the work tree. Remove the folder of the group of your project there, at a time when no worker runs.
+
 ### The disk fills up
 
 `scratchcrew clean --unused` removes the libraries of the code index that no repository uses, and the graphs of repositories and work trees whose folder is gone. The folder `~/.cache/scratchcrew` holds only things that scratchcrew can make again. As long as a worker runs, do not delete that folder.

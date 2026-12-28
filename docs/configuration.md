@@ -122,7 +122,7 @@ If you have more models than your machines can hold at once, add a scheduler. Se
 
 ### Roles that need containers
 
-The commands of a worker run in a sandbox without your container socket. A role whose tests start containers needs the socket:
+The commands of a worker run in a sandbox without your container socket. A role whose tests start containers needs the socket. scratchcrew finds the socket by `DOCKER_HOST`, or without that variable at the usual place of Docker or Podman:
 
 ```toml
 [sandbox]

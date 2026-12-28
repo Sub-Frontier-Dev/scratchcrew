@@ -374,10 +374,59 @@ pub async fn serve(listener: UnixListener, ctx: Socket) {
     }
 }
 
+/// The usual places of the socket of a container service of the system. The sandbox covers them
+/// for each command, and shows only the socket of a room at the place of the service.
+pub(crate) const SYSTEM_SOCKETS: [&str; 3] = ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"];
+
+/// The usual places of the socket of a service that runs as the user, in the runtime folder.
+const USER_SOCKETS: [&str; 2] = ["docker.sock", "podman/podman.sock"];
+
+/// The socket of the container service of this computer, by its real path, or None without one.
+/// The sandbox puts the socket of a room at the place of this one, which it cannot do on a link,
+/// so the path has no link.
 pub fn upstream() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    real_service(std::env::var("DOCKER_HOST").ok().as_deref(), runtime.as_deref())
+}
+
+/// `upstream`, or the error of a step that cannot work without the service.
+pub(crate) fn required() -> Result<PathBuf> {
+    upstream().context("this user may use no socket of a container service: DOCKER_HOST names none, and none is at a usual place")
+}
+
+/// The socket of `service` on this computer, by its real path.
+fn real_service(docker_host: Option<&str>, runtime: Option<&Path>) -> Option<PathBuf> {
+    service(docker_host, runtime, may_connect)?.canonicalize().ok()
+}
+
+/// True if `path` is a socket that this user may connect to, which needs the right to write the
+/// file. A socket of a service of the system can be there for the members of a group only.
+fn may_connect(path: &Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
-    let socket = PathBuf::from(std::env::var("DOCKER_HOST").ok()?.strip_prefix("unix://")?);
-    std::fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()).then_some(socket)
+    let socket = std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_socket());
+    // No open of a socket file works. Its error says if the right to write is missing.
+    socket && std::fs::OpenOptions::new().write(true).open(path).is_err_and(|error| error.kind() != std::io::ErrorKind::PermissionDenied)
+}
+
+/// True if the socket of the service is one of Podman, by its name. Podman keeps a folder beside it.
+pub(crate) fn is_podman(socket: &Path) -> bool {
+    socket.file_name().is_some_and(|name| name == "podman.sock")
+}
+
+/// The rule of `upstream`, which is the one answer to "which socket is the service". The socket
+/// that DOCKER_HOST names, if it is there. Without the variable, the socket that a Docker client
+/// takes without a context: that of Docker, then one of the user, then that of Podman. A
+/// DOCKER_HOST of another kind names a service elsewhere. The socket of a room cannot stand in
+/// front of it, so it gives none.
+fn service(docker_host: Option<&str>, runtime: Option<&Path>, is_socket: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    match docker_host.filter(|host| !host.is_empty()) {
+        Some(host) => host.strip_prefix("unix://").map(PathBuf::from).filter(|socket| socket.is_absolute() && is_socket(socket)),
+        None => {
+            let of_user = USER_SOCKETS.iter().filter_map(|name| runtime.map(|folder| folder.join(name)));
+            let [docker, docker_link, podman] = SYSTEM_SOCKETS.map(PathBuf::from);
+            [docker, docker_link].into_iter().chain(of_user).chain([podman]).find(|socket| is_socket(socket))
+        }
+    }
 }
 
 /// Starts the container socket of `room` in a process of its own, which ends with the room. Gives
@@ -465,7 +514,7 @@ pub(crate) fn block_on<T>(served: impl std::future::Future<Output = Result<T>>) 
 /// it, it removes what rooms left that are gone, as a socket that was killed could not.
 pub fn run(tmp: &Path) -> Result<()> {
     let room = Room::of(tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))?;
-    let upstream = upstream().context("DOCKER_HOST names no socket of a container service")?;
+    let upstream = required()?;
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
     let wanted = crate::sandbox::Inputs::settings_file(&scratchcrew_base::vars::Vars::default())?.containers_keep_user.unwrap_or(true);
     let keep_user = block_on(async { Ok(keeps_user(wanted, &upstream).await) })?;

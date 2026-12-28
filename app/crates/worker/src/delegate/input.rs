@@ -46,19 +46,23 @@ impl Containers {
     pub(super) async fn of_worker(config: &Config, worker: &Worker<'_>) -> Containers {
         let own =
             scratchcrew_sandbox::sandbox::gets_containers(worker.vars.get(scratchcrew_sandbox::sandbox::CONTAINERS).as_deref(), config.sandbox.of_role(worker.role()).containers);
-        let keeps_user = match scratchcrew_sandbox::sandbox_containers::upstream().filter(|_| own) {
-            Some(service) => {
-                let asked = scratchcrew_sandbox::sandbox_containers::keeps_user(config.sandbox.containers_keep_user, &service);
-                tokio::time::timeout(Self::ASK, asked).await.unwrap_or(false)
+        let Some(service) = scratchcrew_sandbox::sandbox_containers::upstream().filter(|_| own) else {
+            if own {
+                eprintln!(
+                    "note: the role {} has the setting `containers`, but this user may use no socket of a container service on this computer, so its commands get none",
+                    worker.role()
+                );
             }
-            None => false,
+            return Containers::of(own, false, false);
         };
-        Containers::of(own, keeps_user)
+        let asked = scratchcrew_sandbox::sandbox_containers::keeps_user(config.sandbox.containers_keep_user, &service);
+        Containers::of(own, true, tokio::time::timeout(Self::ASK, asked).await.unwrap_or(false))
     }
 
-    /// `own`: the commands get the service. `keeps_user`: `sandbox_containers::keeps_user` of that service.
-    fn of(own: bool, keeps_user: bool) -> Containers {
-        match (own, keeps_user) {
+    /// `own`: the role may use the service. `service`: this computer has one (`sandbox_containers::upstream`).
+    /// `keeps_user`: `sandbox_containers::keeps_user` of that service.
+    fn of(own: bool, service: bool, keeps_user: bool) -> Containers {
+        match (own && service, keeps_user) {
             (false, _) => Containers::Without,
             (true, true) => Containers::KeepUser,
             (true, false) => Containers::Plain,
@@ -366,16 +370,20 @@ mod tests {
     fn a_worker_hears_what_holds_for_its_container_service() {
         // The variable of the caller wins over the setting of the role, as in the view of the sandbox.
         let cases = [
-            (None, false, true, Containers::Without),
-            (None, true, true, Containers::KeepUser),
-            (None, true, false, Containers::Plain),
-            (Some("1"), false, true, Containers::KeepUser),
-            (Some("1"), false, false, Containers::Plain),
-            (Some("0"), true, true, Containers::Without),
-            (Some("yes"), true, false, Containers::Without),
+            (None, false, true, true, Containers::Without),
+            (None, true, true, true, Containers::KeepUser),
+            (None, true, true, false, Containers::Plain),
+            (Some("1"), false, true, true, Containers::KeepUser),
+            (Some("1"), false, true, false, Containers::Plain),
+            (Some("0"), true, true, true, Containers::Without),
+            (Some("yes"), true, true, false, Containers::Without),
+            // The role may use the service, but this computer has none.
+            (None, true, false, false, Containers::Without),
+            (Some("1"), false, false, true, Containers::Without),
         ];
-        for (variable, setting, keeps_user, expected) in cases {
-            assert_eq!(Containers::of(scratchcrew_sandbox::sandbox::gets_containers(variable, setting), keeps_user), expected, "{variable:?} {setting} {keeps_user}");
+        for (variable, setting, service, keeps_user, expected) in cases {
+            let own = scratchcrew_sandbox::sandbox::gets_containers(variable, setting);
+            assert_eq!(Containers::of(own, service, keeps_user), expected, "{variable:?} {setting} {service} {keeps_user}");
         }
         assert_eq!([Containers::Without.note(), Containers::KeepUser.note(), Containers::Plain.note()], [Some("no-containers"), Some("image-size"), None]);
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");

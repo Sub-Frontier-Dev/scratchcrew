@@ -161,7 +161,7 @@ impl Room {
     fn bare(folders: &Folders, work: &Path) -> Result<Room> {
         std::fs::create_dir_all(folders.rooms()).with_context(|| format!("cannot make {}", folders.rooms().display()))?;
         // The wrapper shows a folder of the room in place of this one, for the podman program.
-        let podman = std::env::var("DOCKER_HOST").is_ok_and(|h| h.starts_with("unix://") && h.ends_with("podman.sock"));
+        let podman = crate::sandbox_containers::upstream().is_some_and(|socket| crate::sandbox_containers::is_podman(&socket));
         if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|r| podman && !r.is_empty()) {
             let libpod = PathBuf::from(runtime).join("libpod");
             std::fs::create_dir_all(&libpod).with_context(|| format!("cannot make {}", libpod.display()))?;

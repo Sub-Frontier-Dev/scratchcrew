@@ -140,7 +140,8 @@ pub fn open(view: &View, until: u32) -> Result<Option<u32>> {
     let proxies: Vec<String> = scratchcrew_base::vars::PROXY.iter().filter_map(|name| std::env::var(name).ok()).collect();
     // Without the file, no name server on the loopback needs a forward, and the namespace stays closed.
     let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
-    let containers = match view.containers {
+    // The container service publishes the ports of containers there. Without a service, nothing does.
+    let containers = match view.containers && crate::sandbox_containers::upstream().is_some() {
         true => Some(ephemeral(&procs::local_port_range().context("cannot read the ephemeral ports of the computer")?)?),
         false => None,
     };

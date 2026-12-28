@@ -4,10 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
-use regex::Regex;
 use scratchcrew_sandbox::nuget::is_public_site;
 use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
@@ -15,8 +13,10 @@ use serde::{Deserialize, Deserializer};
 
 use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, released};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, files, is_word, numbers, origin, set, strings, tool};
+use super::{Place, Provider, files, is_word, numbers, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
+
+mod version;
 
 pub(crate) struct Php;
 
@@ -374,23 +374,6 @@ fn unlocked(projects: &[Project], name: &str) -> Library {
     Library { direct: true, missing: Some(missing), download, ..bare(name, "missing") }
 }
 
-/// The lowest version that a constraint such as `^8.2 || ~8.4.1` or `>=8.1 <8.4` allows, as its first
-/// two numbers. The code must run with it, so a function that came later is none for this code.
-fn lowest(constraint: &str) -> Option<String> {
-    static TERM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(<=?|!=|<>)?\s*v?(\d+(?:\.\d+)*)").expect("the pattern is valid"));
-    let allowed = TERM.captures_iter(constraint).filter(|c| c.get(1).is_none()).map(|c| numbers(&c[2]));
-    let two = |version: Vec<u64>| format!("{}.{}", version.first().unwrap_or(&0), version.get(1).unwrap_or(&0));
-    allowed.min().map(two)
-}
-
-/// The PHP of the projects: the platform that one sets for Composer, else the lowest version that it
-/// allows, else the installed PHP.
-fn php_version(projects: &[Project]) -> Option<String> {
-    let of = |project: &Project| project.manifest.config.platform.php.as_ref().or(project.manifest.require.get("php")).and_then(|c| lowest(c));
-    let installed = || tool::which("php").and_then(|php| lowest(&tool::ask(&php, &["-n", "-r", "echo PHP_VERSION;"], &[])));
-    projects.iter().filter_map(of).max_by_key(|version| numbers(version)).or_else(installed)
-}
-
 /// The signature files of PHP: the release that the project installed, else the one that an earlier build
 /// got, else during a build the newest one. Each release describes all versions of PHP.
 fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(Exact, PathBuf)>> {
@@ -422,7 +405,7 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(Exact, PathBuf)>> {
 /// The entry of what comes with PHP and its extensions. Its version names the PHP of the project and the
 /// release of the signature files.
 fn standard(at: &Place, projects: &[Project]) -> Library {
-    let php = php_version(projects).unwrap_or("unknown".into());
+    let php = version::of(projects, &at.tree).unwrap_or("unknown".into());
     let entry = Library { ecosystem: "php".into(), name: "std".into(), standard: true, direct: true, include: strings(&[".php"]), ..Default::default() };
     match stubs(at, projects).inspect_err(|e| eprintln!("cannot get the signature files of PHP: {e:#}")).ok().flatten() {
         Some((release, folder)) => {
@@ -491,7 +474,7 @@ impl Provider for Php {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["composer.json", "composer.lock"]
+        &["composer.json", "composer.lock", version::FILES[0], version::FILES[1], version::FILES[2]]
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
@@ -631,26 +614,6 @@ mod tests {
             ("a/", false),
         ] {
             assert_eq!(is_name(name), good, "{name}");
-        }
-    }
-
-    #[test]
-    fn the_lowest_php_of_a_constraint_is_the_one_that_the_code_must_run_with() {
-        for (constraint, version) in [
-            ("^8.2", Some("8.2")),
-            ("8.3.14", Some("8.3")),
-            (">= 8.1 <8.4", Some("8.1")),
-            ("<8.4 >=8.1", Some("8.1")),
-            ("~8.3.0 || ~8.2.0", Some("8.2")),
-            ("^8.4|^7.10|^7.9", Some("7.9")),
-            ("8.1 - 8.3", Some("8.1")),
-            ("8.*", Some("8.0")),
-            (">=8.1,!=8.0.3", Some("8.1")),
-            ("^8", Some("8.0")),
-            ("*", None),
-            ("<8.4", None),
-        ] {
-            assert_eq!(lowest(constraint).as_deref(), version, "{constraint}");
         }
     }
 

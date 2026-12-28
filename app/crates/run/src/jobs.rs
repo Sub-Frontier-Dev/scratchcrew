@@ -223,13 +223,14 @@ impl Runner<'_> {
     }
 
     pub(super) fn review_text(&self, n: u64, task: &Task) -> Result<String> {
-        let (join, checklist) = review_task::from_plan(&self.plan_file, n, self.checklist.as_deref());
+        let in_plan = review_task::from_plan(&self.plan_file, n, self.checklist.as_deref());
         let parts = review_task::Parts {
             merged: true,
             of_plan: true,
             chain: self.chain(n),
-            join,
-            checklist,
+            join: in_plan.join,
+            fixes: in_plan.fixes,
+            checklist: in_plan.checklist,
             earlier: task.review.as_deref().map(report_text),
             answers: scratchcrew_worker::ask::read_for_task(&self.config.worker_dir, &self.plan_file.with_extension("answers.md"), Some(&self.plan_text), Some(n))?,
             task: plan::section(&self.plan_text, n),

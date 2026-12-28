@@ -216,6 +216,10 @@ The base and the joins are different, because many tasks build on them. Their re
 
 A join is different in one more way. It proves the work of a group of tasks together, and it fixes what only the whole shows, such as a name that two parts spell in two ways. So it starts only when each task that it depends on is merged and reviewed. The setting `wait_for_review` of `[review]` can let every task wait in this way, at the cost of the time of those reviews.
 
+A plan without a join has no such task. There, the task that depends on the task of the acceptance tests is the first that runs the parts together. Its ticket can allow the same fixes, but by default the task does not wait for the reviews of the parts. A plan without acceptance tests has no such task.
+
+The review of a join or of that task holds a fix to its bounds. A new feature is a `must fix`, and so is a fix that weakens a test, unless the ticket asks for it. A changed acceptance scenario is one too, if the specification does not ask for it.
+
 `scratchcrew run` commits nothing. You commit when the run and the review of the whole change are done.
 
 These options set the limits:

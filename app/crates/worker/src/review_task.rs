@@ -1,5 +1,6 @@
 //! The task of a task-reviewer: the change of one worker against its task. This module builds its
-//! text from `worker/prompts/task-review.md`, and finds the start of the group of a join task.
+//! text from `worker/prompts/task-review.md`, and reads from the plan what the task is in it: the
+//! group of a join task, the lines of its checklist, and if its review gets the bounds of a fix.
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,8 @@ pub struct Parts {
     /// Others or the end of the run wait for this task, so the review keeps to what matters.
     pub chain: bool,
     pub join: Option<(Vec<u64>, String)>,
+    /// The review holds a fix of this task to the bounds (`plan::fixes_the_whole`).
+    pub fixes: bool,
     pub checklist: Vec<String>,
     pub earlier: Option<String>,
     pub answers: Option<String>,
@@ -82,6 +85,7 @@ pub fn text(template: &str, parts: &Parts) -> String {
                 Some((tasks, base)) => prompts::fill(body, &[("TASKS", &list(tasks)), ("BASE", base)]),
                 None => continue,
             },
+            "fixes" if parts.fixes => prompts::fill(body, &[]),
             "checklist" if !parts.checklist.is_empty() => prompts::fill(body, &[("LINES", &parts.checklist.join("\n"))]),
             "earlier" => match &parts.earlier {
                 Some(earlier) => prompts::fill(body, &[("EARLIER", earlier.trim_end())]),
@@ -142,9 +146,9 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
         Some(file) => crate::ask::read_for_task(worker_dir, file, plan.as_deref(), of.task_no)?,
         None => None,
     };
-    let (join, lines) = match (of.plan, of.task_no) {
+    let in_plan = match (of.plan, of.task_no) {
         (Some(plan), Some(number)) => from_plan(plan, number, checklist.as_deref()),
-        _ => (None, Vec::new()),
+        _ => InPlan::default(),
     };
     let own = |text: &str| scratchcrew_plan::report::without_worktree_line(text).to_string();
     let parts = Parts {
@@ -152,8 +156,9 @@ pub fn of_worker(worker_dir: &Path, of: &OfWorker) -> Result<String> {
         merged: false,
         of_plan: of.plan.is_some(),
         chain: false,
-        join,
-        checklist: lines,
+        join: in_plan.join,
+        fixes: in_plan.fixes,
+        checklist: in_plan.checklist,
         earlier: of.earlier.map(own),
         answers,
         task: of.task.to_string(),
@@ -199,13 +204,24 @@ pub fn template(worker_dir: &Path) -> Result<String> {
     std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))
 }
 
-pub fn from_plan(plan_file: &Path, number: u64, checklist: Option<&str>) -> (Option<(Vec<u64>, String)>, Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(plan_file) else { return (None, Vec::new()) };
+/// What the plan says of one task for its review.
+#[derive(Debug, Default, PartialEq)]
+pub struct InPlan {
+    /// The group that the task joins, and the commit that the group started from.
+    pub join: Option<(Vec<u64>, String)>,
+    pub fixes: bool,
+    pub checklist: Vec<String>,
+}
+
+pub fn from_plan(plan_file: &Path, number: u64, checklist: Option<&str>) -> InPlan {
+    let Ok(text) = std::fs::read_to_string(plan_file) else { return InPlan::default() };
     let tasks = plan::parse_plan(&text);
-    let Some(task) = tasks.iter().find(|t| t.number == number) else { return (None, Vec::new()) };
-    let join = (!task.joins.is_empty()).then(|| group_start(plan_file, &task.joins).map(|base| (task.joins.clone(), base))).flatten();
-    let lines = checklist.map(|c| checklist_lines(c, &task.lines)).unwrap_or_default();
-    (join, lines)
+    let Some(task) = tasks.iter().find(|t| t.number == number) else { return InPlan::default() };
+    InPlan {
+        join: (!task.joins.is_empty()).then(|| group_start(plan_file, &task.joins).map(|base| (task.joins.clone(), base))).flatten(),
+        fixes: plan::fixes_the_whole(&tasks).contains(&number),
+        checklist: checklist.map(|c| checklist_lines(c, &task.lines)).unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]
@@ -259,11 +275,41 @@ mod tests {
     }
 
     #[test]
+    fn the_plan_says_what_a_task_is_for_its_review() {
+        let folder = scratchcrew_testing::Folder::new("review-task");
+        let ticket = |number: u64, lines: &str| format!("## Task {number}: A task\nRole: coder, size S\n{lines}Check: `make test`\n\n");
+        let parts = ticket(1, "Base: yes\n") + &ticket(2, "Depends on: 1\n") + &ticket(3, "Depends on: 1\nAcceptance tests: yes\n");
+        let with_join = format!("# Plan\n\n{parts}{}{}", ticket(4, "Depends on: 2, 3\nJoins: 2\n"), ticket(5, "Depends on: 4\n"));
+        let joined = folder.file("joined.md", &with_join);
+        folder.file("joined.starts", "2 abc123\n");
+        let unstarted = folder.file("unstarted.md", &with_join);
+        let plain = folder.file("plain.md", &format!("# Plan\n\n{parts}{}{}", ticket(4, "Depends on: 2, 3\n"), ticket(5, "Depends on: 4\n")));
+        let missing = folder.0.join("none.md");
+        let of = |file: &Path, number| {
+            let found = from_plan(file, number, None);
+            (found.join, found.fixes)
+        };
+        let cases = [
+            ("a join", &joined, 4, (Some((vec![2], "abc123".to_string())), true)),
+            ("a join whose group has no known start", &unstarted, 4, (None, true)),
+            ("the end task after a join", &joined, 5, (None, false)),
+            ("a part", &joined, 2, (None, false)),
+            ("the end task of a plan without a join", &plain, 4, (None, true)),
+            ("the task after that end task", &plain, 5, (None, false)),
+            ("a task that the plan does not have", &plain, 9, (None, false)),
+            ("a plan that is not there", &missing, 4, (None, false)),
+        ];
+        for (name, file, number, expected) in cases {
+            assert_eq!(of(file, number), expected, "{name}");
+        }
+    }
+
+    #[test]
     fn a_review_task_holds_only_the_parts_that_apply() {
         let plain = text(TEMPLATE, &Parts { task: "## Task 3\n\nDo it.".into(), report: "Status: done".into(), ..Parts::default() });
         assert!(plain.starts_with("# Review of one task\n\nA worker did the task below."), "{plain}");
         assert!(plain.contains("## The task of the worker\n\n## Task 3\n\nDo it.\n\n## The report of the worker\n\nStatus: done\n"), "{plain}");
-        for absent in ["merged already", "joins", "checklist", "earlier review", "Answers", "The check of the harness", "<!--"] {
+        for absent in ["merged already", "joins", "unless the ticket asks for it", "checklist", "earlier review", "Answers", "The check of the harness", "<!--"] {
             assert!(!plain.contains(absent), "{absent}: {plain}");
         }
         let full = text(
@@ -273,6 +319,7 @@ mod tests {
                 of_plan: true,
                 chain: true,
                 join: Some((vec![2, 3], "abc123".into())),
+                fixes: true,
                 checklist: vec!["- C4 a line".into()],
                 earlier: Some("must fix: x".into()),
                 answers: Some("## Answer 1".into()),
@@ -290,6 +337,14 @@ mod tests {
             assert!(text.contains("Review only this change.") && text.contains("ask if it would fail if the behavior were wrong."), "the method is in every review task: {text}");
         }
         assert!(full.contains("This task joins the tasks 2, 3 of the plan. `git diff abc123 HEAD` shows their changes and this one together."));
+        let bounds =
+            "Look at the change of this task itself, which `git diff HEAD~1` shows. Each of these is a `must fix`, unless the ticket asks for it:\n- a new feature, such as";
+        assert!(full.contains(&format!("- two parts that disagree about behavior.\n\n{bounds}")), "{full}");
+        let end = text(TEMPLATE, &Parts { fixes: true, task: "## Task 9\n\nRun the whole.".into(), report: "Status: done".into(), ..Parts::default() });
+        assert!(
+            end.contains(&format!("A difference is a `must fix`.\n\n{bounds}")) && !end.contains("The group that this task joins"),
+            "a task that fixes the whole without a group: {end}"
+        );
         assert!(full.contains("If another task of the plan meets that part, name that task.\n\n- C4 a line\n") && full.contains("Check each one first.\n\nmust fix: x\n"));
         assert!(full.contains("Use `{REPORT}` as a name."), "a value is not filled again");
         assert!(full.contains("\n\nOther tasks or the end of the run wait for this review") && !plain.contains("wait for this review"), "{full}");

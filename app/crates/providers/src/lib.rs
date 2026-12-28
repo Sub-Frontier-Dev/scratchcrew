@@ -31,6 +31,7 @@ mod rust;
 mod tool;
 mod xml;
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -63,8 +64,15 @@ trait Provider: Sync {
     /// Where a library of [`Provider::list`] comes from, as far as its package says so.
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin>;
 
-    /// One library from its registry. None if the name does not have the form of this registry. A version
-    /// after an `@` comes in `version`, so a provider reads only the other forms of its own registry.
+    /// The name and the version in what a caller wrote, such as `name@version`. A registry with more forms
+    /// has its own reading of them.
+    fn parts<'a>(&self, text: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+        let (name, version) = at_version(text);
+        (name.into(), version)
+    }
+
+    /// One library from its registry. None if the name does not have the form of this registry. The name and
+    /// the version are those of [`Provider::parts`]. The version can have a mark, which [`exact`] compares.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>>;
 
     /// True if the public registry of an ecosystem of this provider has a library. A name from a private
@@ -93,10 +101,17 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
 }
 
 /// One library by the name that a caller wrote, with or without `@version`. Each call that takes such a
-/// name goes this way.
+/// name goes this way, so no provider can give another content than the one that a mark asks for.
 fn resolved(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-    let (name, given) = at_version(name);
-    provider.resolve(at, name, version.or(given))
+    let (name, given) = provider.parts(name);
+    let asked = version.or(given);
+    let found = provider.resolve(at, &name, asked)?;
+    if let (Some(asked), Some(found)) = (asked, &found)
+        && !exact::has_content(asked, &found.version)
+    {
+        bail!("{name} has another content here than {asked}: it is {}", found.version);
+    }
+    Ok(found)
 }
 
 /// Where one library comes from, whether the repository uses it or not.
@@ -108,7 +123,7 @@ fn one_origin(provider: &dyn Provider, at: &Place, name: &str, version: Option<&
 
 fn named_origin(provider: &dyn Provider, at: &Place, library: &Library) -> Result<Origin> {
     // The search for the documentation looks for the tag of the release.
-    let version = exact::documented(library.version.trim_end_matches("-signatures")).into();
+    let version = exact::documented(&library.version).into();
     Ok(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version, ..provider.origin(at, library)? })
 }
 

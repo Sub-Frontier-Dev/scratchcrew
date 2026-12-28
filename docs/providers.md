@@ -180,8 +180,11 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 
 Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, a .NET project file, the last build, a platform or a version catalog. If the repository names none, the provider takes the newest stable version. A library that is already on this computer needs no download.
 
+The version can have the mark that the list of libraries shows, such as `1.0-1#3f2a9c`. A version without a mark takes any content of this version. A version with a mark takes only that content.
+
 These are the rules for `resolve`. The last three hold for `related` too:
 
+- If the caller asks for a version with a mark, and you have another content or none, exit with a status other than zero. Never print another content in its place.
 - If `NAME` does not have the form of your registry, print nothing and exit with status zero. Then `scratchcrew` asks the other providers.
 - If the registry does not have the library, exit with a status other than zero and say what you tried, with the address.
 - Do not run the build tool. Read the files of the repository, and download only from the registry.

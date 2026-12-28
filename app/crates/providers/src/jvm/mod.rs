@@ -11,6 +11,7 @@ mod maven;
 mod signatures;
 mod toolchain;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -18,8 +19,9 @@ use anyhow::{Context, Result, bail};
 
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
-use super::{Place, Provider, build_failure, files, is_word, set, strings, xml};
-use scratchcrew_index::index::provider::{Library, Origin, without_mark};
+use super::exact::{of_signatures, released};
+use super::{Place, Provider, at_version, build_failure, files, is_word, set, strings, xml};
+use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
 
@@ -73,7 +75,7 @@ fn entry(at: &Coordinate) -> Library {
 
 /// A library whose signatures come from its compiled archive, as it publishes no sources.
 fn signed(library: Library, archive: &Path) -> Library {
-    Library { version: format!("{}-signatures", library.version), fetch: Some(archive.display().to_string()), signatures: true, ..library }
+    Library { version: of_signatures(&library.version), fetch: Some(archive.display().to_string()), signatures: true, ..library }
 }
 
 /// One library of the last build, for the work tree `tree`.
@@ -302,7 +304,7 @@ impl Provider for Jvm {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let version = without_mark(library.version.trim_end_matches("-signatures"));
+        let version = released(&library.version);
         // Where the group ends is not part of the name of a library.
         let Some((group, artifact)) = library.names.iter().find_map(|n| n.split_once(':')) else { return Ok(Origin::default()) };
         let wanted = Coordinate { group: group.into(), artifact: artifact.into(), version: version.into() };
@@ -319,27 +321,35 @@ impl Provider for Jvm {
         maven::is_public(name, version)
     }
 
-    /// The sources archive of one library from a Maven repository. The name is
-    /// `group:artifact[:version]`, or a short name that the last build or its platforms know, or the
-    /// id of a Gradle plugin.
+    /// The name is `group:artifact[:version]`, which can have the kind of the file after an `@`.
+    fn parts<'a>(&self, text: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+        let (name, version) = at_version(text);
+        let fields: Vec<&str> = name.split(':').collect();
+        let version = version.filter(|v| !KINDS.contains(v));
+        match fields[..] {
+            [group, artifact, given, ..] => (format!("{group}:{artifact}").into(), version.or(Some(given))),
+            _ => (name.into(), version),
+        }
+    }
+
+    /// The sources archive of one library from a Maven repository. The name is `group:artifact`, or a short
+    /// name that the last build or its platforms know, or the id of a Gradle plugin.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let fields: Vec<&str> = name.split(':').collect();
-        let asked = version.filter(|v| !KINDS.contains(v)).or(fields.get(2).copied());
-        let version = asked.map(without_mark);
+        let version = version.map(released);
         if !fields.iter().take(2).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }
         let build = Build::saved(at)?;
-        let short = fields.get(..fields.len().min(2)).unwrap_or_default().join(":");
-        let mut hits = known(at, build.as_ref(), &short)?;
+        let mut hits = known(at, build.as_ref(), name)?;
         // No repository is asked for a module of the project: its name is private. A platform of
         // the project can manage its modules, which makes them no libraries. A library of the
         // build can have the same name, and another version asks for a published library.
         let modules = || build.iter().flat_map(|b| &b.modules);
         hits.retain(|hit| !modules().any(|module| *module == hit.at));
-        if hits.is_empty() && modules().any(|module| module.is_meant_by(&short) && version.is_none_or(|v| v == module.version)) {
+        if hits.is_empty() && modules().any(|module| module.is_meant_by(name) && version.is_none_or(|v| v == module.version)) {
             bail!(
-                "{short} is a module of this project. Its code is in the repository. For a published library with that name, give group:artifact:version with the published version."
+                "{name} is a module of this project. Its code is in the repository. For a published library with that name, give group:artifact:version with the published version."
             );
         }
         let mut places = Repositories::of(at)?;
@@ -366,15 +376,10 @@ impl Provider for Jvm {
         let wanted = Coordinate { group, artifact, version };
         // No repository has an archive of this computer, or it has another one under this name.
         let own = hits.iter().filter(|h| h.at == wanted).map(|h| built(&at.tree, h, false, None)).collect::<Result<Vec<_>>>()?;
-        let found = match own.into_iter().find(|library| library.of_tree) {
-            Some(own) => own,
-            None => published(&at.tree, &mut places, &wanted, &hits)?,
-        };
-        // The caller can ask for one content with a mark in the version.
-        if let Some(asked) = asked.filter(|asked| asked.contains('#') && *asked != found.version) {
-            bail!("{wanted} has another content here than {asked}");
+        match own.into_iter().find(|library| library.of_tree) {
+            Some(own) => Ok(Some(own)),
+            None => published(&at.tree, &mut places, &wanted, &hits).map(Some),
         }
-        Ok(Some(found))
     }
 
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {

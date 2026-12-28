@@ -771,7 +771,8 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     for environment in [&environment[..], &environment[..5]] {
         assert_eq!(with_sources(environment), ["demo 1.0", "indirect 1.0"]);
     }
-    assert_eq!(resolve("ruby", &tree, &cache, &["demo@1.0#0123456789ab"], &environment).one()["version"], "1.0", "the name in the index");
+    let other = resolve("ruby", &tree, &cache, &["demo@1.0#0123456789ab"], &environment);
+    assert!(!other.ok && other.errors.contains("is not installed"), "the public gem is another content: {:?}", other.lines);
     let answer = resolve("ruby", &tree, &cache, &["demo"], &environment[..5]);
     assert_eq!(answer.read("lib/demo.rb"), "", "the copy of the server comes first");
     for version in ["1.0", "2.0"] {

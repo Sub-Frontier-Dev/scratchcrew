@@ -6,6 +6,7 @@ mod build;
 mod installed;
 mod locks;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -16,9 +17,9 @@ use toml::{Table, Value};
 use self::build::Seen;
 use self::installed::Package;
 use self::locks::{LOCKS, Project};
-use super::exact::Exact;
+use super::exact::{Exact, is_meant, only_release};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
+use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -335,21 +336,26 @@ impl Provider for Python {
         build_image::fetch(key, target, |key| build::same_package(key, target))
     }
 
+    /// A requirement such as `name==version` names a version too.
+    fn parts<'a>(&self, text: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+        let (name, version) = at_version(text);
+        let (name, pinned) = name.split_once("==").map_or((name, None), |(name, version)| (name, Some(version.trim()).filter(|v| !v.is_empty())));
+        (name.split('[').next().unwrap_or_default().trim().into(), version.or(pinned))
+    }
+
     /// The installed copy, else the archive on PyPI. The name is that on PyPI or the import name.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, pinned) = name.split_once("==").map_or((name, None), |(name, version)| (name, Some(version.trim()).filter(|v| !v.is_empty())));
-        let name = name.split('[').next().unwrap_or_default().trim();
-        let version = version.or(pinned);
         if !safe(name) {
             return Ok(None);
         }
         if let Some(seen) = known(at)? {
             let top = name.split('.').next().unwrap_or(name);
             let means = |p: &Package| p.name == plain(name) || modules(p.parts.iter().flatten().filter_map(|part| part.to_str())).iter().any(|m| m == top);
-            if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| v == p.version || v == p.exact.version)) {
+            if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| is_meant(v, &p.exact.version, |one, other| one == other))) {
                 return Ok(Some(seen.library(&at.tree, package, false)?));
             }
         }
+        only_release(name, version)?;
         if version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }

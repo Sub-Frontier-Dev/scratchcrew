@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use self::project::{LOCK, Project};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::version::Dependency;
-use super::exact::Exact;
+use super::exact::{Exact, has_content, only_release};
 use super::{Place, Provider, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
@@ -92,7 +92,12 @@ impl Trees {
 
     /// The first tree that has a wanted version of the rock counts, as for Lua.
     fn find(&self, name: &str, wanted: impl Fn(&str) -> bool) -> Option<Installed> {
-        self.own.iter().chain(&self.shared).find_map(|tree| tree.newest(name, &wanted))
+        self.each(name, wanted).next()
+    }
+
+    /// The wanted version of a rock in each tree that has one.
+    fn each(&self, name: &str, wanted: impl Fn(&str) -> bool) -> impl Iterator<Item = Installed> {
+        self.own.iter().chain(&self.shared).filter_map(move |tree| tree.newest(name, &wanted))
     }
 }
 
@@ -260,7 +265,8 @@ impl Provider for Lua {
     /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`.
     /// A version without its revision means the newest revision.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, version) = (name.to_lowercase(), version.map(plain));
+        let (name, asked) = (name.to_lowercase(), version);
+        let version = asked.map(plain);
         if !is_name(&name) {
             return Ok(None);
         }
@@ -279,9 +285,14 @@ impl Provider for Lua {
         };
         for project in &projects {
             // A rock with only compiled modules has its code in its source rock.
-            if let Some(library) = Trees::of(project)?.find(&name, fits).map(|rock| of_tree(&rock)).filter(|library| library.missing.is_none()) {
+            let is_meant = |library: &Library| library.missing.is_none() && asked.is_none_or(|asked| has_content(asked, &library.version));
+            if let Some(library) = Trees::of(project)?.each(&name, fits).map(|rock| of_tree(&rock)).find(is_meant) {
                 return Ok(Some(library));
             }
+        }
+        // The server has one file after another for a version in development, and each one has its mark.
+        if !version.is_some_and(version::moves_on) {
+            only_release(&name, asked)?;
         }
         let lua = projects.iter().find_map(Project::runtime).map(|runtime| runtime.lua);
         let version = site::version(&name, wanted.as_deref(), &needed, lua.as_deref())?;

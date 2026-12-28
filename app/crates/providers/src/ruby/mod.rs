@@ -13,12 +13,12 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
-use super::exact::{Exact, is_digest};
+use super::exact::{Exact, is_digest, is_meant, only_release, released};
 use super::{Place, Provider, files, is_word, origin, registry, strings};
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
-use scratchcrew_index::index::provider::{Library, Origin, without_mark};
+use scratchcrew_index::index::provider::{Library, Origin};
 use signatures::Signatures;
 
 pub(crate) struct Ruby;
@@ -356,9 +356,7 @@ impl Provider for Ruby {
     /// name there can be another one. An installed gem counts after the server, as nothing says
     /// where it is from.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        // The mark says which copy the index has. The gem is asked by the version of its author.
-        let version = version.map(without_mark);
-        if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
+        if !is_part(name) || version.is_some_and(|v| !is_part(released(v))) {
             return Ok(None);
         }
         let computer = Computer::look()?;
@@ -376,10 +374,10 @@ impl Provider for Ruby {
                 if !is_public {
                     refusal = Some(anyhow!("the project does not get the gem {name} from rubygems.org, and it is not installed"));
                 }
-                if version.is_some_and(|v| v != gem.version) {
+                let library = gems.library(gem);
+                if version.is_some_and(|v| !is_meant(v, &library.version, |one, other| one == other)) {
                     continue;
                 }
-                let library = gems.library(gem);
                 let has_sources = library.source.is_some();
                 if has_sources && (!is_public || gems.public_copy(gem).is_some()) {
                     return Ok(Some(library));
@@ -391,10 +389,10 @@ impl Provider for Ruby {
             }
         }
         let is_locked = locked.is_some();
-        let wanted = locked.or_else(|| version.map(String::from));
+        let wanted = locked.or_else(|| version.map(|v| released(v).to_string()));
         let served = match refusal {
             Some(refusal) if !is_locked => Err(refusal),
-            _ => from_server(at, name, wanted.as_deref()),
+            _ => only_release(name, version).and_then(|()| from_server(at, name, wanted.as_deref())),
         };
         if served.is_err() && installed.is_some() {
             return Ok(installed);

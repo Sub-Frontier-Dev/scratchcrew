@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use anyhow::{Result, bail};
 use scratchcrew_index::index::provider::without_mark;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,9 @@ use serde::{Deserialize, Serialize};
 const DIGITS: usize = 40;
 /// The digits of a commit or a checksum in a version or in the name of a folder.
 const MARK: usize = 12;
+
+/// The end of a version whose library has only signature files. It can come after the mark.
+const SIGNATURES: &str = "-signatures";
 
 /// A version that names one content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,9 +52,49 @@ impl Exact {
     }
 }
 
+/// The version of a library that has only signature files.
+pub(crate) fn of_signatures(version: &str) -> String {
+    format!("{version}{SIGNATURES}")
+}
+
+/// The version as the author of a library wrote it, without what the index adds.
+pub(crate) fn released(version: &str) -> &str {
+    without_mark(without_end(version))
+}
+
+fn without_end(version: &str) -> &str {
+    version.strip_suffix(SIGNATURES).unwrap_or(version)
+}
+
+fn mark_of(version: &str) -> Option<&str> {
+    without_end(version).split_once('#').map(|(_, mark)| mark)
+}
+
+/// True if a caller who asks for the version `asked` can get the content of the version `found`. A mark asks
+/// for one content, and a version without a mark takes any.
+pub(crate) fn has_content(asked: &str, found: &str) -> bool {
+    mark_of(asked).is_none_or(|mark| mark_of(found) == Some(mark))
+}
+
+/// True if a caller who asks for the version `asked` means the version `found`. `is_same` compares the two
+/// versions of the author, as the registry of the provider does.
+pub(crate) fn is_meant(asked: &str, found: &str, is_same: impl Fn(&str, &str) -> bool) -> bool {
+    is_same(released(asked), released(found)) && has_content(asked, found)
+}
+
+/// For a provider that found no installed library: an error if the caller asks for a version with a mark. The
+/// public registry has only releases, and its release is another content.
+pub(crate) fn only_release(name: &str, asked: Option<&str>) -> Result<()> {
+    match asked.filter(|asked| mark_of(asked).is_some()) {
+        Some(asked) => bail!("{name} {asked} is not installed, and no registry has a version with a mark after a #"),
+        None => Ok(()),
+    }
+}
+
 /// The version that the documentation of a library has: a release without its mark. The version of a branch
 /// keeps the mark, because its documentation changes with the commit.
 pub(crate) fn documented(version: &str) -> &str {
+    let version = without_end(version);
     let release = without_mark(version);
     if release.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()) { release } else { version }
 }
@@ -99,6 +143,27 @@ mod tests {
         assert_ne!(of(None, "https://one.example/b.zip", "/w"), of(None, "https://two.example/b.zip", "/w"));
         assert_ne!(of(None, "../b", "/w"), of(None, "../c", "/w"));
         assert_eq!(Exact::release("1.0.0"), Exact { version: "1.0.0".into(), of_tree: false });
+    }
+
+    #[test]
+    fn a_mark_asks_for_one_content_and_a_version_without_one_for_any() {
+        for (asked, found, meant) in [
+            ("1.0", "1.0", true),
+            ("1.0", "1.0#aaaa", true),
+            ("1.0#aaaa", "1.0#aaaa", true),
+            ("1.0#aaaa", "1.0#bbbb", false),
+            ("1.0#aaaa", "1.0", false),
+            ("1.0#", "1.0#aaaa", false),
+            ("1.0#aaaa", "2.0#aaaa", false),
+            ("1.0#aaaa-signatures", "1.0#aaaa", true),
+            ("1.0#aaaa", "1.0#aaaa-signatures", true),
+            ("1.0#aaaa-signatures", "1.0#bbbb-signatures", false),
+            ("1.0-signatures", "1.0", true),
+        ] {
+            assert_eq!(is_meant(asked, found, |one, other| one == other), meant, "{asked} {found}");
+        }
+        assert!(is_meant("v1.0#aaaa", "1.0#aaaa", |one, other| one.trim_start_matches('v') == other));
+        assert_eq!([None, Some("1.0"), Some("1.0#aaaa")].map(|asked| only_release("lib", asked).is_ok()), [true, true, false]);
     }
 
     #[test]

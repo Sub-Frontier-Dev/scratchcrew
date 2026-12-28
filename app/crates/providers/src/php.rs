@@ -13,7 +13,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
-use super::exact::{Exact, hash, is_digest, mark};
+use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, released};
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, files, is_word, numbers, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -577,13 +577,13 @@ impl Provider for Php {
         if !is_name(&name) {
             return Ok(None);
         }
-        if let Some(version) = version.filter(|v| !safe(v)) {
+        if let Some(version) = version.filter(|v| !safe(released(v))) {
             bail!("give an exact version of {name}, such as 1.2.3, not {version}");
         }
         let projects = projects(&at.tree)?;
         let mut pinned = None;
         for project in &projects {
-            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| same_version(&p.version, v))) {
+            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| is_meant(v, &p.exact(&at.tree).version, same_version))) {
                 if project.is_own(package, &at.tree) {
                     bail!("{name} is a folder of the repository, and the index has its code from there");
                 }
@@ -594,6 +594,7 @@ impl Provider for Php {
                 pinned = Some(package);
             }
         }
+        only_release(&name, version)?;
         let Some(releases) = releases(&name)? else { bail!("Packagist has no package {name}: {}", release_list(&name)) };
         let wanted = version.or(pinned.map(|p| p.version.as_str()));
         let release = match wanted {

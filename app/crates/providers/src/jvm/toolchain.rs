@@ -9,6 +9,7 @@ use regex::Regex;
 
 use super::build::Build;
 use super::{Tool, build_files, safe, sources};
+use crate::exact::of_signatures;
 use crate::{files, numbers, registry, set, strings, tool};
 use scratchcrew_index::index::provider::Library;
 
@@ -193,7 +194,7 @@ pub(crate) fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install
     let entry = |version: String| Library { ecosystem: of.name().into(), name: format!("{}-api", of.name()), version, direct: true, ..Default::default() };
     Ok(match (home, version) {
         (Some(home), Some(version)) => {
-            let library = sources(entry(format!("{version}-signatures")));
+            let library = sources(entry(of_signatures(&version)));
             Library { include: strings(&[".java"]), fetch: Some(home.join("lib").display().to_string()), ..library }
         }
         (_, version) => {

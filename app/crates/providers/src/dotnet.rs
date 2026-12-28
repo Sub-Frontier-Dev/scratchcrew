@@ -2,6 +2,7 @@
 //! project. NuGet packages hold compiled files, so the decompiler ILSpy (`ilspycmd`) writes the
 //! sources. Only with a build folder it runs `dotnet restore`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,10 +12,10 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::exact::Exact;
+use super::exact::{Exact, only_release, released};
 use super::registry::Address;
-use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
-use scratchcrew_index::index::provider::{Library, Origin, without_mark};
+use super::{Place, Provider, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
+use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_sandbox::nuget;
 
 pub(crate) struct Dotnet;
@@ -572,7 +573,7 @@ impl Provider for Dotnet {
         let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
-        let (name, version) = (library.name.to_lowercase(), without_mark(&library.version).to_lowercase());
+        let (name, version) = (library.name.to_lowercase(), released(&library.version).to_lowercase());
         let package = place(&package_folders()?, &Path::new(&name).join(&version));
         // One from nuget.org lies in the cache of this provider.
         let own = at.cache.join("nuget").join(format!("{name}.{version}"));
@@ -590,17 +591,22 @@ impl Provider for Dotnet {
         Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget_org().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
     }
 
-    /// From the package folder of NuGet, else from nuget.org. The name is `Name` or `Name/version`.
-    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+    /// NuGet itself writes `Name/version`.
+    fn parts<'a>(&self, text: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+        let (name, version) = at_version(text);
         let (name, given) = name.split_once('/').map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
-        let asked = version.or(given);
-        if !safe(name) || asked.is_some_and(|v| !safe(without_mark(v))) {
+        (name.into(), version.or(given))
+    }
+
+    /// From the package folder of NuGet, else from nuget.org.
+    fn resolve(&self, at: &Place, name: &str, asked: Option<&str>) -> Result<Option<Library>> {
+        if !safe(name) || asked.is_some_and(|v| !safe(released(v))) {
             return Ok(None);
         }
         let (projects, lower) = (projects(&at.tree)?, name.to_lowercase());
         let address = nuget_org().at(&lower);
         let version = match asked {
-            Some(asked) => without_mark(asked).to_string(),
+            Some(asked) => released(asked).to_string(),
             None => match pinned(&at.tree, name)? {
                 Some(version) => version,
                 None => {
@@ -618,14 +624,11 @@ impl Provider for Dotnet {
                 (installed, exact)
             }
             None => {
+                only_release(name, asked)?;
                 let downloaded = package(&lower, &number, &at.cache.join("nuget"))?;
                 (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::release(&version))
             }
         };
-        // The caller asks for one content, and a package of another content is another package.
-        if let Some(asked) = asked.filter(|asked| asked.contains('#') && *asked != exact.version) {
-            bail!("the package {name} {asked} is not installed");
-        }
         let entry = entry_of("nuget", name, &exact);
         // A source package ships its code as files for the project.
         let parts: Vec<PathBuf> = ["contentFiles", "src"].into_iter().map(PathBuf::from).filter(|p| folder.join(p).is_dir()).collect();

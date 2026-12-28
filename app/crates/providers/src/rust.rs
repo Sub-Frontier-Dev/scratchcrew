@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use super::exact::{Exact, is_digest};
+use super::exact::{Exact, is_digest, is_meant, only_release};
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -507,11 +507,12 @@ impl Provider for Rust {
             return Ok(None);
         }
         let mut packages = locked(&at.tree)?;
-        packages.retain(|p| p.name == name && version.is_none_or(|v| v == p.version || v == p.exact(&at.tree).version));
+        packages.retain(|p| p.name == name && version.is_none_or(|v| is_meant(v, &p.exact(&at.tree).version, |one, other| one == other)));
         let package = packages.into_iter().max_by_key(|p| numbers(&p.version));
         if let Some(package) = package.as_ref().filter(|p| !p.is_release()) {
             return library_of(&at.tree, package, false, None, &Seen::saved(at)).map(Some);
         }
+        only_release(name, version)?;
         if version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }

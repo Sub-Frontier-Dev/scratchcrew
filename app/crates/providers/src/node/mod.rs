@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::exact::Exact;
+use crate::exact::{Exact, is_meant, only_release};
 use crate::registry::{self, Address, Checksum};
 use crate::{Place, Provider, files, is_word, origin, set, strings};
 use installs::Installs;
@@ -283,11 +283,12 @@ impl Provider for Node {
             if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v)) {
                 let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
                 let exact = installs.exact(&folder, &real, name, &have, &at.tree);
-                if version.is_none_or(|wanted| wanted == have || wanted == exact.version) {
+                if version.is_none_or(|wanted| is_meant(wanted, &exact.version, |one, other| one == other)) {
                     return Ok(Some(library(name, exact, &real)));
                 }
             }
         }
+        only_release(name, version)?;
         if let Some(version) = version.filter(|v| !safe(v)) {
             bail!("give an exact version or a tag of {name}, such as 1.2.3 or latest, not {version}");
         }

@@ -209,7 +209,7 @@ pub fn run(tmp: &Path, kind: &str, id: &str, port: u16, container: u16) -> Resul
         other => bail!("no kind with ports: {other}"),
     };
     let room = crate::room::Room::of(tmp).with_context(|| format!("{} is no folder tmp of a room", tmp.display()))?;
-    let upstream = super::upstream().context("DOCKER_HOST names no socket of a container service")?;
+    let upstream = super::required()?;
     let served = async {
         let listener = match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(listener) => listener,

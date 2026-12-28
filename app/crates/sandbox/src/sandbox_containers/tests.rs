@@ -37,6 +37,52 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>, rooms: 
     }
 }
 
+#[test]
+fn the_service_is_the_named_socket_or_the_one_that_a_client_takes_by_itself() {
+    let runtime = Path::new("/run/user/7");
+    let there = |sockets: &'static [&'static str]| move |path: &Path| sockets.iter().any(|socket| Path::new(socket) == path);
+    let all: &[&str] = &["/run/docker.sock", "/var/run/docker.sock", "/run/user/7/docker.sock", "/run/user/7/podman/podman.sock", "/run/podman/podman.sock", "/x/named.sock"];
+    /// The case, the value of DOCKER_HOST, the sockets that are there, and the expected socket.
+    type Case = (&'static str, Option<&'static str>, &'static [&'static str], Option<&'static str>);
+    let cases: [Case; 12] = [
+        ("the named socket", Some("unix:///x/named.sock"), all, Some("/x/named.sock")),
+        ("a named socket that is not there", Some("unix:///x/gone.sock"), all, None),
+        ("a named socket without a full path", Some("unix://x/named.sock"), all, None),
+        ("a service on another computer", Some("tcp://10.0.0.5:2375"), all, None),
+        ("a service over ssh", Some("ssh://user@host"), all, None),
+        ("an empty variable counts as none", Some(""), all, Some("/run/docker.sock")),
+        ("no variable: Docker first", None, all, Some("/run/docker.sock")),
+        ("no variable: the other usual place of Docker", None, &["/var/run/docker.sock", "/run/podman/podman.sock"], Some("/var/run/docker.sock")),
+        ("no variable: Docker of the user", None, &["/run/user/7/docker.sock", "/run/user/7/podman/podman.sock"], Some("/run/user/7/docker.sock")),
+        ("no variable: Podman of the user before that of the system", None, &["/run/user/7/podman/podman.sock", "/run/podman/podman.sock"], Some("/run/user/7/podman/podman.sock")),
+        ("no variable: Podman of the system", None, &["/run/podman/podman.sock"], Some("/run/podman/podman.sock")),
+        ("no socket at all", None, &[], None),
+    ];
+    for (name, docker_host, sockets, expected) in cases {
+        assert_eq!(super::service(docker_host, Some(runtime), there(sockets)), expected.map(PathBuf::from), "{name}");
+    }
+    assert_eq!(super::service(None, None, there(&["/run/user/7/podman/podman.sock"])), None, "without a runtime folder, no socket of the user");
+    // A socket counts if this user may connect to it, also while no service answers there.
+    let folder = Folder::new("scratchcrew-sockets");
+    let (open, closed, file) = (folder.join("open.sock"), folder.join("closed.sock"), folder.file("plain", ""));
+    for socket in [&open, &closed] {
+        drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    }
+    std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    assert!(may_connect(&open) && !may_connect(&file) && !may_connect(&folder.join("none.sock")));
+    // The service has its real place, also where the variable names a link. A link to nothing is no service.
+    let (link, dangling) = (folder.join("link.sock"), folder.join("dangling.sock"));
+    std::os::unix::fs::symlink(&open, &link).unwrap();
+    std::os::unix::fs::symlink(folder.join("none.sock"), &dangling).unwrap();
+    let named = |socket: &Path| real_service(Some(&format!("unix://{}", socket.display())), None);
+    let real = open.canonicalize().unwrap();
+    assert_eq!((named(&open), named(&link), named(&dangling)), (Some(real.clone()), Some(real), None));
+    // A test that runs as root may write each file. Its own folder shows who it is.
+    let root = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&*folder).unwrap()) == 0;
+    assert!(root || !may_connect(&closed), "a socket without the right to write");
+    assert!(is_podman(Path::new("/run/user/7/podman/podman.sock")) && !is_podman(Path::new("/run/docker.sock")) && !is_podman(Path::new("/x/not-podman.sock.d")));
+}
+
 /// A service that gives the same answer to each call.
 async fn answering(listener: UnixListener, status: &'static str, answer: &'static str) {
     loop {

@@ -43,9 +43,6 @@ pub fn start_failure(status: i32, output: &str) -> Option<&str> {
     failure_in(output).filter(|_| status == CANNOT_START)
 }
 
-/// The usual places of the sockets of container services, which no command reaches without `containers`.
-const CONTAINER_SOCKETS: [&str; 3] = ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"];
-
 /// The variable that the runner gives each command in the sandbox, and no process outside it, so
 /// that scratchcrew knows it runs there.
 pub const IN_SANDBOX: &str = "SCRATCHCREW_IN_SANDBOX";
@@ -58,10 +55,11 @@ pub struct Host {
     pub room: Option<Room>,
     /// The room of only the container socket of a worker that reads, from SCRATCHCREW_CONTAINER_ROOM.
     pub container_room: Option<Room>,
-    pub docker_host: Option<String>,
     pub container_host: Option<String>,
     pub runtime: Option<PathBuf>,
-    /// The sockets of `CONTAINER_SOCKETS` that exist, each once, with links followed.
+    /// The socket of the container service (`sandbox_containers::upstream`).
+    pub service: Option<PathBuf>,
+    /// The sockets of `sandbox_containers::SYSTEM_SOCKETS` that exist, each once, with links followed.
     pub sockets: Vec<PathBuf>,
     pub podman_socket: bool,
     pub own_containers: Option<PathBuf>,
@@ -72,11 +70,10 @@ impl Host {
     /// The host of the command. An SCRATCHCREW_TMP that is no folder `tmp` of a room is an error, as the
     /// runner would have no place for the folders of the worker that its commands cannot change.
     pub fn from_env(inputs: &crate::sandbox::Inputs) -> Result<Host> {
-        let docker_host = var("DOCKER_HOST");
-        let socket = docker_host.as_deref().and_then(|h| h.strip_prefix("unix://"));
-        let podman_socket = socket.is_some_and(|s| s.ends_with("podman.sock") && is_socket(Path::new(s)));
+        let service = crate::sandbox_containers::upstream();
+        let podman_socket = service.as_ref().is_some_and(|socket| crate::sandbox_containers::is_podman(socket));
         let mut sockets: Vec<PathBuf> = Vec::new();
-        for path in CONTAINER_SOCKETS.iter().map(Path::new).filter(|p| is_socket(p)) {
+        for path in crate::sandbox_containers::SYSTEM_SOCKETS.iter().map(Path::new).filter(|p| is_socket(p)) {
             let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
             if !sockets.contains(&real) {
                 sockets.push(real);
@@ -99,9 +96,9 @@ impl Host {
             own_containers,
             room,
             container_room,
-            docker_host,
             container_host: var("CONTAINER_HOST"),
             runtime: var("XDG_RUNTIME_DIR").map(PathBuf::from),
+            service,
             sockets,
             podman_socket,
             unset: var("SCRATCHCREW_SANDBOX_UNSET").map(|l| l.split(':').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
@@ -180,48 +177,43 @@ impl Plan {
         }
     }
 
-    /// The sockets of container services. A container can reach every file of the user, so they
-    /// come in only on request, and a read-only mount does not stop a connection to a socket.
+    /// The sockets of container services. A container can reach every file of the user, so the
+    /// service comes in only on request, and only through the socket of the room of the command,
+    /// which lets it change only its own containers. That socket stands at the place of the socket
+    /// of the service. Each other socket is covered, because a read-only mount does not stop a
+    /// connection to a socket. A command without the request, without a service on this computer
+    /// or without the socket of a room gets none.
     fn containers(&mut self, view: &View, host: &Host, mode: Mode) {
-        if view.containers {
-            let socket = host.docker_host.as_deref().and_then(|h| h.strip_prefix("unix://"));
-            match (socket, &host.own_containers) {
-                // A command with the socket of its room reaches the service only through it, so it changes only
-                // its own containers. The other sockets of container services stay covered.
-                (Some(socket), Some(own)) => {
-                    for other in host.sockets.iter().filter(|s| s.as_path() != Path::new(socket)) {
-                        self.path("--ro-bind", Path::new("/dev/null"), other);
-                    }
-                    self.path("--bind", own, Path::new(socket));
-                }
-                // A worker that writes without the socket of its room gets none.
-                (Some(_), None) if mode == Mode::Write && host.room.is_some() => {
-                    for other in &host.sockets {
-                        self.path("--ro-bind", Path::new("/dev/null"), other);
-                    }
-                }
-                (Some(socket), None) => self.push(&["--ro-bind-try", socket, socket]),
-                (None, _) => {}
-            }
-            // Podman keeps a folder of its own, in the room of the socket that it uses.
-            let room = host.room.as_ref().or(host.container_room.as_ref());
-            if let (Some(_), None, true, Some(room), Some(runtime)) = (&host.own_containers, &host.container_host, host.podman_socket, room, &host.runtime) {
-                self.folders.push(room.libpod.clone());
-                self.path("--bind", &room.libpod, &runtime.join("libpod"));
-                self.push(&["--setenv", "CONTAINER_HOST", host.docker_host.as_deref().unwrap_or_default()]);
-                // The home of a worker that only reads is empty and cannot be written, and the
-                // podman program gives up without a folder of settings: it gets one of its room.
-                if mode == Mode::Read {
-                    self.folders.push(room.config.clone());
-                    self.path("--bind", &room.config, &room.config);
-                    self.push(&["--setenv", "XDG_CONFIG_HOME", &room.config.display().to_string()]);
-                }
+        let service = host.service.as_deref().filter(|_| view.containers);
+        let (Some(socket), Some(own)) = (service, &host.own_containers) else {
+            self.push(&["--unsetenv", "DOCKER_HOST", "--unsetenv", "CONTAINER_HOST"]);
+            // The service can have its socket at a place of its own, which the variable named.
+            for socket in host.sockets.iter().chain(host.service.iter().filter(|service| !host.sockets.contains(service))) {
+                self.path("--ro-bind", Path::new("/dev/null"), socket);
             }
             return;
+        };
+        for other in host.sockets.iter().filter(|s| s.as_path() != socket) {
+            self.path("--ro-bind", Path::new("/dev/null"), other);
         }
-        self.push(&["--unsetenv", "DOCKER_HOST", "--unsetenv", "CONTAINER_HOST"]);
-        for socket in &host.sockets {
-            self.path("--ro-bind", Path::new("/dev/null"), socket);
+        self.path("--bind", own, socket);
+        // The place has no link in it, where the variable of the user can name one, and a client
+        // finds a socket of the user only by this variable.
+        let address = format!("unix://{}", socket.display());
+        self.push(&["--setenv", "DOCKER_HOST", &address]);
+        // Podman keeps a folder of its own, in the room of the socket that it uses.
+        let room = host.room.as_ref().or(host.container_room.as_ref());
+        if let (None, true, Some(room), Some(runtime)) = (&host.container_host, host.podman_socket, room, &host.runtime) {
+            self.folders.push(room.libpod.clone());
+            self.path("--bind", &room.libpod, &runtime.join("libpod"));
+            self.push(&["--setenv", "CONTAINER_HOST", &address]);
+            // The home of a worker that only reads is empty and cannot be written, and the
+            // podman program gives up without a folder of settings: it gets one of its room.
+            if mode == Mode::Read {
+                self.folders.push(room.config.clone());
+                self.path("--bind", &room.config, &room.config);
+                self.push(&["--setenv", "XDG_CONFIG_HOME", &room.config.display().to_string()]);
+            }
         }
     }
 
@@ -686,26 +678,31 @@ mod tests {
     }
 
     #[test]
-    fn the_socket_of_a_container_service_comes_in_only_on_request_and_podman_keeps_a_folder_only_for_a_writer() {
-        let socket = "unix:///run/user/1/podman/podman.sock";
-        let host = Host { docker_host: Some(socket.into()), podman_socket: true, runtime: Some("/run/user/1".into()), ..host() };
+    fn the_socket_of_a_container_service_comes_in_only_on_request_and_only_through_the_socket_of_a_room() {
+        let service = Some(PathBuf::from("/run/user/1/podman/podman.sock"));
+        let host = Host { service, podman_socket: true, runtime: Some("/run/user/1".into()), ..host() };
         let view = View { containers: true, ..View::default() };
+        let none = "--unsetenv DOCKER_HOST --unsetenv CONTAINER_HOST --ro-bind /dev/null /run/docker.sock";
         // A worker that writes reaches the service only through the socket of its room, at the place
-        // of the socket of the service, and without that socket not at all. The other sockets of
-        // container services stay covered.
+        // of the socket of the service. The other sockets of container services stay covered.
         let own = Host { own_containers: Some("/r/c.sock".into()), ..host.clone() };
         let writes = plan(&view, &own, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
-        assert!(writes.contains("--ro-bind /dev/null /run/docker.sock --bind /r/c.sock /run/user/1/podman/podman.sock --bind /r/libpod /run/user/1/libpod --setenv CONTAINER_HOST unix:///run/user/1/podman/podman.sock"), "{writes}");
+        let through_room = "--ro-bind /dev/null /run/docker.sock --bind /r/c.sock /run/user/1/podman/podman.sock --setenv DOCKER_HOST unix:///run/user/1/podman/podman.sock";
+        assert!(writes.contains(&format!("{through_room} --bind /r/libpod /run/user/1/libpod --setenv CONTAINER_HOST unix:///run/user/1/podman/podman.sock")), "{writes}");
+        // Without the socket of a room, no command gets the service, also not one that only reads.
         let without = plan(&view, &host, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
-        assert!(!without.contains("--bind /r/c.sock") && !without.contains("--ro-bind-try /run/user/1/podman/podman.sock"), "{without}");
+        let covered = format!("{none} --ro-bind /dev/null /run/user/1/podman/podman.sock");
+        assert!(without.contains(&covered) && !without.contains("--setenv DOCKER_HOST"), "{without}");
         let reads = plan(&view, &Host { room: None, ..host.clone() }, &args("--tmpfs /tmp -- ls")).args.join(" ");
-        assert!(reads.contains("--ro-bind-try /run/user/1/podman/podman.sock") && !reads.contains("libpod"), "{reads}");
+        assert!(reads.contains(&covered) && !reads.contains("--setenv DOCKER_HOST") && !reads.contains("libpod"), "{reads}");
         // A worker that reads, with the room of its container socket, reaches the service only
         // through that socket too, and podman keeps its folder there.
         let reader = Host { room: None, container_room: Room::of(Path::new("/c/tmp")), own_containers: Some("/c/c.sock".into()), ..host.clone() };
         let reads = plan(&view, &reader, &args("--tmpfs /tmp -- ls")).args.join(" ");
-        assert!(reads.contains("--ro-bind /dev/null /run/docker.sock --bind /c/c.sock /run/user/1/podman/podman.sock --bind /c/libpod /run/user/1/libpod"), "{reads}");
-        assert!(!reads.contains("--ro-bind-try /run/user/1/podman/podman.sock"), "{reads}");
+        assert!(
+            reads.contains("--ro-bind /dev/null /run/docker.sock --bind /c/c.sock /run/user/1/podman/podman.sock") && reads.contains("--bind /c/libpod /run/user/1/libpod"),
+            "{reads}"
+        );
         // The runtime folder is hidden, and so empty and read-only for a reader: the socket and the
         // folder of podman get their places in it before it becomes read-only, as bwrap makes no
         // place in a read-only folder.
@@ -716,8 +713,38 @@ mod tests {
         assert!(at("--bind", "/c/c.sock") < read_only && at("--bind", "/c/libpod") < read_only, "{reads:?}");
         assert!(at("--bind", "/c/config") < read_only && at("--setenv", "XDG_CONFIG_HOME") > 0, "podman gets a folder of settings: {reads:?}");
         // A CONTAINER_HOST of the user wins, so podman needs no folder.
-        let own = plan(&view, &Host { container_host: Some("ssh://x".into()), ..host.clone() }, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
-        assert!(!own.contains("libpod"), "{own}");
+        let own = plan(&view, &Host { container_host: Some("ssh://x".into()), ..own.clone() }, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(own.contains("--bind /r/c.sock") && !own.contains("libpod"), "{own}");
+    }
+
+    #[test]
+    fn the_socket_of_a_room_stands_in_front_of_the_service_also_without_the_variable() {
+        let view = View { containers: true, ..View::default() };
+        let line = |host: &Host| plan(&view, host, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        // The user set no DOCKER_HOST, and the service is the socket of Docker. The commands reach
+        // it only through the socket of their room, and learn its place.
+        let docker = Host { service: Some("/run/docker.sock".into()), own_containers: Some("/r/c.sock".into()), ..host() };
+        let found = line(&docker);
+        assert!(found.contains("--bind /r/c.sock /run/docker.sock --setenv DOCKER_HOST unix:///run/docker.sock"), "{found}");
+        assert!(!found.contains("--ro-bind /dev/null /run/docker.sock") && !found.contains("--unsetenv DOCKER_HOST"), "{found}");
+        // A service of the user in the runtime folder: the socket of Docker of the system stays covered.
+        let podman = Host { service: Some("/run/user/1/podman/podman.sock".into()), podman_socket: true, runtime: Some("/run/user/1".into()), ..docker.clone() };
+        let found = line(&podman);
+        assert!(
+            found.contains("--ro-bind /dev/null /run/docker.sock --bind /r/c.sock /run/user/1/podman/podman.sock --setenv DOCKER_HOST unix:///run/user/1/podman/podman.sock"),
+            "{found}"
+        );
+        assert!(found.contains("--setenv CONTAINER_HOST unix:///run/user/1/podman/podman.sock"), "{found}");
+        // No service on this computer, such as a DOCKER_HOST that names another computer: the role
+        // gets none, as a role without the request.
+        let elsewhere = Host { service: None, own_containers: None, ..host() };
+        let found = line(&elsewhere);
+        assert!(found.contains("--unsetenv DOCKER_HOST --unsetenv CONTAINER_HOST --ro-bind /dev/null /run/docker.sock"), "{found}");
+        assert_eq!(found, plan(&View::default(), &elsewhere, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" "));
+        // A role without the request does not reach a service whose socket is at a place of its own.
+        let own_place = Host { service: Some("/srv/docker.sock".into()), ..host() };
+        let found = plan(&View::default(), &own_place, &args("--tmpfs /tmp --bind /w /w -- ls")).args.join(" ");
+        assert!(found.contains("--ro-bind /dev/null /run/docker.sock --ro-bind /dev/null /srv/docker.sock"), "{found}");
     }
 
     #[test]

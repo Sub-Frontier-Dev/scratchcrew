@@ -10,7 +10,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::index::notes::{Answer, Input, command_of};
+use crate::index::commands::command_of;
+use crate::index::notes::{Answer, Input};
 
 /// The file of the signs, in the folder of the harness files.
 const SIGNS: &str = "web-signs.toml";

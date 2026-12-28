@@ -11,6 +11,7 @@ mod bring;
 mod build_files;
 mod catalog;
 pub mod clean;
+pub mod commands;
 mod comments;
 pub mod copy;
 pub mod gaps;

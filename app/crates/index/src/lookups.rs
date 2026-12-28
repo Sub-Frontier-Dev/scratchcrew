@@ -15,7 +15,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::index::notes::{Answer, Input, mcp_tool, reads_by_hand, uses_index};
+use crate::index::commands::{mcp_tool, reads_by_hand, uses_index};
+use crate::index::notes::{Answer, Input};
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_sandbox::cache_layout::Copy;
 

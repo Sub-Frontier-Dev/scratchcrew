@@ -490,7 +490,8 @@ impl View {
     }
 }
 
-pub(crate) fn absolute(path: &Path) -> PathBuf {
+/// The full path without `.` and `..`, by its text alone: no link is resolved.
+pub fn absolute(path: &Path) -> PathBuf {
     let full = if path.is_absolute() { path.to_path_buf() } else { env::current_dir().unwrap_or_default().join(path) };
     let mut out = PathBuf::new();
     for part in full.components() {

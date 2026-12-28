@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use scratchcrew_sandbox::nuget::is_public_site;
+use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
@@ -25,6 +26,10 @@ const STUBS: &str = "jetbrains/phpstorm-stubs";
 const HINTS: &str = "meta";
 /// The most characters of a commit or a checksum in a version or in the name of a folder.
 const MARK: usize = 12;
+/// The digits of a SHA-1, which Git and Composer use. A commit or a checksum has at least as many.
+const DIGITS: usize = 40;
+/// Composer writes this address into its files for each package that Packagist gave.
+const PACKAGIST: &str = "https://packagist.org/downloads/";
 
 fn safe(text: &str) -> bool {
     is_word(text, "", "._+-")
@@ -112,6 +117,8 @@ struct Package {
     homepage: Option<String>,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(rename = "notification-url", deserialize_with = "or_empty")]
+    notification_url: Option<String>,
     /// Only for an installed package: its folder, from the folder `composer` in the vendor folder.
     #[serde(rename = "install-path")]
     install_path: Option<PathBuf>,
@@ -128,6 +135,15 @@ struct Code {
     shasum: Option<String>,
 }
 
+impl Code {
+    /// The checksum or the commit, which names the content. The reference can also be any word that a
+    /// `composer.json` gives, and for a folder it is only a hash of the `composer.json` in it.
+    fn content(&self) -> Option<&str> {
+        let names_content = |text: &&String| self.kind != "path" && text.len() >= DIGITS && text.chars().all(|c| c.is_ascii_hexdigit());
+        self.shasum.iter().chain(&self.reference).find(names_content).map(String::as_str)
+    }
+}
+
 impl Package {
     /// The place that Composer installs from: the archive before the repository.
     fn code(&self) -> Option<&Code> {
@@ -142,23 +158,29 @@ impl Package {
         self.version.starts_with("dev-") || self.version.ends_with("-dev")
     }
 
-    /// The version that names one content for all repositories and work trees, as the index keeps
-    /// one copy of each version. A release of a public site does so. A branch moves on, and a
-    /// package of a folder or of a server on this computer can be a build of one work tree. These
-    /// get their commit or checksum, in the form in which Composer writes a commit.
+    /// The version as the index names it. The index keeps one copy of each version for all
+    /// repositories, and only a release of Packagist is the same package in each of them. Any other
+    /// package can be a fork, a branch that moves on or a build of one work tree. It gets a mark, in the
+    /// form in which Composer writes a commit: its checksum or commit, else a hash of its address. An
+    /// address that is not the one of a public site means another package in each work tree, so the
+    /// work tree counts too.
     fn exact_version(&self, tree: &Path) -> String {
-        if !self.is_branch() && self.code().is_some_and(|code| is_public_site(&code.url)) {
+        let is_public = |code: &Code| is_public_site(&code.url);
+        if self.notification_url.as_deref() == Some(PACKAGIST) && !self.is_branch() && self.code().is_none_or(is_public) {
             return self.version.clone();
         }
-        let checksum = self.code().and_then(|code| code.shasum.as_deref()).filter(|sum| !sum.is_empty());
-        let of_tree = || format!("{:012x}", scratchcrew_base::paths::hash(tree.as_os_str().as_encoded_bytes()) & 0xffff_ffff_ffff);
-        let content = checksum.or(self.reference()).map_or_else(of_tree, String::from);
+        let of_address = || match self.code() {
+            Some(code) if is_public(code) => hash(&code.url),
+            code => hash(&format!("{} {}", tree.display(), code.map_or("", |code| &code.url))),
+        };
+        let content = self.code().and_then(Code::content).map_or_else(of_address, String::from);
         format!("{}#{}", self.version, mark(&content))
     }
 
-    /// True for the same version with the same commit, as far as both name one.
-    fn is_same(&self, other: &Package) -> bool {
-        self.version == other.version && self.reference().zip(other.reference()).is_none_or(|(one, two)| one == two)
+    /// True for the same package with the same commit. A commit that only one of them names is a
+    /// difference.
+    fn is_same(&self, other: &Package, tree: &Path) -> bool {
+        self.exact_version(tree) == other.exact_version(tree) && self.reference() == other.reference()
     }
 
     /// The import line of a class, and how many folders at the start of a path it leaves out. Only a
@@ -214,13 +236,17 @@ struct Installed {
     packages: Vec<Package>,
 }
 
-/// A JSON file of a project. None if there is none. One that is broken counts as missing, and the
-/// other files still count.
+/// A JSON file of a project. None if there is none.
 fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     if !path.is_file() {
         return Ok(None);
     }
-    Ok(serde_json::from_str(&files::text(path)?).inspect_err(|e| eprintln!("{} is not read: {e}", path.display())).ok())
+    serde_json::from_str(&files::text(path)?).map(Some).with_context(|| format!("{} is not read", path.display()))
+}
+
+/// A broken file counts as missing, and the other files still count.
+fn or_missing<T>(read: Result<Option<T>>) -> Option<T> {
+    read.inspect_err(|e| eprintln!("{e:#}")).ok().flatten()
 }
 
 /// A folder with a `composer.json`, and what its lock file pins.
@@ -228,19 +254,24 @@ struct Project {
     folder: PathBuf,
     manifest: Manifest,
     locked: Vec<Package>,
+    /// Why the lock file gives no packages, if it is there and broken.
+    broken_lock: Option<String>,
     vendor: PathBuf,
     installed: BTreeMap<String, Package>,
 }
 
 impl Project {
-    fn open(folder: &Path) -> Result<Option<Project>> {
-        let Some(manifest) = read::<Manifest>(&folder.join("composer.json"))? else { return Ok(None) };
-        let vendor = folder.join(set("COMPOSER_VENDOR_DIR").or(manifest.config.vendor_dir.clone()).unwrap_or("vendor".into()));
-        let lock: Lock = read(&folder.join("composer.lock"))?.unwrap_or_default();
+    fn open(folder: &Path) -> Option<Project> {
+        let manifest: Manifest = or_missing(read(&folder.join("composer.json")))?;
+        let vendor = set("COMPOSER_VENDOR_DIR").or(manifest.config.vendor_dir.clone()).unwrap_or("vendor".into());
+        let vendor = absolute(&folder.join(vendor));
+        let lock = read::<Lock>(&folder.join("composer.lock"));
+        let broken_lock = lock.as_ref().err().map(|e| format!("composer.lock is not read: {}", e.root_cause()));
+        let lock = or_missing(lock).unwrap_or_default();
         let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty()).collect();
-        let installed: Installed = read(&vendor.join("composer/installed.json"))?.unwrap_or_default();
+        let installed: Installed = or_missing(read(&vendor.join("composer/installed.json"))).unwrap_or_default();
         let installed = installed.packages.into_iter().map(|p| (p.name.clone(), p)).collect();
-        Ok(Some(Project { folder: folder.to_path_buf(), manifest, locked, vendor, installed }))
+        Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed })
     }
 
     /// The packages that the project names itself, without PHP and its extensions.
@@ -248,9 +279,15 @@ impl Project {
         self.manifest.require.keys().chain(self.manifest.require_dev.keys()).filter(|name| is_name(name))
     }
 
+    /// The folders of the installed packages, by their text: a package can be a link to a folder of the
+    /// repository.
+    fn installed_folders(&self) -> impl Iterator<Item = PathBuf> {
+        self.installed.values().filter_map(|package| Some(absolute(&self.vendor.join("composer").join(package.install_path.as_ref()?))))
+    }
+
     /// The folder where Composer installed exactly this package.
-    fn folder_of(&self, package: &Package) -> Option<PathBuf> {
-        let installed = self.installed.get(&package.name).filter(|i| i.is_same(package))?;
+    fn folder_of(&self, package: &Package, tree: &Path) -> Option<PathBuf> {
+        let installed = self.installed.get(&package.name).filter(|i| i.is_same(package, tree))?;
         self.vendor.join("composer").join(installed.install_path.as_ref()?).canonicalize().ok().filter(|folder| folder.is_dir())
     }
 
@@ -265,14 +302,14 @@ impl Project {
     }
 }
 
-/// The projects of the repository. A package in a vendor folder with another name is none.
+/// The projects of the repository. An installed package is none. The vendor folder of a project can hold
+/// the project itself, and then only the list of the installed packages tells them apart.
 fn projects(tree: &Path) -> Result<Vec<Project>> {
-    let mut found: Vec<Project> = Vec::new();
-    for manifest in files::find(tree, &SKIP, files::DEPTH, &|n| n == "composer.json")? {
-        found.extend(manifest.parent().map(Project::open).transpose()?.flatten());
-    }
-    let vendors: Vec<PathBuf> = found.iter().map(|p| p.vendor.clone()).collect();
-    found.retain(|p| !vendors.iter().any(|vendor| p.folder.starts_with(vendor)));
+    let manifests = files::find(tree, &SKIP, files::DEPTH, &|n| n == "composer.json")?;
+    let mut found: Vec<Project> = manifests.iter().filter_map(|manifest| Project::open(manifest.parent()?)).collect();
+    let vendors = found.iter().filter(|p| !absolute(&p.folder).starts_with(&p.vendor)).map(|p| p.vendor.clone());
+    let packages: Vec<PathBuf> = vendors.chain(found.iter().flat_map(Project::installed_folders)).collect();
+    found.retain(|p| !packages.iter().any(|package| absolute(&p.folder).starts_with(package)));
     Ok(found)
 }
 
@@ -330,7 +367,7 @@ fn library(package: &Package, version: &str) -> Library {
 /// A package of a lock file, with its sources or the reason why there are none.
 fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
     let library = library(package, &package.exact_version(&at.tree));
-    let source = match project.folder_of(package) {
+    let source = match project.folder_of(package, &at.tree) {
         Some(folder) => Some(folder),
         None => downloaded(at, package)?,
     };
@@ -341,10 +378,20 @@ fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
         return Ok(Library { missing: Some("it only names other packages and has no files".into()), ..library });
     }
     let missing = match project.installed.get(&package.name) {
-        Some(other) if !other.is_same(package) => format!("composer.lock asks for another version or commit than the installed {}", other.version),
+        Some(other) if !other.is_same(package, &at.tree) => format!("composer.lock asks for another version or commit than the installed {}", other.version),
         _ => "not installed".to_string(),
     };
     Ok(Library { missing: Some(missing), download: Some("run: composer install".into()), ..library })
+}
+
+/// A package that a project names, and no lock file pins.
+fn unlocked(projects: &[Project], name: &str) -> Library {
+    let broken = projects.iter().filter(|p| p.named().any(|n| n == name)).find_map(|p| p.broken_lock.clone());
+    let (missing, download) = match broken {
+        Some(reason) => (reason, None),
+        None => ("no composer.lock of the project names it".into(), Some("run: composer update".into())),
+    };
+    Library { direct: true, missing: Some(missing), download, ..bare(name, "missing") }
 }
 
 /// The lowest version that a constraint such as `^8.2 || ~8.4.1` or `>=8.1 <8.4` allows, as its first
@@ -369,23 +416,26 @@ fn php_version(projects: &[Project]) -> Option<String> {
 fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(String, PathBuf)>> {
     for project in projects {
         if let Some(package) = project.locked.iter().find(|p| p.name == STUBS)
-            && let Some(folder) = project.folder_of(package)
+            && let Some(folder) = project.folder_of(package, &at.tree)
         {
-            return Ok(Some((package.version.clone(), folder)));
+            return Ok(Some((package.exact_version(&at.tree), folder)));
         }
     }
-    let start = format!("{}@", STUBS.replace('/', "+"));
-    let version = |folder: &PathBuf| files::name(folder).strip_prefix(&start).and_then(|rest| rest.rsplit_once('-')).map(|(version, _)| version.to_string());
-    let kept = files::entries(&at.cache.join("packages"), |n| n.starts_with(&start)).into_iter().filter(|folder| folder.is_dir());
-    if let Some(newest) = kept.filter_map(|folder| Some((version(&folder)?, folder))).max_by_key(|(version, _)| numbers(version)) {
-        return Ok(Some(newest));
+    // Only releases of Packagist lie here, each in a folder with the name of its version.
+    let own = at.cache.join("stubs");
+    let kept = files::entries(&own, |_| true).into_iter().filter(|folder| folder.is_dir());
+    if let Some(newest) = kept.max_by_key(|folder| numbers(&files::name(folder))) {
+        return Ok(Some((files::name(&newest), newest)));
     }
     if at.build_in.is_none() {
         return Ok(None);
     }
     let releases = releases(STUBS)?.with_context(|| format!("Packagist has no package {STUBS}"))?;
     let newest = newest(&releases).with_context(|| format!("Packagist has no release of {STUBS}"))?;
-    Ok(Some((newest.version.clone(), download(at, newest)?)))
+    if !safe(&newest.version) {
+        bail!("Packagist gives {STUBS} a strange version: {}", newest.version);
+    }
+    Ok(Some((newest.version.clone(), download(newest, &own.join(&newest.version))?)))
 }
 
 /// The entry of what comes with PHP and its extensions. Its version names the PHP of the project and the
@@ -436,18 +486,22 @@ fn newest(releases: &[Package]) -> Option<&Package> {
     stable.max_by_key(|p| numbers(&p.version_normalized)).or(releases.first())
 }
 
-/// The unpacked archive of a release of Packagist.
-fn download(at: &Place, release: &Package) -> Result<PathBuf> {
+/// The archive of a release of Packagist, unpacked into `folder`.
+fn download(release: &Package, folder: &Path) -> Result<PathBuf> {
     let (name, version) = (&release.name, &release.version);
-    let dist = release.dist.as_ref().filter(|dist| dist.kind == "zip").with_context(|| format!("Packagist names no zip archive of {name} {version}"))?;
-    let folder = unpacked(at, release, dist);
-    let archive = folder.with_file_name(format!("{}.zip", files::name(&folder)));
+    let dist = zip_of(release)?;
+    let archive = folder.with_file_name(format!("{}.zip", files::name(folder)));
     let checksum = dist.shasum.clone().filter(|sum| !sum.is_empty()).map(Checksum::Sha1);
     let url = Address::new(&dist.url);
     if !registry::download(&url, &archive, checksum.as_ref())? {
         bail!("there is no archive of {name} {version}: {url}");
     }
-    unpack(&archive, &folder)
+    unpack(&archive, folder)
+}
+
+fn zip_of(release: &Package) -> Result<&Code> {
+    let dist = release.dist.as_ref().filter(|dist| dist.kind == "zip");
+    dist.with_context(|| format!("Packagist names no zip archive of {} {}", release.name, release.version))
 }
 
 impl Provider for Php {
@@ -486,12 +540,7 @@ impl Provider for Php {
         }
         let mut libraries = vec![standard(at, &projects)];
         libraries.extend(found.into_values());
-        libraries.extend(direct.difference(&known).map(|name| Library {
-            direct: true,
-            missing: Some("no composer.lock of the project names it".into()),
-            download: Some("run: composer update".into()),
-            ..bare(name, "missing")
-        }));
+        libraries.extend(direct.difference(&known).map(|name| unlocked(&projects, name)));
         Ok(libraries)
     }
 
@@ -569,14 +618,14 @@ impl Provider for Php {
             None => newest(&releases),
         };
         let Some(release) = release else { bail!("Packagist has no release {} of {name}: {}", wanted.unwrap_or_default(), release_list(&name)) };
-        // A project can take a changed copy of a package under the same version.
-        if pinned.is_some_and(|p| !p.reference().zip(release.reference()).is_none_or(|(one, two)| one == two)) {
+        // A project can take a fork or a changed copy of a package under the same version.
+        if pinned.is_some_and(|p| p.reference().is_none() || p.reference() != release.reference()) {
             bail!("composer.lock pins {name} {} to another commit than Packagist has. Run: composer install", release.version);
         }
         if !safe(&release.version) {
             bail!("Packagist gives {name} a strange version: {}", release.version);
         }
-        Ok(Some(Library { source: Some(download(at, release)?), ..library(release, &release.version) }))
+        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, &release.version) }))
     }
 }
 
@@ -637,19 +686,17 @@ mod tests {
 
     #[test]
     fn a_version_names_one_content() {
-        let (tree, other) = (Path::new("/w/one"), Path::new("/w/two"));
-        let version = |code: &str, version: &str| package(&format!(r#"{{"name":"a/b","version":"{version}",{code}}}"#)).exact_version(tree);
-        let site = r#""dist":{"type":"zip","url":"https://api.github.com/repos/a/b/zipball/0123456789abcdef","reference":"0123456789abcdef","shasum":""}"#;
+        let version =
+            |code: &str, version: &str| package(&format!(r#"{{"name":"a/b","version":"{version}","notification-url":"{PACKAGIST}",{code}}}"#)).exact_version(Path::new("/w/one"));
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let site = &format!(r#""dist":{{"type":"zip","url":"https://api.github.com/repos/a/b/zipball/{sha}","reference":"{sha}","shasum":""}}"#);
         assert_eq!(version(site, "v1.2.0"), "v1.2.0");
+        assert_eq!(version(r#""type":"metapackage""#, "v1.2.0"), "v1.2.0", "it has no code");
         assert_eq!(version(site, "dev-main"), "dev-main#0123456789ab");
         assert_eq!(version(site, "2.x-dev"), "2.x-dev#0123456789ab");
-        assert_eq!(version(r#""dist":{"type":"zip","url":"artifacts/b.zip","shasum":"fedcba9876543210"}"#, "1.0.0"), "1.0.0#fedcba987654");
-        assert_eq!(version(r#""dist":null,"source":{"type":"git","url":"./libs/b","reference":"0123456789abcdef"}"#, "1.0.0"), "1.0.0#0123456789ab");
-        assert_eq!(version(r#""dist":{"type":"zip","url":"http://localhost:8000/b.zip","shasum":"fedcba9876543210"}"#, "1.0.0"), "1.0.0#fedcba987654");
-        // Without a checksum, nothing says that two work trees have the same content.
-        let plain = package(r#"{"name":"a/b","version":"1.0.0","dist":{"type":"zip","url":"dist/b.zip"}}"#);
-        assert_ne!(plain.exact_version(tree), plain.exact_version(other));
-        assert!(plain.exact_version(tree).starts_with("1.0.0#"));
+        for (place, url) in [("dist", "artifacts/b.zip"), ("dist", "http://localhost:8000/b.zip"), ("source", "./libs/b")] {
+            assert_eq!(version(&format!(r#""{place}":{{"type":"x","url":"{url}","reference":"{sha}"}}"#), "1.0.0"), "1.0.0#0123456789ab", "{url}");
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 mod build;
 mod compiler;
+mod content;
 mod database;
 mod fetched;
 mod pkgconfig;
@@ -52,6 +53,8 @@ struct Project {
     build_files: Vec<PathBuf>,
     wraps: Vec<PathBuf>,
     databases: Vec<PathBuf>,
+    /// The configured build folders of CMake.
+    builds: Vec<PathBuf>,
     /// The code and the headers of the project itself.
     sources: Vec<PathBuf>,
 }
@@ -59,21 +62,22 @@ struct Project {
 impl Project {
     /// None for a project in another language: it has no build file of C or C++, or no code.
     fn of(tree: &Path) -> Result<Option<Project>> {
-        let found = files::find(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == "CMakeCache.txt")?;
+        let found = files::find(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == fetched::CACHE)?;
         let named = |name: &str| found.iter().filter(|path| files::name(path) == name).cloned().collect::<Vec<_>>();
         let mut databases = named(database::NAME);
         // Many projects have a link at the root to the file in the build folder.
         databases.extend(tree.join(database::NAME).canonicalize().ok().filter(|path| path.is_file() && !databases.contains(path)));
         let wraps: Vec<PathBuf> = found.iter().filter(|path| path.extension().is_some_and(|end| end == "wrap")).cloned().collect();
         let mut foreign: Vec<PathBuf> = fetched::of_meson(&wraps)?.into_iter().map(|library| library.source).collect();
-        foreign.extend(databases.iter().chain(&named("CMakeCache.txt")).filter_map(|path| path.parent()).filter(|folder| *folder != tree).map(Path::to_path_buf));
+        let builds: Vec<PathBuf> = named(fetched::CACHE).iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
+        foreign.extend(databases.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).chain(builds.clone()).filter(|folder| folder != tree));
         let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
-        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && ![database::NAME, "CMakeCache.txt"].contains(&files::name(path).as_str())).cloned().collect();
+        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && ![database::NAME, fetched::CACHE].contains(&files::name(path).as_str())).cloned().collect();
         if build_files.is_empty() && databases.is_empty() {
             return Ok(None);
         }
         let sources: Vec<PathBuf> = files::find(tree, &SKIP, SOURCE_DEPTH, &sources::is_source)?.into_iter().filter(is_own).collect();
-        Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, sources }).filter(|project| !project.sources.is_empty()))
+        Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, builds, sources }).filter(|project| !project.sources.is_empty()))
     }
 
     fn cmake_texts(&self) -> Result<Vec<String>> {
@@ -211,7 +215,7 @@ impl Provider for C {
     /// for any other project the answer of the other providers counts.
     fn resolve(&self, at: &Place, _name: &str, _version: Option<&str>) -> Result<Option<Library>> {
         if Project::of(&at.tree)?.is_some() {
-            bail!("C and C++ have no package registry, so only a library that this project uses can come into the index");
+            bail!("C and C++ have no package registry");
         }
         Ok(None)
     }

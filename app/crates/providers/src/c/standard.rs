@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::compiler::{Invocation, Search};
+use super::content;
 use super::sources::{self, Include};
 use crate::{files, strings};
 use scratchcrew_index::index::provider::Library;
@@ -87,9 +88,8 @@ pub(super) fn missing(is_cpp: bool, why: &str) -> Library {
     Library { missing: Some(why.into()), ..entry("unknown", is_cpp) }
 }
 
-/// The version of the entry. Two compilers with other headers must not have the same one: the index
-/// keeps one copy of a library version for all repositories.
-fn version(search: &Search, is_cpp: bool) -> Result<String> {
+/// The version of the entry. `key` names the headers, and two sets of headers must not have one version.
+fn version(search: &Search, is_cpp: bool, key: &str) -> Result<String> {
     let mut version = search.compiler.clone();
     if !is_cpp || search.cpp().next().is_none() {
         version.push_str("-c");
@@ -97,13 +97,10 @@ fn version(search: &Search, is_cpp: bool) -> Result<String> {
     if search.cpp().any(|folder| folder.ends_with("c++/v1")) {
         version.push_str("-libc++");
     }
-    let is_native = search.target.split('-').next() == Some(std::env::consts::ARCH) && search.shared().any(|folder| folder == Path::new("/usr/include"));
-    if !is_native {
-        let folders = serde_json::to_string(&search.folders).context("a folder of the compiler is not UTF-8")?;
-        let digest = files::digest(&[&folders], &[])?;
-        version.push_str(&format!("-{}-{}", search.target, digest.get(..8).unwrap_or(&digest)));
+    if search.target.split('-').next() != Some(std::env::consts::ARCH) {
+        version.push_str(&format!("-{}", search.target));
     }
-    Ok(version)
+    Ok(content::marked(&version, &files::digest(&[key], &[])?))
 }
 
 /// The state of the C library: its first header changes with each version, and with each new build of it.
@@ -116,7 +113,8 @@ pub(super) fn library(call: &Invocation, search: &Search) -> Result<Library> {
     let c: Vec<PathBuf> = search.c().cloned().collect();
     let key = Key { format: FORMAT, state: format!("{} {}", search.line, state_of_libc(&c)), cpp: search.cpp().cloned().collect(), c, target: search.target.clone() };
     let fetch = serde_json::to_string(&key).context("a folder of the compiler is not UTF-8")?;
-    Ok(Library { fetch: Some(fetch), include: strings(&sources::HEADERS), ..entry(&version(search, call.is_cpp)?, call.is_cpp) })
+    let version = version(search, call.is_cpp, &fetch)?;
+    Ok(Library { fetch: Some(fetch), include: strings(&sources::HEADERS), ..entry(&version, call.is_cpp) })
 }
 
 /// Write the headers below `target`, each at the path that a program includes, for the call `fetch`.
@@ -186,15 +184,29 @@ mod tests {
     #[test]
     fn two_sets_of_headers_never_have_one_version() {
         let native = format!("{}-linux-gnu", std::env::consts::ARCH);
-        let known = |s: &Search, is_cpp| version(s, is_cpp).unwrap();
-        assert_eq!(known(&search(&native, &["/usr/include/c++/14", "/usr/include"]), true), "gcc-14.2.0");
-        assert_eq!(known(&search(&native, &["/usr/include"]), false), "gcc-14.2.0-c");
-        assert_eq!(known(&search(&native, &["/usr/include"]), true), "gcc-14.2.0-c", "a compiler without its C++ library");
-        assert_eq!(known(&search(&native, &["/usr/lib/llvm/include/c++/v1", "/usr/include"]), true), "gcc-14.2.0-libc++");
-        let cross = known(&search("mips-linux-gnu", &["/usr/mips-linux-gnu/include/c++/14", "/usr/mips-linux-gnu/include"]), true);
-        assert!(cross.starts_with("gcc-14.2.0-mips-linux-gnu-") && cross.len() == "gcc-14.2.0-mips-linux-gnu-".len() + 8, "{cross}");
-        // Another C library or another root for the same target.
-        assert_ne!(known(&search(&native, &["/usr/lib/musl/include"]), true), known(&search(&native, &["/opt/root/usr/include"]), true));
+        let known = |s: &Search, is_cpp| {
+            let call = Invocation::of(&["g++".to_string()], Path::new("/"), is_cpp).unwrap();
+            library(&call, s).unwrap().version
+        };
+        let plain = search(&native, &["/usr/include/c++/14", "/usr/include"]);
+        let versions = [
+            (known(&plain, true), "gcc-14.2.0-"),
+            (known(&search(&native, &["/usr/include"]), false), "gcc-14.2.0-c-"),
+            (known(&search(&native, &["/usr/lib/llvm/include/c++/v1", "/usr/include"]), true), "gcc-14.2.0-libc++-"),
+            (known(&search("mips-linux-gnu", &["/usr/include/c++/14", "/usr/include"]), true), "gcc-14.2.0-mips-linux-gnu-"),
+            // The option -m32, a second compiler of one version, another C library and another root.
+            (known(&search(&native, &["/usr/include/c++/14", "/usr/include/c++/14/32", "/usr/include"]), true), "gcc-14.2.0-"),
+            (known(&search(&native, &["/opt/gcc/include/c++/14", "/usr/include"]), true), "gcc-14.2.0-"),
+            (known(&search(&native, &["/usr/lib/musl/include"]), true), "gcc-14.2.0-c-"),
+            (known(&search(&native, &["/opt/root/usr/include"]), true), "gcc-14.2.0-c-"),
+            // An upgrade that keeps the version.
+            (known(&Search { line: "gcc version 14.2.0 (r2)".into(), ..plain.clone() }, true), "gcc-14.2.0-"),
+        ];
+        for (at, (version, start)) in versions.iter().enumerate() {
+            assert_eq!(version.len(), start.len() + 8, "{version}");
+            assert!(version.starts_with(start) && !versions[..at].iter().any(|(other, _)| other == version), "{version}");
+        }
+        assert_eq!(known(&plain, true), versions[0].0);
     }
 
     #[test]

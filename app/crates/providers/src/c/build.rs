@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Project;
 use super::compiler::{Invocation, Search};
+use super::content;
 use super::database::{self, Database};
 use super::fetched::{self, Fetched};
 use crate::{Place, build_failure, files, tool};
@@ -17,15 +18,22 @@ use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "2";
+const FORMAT: &str = "3";
 /// How many answers stay. An index run copies the sources soon after its answer.
 const ANSWERS: usize = 30;
+/// How many work trees keep their build folder with its downloads.
+const FOLDERS: usize = 4;
+/// The folder with the build folders of the work trees.
+const TREES: &str = "trees";
 /// The folder of Meson for its libraries and their wrap files.
 const SUBPROJECTS: &str = "subprojects";
 
 /// What the last build told.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Facts {
+    /// The work tree. A build can read each file of it, so the answer counts for no other one.
+    tree: PathBuf,
+    /// The state of the build files of this tree.
     stamp: String,
     /// The build ran while the way to the web was closed, so it can lack a download.
     offline: bool,
@@ -38,16 +46,18 @@ pub(super) struct Facts {
 }
 
 impl Facts {
-    /// From the build folder `build` with its compile database.
-    fn read(database: &Path, build: &Path, project: &Project) -> Result<Facts> {
-        let mut fetched = fetched::of_cmake(build, &project.cmake_texts()?)?;
+    /// From a compile database of one of the build folders `builds`.
+    fn read(database: &Path, builds: &[PathBuf], project: &Project) -> Result<Facts> {
+        let calls = database::calls(database)?;
+        let build = calls.build(builds).context("a compile database without a folder")?;
+        let mut fetched = fetched::of_cmake(&build, &project.cmake_texts()?)?;
         // Meson downloads a wrap only if the system does not have the library.
         fetched.extend(fetched::of_meson(&project.wraps)?.into_iter().filter(|library| library.source.is_dir()));
         let mut foreign: Vec<PathBuf> = fetched.iter().map(|library| library.source.clone()).collect();
         foreign.push(build.join(fetched::DEPS));
-        let Database { compiler, includes } = database::read(database, &foreign)?;
+        let Database { compiler, includes } = database::of_project(calls, &foreign)?;
         let includes = includes.into_iter().filter_map(|folder| folder.canonicalize().ok()).collect();
-        Ok(Facts { compiler, includes, fetched, ..Facts::default() })
+        Ok(Facts { tree: project.tree.clone(), compiler, includes, fetched, ..Facts::default() })
     }
 
     /// From the newest build folder of the project itself, and whether it is newer than all build files.
@@ -55,29 +65,30 @@ impl Facts {
         let changed = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
         let database = project.databases.iter().max_by_key(|path| changed(path))?;
         let is_current = changed(database) >= project.build_files.iter().filter_map(changed).max();
-        let build = database.parent()?;
         // Another tool can still write the file. The project then counts as one that is not built.
-        let facts = Facts::read(database, build, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
+        let facts = Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
         Some((facts, is_current))
     }
 
-    /// True if a new build would tell the same.
+    /// True if a new build would tell the same. An archive in the project, for one, can change while its
+    /// build files stay.
     fn is_current(&self, stamp: &str, closed: bool) -> bool {
-        self.stamp == stamp && (closed || !self.offline) && self.fetched.iter().all(|library| library.source.is_dir())
+        self.stamp == stamp && (closed || !self.offline) && self.fetched.iter().all(|library| library.is_named() && library.source.is_dir())
     }
 }
 
-/// The answers of the builds, the newest first, each for one state of the build files. The work trees of a
-/// repository share them, and two trees can name two versions of a library.
+/// The answers of the builds of all work trees of a repository, the newest first, each for one state of the
+/// build files of one tree.
 #[derive(Default, Serialize, Deserialize)]
 struct Answers {
     builds: Vec<Facts>,
 }
 
 impl Answers {
-    /// The answer for these build files, else the newest one.
-    fn of(&self, stamp: &str) -> Option<&Facts> {
-        self.builds.iter().find(|facts| facts.stamp == stamp).or(self.builds.first())
+    /// The answer of this work tree for these build files, else its newest one.
+    fn of(&self, tree: &Path, stamp: &str) -> Option<&Facts> {
+        let of_tree = || self.builds.iter().filter(|facts| facts.tree == tree);
+        of_tree().find(|facts| facts.stamp == stamp).or(of_tree().next())
     }
 
     fn file(state: &Path) -> PathBuf {
@@ -96,22 +107,36 @@ impl Answers {
         write_json(&Answers::file(state), &self)?;
         let used = |folder: &PathBuf| self.builds.iter().flat_map(|facts| &facts.fetched).any(|library| library.source == *folder);
         files::entries(&kept, |_| true).iter().filter(|folder| !used(folder)).try_for_each(|folder| remove(folder))?;
+        let mut trees: Vec<PathBuf> = Vec::new();
+        for facts in &self.builds {
+            let folder = folder_of(&facts.tree, state)?;
+            if trees.len() < FOLDERS && !trees.contains(&folder) {
+                trees.push(folder);
+            }
+        }
+        files::entries(&state.join(TREES), |_| true).iter().filter(|folder| !trees.contains(folder)).try_for_each(|folder| remove(folder))?;
         Ok(facts)
     }
+}
+
+/// The folder of `state` for the builds of a work tree. Each tree has its own one, because a build can
+/// change the sources that it downloaded, such as with a patch.
+fn folder_of(tree: &Path, state: &Path) -> Result<PathBuf> {
+    Ok(state.join(TREES).join(files::digest(&[&tree.to_string_lossy()], &[])?))
 }
 
 /// What is known of the build, and why the last build gave nothing. A file of the state folder that
 /// cannot be read counts as no answer, and the next build writes it again.
 pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Option<Facts>, Option<String>)> {
-    // The work trees of a repository share the build folder. A call that waited here finds the answer of
-    // the other one.
+    // A call that waited here finds the answer of another call for the same work tree.
     let _held = match &at.build_in {
         Some(_) => Some(Held::wait(flock::open(&at.state.join("build.lock"))?).context("cannot lock the build folder")?),
         None => None,
     };
     let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
-    let stamp = files::digest(&[FORMAT], &project.build_files)?;
-    let saved = answers.of(&stamp).cloned();
+    // The tree is a part of it, as the memory of a failed build has only this mark.
+    let stamp = files::digest(&[FORMAT, &at.tree.to_string_lossy(), &content::digest(&project.tree, &project.build_files)?], &[])?;
+    let saved = answers.of(&at.tree, &stamp).cloned();
     let own = Facts::of_tree(project);
     let Some(folder) = &at.build_in else {
         let fits = saved.as_ref().is_some_and(|facts| facts.stamp == stamp);
@@ -178,11 +203,12 @@ impl Tool {
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
     fn run(&self, at: &Place, closed: bool) -> Result<Facts> {
-        let build = at.state.join("build");
+        let own = folder_of(&at.tree, &at.state)?;
+        let build = own.join("build");
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
             Kind::CMake => (self.folder.clone(), self.cmake(&build, closed)?),
-            Kind::Meson => meson(&self.folder, &at.state.join("source"), &build, closed)?,
+            Kind::Meson => meson(&self.folder, &own.join("source"), &build, closed)?,
         };
         let done = tool::run(&mut { command })?;
         if !done.status.success() {
@@ -193,6 +219,7 @@ impl Tool {
             );
         }
         let mut project = Project::of(&folder)?.unwrap_or_default();
+        project.tree.clone_from(&at.tree);
         if self.kind == Kind::Meson {
             project.wraps = files::entries(&folder.join(SUBPROJECTS), |name| name.ends_with(".wrap"));
         }
@@ -201,14 +228,22 @@ impl Tool {
         if !database.is_file() {
             std::fs::write(&database, "[]").with_context(|| format!("cannot write {}", database.display()))?;
         }
-        Facts::read(&database, &build, &project)
+        let mut facts = Facts::read(&database, std::slice::from_ref(&build), &project)?;
+        // The folder of a wrap can lie in the project itself, and Meson then downloads nothing.
+        for library in &mut facts.fetched {
+            library.source = library.source.canonicalize().ok().filter(|real| real.starts_with(&at.tree)).unwrap_or_else(|| library.source.clone());
+        }
+        Ok(facts)
     }
 
     fn cmake(&self, build: &Path, closed: bool) -> Result<Command> {
-        // The settings of an earlier run name its source folder, which can be another work tree. The
-        // downloads beside them stay.
-        for file in ["CMakeCache.txt", database::NAME] {
+        // They also name the libraries of earlier runs. The downloads beside them stay.
+        for file in [fetched::CACHE, database::NAME] {
             scratchcrew_base::shared_files::remove_mark(build.join(file))?;
+        }
+        // While the web is closed, CMake takes only what is there.
+        if !closed {
+            fetched::forget_unnamed(build)?;
         }
         let mut command = program("cmake")?;
         command.arg("-S").arg(&self.folder).arg("-B").arg(build).arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON").current_dir(build);

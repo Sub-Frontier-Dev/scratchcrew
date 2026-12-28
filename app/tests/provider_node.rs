@@ -214,6 +214,30 @@ fn bun_names_only_a_release_and_else_the_work_tree() {
     ]);
 }
 
+/// Bun leaves the state of another package manager as it is, so the state can be older than the packages.
+#[test]
+fn a_package_of_a_project_with_bun_and_another_package_manager_has_the_source_that_both_name() {
+    let release = json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM});
+    let local = json!({"version": "1.0.0", "resolved": "file:dist/lib.tgz", "integrity": SUM});
+    let bun_release = format!(r#"["lib@1.0.0", "", {{}}, "{SUM}"]"#);
+    let bun_local = format!(r#"["lib@dist/lib.tgz", {{}}, "{SUM}"]"#);
+    let with_bun = |other: Install, package: &str| {
+        let lock = &Install::bun(package).files[0].1;
+        other.with("bun.lock", lock)
+    };
+    let pnpm = format!("lockfileVersion: '9.0'\npackages:\n  lib@1.0.0:\n    resolution: {{integrity: {SUM}}}\n");
+    check(vec![
+        ("a release in both", with_bun(Install::npm(&release), &bun_release), Kind::Release),
+        ("npm, then Bun with a local archive", with_bun(Install::npm(&release), &bun_local), Kind::OfTree),
+        ("pnpm, then Bun with a local archive", with_bun(Install::pnpm(&pnpm, ""), &bun_local), Kind::OfTree),
+        ("Yarn, then Bun with a local archive", with_bun(Install::yarn("lib@npm:1.0.0", ""), &bun_local), Kind::OfTree),
+        ("Yarn 1, then Bun with a folder", with_bun(Install::yarn_1("lib@^1.0.0", PUBLIC), r#"["lib@file:../lib", {}]"#), Kind::OfTree),
+        ("a local archive, then Bun with a release", with_bun(Install::npm(&local), &bun_release), Kind::OfTree),
+        ("a lock file of Bun that cannot be read", Install::npm(&release).with("bun.lock", "{"), Kind::OfTree),
+        ("the binary lock file of an older Bun", Install::npm(&release).with("bun.lockb", "#!/usr/bin/env bun"), Kind::OfTree),
+    ]);
+}
+
 /// The state of the install calls these packages releases.
 #[test]
 fn a_package_that_the_developer_changed_belongs_to_its_work_tree() {

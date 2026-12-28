@@ -1,7 +1,8 @@
 //! The files of npm, pnpm, Yarn and Bun that say where each package came from. A reader takes the
 //! state that an install left in `node_modules`, because the lock file can be newer than the install.
 //! A checksum or a commit counts only if the lock file has it too: the other work trees see the lock
-//! file, and not the state. Bun leaves no state, so its lock file tells only the releases.
+//! file, and not the state. Bun leaves no state, so only its lock file tells about its packages, and
+//! nothing tells whether another package manager ran after it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -17,7 +18,8 @@ const NPM_STATE: &str = ".package-lock.json";
 const PNPM_STATE: &str = ".pnpm/lock.yaml";
 const YARN_STATE: &str = ".yarn-state.yml";
 const YARN_1_STATE: &str = ".yarn-integrity";
-const BUN_LOCK: &str = "bun.lock";
+/// The lock files of Bun. The older one is binary, and this module does not read it.
+const BUN_LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 
 /// The hosts that serve the public npm registry.
 const PUBLIC: [&str; 2] = ["registry.npmjs.org", "registry.yarnpkg.com"];
@@ -31,6 +33,15 @@ pub(super) enum Source {
 }
 
 impl Source {
+    /// True for two packages with one content.
+    pub(super) fn is(&self, other: &Source) -> bool {
+        match (self, other) {
+            (Source::Release, Source::Release) => true,
+            (Source::Other { content: Some(one), .. }, Source::Other { content: Some(two), .. }) => one == two,
+            (Source::Release | Source::Other { .. }, _) => false,
+        }
+    }
+
     fn of(address: &str, content: Option<String>) -> Source {
         if is_public_registry(address) { Source::Release } else { Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) } }
     }
@@ -62,16 +73,22 @@ const READERS: [(&str, Reader); 4] = [(NPM_STATE, npm), (PNPM_STATE, pnpm), (YAR
 
 /// True for a folder that a package manager installed packages in.
 pub(super) fn is_install(root: &Path) -> bool {
-    READERS.iter().any(|(state, _)| root.join("node_modules").join(state).is_file()) || root.join(BUN_LOCK).is_file()
+    READERS.iter().any(|(state, _)| root.join("node_modules").join(state).is_file()) || is_of_bun(root)
 }
 
-/// The packages of the install in `root`. A project that changed its package manager can hold two
-/// states, and the newest one is that of the packages that lie there now.
-pub(super) fn read(root: &Path) -> Vec<Known> {
+fn is_of_bun(root: &Path) -> bool {
+    BUN_LOCKS.iter().any(|lock| root.join(lock).is_file())
+}
+
+/// The packages of each install in `root` that can be the last one. A project that changed its package
+/// manager can hold two states, and the newest one is of a later install than the other. An install
+/// of Bun changes no state, so it can be older or newer than the newest one.
+pub(super) fn read(root: &Path) -> Vec<Vec<Known>> {
     let written = |state: &str| std::fs::metadata(root.join("node_modules").join(state)).and_then(|meta| meta.modified()).ok();
     let newest = READERS.iter().filter_map(|(state, reader)| written(state).map(|at| (at, reader))).max_by_key(|(at, _)| *at);
-    // A state that cannot be read names no package, so each one counts as one of its work tree.
-    newest.map_or_else(|| bun(root), |(_, reader)| reader(root)).unwrap_or_default()
+    let found = [newest.map(|(_, reader)| reader(root)), is_of_bun(root).then(|| bun(root))];
+    // A file that cannot be read names no package, so each one counts as one of its work tree.
+    found.into_iter().flatten().map(Option::unwrap_or_default).collect()
 }
 
 /// The commit or checksum at the end of an address, as in `git+ssh://git@host/a/b.git#COMMIT`,
@@ -312,7 +329,7 @@ struct BunLock {
 }
 
 fn bun(root: &Path) -> Option<Vec<Known>> {
-    let lock: BunLock = yaml(&root.join(BUN_LOCK))?;
+    let lock: BunLock = yaml(&root.join(BUN_LOCKS[0]))?;
     let known = |package: &Vec<serde_json::Value>| {
         let id = package.first()?.as_str()?;
         let (name, version) = split(id)?;

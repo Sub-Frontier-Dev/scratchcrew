@@ -334,3 +334,17 @@ fn a_package_of_a_workspace_and_an_indirect_one_follow_the_same_rule() {
     assert_eq!((&of("public")["version"], of("public")["of_tree"] == true), (&"3.0.0".into(), false));
     assert!(of("used")["version"].as_str().unwrap().starts_with("2.0.0#") && of("used")["of_tree"] == true, "{related:?}");
 }
+
+#[test]
+fn a_package_that_many_folders_name_is_in_the_list_once() {
+    let tree = Folder::new("scratchcrew-node");
+    for part in ["", "parts/one/", "parts/two/"] {
+        tree.file(&format!("{part}package.json"), r#"{"dependencies": {"lib": "1", "typescript": "5", "absent": "1"}}"#);
+    }
+    for (name, version) in [("lib", "1.0.0"), ("typescript", "5.0.0")] {
+        tree.file(&format!("node_modules/{name}/package.json"), &json!({"name": name, "version": version}).to_string());
+    }
+    let mut names: Vec<String> = call(&tree.0, &["list"]).iter().map(|library| library["name"].as_str().unwrap().to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["absent", "lib", "std"]);
+}

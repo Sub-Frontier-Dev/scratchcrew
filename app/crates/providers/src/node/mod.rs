@@ -125,6 +125,12 @@ fn standard(version: &str) -> Library {
     Library { import: None, standard: true, direct: true, ..bare("std", version) }
 }
 
+/// The standard types in the folder of an installed TypeScript.
+fn types_of(folder: &Path, version: Exact) -> Library {
+    let parts = files::entries(&folder.join("lib"), |n| n.starts_with("lib.") && n.ends_with(".d.ts")).iter().map(|p| Path::new("lib").join(files::name(p))).collect();
+    Library { source: Some(folder.to_path_buf()), parts, of_tree: version.of_tree, ..standard(&version.version) }
+}
+
 /// The answer of the npm registry about one version.
 #[derive(Deserialize)]
 struct About {
@@ -177,7 +183,7 @@ impl Provider for Node {
         if packages.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut found, mut absent, mut types, mut installs) = (BTreeMap::new(), BTreeSet::new(), Vec::new(), Installs::default());
+        let (mut found, mut absent, mut types, mut installs) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new(), Installs::default());
         let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
         for folder in &packages {
             let manifest = Manifest::read(folder);
@@ -198,17 +204,16 @@ impl Provider for Node {
                     continue;
                 }
                 let version = installs.exact(&place, &real, name, own.version.as_deref().unwrap_or("0"), &at.tree);
+                // Many folders of a repository can name the same package, and a look into it takes time.
                 if name == "typescript" {
-                    let parts =
-                        files::entries(&real.join("lib"), |n| n.starts_with("lib.") && n.ends_with(".d.ts")).iter().map(|p| Path::new("lib").join(files::name(p))).collect();
-                    types.push(Library { source: Some(real), parts, of_tree: version.of_tree, ..standard(&version.version) });
+                    types.entry(version.version.clone()).or_insert_with(|| types_of(&real, version));
                 } else {
-                    found.insert((name.clone(), version.version.clone()), library(name, version, &real));
+                    found.entry((name.clone(), version.version.clone())).or_insert_with(|| library(name, version, &real));
                 }
             }
         }
         let has_types = !types.is_empty();
-        let mut libraries = types;
+        let mut libraries: Vec<Library> = types.into_values().collect();
         libraries.extend(found.into_iter().map(|((name, _), library)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library }));
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,

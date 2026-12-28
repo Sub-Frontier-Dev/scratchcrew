@@ -99,6 +99,8 @@ Watch out for:
 
 Mistral 5 Nano is usable as senior and as reviewer of single tasks, but it was slow in our runs. We used it in two runs, and we did not check its size.
 
+We also suggest it as coder. It did not run in that role, but a senior writes code like a coder and gets the harder tasks.
+
 It does well:
 
 - As senior it finished its tasks in both runs, including a first build setup, and no task used up its tries.

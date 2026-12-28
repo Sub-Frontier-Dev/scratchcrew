@@ -23,7 +23,7 @@ Read each rating with these limits in mind:
 | [Hy 4.1 Flash](large.md#hy-41-flash) | large | not tested | one full run, good | not tested | one full run, good for single tasks | not tested | not tested |
 | [Kimi K3.2 Flash](large.md#kimi-k32-flash) | not checked | not tested | not tested | solved all fixed tickets, few tries, but more than a coder needs | small tests, good for single tasks | not tested | not tested |
 | [Mistral 5 Flash](large.md#mistral-5-flash) | large | two runs, usable, with a review | not tested | not tested | two runs, good | not tested | not tested |
-| [Mistral 5 Nano](large.md#mistral-5-nano) | not checked | not tested | two runs, usable but slow | not tested | two runs, usable for single tasks | not tested | not tested |
+| [Mistral 5 Nano](large.md#mistral-5-nano) | not checked | not tested | two runs, usable but slow | suggested, because it did the harder tasks of a senior | two runs, usable for single tasks | not tested | not tested |
 | [Qwen3.8-Flash](large.md#qwen38-flash) | large | not tested | usable | one of the two best that we tested, few tries | good for single tasks | best that we tested | good |
 | [Qwen4-35B-A3B](small.md#qwen4-35b-a3b) | small | not tested | one test, usable | good, with a review | good for single tasks, misses some faults | good | good |
 | [Inkling 2 Mini](small.md#inkling-2-mini) | small | only for tiny plans | not tested | not tested | only for tiny changes | good | not tested |

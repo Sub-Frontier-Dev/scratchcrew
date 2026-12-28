@@ -136,9 +136,10 @@ pub(crate) struct Wanted<'a> {
 /// The offer whose list a start takes over, by its place: the first list for the same build
 /// files that a build of now could not make better. Such a list was made with the build tool, or
 /// this start may not run it either, and it was made with the way to the web open, or that way is
-/// closed now too. Its libraries are also those of this work tree. A library without sources stays in such a list: a new list would lack it too.
-/// A list for which a provider failed counts only if a second list for the same build files has
-/// the same failures: then the fault does not pass, and a build of now would fail the same way.
+/// closed now too. Its libraries are also those of this work tree. A library without sources stays
+/// in such a list: a new list would lack it too. A list for which a provider failed counts only if a
+/// second list for the same build files has the same failures: then the fault does not pass, and a
+/// build of now would fail the same way.
 pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer]) -> Option<usize> {
     let build_files = wanted.build_files?;
     offers.iter().enumerate().position(|(at, offer)| {
@@ -617,7 +618,7 @@ mod tests {
         assert_eq!(list_plan(wanted(Some("d"), true, false), &old), None, "a catalog of an older version");
         // A library that is another one in each work tree.
         let other = Offer { of_other_tree: true, ..offer("d", true, false, true) };
-        assert_eq!(list_plan(wanted(Some("d"), true, false), &[other.clone()]), None, "the libraries of another work tree");
+        assert_eq!(list_plan(wanted(Some("d"), true, false), std::slice::from_ref(&other)), None, "the libraries of another work tree");
         assert_eq!(list_plan(wanted(Some("d"), true, false), &[other, offer("d", true, false, true)]), Some(1), "the own list after it");
         // A failure of a provider: once it can pass, twice in the same way it lasts.
         let now = wanted(Some("d"), true, false);

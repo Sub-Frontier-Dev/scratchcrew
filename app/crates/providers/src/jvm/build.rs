@@ -9,43 +9,12 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, maven, safe, toolchain};
-use crate::{Place, files, registry, set, tool, xml};
+use crate::{Place, build_failure, files, set, tool, xml};
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
 const FORMAT: &str = "2";
-/// How long a failed build counts for the same build files. Each start of a worker asks for the
-/// build, and a build that fails by its build files fails each time in the same way. After this
-/// time a failure with a cause outside of them, such as the network, gets a new try.
-const FAILURE_HOLDS_SECS: u64 = 15 * 60;
-
-/// The last build that failed: for which build files, when, and how.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-struct Failure {
-    stamp: String,
-    /// Seconds since 1970.
-    at: u64,
-    text: String,
-    /// It ran offline, as the way to the web was closed.
-    #[serde(default)]
-    offline: bool,
-}
-
-impl Failure {
-    /// True if this failure still stands for the build files with `stamp` at the time `now`, while the
-    /// way to the web is `closed` or not. An offline build fails the same way while the way stays
-    /// closed, and once it is open, the build with downloads must get its try.
-    fn holds(&self, stamp: &str, now: u64, closed: bool) -> bool {
-        let lasts = if self.offline { closed } else { now >= self.at && now - self.at < FAILURE_HOLDS_SECS };
-        self.stamp == stamp && lasts
-    }
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
-}
-
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Coordinate {
@@ -142,13 +111,7 @@ fn managed<'a, D: Deserializer<'a>>(from: D) -> Result<BTreeSet<Coordinate>, D::
 
 /// A mark of the build files of a folder.
 fn stamp(root: &Path) -> Result<String> {
-    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-    digest.update(FORMAT.as_bytes());
-    digest.update(SCRIPT.as_bytes());
-    for path in build_files(root)? {
-        digest.update(&std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?);
-    }
-    Ok(registry::hex(digest.finish().as_ref()))
+    files::digest(&[FORMAT, SCRIPT], &build_files(root)?)
 }
 
 impl Build {
@@ -176,25 +139,17 @@ impl Build {
         Ok((closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
     }
 
-    fn failure_file(at: &Place) -> PathBuf {
-        at.state.join("build-failed.json")
-    }
-
     /// How the last build of the build files of `folder` failed, if that failure still counts while
-    /// the way to the web is `closed` or not. A file that cannot be read is no failure, so the build runs.
+    /// the way to the web is `closed` or not.
     pub(crate) fn failed(folder: &Path, at: &Place, closed: bool) -> Option<String> {
-        let failure: Failure = serde_json::from_str(&std::fs::read_to_string(Build::failure_file(at)).ok()?).ok()?;
-        failure.holds(&stamp(folder).ok()?, now(), closed).then_some(failure.text)
+        build_failure::held(&at.state, &stamp(folder).ok()?, closed)
     }
 
-    /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or
-    /// not. Without it, the next call only runs the build again.
+    /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or not.
     pub(crate) fn keep_failure(folder: &Path, at: &Place, text: &str, offline: bool) {
-        let kept = stamp(folder)
-            .and_then(|stamp| Ok(serde_json::to_string(&Failure { stamp, at: now(), text: text.into(), offline })?))
-            .and_then(|json| Ok(std::fs::write(Build::failure_file(at), json)?));
-        if let Err(error) = kept {
-            eprintln!("the failure of the build is not kept: {error:#}");
+        match stamp(folder) {
+            Ok(stamp) => build_failure::keep(&at.state, stamp, text, offline),
+            Err(error) => eprintln!("the failure of the build is not kept: {error:#}"),
         }
     }
 
@@ -209,7 +164,7 @@ impl Build {
         let build = Build { stamp, offline, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
-        scratchcrew_base::shared_files::remove_mark(Build::failure_file(at))?;
+        build_failure::clear(&at.state)?;
         Ok(build)
     }
 }
@@ -516,44 +471,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_build_counts_for_its_build_files_for_a_while_and_then_gets_a_new_try() {
-        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "the build script fails at line 3".into(), offline: false };
-        for closed in [false, true] {
-            assert!(failure.holds("a1", 1_000, closed) && failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS - 1, closed));
-            assert!(!failure.holds("a1", 1_000 + super::FAILURE_HOLDS_SECS, closed), "after the time, a cause outside the build files can be gone");
-            assert!(!failure.holds("b2", 1_001, closed), "changed build files get a build at once");
-            assert!(!failure.holds("a1", 999, closed), "a failure from the future is a wrong clock");
-        }
-        // The file of a failure: kept, read back for the same build files, and gone after a build.
+    fn a_failed_build_counts_for_the_same_build_files_only() {
         let root = scratchcrew_testing::Folder::new("jvm-failed");
         let (tree, state) = (root.0.join("tree"), root.0.join("state"));
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
-        let at = crate::Place { tree: tree.clone(), state: state.clone(), cache: root.0.join("cache"), build_in: Some(tree.clone()) };
-        assert_eq!(super::Build::failed(&tree, &at, false), None);
+        let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()) };
         super::Build::keep_failure(&tree, &at, "the build script fails at line 3", false);
         assert_eq!(super::Build::failed(&tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
         assert_eq!(super::Build::failed(&tree, &at, false), None, "the build files changed");
-        std::fs::write(super::Build::failure_file(&at), "no json").unwrap();
-        assert_eq!(super::Build::failed(&tree, &at, false), None, "a file that cannot be read is no failure");
-        // A file of an older version has no mark of an offline build.
-        let old = r#"{"stamp":"a1","at":1000,"text":"the build failed"}"#;
-        assert!(!serde_json::from_str::<super::Failure>(old).unwrap().offline);
-    }
-
-    #[test]
-    fn an_offline_build_that_failed_counts_while_the_web_stays_closed_and_never_after() {
-        let failure = super::Failure { stamp: "a1".into(), at: 1_000, text: "cannot access central in offline mode".into(), offline: true };
-        for (stamp, now, closed, holds, why) in [
-            ("a1", 1_001, true, true, "the way is still closed"),
-            ("a1", 1_000 + 10 * super::FAILURE_HOLDS_SECS, true, true, "a long closed time"),
-            ("a1", 1_001, false, false, "the way opened again: the build downloads now"),
-            ("b2", 1_001, true, false, "changed build files can need no download"),
-            ("a1", 999, true, true, "the clock does not count, only the way"),
-        ] {
-            assert_eq!(failure.holds(stamp, now, closed), holds, "{why}");
-        }
     }
 }

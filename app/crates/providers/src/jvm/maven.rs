@@ -11,7 +11,7 @@ use regex::Regex;
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
 use crate::registry::Address;
-use crate::{Place, files, origin, registry, set, xml};
+use crate::{Place, files, origin, registry, set, tool, xml};
 use scratchcrew_index::index::provider::Origin;
 
 const CENTRAL: &str = "https://repo1.maven.org/maven2";
@@ -32,27 +32,9 @@ pub(crate) fn store() -> Result<PathBuf> {
     if let Some(folder) = set("SCRATCHCREW_M2") {
         return Ok(folder.into());
     }
-    let arguments = words(&set("MAVEN_ARGS").unwrap_or_default());
+    let arguments = tool::words(&set("MAVEN_ARGS").unwrap_or_default());
     let named = arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local="));
     Ok(named.map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".m2/repository")))
-}
-
-/// The words of a line as a shell splits them, with quotes.
-fn words(line: &str) -> Vec<String> {
-    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
-    for c in line.chars() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            None if c == '"' || c == '\'' => {
-                quote = Some(c);
-                word.get_or_insert_default();
-            }
-            None if c.is_whitespace() => words.extend(word.take()),
-            _ => word.get_or_insert_default().push(c),
-        }
-    }
-    words.extend(word);
-    words
 }
 
 pub(crate) struct Repositories {
@@ -337,10 +319,5 @@ mod tests {
         let text = "repositories { maven { url = uri(\"https://a.example/x\") } maven(\"https://b.example\")\n maven { name = 'c'\n url 'https://c.example/' } }";
         assert_eq!(named(text), ["https://a.example/x", "https://b.example", "https://c.example/"]);
         assert_eq!(named("<repository><id>d</id>\n<url> https://d.example </url></repository>"), ["https://d.example"]);
-    }
-
-    #[test]
-    fn quotes_keep_a_word_together() {
-        assert_eq!(words("-B '-Dmaven.repo.local=/a b' -q"), ["-B", "-Dmaven.repo.local=/a b", "-q"]);
     }
 }

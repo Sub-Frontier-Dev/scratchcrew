@@ -37,7 +37,7 @@ With a lock file, the list has the rocks of that file, and those that only the r
 
 `luarocks make` installs the code of a folder under the version of its rockspec, so two work trees can have different code of `helper 1.0-1`. The list adds a mark of the installed Lua files to the version of each installed rock, and the index then keeps both. The same holds for a version in development from luarocks.org, such as `scm-1`, whose author can upload new code under the same version.
 
-A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org. The answer then names the repository that has the code, and you can index that one as a source.
+A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org, or their code in an archive that scratchcrew cannot read. The answer then names the repository that has the code, and you can index that one as a source.
 
 Luau, the language of Roblox, has another package system. The provider does not cover it.
 

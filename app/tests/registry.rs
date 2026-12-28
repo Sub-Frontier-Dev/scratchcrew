@@ -567,6 +567,15 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
     rock.finish().unwrap();
     assert_eq!(resolve(&["zz-nested@1.0-1"]).read("nested-1.0/nested.lua"), "-- nested");
 
+    // An archive of a kind that `registry::unpack` does not read, and a rock without any code.
+    for (name, held) in [("zz-bz", "v1.tar.bz2"), ("zz-xz", "v1.tar.xz"), ("zz-seven", "v1.7z"), ("zz-data", "data.bin")] {
+        server.zip(&format!("{name}-1.0-1.src.rock"), &[(&format!("{name}-1.0-1.rockspec"), &spec(name)), (held, "x")]);
+        let answer = resolve(&[&format!("{name}@1.0-1")]);
+        let rock = answer.one();
+        assert!(rock["missing"].as_str().unwrap().ends_with(held) && rock["source"].is_null(), "{rock}");
+        assert_eq!(rock["download"], format!("whose code is at git+https://github.com/somebody/{name} at v1"));
+    }
+
     let bare = resolve(&["zz-bare"]);
     assert_eq!(bare.one()["missing"], "luarocks.org has only its rockspec");
     assert_eq!(bare.one()["download"], "whose code is at git+https://github.com/somebody/zz-bare at v1");

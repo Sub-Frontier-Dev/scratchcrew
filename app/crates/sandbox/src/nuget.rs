@@ -62,16 +62,24 @@ pub fn is_of_work_tree(path: &Path) -> bool {
 }
 
 /// Where a package came from and a mark of its content, as NuGet wrote them down.
-#[derive(Deserialize)]
-struct Origin {
-    source: String,
+#[derive(Default, Deserialize)]
+pub struct Origin {
+    pub source: String,
+    /// Empty if NuGet wrote none.
     #[serde(rename = "contentHash", default)]
-    content: String,
+    pub content: String,
 }
 
 impl Origin {
-    fn of(package: &Path) -> Option<Origin> {
+    /// The origin of the package in this folder (`name/version` in a packages folder).
+    pub fn of(package: &Path) -> Option<Origin> {
         serde_json::from_str(&std::fs::read_to_string(package.join(ORIGIN_FILE)).ok()?).ok()
+    }
+
+    /// True for a package of nuget.org, the public registry.
+    pub fn is_release(&self) -> bool {
+        const HOSTS: [&str; 3] = ["api.nuget.org", "www.nuget.org", "nuget.org"];
+        url::Url::parse(&self.source).is_ok_and(|source| source.host_str().is_some_and(|host| HOSTS.contains(&host)))
     }
 }
 
@@ -79,7 +87,7 @@ impl Origin {
     /// True for a package of a public site, which is the same for each worker. A package that
     /// stays with its work tree costs a download for each work tree, and the code index reads it
     /// again for each of them.
-    fn is_shared(&self) -> bool {
+    pub fn is_shared(&self) -> bool {
         is_public_site(&self.source)
     }
 }

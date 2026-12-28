@@ -20,6 +20,7 @@ Read each rating with these limits in mind:
 |---|---|---|---|---|---|---|---|
 | [GLM-5.3-Flash](large.md#glm-53-flash) | large | good, with a review | one test, usable | not tested | good | not tested | not tested |
 | [DeepSeek V4.1 Flash](large.md#deepseek-v41-flash) | large | good, with a review | good | not tested | good | not tested | not tested |
+| [Hy 4.1 Flash](large.md#hy-41-flash) | large | not tested | one full run, good | not tested | one full run, good for single tasks | not tested | not tested |
 | [Mistral 5 Flash](large.md#mistral-5-flash) | large | two runs, usable, with a review | not tested | not tested | two runs, good | not tested | not tested |
 | [Mistral 5 Nano](large.md#mistral-5-nano) | not checked | not tested | two runs, usable but slow | not tested | two runs, usable for single tasks | not tested | not tested |
 | [Qwen3.8-Flash](large.md#qwen38-flash) | large | not tested | usable | best that we tested, few tries | good for single tasks | best that we tested | good |

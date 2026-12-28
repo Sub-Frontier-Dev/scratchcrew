@@ -144,6 +144,21 @@ impl Code {
     }
 }
 
+/// A version that names one content.
+#[derive(PartialEq)]
+struct Exact {
+    version: String,
+    /// Only the work tree tells this content from another one.
+    of_tree: bool,
+}
+
+impl Exact {
+    /// The version of a release of Packagist, which is the same package everywhere.
+    fn release(version: &str) -> Exact {
+        Exact { version: version.into(), of_tree: false }
+    }
+}
+
 impl Package {
     /// The place that Composer installs from: the archive before the repository.
     fn code(&self) -> Option<&Code> {
@@ -164,23 +179,23 @@ impl Package {
     /// form in which Composer writes a commit: its checksum or commit, else a hash of its address. An
     /// address that is not the one of a public site means another package in each work tree, so the
     /// work tree counts too.
-    fn exact_version(&self, tree: &Path) -> String {
+    fn exact(&self, tree: &Path) -> Exact {
         let is_public = |code: &Code| is_public_site(&code.url);
         if self.notification_url.as_deref() == Some(PACKAGIST) && !self.is_branch() && self.code().is_none_or(is_public) {
-            return self.version.clone();
+            return Exact::release(&self.version);
         }
-        let of_address = || match self.code() {
-            Some(code) if is_public(code) => hash(&code.url),
-            code => hash(&format!("{} {}", tree.display(), code.map_or("", |code| &code.url))),
+        let (content, of_tree) = match (self.code().and_then(Code::content), self.code()) {
+            (Some(content), _) => (content.to_string(), false),
+            (None, Some(code)) if is_public(code) => (hash(&code.url), false),
+            (None, code) => (hash(&format!("{} {}", tree.display(), code.map_or("", |code| &code.url))), true),
         };
-        let content = self.code().and_then(Code::content).map_or_else(of_address, String::from);
-        format!("{}#{}", self.version, mark(&content))
+        Exact { version: format!("{}#{}", self.version, mark(&content)), of_tree }
     }
 
     /// True for the same package with the same commit. A commit that only one of them names is a
     /// difference.
     fn is_same(&self, other: &Package, tree: &Path) -> bool {
-        self.exact_version(tree) == other.exact_version(tree) && self.reference() == other.reference()
+        self.exact(tree) == other.exact(tree) && self.reference() == other.reference()
     }
 
     /// The import line of a class, and how many folders at the start of a path it leaves out. Only a
@@ -359,14 +374,14 @@ fn bare(name: &str, version: &str) -> Library {
     Library { ecosystem: "composer".into(), name: name.into(), version: version.into(), include: strings(&[".php", ".inc", ".md", "composer.json"]), ..Default::default() }
 }
 
-fn library(package: &Package, version: &str) -> Library {
+fn library(package: &Package, exact: Exact) -> Library {
     let (import, import_skip) = package.import().unzip();
-    Library { import, import_skip: import_skip.unwrap_or_default(), ..bare(&package.name, version) }
+    Library { import, import_skip: import_skip.unwrap_or_default(), of_tree: exact.of_tree, ..bare(&package.name, &exact.version) }
 }
 
 /// A package of a lock file, with its sources or the reason why there are none.
 fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
-    let library = library(package, &package.exact_version(&at.tree));
+    let library = library(package, package.exact(&at.tree));
     let source = match project.folder_of(package, &at.tree) {
         Some(folder) => Some(folder),
         None => downloaded(at, package)?,
@@ -413,12 +428,12 @@ fn php_version(projects: &[Project]) -> Option<String> {
 
 /// The signature files of PHP: the release that the project installed, else the one that an earlier build
 /// got, else during a build the newest one. Each release describes all versions of PHP.
-fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(String, PathBuf)>> {
+fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(Exact, PathBuf)>> {
     for project in projects {
         if let Some(package) = project.locked.iter().find(|p| p.name == STUBS)
             && let Some(folder) = project.folder_of(package, &at.tree)
         {
-            return Ok(Some((package.exact_version(&at.tree), folder)));
+            return Ok(Some((package.exact(&at.tree), folder)));
         }
     }
     // Only releases of Packagist lie here, each in a folder with the name of its version. The folder of an
@@ -426,7 +441,7 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(String, PathBuf)>> 
     let own = at.cache.join("stubs");
     let kept = files::entries(&own, safe).into_iter().filter(|folder| folder.is_dir());
     if let Some(newest) = kept.max_by_key(|folder| numbers(&files::name(folder))) {
-        return Ok(Some((files::name(&newest), newest)));
+        return Ok(Some((Exact::release(&files::name(&newest)), newest)));
     }
     if at.build_in.is_none() {
         return Ok(None);
@@ -436,7 +451,7 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(String, PathBuf)>> 
     if !safe(&newest.version) {
         bail!("Packagist gives {STUBS} a strange version: {}", newest.version);
     }
-    Ok(Some((newest.version.clone(), download(newest, &own.join(&newest.version))?)))
+    Ok(Some((Exact::release(&newest.version), download(newest, &own.join(&newest.version))?)))
 }
 
 /// The entry of what comes with PHP and its extensions. Its version names the PHP of the project and the
@@ -447,7 +462,7 @@ fn standard(at: &Place, projects: &[Project]) -> Library {
     match stubs(at, projects).inspect_err(|e| eprintln!("cannot get the signature files of PHP: {e:#}")).ok().flatten() {
         Some((release, folder)) => {
             let parts = files::entries(&folder, |name| name != HINTS).into_iter().filter(|part| part.is_dir()).map(|part| PathBuf::from(files::name(&part))).collect();
-            Library { version: format!("{php}-stubs-{}", release.trim_start_matches('v')), source: Some(folder), parts, ..entry }
+            Library { version: format!("{php}-stubs-{}", release.version.trim_start_matches('v')), of_tree: release.of_tree, source: Some(folder), parts, ..entry }
         }
         None => Library {
             version: php,
@@ -573,7 +588,7 @@ impl Provider for Php {
             return Ok(Origin::default());
         }
         let projects = projects(&at.tree)?;
-        let pinned = projects.iter().flat_map(|p| &p.locked).find(|p| p.name == library.name && p.exact_version(&at.tree) == library.version).cloned();
+        let pinned = projects.iter().flat_map(|p| &p.locked).find(|p| p.name == library.name && p.exact(&at.tree).version == library.version).cloned();
         let package = match pinned {
             Some(package) => Some(package),
             // `list` names a package without a lock file, and only the lock file and Packagist describe it.
@@ -630,7 +645,7 @@ impl Provider for Php {
         if !safe(&release.version) {
             bail!("Packagist gives {name} a strange version: {}", release.version);
         }
-        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, &release.version) }))
+        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, Exact::release(&release.version)) }))
     }
 }
 
@@ -692,7 +707,7 @@ mod tests {
     #[test]
     fn a_version_names_one_content() {
         let version =
-            |code: &str, version: &str| package(&format!(r#"{{"name":"a/b","version":"{version}","notification-url":"{PACKAGIST}",{code}}}"#)).exact_version(Path::new("/w/one"));
+            |code: &str, version: &str| package(&format!(r#"{{"name":"a/b","version":"{version}","notification-url":"{PACKAGIST}",{code}}}"#)).exact(Path::new("/w/one")).version;
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let site = &format!(r#""dist":{{"type":"zip","url":"https://api.github.com/repos/a/b/zipball/{sha}","reference":"{sha}","shasum":""}}"#);
         assert_eq!(version(site, "v1.2.0"), "v1.2.0");
@@ -701,6 +716,24 @@ mod tests {
         assert_eq!(version(site, "2.x-dev"), "2.x-dev#0123456789ab");
         for (place, url) in [("dist", "artifacts/b.zip"), ("dist", "http://localhost:8000/b.zip"), ("source", "./libs/b")] {
             assert_eq!(version(&format!(r#""{place}":{{"type":"x","url":"{url}","reference":"{sha}"}}"#), "1.0.0"), "1.0.0#0123456789ab", "{url}");
+        }
+    }
+
+    #[test]
+    fn a_package_belongs_to_one_work_tree_exactly_if_its_version_differs_in_another_one() {
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        for (code, of_tree) in [
+            (r#""dist":{"type":"path","url":"../b","reference":"SHA"}"#, true),
+            (r#""dist":{"type":"zip","url":"dist/b.zip"}"#, true),
+            (r#""dist":{"type":"zip","url":"http://localhost:8000/b.zip","reference":"stable"}"#, true),
+            (r#""type":"library""#, true),
+            (r#""dist":{"type":"zip","url":"dist/b.zip","shasum":"SHA"}"#, false),
+            (r#""source":{"type":"git","url":"../b","reference":"SHA"}"#, false),
+            (r#""dist":{"type":"zip","url":"https://packages.example/b.zip"}"#, false),
+        ] {
+            let package = package(&format!(r#"{{"name":"a/b","version":"1.0.0",{}}}"#, code.replace("SHA", sha)));
+            let (one, two) = (package.exact(Path::new("/w/one")), package.exact(Path::new("/w/two")));
+            assert_eq!((one.of_tree, one.version != two.version), (of_tree, of_tree), "{code}");
         }
     }
 

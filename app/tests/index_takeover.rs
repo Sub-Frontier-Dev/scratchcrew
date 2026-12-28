@@ -332,3 +332,114 @@ async fn a_lookup_does_not_wait_longer_than_its_limit_for_the_graph_of_its_work_
     assert!(looked.contains("no definition"), "an empty result of the own graph: {looked}");
     assert_eq!(bed.built(), ["repo", "coder-1"]);
 }
+
+/// The provider of PHP in place of the made-up one, and a project with the locked packages.
+fn php(packages: &Value) -> Bed {
+    let bed = Bed::new();
+    std::fs::remove_file(bed.providers.0.join("x")).unwrap();
+    let (nothing, program) = (bed.root.0.join("no-composer"), env!("CARGO_BIN_EXE_scratchcrew"));
+    let answer = format!("COMPOSER_CACHE_DIR={0} SCRATCHCREW_PACKAGIST_URL=file://{0} exec {program} provider php \"$@\"", nothing.display());
+    bed.providers.program("php", &format!("#!/bin/sh\nunset COMPOSER_VENDOR_DIR COMPOSER_HOME\n[ \"$1\" != build-files ] || exec echo composer.lock\n{answer}\n"));
+    std::fs::write(bed.repo.join(".gitignore"), "vendor/\n").unwrap();
+    std::fs::write(bed.repo.join("composer.json"), json!({"require": {"acme/direct": "*"}}).to_string()).unwrap();
+    std::fs::write(bed.repo.join("composer.lock"), json!({"packages": packages}).to_string()).unwrap();
+    git(&bed.repo, &["add", "-A"]);
+    git(&bed.repo, &["commit", "--quiet", "-m", "packages"]);
+    bed
+}
+
+/// Install the packages of the lock file of `tree`, each with a file that names `by`.
+fn install(tree: &Path, by: &str) {
+    let lock: Value = serde_json::from_str(&std::fs::read_to_string(tree.join("composer.lock")).unwrap()).unwrap();
+    let mut packages = lock["packages"].as_array().unwrap().clone();
+    for package in &mut packages {
+        let name = package["name"].as_str().unwrap().to_string();
+        let folder = tree.join("vendor").join(&name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Lib.php"), format!("<?php // made by {by}\n")).unwrap();
+        package["install-path"] = format!("../{name}").into();
+    }
+    std::fs::create_dir_all(tree.join("vendor/composer")).unwrap();
+    std::fs::write(tree.join("vendor/composer/installed.json"), json!({"packages": packages}).to_string()).unwrap();
+}
+
+/// What the index of `tree` holds of a library, also of a related one: the text of its file.
+fn held(bed: &Bed, indexer: &Indexer, tree: &Path, name: &str) -> Option<String> {
+    let catalog = indexer.catalog(tree).unwrap();
+    let project = catalog.libraries.iter().chain(&catalog.related).filter(|e| e.name == name).find_map(|e| e.project.clone())?;
+    let copies = indexer.copies_for(&[bed.home()]);
+    let copy = copies.iter().find(|folder| folder.ends_with(&project)).unwrap_or_else(|| panic!("no copy of {project} in {copies:?}"));
+    Some(std::fs::read_to_string(copy.join("Lib.php")).unwrap())
+}
+
+/// The places of a package that the lock file names without a checksum or a commit, and that are
+/// another place or another content in each work tree.
+fn local_places() -> [Value; 3] {
+    [
+        json!({"type": "path", "url": "../lib", "reference": "ab".repeat(20)}),
+        json!({"type": "zip", "url": "dist/lib.zip"}),
+        json!({"type": "zip", "url": "http://localhost:8000/lib.zip"}),
+    ]
+}
+
+/// The build files are the same in both work trees, and the code of the package is not.
+#[tokio::test]
+async fn a_local_package_of_one_work_tree_does_not_reach_another_one() {
+    for dist in local_places() {
+        for installed in [false, true] {
+            let case = format!("{dist}, installed before the start: {installed}");
+            let bed = php(&json!([{"name": "acme/direct", "version": "1.0.0", "dist": dist}]));
+            let indexer = bed.indexer(None);
+            install(&bed.repo, "the checkout");
+            indexer.build(&bed.repo, &[], None).await.unwrap();
+            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "{case}");
+
+            let tree = bed.tree("coder-1", "HEAD");
+            if installed {
+                install(&tree, "coder-1");
+            }
+            let (_, start) = indexer.start(&tree, None).await.unwrap();
+            assert_eq!(held(&bed, &indexer, &tree, "acme/direct").as_deref(), installed.then_some("<?php // made by coder-1\n"), "{case}");
+            assert_eq!(start, Start { graph: Origin::Borrowed, libraries: Origin::Built }, "{case}");
+            assert_eq!(indexer.start(&tree, None).await.unwrap().1.libraries, Origin::Kept, "the own list counts: {case}");
+            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "{case}");
+        }
+    }
+}
+
+/// The background job indexes an indirect package, and work trees share what it finds.
+#[tokio::test]
+async fn an_indirect_local_package_of_one_work_tree_does_not_reach_another_one() {
+    for dist in local_places() {
+        let direct = json!({"name": "acme/direct", "version": "1.0.0", "notification-url": "https://packagist.org/downloads/", "require": {"acme/lib": "*"},
+            "dist": {"type": "zip", "url": "https://api.github.com/repos/acme/direct/zipball/1", "reference": "cd".repeat(20)}});
+        let bed = php(&json!([direct, {"name": "acme/lib", "version": "1.0.0", "dist": dist}]));
+        let indexer = bed.indexer(None);
+        let tree = bed.tree("coder-1", "HEAD");
+        for (folder, by) in [(&bed.repo, "the checkout"), (&tree, "coder-1")] {
+            install(folder, by);
+            indexer.start(folder, None).await.unwrap();
+            if by == "coder-1" {
+                assert_eq!(held(&bed, &indexer, folder, "acme/lib"), None, "before the job of this work tree: {dist}");
+            }
+            indexer.index_related(folder).await.unwrap();
+            assert_eq!(held(&bed, &indexer, folder, "acme/lib"), Some(format!("<?php // made by {by}\n")), "{dist}");
+        }
+    }
+}
+
+/// The index has the code of such a package from the repository, so the list does not hold it.
+#[tokio::test]
+async fn a_package_from_a_folder_of_the_repository_is_in_no_list_and_a_list_without_a_local_package_is_taken_over() {
+    let site = json!({"type": "zip", "url": "https://api.github.com/repos/acme/direct/zipball/1", "reference": "cd".repeat(20)});
+    let bed = php(&json!([{"name": "acme/direct", "version": "1.0.0", "dist": site}, {"name": "acme/lib", "version": "1.0.0", "dist": {"type": "path", "url": "packages/lib"}}]));
+    let indexer = bed.indexer(None);
+    install(&bed.repo, "the checkout");
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let tree = bed.tree("coder-1", "HEAD");
+    assert_eq!(indexer.start(&tree, None).await.unwrap().1, BORROWED);
+    for folder in [&bed.repo, &tree] {
+        assert_eq!(held(&bed, &indexer, folder, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "the commit names the content");
+        assert!(indexer.catalog(folder).unwrap().libraries.iter().all(|e| e.name != "acme/lib"));
+    }
+}

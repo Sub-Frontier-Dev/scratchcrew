@@ -207,10 +207,9 @@ impl Provider for C {
         Ok(paths.into_iter().collect())
     }
 
-    /// The one folder outside a build folder from which the list can name sources: the cache of CPM. All others
-    /// are copied into the state folder.
+    /// The folders of downloads that the builds of the user share.
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(set("CPM_SOURCE_CACHE").map(PathBuf::from).into_iter().collect())
+        Ok([build::CPM_CACHE, build::MESON_CACHE].iter().filter_map(|name| set(name)).map(PathBuf::from).collect())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

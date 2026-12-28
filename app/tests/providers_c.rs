@@ -54,7 +54,7 @@ impl Bed {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.args(["provider", "c"]).args(arguments).env("SCRATCHCREW_STATE", self.at("state")).env("SCRATCHCREW_CACHE", self.at("cache"));
         command.env("PATH", format!("{}:/usr/bin:/bin", self.at("bin").display()));
-        for variable in ["SCRATCHCREW_BUILD_IN", "SCRATCHCREW_WEB_CLOSED", "CC", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR"] {
+        for variable in ["SCRATCHCREW_BUILD_IN", "SCRATCHCREW_WEB_CLOSED", "CC", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "CPM_SOURCE_CACHE", "MESON_PACKAGE_CACHE_DIR"] {
             command.env_remove(variable);
         }
         std::fs::create_dir_all(self.at("state")).unwrap();
@@ -521,4 +521,67 @@ fn a_changed_patch_gives_new_sources_though_no_build_file_changed() {
     std::fs::remove_file(bed.at("broken")).unwrap();
     bed.root.file("one/fixes/a.patch", "int good;\n");
     assert_eq!(patched("one", true), "int good;\n");
+}
+
+/// CMake writes no compile database unless a project asks for it, and the downloads can lie anywhere.
+#[test]
+fn a_build_of_the_user_shows_its_downloads_without_a_compile_database() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL https://example.org/fmt-9.1.0.zip PATCH_COMMAND patch -i ${CMAKE_SOURCE_DIR}/fixes/a.patch)\n");
+    bed.root.file("project/fixes/a.patch", "1");
+    let at = |path: &str| bed.at(path).display().to_string();
+    let stamps = "project/build/CMakeFiles/fc-stamp/fmt";
+    let file = |name: &str, text: &str| drop(bed.root.file(&format!("{stamps}/{name}"), text));
+    file("fmt-urlinfo.txt", &format!("source_dir={}\nurl(s)=https://example.org/fmt-9.1.0.zip\n", at("downloads/fmt-src")));
+    file("fmt-patch-info.txt", &format!("command=patch;-i;{}\n", at("project/fixes/a.patch")));
+    file("fmt-patch", "");
+    bed.root.file("project/build/CMakeCache.txt", &format!("FETCHCONTENT_BASE_DIR:PATH={}\nFETCHCONTENT_SOURCE_DIR_FMT:PATH=\n", at("downloads")));
+    bed.root.file("downloads/fmt-src/fmt.h", "int patched;\n");
+    let (header, text) = bed.header("project", "fmt", false);
+    assert!(header.starts_with(bed.at("state/kept")) && text == "int patched;\n", "a worker cannot read the folder: {}", header.display());
+    assert!(bed.calls().iter().all(|call| !call.starts_with("cmake")));
+    // The patch changes, and the build folder still has the sources of before.
+    let old = std::fs::File::options().write(true).open(bed.at(&format!("{stamps}/fmt-patch"))).unwrap();
+    old.set_modified(std::time::UNIX_EPOCH).unwrap();
+    bed.root.file("project/fixes/a.patch", "2");
+    let found = bed.list();
+    assert!(one(&found, "fmt")["missing"].as_str().unwrap().contains("changed after the build"), "{found:?}");
+    assert!(one(&bed.list(), "fmt")["source"].is_null(), "also in the next call");
+}
+
+/// The cache of CPM can be one that a worker can only read.
+#[test]
+fn a_build_reads_the_shared_downloads_of_the_user_and_writes_none_there() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\n");
+    bed.root.file("shared/fmt/2622/fmt.h", "int shared;\n");
+    bed.root.program(
+        "bin/cmake",
+        &std::fs::read_to_string(bed.at("bin/cmake")).unwrap().replacen(
+            "\n",
+            "\ncat \"$CPM_SOURCE_CACHE/fmt/2622/fmt.h\" > /dev/null || exit 1\nmkdir -p \"$CPM_SOURCE_CACHE/other/1\" \"$CPM_SOURCE_CACHE/fmt/1\"\n",
+            1,
+        ),
+    );
+    let (tree, shared) = (bed.at("project"), bed.at("shared"));
+    for _ in 0..2 {
+        let found = bed.lines("list", &[("SCRATCHCREW_BUILD_IN", &tree), ("CPM_SOURCE_CACHE", &shared)]);
+        assert!(one(&found, "fmt")["source"].is_string(), "{found:?}");
+        bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\n# more\n");
+    }
+    let names: Vec<_> = std::fs::read_dir(&shared).unwrap().chain(std::fs::read_dir(shared.join("fmt")).unwrap()).map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["fmt", "2622"]);
+    let (_, caches) = bed.call(&["caches"], &[("CPM_SOURCE_CACHE", &shared), ("MESON_PACKAGE_CACHE_DIR", &tree)]);
+    assert_eq!(caches.lines().collect::<Vec<_>>(), [shared.to_str().unwrap(), tree.to_str().unwrap()]);
+}
+
+#[test]
+fn the_code_names_the_headers_that_it_takes_from_outside() {
+    let bed = Bed::new();
+    let tree = bed.at("project");
+    let uses = || bed.call(&["uses", tree.to_str().unwrap()], &[]).1.lines().map(String::from).collect::<Vec<_>>();
+    assert!(uses().is_empty(), "no build file of C or C++");
+    bed.root.file("project/CMakeLists.txt", "");
+    assert_eq!(uses(), ["curl/curl.h", "glib.h", "nobody.h", "zlib.h"], "without the standard headers and those of the project");
 }

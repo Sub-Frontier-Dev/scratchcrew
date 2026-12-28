@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,21 @@ impl Inputs {
         Inputs::of(tree, found)
     }
 
+    /// These files without those for which `skip` is true for the full path.
+    pub(super) fn without(self, tree: &Path, skip: impl Fn(&Path) -> bool) -> Inputs {
+        Inputs::of(tree, self.paths.iter().map(|path| tree.join(path)).filter(|path| !skip(path)).collect())
+    }
+
+    /// The same files, in a state of before that nobody knows.
+    pub(super) fn of_before(self) -> Inputs {
+        Inputs { digest: String::new(), ..self }
+    }
+
+    /// The time of the last change of one of the files.
+    pub(super) fn last_change(&self, tree: &Path) -> Option<SystemTime> {
+        self.files(tree).iter().filter_map(|file| file.metadata().ok()?.modified().ok()).max()
+    }
+
     /// The files of the project that a call in a build file names. `folders` are those of the build files.
     pub(super) fn named_by(tree: &Path, folders: &BTreeSet<PathBuf>, call: &str) -> Inputs {
         let mut found = BTreeSet::new();
@@ -58,14 +74,18 @@ impl Inputs {
         self.paths.is_empty() || self.state(tree) == self.digest
     }
 
-    /// The state of the files. One that is missing is a state too.
-    fn state(&self, tree: &Path) -> String {
+    /// The files, and those in the folders.
+    fn files(&self, tree: &Path) -> Vec<PathBuf> {
         let below = |path: &PathBuf| match tree.join(path) {
             folder if folder.is_dir() => files::find(&folder, &[], usize::MAX, &|_| true).unwrap_or_default(),
             file => vec![file],
         };
-        let files: Vec<PathBuf> = self.paths.iter().flat_map(below).filter(|path| path.is_file()).collect();
-        content::digest(tree, &files).unwrap_or_else(|e| format!("{e:#}"))
+        self.paths.iter().flat_map(below).filter(|path| path.is_file()).collect()
+    }
+
+    /// The state of the files. One that is missing is a state too.
+    fn state(&self, tree: &Path) -> String {
+        content::digest(tree, &self.files(tree)).unwrap_or_else(|e| format!("{e:#}"))
     }
 }
 

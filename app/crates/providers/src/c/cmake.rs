@@ -54,10 +54,13 @@ impl Notes {
         new.chain(old.map(|folder| Notes { name: files::name(&folder).trim_end_matches(OLD_BUILD).to_string(), folder })).collect()
     }
 
-    fn text(&self, ending: &str) -> Option<String> {
+    fn file(&self, ending: &str) -> Option<PathBuf> {
         let own_build = self.folder.join(format!("{name}-populate-prefix/src/{name}-populate-stamp", name = self.name));
-        let file = [&self.folder, &own_build].into_iter().find_map(|folder| files::entries(folder, |file| file.ends_with(ending)).into_iter().next())?;
-        files::text(&file).ok()
+        [&self.folder, &own_build].into_iter().find_map(|folder| files::entries(folder, |file| file.ends_with(ending)).into_iter().next())
+    }
+
+    fn text(&self, ending: &str) -> Option<String> {
+        files::text(&self.file(ending)?).ok()
     }
 
     fn value(&self, ending: &str, key: &str) -> Option<String> {
@@ -82,7 +85,19 @@ impl Notes {
 
     /// The files of the project that the download is made from.
     fn inputs(&self, tree: &Path) -> Inputs {
-        Inputs::named_in(tree, &["-urlinfo.txt", "-patch-info.txt"].map(|ending| self.text(ending).unwrap_or_default()))
+        let commands = ["-urlinfo.txt", "-patch-info.txt"].map(|ending| self.text(ending).unwrap_or_default());
+        // A project can keep its downloads in a folder of its own. They are made, and they make nothing.
+        let Some(source) = self.source() else { return Inputs::named_in(tree, &commands) };
+        let made = |path: &Path| source.starts_with(path) || path.starts_with(&source) || path.starts_with(source.with_file_name(format!("{}{OLD_BUILD}", self.name)));
+        Inputs::named_in(tree, &commands).without(tree, made)
+    }
+
+    /// The inputs with the state that they had for the download. CMake leaves an empty file when it ended the
+    /// step of the patch. An input that changed after that gives sources that are not those of now.
+    fn inputs_of_download(&self, tree: &Path) -> Inputs {
+        let inputs = self.inputs(tree);
+        let ended = self.file("-patch").and_then(|file| file.metadata().ok()?.modified().ok());
+        if ended.is_some_and(|ended| inputs.last_change(tree) > Some(ended)) { inputs.of_before() } else { inputs }
     }
 }
 
@@ -191,11 +206,21 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
         };
         let is_fixed = is_pinned && url.as_deref().is_some_and(is_public_site) && !is_patched && !is_given;
         let inputs = match (notes, call) {
-            (Some(notes), _) => notes.inputs(tree),
+            (Some(notes), _) => notes.inputs_of_download(tree),
             (None, Some(call)) => Inputs::named_by(tree, folders, call),
             (None, None) => Inputs::default(),
         };
-        found.push(Fetched { direct: cmake.iter().any(|text| names(text, &name)), name, version, url, source, is_fixed, inputs, ..Fetched::default() });
+        found.push(Fetched {
+            direct: cmake.iter().any(|text| names(text, &name)),
+            name,
+            version,
+            url,
+            source,
+            is_fixed,
+            is_stale: !inputs.is_current(tree),
+            inputs,
+            ..Fetched::default()
+        });
     }
     Ok(found)
 }

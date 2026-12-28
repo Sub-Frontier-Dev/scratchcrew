@@ -16,18 +16,24 @@ use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::wraps;
 use crate::content;
-use crate::{Place, build_failure, files, tool};
+use crate::{Place, build_failure, files, set, tool};
 use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
 const FORMAT: &str = "5";
+const LOCK: &str = "build.lock";
+/// The variables with the folder of downloads that all builds of the user share.
+pub(super) const CPM_CACHE: &str = "CPM_SOURCE_CACHE";
+pub(super) const MESON_CACHE: &str = "MESON_PACKAGE_CACHE_DIR";
 /// How many answers stay. An index run copies the sources soon after its answer.
 const ANSWERS: usize = 30;
 /// How many work trees keep their build folder with its downloads.
 const FOLDERS: usize = 4;
 /// The folder with the build folders of the work trees.
 const TREES: &str = "trees";
+/// The folder with the sources that the answers name.
+const KEPT: &str = "kept";
 /// The build folder in the folder of a work tree.
 const BUILD: &str = "build";
 /// The folder of Meson for its libraries and their wrap files.
@@ -55,9 +61,7 @@ impl Facts {
     fn read(database: &Path, builds: &[PathBuf], project: &Project) -> Result<Facts> {
         let calls = database::calls(database)?;
         let build = calls.build(builds).context("a compile database without a folder")?;
-        let mut fetched = cmake::of_cmake(&build, &project.cmake_texts()?)?;
-        // Meson downloads a wrap only if the system does not have the library.
-        fetched.extend(wraps::of_meson(&project.wraps, &project.tree)?.into_iter().filter(|library| library.source.is_dir()));
+        let fetched = Facts::fetched_by(&build, project)?;
         let mut foreign: Vec<PathBuf> = fetched.iter().map(|library| library.source.clone()).collect();
         foreign.push(build.join(cmake::DEPS));
         let Database { compiler, includes } = database::of_project(calls, &foreign)?;
@@ -65,13 +69,27 @@ impl Facts {
         Ok(Facts { tree: project.tree.clone(), compiler, includes, fetched, ..Facts::default() })
     }
 
-    /// From the newest build folder of the project itself, and whether it is newer than all build files.
+    /// The libraries that the build in the folder `build` downloaded.
+    fn fetched_by(build: &Path, project: &Project) -> Result<Vec<Fetched>> {
+        let mut fetched = cmake::of_cmake(build, &project.cmake_texts()?)?;
+        // Meson downloads a wrap only if the system does not have the library.
+        fetched.extend(wraps::of_meson(&project.wraps, &project.tree)?.into_iter().filter(|library| library.source.is_dir()));
+        Ok(fetched)
+    }
+
+    /// From the newest build folder of the project itself, and whether it tells what a new build would.
     fn of_tree(project: &Project) -> Option<(Facts, bool)> {
         let changed = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
-        let database = project.databases.iter().max_by_key(|path| changed(path))?;
+        let Some(database) = project.databases.iter().max_by_key(|path| changed(path)) else {
+            // CMake writes a compile database only on request. The build folder has the downloads all the same.
+            let build = project.builds.iter().max_by_key(|build| changed(&build.join(cmake::CACHE)))?;
+            let fetched = Facts::fetched_by(build, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
+            return Some((Facts { tree: project.tree.clone(), fetched, ..Facts::default() }, false));
+        };
         let is_current = changed(database) >= project.build_files.iter().filter_map(changed).max();
         // Another tool can still write the file. The project then counts as one that is not built.
         let facts = Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
+        let is_current = is_current && facts.stale().is_empty();
         Some((facts, is_current))
     }
 
@@ -111,8 +129,8 @@ impl Answers {
 
     /// Keep `facts` with sources that no later build changes. The caller holds the lock of the build.
     fn keep(mut self, mut facts: Facts, state: &Path) -> Result<Facts> {
-        let kept = state.join("kept");
-        for library in facts.fetched.iter_mut().filter(|library| library.source.is_dir() && !library.source.starts_with(&facts.tree) && !library.source.starts_with(&kept)) {
+        let kept = state.join(KEPT);
+        for library in facts.fetched.iter_mut().filter(|library| is_outside(library, &facts.tree, state)) {
             library.freeze(&kept)?;
         }
         self.builds.retain(|other| other.stamp != facts.stamp);
@@ -133,6 +151,12 @@ impl Answers {
     }
 }
 
+/// True if no later call can count on the sources of a library: they are in no folder of the project or of the
+/// provider, or a later build changes them.
+fn is_outside(library: &Fetched, tree: &Path, state: &Path) -> bool {
+    library.source.is_dir() && !library.source.starts_with(tree) && !library.source.starts_with(state.join(KEPT))
+}
+
 /// The folder of `state` for the builds of a work tree. Each tree has its own one, because a build can
 /// change the sources that it downloaded, such as with a patch.
 fn folder_of(tree: &Path, state: &Path) -> Result<PathBuf> {
@@ -144,7 +168,7 @@ fn folder_of(tree: &Path, state: &Path) -> Result<PathBuf> {
 pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Option<Facts>, Option<String>)> {
     // A call that waited here finds the answer of another call for the same work tree.
     let _held = match &at.build_in {
-        Some(_) => Some(Held::wait(flock::open(&at.state.join("build.lock"))?).context("cannot lock the build folder")?),
+        Some(_) => Some(Held::wait(flock::open(&at.state.join(LOCK))?).context("cannot lock the build folder")?),
         None => None,
     };
     let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
@@ -154,8 +178,15 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
     let own = Facts::of_tree(project);
     let Some(folder) = &at.build_in else {
         let fits = saved.as_ref().is_some_and(|facts| facts.stamp == stamp);
-        let Some((mut own, _)) = own.filter(|(_, is_current)| *is_current || !fits) else { return Ok((saved, None)) };
+        let Some((mut own, is_current)) = own.filter(|(_, is_current)| *is_current || !fits) else { return Ok((saved, None)) };
         own.search = saved.filter(|facts| facts.compiler == own.compiler).and_then(|facts| facts.search);
+        if own.fetched.iter().any(|library| is_outside(library, &at.tree, &at.state)) {
+            // The build put them into a folder that a worker cannot read.
+            let _held = Held::wait(flock::open(&at.state.join(LOCK))?).context("cannot lock the build folder")?;
+            own.stamp = if is_current { stamp } else { format!("old {stamp}") };
+            let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
+            own = answers.keep(own, &at.state)?;
+        }
         return Ok((Some(own), None));
     };
     let keep = |mut facts: Facts| -> Result<Facts> {
@@ -276,8 +307,30 @@ impl Tool {
         if closed {
             command.arg("-DFETCHCONTENT_FULLY_DISCONNECTED=ON");
         }
+        if let Some(cache) = set(CPM_CACHE).map(PathBuf::from) {
+            let own = build.with_file_name("cpm");
+            for package in files::entries(&cache, |_| true).iter().filter(|package| package.is_dir()) {
+                let own = own.join(files::name(package));
+                std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
+                add_links(package, &own)?;
+            }
+            command.env(CPM_CACHE, own);
+        }
         Ok(command)
     }
+}
+
+/// Links to the entries of `from` that `to` does not have. A build then has the downloads of the user, and it
+/// writes only into its own folder.
+fn add_links(from: &Path, to: &Path) -> Result<()> {
+    for path in files::entries(from, |_| true).iter().filter(|path| path.is_dir() || path.is_file()) {
+        let link = to.join(files::name(path));
+        if !link.exists() {
+            scratchcrew_base::shared_files::remove_mark(&link)?;
+            std::os::unix::fs::symlink(path, &link).with_context(|| format!("cannot link {}", link.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn program(name: &str) -> Result<Command> {
@@ -306,7 +359,13 @@ fn meson(folder: &Path, source: &Path, build: &Path, closed: bool) -> Result<(Pa
     };
     link(folder, source, SUBPROJECTS)?;
     link(&folder.join(SUBPROJECTS), &subprojects, ARCHIVES)?;
+    if let Some(cache) = set(MESON_CACHE).map(PathBuf::from) {
+        let own = subprojects.join(ARCHIVES);
+        std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
+        add_links(&cache, &own)?;
+    }
     let mut command = program("meson")?;
+    command.env_remove(MESON_CACHE);
     command.arg("setup").args(closed.then_some("--wrap-mode=nodownload")).arg(build).arg(source).current_dir(build);
     Ok((source.to_path_buf(), command))
 }

@@ -151,6 +151,19 @@ fn a_second_get_comes_from_the_cache() {
         let note = refused.text().await.unwrap();
         assert!(note.contains(r#"source "https://github.com/owner/tool@v1.2.3""#), "{note}");
 
+        // A request to this computer itself is refused, plain and as a tunnel: the proxy runs outside
+        // the network of the workers, and would lead them to each service of the computer. The site
+        // of this test counts as public only by the name `localhost`.
+        let before: Vec<usize> = counts.iter().map(|count| count.load(Ordering::SeqCst)).collect();
+        let own = script.get(format!("http://127.0.0.1:{port}/file")).send().await.unwrap();
+        assert_eq!(own.status(), 403);
+        let note = own.text().await.unwrap();
+        assert!(note.starts_with("The web cache of scratchcrew passes no request on to the computer that it runs on"), "{note}");
+        let tunnel = client.get(format!("https://127.0.0.1:{port}/file")).send().await;
+        assert!(tunnel.is_err(), "a tunnel to this computer: {tunnel:?}");
+        let after: Vec<usize> = counts.iter().map(|count| count.load(Ordering::SeqCst)).collect();
+        assert_eq!(before, after, "no request reached the site");
+
         cancel.cancel();
         proxy.await.unwrap().unwrap();
     });
@@ -160,5 +173,8 @@ fn a_second_get_comes_from_the_cache() {
     assert_eq!((worker.hits, worker.stored), (1, 1));
     assert_eq!(worker.hit_bytes, 100_000);
     assert_eq!(worker.misses, 5);
+    // The download of the script, and the plain request and the tunnel to this computer. A tunnel
+    // that the proxy passed on fails at the client too, so only this count shows the refusal.
+    assert_eq!(worker.refused, 3);
     assert_eq!(stats.entries, 1);
 }

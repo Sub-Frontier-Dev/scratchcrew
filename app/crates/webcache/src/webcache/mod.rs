@@ -121,26 +121,78 @@ struct Shared {
     refuse_source_downloads: bool,
     graph_tool: PathBuf,
     index_refuses_jobs: fn(&Path) -> bool,
+    /// Says if an address is one of this computer (`on_this_computer`).
+    own_address: fn(IpAddr) -> bool,
 }
 
+/// Where the host of a request lies, for the proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// A site of the web. The proxy opens it and can keep its answers.
+    Web,
+    /// A model server or a private address. The proxy passes the request on and keeps nothing.
+    Private,
+    /// This computer. The proxy runs on it, outside the network of the workers. If it passed such
+    /// a request on, a worker would reach each service of the computer through it, and the
+    /// ports of the containers of other workers.
+    Own,
+}
+
+impl Target {
+    /// The target of a host with these addresses. `bypass` is a host that never goes through the
+    /// cache, and `own` says if this computer has an address. One address of this computer makes
+    /// the host this computer, and one private address makes it private.
+    fn of(addresses: &[IpAddr], bypass: bool, own: impl Fn(IpAddr) -> bool) -> Target {
+        if addresses.iter().any(|ip| own(ip.to_canonical())) {
+            Target::Own
+        } else if bypass || addresses.iter().any(|ip| !guard::is_public(ip.to_canonical())) {
+            Target::Private
+        } else {
+            Target::Web
+        }
+    }
+}
+
+/// True if `ip` is an address of this computer: one of the loopback, the address of every
+/// interface, or an address of a network interface. The network of a worker has the main address
+/// of the computer as its own, so a worker reaches a service at that address only through the proxy.
+fn on_this_computer(ip: IpAddr) -> bool {
+    has_address(ip, |ip| std::net::UdpSocket::bind((ip, 0)).is_ok())
+}
+
+/// The rule of `on_this_computer`. `binds` says if a socket can start from an address, which holds
+/// for the addresses of a computer.
+fn has_address(ip: IpAddr, binds: impl Fn(IpAddr) -> bool) -> bool {
+    // An address for documents, which no computer has. A system can let a socket start from each
+    // address. Then it starts from this one too, and the question says nothing.
+    let nowhere = match ip {
+        IpAddr::V4(_) => IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)),
+        IpAddr::V6(_) => IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+    };
+    ip.is_loopback() || ip.is_unspecified() || (!ip.is_multicast() && binds(ip) && !binds(nowhere))
+}
+
+/// The note of a request that the proxy refuses because its target is this computer.
+const OWN_COMPUTER: &str = "The web cache of scratchcrew passes no request on to the computer that it runs on, so it refuses this one.\nA service that you started yourself answers on localhost without the proxy: call it without the proxy, such as with `curl --noproxy '*'`.\nYou reach a service of the computer itself only if the setting `host_ports` names its port, and then at `localhost` without the proxy.\n";
+
 impl Shared {
-    /// True for a host that the proxy must not open or cache: a model server, this computer,
-    /// or a private address. A name counts as private if one of its addresses is.
-    async fn local(&self, host: &str, port: u16) -> bool {
+    /// Where `host` lies. A name counts by all of its addresses.
+    async fn target(&self, host: &str, port: u16) -> Target {
         let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
         if self.public.iter().any(|p| *p == host || *p == format!("{host}:{port}")) {
-            return false;
+            return Target::Web;
         }
-        if self.bypass.contains(&host) || host == "localhost" || host.ends_with(".localhost") {
-            return true;
+        if host == "localhost" || host.ends_with(".localhost") {
+            return Target::Own;
         }
+        let bypass = self.bypass.contains(&host);
         if let Ok(ip) = host.parse::<IpAddr>() {
-            return !guard::is_public(ip);
+            return Target::of(&[ip], bypass, self.own_address);
         }
         match tokio::net::lookup_host((host.as_str(), port)).await {
-            Ok(mut addresses) => addresses.any(|a| !guard::is_public(a.ip())),
+            Ok(addresses) => Target::of(&addresses.map(|address| address.ip()).collect::<Vec<_>>(), bypass, self.own_address),
             // The connection fails anyway. A plain tunnel makes the client see the real error.
-            Err(_) => true,
+            Err(_) => Target::Private,
         }
     }
 }
@@ -205,11 +257,29 @@ impl HttpHandler for Handler {
             self.worker = Some(id);
         }
         req.headers_mut().remove("proxy-connection");
+        let uri = req.uri().clone();
+        // The request of a tunnel has no scheme, and its port without one is that of TLS.
+        let secure = uri.scheme_str() == Some("https") || req.method() == Method::CONNECT;
+        let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+        // The request of a tunnel names its host too. Inside a tunnel that the proxy opened, the
+        // host was judged when the tunnel began.
+        let target = match uri.host() {
+            Some(host) if !self.public_tunnel => Some(self.shared.target(host, port).await),
+            _ => None,
+        };
+        let local = match target {
+            Some(Target::Own) => {
+                self.count(Counts { refused: 1, ..Counts::default() });
+                return refused(OWN_COMPUTER.to_string()).into();
+            }
+            Some(Target::Private) => true,
+            Some(Target::Web) => false,
+            // A request without a host is no request for a site, and one inside an opened tunnel is.
+            None => uri.host().is_none(),
+        };
         if req.method() == Method::CONNECT {
             return req.into();
         }
-        let uri = req.uri().clone();
-        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
         if self.shared.refuse_source_downloads
             && let Some(note) = rules::refusal(req.headers(), &uri.to_string())
             && !(self.shared.index_refuses_jobs)(&self.shared.graph_tool)
@@ -217,10 +287,6 @@ impl HttpHandler for Handler {
             self.count(Counts { refused: 1, ..Counts::default() });
             return refused(note).into();
         }
-        let local = match uri.host() {
-            Some(host) => !self.public_tunnel && self.shared.local(host, port).await,
-            None => true,
-        };
         let usage = if local { rules::Use::Pass } else { rules::for_request(req.method(), req.headers()) };
         if usage == rules::Use::Pass {
             self.count(Counts { passed: 1, ..Counts::default() });
@@ -266,7 +332,7 @@ impl HttpHandler for Handler {
 
     async fn should_intercept_connect(&mut self, _ctx: &HttpContext, req: &Request<Body>) -> bool {
         let Some(authority) = req.uri().authority() else { return false };
-        let public = !self.shared.local(authority.host(), authority.port_u16().unwrap_or(443)).await;
+        let public = self.shared.target(authority.host(), authority.port_u16().unwrap_or(443)).await == Target::Web;
         if !public {
             self.count(Counts { passed: 1, ..Counts::default() });
         }
@@ -413,6 +479,7 @@ pub async fn serve(options: Options, listener: tokio::net::TcpListener, cancel: 
         stats,
         bypass: options.bypass_hosts.clone(),
         public: options.public_hosts.clone(),
+        own_address: on_this_computer,
         refuse_source_downloads: options.refuse_source_downloads,
         graph_tool: options.graph_tool.clone(),
         index_refuses_jobs: options.index_refuses_jobs,
@@ -471,20 +538,70 @@ mod tests {
         let store = Store::open(&dir, Limits { max_age: 1, max_entry: 1, max_total: 1 }, 0).unwrap();
         let stats = Stats::open(&dir.join("stats.json"));
         let public = public.iter().map(|s| s.to_string()).collect();
-        (Shared { store, stats, bypass: vec!["models.example".into()], public, refuse_source_downloads: true, graph_tool: PathBuf::new(), index_refuses_jobs: |_| false }, dir)
+        // The computer of this test has one address of a network, beside the loopback.
+        let own_address = |ip: IpAddr| on_loopback(ip) || ip == "192.168.7.7".parse::<IpAddr>().unwrap();
+        (
+            Shared {
+                store,
+                stats,
+                bypass: vec!["models.example".into()],
+                public,
+                refuse_source_downloads: true,
+                graph_tool: PathBuf::new(),
+                index_refuses_jobs: |_| false,
+                own_address,
+            },
+            dir,
+        )
     }
 
     #[tokio::test]
-    async fn local_hosts_are_never_opened() {
+    async fn a_host_is_the_web_a_private_place_or_this_computer() {
         let (shared_hosts, _dir) = shared(&[]);
-        for host in ["models.example", "Models.Example.", "localhost", "a.localhost", "127.0.0.1", "10.1.2.3", "192.168.1.1", "[::1]", "fd00::1"] {
-            assert!(shared_hosts.local(host, 443).await, "{host}");
+        let cases = [
+            ("localhost", Target::Own),
+            ("a.localhost", Target::Own),
+            ("LocalHost.", Target::Own),
+            ("127.0.0.1", Target::Own),
+            ("127.8.9.1", Target::Own),
+            ("[::1]", Target::Own),
+            ("0.0.0.0", Target::Own),
+            ("::ffff:127.0.0.1", Target::Own),
+            ("models.example", Target::Private),
+            ("Models.Example.", Target::Private),
+            ("10.1.2.3", Target::Private),
+            ("192.168.1.1", Target::Private),
+            ("192.168.7.7", Target::Own),
+            ("::ffff:192.168.7.7", Target::Own),
+            ("fd00::1", Target::Private),
+            ("8.8.8.8", Target::Web),
+            ("2001:4860::8888", Target::Web),
+        ];
+        for (host, expected) in cases {
+            assert_eq!(shared_hosts.target(host, 443).await, expected, "{host}");
         }
-        assert!(!shared_hosts.local("8.8.8.8", 443).await);
-        assert!(!shared_hosts.local("2001:4860::8888", 443).await);
         let (test_hosts, _dir) = shared(&["localhost:8443"]);
-        assert!(!test_hosts.local("localhost", 8443).await);
-        assert!(test_hosts.local("localhost", 443).await);
+        assert_eq!(test_hosts.target("localhost", 8443).await, Target::Web, "a host of the tests");
+        assert_eq!(test_hosts.target("localhost", 443).await, Target::Own);
+        // A name counts by all of its addresses, and a model server on this computer is this computer too.
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        assert_eq!(Target::of(&[ip("93.184.216.34"), ip("127.0.0.1")], false, on_loopback), Target::Own);
+        assert_eq!(Target::of(&[ip("93.184.216.34"), ip("10.0.0.1")], false, on_loopback), Target::Private);
+        assert_eq!(Target::of(&[ip("93.184.216.34")], true, on_loopback), Target::Private);
+        assert_eq!(Target::of(&[ip("127.0.0.1")], true, on_loopback), Target::Own);
+        assert_eq!(Target::of(&[ip("93.184.216.34")], false, on_loopback), Target::Web);
+        // The real question: the loopback and each address that this computer can start a socket from.
+        assert!(on_this_computer(ip("127.0.0.1")) && on_this_computer(ip("::1")) && on_this_computer(ip("0.0.0.0")));
+        assert!(!on_this_computer(ip("192.0.2.9")) && !on_this_computer(ip("8.8.8.8")), "an address of another computer");
+        let own = |binds: fn(IpAddr) -> bool| ["127.0.0.1", "10.1.2.3", "fd00::5", "8.8.8.8", "224.0.0.1"].map(|address| has_address(ip(address), binds));
+        assert_eq!(own(|at| ["10.1.2.3", "fd00::5", "224.0.0.1"].contains(&at.to_string().as_str())), [true, true, true, false, false]);
+        // A system that lets a socket start from each address says nothing, so only the loopback counts.
+        assert_eq!(own(|_| true), [true, false, false, false, false]);
+    }
+
+    /// The addresses that every computer has.
+    fn on_loopback(ip: IpAddr) -> bool {
+        ip.is_loopback() || ip.is_unspecified()
     }
 
     #[test]

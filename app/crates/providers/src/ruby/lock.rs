@@ -115,7 +115,8 @@ impl Source {
     /// True for a gem that only rubygems.org gives. Another server, a Git repository and a folder can
     /// have other code under the name and version of a public gem.
     pub(super) fn is_public(&self) -> bool {
-        let is_rubygems = |address: &String| url::Url::parse(address).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("rubygems.org"));
+        let is_rubygems =
+            |address: &String| url::Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.port().is_none() && url.host_str() == Some("rubygems.org"));
         matches!(self, Source::Server { addresses } if !addresses.is_empty() && addresses.iter().all(is_rubygems))
     }
 }
@@ -193,8 +194,14 @@ BUNDLED WITH
         assert_eq!(gem("rack").platforms.iter().collect::<Vec<_>>(), [""]);
         assert_eq!(gem("pay").source, Source::Git { address: "https://github.com/shop/pay.git".into(), revision: "0123456789abcdef0123456789abcdef01234567".into() });
         assert!(gem("rack").source.is_public() && !gem("pay").source.is_public());
-        for remotes in ["http://rubygems.org/", "https://gems.example.org/", "https://rubygems.org.example.org/", "https://rubygems.org/\n  remote: https://gems.example.org/", ""]
-        {
+        for remotes in [
+            "http://rubygems.org:9292/",
+            "file:///rubygems.org/",
+            "https://gems.example.org/",
+            "https://rubygems.org.example.org/",
+            "https://rubygems.org/\n  remote: https://gems.example.org/",
+            "",
+        ] {
             let other = Lock::parse(&LOCK.replace("https://rubygems.org/", remotes));
             assert!(!other.gems().any(|g| g.source.is_public()), "{remotes}");
         }

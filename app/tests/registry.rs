@@ -689,10 +689,12 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     }
     let answer = resolve("ruby", &tree, &cache, &["absent"], &environment);
     assert!(!answer.ok && answer.errors.contains("has no gem absent"), "{}", answer.errors);
-    // An installed gem needs no download.
+    // An installed gem that the server does not have can be from anywhere.
     home.file("gems/gems/deep-0.3.0/lib/deep.rb", "");
     home.file("gems/specifications/deep-0.3.0.gemspec", "");
-    assert_eq!(resolve("ruby", &tree, &cache, &["deep", "0.3.0"], &environment).one()["source"].as_str().unwrap(), format!("{gems}/gems/deep-0.3.0"));
+    let answer = resolve("ruby", &tree, &cache, &["deep", "0.3.0"], &environment);
+    assert_eq!(answer.one()["source"].as_str().unwrap(), format!("{gems}/gems/deep-0.3.0"));
+    assert!(answer.one()["version"].as_str().unwrap().starts_with("0.3.0-private-"));
     for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
         assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
     }

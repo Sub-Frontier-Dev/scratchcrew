@@ -370,12 +370,14 @@ impl Indexer {
         Some(format!("{files}-{:016x}", super::hash(providers.join("\n").as_bytes())))
     }
 
-    /// Builds the list of the checkout again if older rules of the providers made it. No work tree takes over
-    /// such a list, and a new work tree has no installed packages from which it could make a full one.
+    /// Builds the list of the checkout again if older rules of the providers made it, and the checkout has the
+    /// build files of `tree` now. No work tree takes over such a list, and a new work tree has no installed
+    /// packages from which it could make a full one. The key of the old list does not count: it names the
+    /// providers of then.
     async fn renew_checkout(self: &Arc<Self>, tree: &Path, build_files: Option<&str>) -> Result<()> {
         let Some(checkout) = place(tree).ok().and_then(|place| place.lender).map(|lender| lender.work) else { return Ok(()) };
-        let outdated = |list: &Catalog| list.rules != RULES && list.build_files.as_deref() == build_files;
-        if !self.recorded(&checkout).is_some_and(|list| outdated(&list)) {
+        let outdated = |list: &Catalog| list.rules != RULES;
+        if !self.recorded(&checkout).is_some_and(|list| outdated(&list)) || build_files.is_none() || self.list_key(&checkout).await.as_deref() != build_files {
             return Ok(());
         }
         // A build of the checkout that runs now makes the new list itself.

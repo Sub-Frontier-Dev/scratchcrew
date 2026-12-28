@@ -568,10 +568,12 @@ fn list_of(indexer: &Indexer, tree: &Path) -> PathBuf {
 }
 
 /// Makes the list of `tree` one of an older scratchcrew, which names no rules and no library of one work tree.
-fn make_old(indexer: &Indexer, tree: &Path) {
+/// `key` gives the key of its build files and providers from the key of now.
+fn make_old(indexer: &Indexer, tree: &Path, key: fn(&str) -> Value) {
     let file = list_of(indexer, tree);
     let mut list: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     list.as_object_mut().unwrap().remove("rules");
+    list["build_files"] = key(list["build_files"].as_str().unwrap());
     for library in list["libraries"].as_array_mut().unwrap() {
         library.as_object_mut().unwrap().remove("of_tree");
     }
@@ -579,21 +581,32 @@ fn make_old(indexer: &Indexer, tree: &Path) {
 }
 
 /// A new work tree has no installed packages. So the first start builds the list of the checkout again and
-/// takes over what the rules of now allow, also if it may run the build tool.
+/// takes over what the rules of now allow, also if it may run the build tool. An older scratchcrew has fewer
+/// providers, so the key of its list differs although the build files are the same.
 #[tokio::test]
 async fn a_list_that_older_rules_made_is_built_again_and_not_taken_over() {
-    for (address, with_build, libraries) in [
-        ("file:dist/lib.tgz", false, Origin::Built),
-        ("file:dist/lib.tgz", true, Origin::Built),
-        ("https://registry.npmjs.org/lib/-/lib-1.0.0.tgz", false, Origin::Borrowed),
-        ("https://registry.npmjs.org/lib/-/lib-1.0.0.tgz", true, Origin::Built),
+    let (local, release) = ("file:dist/lib.tgz", "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz");
+    let same: fn(&str) -> Value = |key| json!(key);
+    let other_providers: fn(&str) -> Value = |key| json!(format!("{}-0123456789abcdef", key.split_once('-').unwrap().0));
+    let other_files: fn(&str) -> Value = |key| json!(format!("0123456789abcdef-{}", key.split_once('-').unwrap().1));
+    let no_key: fn(&str) -> Value = |_| Value::Null;
+    for (address, with_build, key, libraries) in [
+        (local, false, same, Origin::Built),
+        (local, true, same, Origin::Built),
+        (release, false, same, Origin::Borrowed),
+        (release, true, same, Origin::Built),
+        (local, false, other_providers, Origin::Built),
+        (release, false, other_providers, Origin::Borrowed),
+        (release, true, other_providers, Origin::Built),
+        (release, false, other_files, Origin::Borrowed),
+        (release, false, no_key, Origin::Borrowed),
     ] {
-        let case = format!("{address}, with the build tool: {with_build}");
+        let case = format!("{address}, with the build tool: {with_build}, key of the old list: {}", key("files-providers"));
         let bed = npm(address);
         let indexer = bed.indexer(None);
         npm_install(&bed.repo, "the checkout");
         indexer.build(&bed.repo, &[], None).await.unwrap();
-        make_old(&indexer, &bed.repo);
+        make_old(&indexer, &bed.repo, key);
         let is_local = address.starts_with("file:");
         for name in ["coder-1", "coder-2"] {
             let tree = bed.tree(name, "HEAD");

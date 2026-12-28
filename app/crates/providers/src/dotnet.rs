@@ -57,7 +57,7 @@ fn package_folders() -> Result<Vec<PathBuf>> {
 /// The place of the file `below` a packages folder (`name/version/...`) in `folders`. NuGet takes
 /// the folder that it writes before a fallback folder, and so does this. One case differs: a
 /// package of the own folder that came from a site has a copy in the fallback folder, and that
-/// place counts, because it is the same for each work tree.
+/// place counts if it holds the same package, because it is the same for each work tree.
 fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
     let fallback = fallback_folders();
     let (shared, own): (Vec<&PathBuf>, Vec<&PathBuf>) = folders.iter().partition(|folder| fallback.iter().any(|f| f.components().eq(folder.components())));
@@ -66,7 +66,7 @@ fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
     }
     let package: PathBuf = below.components().take(2).collect();
     match (first(&own, below), first(&shared, below)) {
-        (Some((folder, _)), Some((_, copy))) if scratchcrew_sandbox::nuget::is_shared(&folder.join(package)) => Some(copy),
+        (Some((folder, _)), Some((other, copy))) if scratchcrew_sandbox::nuget::is_copy_of(&other.join(&package), &folder.join(&package)) => Some(copy),
         (Some((_, path)), _) | (None, Some((_, path))) => Some(path),
         (None, None) => None,
     }
@@ -209,7 +209,8 @@ fn packages(at: &Place) -> Result<Vec<Package>> {
     // The list of the last build can come from another work tree. A package of a folder lies
     // only in the packages folder of that work tree, which can be gone.
     let mut packages: Vec<Package> = serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))?;
-    packages.retain(|package| package.dlls.iter().any(|dll| dll.is_file()));
+    // Another folder, such as the one of the user, can be out of sight for this call and still be there.
+    packages.retain(|package| !package.dlls.iter().all(|dll| scratchcrew_sandbox::nuget::is_of_work_tree(dll) && !dll.is_file()));
     Ok(packages)
 }
 

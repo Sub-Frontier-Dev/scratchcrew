@@ -163,7 +163,10 @@ impl Room {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
         let room = Room::bare(folders, work)?;
-        crate::nuget::prepare(&folders.workers(), &room.owner(), work)?;
+        // Only a restore of NuGet needs these folders, and NuGet says what it misses.
+        if let Err(e) = crate::nuget::prepare(&folders.workers(), &room.owner(), work) {
+            eprintln!("scratchcrew: {e:#}");
+        }
         Ok(room)
     }
 

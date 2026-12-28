@@ -33,6 +33,11 @@ devdocs = "ruby"
 for = ["lua:std"]
 devdocs = "lua"
 
+# The headers say little about what a function does. These pages hold the C library too.
+[[docs]]
+for = ["c:std"]
+devdocs = "cpp"
+
 [[docs]]
 for = ["jdk:std", "maven:maven-api"]
 none = true

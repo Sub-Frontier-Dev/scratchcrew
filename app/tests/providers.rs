@@ -37,7 +37,7 @@ fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
 fn every_provider_is_silent_about_other_languages() {
     let project = Folder::new("scratchcrew-providers");
     project.file("README.md", "nothing here");
-    for name in ["rust", "node", "python", "go", "jvm", "dotnet", "php", "lua", "ruby"] {
+    for name in ["rust", "node", "python", "go", "jvm", "dotnet", "php", "lua", "ruby", "c"] {
         assert!(provider(name, &project, &[]).is_empty(), "{name}");
     }
 }

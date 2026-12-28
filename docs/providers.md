@@ -2,7 +2,7 @@
 
 A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
 
-Nine providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
+Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -15,6 +15,7 @@ Nine providers come with `scratchcrew`. Their code is in `app/crates/providers/s
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
 | `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
 | `ruby` | Ruby | `.ruby-version` or `.tool-versions`, else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
+| `c` | C, C++ | The headers of GCC or Clang, as the build calls it | FetchContent of CMake, the wraps of Meson, and the headers of system libraries |
 
 If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
 
@@ -28,6 +29,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
 - `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).
+- `c`: GCC or Clang. In a build of the index it also needs CMake or Meson, if the project uses one of them. See [C and C++](#c-and-c).
 
 ## Lua projects
 
@@ -61,6 +63,32 @@ The standard library of Ruby comes in two parts:
 
 - `ruby-std` has the Ruby files that come with Ruby.
 - `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own. Without the gem, there is no `ruby-core`.
+
+## C and C++
+
+C and C++ have no registry and no lock file that all projects share. So the `c` provider reads what a build leaves behind.
+
+A project counts as C or C++ if it has code in one of the two languages and one of these build files: `CMakeLists.txt`, `meson.build`, `conanfile.py`, `conanfile.txt`, `vcpkg.json` or `compile_commands.json`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write `compile_commands.json`.
+
+The provider gives these libraries:
+
+- **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library. The graph program reads no file without an extension, so the header `<optional>` has the name `optional.hpp` there.
+- **Downloaded libraries, with their sources.** They come from the folder `_deps` in the build folder of CMake, and from the wrap files of Meson. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
+- **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers, and if the library has a file for pkg-config.
+
+The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
+
+Many system libraries share the folder `/usr/include`, and no file says which header belongs to which library. The provider uses these rules:
+
+- A library that adds a folder of its own to the search path has the headers in that folder.
+- In a shared folder, a library has the headers and the folders with its own name, such as `zlib.h` for `zlib` and `curl` for `libcurl`. It also has the headers that these headers include and that no other library has.
+- If two different libraries can have a header, or if none has its name, no entry has it.
+
+So some system libraries are not in the list. Examples are Boost, which has no file for pkg-config, and bzip2, whose header is `bzlib.h`.
+
+In a build of the index, the provider configures the project with `cmake` or `meson setup`. It compiles nothing. The build folder and the downloads lie in `SCRATCHCREW_STATE`, so the work tree does not change. If the project has a compile database that is newer than its build files, the provider reads that one and configures nothing. CMake and Meson run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`.
+
+The provider does not read the packages of Conan and vcpkg.
 
 ## Libraries in the image of a build
 
@@ -144,6 +172,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `php` | `vendor/name[@version]` | Packagist |
 | `lua` | `name[@version]`, `user/name[@version]`. A version without its revision, such as `3.1.0` for `3.1.0-1`, means the newest revision. | luarocks.org |
 | `ruby` | `name[@version]` | rubygems.org |
+| `c` | None, as there is no registry for all libraries | None |
 
 Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, a .NET project file, the last build, a platform or a version catalog. If the repository names none, the provider takes the newest stable version. A library that is already on this computer needs no download.
 
@@ -178,6 +207,7 @@ The built-in providers also start no program that downloads by itself, because s
 | `jvm` | Gradle and Maven run offline and take only what their caches hold. For Maven, the caches must also hold the dependency plugin that the provider uses, from an earlier build of the index. If a wrapper must download its build tool first, it does not run, and SDKMAN installs nothing. If a build fails offline, it does not run again while the way stays closed, unless the build files change. |
 | `go` | `go mod download` does not run. The modules in the module cache still count. |
 | `dotnet` | `dotnet restore` does not run, because it has no offline mode. The packages of the last restore still count. |
+| `c` | CMake and Meson configure the project without downloads. If a library is missing, this fails, and it does not run again while the way stays closed, unless the build files change. |
 
 After the way opens again, a provider no longer gets the variable, and its next call downloads as before.
 
@@ -197,7 +227,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `fetch` | No | A key. To get the sources, `scratchcrew` gives it to the call `fetch`. |
 | `missing` | No | Why there are no sources |
 | `download` | No | What brings the sources over the web, such as a command of the build tool. `scratchcrew` adds it to `missing` only while the way to the web is open. |
-| `signatures` | No | `true`: the sources are signature files from compiled code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. |
+| `signatures` | No | `true`: the sources are signature files from compiled code, or headers without the code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. |
 | `names` | No | Other names of the library, such as the import names of a Python package |
 | `manages` | No | Names of libraries that a build can add, such as those of a platform, each as `group:artifact:version`. `scratchcrew artifacts` searches them. An entry with this list is no library itself. |
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |

@@ -54,6 +54,10 @@ pub struct Library {
     /// nothing in the build files names the content.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub of_tree: bool,
+    /// The files of the project or of its build tool name the public registry of the language as its
+    /// source. Without it, nobody else may learn the name: see `Indexer::is_public`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub public: bool,
     /// Other names that mean this library, such as the import names of a package.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,

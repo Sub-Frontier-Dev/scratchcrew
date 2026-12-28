@@ -16,7 +16,7 @@ use super::{Docs, Group, repository};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_config::config::Context7;
 use scratchcrew_index::index;
-use scratchcrew_index::index::provider::{self, Origin};
+use scratchcrew_index::index::provider::Origin;
 
 const SERVICE: &str = "https://context7.com";
 const LONGEST: Duration = Duration::from_secs(15);
@@ -286,7 +286,7 @@ impl Docs {
     /// Where context7 says that the documentation of a group is, if the settings let scratchcrew ask.
     pub(super) async fn places_of_context7(&self, tree: &Path, group: &Group) -> Result<Vec<Pick>> {
         let Some(library) = group.libraries.first().filter(|_| self.index.online.context7 >= Context7::Sites) else { return Ok(Vec::new()) };
-        if !self.is_public(tree, library).await {
+        if !self.index.is_public(tree, library).await {
             return Ok(Vec::new());
         }
         let pick = |place| match place {
@@ -302,23 +302,12 @@ impl Docs {
         let (lists, docs) = self.doc_lists(&mut problems).await?;
         let groups = self.groups_of(tree, library, &lists, &docs).await?;
         let Some(origin) = groups.iter().find_map(|g| g.libraries.first()) else { return Ok(None) };
-        if !self.is_public(tree, origin).await {
+        if !self.index.is_public(tree, origin).await {
             return Ok(None);
         }
         let Some(Answer { address, has_version, text }) = self.context7().answer(origin, question).await? else { return Ok(None) };
         let version = if has_version { String::new() } else { format!(" It does not say whether it describes {} {}.", origin.name, origin.version) };
         Ok(Some(format!("The next parts come from context7 ({address}), a collection of others that a program writes.{version}\n\n{}", parts(&text, shown))))
-    }
-
-    /// True if a public registry has a library. Other names never go to context7.
-    async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
-        for program in self.index.providers.find() {
-            // A registry that does not answer says nothing, so the name stays here.
-            if provider::is_public(&program, library, &self.index.call(&program, tree, None).await).await.unwrap_or(false) {
-                return true;
-            }
-        }
-        false
     }
 }
 

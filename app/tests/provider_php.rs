@@ -77,7 +77,7 @@ impl Bed {
 
 fn answer(command: &mut Command) -> Answer {
     let output = command.output().unwrap();
-    let lines = String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let lines = scratchcrew_testing::answer_of_registry(&String::from_utf8_lossy(&output.stdout));
     Answer { ok: output.status.success(), lines, errors: String::from_utf8_lossy(&output.stderr).into_owned() }
 }
 

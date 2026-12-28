@@ -114,7 +114,7 @@ pub(super) fn library(call: &Invocation, search: &Search, tree: &Path) -> Result
     let c: Vec<PathBuf> = search.c().cloned().collect();
     let key = Key { format: FORMAT, state: format!("{} {}", search.line, state_of_libc(&c)), cpp: search.cpp().cloned().collect(), c, target: search.target.clone() };
     let fetch = serde_json::to_string(&key).context("a folder of the compiler is not UTF-8")?;
-    let Exact { version, of_tree } = version(search, call.is_cpp, &fetch, tree)?;
+    let Exact { version, of_tree, .. } = version(search, call.is_cpp, &fetch, tree)?;
     Ok(Library { of_tree, fetch: Some(fetch), include: strings(&sources::HEADERS), ..entry(&version, call.is_cpp) })
 }
 

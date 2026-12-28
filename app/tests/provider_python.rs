@@ -91,6 +91,7 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
     let (release, content) = (Some("1.0".to_string()), SUM.get(..12).map(|start| format!("1.0#{start}")));
     let legacy = "[package.source]\ntype = \"legacy\"\nurl = \"http://localhost:8000/simple\"\nreference = \"local\"\n";
     for (why, file, lock, version) in [
+        ("nothing names the index", "requirements.txt", "lib==1.0\n".to_string(), release.clone()),
         ("uv: PyPI", "uv.lock", uv(pypi, "1.0", &hashed(SUM)), release.clone()),
         ("uv: a folder of archives", "uv.lock", uv("wheels", "1.0", wheel), None),
         ("uv: a server", "uv.lock", uv("https://site.example/simple", "1.0", &hashed(SUM)), content.clone()),
@@ -101,7 +102,7 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
         ("Poetry: PyPI", "poetry.lock", poetry(""), release.clone()),
         ("Poetry: a server", "poetry.lock", poetry(legacy), content.clone()),
         ("pylock.toml of uv", "pylock.toml", pylock("index = \"http://localhost:8000/simple\"", "https://files.pythonhosted.org/lib-1.0.whl"), content.clone()),
-        ("pylock.toml of pip: PyPI", "pylock.toml", pylock("", "https://files.pythonhosted.org/packages/lib-1.0.whl"), release),
+        ("pylock.toml of pip: PyPI", "pylock.toml", pylock("", "https://files.pythonhosted.org/packages/lib-1.0.whl"), release.clone()),
         ("pylock.toml of pip: a server", "pylock.toml", pylock("", "http://localhost:8000/simple/lib-1.0.whl"), content),
     ] {
         let found = [folder(), folder()].map(|tree| {
@@ -113,6 +114,7 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
         });
         assert_eq!(found.each_ref().map(|l| l["of_tree"] == true), [version.is_none(); 2], "{why}: {found:?}");
         assert_eq!(found[0]["version"] != found[1]["version"], version.is_none(), "{why}: {found:?}");
+        assert_eq!(found[0]["public"] == true, version == release && file != "requirements.txt", "{why}: {found:?}");
         assert!(version.is_none_or(|version| found[0]["version"] == version), "{why}: {found:?}");
     }
 }

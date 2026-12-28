@@ -414,7 +414,7 @@ fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
 }
 
 fn entry_of(ecosystem: &str, name: &str, exact: &Exact) -> Library {
-    Library { of_tree: exact.of_tree, ..entry(ecosystem, name, &exact.version) }
+    Library { of_tree: exact.of_tree, public: exact.public, ..entry(ecosystem, name, &exact.version) }
 }
 
 /// A library whose sources the decompiler writes. It writes C#, whose files import the namespace of

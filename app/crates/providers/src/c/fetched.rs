@@ -80,7 +80,7 @@ impl Fetched {
             let download = "run once in the repository: scratchcrew index --build".to_string();
             return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
         }
-        let Exact { version, of_tree } = match self.digest() {
+        let Exact { version, of_tree, .. } = match self.digest() {
             Ok(digest) => Exact::of_files(&self.version, &digest, library.of_tree),
             Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
         };

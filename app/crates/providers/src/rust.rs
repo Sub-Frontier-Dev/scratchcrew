@@ -168,9 +168,9 @@ fn registry_of(cargo_home: &Path, name: &str, checksum: &str, is_release: bool) 
 }
 
 fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, seen: &Seen) -> Result<Library> {
-    let Exact { version, of_tree } = package.exact(tree);
+    let Exact { version, of_tree, public } = package.exact(tree);
     let source = package.folder(&cargo_home()?)?;
-    let mut library = Library { direct, source, of_tree, near: near.map(String::from), ..library(&package.name, &version) };
+    let mut library = Library { direct, source, of_tree, public, near: near.map(String::from), ..library(&package.name, &version) };
     if library.source.is_none() {
         seen.reach(package, &mut library)?;
     }
@@ -435,7 +435,7 @@ fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Libr
     if !registry::download(&url, &archive, checksum.as_ref())? {
         bail!("crates.io has no archive of {name} {}: {url}", release.vers);
     }
-    Ok(Library { source: Some(registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?), ..library(&release.name, &release.vers) })
+    Ok(Library { source: Some(registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?), public: true, ..library(&release.name, &release.vers) })
 }
 
 impl Provider for Rust {
@@ -528,7 +528,7 @@ impl Provider for Rust {
                 None => place("cache", &format!("{folder}.crate")).map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE)).transpose()?,
             };
             if source.is_some() {
-                return Ok(Some(Library { source, ..library(name, version) }));
+                return Ok(Some(Library { source, public: true, ..library(name, version) }));
             }
         }
         from_registry(name, version.as_deref(), &cache).map(Some)

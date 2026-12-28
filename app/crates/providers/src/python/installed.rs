@@ -38,7 +38,7 @@ impl Package {
         let name = plain(name);
         let own = direct.is_some_and(|direct| direct.is_folder_in(project.tree));
         // The index takes no files of it from here, so nothing of one work tree can reach another one.
-        let exact = if own { Exact::release(version) } else { project.exact(&name, version, direct) };
+        let exact = if own { Exact::plain(version) } else { project.exact(&name, version, direct) };
         Package { exact, name, version: version.into(), own, info, parts: None, about }
     }
 }
@@ -165,7 +165,7 @@ pub(super) fn with_parts(found: Vec<(Package, Option<Vec<PathBuf>>)>) -> Vec<Pac
             let parts: Option<Vec<PathBuf>> = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
             // Without files, no work tree can read those of another one.
             let is_empty = parts.as_ref().is_some_and(Vec::is_empty);
-            let exact = if is_empty { Exact::release(&package.version) } else { package.exact };
+            let exact = if is_empty { Exact { public: package.exact.public, ..Exact::plain(&package.version) } } else { package.exact };
             Package { parts, exact, ..package }
         })
         .collect()

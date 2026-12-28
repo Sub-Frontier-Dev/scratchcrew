@@ -341,7 +341,7 @@ fn bare(name: &str, version: &str) -> Library {
 
 fn library(package: &Package, exact: Exact) -> Library {
     let (import, import_skip) = package.import().unzip();
-    Library { import, import_skip: import_skip.unwrap_or_default(), of_tree: exact.of_tree, ..bare(&package.name, &exact.version) }
+    Library { import, import_skip: import_skip.unwrap_or_default(), of_tree: exact.of_tree, public: exact.public, ..bare(&package.name, &exact.version) }
 }
 
 /// A package of a lock file, with its sources or the reason why there are none.

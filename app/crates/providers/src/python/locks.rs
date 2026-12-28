@@ -126,6 +126,9 @@ impl Project<'_> {
         let (same, others): (Vec<&Locked>, Vec<&Locked>) = named.partition(|package| package.version == version);
         // An environment can be older than the lock file, which then has only another version.
         let entries = if same.is_empty() { &others } else { &same };
+        if entries.is_empty() {
+            return Exact::plain(version);
+        }
         if entries.iter().all(|package| package.is_release()) {
             return Exact::release(version);
         }

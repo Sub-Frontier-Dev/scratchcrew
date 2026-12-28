@@ -113,6 +113,7 @@ fn library(name: &str, version: Exact, folder: &Path) -> Library {
         include: if typed { strings(&TYPES) } else { strings(&CODE) },
         exclude: if twice { strings(&["cjs"]) } else { Vec::new() },
         of_tree: version.of_tree,
+        public: version.public,
         ..bare(name, &version.version)
     }
 }

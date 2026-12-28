@@ -23,12 +23,21 @@ pub(crate) struct Exact {
     pub(crate) version: String,
     /// Only the work tree tells this content from another one. The value of `Library::of_tree`.
     pub(crate) of_tree: bool,
+    /// The files of the project or of its build tool name the public registry as its source. The value of
+    /// `Library::public`.
+    #[serde(default)]
+    pub(crate) public: bool,
 }
 
 impl Exact {
     /// The version of a release of the public registry, which is the same package everywhere.
     pub(crate) fn release(version: &str) -> Exact {
-        Exact { version: version.into(), of_tree: false }
+        Exact { public: true, ..Exact::plain(version) }
+    }
+
+    /// A version that needs no mark, of a package whose source no file names, or of no package at all.
+    pub(crate) fn plain(version: &str) -> Exact {
+        Exact { version: version.into(), of_tree: false, public: false }
     }
 
     /// The version of any other package, such as a fork, a branch that moves on or a build of one work
@@ -42,13 +51,13 @@ impl Exact {
             Some(content) => (mark(content), false),
             None => (mark(&hash(&format!("{} {address}", tree.display()))), true),
         };
-        Exact { version: format!("{version}#{mark}"), of_tree }
+        Exact { version: format!("{version}#{mark}"), of_tree, public: false }
     }
 
     /// The version of files that lie on this computer, with the `digest` of all of them. The caller says
     /// whether another work tree with the same build files can have other files.
     pub(crate) fn of_files(version: &str, digest: &str, of_tree: bool) -> Exact {
-        Exact { version: format!("{version}#{}", mark(digest)), of_tree }
+        Exact { version: format!("{version}#{}", mark(digest)), of_tree, public: false }
     }
 }
 
@@ -135,14 +144,14 @@ mod tests {
             assert_eq!((one.of_tree, one != two), (of_tree, of_tree), "{content:?} {address}");
             assert!(one.version.strip_prefix("1.0.0#").is_some_and(|mark| mark.len() == MARK), "{}", one.version);
         }
-        assert_eq!(Exact::of_files("1.0.0", sha, true), Exact { version: "1.0.0#0123456789ab".into(), of_tree: true });
+        assert_eq!(Exact::of_files("1.0.0", sha, true), Exact { version: "1.0.0#0123456789ab".into(), of_tree: true, public: false });
         assert_eq!(["1.0.0#0123456789ab", "v2.1#0123456789ab", "main#0123456789ab", "1.0.0"].map(documented), ["1.0.0", "v2.1", "main#0123456789ab", "1.0.0"]);
         assert_eq!(of(Some(sha), "../b", "/w/one").version, "1.0.0#0123456789ab", "a commit stays readable");
         // Two checksums that start in the same way, two addresses and two folders are two contents.
         assert_ne!(of(Some("sha512-Zm9vYmFyYmF6"), "", "/w"), of(Some("sha512-Zm9vYmFyYmF7"), "", "/w"));
         assert_ne!(of(None, "https://one.example/b.zip", "/w"), of(None, "https://two.example/b.zip", "/w"));
         assert_ne!(of(None, "../b", "/w"), of(None, "../c", "/w"));
-        assert_eq!(Exact::release("1.0.0"), Exact { version: "1.0.0".into(), of_tree: false });
+        assert_eq!(Exact::release("1.0.0"), Exact { version: "1.0.0".into(), of_tree: false, public: true });
     }
 
     #[test]

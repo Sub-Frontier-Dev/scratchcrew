@@ -1,5 +1,6 @@
 //! Libraries from a package registry: a library that the build does not use, or has without its
-//! sources, comes from the registry of its language when a caller asks for it by name.
+//! sources, comes from the registry of its language when a caller asks for it by name. This module also
+//! owns the rule which names of libraries may leave the computer.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -7,8 +8,8 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use super::asked::Unknown;
-use super::provider::{self, Library, Program};
-use super::{Indexer, has_sources, short};
+use super::provider::{self, Library, Origin, Program};
+use super::{Entry, Indexer, entry_of, has_sources, short};
 
 impl Indexer {
     /// A library that the build does not use, or has without its sources, can come from its
@@ -104,5 +105,68 @@ pub(super) fn absent(managed: &BTreeSet<String>, name: &str) -> String {
         Some(full) => format!("A platform of the build manages it as {full}. The index covers it after the build file names it."),
         None if managed.is_empty() => "Use a name from its lock file or build file.".into(),
         None => "Use a name from its lock file or build file. To find the name of a library that the build could use, run: scratchcrew artifacts WORD".into(),
+    }
+}
+
+/// A name as two registries or two files of one project can write it.
+fn folded(name: &str) -> String {
+    name.to_lowercase().replace(['_', '.'], "-")
+}
+
+/// Whether a library that the project has came from the public registry of its language, as far as its
+/// lists say so. None if the project does not have it. One entry of unknown source is enough for a no.
+fn used_from_public(entries: &[Entry], library: &Origin) -> Option<bool> {
+    let same = |entry: &&Entry| !entry.resolved && entry.ecosystem == library.ecosystem && folded(&entry.name) == folded(&library.name);
+    let mut used = entries.iter().filter(same).peekable();
+    used.peek()?;
+    Some(used.all(|entry| entry.public))
+}
+
+impl Indexer {
+    /// True if a service of others may learn the name of this library, as the public registry has it. For
+    /// a library that the project has, only its list answers, and no request goes out: a registry would
+    /// learn the name of an internal package. The caller names any other library itself, so a registry
+    /// may learn it.
+    pub async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
+        let Some(entries) = self.entries_now(tree).await else { return false };
+        if let Some(is_public) = used_from_public(&entries, library) {
+            return is_public;
+        }
+        for program in self.providers.find() {
+            // A registry that does not answer says nothing, so the name stays here.
+            if provider::is_public(&program, library, &self.call(&program, tree, None).await).await.unwrap_or(false) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The libraries of the project as its build files are now. None if a provider fails, as its libraries
+    /// are not known then.
+    async fn entries_now(&self, tree: &Path) -> Option<Vec<Entry>> {
+        let key = self.list_key(tree).await;
+        if let Some(catalog) = self.catalog(tree).filter(|catalog| key.is_some() && catalog.build_files == key && catalog.problems.is_empty()) {
+            return Some(catalog.libraries);
+        }
+        let (libraries, problems) = self.libraries(tree, None).await;
+        problems.is_empty().then(|| libraries.iter().map(entry_of).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_library_that_its_list_calls_public_is_public() {
+        let entry = |name: &str, public: bool| Entry { ecosystem: "x".into(), name: name.into(), public, ..Default::default() };
+        let resolved = Entry { resolved: true, ..entry("asked", false) };
+        let entries = [entry("open", true), entry("Corp_Secret", false), entry("twice", true), entry("twice", false), resolved];
+        for (ecosystem, name, public) in
+            [("x", "open", Some(true)), ("x", "corp-secret", Some(false)), ("x", "twice", Some(false)), ("y", "open", None), ("x", "asked", None), ("x", "other", None)]
+        {
+            let library = Origin { ecosystem: ecosystem.into(), name: name.into(), ..Default::default() };
+            assert_eq!(used_from_public(&entries, &library), public, "{ecosystem} {name}");
+        }
     }
 }

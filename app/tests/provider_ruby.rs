@@ -16,7 +16,7 @@ fn provider_call(call: &str, project: &Folder, environment: &[(&str, &Path)]) ->
     command.args(["provider", "ruby", call]).arg(&project.0).env("SCRATCHCREW_STATE", project.0.join(".state")).env("SCRATCHCREW_CACHE", project.0.join(".cache"));
     let output = command.env_remove("SCRATCHCREW_BUILD_IN").envs(environment.iter().copied()).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    scratchcrew_testing::answer_of_registry(&String::from_utf8_lossy(&output.stdout))
 }
 
 fn provider(project: &Folder, environment: &[(&str, &Path)]) -> Vec<Value> {

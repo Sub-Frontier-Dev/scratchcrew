@@ -146,7 +146,10 @@ The comments in the code stand next to the definitions in the code index, so the
 context7 = "sites"
 ```
 
-Before scratchcrew sends a name, it makes sure that the public registry has this library. So the name of an internal package never goes to context7. To find this out, scratchcrew sends the name to the registry, such as npm or Maven Central. For Go, scratchcrew sends nothing if `GOPRIVATE`, `GONOPROXY` or another module proxy is set.
+Before scratchcrew sends a name to context7, it makes sure that the library is a public one. So the name of an internal package never goes there. How it finds this out depends on whether your project has the library:
+
+- For a library that your project has, scratchcrew sends nothing to find it out. It looks at the files of the project and of the build tool. The library is public if they name the public registry as its source, such as the lock files of npm, uv, Cargo or Composer do. If they name another source or none, scratchcrew sends nothing to context7 about this library. Maven, Gradle, Go and LuaRocks do not note such a source, and neither does pip without a lock file.
+- For any other library, which you or an agent named, scratchcrew sends the name to the public registry of its language, such as npm or Maven Central. If the registry has the library, the name can go to context7. For Go, scratchcrew sends nothing if `GOPRIVATE`, `GONOPROXY` or another module proxy is set.
 
 context7 works without a key, but then it allows only a small number of requests. With a key in the variable `CONTEXT7_API_KEY`, it allows more. scratchcrew keeps each answer for 30 days, and an answer that found nothing for 7 days. In that time it does not ask the same question again. Workers never get the key.
 

@@ -107,7 +107,7 @@ fn call(tree: &Path, call: &[&str]) -> Vec<Value> {
     command.args(["provider", "node", call[0]]).arg(tree).args(&call[1..]);
     let output = command.env("SCRATCHCREW_STATE", &keep.0).env("SCRATCHCREW_CACHE", &keep.0).env_remove("SCRATCHCREW_BUILD_IN").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    scratchcrew_testing::answer_of_registry(&String::from_utf8(output.stdout).unwrap())
 }
 
 /// The version of `lib` in two work trees, which must say in both whether it belongs to one of them.

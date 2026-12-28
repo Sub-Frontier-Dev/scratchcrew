@@ -37,7 +37,11 @@ impl Bed {
         };
         let output = command.output().unwrap();
         match output.status.success() {
-            true => Ok(String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()),
+            true => {
+                let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+                assert!(lines.iter().all(|library| library.get("public").is_none()), "no file of a build tells Maven Central from another repository: {lines:?}");
+                Ok(lines)
+            }
             false => Err(String::from_utf8_lossy(&output.stderr).into()),
         }
     }

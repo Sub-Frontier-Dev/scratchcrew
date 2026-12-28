@@ -65,7 +65,7 @@ fn of_tree(rock: &Installed) -> Library {
             let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
             Library { missing: Some(why.into()), ..bare }
         }
-        Ok((Exact { version, of_tree }, modules)) => {
+        Ok((Exact { version, of_tree, .. }, modules)) => {
             Library { version, of_tree, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare }
         }
     }

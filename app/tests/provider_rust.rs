@@ -23,7 +23,7 @@ fn call(tree: &Folder, cargo: &Folder, call: &[&str]) -> Vec<Value> {
     command.args(["provider", "rust", call[0]]).arg(&tree.0).args(&call[1..]).env("CARGO_HOME", &cargo.0).env_remove("SCRATCHCREW_BUILD_IN");
     let output = command.env("SCRATCHCREW_STATE", &state.0).env("SCRATCHCREW_CACHE", &state.0).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    scratchcrew_testing::answer_of_registry(&String::from_utf8(output.stdout).unwrap())
 }
 
 fn locked(source: &str, checksum: &str) -> Folder {

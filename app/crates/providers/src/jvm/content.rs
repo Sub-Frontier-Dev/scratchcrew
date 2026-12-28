@@ -47,7 +47,7 @@ fn of(library: Library, at: &Coordinate, archive: &Path, downloaded: bool) -> Re
     let bytes = std::fs::read(archive).with_context(|| format!("cannot read {}", archive.display()))?;
     let content = registry::hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
     // No build file names this content, so another work tree with the same build files can have another one.
-    let Exact { version, of_tree } = Exact::of_files(&at.version, &content, true);
+    let Exact { version, of_tree, .. } = Exact::of_files(&at.version, &content, true);
     Ok(Library { version, of_tree, ..library })
 }
 

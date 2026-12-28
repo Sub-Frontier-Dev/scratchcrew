@@ -217,10 +217,21 @@ impl Setup {
 
     /// `more` are further fields of the origin of the library.
     fn use_kiosk_with(&self, version: &str, is_public: bool, more: &str) {
-        let library = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}","direct":true,"missing":"a test"}}"#);
+        let library = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}","direct":true,"public":{is_public},"missing":"a test"}}"#);
         let origin = format!(r#"{{"ecosystem":"maven","name":"com.kiosk.kiosk","version":"{version}"{more}}}"#);
-        let script = format!("#!/bin/sh\ncase \"$1\" in list) echo '{library}' ;; origins | origin) echo '{origin}' ;; public) echo {is_public} ;; esac\n");
+        // Another library is one of the public registry, which learns the name of each library that it is asked for.
+        let other = origin.replace("com.kiosk.kiosk", "com.other.other");
+        let log = self.settings.0.join("asked");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1 $3\" in list*) echo '{library}' ;; public*) echo \"$3\" >> {} && echo true ;; *com.other.other*) echo '{other}' ;; origin*) echo '{origin}' ;; esac\n",
+            log.display()
+        );
         self.settings.program("providers/fake", &script);
+    }
+
+    /// The names of the libraries for which the provider asked its public registry.
+    fn asked_registry(&self) -> String {
+        std::fs::read_to_string(self.settings.0.join("asked")).unwrap_or_default()
     }
 
     fn online(&self, service: &Service, arguments: &[&str]) -> String {
@@ -283,6 +294,21 @@ fn context7_learns_nothing_unless_the_settings_and_the_registry_allow_it() {
         let answer = setup.online(&service, &["docs", "shutter", "--library", "com.kiosk.kiosk"]);
         assert!(answer.contains("There is no documentation of com.kiosk.kiosk"), "{answer}");
         assert_eq!(service.asked(""), 0, "{setting} {is_public}");
+        assert_eq!(setup.asked_registry(), "", "the registry learned nothing: {setting} {is_public}");
+    }
+}
+
+/// The registry would learn the name of an internal library from the question.
+#[test]
+fn a_registry_is_only_asked_about_a_library_that_the_project_does_not_have() {
+    for is_public in [true, false] {
+        let service = Service::start(kiosk);
+        let setup = Setup::of_kiosk(&service, "full", is_public);
+        setup.online(&service, &["index", "--docs"]);
+        setup.online(&service, &["docs", "shutter", "--library", "com.kiosk.kiosk"]);
+        assert_eq!((setup.asked_registry().as_str(), service.asked("") > 0), ("", is_public), "the list says it");
+        setup.online(&service, &["docs", "shutter", "--library", "com.other.other"]);
+        assert!(setup.asked_registry().lines().all(|name| name == "com.other.other") && !setup.asked_registry().is_empty(), "{}", setup.asked_registry());
     }
 }
 

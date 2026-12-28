@@ -139,7 +139,7 @@ impl Environment {
             direct: true,
             include: strings(&[".py", ".pyi"]),
             exclude: strings(&["site-packages", "test", "tests"]),
-            ..library("std", &Exact::release(version))
+            ..library("std", &Exact::plain(version))
         };
         // Fedora and its relatives keep it in lib64.
         let root = settings.get("home").and_then(|h| Path::new(h).parent());
@@ -161,6 +161,7 @@ fn library(name: &str, version: &Exact) -> Library {
         name: name.into(),
         version: version.version.clone(),
         of_tree: version.of_tree,
+        public: version.public,
         include: strings(&INCLUDE),
         import: Some("from {module} import {name}".into()),
         ..Default::default()
@@ -263,7 +264,7 @@ fn from_build(at: &Place, wanted: &BTreeSet<String>) -> Result<Vec<Library>> {
             None => "no .venv in the repository".into(),
         };
         let download = Some("create it and install the dependencies".into());
-        return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", &Exact::release("missing")) }]);
+        return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", &Exact::plain("missing")) }]);
     }
     seen.packages.iter().filter(|package| !package.own).map(|package| seen.library(&at.tree, package, wanted.contains(&package.name))).collect()
 }

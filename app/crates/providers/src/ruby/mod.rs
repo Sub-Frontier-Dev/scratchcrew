@@ -79,7 +79,7 @@ fn is_unlocked_project(tree: &Path) -> Result<bool> {
 }
 
 fn gem_library(name: &str, exact: Exact) -> Library {
-    Library { ecosystem: GEMS.into(), name: name.into(), version: exact.version, of_tree: exact.of_tree, ..Default::default() }
+    Library { ecosystem: GEMS.into(), name: name.into(), version: exact.version, of_tree: exact.of_tree, public: exact.public, ..Default::default() }
 }
 
 /// The version of a gem in a gem folder of which nothing says that rubygems.org has the same one. The
@@ -292,7 +292,7 @@ impl Provider for Ruby {
         let mut found = from_ruby(&choice)?;
         if is_unlocked {
             let why = "the project has no Gemfile.lock, so the versions of its gems are not known".to_string();
-            found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", Exact::release("unknown")) });
+            found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", Exact::plain("unknown")) });
         }
         let gems: Vec<Gems> = projects.iter().map(|project| Gems::of(at, project, choice.ruby(), computer)).collect::<Result<_>>()?;
         if at.build_in.is_some() {

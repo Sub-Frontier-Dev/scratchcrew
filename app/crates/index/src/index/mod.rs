@@ -671,7 +671,7 @@ impl Indexer {
             problems,
             managed: managed.into_iter().collect(),
             build_files,
-            rules: provider::RULES,
+            rules: *provider::RULES,
             build_tool: build_in.is_some(),
             web_closed: scratchcrew_web::reach::for_child().is_some(),
             asked,

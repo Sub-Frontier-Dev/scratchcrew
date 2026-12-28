@@ -63,7 +63,7 @@ pub struct Catalog {
     pub build_files: Option<String>,
     /// The rules of the providers that made the list (`provider::RULES`). An older scratchcrew wrote none.
     #[serde(default)]
-    pub rules: u32,
+    pub rules: u64,
     /// The providers could run the build tool for the list of libraries.
     #[serde(default)]
     pub build_tool: bool,

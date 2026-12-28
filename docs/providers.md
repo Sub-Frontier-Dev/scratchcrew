@@ -38,7 +38,7 @@ A Go build does not always take the published code of a module. A line `replace`
 
 - Another version of the same module is a usual library with that version.
 - Another module gets a mark after its version, such as `v2.0.0#0a1b2c3d4e5f`. The mark stands for the module and for its hash in `go.sum`.
-- A folder outside of the repository belongs to its work tree. The mark stands for the files in the folder, so two work trees with other code in it do not read the code of each other.
+- A folder outside of the repository belongs to its work tree. The mark stands for the files in the folder, so two work trees with other code in it do not read the code of each other. The index takes the folder only if workers may read it. The setting `read` of the [sandbox](configuration.md#sandbox) allows that.
 - A folder of the repository is no library, because the index has its code from there.
 - A module in the vendor folder also belongs to its work tree, and its mark stands for the files of the copy.
 

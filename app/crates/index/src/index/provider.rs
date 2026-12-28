@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::paths::hash;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -69,11 +71,11 @@ pub struct Library {
     pub near: Option<String>,
 }
 
-/// The number of the rules by which the providers of `scratchcrew` list and name libraries. Raise it when a
-/// provider gives the same files another list, another `version` or another `of_tree` than before, or when a provider
-/// is new. No work tree then takes over a list of the older rules, which can lend the code of one work tree to
-/// all others, and the first start builds the list of the checkout again.
-pub(super) const RULES: u32 = 2;
+/// The number of the rules by which the providers of `scratchcrew` list and name libraries. No work tree takes over a
+/// list with another number, which can lend the code of one work tree to all others, and the first start builds
+/// the list of the checkout again. The number is a checksum of the lists that the providers give for the projects
+/// of the test `provider_rules`, so it changes with these lists and with nothing else.
+pub(super) static RULES: LazyLock<u64> = LazyLock::new(|| hash(include_bytes!("../../../providers/lists.jsonl")));
 
 /// A version without the mark of its content. A provider adds the mark after a `#` if the version alone does
 /// not say which content it has.

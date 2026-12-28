@@ -376,7 +376,7 @@ impl Indexer {
     /// providers of then.
     async fn renew_checkout(self: &Arc<Self>, tree: &Path, build_files: Option<&str>) -> Result<()> {
         let Some(checkout) = place(tree).ok().and_then(|place| place.lender).map(|lender| lender.work) else { return Ok(()) };
-        let outdated = |list: &Catalog| list.rules != RULES;
+        let outdated = |list: &Catalog| list.rules != *RULES;
         if !self.recorded(&checkout).is_some_and(|list| outdated(&list)) || build_files.is_none() || self.list_key(&checkout).await.as_deref() != build_files {
             return Ok(());
         }
@@ -461,7 +461,7 @@ impl Indexer {
             let Some(catalog) = read_json::<Catalog>(&entry.path()) else { continue };
             // A catalog without a time of its last change counts as the oldest.
             let written = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            if catalog.rules == RULES && home_of(&catalog.root).is_some_and(|other| other == home) {
+            if catalog.rules == *RULES && home_of(&catalog.root).is_some_and(|other| other == home) {
                 catalogs.push((written, catalog));
             }
         }

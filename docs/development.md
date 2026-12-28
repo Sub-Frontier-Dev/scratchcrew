@@ -162,6 +162,14 @@ cargo test
 
 The tests of `app` use fake search, web and browser servers.
 
+The file `app/crates/providers/lists.jsonl` holds the libraries that each [provider](providers.md) lists for the small projects in `app/tests/provider_rules/beds.rs`. If a provider lists or names these libraries in another way, a test fails. If you want the change, write the file again and commit it with your change:
+
+```sh
+SCRATCHCREW_WRITE_LISTS=1 cargo test --test provider_rules
+```
+
+The index keeps the list of libraries of each repository, and it uses a kept list only as long as this file stays the same. So a changed file replaces the kept lists on each computer, and any other change of the code keeps them. If your change concerns a kind of library that no project there has, add this kind to a project first.
+
 The scripts in `worker/tests` run real workers of crewhand against a fake model server, `fake_model.py`, so they need no real model. They need `crewhand` (name it with `CREWHAND_BIN`), git, Python 3, bubblewrap and a built `scratchcrew` (name it with `SCRATCHCREW_BIN`).
 
 A script that needs two tasks of a run in a certain order names the event, not a number of seconds. The goal of the task holds `RUN-AFTER=FILE TEXT`, and the worker writes only when that file in the test folder holds the text. The file is the log of the run, or a file that the script writes.

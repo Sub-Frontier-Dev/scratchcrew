@@ -46,7 +46,7 @@ pub fn key(catalog: &Catalog) -> String {
     let of_tree = catalog.libraries.iter().filter(|e| e.of_tree).map(|e| format!("{} {} {}", e.ecosystem, e.name, e.version));
     let mut parts: Vec<String> = direct.chain(of_tree).collect();
     parts.sort_unstable();
-    format!("{:016x}", hash(format!("{}\n{}\n{}", home.display(), provider::RULES, parts.join("\n")).as_bytes()))
+    format!("{:016x}", hash(format!("{}\n{}\n{}", home.display(), *provider::RULES, parts.join("\n")).as_bytes()))
 }
 
 /// Take one library of each direct library in turn, so that a limit does not leave out

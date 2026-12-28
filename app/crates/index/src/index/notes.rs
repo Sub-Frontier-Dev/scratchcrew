@@ -54,8 +54,10 @@ static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"(^|[\s;&|(])(javap|jadx|cfr|procyon|fernflower|krakatau|ilspycmd|ilspy|ildasm|monodis|dotpeek|uncompyle6|decompyle3|pycdc|wasm2wat|objdump)\b",
         r"\bstrings\s[^|;&]*\.(class|jar|dll|exe|so|dylib|node|pyc|wasm)\b",
-        r"\b(unzip|jar\s+[tx]\w*|7z|bsdtar|tar)\s[^|;&]*\.(jar|aar|war|nupkg|whl|egg|crate|gem|vsix)\b",
+        r"\b(unzip|jar\s+[tx]\w*|7z|bsdtar|tar)\s[^|;&]*\.(jar|aar|war|nupkg|whl|egg|crate|gem|vsix|rock)\b",
         r"(node_modules|\.gradle/caches|\.m2/repository|\.cargo/registry|go/pkg/mod|site-packages|\.nuget/packages)",
+        // Not the search path of Lua, which has a `?` for the name of the module.
+        r"lua_modules/(share/lua/|lib/luarocks/rocks-)[\d.]+/\w",
         // The cache of Gradle by its own layout, also under a home of Gradle that is not ~/.gradle.
         r"caches/modules-2/files-2\.1",
         COMPOSER_PACKAGE,
@@ -190,7 +192,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d[\w.+-]*$").expect("a valid pattern"));
     static BANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!([a-z])").expect("a valid pattern"));
     static PLACES: LazyLock<Vec<(Regex, &'static str, Name)>> = LazyLock::new(|| {
-        let places: [(&str, &str, Name); 11] = [
+        let places: [(&str, &str, Name); 13] = [
             (r"(?:^|[^\w.-])([A-Za-z][\w-]*?)-(\d+\.\d+\.\d+[\w.+-]*)\.crate\b", "rust", |m| format!("{}@{}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.]*?)-(\d[\w.+!]*)-[\w.-]+\.whl\b", "python", |m| format!("{}=={}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)\.(\d+\.\d+\.\d+[\w-]*)\.nupkg\b", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
@@ -202,6 +204,8 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
             (r"\.nuget/packages/([\w.-]+)/(\d[\w.+-]*)", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
             (r"site-packages/([A-Za-z_]\w*)", "python", |m| m[1].to_string()),
             (COMPOSER_PACKAGE, "php", |m| m[1].to_string()),
+            (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)-(\w[\w.]*-\d+)\.[\w-]+\.rock\b", "lua", |m| format!("{}@{}", &m[1], &m[2])),
+            (r"lib/luarocks/rocks-[\d.]+/([\w.-]+)/(\w[\w.]*-\d+)", "lua", |m| format!("{}@{}", &m[1], &m[2])),
         ];
         places.into_iter().map(|(p, provider, f)| (Regex::new(p).expect("a valid pattern"), provider, f)).collect()
     });
@@ -732,6 +736,9 @@ pub(super) mod tests {
             "ls /srv/build-home/caches/modules-2/files-2.1/org.example/",
             "cat vendor/monolog/monolog/README.md vendor/monolog/monolog/lib/Logger.php",
             "grep -rn 'function push' ./vendor/laravel/framework/src/Illuminate",
+            "unzip luasocket-3.1.0-1.src.rock",
+            "grep -rn request lua_modules/share/lua/5.4/socket",
+            "cat lua_modules/lib/luarocks/rocks-5.4/luasocket/3.1.0-1/luasocket-3.1.0-1.rockspec",
         ] {
             assert!(reads_by_hand(command), "{command}");
         }
@@ -745,6 +752,8 @@ pub(super) mod tests {
             "vendor/bin/phpunit tests/LoggerTest.php",
             "php vendor/composer/autoload_real.php",
             "ls vendor/zlib/contrib/minizip",
+            "LUA_PATH='lua_modules/share/lua/5.4/?.lua' lua main.lua",
+            "lua_modules/bin/busted",
         ] {
             assert!(!reads_by_hand(command), "{command}");
         }
@@ -762,7 +771,7 @@ pub(super) mod tests {
 
     #[test]
     fn archive_names_of_each_ecosystem() {
-        let cases: [(&str, &[&str]); 21] = [
+        let cases: [(&str, &[&str]); 24] = [
             ("ls ~/.m2/repository/io/quarkus/quarkus-core/3.15.1/", &["io.quarkus:quarkus-core:3.15.1"]),
             ("grep -rn safe_load .venv/lib/python3.12/site-packages/yaml/", &["yaml"]),
             ("unzip -l ~/.m2/repository/io/quarkus/quarkus-core/3.40.2/quarkus-core-3.40.2.jar", &["quarkus-core", "io.quarkus:quarkus-core:3.40.2"]),
@@ -777,6 +786,9 @@ pub(super) mod tests {
             ("ls ~/.nuget/packages/newtonsoft.json/13.0.3/lib", &["newtonsoft.json@13.0.3"]),
             ("grep -rn Session /usr/lib/python3/site-packages/requests/sessions.py", &["requests"]),
             ("ls build/*.jar; echo x.jar-y; cp a.jar b", &["a"]),
+            ("unzip lua-cjson-2.1.0.10-1.src.rock luafilesystem-1.8.0-1.linux-x86_64.rock", &["lua-cjson@2.1.0.10-1", "luafilesystem@1.8.0-1"]),
+            ("ls lua_modules/lib/luarocks/rocks-5.4/penlight/1.15.0-1/doc ~/.luarocks/lib/luarocks/rocks-5.1/busted/scm-1", &["penlight@1.15.0-1", "busted@scm-1"]),
+            ("ls lua_modules/lib/luarocks/rocks-5.4/", &[]),
             ("./gradlew build", &[]),
             ("javap -cp foo-1.0.jar:bar-2.0.jar Baz", &["foo", "bar"]),
             ("unzip -l a.jar b.jar", &["a", "b"]),
@@ -796,6 +808,7 @@ pub(super) mod tests {
         assert_eq!(providers("curl -o qc.jar https://x/quarkus-core-4.0.2.jar && unzip -l qc.jar"), ["jvm", "jvm"]);
         assert_eq!(providers("tar xzf serde-1.0.200.crate; unzip requests-2.32.3-py3-none-any.whl"), ["rust", "python"]);
         assert_eq!(providers("ls node_modules/react ~/go/pkg/mod/a/b@v1.0.0 ~/.nuget/packages/x/1.0.0"), ["node", "go", "dotnet"]);
+        assert_eq!(providers("unzip say-1.4.1-3.src.rock"), ["lua"]);
     }
 
     pub(crate) fn worker() -> (Folder, Setup) {

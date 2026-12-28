@@ -152,8 +152,20 @@ fn package(host: &str, path: &[&str]) -> Option<Fetch> {
             ["v3-flatcontainer", id, version, file] if file.ends_with(".nupkg") => Some(Fetch::Package { library: format!("{id}@{version}") }),
             _ => None,
         },
+        "luarocks.org" => match path {
+            [file] => Some(Fetch::Package { library: rock(file)? }),
+            ["manifests", user, file] => Some(Fetch::Package { library: format!("{user}/{}", rock(file)?) }),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// The rock in an archive of LuaRocks, whose name ends with the version, its revision and what it is for.
+fn rock(file: &str) -> Option<String> {
+    let (rest, revision) = file.strip_suffix(".rock")?.rsplit_once('.')?.0.rsplit_once('-')?;
+    let (name, version) = rest.rsplit_once('-')?;
+    Some(format!("{name}@{version}-{revision}"))
 }
 
 /// A file, an archive or an API answer of GitHub.
@@ -293,6 +305,8 @@ mod tests {
             ("https://crates.io/api/v1/crates/tokio/1.48.0/download", "tokio@1.48.0"),
             ("https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.4.0.zip", "github.com/BurntSushi/toml@v1.4.0"),
             ("https://api.nuget.org/v3-flatcontainer/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg", "newtonsoft.json@13.0.3"),
+            ("https://luarocks.org/lua-cjson-2.1.0.10-1.src.rock", "lua-cjson@2.1.0.10-1"),
+            ("https://luarocks.org/manifests/leafo/etlua-1.3.0-1.all.rock", "leafo/etlua@1.3.0-1"),
         ];
         for (url, library) in cases {
             assert_eq!(package(url).as_deref(), Some(library), "{url}");

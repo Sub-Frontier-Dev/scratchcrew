@@ -1,0 +1,242 @@
+//! What a repository says about its Lua code: the rocks that it names, their exact versions, the trees
+//! of LuaRocks in it, and its version of Lua.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::data;
+use super::rocks::{Rockspec, Tree, named};
+use super::version::{Dependency, Version, split_revision};
+use super::{files, is_name, is_version, tool};
+
+/// Code of others, installed rocks, and rockspecs that only a test reads.
+const SKIP: [&str; 12] = ["node_modules", "lua_modules", "vendor", "third_party", "deps", "target", "build", "spec", "test", "tests", "testdata", "fixtures"];
+/// The folders beside the code where a project can keep its rockspecs. LuaRocks looks there too.
+const ROCKSPEC_FOLDERS: [&str; 2] = ["rockspec", "rockspecs"];
+pub(super) const LOCK: &str = "luarocks.lock";
+const SETTINGS: &str = ".luarocks";
+const SERVER_SETTINGS: &str = ".luarc.json";
+/// The versions that this provider knows, oldest first.
+const VERSIONS: [&str; 5] = ["5.1", "5.2", "5.3", "5.4", "5.5"];
+
+/// A version of Lua. LuaJIT has the language of Lua 5.1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Runtime {
+    pub(super) lua: String,
+    pub(super) jit: bool,
+}
+
+impl Runtime {
+    /// From `5.4`, `Lua 5.4`, `5.4-1` or `LuaJIT`.
+    fn new(text: &str) -> Option<Runtime> {
+        let text = text.trim();
+        if text == "LuaJIT" {
+            return Some(Runtime { lua: "5.1".into(), jit: true });
+        }
+        let (number, _) = split_revision(text.strip_prefix("Lua ").unwrap_or(text));
+        VERSIONS.contains(&number).then(|| Runtime { lua: number.into(), jit: false })
+    }
+}
+
+impl std::fmt::Display for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.lua)?;
+        if self.jit { f.write_str("-luajit") } else { Ok(()) }
+    }
+}
+
+/// One folder of the repository with Lua code of its own.
+#[derive(Debug)]
+pub(super) struct Project {
+    folder: PathBuf,
+    /// The rockspec of each rock that the project makes, or why it cannot be read.
+    pub(super) rockspecs: Vec<Result<Rockspec>>,
+    /// The exact versions of the lock file, or why it cannot be read.
+    pub(super) lock: Option<Result<BTreeMap<String, String>>>,
+    pub(super) trees: Vec<Tree>,
+}
+
+/// The Lua projects of a repository. A Lua file alone makes none.
+pub(super) fn all(root: &Path) -> Result<Vec<Project>> {
+    let mut rockspecs: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for file in files::find(root, &SKIP, files::DEPTH, &|name| name.ends_with(".rockspec") || name == LOCK)? {
+        let beside = file.parent().unwrap_or(root);
+        let is_apart = beside != root && ROCKSPEC_FOLDERS.contains(&files::name(beside).as_str());
+        let folder = if is_apart { beside.parent().unwrap_or(root) } else { beside };
+        let known = rockspecs.entry(folder.into()).or_default();
+        if files::name(&file) != LOCK {
+            known.push(file);
+        }
+    }
+    // The other marks of a project have no name that fits only Lua, so they count only at the top.
+    rockspecs.entry(root.into()).or_default();
+    let projects = rockspecs.into_iter().map(|(folder, rockspecs)| Project::read(folder, &rockspecs));
+    Ok(projects.filter(|p| !p.rockspecs.is_empty() || p.lock.is_some() || !p.trees.is_empty() || p.named_runtime().is_some()).collect())
+}
+
+impl Project {
+    fn read(folder: PathBuf, rockspecs: &[PathBuf]) -> Project {
+        let lock = Some(folder.join(LOCK)).filter(|file| file.is_file()).map(|file| read_lock(&file));
+        let trees = files::entries(&folder, |_| true).iter().flat_map(|root| Tree::all(root)).collect();
+        Project { rockspecs: newest(rockspecs).into_iter().map(|file| Rockspec::read(&file)).collect(), lock, trees, folder }
+    }
+
+    /// The rocks that the rockspecs name. None without a rockspec that says it.
+    pub(super) fn dependencies(&self) -> Option<Vec<&Dependency>> {
+        let of = |spec: &'_ Result<Rockspec>| spec.as_ref().ok()?.dependencies.is_some().then_some(());
+        let is_known = !self.rockspecs.is_empty() && self.rockspecs.iter().all(|spec| of(spec).is_some());
+        is_known.then(|| self.rockspecs.iter().flatten().flat_map(|spec| spec.dependencies.iter().flatten()).collect())
+    }
+
+    /// The version of Lua that the project names: in the settings of LuaRocks, in its lock file, in the
+    /// settings of the Lua language server, or through the only version of its installed rocks.
+    fn named_runtime(&self) -> Option<Runtime> {
+        let settings = self.folder.join(SETTINGS);
+        let read = |name: &str| files::text(&settings.join(name)).ok().and_then(|text| data::read(&text).ok());
+        let default = read("default-lua-version.lua").and_then(|file| Runtime::new(file.returned?.text()?));
+        let configured = || VERSIONS.iter().rev().find(|v| settings.join(format!("config-{v}.lua")).is_file()).and_then(|v| Runtime::new(v));
+        let locked = || Runtime::new(self.lock.as_ref()?.as_ref().ok()?.get("lua")?);
+        let server = server_runtime(&self.folder);
+        let installed = || Runtime::new(&self.trees.first().filter(|first| self.trees.iter().all(|tree| tree.lua == first.lua))?.lua);
+        let runtime = default.or_else(configured).or_else(locked).or_else(|| server.clone()).or_else(installed)?;
+        // LuaRocks counts LuaJIT as Lua 5.1. Its settings name the program, and those of the language server the version.
+        let runs_jit = || read("config-5.1.lua").is_some_and(|file| file.text("lua_interpreter").is_some_and(|program| program.starts_with("luajit")));
+        let jit = runtime.jit || runtime.lua == "5.1" && (server.is_some_and(|s| s.jit) || runs_jit());
+        Some(Runtime { jit, ..runtime })
+    }
+
+    /// The version of Lua of the project. If it names only a range, the installed Lua counts if it is
+    /// in the range, else the newest version of the range.
+    pub(super) fn runtime(&self) -> Option<Runtime> {
+        self.named_runtime().or_else(|| {
+            let ranges: Vec<&Dependency> = self.rockspecs.iter().flatten().filter_map(|spec| spec.lua.as_ref()).filter(|lua| !lua.is_open()).collect();
+            choose(&ranges, installed_runtime)
+        })
+    }
+}
+
+fn choose(ranges: &[&Dependency], installed: impl Fn() -> Option<Runtime>) -> Option<Runtime> {
+    let fits = |version: &str| ranges.iter().all(|range| range.allows(version));
+    let mut fitting = VERSIONS.iter().rev().filter(|v| fits(v));
+    let newest = fitting.next().filter(|_| !ranges.is_empty()).and_then(|v| Runtime::new(v));
+    if newest.is_some() && fitting.next().is_none() {
+        return newest;
+    }
+    installed().filter(|runtime| fits(&runtime.lua)).or(newest)
+}
+
+/// The Lua on this computer, asked outside the repository.
+fn installed_runtime() -> Option<Runtime> {
+    let program = tool::which("lua").or_else(|| tool::which("luajit"))?;
+    Runtime::new(&tool::ask(&program, &["-e", "print(jit and 'LuaJIT' or _VERSION)"], &[("LUA_INIT", "")]))
+}
+
+/// The settings of the Lua language server, which many projects without LuaRocks have. The name of
+/// a setting is one text or a path of tables.
+#[derive(Deserialize)]
+struct ServerSettings {
+    #[serde(rename = "runtime.version", alias = "Lua.runtime.version")]
+    version: Option<String>,
+    runtime: Option<ServerRuntime>,
+}
+
+#[derive(Deserialize)]
+struct ServerRuntime {
+    version: Option<String>,
+}
+
+fn server_runtime(folder: &Path) -> Option<Runtime> {
+    let text = files::text(&folder.join(SERVER_SETTINGS)).ok()?;
+    // The language server also reads comments. Such a file names no version here.
+    let settings: ServerSettings = serde_json::from_str(&text).ok()?;
+    Runtime::new(&settings.version.or(settings.runtime.and_then(|runtime| runtime.version))?)
+}
+
+/// The newest rockspec of each rock, which is the one that LuaRocks takes. Many projects keep one for
+/// each release.
+fn newest(rockspecs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found: BTreeMap<String, (Version, &PathBuf)> = BTreeMap::new();
+    for file in rockspecs {
+        let (name, version) = named(file).unwrap_or_default();
+        let version = Version::new(&version);
+        if found.get(&name).is_none_or(|(other, _)| other.compare(&version).is_lt()) {
+            found.insert(name, (version, file));
+        }
+    }
+    found.into_values().map(|(_, file)| file.clone()).collect()
+}
+
+fn read_lock(path: &Path) -> Result<BTreeMap<String, String>> {
+    let read = || format!("cannot read {LOCK}");
+    let file = data::read(&files::text(path)?).with_context(read)?;
+    let locked =
+        file.returned.as_ref().and_then(data::Value::table).and_then(|table| table.table("dependencies")).context("it returns no table `dependencies`").with_context(read)?;
+    Ok(locked
+        .named
+        .iter()
+        .filter_map(|(name, version)| Some((name.to_lowercase(), version.text()?.to_string())))
+        .filter(|(name, version)| is_name(name) && is_version(version))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scratchcrew_testing::Folder;
+
+    fn runtime(folder: &Folder) -> Option<String> {
+        all(&folder.0).unwrap().first()?.named_runtime().map(|r| r.to_string())
+    }
+
+    #[test]
+    fn the_settings_nearest_to_luarocks_name_the_version_of_lua() {
+        let at = Folder::new("scratchcrew-lua");
+        at.file("tool.lua", "return {}");
+        assert_eq!(all(&at.0).unwrap().len(), 0, "one Lua file makes no project");
+        at.file("env/lib/luarocks/rocks-5.2/x/1.0-1/rock_manifest", "");
+        assert_eq!(runtime(&at).as_deref(), Some("5.2"));
+        at.file(".luarc.json", r#"{"runtime": {"version": "LuaJIT"}, "diagnostics.globals": ["vim"]}"#);
+        assert_eq!(runtime(&at).as_deref(), Some("5.1-luajit"));
+        at.file(".luarc.json", r#"{"runtime.version": "Lua 5.3"}"#);
+        assert_eq!(runtime(&at).as_deref(), Some("5.3"));
+        at.file("luarocks.lock", "return { dependencies = { lua = \"5.4-1\" } }");
+        assert_eq!(runtime(&at).as_deref(), Some("5.4"));
+        at.file(".luarocks/config-5.1.lua", "lua_interpreter = \"luajit\"");
+        assert_eq!(runtime(&at).as_deref(), Some("5.1-luajit"));
+        at.file(".luarocks/default-lua-version.lua", "return \"5.5\"");
+        assert_eq!(runtime(&at).as_deref(), Some("5.5"));
+    }
+
+    #[test]
+    fn a_range_of_versions_takes_the_installed_lua_or_the_newest() {
+        let (wide, narrow, none) = (Dependency::new("lua >= 5.1, < 5.5").unwrap(), Dependency::new("lua ~> 5.3").unwrap(), Dependency::new("lua > 6").unwrap());
+        let has = |text: &'static str| move || Runtime::new(text);
+        let version = |ranges: &[&Dependency], installed: &'static str| choose(ranges, has(installed)).map(|r| r.to_string());
+        assert_eq!(version(&[&wide], "Lua 5.2").as_deref(), Some("5.2"));
+        assert_eq!(version(&[&wide], "LuaJIT").as_deref(), Some("5.1-luajit"));
+        assert_eq!(version(&[&wide], "Lua 5.5").as_deref(), Some("5.4"));
+        assert_eq!(version(&[&wide], "").as_deref(), Some("5.4"));
+        assert_eq!(version(&[&wide, &narrow], "Lua 5.4").as_deref(), Some("5.3"));
+        assert_eq!(version(&[&none], "Lua 5.4"), None);
+        assert_eq!(version(&[], "Lua 5.4").as_deref(), Some("5.4"));
+        assert_eq!(version(&[], ""), None);
+    }
+
+    #[test]
+    fn a_project_with_many_rockspecs_has_the_newest_of_each_rock() {
+        let at = Folder::new("scratchcrew-lua");
+        for (file, needs) in [("shop-1.0-1", "old"), ("shop-1.10-1", "new"), ("shop-1.9-1", "middle"), ("pay-scm-1", "pay-needs"), ("pay-2.0-1", "pay-old")] {
+            at.file(&format!("rockspecs/{file}.rockspec"), &format!("dependencies = {{ '{needs}' }}"));
+        }
+        at.file("vendor/other/other-1.0-1.rockspec", "dependencies = { 'foreign' }");
+        at.file("parts/tool/tool-1.0-1.rockspec", "dependencies = {");
+        let projects = all(&at.0).unwrap();
+        assert_eq!(projects.len(), 2);
+        assert_eq!(projects[0].dependencies().unwrap().iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["pay-needs", "new"]);
+        assert!(projects[1].rockspecs[0].is_err() && projects[1].dependencies().is_none());
+    }
+}

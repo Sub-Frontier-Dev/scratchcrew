@@ -231,7 +231,7 @@ impl Docs {
         // Only the registries of the languages of the repository, else a name fits by chance.
         let programs = self.index.providers_for(&libraries);
         let (ecosystem, name) = match name.split_once(':') {
-            Some((ecosystem, rest)) if ["npm", "python", "rust", "go", "maven", "nuget", "composer"].contains(&ecosystem) => (Some(ecosystem), rest),
+            Some((ecosystem, rest)) if ["npm", "python", "rust", "go", "maven", "nuget", "composer", "luarocks"].contains(&ecosystem) => (Some(ecosystem), rest),
             _ => (None, name),
         };
         let programs = if ecosystem.is_some() { self.index.providers.find() } else { programs };

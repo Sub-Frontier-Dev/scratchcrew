@@ -2,7 +2,7 @@
 
 A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
 
-Seven providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
+Eight providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -13,6 +13,7 @@ Seven providers come with `scratchcrew`. Their code is in `app/crates/providers/
 | `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
+| `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
 
 If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
 
@@ -24,6 +25,19 @@ If a project asks for a version that this computer does not have, the provider s
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
+- `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
+
+## Lua projects
+
+A rockspec, a lock file and the manifest of an installed rock are Lua code. The provider never runs them. It reads the fields that hold plain values, and it skips functions between the fields. A value that the code computes counts as unknown.
+
+The provider looks for a rockspec or a `luarocks.lock` in the repository. In the top folder, it also knows a project by the folder of installed rocks, by the settings folder `.luarocks` or by the file `.luarc.json` of the Lua language server. A repository that only has Lua files gets no entry, because nothing in it says where its modules come from.
+
+With a lock file, the list has exactly the rocks of that file. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks` or `/usr/local`. It does not list other rocks from there, because they can belong to another project.
+
+A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org. The answer then names the repository that has the code, and you can index that one as a source.
+
+Luau, the language of Roblox, has another package system. The provider does not cover it.
 
 ## Libraries in the image of a build
 
@@ -105,6 +119,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `go` | `module[@version]`, or a package path in the module | The module proxy of `GOPROXY` |
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
 | `php` | `vendor/name[@version]` | Packagist |
+| `lua` | `name[@version]`, `user/name[@version]`. A version without its revision, such as `3.1.0` for `3.1.0-1`, means the newest revision. | luarocks.org |
 
 Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, a .NET project file, the last build, a platform or a version catalog. If the repository names none, the provider takes the newest stable version. A library that is already on this computer needs no download.
 
@@ -127,6 +142,7 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `GOPROXY` | `https://proxy.golang.org` |
 | `SCRATCHCREW_NUGET_URL` | `https://api.nuget.org/v3-flatcontainer` |
 | `SCRATCHCREW_PACKAGIST_URL` | `https://repo.packagist.org` |
+| `SCRATCHCREW_LUAROCKS_URL` | `https://luarocks.org` |
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 
@@ -170,7 +186,7 @@ The marks of `import` come from the path of the file that defines the name. The 
 |---|---|---|
 | `{name}` | The name | `Core` |
 | `{folder}`, `{folder::}`, `{folder/}`, `{folder\}` | The folders of the file, joined with `.`, `::`, `/` or `\` | `io.demo` |
-| `{module}`, `{module::}`, `{module/}`, `{module\}` | The folders and the file name without its extension, but without a file name such as `mod`, `lib`, `__init__` or `index` | `io.demo.Core` |
+| `{module}`, `{module::}`, `{module/}`, `{module\}` | The folders and the file name without its extension, but without a file name such as `mod`, `lib`, `__init__` or `index`. For a Lua file, only `init` is left out. | `io.demo.Core` |
 
 Examples: `import {folder}.{name};` for Java and Kotlin, `use serde::{module::}::{name};` for Rust, `from {module} import {name}` for Python, `import "example.org/lib/{folder/}"` for Go, `use Monolog\{folder\}\{name};` for PHP.
 

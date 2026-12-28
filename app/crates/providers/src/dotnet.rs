@@ -11,9 +11,11 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::exact::Exact;
 use super::registry::Address;
 use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_sandbox::nuget;
 
 pub(crate) struct Dotnet;
 
@@ -66,13 +68,13 @@ fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
     }
     let package: PathBuf = below.components().take(2).collect();
     match (first(&own, below), first(&shared, below)) {
-        (Some((folder, _)), Some((other, copy))) if scratchcrew_sandbox::nuget::is_copy_of(&other.join(&package), &folder.join(&package)) => Some(copy),
+        (Some((folder, _)), Some((other, copy))) if nuget::is_copy_of(&other.join(&package), &folder.join(&package)) => Some(copy),
         (Some((_, path)), _) | (None, Some((_, path))) => Some(path),
         (None, None) => None,
     }
 }
 
-fn nuget() -> Address {
+fn nuget_org() -> Address {
     Address::new(&set("SCRATCHCREW_NUGET_URL").unwrap_or("https://api.nuget.org/v3-flatcontainer".into()))
 }
 
@@ -116,10 +118,76 @@ impl Target {
 struct Package {
     name: String,
     version: String,
+    /// None in a list of an older scratchcrew, which did not save it.
+    #[serde(default)]
+    exact: Option<Exact>,
+    /// The work tree of the restore. All work trees of a repository read the saved list.
+    #[serde(default)]
+    tree: PathBuf,
     direct: bool,
     dlls: Vec<PathBuf>,
     #[serde(default)]
     uses: BTreeSet<String>,
+}
+
+impl Package {
+    /// The library of the package for the work tree `tree`.
+    fn library(&self, tree: &Path) -> Result<Library> {
+        let exact = self.exact.clone().unwrap_or_else(|| Exact::marked(&self.version, None, "", tree));
+        let library = Library { direct: self.direct, ..entry_of("nuget", &self.name, &exact) };
+        if exact.of_tree && self.tree != tree {
+            let missing = Some("only the restore of another work tree installed it".into());
+            return Ok(Library { missing, download: Some("run once in the repository: scratchcrew index --build".into()), ..library });
+        }
+        decompiled(library, &self.dlls)
+    }
+}
+
+/// The file in which NuGet locks the packages of a project, if the project asks for it.
+const LOCK: &str = "packages.lock.json";
+
+#[derive(Deserialize)]
+struct Lock {
+    dependencies: BTreeMap<String, BTreeMap<String, Locked>>,
+}
+
+#[derive(Deserialize)]
+struct Locked {
+    #[serde(rename = "contentHash", default)]
+    content: String,
+}
+
+/// What tells the content of an installed package: its work tree, and the checksums in the lock files there.
+struct Project<'a> {
+    tree: &'a Path,
+    locked: BTreeSet<String>,
+}
+
+impl Project<'_> {
+    /// The project of a work tree, whose lock files are read from `root`, the work tree or its build folder.
+    fn of<'a>(tree: &'a Path, root: &Path) -> Result<Project<'a>> {
+        let mut locked = BTreeSet::new();
+        for path in files::find(root, &SKIP, DEPTH, &|name| name == LOCK)? {
+            // NuGet itself refuses a lock file that is broken. Here its packages count as not locked.
+            let Ok(lock) = serde_json::from_str::<Lock>(&files::text(&path)?) else { continue };
+            locked.extend(lock.dependencies.into_values().flat_map(BTreeMap::into_values).map(|package| package.content).filter(|content| !content.is_empty()));
+        }
+        Ok(Project { tree, locked })
+    }
+
+    /// The version of the package in this folder. A feed on a public site never serves a second content
+    /// under one version, so another work tree gets the same one. A package of a folder or of a server on
+    /// this computer can be a build of this work tree. Another one knows it only if a lock file names it.
+    fn exact(&self, version: &str, package: &Path) -> Exact {
+        let origin = nuget::Origin::of(package).unwrap_or_default();
+        if origin.is_release() {
+            return Exact::release(version);
+        }
+        let content = Some(origin.content.as_str()).filter(|content| !content.is_empty());
+        let known = content.is_some_and(|content| origin.is_shared() || self.locked.contains(content));
+        // The mark is one of the content also for a package of this work tree, as a new build can have the same version.
+        Exact { of_tree: !known, ..Exact::marked(version, content, &origin.source, self.tree) }
+    }
 }
 
 impl Assets {
@@ -168,8 +236,10 @@ fn assets_file(root: &Path, project: &Path) -> Option<PathBuf> {
     above.flat_map(|folder| files::entries(folder, |n| !n.starts_with('.'))).map(|output| output.join("obj").join(stem).join(NAME)).find(|file| file.is_file())
 }
 
-/// The packages that `dotnet restore` wrote down, for all projects below `root`.
-fn restored(root: &Path) -> Result<Vec<Package>> {
+/// The packages that `dotnet restore` wrote down, for all projects below `root`, which is the work
+/// tree or its build folder.
+fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
+    let project_of = Project::of(tree, root)?;
     let mut packages: BTreeMap<(String, String), Package> = BTreeMap::new();
     for project in projects(root)? {
         let Some(path) = assets_file(root, &project) else { continue };
@@ -187,11 +257,20 @@ fn restored(root: &Path) -> Result<Vec<Package>> {
             let folders: Vec<PathBuf> = assets.package_folders.keys().cloned().collect();
             let mut dlls: Vec<PathBuf> = target.libraries().filter_map(|dll| place(&folders, &Path::new(&below).join(dll))).collect();
             dlls.sort();
-            if dlls.is_empty() {
+            // The files of a package lie in `name/version` of a packages folder.
+            let Some(folder) = folders.iter().find_map(|folder| dlls.first()?.strip_prefix(folder).ok().map(|dll| folder.join(dll.components().take(2).collect::<PathBuf>())))
+            else {
                 continue;
-            }
-            let package =
-                packages.entry((name.into(), version.into())).or_insert_with(|| Package { name: name.into(), version: version.into(), direct: false, dlls, uses: BTreeSet::new() });
+            };
+            let package = packages.entry((name.into(), version.into())).or_insert_with(|| Package {
+                name: name.into(),
+                version: version.into(),
+                exact: Some(project_of.exact(version, &folder)),
+                tree: tree.into(),
+                direct: false,
+                dlls,
+                uses: BTreeSet::new(),
+            });
             package.direct |= direct.contains(&name.to_lowercase());
             package.uses.extend(target.dependencies.keys().map(|d| d.to_lowercase()));
         }
@@ -201,7 +280,7 @@ fn restored(root: &Path) -> Result<Vec<Package>> {
 
 /// The packages of the repository: from its own restore, else from that of the last build.
 fn packages(at: &Place) -> Result<Vec<Package>> {
-    let found = restored(&at.tree)?;
+    let found = restored(&at.tree, &at.tree)?;
     let saved = saved(at);
     if !found.is_empty() || !saved.is_file() {
         return Ok(found);
@@ -210,7 +289,7 @@ fn packages(at: &Place) -> Result<Vec<Package>> {
     // only in the packages folder of that work tree, which can be gone.
     let mut packages: Vec<Package> = serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))?;
     // Another folder, such as the one of the user, can be out of sight for this call and still be there.
-    packages.retain(|package| !package.dlls.iter().all(|dll| scratchcrew_sandbox::nuget::is_of_work_tree(dll) && !dll.is_file()));
+    packages.retain(|package| !package.dlls.iter().all(|dll| nuget::is_of_work_tree(dll) && !dll.is_file()));
     Ok(packages)
 }
 
@@ -221,7 +300,7 @@ fn saved(at: &Place) -> PathBuf {
 /// Gives the packages that a restore downloaded their place for all work trees, so that a list
 /// names that place at once. Outside the sandbox of a worker this does nothing.
 fn hand_over() {
-    if let Err(problem) = scratchcrew_sandbox::nuget::hand_over_of_command(set) {
+    if let Err(problem) = nuget::hand_over_of_command(set) {
         eprintln!("{problem:#}");
     }
 }
@@ -297,7 +376,7 @@ fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Ref
     let mut found: Vec<PathBuf> = files::entries(&cache, |n| n.starts_with(&start)).into_iter().filter(|p| p.is_dir()).collect();
     found.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
     if found.is_empty() && at.build_in.is_some() {
-        let Versions { versions } = registry::json(&nuget().at(format!("{lower}/index.json")))?.with_context(|| format!("nuget.org has no package {pack}"))?;
+        let Versions { versions } = registry::json(&nuget_org().at(format!("{lower}/index.json")))?.with_context(|| format!("nuget.org has no package {pack}"))?;
         let newest = versions.into_iter().rfind(|v| v.starts_with(&format!("{framework}.")) && safe(v) && !v.contains('-'));
         if let Some(version) = newest {
             found.extend(package(&lower, &version, &cache)?);
@@ -314,7 +393,7 @@ fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Ref
 fn package(lower: &str, version: &str, cache: &Path) -> Result<Option<PathBuf>> {
     let name = format!("{lower}.{version}");
     let archive = cache.join(format!("{name}.nupkg"));
-    if !registry::download(&nuget().at(format!("{lower}/{version}/{name}.nupkg")), &archive, None)? {
+    if !registry::download(&nuget_org().at(format!("{lower}/{version}/{name}.nupkg")), &archive, None)? {
         return Ok(None);
     }
     registry::unpack(&archive, &cache.join(name), 0, registry::LARGEST).map(Some)
@@ -322,6 +401,15 @@ fn package(lower: &str, version: &str, cache: &Path) -> Result<Option<PathBuf>> 
 
 fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
     Library { ecosystem: ecosystem.into(), name: name.into(), version: version.into(), ..Default::default() }
+}
+
+fn entry_of(ecosystem: &str, name: &str, exact: &Exact) -> Library {
+    Library { of_tree: exact.of_tree, ..entry(ecosystem, name, &exact.version) }
+}
+
+/// The version as NuGet names it. The index can put a mark behind a `#`, which no version of NuGet has.
+fn number(version: &str) -> &str {
+    version.split('#').next().unwrap_or(version)
 }
 
 /// A library whose sources the decompiler writes. It writes C#, whose files import the namespace of
@@ -441,7 +529,7 @@ impl Provider for Dotnet {
             failure = restore(build)?;
             hand_over();
             if failure.is_none() {
-                let text = serde_json::to_string(&restored(build)?).context("a path of a package is not UTF-8")?;
+                let text = serde_json::to_string(&restored(&at.tree, build)?).context("a path of a package is not UTF-8")?;
                 std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
             }
         }
@@ -456,7 +544,7 @@ impl Provider for Dotnet {
             found.push(Library { direct: true, missing: Some(why), download, ..entry("nuget", "dependencies", "unresolved") });
         }
         for package in &packages {
-            found.push(decompiled(Library { direct: package.direct, ..entry("nuget", &package.name, &package.version) }, &package.dlls)?);
+            found.push(package.library(&at.tree)?);
         }
         Ok(found)
     }
@@ -469,7 +557,7 @@ impl Provider for Dotnet {
         for package in packages.iter().filter(|p| p.direct) {
             for used in package.uses.iter().filter_map(|u| known.get(u)).filter(|u| !u.direct) {
                 if told.insert(&used.name) {
-                    found.push(decompiled(Library { near: Some(package.name.clone()), ..entry("nuget", &used.name, &used.version) }, &used.dlls)?);
+                    found.push(Library { near: Some(package.name.clone()), ..used.library(&at.tree)? });
                 }
             }
         }
@@ -480,9 +568,10 @@ impl Provider for Dotnet {
         let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
-        let package = place(&package_folders()?, &Path::new(&library.name.to_lowercase()).join(library.version.to_lowercase()));
+        let (name, version) = (library.name.to_lowercase(), number(&library.version).to_lowercase());
+        let package = place(&package_folders()?, &Path::new(&name).join(&version));
         // One from nuget.org lies in the cache of this provider.
-        let own = at.cache.join("nuget").join(format!("{}.{}", library.name.to_lowercase(), library.version.to_lowercase()));
+        let own = at.cache.join("nuget").join(format!("{name}.{version}"));
         let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain(package.as_deref()).chain([own.as_path()]);
         let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
         let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
@@ -494,21 +583,21 @@ impl Provider for Dotnet {
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
         let lower = name.to_lowercase();
-        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
+        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget_org().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
     }
 
     /// From the package folder of NuGet, else from nuget.org. The name is `Name`, `Name@version` or
     /// `Name/version`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, given) = name.split_once(['/', '@']).map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
-        let version = version.or(given);
-        if !safe(name) || version.is_some_and(|v| !safe(v)) {
+        let asked = version.or(given);
+        if !safe(name) || asked.is_some_and(|v| !safe(number(v))) {
             return Ok(None);
         }
         let (projects, lower) = (projects(&at.tree)?, name.to_lowercase());
-        let address = nuget().at(&lower);
-        let version = match version {
-            Some(version) => version.to_string(),
+        let address = nuget_org().at(&lower);
+        let version = match asked {
+            Some(asked) => number(asked).to_string(),
             None => match pinned(&at.tree, name)? {
                 Some(version) => version,
                 None => {
@@ -520,11 +609,21 @@ impl Provider for Dotnet {
             },
         };
         let number = version.to_lowercase();
-        let folder = match place(&package_folders()?, &Path::new(&lower).join(&number)).filter(|installed| installed.is_dir()) {
-            Some(installed) => installed,
-            None => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
+        let (folder, exact) = match place(&package_folders()?, &Path::new(&lower).join(&number)).filter(|installed| installed.is_dir()) {
+            Some(installed) => {
+                let exact = Project::of(&at.tree, &at.tree)?.exact(&version, &installed);
+                (installed, exact)
+            }
+            None => {
+                let downloaded = package(&lower, &number, &at.cache.join("nuget"))?;
+                (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::release(&version))
+            }
         };
-        let entry = entry("nuget", name, &version);
+        // The caller asks for one content, and a package of another content is another package.
+        if let Some(asked) = asked.filter(|asked| asked.contains('#') && *asked != exact.version) {
+            bail!("the package {name} {asked} is not installed");
+        }
+        let entry = entry_of("nuget", name, &exact);
         // A source package ships its code as files for the project.
         let parts: Vec<PathBuf> = ["contentFiles", "src"].into_iter().map(PathBuf::from).filter(|p| folder.join(p).is_dir()).collect();
         if parts.iter().any(|p| has_code(&folder.join(p))) {

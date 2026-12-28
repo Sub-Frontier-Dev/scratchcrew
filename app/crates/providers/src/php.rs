@@ -14,8 +14,12 @@ use serde::{Deserialize, Deserializer};
 use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, released};
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, files, is_word, numbers, origin, set, strings};
-use scratchcrew_index::index::provider::{Library, Origin};
+use archive::Key;
+use scratchcrew_index::index::provider::{Library, Origin, without_mark};
+use servers::{Repositories, Servers};
 
+mod archive;
+mod servers;
 mod version;
 
 pub(crate) struct Php;
@@ -70,6 +74,8 @@ struct Manifest {
     require_dev: Constraints,
     #[serde(deserialize_with = "or_empty")]
     config: Config,
+    #[serde(deserialize_with = "or_empty")]
+    repositories: Repositories,
 }
 
 #[derive(Default, Deserialize)]
@@ -151,14 +157,24 @@ impl Package {
         self.version.starts_with("dev-") || self.version.ends_with("-dev")
     }
 
+    /// True if Packagist gave it, so Packagist knows its name. See [`Servers::signed`].
+    fn is_of_packagist(&self) -> bool {
+        self.notification_url.as_deref() == Some(PACKAGIST)
+    }
+
     /// The version as the index names it. Only a release of Packagist is the same package in each
     /// repository.
     fn exact(&self, tree: &Path) -> Exact {
         let code = self.code();
-        if self.notification_url.as_deref() == Some(PACKAGIST) && !self.is_branch() && code.is_none_or(|code| is_public_site(&code.url)) {
+        if self.is_of_packagist() && !self.is_branch() && code.is_none_or(|code| is_public_site(&code.url)) {
             return Exact::release(&self.version);
         }
         Exact::marked(&self.version, code.and_then(Code::content), code.map_or("", |code| &code.url), tree)
+    }
+
+    /// True for a version as a person writes it, or as the index names it.
+    fn has_version(&self, wanted: &str, tree: &Path) -> bool {
+        is_meant(wanted, &self.exact(tree).version, same_version)
     }
 
     /// True for the same package with the same commit. A commit that only one of them names is a
@@ -242,25 +258,33 @@ struct Project {
     broken_lock: Option<String>,
     vendor: PathBuf,
     installed: BTreeMap<String, Package>,
+    servers: Servers,
 }
 
 impl Project {
     fn open(folder: &Path) -> Option<Project> {
-        let manifest: Manifest = or_missing(read(&folder.join("composer.json")))?;
+        let mut manifest: Manifest = or_missing(read(&folder.join("composer.json")))?;
+        let servers = Servers::of(std::mem::take(&mut manifest.repositories));
         let vendor = set("COMPOSER_VENDOR_DIR").or(manifest.config.vendor_dir.clone()).unwrap_or("vendor".into());
         let vendor = absolute(&folder.join(vendor));
         let lock = read::<Lock>(&folder.join("composer.lock"));
         let broken_lock = lock.as_ref().err().map(|e| format!("composer.lock is not read: {}", e.root_cause()));
         let lock = or_missing(lock).unwrap_or_default();
-        let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty()).collect();
+        let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty());
+        let locked = locked.map(|p| servers.signed(p)).collect();
         let installed: Installed = or_missing(read(&vendor.join("composer/installed.json"))).unwrap_or_default();
-        let installed = installed.packages.into_iter().map(|p| (p.name.clone(), p)).collect();
-        Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed })
+        let installed = installed.packages.into_iter().map(|p| (p.name.clone(), servers.signed(p))).collect();
+        Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed, servers })
     }
 
     /// The packages that the project names itself, without PHP and its extensions.
     fn named(&self) -> impl Iterator<Item = &String> {
         self.manifest.require.keys().chain(self.manifest.require_dev.keys()).filter(|name| is_name(name))
+    }
+
+    /// True if the project has the package, also if no lock file pins it.
+    fn uses(&self, name: &str) -> bool {
+        self.named().any(|named| named.eq_ignore_ascii_case(name)) || self.installed.keys().any(|installed| installed.eq_ignore_ascii_case(name))
     }
 
     /// The folders of the installed packages, by their text: a package can be a link to a folder of the
@@ -297,15 +321,6 @@ fn projects(tree: &Path) -> Result<Vec<Project>> {
     Ok(found)
 }
 
-/// The folders where Composer keeps the archives of its downloads. The usual ones count also beside a
-/// folder that a variable names: for the commands of a worker, that one is the empty cache of its room.
-fn archives() -> Result<Vec<PathBuf>> {
-    let home = scratchcrew_base::paths::home()?;
-    let named = set("COMPOSER_CACHE_DIR").map(PathBuf::from).into_iter().chain(set("COMPOSER_HOME").map(|folder| Path::new(&folder).join("cache")));
-    let usual = [set("XDG_CACHE_HOME").map_or(home.join(".cache"), PathBuf::from).join("composer"), home.join(".composer/cache")];
-    Ok(named.chain(usual).map(|cache| cache.join("files")).collect())
-}
-
 /// The place of the unpacked archive of a package. The address of an archive names its commit, so two
 /// sources of one version have two places.
 fn unpacked(at: &Place, package: &Package, archive: &Code) -> PathBuf {
@@ -313,15 +328,11 @@ fn unpacked(at: &Place, package: &Package, archive: &Code) -> PathBuf {
     at.cache.join("packages").join(format!("{}@{version}-{}", package.name.replace('/', "+"), mark(&hash(&archive.url))))
 }
 
-/// Unpack the archive of a package. Most archives hold one folder with all files.
 fn unpack(archive: &Path, folder: &Path) -> Result<PathBuf> {
-    let names = registry::zip_names(archive)?;
-    let tops: BTreeSet<Option<&str>> = names.iter().map(|name| name.split_once('/').map(|(top, _)| top)).collect();
-    let has_top = tops.len() == 1 && !tops.contains(&None);
-    registry::unpack(archive, folder, usize::from(has_top), registry::LARGEST_SOURCE)
+    registry::unpack(archive, folder, archive::tops(archive)?, registry::LARGEST_SOURCE)
 }
 
-/// The sources of a package without a vendor folder: an archive that this provider or Composer
+/// The sources of a package of Packagist without a vendor folder: an archive that this provider or Composer
 /// downloaded before. Composer names an archive by its address alone, so only an address that means
 /// the same everywhere counts.
 fn downloaded(at: &Place, package: &Package) -> Result<Option<PathBuf>> {
@@ -330,8 +341,7 @@ fn downloaded(at: &Place, package: &Package) -> Result<Option<PathBuf>> {
     if folder.is_dir() {
         return Ok(Some(folder));
     }
-    let file = Path::new(&package.name).join(format!("{}.zip", hash(&dist.url)));
-    let Some(archive) = archives()?.into_iter().map(|cache| cache.join(&file)).find(|archive| archive.is_file()) else { return Ok(None) };
+    let Some(archive) = archive::kept(&package.name, &dist.kind, &dist.url)? else { return Ok(None) };
     Ok(unpack(&archive, &folder).inspect_err(|e| eprintln!("the archive of {} in the cache of Composer is not read: {e:#}", package.name)).ok())
 }
 
@@ -349,13 +359,19 @@ fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
     let library = library(package, package.exact(&at.tree));
     let source = match project.folder_of(package, &at.tree) {
         Some(folder) => Some(folder),
-        None => downloaded(at, package)?,
+        None if package.is_of_packagist() => downloaded(at, package)?,
+        None => None,
     };
     if source.is_some() {
         return Ok(Library { source, ..library });
     }
     if package.kind == "metapackage" {
         return Ok(Library { missing: Some("it only names other packages and has no files".into()), ..library });
+    }
+    if !package.is_of_packagist()
+        && let Some(key) = Key::of(package)
+    {
+        return Ok(Library { fetch: Some(key.text()?), ..library });
     }
     let missing = match project.installed.get(&package.name) {
         Some(other) if !other.is_same(package, &at.tree) => format!("composer.lock asks for another version or commit than the installed {}", other.version),
@@ -425,29 +441,51 @@ fn release_list(name: &str) -> Address {
     Address::new(&set("SCRATCHCREW_PACKAGIST_URL").unwrap_or("https://repo.packagist.org".into())).at(format!("p2/{name}.json"))
 }
 
-/// All tagged releases of a package. None if Packagist does not have it. Packagist writes for each release
-/// only what differs from the one before, and marks a field that the release does not have.
+/// All tagged releases of a package. None if Packagist does not have it.
 fn releases(name: &str) -> Result<Option<Vec<Package>>> {
-    #[derive(Deserialize)]
-    struct Answer {
-        packages: BTreeMap<String, Vec<serde_json::Map<String, serde_json::Value>>>,
-    }
-    const NONE: &str = "__unset";
-    let url = release_list(name);
-    let Some(mut answer) = registry::json::<Answer>(&url)? else { return Ok(None) };
-    let (mut whole, mut found) = (serde_json::Map::new(), Vec::new());
-    for release in answer.packages.remove(name).unwrap_or_default() {
-        whole.extend(release);
-        whole.retain(|_, value| value.as_str() != Some(NONE));
-        found.push(serde_json::from_value(serde_json::Value::Object(whole.clone())).with_context(|| format!("{url} has a release in an unknown form"))?);
-    }
-    Ok(Some(found))
+    registry::json::<servers::Answer>(&release_list(name))?.map(|mut answer| answer.releases(name)).transpose()
 }
 
 /// The newest stable release, else the newest one, which Packagist lists first.
 fn newest(releases: &[Package]) -> Option<&Package> {
     let stable = releases.iter().filter(|p| !p.version_normalized.contains('-') || p.version_normalized.contains("-patch"));
     stable.max_by_key(|p| numbers(&p.version_normalized)).or(releases.first())
+}
+
+fn chosen<'a>(releases: &'a [Package], wanted: Option<&str>, tree: &Path) -> Option<&'a Package> {
+    match wanted {
+        Some(wanted) => releases.iter().find(|p| p.has_version(wanted, tree)),
+        None => newest(releases),
+    }
+}
+
+/// The releases of a package on the servers that the projects name. None if they do not have it.
+fn from_servers(projects: &[Project], name: &str) -> Result<Option<Vec<Package>>> {
+    for project in projects {
+        if let Some(found) = project.servers.releases(name)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// A package that no lock file pins, from a server that a project names. None if Packagist may learn the
+/// name: no server has the package, and the project does not have it either. An error ends the search,
+/// because a name of unknown source can be a private one.
+fn from_server(projects: &[Project], tree: &Path, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+    let Some(releases) = from_servers(projects, name)? else {
+        if projects.iter().any(|project| project.uses(name)) {
+            bail!("the project has {name}, and no composer.lock says where it comes from. Run: composer update");
+        }
+        if !projects.iter().all(|project| project.servers.leave_to_packagist(name)) {
+            bail!("no repository that composer.json names has {name}, and Packagist was not asked, as the project does not take it from there");
+        }
+        return Ok(None);
+    };
+    let release = chosen(&releases, version, tree).with_context(|| format!("the repository of the project has no release {} of {name}", version.unwrap_or_default()))?;
+    let key = Key::of(release)
+        .with_context(|| format!("the repository of the project names no archive with a checksum or a commit for {name} {}. Run: composer update", release.version))?;
+    Ok(Some(Library { fetch: Some(key.text()?), ..library(release, release.exact(tree)) }))
 }
 
 /// The archive of a release of Packagist, unpacked into `folder`.
@@ -482,7 +520,7 @@ impl Provider for Php {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        archives()
+        archive::folders()
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -541,6 +579,7 @@ impl Provider for Php {
             Some(package) => Some(package),
             // `list` names a package without a lock file, and only the lock file and Packagist describe it.
             None if library.missing.is_some() => None,
+            None if library.version.contains('#') => from_servers(&projects, &library.name)?.and_then(|all| all.into_iter().find(|p| p.exact(&at.tree).version == library.version)),
             None => releases(&library.name)?.and_then(|all| all.into_iter().find(|p| same_version(&p.version, &library.version))),
         };
         let Some(package) = package else { return Ok(Origin::default()) };
@@ -554,7 +593,13 @@ impl Provider for Php {
         Ok(releases(name)?.is_some_and(|all| all.iter().any(|p| same_version(&p.version, version))))
     }
 
-    /// The installed package, else the archive that Packagist names. The name is `vendor/name`.
+    /// Write the archive of a package that Packagist does not have.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        serde_json::from_str::<Key>(key).context("the key names no archive of a package")?.fetch(target)
+    }
+
+    /// The installed package, else the archive that a server of the project or Packagist names. The name is
+    /// `vendor/name`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let name = name.to_lowercase();
         if !is_name(&name) {
@@ -566,25 +611,29 @@ impl Provider for Php {
         let projects = projects(&at.tree)?;
         let mut pinned = None;
         for project in &projects {
-            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| is_meant(v, &p.exact(&at.tree).version, same_version))) {
+            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| p.has_version(v, &at.tree))) {
                 if project.is_own(package, &at.tree) {
                     bail!("{name} is a folder of the repository, and the index has its code from there");
                 }
                 let library = locked(at, project, package)?;
-                if library.source.is_some() {
+                if library.source.is_some() || library.fetch.is_some() {
                     return Ok(Some(library));
+                }
+                if !package.is_of_packagist() {
+                    bail!("{name} is not from Packagist, and it has no sources here: {}. Run: composer install", library.missing.unwrap_or_default());
                 }
                 pinned = Some(package);
             }
         }
+        if pinned.is_none()
+            && let Some(library) = from_server(&projects, &at.tree, &name, version)?
+        {
+            return Ok(Some(library));
+        }
         only_release(&name, version)?;
         let Some(releases) = releases(&name)? else { bail!("Packagist has no package {name}: {}", release_list(&name)) };
         let wanted = version.or(pinned.map(|p| p.version.as_str()));
-        let release = match wanted {
-            Some(wanted) => releases.iter().find(|p| same_version(&p.version, wanted)),
-            None => newest(&releases),
-        };
-        let Some(release) = release else { bail!("Packagist has no release {} of {name}: {}", wanted.unwrap_or_default(), release_list(&name)) };
+        let Some(release) = chosen(&releases, wanted, &at.tree) else { bail!("Packagist has no release {} of {name}: {}", wanted.unwrap_or_default(), release_list(&name)) };
         // A project can take a fork or a changed copy of a package under the same version.
         if pinned.is_some_and(|p| p.reference().is_none() || p.reference() != release.reference()) {
             bail!("composer.lock pins {name} {} to another commit than Packagist has. Run: composer install", release.version);

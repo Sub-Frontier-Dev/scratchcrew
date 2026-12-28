@@ -1,9 +1,11 @@
 //! The provider `php` with projects and package registries in folders, so that these tests need no
 //! PHP, no Composer and no network.
 
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
@@ -104,6 +106,51 @@ fn site(name: &str, digits: &str) -> Value {
 /// A package that Packagist gave, as Composer writes it into its files.
 fn listed(name: &str, version: &str, dist: &Value) -> Value {
     json!({"name": name, "version": version, "dist": dist, "notification-url": "https://packagist.org/downloads/"})
+}
+
+/// The status and the body for each path.
+type Answers = BTreeMap<String, (u16, Vec<u8>)>;
+
+/// A server on this computer that knows what was asked. An answer has a status and a body, or the target of
+/// a redirect. Any other path is not there.
+struct Server {
+    address: String,
+    asked: Arc<Mutex<Vec<String>>>,
+    answers: Arc<Mutex<Answers>>,
+}
+
+impl Server {
+    fn new() -> Server {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Server { address: listener.local_addr().unwrap().to_string(), asked: Arc::default(), answers: Arc::default() };
+        let (asked, answers) = (server.asked.clone(), server.answers.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap_or_default().to_string();
+                let (status, body) = answers.lock().unwrap().get(&path).cloned().unwrap_or((404, Vec::new()));
+                asked.lock().unwrap().push(path);
+                let location = if status == 302 { format!("Location: {}\r\n", String::from_utf8_lossy(&body)) } else { String::new() };
+                write!(&stream, "HTTP/1.1 {status} x\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                (&stream).write_all(&body).unwrap();
+            }
+        });
+        server
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    fn answer(&self, path: &str, status: u16, body: impl Into<Vec<u8>>) {
+        self.answers.lock().unwrap().insert(path.into(), (status, body.into()));
+    }
+
+    /// The paths that were asked since the last call.
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
 }
 
 /// A project with a direct, an indirect and a development package, one of a path repository, and one
@@ -458,4 +505,207 @@ fn an_unfinished_unpack_of_the_signature_files_does_not_count() {
         assert_eq!(answer.one("std")["version"], "8.1-stubs-2026.3.1");
         assert!(answer.source("std").ends_with("stubs/v2026.3.1"), "{:?}", answer.lines);
     }
+}
+
+/// A project that takes `corp/secret` from a private server, a Packagist that notes each question, and a
+/// release of the package as the server describes it.
+struct Private {
+    bed: Bed,
+    server: Server,
+    packagist: Server,
+}
+
+impl Private {
+    fn new() -> Private {
+        let private = Private { bed: Bed::new(), server: Server::new(), packagist: Server::new() };
+        private.project(&json!([{"type": "composer", "url": private.server.url("")}]));
+        private
+    }
+
+    fn project(&self, repositories: &Value) {
+        self.bed.json("composer.json", &json!({"require": {"corp/secret": "^1"}, "repositories": repositories}));
+    }
+
+    /// Puts an archive on the server.
+    fn release(&self, version: &str) -> Value {
+        let file = self.bed.composer.0.join("made.zip");
+        zip(&file, &[("top/src/Secret.php", version), ("top/composer.json", "{}")]);
+        let body = std::fs::read(&file).unwrap();
+        let sum: String = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &body).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let path = format!("/dist/{version}.zip");
+        self.server.answer(&path, 200, body);
+        // A server can copy the sign of Packagist to a package of its own.
+        let mut release = listed("corp/secret", version, &json!({"type": "zip", "url": self.server.url(&path), "shasum": sum, "reference": commit("5e")}));
+        release["version_normalized"] = format!("{version}.0").into();
+        release
+    }
+
+    fn command(&self, call: &str, arguments: &[&str]) -> Command {
+        let mut command = self.bed.command(call, arguments);
+        command.env("SCRATCHCREW_PACKAGIST_URL", self.packagist.url("")).env("SCRATCHCREW_ALLOW_HOSTS", json!([self.server.address]).to_string());
+        command
+    }
+
+    fn call(&self, call: &str, arguments: &[&str]) -> Answer {
+        answer(&mut self.command(call, arguments))
+    }
+
+    /// The text of the class in the sources that the key of a library gives, or the error.
+    fn fetch(&self, library: &Value) -> Result<String, String> {
+        let target = Folder::new("scratchcrew-php");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+        command.args(["provider", "php", "fetch", library["fetch"].as_str().unwrap()]).arg(&target.0);
+        let done = command.env("COMPOSER_CACHE_DIR", &self.bed.composer.0).env("SCRATCHCREW_ALLOW_HOSTS", json!([self.server.address]).to_string()).output().unwrap();
+        match done.status.success() {
+            true => {
+                assert_eq!(std::fs::read_dir(&target.0).unwrap().count(), 2, "only the files of the package");
+                Ok(std::fs::read_to_string(target.0.join("src/Secret.php")).unwrap())
+            }
+            false => Err(String::from_utf8_lossy(&done.stderr).into_owned()),
+        }
+    }
+}
+
+#[test]
+fn a_locked_package_of_a_private_server_comes_from_there_and_not_into_the_shared_cache() {
+    let private = Private::new();
+    let release = private.release("1.2.0");
+    let version = format!("1.2.0#{}", release["dist"]["shasum"].as_str().unwrap().get(..12).unwrap());
+    private.bed.json("composer.lock", &json!({"packages": [release]}));
+    let listed = private.call("list", &[]).one("corp/secret").clone();
+    assert_eq!((&listed["version"], &listed["of_tree"], &listed["missing"]), (&json!(version), &Value::Null, &Value::Null), "each work tree has this version");
+    assert_eq!(private.server.asked(), [""; 0], "the list asks no server");
+    let resolved = private.call("resolve", &["corp/secret"]);
+    assert_eq!((&resolved.one("corp/secret")["version"], &resolved.one("corp/secret")["fetch"]), (&listed["version"], &listed["fetch"]));
+    assert_eq!(private.fetch(&listed).as_deref(), Ok("1.2.0"));
+    assert_eq!(private.server.asked(), ["/dist/1.2.0.zip"]);
+    assert!(!private.bed.cache.0.join("cache").exists(), "all workers can read the shared cache");
+
+    // Composer got the archive before.
+    let kept = private.bed.composer.0.join("files/corp/secret");
+    let url = release["dist"]["url"].as_str().unwrap();
+    let name: String = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, url.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::rename(private.bed.composer.0.join("made.zip"), kept.join(format!("{name}.zip"))).unwrap();
+    assert_eq!((private.fetch(&listed).as_deref(), private.server.asked().len()), (Ok("1.2.0"), 0));
+    std::fs::write(kept.join(format!("{name}.zip")), "another archive of this address").unwrap();
+    assert_eq!((private.fetch(&listed).as_deref(), private.server.asked().len()), (Ok("1.2.0"), 1));
+
+    for (status, body, reason) in [
+        (200, "changed", "another checksum"),
+        (401, "", "127.0.0.1 asks for a login, and scratchcrew uses none. Run: composer install"),
+        (403, "", "asks for a login"),
+        (404, "", "Run: composer install"),
+        (302, "http://127.0.0.2/x.zip?key=k3y", "private or local address"),
+    ] {
+        std::fs::remove_dir_all(&kept).ok();
+        private.server.answer("/dist/1.2.0.zip", status, body);
+        let error = private.fetch(&listed).unwrap_err();
+        assert!(error.contains(reason) && !error.contains("k3y"), "{status}: {error}");
+    }
+    assert_eq!(private.packagist.asked(), [""; 0]);
+}
+
+/// Satis, Packagist and older servers describe their packages in different files.
+#[test]
+fn a_package_without_a_lock_file_comes_from_each_form_of_a_composer_server() {
+    let both = |private: &Private| json!({"packages": {"corp/secret": {"1.2.0": private.release("1.2.0"), "1.3.0": private.release("1.3.0")}}});
+    let set = |private: &Private, files: &[(&str, Value)]| files.iter().for_each(|(path, text)| private.server.answer(path, 200, text.to_string()));
+    type Form = fn(&Value) -> Vec<(&'static str, Value)>;
+    let forms: [(&str, Form); 5] = [
+        ("a file for each package", |all| vec![("/packages.json", json!({"packages": [], "metadata-url": "/p2/%package%.json"})), ("/p2/corp/secret.json", all.clone())]),
+        ("only named packages", |all| {
+            vec![("/packages.json", json!({"metadata-url": "/p2/%package%.json", "available-packages": ["Corp/Secret"]})), ("/p2/corp/secret.json", all.clone())]
+        }),
+        ("all packages in one file", |all| vec![("/packages.json", all.clone())]),
+        ("other files with all packages", |all| vec![("/packages.json", json!({"includes": {"include/all.json": {"sha1": "x"}}})), ("/include/all.json", all.clone())]),
+        ("a file with a checksum for each package", |all| {
+            vec![
+                ("/packages.json", json!({"providers-url": "/p/%package%$%hash%.json", "provider-includes": {"p/list$%hash%.json": {"sha256": "aa"}}})),
+                ("/p/list$aa.json", json!({"providers": {"corp/secret": {"sha256": "bb"}}})),
+                ("/p/corp/secret$bb.json", all.clone()),
+            ]
+        }),
+    ];
+    for (why, form) in forms {
+        let private = Private::new();
+        set(&private, &form(&both(&private)));
+        for (name, text) in [("corp/secret", "1.3.0"), ("corp/secret@1.2.0", "1.2.0")] {
+            let found = private.call("resolve", &[name]);
+            let library = found.lines.first().unwrap_or_else(|| panic!("{why}: {}", found.errors));
+            assert!(library["version"].as_str().unwrap().starts_with(&format!("{text}#")), "{why}: {library}");
+            assert_eq!(private.fetch(library).as_deref(), Ok(text), "{why}");
+            let version = library["version"].as_str().unwrap();
+            let origin = private.call("origin", &["corp/secret", version]);
+            assert!(origin.ok, "{why}: {}", origin.errors);
+        }
+        assert_eq!(private.packagist.asked(), [""; 0], "{why}");
+    }
+}
+
+/// The name of a private package is private too.
+#[test]
+fn packagist_does_not_learn_a_name_that_can_belong_to_a_private_server() {
+    let ask = |private: &Private, name: &str| {
+        let answer = private.call("resolve", &[name]);
+        assert!(!answer.ok && answer.lines.is_empty(), "{name}: {:?}", answer.lines);
+        (answer.errors, private.packagist.asked())
+    };
+    let nothing = json!({"packages": []});
+    for (status, body, reason) in [
+        (200, nothing.to_string(), "composer update"),
+        (401, String::new(), "127.0.0.1 asks for a login"),
+        (500, String::new(), "HTTP 500"),
+        (404, String::new(), "does not exist"),
+        (200, "<html>".into(), "not in the form of a Composer server"),
+        (302, "http://127.0.0.2/packages.json".into(), "private or local address"),
+    ] {
+        let private = Private::new();
+        private.server.answer("/packages.json", status, body);
+        let (errors, asked) = ask(&private, "corp/secret");
+        assert!(errors.contains(reason) && asked.is_empty(), "{status}: {errors} {asked:?}");
+    }
+
+    // A name that the project does not have goes to Packagist, unless the project says where it belongs.
+    let private = Private::new();
+    private.server.answer("/packages.json", 200, nothing.to_string());
+    let url = private.server.url("");
+    let server = |more: Value| {
+        let mut server = json!({"type": "composer", "url": url});
+        server.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        server
+    };
+    let plain = server(json!({}));
+    for (repositories, asks) in [
+        (json!([plain]), true),
+        (json!({"corp": plain}), true),
+        (json!([server(json!({"exclude": ["corp/*"]}))]), true),
+        (json!([server(json!({"only": ["other/*"]}))]), true),
+        (json!([server(json!({"only": ["corp/*"]}))]), false),
+        (json!([plain, {"packagist.org": false}]), false),
+        (json!({"corp": plain, "packagist.org": false}), false),
+        (json!({"corp": plain, "packagist": false}), false),
+        (json!([{"type": "composer", "url": "http://user:pass@127.0.0.1/"}]), false),
+        (json!([{"type": "composer", "url": "../satis"}]), false),
+    ] {
+        private.project(&repositories);
+        let (errors, asked) = ask(&private, "corp/unknown");
+        assert_eq!(!asked.is_empty(), asks, "{repositories}: {errors}");
+        assert!(!errors.contains("pass"), "{errors}");
+    }
+
+    // A package from the web address of a server is a private one, whatever its description says.
+    let mut release = private.release("1.2.0");
+    release["dist"]["shasum"] = "".into();
+    release["dist"]["reference"] = "main".into();
+    private.project(&json!([plain]));
+    private.bed.json("composer.lock", &json!({"packages": [release]}));
+    let (errors, asked) = ask(&private, "corp/secret");
+    assert!(errors.contains("not from Packagist") && asked.is_empty(), "{errors} {asked:?}");
+    std::fs::remove_file(private.bed.tree.0.join("composer.lock")).unwrap();
+    private.bed.json("composer.json", &json!({"repositories": [plain]}));
+    release["install-path"] = "../corp/secret".into();
+    private.bed.json("vendor/composer/installed.json", &json!({"packages": [release]}));
+    let (errors, asked) = ask(&private, "corp/secret");
+    assert!(errors.contains("composer update") && asked.is_empty(), "{errors} {asked:?}");
 }

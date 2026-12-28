@@ -37,8 +37,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The address of a registry or of a file in it. It can hold a user and a password. Its text leaves
-/// them out, because an error reaches the log and the workers. Only a download uses the whole address.
+/// The address of a registry or of a file in it. It can hold a user, a password or a query with a key. Its
+/// text leaves them out, because an error reaches the log and the workers. Only a download uses the whole address.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Address(String);
 
@@ -61,9 +61,10 @@ impl Address {
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Ok(mut url) = url::Url::parse(&self.0) else { return f.write_str("(a text that is no address)") };
-        if url.username().is_empty() && url.password().is_none() {
+        if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
             return f.write_str(&self.0);
         }
+        url.set_query(None);
         match url.set_username("").and_then(|()| url.set_password(None)) {
             Ok(()) => write!(f, "{url}"),
             Err(()) => f.write_str("(an address with a password)"),
@@ -166,6 +167,23 @@ pub(crate) fn zip_names(archive: &Path) -> Result<Vec<String>> {
     Ok(zip.file_names().flatten().map(|n| n.into_owned()).collect())
 }
 
+/// The names of the files and folders in a zip or tar archive.
+pub(crate) fn names(archive: &Path) -> Result<Vec<String>> {
+    match opened(archive)? {
+        Opened::Zip(_) => zip_names(archive),
+        Opened::Tar(reader) => {
+            let name = |entry: std::io::Result<tar::Entry<'_, _>>| Ok(String::from_utf8_lossy(&entry?.path_bytes()).into_owned());
+            tar::Archive::new(reader).entries()?.map(name).collect::<std::io::Result<_>>().with_context(|| format!("cannot read {}", archive.display()))
+        }
+    }
+}
+
+/// Unpack the plain files of a zip or tar archive into the folder `target`, which is there and which no
+/// other call uses.
+pub(crate) fn unpack_into(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<()> {
+    fill(archive, target, strip, largest).with_context(|| format!("cannot unpack {}", archive.display()))
+}
+
 /// Unpack the plain files of a zip or tar archive into `target`, once, without the first `strip`
 /// parts of each path. Files over `largest` bytes stay out.
 pub(crate) fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<PathBuf> {
@@ -186,24 +204,35 @@ pub(crate) fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) 
     done.map(|()| target.to_path_buf())
 }
 
-fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()> {
+enum Opened {
+    Zip(Box<zip::ZipArchive<std::fs::File>>),
+    Tar(Box<dyn Read>),
+}
+
+fn opened(archive: &Path) -> Result<Opened> {
     let mut file = std::fs::File::open(archive)?;
     let mut start = [0; 2];
     let known = file.read(&mut start)?;
     file.rewind()?;
     if start.get(..known) == Some(b"PK".as_slice()) {
-        let mut zip = zip::ZipArchive::new(file)?;
-        for at in 0..zip.len() {
-            let mut entry = zip.by_index(at)?;
-            if entry.is_file() {
-                let (name, size) = (entry.name()?.into_owned(), entry.size());
-                place(folder, &name, strip, size, largest, &mut entry)?;
-            }
-        }
-        return Ok(());
+        return Ok(Opened::Zip(Box::new(zip::ZipArchive::new(file)?)));
     }
-    let reader: Box<dyn Read> = if start == [0x1f, 0x8b] { Box::new(flate2::read::MultiGzDecoder::new(file)) } else { Box::new(file) };
-    unpack_tar(reader, folder, strip, largest)
+    Ok(Opened::Tar(if start == [0x1f, 0x8b] { Box::new(flate2::read::MultiGzDecoder::new(file)) } else { Box::new(file) }))
+}
+
+fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()> {
+    let mut zip = match opened(archive)? {
+        Opened::Zip(zip) => zip,
+        Opened::Tar(reader) => return unpack_tar(reader, folder, strip, largest),
+    };
+    for at in 0..zip.len() {
+        let mut entry = zip.by_index(at)?;
+        if entry.is_file() {
+            let (name, size) = (entry.name()?.into_owned(), entry.size());
+            place(folder, &name, strip, size, largest, &mut entry)?;
+        }
+    }
+    Ok(())
 }
 
 /// Write the plain files of a tar stream below `folder`, without the first `strip` parts of each

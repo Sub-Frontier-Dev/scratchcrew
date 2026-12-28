@@ -27,7 +27,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `go`: Go. See [Go modules](#go-modules).
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 - `node`: the packages that npm 7 or newer, pnpm, Yarn or Bun installed in `node_modules`. If the provider cannot read where a package came from, the package counts as one of its work tree. Examples are all packages of Yarn with the setting `nodeLinker: pnpm`, because Yarn then leaves no state in `node_modules`, and a package for which `bun.lock` and the state of another package manager name two sources.
-- `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
+- `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. A [private server](#private-composer-servers) can give the packages too. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
 - `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).
 - `c`: GCC or Clang. In a build of the index it also needs CMake or Meson, if the project uses one of them. See [C and C++](#c-and-c).
@@ -183,7 +183,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `rust` | `name[@version]` | crates.io |
 | `go` | `module[@version]`, or a package path in the module, also after the version, as in `golang.org/x/text@v0.14.0/language` | The module proxy of `GOPROXY` |
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
-| `php` | `vendor/name[@version]` | Packagist |
+| `php` | `vendor/name[@version]` | The Composer servers in `composer.json`, Packagist |
 | `lua` | `name[@version]`, `user/name[@version]`. A version without its revision, such as `3.1.0` for `3.1.0-1`, means the newest revision. | luarocks.org |
 | `ruby` | `name[@version]` | rubygems.org |
 | `c` | None, as there is no registry for all libraries | None |
@@ -200,6 +200,17 @@ These are the rules for `resolve`. The last three hold for `related` too:
 - Do not run the build tool. Read the files of the repository, and download only from the registry.
 - Never run code of the downloaded package. Unpack only plain files, and no path that leaves the target folder.
 - Keep downloads in `SCRATCHCREW_CACHE`. If the registry gives a checksum, compare the download with it.
+
+#### Private Composer servers
+
+A `composer.json` can name Composer servers of its own in the field `repositories`, such as one that Satis built. The provider `php` gets a package from such a server if the vendor folder does not have it. The address of the archive comes from `composer.lock`. Without a lock file, the provider asks the servers in the order of `composer.json`.
+
+- If a server is on this computer or in a private network, name its host in [`allow_hosts`](configuration.md). Without that, the provider does not open it, because a worker can change `composer.json` and `composer.lock`. The rule holds for each redirect too.
+- scratchcrew uses no login, also none that Composer has. If a server asks for one, run `composer install`. The provider then reads the package from the vendor folder.
+- An archive without a checksum and without a commit is not downloaded, because nothing says which content is the right one. Run `composer install` for such a package too.
+- Packagist does not learn the name of a package that can be private. It gets no question about a package that the project has from another place, or that no lock file explains. If a server gives no answer, or if `composer.json` turns Packagist off, no question about any other package goes to Packagist either.
+
+The code of such a package goes only into the index. It does not go into the cache that all workers share.
 
 These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` replaces the whole list. Put spaces between the addresses. A `file://` address works too.
 

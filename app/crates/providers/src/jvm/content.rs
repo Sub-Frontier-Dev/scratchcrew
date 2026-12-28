@@ -18,12 +18,6 @@ const ORIGINS: &str = "_remote.repositories";
 /// repository of Maven or of a folder in its place and keeps no copy.
 const DOWNLOADED: &str = "files-2.1";
 
-/// The version that the author of a library gave it. The index can put a mark behind a `#`, which no
-/// coordinate has.
-pub(super) fn number(version: &str) -> &str {
-    version.split('#').next().unwrap_or(version)
-}
-
 /// Gives the library of the build at `at` the version of its archive, from which its code comes.
 pub(super) fn versioned(library: Library, at: &Coordinate, archive: &Path, tree: &Path) -> Result<Library> {
     let downloaded = archive.components().any(|part| part.as_os_str() == DOWNLOADED) || came_from_a_repository(archive);

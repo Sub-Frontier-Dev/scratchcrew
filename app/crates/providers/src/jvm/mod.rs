@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail};
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::{Place, Provider, build_failure, files, is_word, set, strings, xml};
-use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin, without_mark};
 
 pub(crate) struct Jvm;
 
@@ -299,7 +299,7 @@ impl Provider for Jvm {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let version = content::number(library.version.trim_end_matches("-signatures"));
+        let version = without_mark(library.version.trim_end_matches("-signatures"));
         // Where the group ends is not part of the name of a library.
         let Some((group, artifact)) = library.names.iter().find_map(|n| n.split_once(':')) else { return Ok(Origin::default()) };
         let wanted = Coordinate { group: group.into(), artifact: artifact.into(), version: version.into() };
@@ -322,7 +322,7 @@ impl Provider for Jvm {
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let fields: Vec<&str> = name.split('@').next().unwrap_or_default().split(':').collect();
         let asked = version.or(fields.get(2).copied());
-        let version = asked.map(content::number);
+        let version = asked.map(without_mark);
         if !fields.iter().take(2).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }

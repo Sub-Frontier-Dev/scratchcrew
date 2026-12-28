@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::exact::Exact;
 use super::registry::Address;
 use super::{Place, Provider, files, is_word, numbers, origin, registry, set, strings, tool, xml};
-use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin, without_mark};
 use scratchcrew_sandbox::nuget;
 
 pub(crate) struct Dotnet;
@@ -407,11 +407,6 @@ fn entry_of(ecosystem: &str, name: &str, exact: &Exact) -> Library {
     Library { of_tree: exact.of_tree, ..entry(ecosystem, name, &exact.version) }
 }
 
-/// The version as NuGet names it. The index can put a mark behind a `#`, which no version of NuGet has.
-fn number(version: &str) -> &str {
-    version.split('#').next().unwrap_or(version)
-}
-
 /// A library whose sources the decompiler writes. It writes C#, whose files import the namespace of
 /// their folder.
 fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
@@ -568,7 +563,7 @@ impl Provider for Dotnet {
         let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
-        let (name, version) = (library.name.to_lowercase(), number(&library.version).to_lowercase());
+        let (name, version) = (library.name.to_lowercase(), without_mark(&library.version).to_lowercase());
         let package = place(&package_folders()?, &Path::new(&name).join(&version));
         // One from nuget.org lies in the cache of this provider.
         let own = at.cache.join("nuget").join(format!("{name}.{version}"));
@@ -591,13 +586,13 @@ impl Provider for Dotnet {
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, given) = name.split_once(['/', '@']).map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
         let asked = version.or(given);
-        if !safe(name) || asked.is_some_and(|v| !safe(number(v))) {
+        if !safe(name) || asked.is_some_and(|v| !safe(without_mark(v))) {
             return Ok(None);
         }
         let (projects, lower) = (projects(&at.tree)?, name.to_lowercase());
         let address = nuget_org().at(&lower);
         let version = match asked {
-            Some(asked) => number(asked).to_string(),
+            Some(asked) => without_mark(asked).to_string(),
             None => match pinned(&at.tree, name)? {
                 Some(version) => version,
                 None => {

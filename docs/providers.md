@@ -9,7 +9,7 @@ Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | `rust` | Rust | `rust-toolchain.toml`, else the default toolchain | `Cargo.lock` |
 | `jvm` | Java, Kotlin | `.sdkmanrc`, `.java-version`, the Gradle toolchain or `pom.xml`, in this order, else the Java of the build | Gradle or Maven, their plugins and their own API |
 | `node` | JavaScript, TypeScript | The packages `typescript`, `@types/node` and `@types/bun` of the project | `node_modules`, and what npm, pnpm, Yarn or Bun wrote about the origin of each package |
-| `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build |
+| `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build. The lock files name the package index of each package |
 | `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
@@ -26,7 +26,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `python`: a virtual environment in the folder `.venv` or `venv` of the project. The rest of this document writes `.venv` for both. For a project without one, it needs a `python3` or `python` in the build, version 3.8 or newer. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
-- `node`: the packages that npm 7 or newer, pnpm, Yarn or Bun installed in `node_modules`. If the provider cannot read where a package came from, the package counts as one of its work tree.
+- `node`: the packages that npm 7 or newer, pnpm, Yarn or Bun installed in `node_modules`. If the provider cannot read where a package came from, the package counts as one of its work tree. Examples are all packages of Yarn with the setting `nodeLinker: pnpm`, because Yarn then leaves no state in `node_modules`, and a package for which `bun.lock` and the state of another package manager name two sources.
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
 - `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).

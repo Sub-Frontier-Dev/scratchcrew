@@ -328,7 +328,8 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         // What Maven said about this library. Its other lines are about the modules of the project.
         let name = format!("{}:{}:", first.group, first.artifact);
         let said: Vec<String> = tool::lines(&done).into_iter().filter(|line| line.contains(&name)).take(3).collect();
-        bail!("{} got no archive of {first}{more} into {}\n{}", program.display(), store.display(), said.join("\n"));
+        let said = if said.is_empty() { String::new() } else { format!("\nMaven said (a missing module of the project is no fault):\n{}", said.join("\n")) };
+        bail!("{} got no archive of {first}{more} into {}{said}", program.display(), store.display());
     }
     let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone() };
     let libraries = trees.libraries.iter().map(of).collect();
@@ -508,7 +509,7 @@ mod tests {
         assert_eq!(lost(&[]), plain);
         assert_eq!(lost(&["lib.jar", "core-sources.jar", "native.jar", "failureaccess.jar", "failureaccess-sources.jar"]), ["org.two:guava:1"]);
         assert!(lost(&["lib.jar", "core.jar", "native-sources.jar", "failureaccess.jar", "guava.jar"]).is_empty());
-        assert!(Trees::read("").unwrap().libraries.is_empty(), "a build without modules writes no tree");
+        assert!(Trees::read("").unwrap().libraries.is_empty(), "an empty file has no library");
         let close = r#"{"groupId":"a","artifactId":"b","version":"1","children":[{"groupId":"c","artifactId":"d","version":"1"}]}{"groupId":"a","artifactId":"c","version":"1"}"#;
         assert_eq!(Trees::read(close).unwrap().libraries.len(), 1, "no space between two trees");
         assert!(Trees::read(r#"{"groupId":"a","artifactId":"b","version":"1","children":["#).is_err(), "a tree that Maven did not finish");

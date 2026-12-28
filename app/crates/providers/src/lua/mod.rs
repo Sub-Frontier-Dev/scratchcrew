@@ -196,7 +196,7 @@ impl Provider for Lua {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["*.rockspec", "luarocks.lock", "config-5.*.lua", "default-lua-version.lua", ".luarc.json"]
+        &["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

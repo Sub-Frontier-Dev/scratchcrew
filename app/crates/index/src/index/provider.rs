@@ -158,7 +158,8 @@ pub struct BuiltIn {
     pub not_in: &'static [&'static str],
 }
 
-/// The build files of one name pattern, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text.
+/// The build files of one name pattern, such as `*.gradle.kts`, `Cargo.toml` or `.tool/settings.toml`. A `*`
+/// stands for any text.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BuildFiles {
     pub name: String,
@@ -174,10 +175,30 @@ impl BuildFiles {
         BuildFiles { name: name.into(), not_in: Vec::new() }
     }
 
+    /// The folder of the file, if the pattern names it, and the pattern of the file name.
+    fn parts(&self) -> (Option<&str>, &str) {
+        self.name.split_once('/').map_or((None, self.name.as_str()), |(folder, name)| (Some(folder), name))
+    }
+
+    pub(super) fn folder(&self) -> Option<&str> {
+        self.parts().0
+    }
+
+    /// True for the pattern of a file name, or of one in a folder whose name starts with a dot. The walk
+    /// for build files enters such a folder only if a pattern names it, and each other folder in any case.
+    fn is_known(&self) -> bool {
+        let (folder, name) = self.parts();
+        !name.is_empty() && !name.contains('/') && folder.is_none_or(|folder| folder.starts_with('.') && folder.chars().any(|c| c != '.'))
+    }
+
     /// `path` starts at the folder of the repository.
     fn holds(&self, path: &str) -> bool {
-        let mut parts = path.rsplit('/');
-        glob(self.name.as_bytes(), parts.next().unwrap_or(path).as_bytes()) && !parts.any(|folder| self.not_in.iter().any(|name| name == folder))
+        let (wanted, pattern) = self.parts();
+        let mut folders = path.rsplit('/');
+        let name = folders.next().unwrap_or(path);
+        let mut folders = folders.peekable();
+        let is_in = wanted.is_none_or(|wanted| folders.peek() == Some(&wanted));
+        is_in && glob(pattern.as_bytes(), name.as_bytes()) && !folders.any(|folder| self.not_in.iter().any(|name| name == folder))
     }
 }
 
@@ -376,7 +397,7 @@ pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<Buil
         return Ok(built_in.build_files.iter().map(|name| BuildFiles { name: (*name).to_string(), not_in: not_in.clone() }).collect());
     }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
-    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(BuildFiles::named).collect())
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(BuildFiles::named).filter(BuildFiles::is_known).collect())
 }
 
 /// The folders of packages that one provider reads, such as a registry of Cargo or the store of
@@ -450,6 +471,22 @@ mod tests {
         assert_eq!(source("evil"), None, "a link out of the room takes nothing along");
         assert_eq!(source("shared"), Some(PathBuf::from("/opt/maven/c-1.0-sources.jar")), "a source outside the room stays where it is");
         assert_eq!(source("tree"), Some(PathBuf::from("/tmp/w/tree/libs/d-1.0-sources.jar")), "a folder shown at its own place stays");
+    }
+
+    #[test]
+    fn a_pattern_can_name_the_folder_of_a_build_file() {
+        let patterns = [super::BuildFiles::named(".tool/settings*.toml")];
+        for path in [".tool/settings.toml", "app/.tool/settings-2.toml"] {
+            assert!(super::is_build_file(&patterns, path), "{path}");
+        }
+        for path in ["settings.toml", "app/settings.toml", "my.tool/settings.toml", ".tool/sub/settings.toml"] {
+            assert!(!super::is_build_file(&patterns, path), "{path}");
+        }
+        for (line, is_one) in
+            [("*.lock", true), (".tool/*.toml", true), ("tool/x.toml", false), ("../x.toml", false), (".tool/a/x.toml", false), ("/x.toml", false), (".tool/", false), ("", false)]
+        {
+            assert_eq!(super::BuildFiles::named(line).is_known(), is_one, "{line}");
+        }
     }
 
     #[test]

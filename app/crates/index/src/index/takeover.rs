@@ -174,10 +174,21 @@ pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer], share: Share) -> Optio
 pub(super) fn completed(own: Vec<Entry>, lent: Vec<Entry>) -> Vec<Entry> {
     let key = |entry: &Entry| (entry.ecosystem.clone(), entry.name.clone());
     let have: HashSet<_> = own.iter().filter(|entry| entry.project.is_some()).map(key).collect();
-    let not_lent: HashSet<_> = lent.iter().filter(|entry| entry.of_tree).map(key).collect();
-    let lent: Vec<Entry> = lent.into_iter().filter(|entry| entry.project.is_some() && !entry.of_tree && !entry.resolved && !have.contains(&key(entry))).collect();
-    let found: HashSet<_> = lent.iter().map(key).filter(|key| !not_lent.contains(key)).collect();
-    own.into_iter().filter(|entry| !found.contains(&key(entry))).chain(lent).collect()
+    let named: HashSet<_> = own.iter().map(key).collect();
+    let known: HashSet<_> = lent.iter().map(key).collect();
+    let not_lent: HashSet<_> = lent.iter().filter(|entry| entry.of_tree).map(key).filter(|key| !have.contains(key)).collect();
+    // A library without sources says more than nothing: a request can then name its version.
+    let is_new = |entry: &Entry| if entry.project.is_some() { !have.contains(&key(entry)) } else { !named.contains(&key(entry)) };
+    let lent: Vec<Entry> = lent.into_iter().filter(|entry| !entry.of_tree && !entry.resolved && is_new(entry)).collect();
+    let found: HashSet<_> = lent.iter().filter(|entry| entry.project.is_some()).map(key).filter(|key| !not_lent.contains(key)).collect();
+    // The other list has the same build files. So a name that it does not know is no library, but the note
+    // of a provider that nothing is installed. The note stays while a library of this language is missing.
+    let is_answered = |entry: &Entry| {
+        let of_language = |(ecosystem, _): &(String, String)| *ecosystem == entry.ecosystem;
+        entry.project.is_none() && !known.contains(&key(entry)) && found.iter().any(of_language) && !not_lent.iter().any(of_language)
+    };
+    let own: Vec<Entry> = own.into_iter().filter(|entry| !found.contains(&key(entry)) && !is_answered(entry)).collect();
+    own.into_iter().chain(lent).collect()
 }
 
 /// The text of an answer of the graph of the checkout `lender`, for a worker in the work tree
@@ -683,8 +694,14 @@ mod tests {
         };
         let missing = |name: &str| entry(name, "?", false, false);
         assert_eq!(named(completed(vec![missing("a"), missing("b"), missing("c"), missing("d")], lent())), ["b ? missing", "c ? missing", "d ? missing", "a 1", "a 2", "d 1"]);
-        assert_eq!(named(completed(vec![entry("a", "1#own", true, true)], lent())), ["a 1#own", "d 1"], "the own library counts");
+        assert_eq!(named(completed(vec![entry("a", "1#own", true, true)], lent())), ["a 1#own", "c 1 missing", "d 1"], "the own library counts");
         assert_eq!(named(completed(vec![missing("a")], Vec::new())), ["a ? missing"]);
+        // A provider that finds nothing installed can give one note in place of all names.
+        let note = || vec![missing("dependencies")];
+        assert_eq!(named(completed(note(), vec![entry("a", "1", true, false), entry("c", "1", false, false)])), ["a 1", "c 1 missing"], "the other list answers the note");
+        assert_eq!(named(completed(note(), lent())), ["dependencies ? missing", "a 1", "a 2", "c 1 missing", "d 1"], "a library is still missing");
+        assert_eq!(named(completed(note(), vec![entry("c", "1", false, false)])), ["dependencies ? missing", "c 1 missing"], "the other list has no sources either");
+        assert_eq!(named(completed(note(), vec![Entry { ecosystem: "y".into(), ..entry("a", "1", true, false) }])), ["dependencies ? missing", "a 1"], "another language");
         let asked = Entry { resolved: true, ..entry("e", "1", true, false) };
         assert!(completed(Vec::new(), vec![asked]).is_empty(), "a library that an agent asked for belongs to the work tree that asked");
     }

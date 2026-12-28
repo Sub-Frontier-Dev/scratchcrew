@@ -361,3 +361,32 @@ fn an_answer_of_a_graph_tool_reads_in_each_form_that_the_program_gives() {
     let named: super::Named = serde::Deserialize::deserialize(&serde_json::json!({"repo_path": "/w/tree", "mode": "full"})).unwrap();
     assert_eq!(named.repo_path.0.as_deref(), Some("/w/tree"));
 }
+
+/// A header without an ending gets its language from the provider. The graph program reads it under a marked
+/// name, and an agent finds it under its real one.
+#[test]
+fn a_copy_marks_the_files_whose_name_says_no_language() {
+    let root = scratchcrew_testing::Folder::new("scratchcrew-marked");
+    let texts = [("Eigen/Dense", "struct Dense;\n"), ("Eigen/a.h", "struct A;\n"), ("LICENSE", "text\n"), ("extra/Vector", "struct Vector;\n")];
+    texts.iter().for_each(|(name, text)| drop(root.file(&format!("lib/{name}"), text)));
+    let languages = std::collections::BTreeMap::from([("cpp".to_string(), vec!["Eigen/Dense".into(), "extra/Vector".into(), "gone/None".into()])]);
+    let library = |parts: &[&str]| super::provider::Library {
+        source: Some(root.0.join("lib")),
+        include: vec![".h".into()],
+        parts: parts.iter().map(std::path::PathBuf::from).collect(),
+        languages: languages.clone(),
+        ..Default::default()
+    };
+    let out = root.0.join("out");
+    let copied = |library: &super::provider::Library| super::copy(library, &out, &super::copy::Reach::Within(root.0.clone())).unwrap();
+    assert_eq!(copied(&library(&[])), 3, "each named file, and not the license");
+    assert_eq!(std::fs::read_to_string(out.join("Eigen/Dense.scratchcrew~cpp")).unwrap(), "struct Dense;\n");
+    assert_eq!(std::fs::read_link(out.join("Eigen/Dense")).unwrap(), std::path::PathBuf::from("Dense.scratchcrew~cpp"), "the real name opens the same file");
+    assert!(out.join("Eigen/a.h").is_file() && !out.join("LICENSE").exists());
+    let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join(".codebase-memory.json")).unwrap()).unwrap();
+    assert_eq!(settings, serde_json::json!({"extra_extensions": {".scratchcrew~cpp": "cpp"}}));
+    assert!(std::fs::read_to_string(out.join(".cbmignore")).unwrap().lines().any(|line| line == ".codebase-memory.json"));
+    assert_eq!(copied(&library(&["extra"])), 1, "only the parts");
+    assert_eq!(copied(&super::provider::Library { languages: Default::default(), ..library(&[]) }), 1);
+    assert!(!out.join(".codebase-memory.json").exists());
+}

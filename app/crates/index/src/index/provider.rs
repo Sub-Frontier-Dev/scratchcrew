@@ -40,6 +40,10 @@ pub struct Library {
     pub include: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
+    /// Files whose name does not say their language, by the name that the graph program has for it, such as
+    /// `cpp`. Each is a path below `source`, or below the folder of `fetch`. They count besides `include`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub languages: BTreeMap<String, Vec<PathBuf>>,
     /// The provider can make the sources: `provider fetch KEY FOLDER`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fetch: Option<String>,

@@ -19,6 +19,7 @@ pub mod hand_first;
 mod later;
 pub mod links;
 pub mod lookup;
+mod marked;
 pub mod memory;
 pub mod notes;
 pub mod program;
@@ -331,7 +332,7 @@ impl Indexer {
             return Err(memory::Refused(refusal).into());
         }
         if let Some(answer) = self.graph.call(&self.tool, name, &input).await {
-            let answer = ToolAnswer::of(answer);
+            let answer = ToolAnswer::of(marked::cut(answer));
             if answer.refused() {
                 bail!("the graph tool refused {name}: {}", answer.text());
             }
@@ -358,7 +359,7 @@ impl Indexer {
             let errors = String::from_utf8_lossy(&output.stderr);
             format!("the graph tool gave no answer for {name}: {}", errors.lines().last().unwrap_or("no message"))
         })?;
-        let answer = ToolAnswer::of(answer);
+        let answer = ToolAnswer::of(marked::cut(answer));
         if answer.refused() {
             bail!("the graph tool refused {name}: {}", answer.text());
         }

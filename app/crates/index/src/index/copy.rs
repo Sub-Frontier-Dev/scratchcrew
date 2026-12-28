@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use super::MOST_BYTES;
+use super::marked::{self, Marks};
 use super::provider::Library;
 
 pub(super) const ALWAYS_OUT: [&str; 3] = [".git", "node_modules", "__pycache__"];
@@ -31,14 +32,14 @@ fn is_text(bytes: &[u8]) -> bool {
 }
 
 /// The files below `folder` that go into the copy. Links are not followed.
-fn collect(library: &Library, folder: &Path, found: &mut Vec<PathBuf>) {
+fn collect(library: &Library, wanted: &dyn Fn(&Path) -> bool, folder: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let Ok(what) = entry.file_type() else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if what.is_dir() && !skipped_folder(library, &name) {
-            collect(library, &entry.path(), found);
-        } else if what.is_file() && wanted_name(library, &name) {
+            collect(library, wanted, &entry.path(), found);
+        } else if what.is_file() && (wanted_name(library, &name) || wanted(&entry.path())) {
             found.push(entry.path());
         }
     }
@@ -156,6 +157,21 @@ fn keep_into(source: &Path, target: &Path, reach: &Reach) -> Result<()> {
     Ok(())
 }
 
+/// Copy `files`, which lie below `source`, to the new folder `target` with their names and their content.
+pub fn plain(source: &Path, files: &[PathBuf], target: &Path, reach: &Reach) -> Result<()> {
+    if target.exists() {
+        std::fs::remove_dir_all(target)?;
+    }
+    std::fs::create_dir_all(target)?;
+    for file in files {
+        let to = target.join(file.strip_prefix(source)?);
+        std::fs::create_dir_all(to.parent().context("a file without a folder")?)?;
+        let mut from = open_checked(file, reach)?.with_context(|| format!("{} is no file", file.display()))?;
+        std::io::copy(&mut from, &mut File::create(&to)?)?;
+    }
+    Ok(())
+}
+
 pub fn copy(library: &Library, target: &Path, reach: &Reach) -> Result<usize> {
     copy_within(library, target, None, reach)
 }
@@ -167,6 +183,7 @@ pub(super) fn copy_within(library: &Library, target: &Path, most: Option<(usize,
     }
     std::fs::create_dir_all(target)?;
     let source = library.source.as_ref().context("the provider names no sources")?;
+    let marks = Marks::of(library);
     let mut folders = BTreeSet::new();
     let (mut count, mut size) = (0, 0);
     let mut place = |relative: &Path, bytes: &[u8]| -> Result<()> {
@@ -186,30 +203,40 @@ pub(super) fn copy_within(library: &Library, target: &Path, most: Option<(usize,
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        std::fs::write(to, bytes)?;
+        let marked = marks.name(relative).map(|name| target.join(name));
+        std::fs::write(marked.as_ref().unwrap_or(&to), bytes)?;
+        if let Some(name) = marked.as_ref().and_then(|marked| marked.file_name()) {
+            std::os::unix::fs::symlink(name, &to)?;
+        }
         count += 1;
         Ok(())
     };
     if source.is_dir() {
         from_folder(library, source, reach, &mut place)?;
     } else {
-        from_zip(library, source, reach, &mut place)?;
+        from_zip(library, &marks, source, reach, &mut place)?;
     }
     // The graph tool leaves out folders such as "tools", "env" or "dist" by their name.
     // In a library they hold real code, so bring every folder of this copy back.
-    let keep: String = folders.iter().filter(|f| !f.contains(['*', '?', '[', ']', '!', '#', '\n'])).map(|f| format!("!{f}/\n")).collect();
+    let mut keep: String = folders.iter().filter(|f| !f.contains(['*', '?', '[', ']', '!', '#', '\n'])).map(|f| format!("!{f}/\n")).collect();
+    if marks.write_settings(target)? {
+        // It is no file of the library.
+        keep += &format!("{}\n", marked::SETTINGS);
+    }
     std::fs::write(target.join(".cbmignore"), keep)?;
     Ok(count)
 }
 
 fn files_of(library: &Library, source: &Path) -> Vec<PathBuf> {
+    let marks = Marks::of(library);
+    let is_marked = |file: &Path| file.strip_prefix(source).is_ok_and(|file| marks.holds(file));
     let mut files = Vec::new();
     if library.parts.is_empty() {
-        collect(library, source, &mut files);
+        collect(library, &is_marked, source, &mut files);
     }
     for part in library.parts.iter().filter(|p| p.components().all(|c| matches!(c, std::path::Component::Normal(_)))) {
         let part = source.join(part);
-        if part.is_file() { files.push(part) } else { collect(library, &part, &mut files) }
+        if part.is_file() { files.push(part) } else { collect(library, &is_marked, &part, &mut files) }
     }
     files
 }
@@ -244,7 +271,7 @@ fn from_folder(library: &Library, source: &Path, reach: &Reach, place: &mut dyn 
     Ok(())
 }
 
-fn from_zip(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnMut(&Path, &[u8]) -> Result<()>) -> Result<()> {
+fn from_zip(library: &Library, marks: &Marks, source: &Path, reach: &Reach, place: &mut dyn FnMut(&Path, &[u8]) -> Result<()>) -> Result<()> {
     let file = open_checked(source, reach)?.with_context(|| format!("{} is no file", source.display()))?;
     let mut archive = zip::ZipArchive::new(file).with_context(|| format!("not a zip archive: {}", source.display()))?;
     for at in 0..archive.len() {
@@ -253,7 +280,7 @@ fn from_zip(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnM
         let Some(relative) = entry.enclosed_name() else { continue };
         let name = relative.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let skipped = relative.parent().into_iter().flat_map(Path::components).any(|c| skipped_folder(library, &c.as_os_str().to_string_lossy()));
-        if entry.is_dir() || skipped || entry.size() > MOST_BYTES || !wanted_name(library, &name) {
+        if entry.is_dir() || skipped || entry.size() > MOST_BYTES || !(wanted_name(library, &name) || marks.holds(&relative)) {
             continue;
         }
         let mut bytes = Vec::new();

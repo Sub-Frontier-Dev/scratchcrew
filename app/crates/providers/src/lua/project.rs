@@ -87,8 +87,7 @@ impl Project {
 
     /// The rocks that the rockspecs name. None without a rockspec that says it.
     pub(super) fn dependencies(&self) -> Option<Vec<&Dependency>> {
-        let of = |spec: &'_ Result<Rockspec>| spec.as_ref().ok()?.dependencies.is_some().then_some(());
-        let is_known = !self.rockspecs.is_empty() && self.rockspecs.iter().all(|spec| of(spec).is_some());
+        let is_known = !self.rockspecs.is_empty() && self.rockspecs.iter().all(|spec| spec.as_ref().is_ok_and(|spec| spec.dependencies.is_some()));
         is_known.then(|| self.rockspecs.iter().flatten().flat_map(|spec| spec.dependencies.iter().flatten()).collect())
     }
 
@@ -96,6 +95,7 @@ impl Project {
     /// settings of the Lua language server, or through the only version of its installed rocks.
     fn named_runtime(&self) -> Option<Runtime> {
         let settings = self.folder.join(SETTINGS);
+        // Settings that are absent or broken name no version, and the next place counts.
         let read = |name: &str| files::text(&settings.join(name)).ok().and_then(|text| data::read(&text).ok());
         let default = read("default-lua-version.lua").and_then(|file| Runtime::new(file.returned?.text()?));
         let configured = || VERSIONS.iter().rev().find(|v| settings.join(format!("config-{v}.lua")).is_file()).and_then(|v| Runtime::new(v));

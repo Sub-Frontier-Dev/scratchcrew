@@ -4,18 +4,18 @@ These models need a server or several graphics cards. We used them through hoste
 
 ## GLM-5.3-Flash
 
-**Good as planner, reviewer of plans and final reviewer.** We used it in these roles in most of our full runs.
+It is good as planner, as reviewer of plans and as final reviewer. We used it in these roles in most of our full runs.
 
 It does well:
 
-- It turns a goal of many requirements into a plan that a script accepts, with tasks that run side by side.
-- It follows a long and strict form. Small plans often pass the script at once, and large ones need a few corrections.
-- As a final reviewer it starts the product and checks each requirement with a command. It found a serious fault that all tests and earlier reviews had missed.
+- It turns a goal of many requirements into a plan that the plan check (`scratchcrew plan check`) accepts, with tasks that run side by side.
+- It follows a long and strict form. Small plans often pass the plan check at once, and large ones need a few corrections.
+- As a final reviewer it starts the product and checks each requirement with a command. It found a serious fault that all tests and earlier reviews missed.
 
 Watch out for:
 
 - It states facts about platforms and versions that it did not check. A few of them were in each plan.
-- It plans too little time for hard tasks. Some took two to four times as long.
+- It plans too little time for hard tasks. Some of them took two to four times as long as planned.
 - It writes checks that cannot fail, such as a search for a text in place of a test.
 - As a final reviewer it can call a requirement "not checkable" although a tool for the check is there.
 - When it revises a plan, it can drop a good rule to answer a finding.
@@ -26,7 +26,7 @@ Our advice: always let a model of another family review its plans, and expect tw
 
 ## DeepSeek V4.1 Flash
 
-**Good as planner with a review, as senior, as reviewer of single tasks and as reviewer of plans.**
+It is good as planner with a review, as senior, as reviewer of single tasks and as reviewer of plans.
 
 It does well:
 
@@ -37,56 +37,54 @@ It does well:
 
 Watch out for:
 
-- It reads a lot itself and rarely gives work to helpers. Its context grew to several hundred thousand tokens in long tasks, so give it a large window.
+- It reads a lot itself and rarely gives work to helpers. Its context grew to several hundred thousand tokens in long tasks, so give it a large context window.
 - It sometimes uses a wrong name for an argument of a tool. It corrects this after the error.
 - Its own work needs a review too. More than half of its tasks got at least one demand for a fix, and it had the hardest tasks.
-- Its highest level of effort costs about half again as many thinking tokens, and we saw no better reviews.
+- Its highest level of effort costs about 50 percent more thinking tokens, and we saw no better reviews.
 
 ## Mistral 5 Flash
 
-**Usable as planner with a review, and good as reviewer of plans and of a whole change. Two runs.**
-
-We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
+It is usable as planner with a review, and good as reviewer of plans and of a whole change. We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
 
 It does well:
 
-- It plans fast. In the full run its first plan of 22 tasks stood sooner than the plans of DeepSeek V4.1 Flash in our earlier runs.
+- It plans fast. In the full run its first plan of 22 tasks was ready sooner than the plans of DeepSeek V4.1 Flash in our earlier runs.
 - Its plans are short. For the same change it wrote about two thirds of the text that DeepSeek V4.1 Flash wrote, with the same tasks.
 - It gives reading to helpers when the prompt asks for it.
 - Its final review of the full run found real faults in the code, with the case that shows each one.
 
 Watch out for:
 
-- Its plan for the full run held checks that could not pass before other tasks were merged. The lead agent had to change them during the run.
+- Its plan for the full run held checks that could not pass before other tasks were merged. The orchestrator had to change them during the run.
 - As reviewer of a plan it asks to split many tasks. One review asked to split four of seven.
 - It quotes with typographic quotes, where other models use code marks.
-- Its server refuses the request field `store` and a message field `reasoning_content`. Set `send_store = false` for its endpoint. crewhand reads its thinking parts and sends them back by itself.
+- Its server refuses the request field `store` and a message field `reasoning_content`. Set `send_store = false` for its endpoint. crewhand, the harness of the workers, reads its thinking parts and sends them back by itself.
 - We did not measure its cost. It sent about a hundred million input tokens in the full run, most of them from the cache.
 
 ## Mistral 5 Nano
 
-**Usable as senior and as reviewer of single tasks, but slow in our runs. Two runs. We did not check its size.**
+It is usable as senior and as reviewer of single tasks, but it was slow in our runs. We used it in two runs, and we did not check its size.
 
 It does well:
 
-- As senior it finished its tasks in both runs, also a first build setup, and no task used up its tries.
+- As senior it finished its tasks in both runs, including a first build setup, and no task used up its tries.
 - As reviewer of single tasks it works with helpers and asks the same helper again when an answer leaves a question open.
 
 Watch out for:
 
-- It needs many requests. In the small run its senior tasks took about five times the requests of DeepSeek V4.1 Flash for a change of the same kind, and two tasks ran for more than a hundred minutes. That run did not send its thinking back, which a later version of crewhand does.
+- It needs many requests. In the small run its senior tasks took about five times the requests of DeepSeek V4.1 Flash for a change of the same kind, and two tasks ran for more than a hundred minutes. That run did not send the thinking of the model back to it. A later version of crewhand does.
 - As reviewer of single tasks it started more than a hundred helpers in the full run and still did much of their reading again itself. Reviews were the second largest cost of that run. `helper_roles = []` for the role `task-reviewer` takes its helpers away.
 - Both runs had other faults that cost time, so we cannot say how much of the slowness is the model.
 
 ## Qwen3.8-Flash
 
-**The best researcher that we tested, and the best coder on our fixed tickets. Usable as senior, good as reviewer of single tasks.**
+It is the best researcher that we tested, and the best coder on our fixed tickets. It is usable as senior and good as reviewer of single tasks.
 
 It does well:
 
 - It gave the most correct facts in our test of research questions, close to all of them, and it stayed fast with many requests at once.
 - Alone, with a finished plan, it built a whole small service in about a third of the time of a team. The result was a little weaker than that of the team.
-- As a coder it solved all nine of our fixed tickets alone, without a review, also the ones that smaller models often fail. Each ticket had one try. It took about twice as long as Qwen4-35B-A3B and wrote about twice as much.
+- As a coder it solved all nine of our fixed tickets alone, without a review, including the ones that smaller models often fail. Each ticket had one try. It took about twice as long as Qwen4-35B-A3B and wrote about twice as much.
 - As reviewer of single tasks it found real faults.
 
 Watch out for:
@@ -94,8 +92,8 @@ Watch out for:
 - As a senior it needed very long sessions for tasks that were too large.
 - As a reviewer it spent rounds on comments and small points.
 
-A strongly reduced version on one graphics card and system memory did one small review for us. It worked, but loading took long. This is too little to judge it.
+A strongly reduced version on one graphics card and system memory did one small review for us. It worked, but it took a long time to load. This is too little to judge it.
 
 ## Ling 3.2 Air
 
-**No usable result.** We tried it as a coder at the only hosted service that offered it. In each ticket it thought in endless loops and wrote no working code, also with the sampling values of its makers. We cannot say whether the model or the service is the cause.
+We got no usable result. We tried it as a coder at the only hosted service that offered it. In each ticket it thought in endless loops and wrote no working code, even with the sampling values of its makers. We cannot say whether the model or the service is the cause.

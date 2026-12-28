@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::tree_folders::TreeFolders;
+use crate::tree_folders::{TreeFolders, copy};
 
 /// The file that NuGet writes last into the folder of a package.
 const ORIGIN_FILE: &str = ".nupkg.metadata";
@@ -139,21 +139,6 @@ pub fn is_copy_of(copy: &Path, package: &Path) -> bool {
 fn folders(folder: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect()
-}
-
-/// Copies the folder `from` with its plain files and folders to `to`. A link is left out.
-fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let (kind, target) = (entry.file_type()?, to.join(entry.file_name()));
-        if kind.is_dir() {
-            copy(&entry.path(), &target)?;
-        } else if kind.is_file() {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
 }
 
 /// Gives the shared folder a copy of each package in `own` that came from a site and that it

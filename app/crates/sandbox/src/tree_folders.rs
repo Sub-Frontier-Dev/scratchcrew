@@ -1,4 +1,4 @@
-//! A folder for each work tree in `workers`, for the packages of a tool that a build of one work
+//! A folder for each work tree in `workers` or beside it, for the packages of a tool that a build of one work
 //! tree must not give to another one. All rooms of a work tree have the same folder, and it goes
 //! away after the work tree is gone. This module owns the names, the file that names the work
 //! tree, and the end of such a folder. The module of each tool names its variables.
@@ -13,13 +13,18 @@ const TREE_FILE: &str = "tree";
 /// The most characters of the owner in the name of the folder of its work tree.
 const NAME_CHARS: usize = 16;
 
-/// The folders of all work trees for one tool, in the folder `name` in `workers`.
+/// The folders of all work trees for one tool, in the folder `name` in `workers`. A tool whose folder the
+/// sandbox shows at another place names the folder of the cache in place of `workers`.
 pub(crate) struct TreeFolders<'a> {
     pub(crate) workers: &'a Path,
     pub(crate) name: &'static str,
 }
 
 impl TreeFolders<'_> {
+    pub(crate) fn folder(&self) -> PathBuf {
+        self.workers.join(self.name)
+    }
+
     /// The folder of the work tree with this `owner` (`Room::owner`). Its name starts with the safe
     /// characters of the owner and ends with a number of the whole owner, so that it is short, a
     /// valid name of a folder, and the name of one owner only.
@@ -61,6 +66,21 @@ impl TreeFolders<'_> {
             }
         }
     }
+}
+
+/// Copies the folder `from` with its plain files and folders to `to`. A link is left out.
+pub(crate) fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, target) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// True if the file of a work tree says that this work tree is gone. Only a full path that

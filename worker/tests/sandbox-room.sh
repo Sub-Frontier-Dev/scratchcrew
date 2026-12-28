@@ -128,6 +128,11 @@ gems=$(sed -n 's/^GEM_HOME=//p' <<<"$own_env")
 out=$(box writes "mkdir -p '$gems/gems/own-1.0' && mkdir -p ~/.bundle/cache/gems && echo gem >~/.bundle/cache/gems/public-1.0.gem && echo gems-ok")
 grep -q gems-ok <<<"$out" && [ -d "$gems/gems/own-1.0" ] || fail "a command cannot write its gems: $out"
 [ -z "$(find "$fake/.cache/scratchcrew/workers" -name 'public-1.0.gem')" ] || fail "a gem file of one worker reaches the others: $out"
+# LuaRocks installs into the home folder with its option --local. The rooms of a work tree have one folder
+# there, and a command changes nothing in the home folder of the user.
+out=$(box writes "mkdir -p ~/.luarocks/share && echo own >~/.luarocks/share/own.lua && echo rocks-ok")
+rocks=$(find "$fake/.cache/scratchcrew/rock-trees" -name own.lua)
+grep -q rocks-ok <<<"$out" && [ -f "$rocks" ] && [ ! -e "$fake/.luarocks" ] || fail "a command has no rocks of its work tree: $out"
 # TMPDIR of the room names its tmp at its own place, which the sandbox shows too: a temporary folder
 # has a path that a service outside the sandbox finds, and /tmp holds the same folder.
 grep -qx "TMPDIR=$tmp" <<<"$(room_scratchcrew env "$tmp" -- env)" || fail "TMPDIR is not the tmp of the room"

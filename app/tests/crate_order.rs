@@ -48,7 +48,7 @@ const GROUPS: [Group; 19] = [
     ("webcache", &["source_fetch", "webcache"], &["base", "config"]),
     (
         "sandbox",
-        &["cache_layout", "fence", "named", "nuget", "own_cache", "room", "rubygems", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run", "tree_folders"],
+        &["cache_layout", "fence", "luarocks", "named", "nuget", "own_cache", "room", "rubygems", "sandbox", "sandbox_containers", "sandbox_net", "sandbox_run", "tree_folders"],
         &["base", "config"],
     ),
     ("index", &["index", "lookups", "web_note"], &["base", "config", "web", "sandbox"]),

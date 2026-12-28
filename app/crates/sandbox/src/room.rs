@@ -1,7 +1,8 @@
 //! The room of a worker that writes: a folder of its own in the cache of scratchcrew, with the /tmp of its
 //! commands, their home folder, their /var/tmp, a folder for podman and the own caches of the tools
-//! of `OWN_CACHES` (`own_cache`), the packages folders of NuGet (`nuget`), the gem folders of Ruby (`rubygems`), and the folders of the cache that the commands of all workers
-//! write. This module owns their layout, the lists of the caches and the variables that the
+//! of `OWN_CACHES` (`own_cache`), the packages folders of NuGet (`nuget`), the gem folders of Ruby
+//! (`rubygems`), the rocks of Lua (`luarocks`), and the folders of the cache that the commands of all
+//! workers write. This module owns their layout, the lists of the caches and the variables that the
 //! commands get.
 
 use std::os::unix::fs::DirBuilderExt;
@@ -83,7 +84,7 @@ impl Folders {
     /// place of the sandbox: a link in it can come from a command.
     pub fn written_by_commands(&self) -> Vec<PathBuf> {
         let layout = Layout::new(&self.root);
-        vec![layout.state(), layout.shared(), self.workers(), self.kotlin(), self.root.join("cargo"), self.rooms()]
+        vec![layout.state(), layout.shared(), self.workers(), self.kotlin(), self.root.join("cargo"), crate::luarocks::trees(&self.root).folder(), self.rooms()]
     }
 
     /// SCRATCHCREW_WRITABLE: the folders that the commands of a worker that writes may write, with the
@@ -163,9 +164,9 @@ impl Room {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
         let room = Room::bare(folders, work)?;
-        // Only a command of NuGet or Bundler needs these folders, and each tool says what it misses.
+        // Only a command of NuGet, Bundler or LuaRocks needs these folders, and each tool says what it misses.
         let (workers, owner) = (folders.workers(), room.owner());
-        for made in [crate::nuget::prepare(&workers, &owner, work), crate::rubygems::prepare(&workers, &owner, work)] {
+        for made in [crate::nuget::prepare(&workers, &owner, work), crate::rubygems::prepare(&workers, &owner, work), crate::luarocks::prepare(&folders.root, &owner, work, home)] {
             if let Err(e) = made {
                 eprintln!("scratchcrew: {e:#}");
             }

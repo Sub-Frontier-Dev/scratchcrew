@@ -14,7 +14,7 @@ use scratchcrew_config::config::RoleSandbox;
 pub const HIDDEN: i32 = scratchcrew_base::exit::NO;
 
 /// Programs of the common toolchains in the home folder. A folder that does not exist is skipped.
-const TOOLCHAINS: [&str; 35] = [
+const TOOLCHAINS: [&str; 32] = [
     ".sdkman",
     ".rustup",
     ".cargo/bin",
@@ -43,10 +43,6 @@ const TOOLCHAINS: [&str; 35] = [
     ".juliaup",
     ".phpenv",
     ".phpbrew",
-    // Not the whole folder: LuaRocks keeps the key of its server in it.
-    ".luarocks/bin",
-    ".luarocks/lib",
-    ".luarocks/share",
     "miniforge3",
     "miniconda3",
     "anaconda3",
@@ -391,7 +387,7 @@ impl View {
         self.hidden.extend(hides.iter().map(PathBuf::from).filter(|p| p.is_dir()));
         self.readable.extend(reads.iter().map(PathBuf::from));
         self.writable.extend(writes.iter().map(|w| writable(w)));
-        let mut defaults: Vec<PathBuf> = TOOLCHAINS.iter().map(|t| home.join(t)).collect();
+        let mut defaults: Vec<PathBuf> = TOOLCHAINS.iter().map(|t| home.join(t)).chain(crate::luarocks::of_user(home)).collect();
         defaults.extend(split(&inputs.path).map(PathBuf::from).filter(|p| p.starts_with(home) && p != home));
         defaults.extend(split(&inputs.own).map(PathBuf::from));
         // "scratchcrew artifacts" and "scratchcrew index" read the lists of the code index and the settings.
@@ -404,6 +400,11 @@ impl View {
                 self.readable.push(entry);
             }
         }
+        // It covers the folders of the user, which come back only to read. A setting for this place wins.
+        let (place, room) = (crate::luarocks::place(home), inputs.tmp.as_deref().and_then(crate::room::Room::of));
+        let is_set = removed.contains(&place) || self.writable.iter().any(|entry| entry.place.as_ref().unwrap_or(&entry.folder).starts_with(&place));
+        let rocks = room.map(|room| crate::luarocks::own(&inputs.cache, &room.owner())).filter(|folder| !is_set && folder.is_dir());
+        self.writable.extend(rocks.map(|folder| Writable { folder, place: Some(place) }));
         // Workers share their own registry of Cargo. It is not yours, so a bad worker cannot
         // change the sources that your own builds use.
         if home.join(".cargo").is_dir() {

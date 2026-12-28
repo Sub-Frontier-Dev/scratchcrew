@@ -29,6 +29,10 @@ for = ["jdk:std", "maven:maven-api"]
 none = true
 
 [[docs]]
+for = ["php:std"]
+devdocs = "php"
+
+[[docs]]
 for = ["dotnet:std"]
 repository = "https://github.com/dotnet/docs"
 folders = ["docs/csharp", "docs/fundamentals", "docs/standard", "docs/core"]

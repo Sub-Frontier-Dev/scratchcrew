@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::provider::is_build_file;
 
 /// Folders that the walk does not enter: build output and downloaded dependencies.
-const SKIP: [&str; 7] = ["node_modules", "build", "target", "out", "dist", "bin", "obj"];
+const SKIP: [&str; 8] = ["node_modules", "vendor", "build", "target", "out", "dist", "bin", "obj"];
 /// How many folders deep the walk looks for build files.
 const DEPTH: u32 = 4;
 
@@ -103,6 +103,9 @@ mod tests {
             std::fs::create_dir_all(root.0.join(name).join("sub")).unwrap();
             std::fs::write(root.0.join(name).join("sub/pom.xml"), "<a/>").unwrap();
             std::fs::write(root.0.join(name).join("code.x"), name).unwrap();
+            // A downloaded dependency brings a build file of its own, and only one folder has it.
+            std::fs::create_dir_all(root.0.join(name).join("vendor").join(name)).unwrap();
+            std::fs::write(root.0.join(name).join("vendor").join(name).join("pom.xml"), name).unwrap();
         }
         let digest = |name: &str| build_digest(&root.0.join(name), &patterns);
         let same = digest("one").expect("plain build files");

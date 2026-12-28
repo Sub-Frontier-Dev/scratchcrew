@@ -40,11 +40,15 @@ static UNKNOWN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"type or namespace name '([A-Za-z_]\w*)' (?:could not be found|does not exist in the namespace)",
         r"The name '([A-Za-z_]\w*)' does not exist in the current context",
         r"does not contain a definition for '([A-Za-z_]\w*)'",
+        r#"(?:[Cc]lass|[Ii]nterface|[Tt]rait|[Ee]num) "?\\?(?:\w+\\)*([A-Za-z_]\w*)"? not found"#,
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
     .collect()
 });
+/// A file of a package that Composer installed. Projects in other languages have a folder `vendor` too, so
+/// only a path to PHP code or to the sources of a package counts. The programs in `vendor/bin` do not match.
+const COMPOSER_PACKAGE: &str = r"\bvendor/([a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*)/(?:src\b|[^|;&\s]*\.php\b)";
 static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"(^|[\s;&|(])(javap|jadx|cfr|procyon|fernflower|krakatau|ilspycmd|ilspy|ildasm|monodis|dotpeek|uncompyle6|decompyle3|pycdc|wasm2wat|objdump)\b",
@@ -53,6 +57,7 @@ static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"(node_modules|\.gradle/caches|\.m2/repository|\.cargo/registry|go/pkg/mod|site-packages|\.nuget/packages)",
         // The cache of Gradle by its own layout, also under a home of Gradle that is not ~/.gradle.
         r"caches/modules-2/files-2\.1",
+        COMPOSER_PACKAGE,
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
@@ -184,7 +189,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d[\w.+-]*$").expect("a valid pattern"));
     static BANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!([a-z])").expect("a valid pattern"));
     static PLACES: LazyLock<Vec<(Regex, &'static str, Name)>> = LazyLock::new(|| {
-        let places: [(&str, &str, Name); 10] = [
+        let places: [(&str, &str, Name); 11] = [
             (r"(?:^|[^\w.-])([A-Za-z][\w-]*?)-(\d+\.\d+\.\d+[\w.+-]*)\.crate\b", "rust", |m| format!("{}@{}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.]*?)-(\d[\w.+!]*)-[\w.-]+\.whl\b", "python", |m| format!("{}=={}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)\.(\d+\.\d+\.\d+[\w-]*)\.nupkg\b", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
@@ -195,6 +200,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
             (r#"go/pkg/mod/([^@\s'"]+)@(v[\w.+-]+)"#, "go", |m| format!("{}@{}", BANG.replace_all(&m[1], |c: &regex::Captures| c[1].to_uppercase()), &m[2])),
             (r"\.nuget/packages/([\w.-]+)/(\d[\w.+-]*)", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
             (r"site-packages/([A-Za-z_]\w*)", "python", |m| m[1].to_string()),
+            (COMPOSER_PACKAGE, "php", |m| m[1].to_string()),
         ];
         places.into_iter().map(|(p, provider, f)| (Regex::new(p).expect("a valid pattern"), provider, f)).collect()
     });
@@ -700,6 +706,10 @@ pub(super) mod tests {
                       Program.cs(9,9): error CS0103: The name 'Log' does not exist in the current context\n\
                       Program.cs(12,18): error CS1061: 'ResiliencePipelineBuilder' does not contain a definition for 'AddRetry' and no accessible extension method 'AddRetry' accepting a first argument could be found";
         assert_eq!(unknown_names(csharp), ["CsvReader", "Retry", "Log", "AddRetry"]);
+        let php = "PHP Fatal error:  Uncaught Error: Class \"Monolog\\Handler\\StreamHandler\" not found in /w/a.php:3\n\
+                   Error: Interface \"LoggerInterface\" not found\n\
+                   Instantiated class App\\Mailer not found.";
+        assert_eq!(unknown_names(php), ["StreamHandler", "LoggerInterface", "Mailer"]);
     }
 
     #[test]
@@ -719,10 +729,22 @@ pub(super) mod tests {
             "cat /tmp/gradle-home/caches/modules-2/files-2.1/io.quarkus/quarkus-core/4.0.2/ab12/quarkus-core-4.0.2.pom",
             "find \"$GRADLE_USER_HOME/caches/modules-2/files-2.1\" -name '*.jar'",
             "ls /srv/build-home/caches/modules-2/files-2.1/org.example/",
+            "cat vendor/monolog/monolog/README.md vendor/monolog/monolog/lib/Logger.php",
+            "grep -rn 'function push' ./vendor/laravel/framework/src/Illuminate",
         ] {
             assert!(reads_by_hand(command), "{command}");
         }
-        for command in ["./gradlew build", "git diff HEAD~1", "grep -rn TODO src/", "ls build/libs", "cargo test", "npm test"] {
+        for command in [
+            "./gradlew build",
+            "git diff HEAD~1",
+            "grep -rn TODO src/",
+            "ls build/libs",
+            "cargo test",
+            "npm test",
+            "vendor/bin/phpunit tests/LoggerTest.php",
+            "php vendor/composer/autoload_real.php",
+            "ls vendor/zlib/contrib/minizip",
+        ] {
             assert!(!reads_by_hand(command), "{command}");
         }
         assert_eq!(searched_name("cd x && grep -e \"class Foo\" -r .venv/lib/python3.12/site-packages").as_deref(), Some("Foo"));
@@ -739,7 +761,7 @@ pub(super) mod tests {
 
     #[test]
     fn archive_names_of_each_ecosystem() {
-        let cases: [(&str, &[&str]); 19] = [
+        let cases: [(&str, &[&str]); 21] = [
             ("ls ~/.m2/repository/io/quarkus/quarkus-core/3.15.1/", &["io.quarkus:quarkus-core:3.15.1"]),
             ("grep -rn safe_load .venv/lib/python3.12/site-packages/yaml/", &["yaml"]),
             ("unzip -l ~/.m2/repository/io/quarkus/quarkus-core/3.40.2/quarkus-core-3.40.2.jar", &["quarkus-core", "io.quarkus:quarkus-core:3.40.2"]),
@@ -759,6 +781,8 @@ pub(super) mod tests {
             ("unzip -l a.jar b.jar", &["a", "b"]),
             ("ls x.jar-y.jar", &["x.jar-y"]),
             ("ls *x.jar 1a.jar a.jar.b", &["a"]),
+            ("sed -n 1,9p vendor/monolog/monolog/lib/Logger.php; ls vendor/symfony/http-kernel/src", &["monolog/monolog", "symfony/http-kernel"]),
+            ("vendor/bin/phpunit tests/LoggerTest.php; cat vendor/github.com/x/y/src/a.go", &[]),
         ];
         for (command, expected) in cases {
             let expected: &[&str] = expected;

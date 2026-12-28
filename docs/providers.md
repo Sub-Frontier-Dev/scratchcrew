@@ -163,13 +163,13 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 
 `scratchcrew index --library NAME` and the tool `code_index` first look for `NAME` in the lists of the providers. If no library of the list has this name, or the library has only signatures, or its sources are missing, `scratchcrew` calls `resolve`. It asks the providers that found libraries in the repository. If none did, it asks all providers. With `--provider PROVIDER`, the command asks only that one.
 
-`NAME` has the form of the registry. It can hold the version. The call gets `VERSION` only if the caller wrote the version after a space.
+`NAME` has the form of the registry. A caller can write a version after an `@` or after a space, for each provider. A provider that comes with `scratchcrew` gets such a version apart from the name. A provider that you add gets a version after an `@` as a part of `NAME`, and it gets `VERSION` only for a version after a space.
 
 | Provider | Forms of `NAME` | Registry |
 |---|---|---|
-| `jvm` | `group:artifact[:version]`, a short name that the build or its platforms know, a Gradle plugin id | Maven Central, the repositories in the build files, Google, the Gradle plugin portal |
+| `jvm` | `group:artifact[:version]` or `group:artifact[@version]`, a short name that the build or its platforms know, a Gradle plugin id | Maven Central, the repositories in the build files, Google, the Gradle plugin portal |
 | `node` | `name[@version]`, `@scope/name[@version]` | npmjs |
-| `python` | `name[==version]`, or a well-known import name such as `yaml` | PyPI |
+| `python` | `name[@version]`, `name[==version]`, or a well-known import name such as `yaml` | PyPI |
 | `rust` | `name[@version]` | crates.io |
 | `go` | `module[@version]`, or a package path in the module | The module proxy of `GOPROXY` |
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |

@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::exact::Exact;
 use crate::registry::{self, Address, Checksum};
-use crate::{Place, Provider, at_version, files, is_word, origin, set, strings};
+use crate::{Place, Provider, files, is_word, origin, set, strings};
 use installs::Installs;
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -272,8 +272,6 @@ impl Provider for Node {
 
     /// The installed copy, else the archive of the npm registry, which holds the code and the type files.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
-        let version = version.or(pinned);
         if !is_name(name) {
             return Ok(None);
         }

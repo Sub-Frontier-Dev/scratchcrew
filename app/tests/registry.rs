@@ -126,9 +126,26 @@ fn jvm_gets_sources_from_a_maven_repository() {
     assert_eq!(answer.one()["name"], "io.demo.demo-core");
     assert_eq!(answer.one()["version"], "1.10");
     assert_eq!(answer.read("io/demo/Core.java"), "class Core {}");
-    // With a version, in both forms.
-    assert_eq!(resolve("jvm", &tree, &cache, &["io.demo:demo-core:1.0"], &environment).read("io/demo/Core.java"), "class Old {}");
-    assert_eq!(resolve("jvm", &tree, &cache, &["io.demo:demo-core", "1.0"], &environment).one()["version"], "1.0");
+    // With a version, in each form. Gradle writes the kind of a file after an `@`.
+    for given in [
+        &["io.demo:demo-core:1.0"][..],
+        &["io.demo:demo-core", "1.0"],
+        &["io.demo:demo-core@1.0"],
+        &["io.demo:demo-core:1.0@aar"],
+        &["io.demo:demo-core:1.0@tar.bz2"],
+        &["io.demo:demo-core:1.0@klib"],
+    ] {
+        assert_eq!(resolve("jvm", &tree, &cache, given, &environment).read("io/demo/Core.java"), "class Old {}", "{given:?}");
+    }
+    let given = ["io.demo:demo-core:1.0", "1.10"];
+    assert_eq!(resolve("jvm", &tree, &cache, &given, &environment).one()["version"], "1.10", "the version after the space counts");
+    assert_eq!(resolve("jvm", &tree, &cache, &["io.demo:demo-core@aar"], &environment).one()["version"], "1.10", "a kind is no version");
+    repository.zip("io/demo/demo-core/Finch.RELEASE/demo-core-Finch.RELEASE-sources.jar", &[("io/demo/Core.java", "class Finch {}")]);
+    for given in [&["io.demo:demo-core", "Finch.RELEASE"][..], &["io.demo:demo-core@Finch.RELEASE"], &["io.demo:demo-core:Finch.RELEASE"]] {
+        assert_eq!(resolve("jvm", &tree, &cache, given, &environment).read("io/demo/Core.java"), "class Finch {}", "{given:?}");
+    }
+    let absent = resolve("jvm", &tree, &cache, &["io.demo:demo-core", "LATEST"], &environment);
+    assert!(!absent.ok && absent.lines.is_empty(), "no other version takes its place");
 
     // A short name and its version come from a platform of the last build.
     cache.file("state/resolved.json", r#"{"libraries": [], "managed": ["io.demo:demo-deployment:3.1"]}"#);
@@ -333,7 +350,9 @@ fn node_gets_a_package_from_the_npm_registry() {
     assert_eq!(answer.one()["version"], "2.1.0");
     assert_eq!(answer.read("index.d.ts"), "export declare const x: number");
     assert!(answer.one()["include"].as_array().unwrap().contains(&Value::from(".d.ts")));
-    assert_eq!(resolve("node", &tree, &cache, &["@scope/demo@1.0.0"], &environment).one()["name"], "@scope/demo");
+    for asked in ["resolve", "origin"] {
+        assert_eq!(call("node", asked, &tree, &cache, &["@scope/demo@1.0.0"], &environment).one()["name"], "@scope/demo", "{asked}");
+    }
     let answer = resolve("node", &tree, &cache, &["bad"], &environment);
     assert!(!answer.ok && answer.errors.contains("checksum"), "{}", answer.errors);
     let answer = resolve("node", &tree, &cache, &["absent"], &environment);
@@ -365,6 +384,10 @@ fn python_gets_a_wheel_or_a_source_archive_from_pypi() {
     let answer = resolve("python", &tree, &cache, &["demo-dist"], &environment);
     assert_eq!(answer.one()["names"], serde_json::json!(["demo_mod"]));
     assert_eq!(answer.read("demo_mod/__init__.py"), "def run(): ...");
+    // With a version, in each form.
+    for given in [&["other==2.0"][..], &["other", "2.0"], &["other@2.0"], &["other[extra]@2.0"]] {
+        assert_eq!(resolve("python", &tree, &cache, given, &environment).one()["version"], "2.0", "{given:?}");
+    }
     // A source archive is unpacked. The version can come from a requirements file.
     tree.file("requirements.txt", "Other[extra] == 2.0\n");
     let answer = resolve("python", &tree, &cache, &["other"], &environment);
@@ -413,6 +436,7 @@ fn rust_gets_a_crate_from_the_registry() {
     // A crate that Cargo has unpacked already needs no download.
     cargo.file("registry/src/index.crates.io-1/demo-0.8.0/src/lib.rs", "// local");
     assert_eq!(resolve("rust", &tree, &cache, &["demo@0.8.0"], &environment).read("src/lib.rs"), "// local");
+    assert_eq!(call("rust", "origin", &tree, &cache, &["demo@0.8.0"], &environment).one()["version"], "0.8.0");
     let answer = resolve("rust", &tree, &cache, &["absent"], &environment);
     assert!(!answer.ok && answer.errors.contains("crates.io has no crate absent"), "{}", answer.errors);
     assert!(resolve("rust", &tree, &cache, &["io.demo:core"], &environment).lines.is_empty());
@@ -678,7 +702,9 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     assert_eq!(resolve("ruby", &tree, &cache, &["deeper"], &environment).one()["import"], Value::Null);
     // What the call got once needs no server.
     std::fs::remove_dir_all(registry.0.join("api/v2")).unwrap();
-    assert_eq!(resolve("ruby", &tree, &cache, &["demo@1.5.0"], &environment).one()["version"], "1.5.0");
+    for asked in ["resolve", "origin"] {
+        assert_eq!(call("ruby", asked, &tree, &cache, &["demo@1.5.0"], &environment).one()["version"], "1.5.0", "{asked}");
+    }
     for (key, value, problem) in [
         ("sha", Value::from("0000"), "checksum does not match"),
         ("sha", Value::Null, "no checksum"),

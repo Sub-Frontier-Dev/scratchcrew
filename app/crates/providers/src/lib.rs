@@ -63,7 +63,8 @@ trait Provider: Sync {
     /// Where a library of [`Provider::list`] comes from, as far as its package says so.
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin>;
 
-    /// One library from its registry. None if the name does not have the form of this registry.
+    /// One library from its registry. None if the name does not have the form of this registry. A version
+    /// after an `@` comes in `version`, so a provider reads only the other forms of its own registry.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>>;
 
     /// True if the public registry of an ecosystem of this provider has a library. A name from a private
@@ -91,10 +92,17 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
     libraries.iter().filter(|l| l.direct && l.manages.is_empty()).filter_map(|l| named(l).transpose()).collect()
 }
 
+/// One library by the name that a caller wrote, with or without `@version`. Each call that takes such a
+/// name goes this way.
+fn resolved(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+    let (name, given) = at_version(name);
+    provider.resolve(at, name, version.or(given))
+}
+
 /// Where one library comes from, whether the repository uses it or not.
 fn one_origin(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Vec<Origin>> {
     let at = Place { build_in: None, ..at.clone() };
-    let found = provider.resolve(&at, name, version)?;
+    let found = resolved(provider, &at, name, version)?;
     Ok(found.map(|library| named_origin(provider, &at, &library)).transpose()?.into_iter().collect())
 }
 
@@ -159,8 +167,8 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let libraries = match words[..] {
         ["list", tree] => provider.list(&Place::from_env(tree)?)?,
         ["related", tree] => provider.related(&Place::from_env(tree)?)?,
-        ["resolve", tree, name] => provider.resolve(&Place::from_env(tree)?, name, None)?.into_iter().collect(),
-        ["resolve", tree, name, version] => provider.resolve(&Place::from_env(tree)?, name, Some(version))?.into_iter().collect(),
+        ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.into_iter().collect(),
+        ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.into_iter().collect(),
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
         ["origin", tree, name] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, None)?)?.into_iter()),
         ["origin", tree, name, version] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, Some(version))?)?.into_iter()),

@@ -18,7 +18,7 @@ use self::project::{LOCK, Project};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::version::Dependency;
 use super::exact::Exact;
-use super::{Place, Provider, at_version, files, is_word, origin, tool};
+use super::{Place, Provider, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua;
@@ -257,11 +257,10 @@ impl Provider for Lua {
         Ok(ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && site::has(&name.to_lowercase(), plain(version))?)
     }
 
-    /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`, with or
-    /// without `@version`. A version without its revision means the newest revision.
+    /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`.
+    /// A version without its revision means the newest revision.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
-        let (name, version) = (name.to_lowercase(), version.or(pinned).map(plain));
+        let (name, version) = (name.to_lowercase(), version.map(plain));
         if !is_name(&name) {
             return Ok(None);
         }

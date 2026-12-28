@@ -590,10 +590,9 @@ impl Provider for Dotnet {
         Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget_org().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
     }
 
-    /// From the package folder of NuGet, else from nuget.org. The name is `Name`, `Name@version` or
-    /// `Name/version`.
+    /// From the package folder of NuGet, else from nuget.org. The name is `Name` or `Name/version`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let (name, given) = name.split_once(['/', '@']).map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
+        let (name, given) = name.split_once('/').map_or((name, None), |(name, version)| (name, Some(version).filter(|v| !v.is_empty())));
         let asked = version.or(given);
         if !safe(name) || asked.is_some_and(|v| !safe(without_mark(v))) {
             return Ok(None);

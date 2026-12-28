@@ -23,6 +23,9 @@ use scratchcrew_index::index::provider::{Library, Origin, without_mark};
 
 pub(crate) struct Jvm;
 
+/// The kinds of a file that Gradle writes after an `@`, as in `group:artifact:1.0@aar`. Each other word there
+/// is a version, because a version of Maven can have no digit.
+const KINDS: [&str; 12] = ["aar", "jar", "klib", "pom", "module", "war", "ear", "zip", "tar.gz", "tar.bz2", "so", "exe"];
 const SKIP: [&str; 4] = ["target", "node_modules", "build", "out"];
 
 fn safe(text: &str) -> bool {
@@ -320,8 +323,8 @@ impl Provider for Jvm {
     /// `group:artifact[:version]`, or a short name that the last build or its platforms know, or the
     /// id of a Gradle plugin.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
-        let fields: Vec<&str> = name.split('@').next().unwrap_or_default().split(':').collect();
-        let asked = version.or(fields.get(2).copied());
+        let fields: Vec<&str> = name.split(':').collect();
+        let asked = version.filter(|v| !KINDS.contains(v)).or(fields.get(2).copied());
         let version = asked.map(without_mark);
         if !fields.iter().take(2).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
             return Ok(None);

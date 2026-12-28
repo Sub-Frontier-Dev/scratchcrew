@@ -26,6 +26,8 @@ pub(super) struct Rockspec {
     /// The address of the code, and the tag or branch there.
     pub(super) code: Option<String>,
     pub(super) reference: Option<String>,
+    /// True if only Lua can give the address, the tag or the branch.
+    pub(super) is_computed: bool,
     pub(super) homepage: Option<String>,
 }
 
@@ -44,7 +46,12 @@ impl Rockspec {
             dependencies.retain(|d| d.name != "lua");
         }
         let of = |table: &str, name: &str| file.table(table).and_then(|t| t.text(name)).map(String::from);
+        let is_literal = |name: &str| match file.table("source").and_then(|source| source.named.get(name)) {
+            Some(value) => matches!(value, Value::Text(_) | Value::Nil),
+            None => file.globals.get("source").is_none_or(|source| source.table().is_some()),
+        };
         Ok(Rockspec {
+            is_computed: !["url", "tag", "branch"].into_iter().all(is_literal),
             package: file.text("package").map(str::to_lowercase),
             dependencies,
             lua,
@@ -260,6 +267,22 @@ fn collect(table: &Table, folder: &Path, found: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default branch of the repository would be another code.
+    #[test]
+    fn a_tag_that_only_lua_can_give_is_no_missing_tag() {
+        let source = |fields: &str| Rockspec::parse(&format!("version = '1.0-2'\nsource = {fields}")).unwrap();
+        for computed in ["{ url = 'a', tag = os.date() }", "{ url = 'a', branch = f(version) }", "{ url = f() }", "{ url = 'a', tag = 1.0 }", "f()"] {
+            assert!(source(computed).is_computed, "{computed}");
+        }
+        for (literal, reference) in
+            [("{ url = 'a' }", None), ("{ url = 'a', tag = nil, branch = 'b' }", Some("b")), ("{ url = 'a', tag = 'v' .. version:match('^(.-)-') }", Some("v1.0"))]
+        {
+            let spec = source(literal);
+            assert_eq!((spec.is_computed, spec.reference.as_deref()), (false, reference), "{literal}");
+        }
+        assert!(!Rockspec::parse("package = 'a'").unwrap().is_computed);
+    }
 
     #[test]
     fn a_rockspec_with_functions_still_gives_its_fields() {

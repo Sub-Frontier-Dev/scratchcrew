@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Token {
     /// A name or a reserved word.
     Name(String),
@@ -82,8 +82,9 @@ fn long_text(text: &str, line: usize) -> Result<Option<(String, &str)>> {
     let (level, inner) = split_while(inner, |c| c == '=');
     let Some(inner) = inner.strip_prefix('[') else { return Ok(None) };
     let Some((content, after)) = inner.split_once(&format!("]{level}]")) else { bail!("line {line}: the long bracket has no end") };
-    let content = content.strip_prefix("\r\n").or_else(|| content.strip_prefix('\n')).unwrap_or(content);
-    Ok(Some((content.into(), after)))
+    // Lua reads each kind of line end as one `\n`.
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    Ok(Some((content.strip_prefix('\n').unwrap_or(&content).into(), after)))
 }
 
 /// The text in quotes at the start of `text`, with its escapes replaced, and what follows.

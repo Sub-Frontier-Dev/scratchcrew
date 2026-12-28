@@ -4,6 +4,7 @@
 
 mod code;
 mod data;
+mod pattern;
 mod project;
 mod rocks;
 mod signatures;

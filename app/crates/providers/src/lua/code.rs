@@ -36,6 +36,9 @@ impl From {
 /// Gets the code into a folder of its own, and gives the content that it has: a commit or a checksum. The
 /// caller names the folder for a content.
 pub(super) fn get(spec: &Rockspec, folder: impl Fn(&str) -> PathBuf) -> Result<String> {
+    if spec.is_computed {
+        bail!("its rockspec computes the address or the version of its code");
+    }
     let address = spec.code.as_deref().context("its rockspec names no address of the code")?;
     match From::new(address) {
         From::Repository(repository) => {

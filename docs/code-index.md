@@ -100,7 +100,7 @@ An agent can also ask for something that your project does not use yet, such as 
 | Name | Meaning |
 |---|---|
 | `zod`, `io.javalin:javalin`, `react 18` | A library, as its package registry writes it, with or without a version. scratchcrew asks the registries of the languages of your project. |
-| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven` or `nuget`. |
+| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven`, `nuget` or `composer`. |
 | `postgresql`, `docker`, `bash` | A tool or a language that DevDocs has. [DevDocs](https://devdocs.io) is an open collection of documentations. |
 | `https://github.com/OWNER/REPOSITORY@v1.2.3` | Any public repository, for a server or a tool that is no package. |
 
@@ -223,6 +223,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | Rust | Crates of `Cargo.lock`, the standard library | crates.io |
 | Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
 | C#, F# | Packages of `project.assets.json` and the reference libraries of .NET, decompiled | nuget.org, decompiled |
+| PHP | Packages of `composer.lock`, also those for development, and signature files of PHP and its extensions | Packagist |
 
 If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 
@@ -239,13 +240,15 @@ A worker cannot read the code index of another repository. It sees the index of 
 - Do not give library questions to a very small model. The `code-researcher` is the role for them.
 - The graph can miss code. If a part of a file does not parse, its definitions and calls can be missing. An answer that depends on such a file names the file and the lines, so that the agent reads them. Signature files are the exception. They are declarations without bodies, which are in the graph, so they get no such note.
 - In TypeScript type files, the methods of an interface are not separate entries. To see them, find the interface, then search its text.
-- Decompiled and signature files show no comments.
+- Decompiled files and the signature files of Java and Kotlin show no comments.
+- The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.
+- A PHP package that Composer installs from a folder of the repository is not in the list of libraries, because the index has its code from the repository.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.
 - For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
-- The `go` and `dotnet` providers ran only on small sample projects.
+- The `go`, `dotnet` and `php` providers ran only on small sample projects.
 
 ## Turn it off
 

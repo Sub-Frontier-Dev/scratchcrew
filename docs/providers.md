@@ -2,7 +2,7 @@
 
 A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
 
-Six providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
+Seven providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -12,8 +12,9 @@ Six providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build |
 | `go` | Go | `toolchain` and `go` lines of `go.mod` | `go.mod` and the module cache |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
+| `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
 
-If a project asks for a version that this computer does not have, the provider says so. It does not use another version.
+If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
 
 ## What the providers need
 
@@ -22,6 +23,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `python`: a virtual environment in the folder `.venv` or `venv` of the project. The rest of this document writes `.venv` for both. For a project without one, it needs a `python3` or `python` in the build, version 3.8 or newer. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
+- `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 
 ## Libraries in the image of a build
 
@@ -102,6 +104,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `rust` | `name[@version]` | crates.io |
 | `go` | `module[@version]`, or a package path in the module | The module proxy of `GOPROXY` |
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
+| `php` | `vendor/name[@version]` | Packagist |
 
 Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, a .NET project file, the last build, a platform or a version catalog. If the repository names none, the provider takes the newest stable version. A library that is already on this computer needs no download.
 
@@ -123,6 +126,7 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `SCRATCHCREW_CRATES_INDEX` | `https://index.crates.io` |
 | `GOPROXY` | `https://proxy.golang.org` |
 | `SCRATCHCREW_NUGET_URL` | `https://api.nuget.org/v3-flatcontainer` |
+| `SCRATCHCREW_PACKAGIST_URL` | `https://repo.packagist.org` |
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 

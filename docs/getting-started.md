@@ -56,6 +56,8 @@ If you take the container, do the steps of [that page](container.md) now. Then c
 
    Do not move or delete the folder `scratchcrew`. The program reads its prompts and scripts from there.
 
+   You can take the built programs of a release in place of steps 2 and 3. See [Install the programs of a release](#install-the-programs-of-a-release).
+
 4. Make sure that both programs answer:
 
    ```bash
@@ -66,6 +68,31 @@ If you take the container, do the steps of [that page](container.md) now. Then c
    If the shell does not find them, add `~/.local/bin` and `~/.cargo/bin` to your `PATH`.
 
 On Ubuntu 24.04 and newer, the system can block the sandbox with the message `Operation not permitted`. On Fedora and other systems with SELinux, the network of the workers does not start. For both problems, [Troubleshooting](troubleshooting.md) has a solution.
+
+### Install the programs of a release
+
+Each release has built programs for Linux on x86-64. They need glibc 2.39 or newer, as in Ubuntu 24.04, Debian 13 and Fedora 40. With them you need no Rust and no build.
+
+1. Open the page [Releases](https://github.com/Sub-Frontier-Dev/scratchcrew/releases) of scratchcrew. Download the file `scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz` and the file with `.sha256` at its end. Then check the download and unpack it:
+
+   ```bash
+   sha256sum -c scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz.sha256
+   mkdir -p ~/.local/share ~/.local/bin
+   tar -xzf scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/share
+   ln -s ~/.local/share/scratchcrew-VERSION-x86_64-unknown-linux-gnu/scratchcrew ~/.local/bin/scratchcrew
+   ```
+
+   Do not copy the program out of its folder, and do not move the folder. The program reads its prompts and scripts from the folders beside it. The link in `~/.local/bin` is enough.
+
+2. The file `crewhand.ref` in the unpacked folder names the version of crewhand that this release was built and tested with, such as `v0.1.0`. Open the page [Releases](https://github.com/Sub-Frontier-Dev/crewhand/releases) of crewhand and download the files of that version. Then check the download and unpack it:
+
+   ```bash
+   sha256sum -c crewhand-VERSION-x86_64-unknown-linux-gnu.tar.gz.sha256
+   tar -xzf crewhand-VERSION-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/share
+   ln -s ~/.local/share/crewhand-VERSION-x86_64-unknown-linux-gnu/crewhand ~/.local/bin/crewhand
+   ```
+
+3. Continue with step 4 of [Install without a container](#install-without-a-container), which makes sure that both programs answer.
 
 ## Settings
 

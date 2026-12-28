@@ -58,12 +58,15 @@ One line names the state of crewhand that scratchcrew needs: the dependency `cre
 
 A release is a tag `vX.Y.Z` on `main`. The workflow `.github/workflows/release.yml` runs the checks of CI at that tag, builds the program and the container image, and publishes both. To make a release:
 
-1. Set `version` in `app/Cargo.toml` to `X.Y.Z`, run `cargo build` in `app` so that `Cargo.lock` follows, and merge that change.
-2. Tag the merged commit with `vX.Y.Z` and push the tag.
+1. Make sure that the dependency `crewhand-protocol` in `app/Cargo.toml` names a `tag` of crewhand and no `rev`. A user of the release file takes the program crewhand from that release of crewhand.
+2. Set `version` in `app/Cargo.toml` to `X.Y.Z`, run `cargo build` in `app` so that `Cargo.lock` follows, and merge that change.
+3. Tag the merged commit with `vX.Y.Z` and push the tag.
 
-The workflow refuses a tag that differs from the version in `app/Cargo.toml`. If you start the workflow by hand, without a tag, it builds everything and publishes nothing.
+The workflow refuses a tag that differs from the version in `app/Cargo.toml`, and a tag while `app/Cargo.toml` names a commit of crewhand. If you start the workflow by hand, without a tag, it builds everything and publishes nothing.
 
-The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program looks for `worker` and `deploy` where it was built, so a user of the file sets `worker_dir` and `deploy_dir` in `scratchcrew.toml`.
+A version before 1.0.0 becomes a prerelease on GitHub. A version with a suffix, such as `1.2.0-rc.1`, becomes one too.
+
+The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program takes `worker` and `deploy` from the folder that it lies in. A program that you build yourself has no such folders beside it and takes them from the source tree. The settings `worker_dir` and `deploy_dir` name other places.
 
 ## Add a language
 

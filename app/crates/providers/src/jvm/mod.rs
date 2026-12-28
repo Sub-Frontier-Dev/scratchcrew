@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail};
 
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
-use super::exact::{of_signatures, released};
+use super::exact::{Exact, of_signatures, released};
 use super::{Place, Provider, at_version, build_failure, files, is_word, set, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -81,6 +81,11 @@ fn signed(library: Library, archive: &Path) -> Library {
 /// One library of the last build, for the work tree `tree`.
 fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> Result<Library> {
     let library = Library { direct, near: near.map(String::from), ..entry(&artifact.at) };
+    if artifact.elsewhere {
+        let Exact { version, of_tree } = Exact::marked(&artifact.at.version, None, "", tree);
+        let missing = Some("only the build of another work tree named its archive, which lies beside that work tree".into());
+        return Ok(Library { version, of_tree, missing, download: Some("run: scratchcrew index --build".into()), ..library });
+    }
     let file = |p: &Option<PathBuf>| p.as_ref().map(|p| tree.join(p)).filter(|p| p.is_file());
     if let Some(source) = file(&artifact.sources) {
         return Ok(Library { source: Some(source.clone()), ..content::versioned(library, &artifact.at, &source)? });

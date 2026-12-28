@@ -204,7 +204,7 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
         library("org.test", "t", false),
         library("org.far", "far", false),
     ];
-    cache.file("state/resolved.json", &serde_json::json!({"libraries": built, "managed": []}).to_string());
+    cache.file("state/resolved.json", &serde_json::json!({"tree": tree.0, "libraries": built, "managed": []}).to_string());
     let pom = |body: &str| format!("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">{body}</project>");
     let dependency =
         |group: &str, artifact: &str, scope: &str| format!("<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId><scope>{scope}</scope></dependency>");
@@ -251,11 +251,11 @@ fn answers(status: &'static str) -> (String, Arc<AtomicUsize>) {
     (url, calls)
 }
 
-/// A build with one direct library, io.q:q-ext, in the folder `state` of the cache.
-fn one_direct_library(cache: &Folder) {
+/// A build of `tree` with one direct library, io.q:q-ext, in the folder `state` of the cache.
+fn one_direct_library(cache: &Folder, tree: &Folder) {
     let jar = cache.zip("s.jar", &[("io/q/X.java", "class X {}")]);
     let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "sources": jar, "binary": jar});
-    cache.file("state/resolved.json", &serde_json::json!({"libraries": [built], "managed": []}).to_string());
+    cache.file("state/resolved.json", &serde_json::json!({"tree": tree.0, "libraries": [built], "managed": []}).to_string());
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn only_the_registry_that_says_that_it_has_no_module_is_not_asked_for_it_again()
     ];
     for (case, first, asks) in cases {
         let (tree, cache, own) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
-        one_direct_library(&cache);
+        one_direct_library(&cache, &tree);
         let first = if first == "own" { own.url() } else { first };
         assert!(related(&tree, &cache, &first).is_empty(), "{case}");
         own.file("io/q/q-ext-spi/1.0/q-ext-spi-1.0.pom", "<project/>");
@@ -295,7 +295,7 @@ fn a_registry_is_not_asked_in_vain_and_no_password_of_its_address_is_kept() {
         ("404 Not Found", false, false),
     ] {
         let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
-        one_direct_library(&cache);
+        one_direct_library(&cache, &tree);
         let (url, calls) = answers(status);
         let with_user = |user: &str| url.replace("http://", &format!("http://{user}@"));
         assert!(related(&tree, &cache, &with_user("reader:pass-word-1")).is_empty(), "{status}");

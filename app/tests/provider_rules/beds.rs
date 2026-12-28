@@ -141,7 +141,7 @@ fn jvm() -> Bed {
     let cached = bed.home.file("gradle/caches/modules-2/files-2.1/io.demo/release/2.0.0/ab/release-2.0.0-sources.jar", "sources");
     let release = json!({"group": "io.demo", "artifact": "release", "version": "2.0.0", "direct": true, "sources": cached});
     let deep = json!({"group": "io.demo", "artifact": "deep", "version": "3.0.0", "direct": false});
-    bed.home.file("state/resolved.json", &json!({"libraries": [library, release, deep]}).to_string());
+    bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep]}).to_string());
     let home = bed.home.0.clone();
     bed.with("JAVA_HOME", home.clone()).with("SDKMAN_DIR", home)
 }

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use scratchcrew_index::index::provider::Library;
 
 use super::build::Coordinate;
+use super::maven;
 use crate::exact::Exact;
 use crate::{files, registry};
 
@@ -20,8 +21,17 @@ const DOWNLOADED: &str = "files-2.1";
 
 /// Gives the library of the build at `at` the version of its archive, from which its code comes.
 pub(super) fn versioned(library: Library, at: &Coordinate, archive: &Path) -> Result<Library> {
-    let downloaded = archive.components().any(|part| part.as_os_str() == DOWNLOADED) || came_from_a_repository(archive);
-    of(library, at, archive, downloaded)
+    of(library, at, archive, was_downloaded(archive))
+}
+
+fn was_downloaded(archive: &Path) -> bool {
+    archive.components().any(|part| part.as_os_str() == DOWNLOADED) || came_from_a_repository(archive)
+}
+
+/// True for an archive that lies neither in the work tree of its build nor in a store of the build tool. A path in
+/// the work tree is relative.
+pub(super) fn is_beside(archive: &Path) -> Result<bool> {
+    Ok(archive.is_absolute() && !was_downloaded(archive) && !archive.starts_with(maven::store()?))
 }
 
 /// As [`versioned`], for an archive that this provider downloaded from a repository.

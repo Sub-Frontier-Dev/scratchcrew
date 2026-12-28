@@ -42,10 +42,10 @@ impl Bed {
         }
     }
 
-    /// The last build of the repository has the library `io.demo:lib` with these sources.
-    fn built(&self, version: &str, sources: &Path) {
+    /// The last build of the repository, that of `tree`, has the library `io.demo:lib` with these sources.
+    fn built(&self, tree: &Folder, version: &str, sources: &Path) {
         let library = json!({"group": "io.demo", "artifact": "lib", "version": version, "direct": true, "sources": sources});
-        self.home.file("state/resolved.json", &json!({"libraries": [library]}).to_string());
+        self.home.file("state/resolved.json", &json!({"tree": tree.0, "libraries": [library]}).to_string());
     }
 }
 
@@ -83,7 +83,7 @@ fn only_a_release_of_a_repository_has_a_version_without_a_mark() {
             Some(list) => std::fs::write(&origins, list).unwrap(),
             None => assert!(!origins.exists()),
         }
-        bed.built(version, &sources);
+        bed.built(&tree, version, &sources);
         let list = bed.call(&tree, &["list"], None).unwrap();
         let library = lib(&list);
         let named = library["version"].as_str().unwrap();
@@ -114,7 +114,7 @@ fn the_signatures_of_a_local_archive_name_its_content_too() {
     for content in ["one", "two"] {
         let binary = bed.home.file("m2/io/demo/lib/1.0/lib-1.0.jar", content);
         let library = json!({"group": "io.demo", "artifact": "lib", "version": "1.0", "direct": true, "binary": binary});
-        bed.home.file("state/resolved.json", &json!({"libraries": [library]}).to_string());
+        bed.home.file("state/resolved.json", &json!({"tree": tree.0, "libraries": [library]}).to_string());
         let list = bed.call(&tree, &["list"], None).unwrap();
         let version = lib(&list)["version"].as_str().unwrap().to_string();
         assert!(version.starts_with("1.0#") && version.ends_with("-signatures"), "{version}");
@@ -142,4 +142,44 @@ fn an_archive_of_the_project_is_the_one_of_each_work_tree() {
     assert_ne!(lib(&first)["version"], lib(&second)["version"]);
     let third = bed.call(&three, &["list"], None).unwrap();
     assert!(lib(&third)["missing"].is_string(), "a work tree without the archive: {third:?}");
+}
+
+/// A build file can name a folder by its way from the work tree, such as `../feed`, and all work trees read the
+/// saved answer of one build. The local repository of Maven and the cache of Gradle are the same for all.
+#[test]
+fn an_archive_beside_a_work_tree_is_not_the_one_of_the_others() {
+    for (place, is_beside) in [("$PWD/../feed", true), ("$HOME/.m2/repository/io/demo/lib/1.0", false), ("$HOME/gradle/caches/modules-2/files-2.1/io.demo/lib/1.0/ab", false)] {
+        for (kind, line) in [("sources", "%s\\t"), ("binary", "\\t%s")] {
+            let bed = Bed::new();
+            bed.home.program("bin/javap", "#!/bin/sh\nexit 0\n");
+            let script =
+                format!("#!/bin/sh\necho x >> \"$HOME/runs\"\nprintf 'SCRATCHCREW-LIB\\tio.demo\\tlib\\t1.0\\tdirect\\t{line}\\n' \"$(realpath \"{place}\")/lib-1.0.jar\"\n");
+            bed.home.program("gradle-with-libraries", &script);
+            let roots = [Folder::new("scratchcrew-jvm"), Folder::new("scratchcrew-jvm")];
+            let trees = roots.each_ref().map(|root| {
+                root.file("tree/settings.gradle", "");
+                root.file("feed/lib-1.0.jar", root.0.to_str().unwrap());
+                Folder(root.join("tree"))
+            });
+            for folder in [".m2/repository/io/demo/lib/1.0", "gradle/caches/modules-2/files-2.1/io.demo/lib/1.0/ab"] {
+                bed.home.file(&format!("{folder}/lib-1.0.jar"), "of all");
+            }
+            let archive = |list: &[Value]| lib(list).get("source").or(lib(list).get("fetch")).map(|path| path.as_str().unwrap().to_string());
+            let first = bed.call(&trees[0], &["list"], Some(&trees[0])).unwrap();
+            let read = bed.call(&trees[1], &["list"], None).unwrap();
+            assert_eq!(
+                (archive(&read) == archive(&first), archive(&read).is_none(), lib(&read)["of_tree"] == true && lib(&read)["missing"].is_string()),
+                (!is_beside, is_beside, is_beside),
+                "{place}, {kind}: {read:?}"
+            );
+            if is_beside {
+                let named = bed.call(&trees[1], &["resolve", "io.demo:lib:1.0"], None).unwrap();
+                assert!(lib(&named)["missing"].is_string(), "no registry is asked for it: {named:?}");
+            }
+            let second = bed.call(&trees[1], &["list"], Some(&trees[1])).unwrap();
+            let runs = std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count();
+            assert_eq!(runs, if is_beside { 2 } else { 1 }, "{place}, {kind}: the build runs again only if it can tell more");
+            assert_eq!(archive(&second).unwrap() != archive(&first).unwrap(), is_beside, "{place}, {kind}: {second:?}");
+        }
+    }
 }

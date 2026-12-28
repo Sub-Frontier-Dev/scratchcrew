@@ -8,7 +8,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{Tool, build_files, catalog, maven, safe, toolchain};
+use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
 use crate::{Place, build_failure, files, set, tool, xml};
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
@@ -64,9 +64,23 @@ pub(crate) struct Artifact {
     pub sources: Option<PathBuf>,
     #[serde(default, deserialize_with = "not_empty")]
     pub binary: Option<PathBuf>,
+    /// The build of another work tree named an archive that this one can have in another state.
+    #[serde(skip)]
+    pub elsewhere: bool,
 }
 
 impl Artifact {
+    /// The library for a work tree whose build did not name it. An archive in a folder beside a work tree is not
+    /// the one of the others: a build file can name this folder by its way from the work tree.
+    fn of_another_tree(self) -> Result<Artifact> {
+        for archive in self.sources.iter().chain(&self.binary) {
+            if content::is_beside(archive)? {
+                return Ok(Artifact { sources: None, binary: None, elsewhere: true, ..self });
+            }
+        }
+        Ok(self)
+    }
+
     /// Makes a path in `folder`, where the build ran, relative.
     fn relative_to(self, folder: &Path) -> Artifact {
         let relative = |path: PathBuf| path.strip_prefix(folder).map(Path::to_path_buf).unwrap_or(path);
@@ -90,6 +104,8 @@ pub(crate) struct Distribution {
 #[serde(default)]
 pub(crate) struct Build {
     stamp: String,
+    /// The work tree of the build. All work trees of a repository read the saved answer.
+    tree: PathBuf,
     pub jdk: Option<PathBuf>,
     pub gradle: Option<Distribution>,
     pub libraries: Vec<Artifact>,
@@ -130,13 +146,18 @@ impl Build {
         at.state.join("resolved.json")
     }
 
-    /// The last build of this repository.
+    /// The last build of this repository, as it holds for the work tree of `at`.
     pub(crate) fn saved(at: &Place) -> Result<Option<Build>> {
         let file = Build::file(at);
         if !file.is_file() {
             return Ok(None);
         }
-        serde_json::from_str(&files::text(&file)?).with_context(|| format!("cannot read {}. Delete it and build the index again", file.display())).map(Some)
+        let build: Build = serde_json::from_str(&files::text(&file)?).with_context(|| format!("cannot read {}. Delete it and build the index again", file.display()))?;
+        if build.tree == at.tree {
+            return Ok(Some(build));
+        }
+        let libraries = build.libraries.into_iter().map(Artifact::of_another_tree).collect::<Result<_>>()?;
+        Ok(Some(Build { libraries, ..build }))
     }
 
     /// True if the build files of `root` are those of this build.
@@ -147,7 +168,8 @@ impl Build {
     /// True if a new build would tell the same: same build files, the archives are still there,
     /// and no build with downloads can tell more. `closed`: the way to the web is closed now.
     pub(crate) fn is_current(&self, root: &Path, closed: bool) -> Result<bool> {
-        Ok((closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
+        let is_whole = !self.libraries.iter().any(|library| library.elsewhere);
+        Ok(is_whole && (closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
     }
 
     /// How the last build of the build files of `folder` failed, if that failure still counts while
@@ -175,7 +197,7 @@ impl Build {
         // A build tool can name the folder without the links in its path.
         let real = folder.canonicalize().with_context(|| format!("cannot read {}", folder.display()))?;
         let libraries = made.libraries.into_iter().map(|library| library.relative_to(folder).relative_to(&real)).collect();
-        let build = Build { stamp, offline, libraries, ..made };
+        let build = Build { stamp, tree: at.tree.clone(), offline, libraries, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
         build_failure::clear(&at.state)?;
@@ -300,7 +322,7 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         let said = if said.is_empty() { String::new() } else { format!("\nMaven said (a missing module of the project is no fault):\n{}", said.join("\n")) };
         bail!("{} got no archive of {first}{more} into {}{said}", program.display(), store.display());
     }
-    let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone() };
+    let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone(), elsewhere: false };
     let libraries = trees.libraries.iter().map(of).collect();
     Ok(Build { libraries, modules: trees.modules, managed: catalog::managed(&catalog::imported(folder, &store)?), ..Default::default() })
 }

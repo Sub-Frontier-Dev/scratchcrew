@@ -5,11 +5,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use super::{Tree, Worker};
 use scratchcrew_base::prompts::note;
+use scratchcrew_config::config::Config;
 
 pub(super) struct Parts<'a> {
     pub mark: Option<&'a str>,
@@ -21,14 +23,59 @@ pub(super) struct Parts<'a> {
     pub runs_product: bool,
     /// The setting `tests` of `[plan]`.
     pub tests: scratchcrew_config::config::Tests,
-    /// The commands of this worker get no container service.
-    pub without_containers: bool,
+    pub containers: Containers,
 }
 
-/// A worker whose commands get no container service hears it at its start. Else the error of a
-/// container client reads like a fault of the setup, and the worker tries to fix it.
-pub(super) fn without_containers(own: bool) -> bool {
-    !own
+/// What the commands of a worker get of the container service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Containers {
+    Without,
+    /// The service, and its socket gives the containers of the worker the user namespace of
+    /// `scratchcrew_sandbox::sandbox_containers::users`.
+    KeepUser,
+    /// The service as it is.
+    Plain,
+}
+
+impl Containers {
+    /// The most time that the start of a worker waits for the service to say what it is. The socket
+    /// of the room has its own limit for the same question, and without an answer the worker gets no note.
+    const ASK: Duration = Duration::from_secs(3);
+
+    /// What the commands of `worker` get: the setting of its role, and what the service answers.
+    pub(super) async fn of_worker(config: &Config, worker: &Worker<'_>) -> Containers {
+        let own =
+            scratchcrew_sandbox::sandbox::gets_containers(worker.vars.get(scratchcrew_sandbox::sandbox::CONTAINERS).as_deref(), config.sandbox.of_role(worker.role()).containers);
+        let keeps_user = match scratchcrew_sandbox::sandbox_containers::upstream().filter(|_| own) {
+            Some(service) => {
+                let asked = scratchcrew_sandbox::sandbox_containers::keeps_user(config.sandbox.containers_keep_user, &service);
+                tokio::time::timeout(Self::ASK, asked).await.unwrap_or(false)
+            }
+            None => false,
+        };
+        Containers::of(own, keeps_user)
+    }
+
+    /// `own`: the commands get the service. `keeps_user`: `sandbox_containers::keeps_user` of that service.
+    fn of(own: bool, keeps_user: bool) -> Containers {
+        match (own, keeps_user) {
+            (false, _) => Containers::Without,
+            (true, true) => Containers::KeepUser,
+            (true, false) => Containers::Plain,
+        }
+    }
+
+    /// The note that the worker hears at its start. Without the service, the error of a container
+    /// client reads like a fault of the setup, and the worker tries to fix it. With the user
+    /// namespace, Podman can count a second copy of a layer of an image, and the commands that
+    /// show the size of the image do not say so.
+    fn note(self) -> Option<&'static str> {
+        match self {
+            Containers::Without => Some("no-containers"),
+            Containers::KeepUser => Some("image-size"),
+            Containers::Plain => None,
+        }
+    }
 }
 
 /// The note on lean tests goes to the roles that decide how many tests a change gets: the planner
@@ -174,8 +221,8 @@ pub(super) fn text(worker: &Worker, parts: &Parts) -> Result<String> {
     if parts.tests == scratchcrew_config::config::Tests::Lean && decides_tests(worker.role()) {
         text += &format!("{}\n\n", note(&worker.worker_dir, "tests-lean", "")?);
     }
-    if parts.without_containers {
-        text += &format!("{}\n\n", note(&worker.worker_dir, "no-containers", "")?);
+    if let Some(name) = parts.containers.note() {
+        text += &format!("{}\n\n", note(&worker.worker_dir, name, "")?);
     }
     text += &format!("## Task\n\n{}", read(&worker.task)?);
     if let Some(note) = &worker.settings.note {
@@ -316,15 +363,26 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_without_the_container_service_hears_it() {
+    fn a_worker_hears_what_holds_for_its_container_service() {
         // The variable of the caller wins over the setting of the role, as in the view of the sandbox.
-        let cases = [(None, false, true), (None, true, false), (Some("1"), false, false), (Some("0"), true, true), (Some("yes"), true, true)];
-        for (variable, setting, expected) in cases {
-            assert_eq!(without_containers(scratchcrew_sandbox::sandbox::gets_containers(variable, setting)), expected, "{variable:?} {setting}");
+        let cases = [
+            (None, false, true, Containers::Without),
+            (None, true, true, Containers::KeepUser),
+            (None, true, false, Containers::Plain),
+            (Some("1"), false, true, Containers::KeepUser),
+            (Some("1"), false, false, Containers::Plain),
+            (Some("0"), true, true, Containers::Without),
+            (Some("yes"), true, false, Containers::Without),
+        ];
+        for (variable, setting, keeps_user, expected) in cases {
+            assert_eq!(Containers::of(scratchcrew_sandbox::sandbox::gets_containers(variable, setting), keeps_user), expected, "{variable:?} {setting} {keeps_user}");
         }
+        assert_eq!([Containers::Without.note(), Containers::KeepUser.note(), Containers::Plain.note()], [Some("no-containers"), Some("image-size"), None]);
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
         let text = note(&worker_dir, "no-containers", "").unwrap();
         assert!(text.starts_with("Note of the harness:") && text.contains("`Not checked:`"), "{text}");
+        let text = note(&worker_dir, "image-size", "").unwrap();
+        assert!(text.starts_with("Note of the harness:") && text.contains("`podman save IMAGE | wc -c`") && !text.contains("no container service"), "{text}");
     }
 
     #[test]

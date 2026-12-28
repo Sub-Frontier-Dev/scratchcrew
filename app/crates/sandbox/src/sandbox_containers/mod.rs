@@ -440,9 +440,17 @@ async fn serve_room(ctx: Socket) -> Result<()> {
 }
 
 /// True if the service is a Podman without root. Another service, or one that does not answer, is none.
-async fn without_root(upstream: &Path) -> Result<bool> {
-    let Ok((200, answer)) = request(upstream, "GET", &format!("{}/info", policy::LIBPOD)).await else { return Ok(false) };
-    Ok(serde_json::from_slice(&answer).is_ok_and(|info| users::without_root(&info)))
+async fn without_root(upstream: &Path) -> bool {
+    let Ok((200, answer)) = request(upstream, "GET", &format!("{}/info", policy::LIBPOD)).await else { return false };
+    serde_json::from_slice(&answer).is_ok_and(|info| users::without_root(&info))
+}
+
+/// True if the socket of a room gives the containers of a worker the user namespace of `users`,
+/// where a call names none of its own: the setting `containers_keep_user` is on, and the service
+/// `upstream` is a Podman without root. The socket of a room asks this, and the start of a worker,
+/// which tells the worker what follows from it.
+pub async fn keeps_user(wanted: bool, upstream: &Path) -> bool {
+    wanted && without_root(upstream).await
 }
 
 /// Runs `served` to its end. The command line of scratchcrew runs in a runtime already, so this joins it, and else it makes one.
@@ -460,7 +468,7 @@ pub fn run(tmp: &Path) -> Result<()> {
     let upstream = upstream().context("DOCKER_HOST names no socket of a container service")?;
     let net = std::env::var("SCRATCHCREW_SANDBOX_NET").ok().and_then(|n| n.trim().parse().ok());
     let wanted = crate::sandbox::Inputs::settings_file(&scratchcrew_base::vars::Vars::default())?.containers_keep_user.unwrap_or(true);
-    let keep_user = wanted && block_on(without_root(&upstream))?;
+    let keep_user = block_on(async { Ok(keeps_user(wanted, &upstream).await) })?;
     let served = serve_room(Socket::of(&room, upstream, net, keep_user)?);
     block_on(served)
 }

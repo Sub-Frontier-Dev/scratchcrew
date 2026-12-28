@@ -180,6 +180,8 @@ Note of the harness: the user chose lean tests for this work (setting `tests` of
 - A wrong test stays a finding, and so does changed behavior without any test.
 <!-- part no-containers -->
 Note of the harness: your commands have no container service. A command that starts a container fails for you, and so does a build or test tool of the project that runs in one. Read the code instead, and name what you could not run under `Not checked:`.
+<!-- part image-size -->
+Note of the harness: after a container was made from an image, `podman images` and `podman image inspect` can show a size that is larger than the real size of the image. If your task needs the size of an image, count the bytes of its archive: `podman save IMAGE | wc -c`. The result is about the real size.
 <!-- part missing-files -->
 Note of the harness: these files that the task names are not committed, so they are not in your work tree. Read them at these full paths (read-only):
 {TEXT}

@@ -127,6 +127,10 @@ impl Bed {
         let script = r#"#!/bin/sh
 echo "$0 $*" >> AT/calls
 [ -e AT/broken ] && { echo "CMake Error at $2/CMakeLists.txt:1"; exit 1; }
+case "$*" in
+*TOP_LEVEL_INCLUDES*) without_packages=1 ;;
+*) without_packages= ; [ -e AT/unfound ] && { echo "CMake Error: Could not find a package"; exit 1; } ;;
+esac
 echo 'CMAKE_GENERATOR:INTERNAL=Unix Makefiles' > "$4/CMakeCache.txt"
 for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLists.txt"); do
     mkdir -p "$4/_deps/$name-src" "$4/CMakeFiles/fc-stamp/$name"
@@ -153,6 +157,7 @@ done
 cat > "$4/compile_commands.json" <<'END'
 ENTRY
 END
+[ -z "$without_packages" ] || { echo "-- Configuring done (0.1s)"; echo "CMake Error: the target was not found"; exit 1; }
 "#;
         self.root.program("bin/cmake", &script.replace("AT/", &format!("{}/", self.root.0.display())).replace("ENTRY", &entry.to_string()));
     }
@@ -672,6 +677,11 @@ fn a_build_reads_the_shared_downloads_of_the_user_and_writes_none_there() {
         assert!(one(&found, "fmt")["source"].is_string(), "{found:?}");
         bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\n# more\n");
     }
+    // The shared package can have another patch than the one of the project, so the build makes its own.
+    bed.root.file("patched/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("patched/CMakeLists.txt", "CPMAddPackage(NAME fmt VERSION 1 PATCHES a.patch)\n");
+    let found = bed.build_with("patched", &[("CPM_SOURCE_CACHE", &shared)]);
+    assert!(one(&found, "dependencies")["missing"].as_str().unwrap().contains("build failed"), "{found:?}");
     let names: Vec<_> = std::fs::read_dir(&shared).unwrap().chain(std::fs::read_dir(shared.join("fmt")).unwrap()).map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(names, ["fmt", "2622"]);
     let (_, caches) = bed.call(&["caches"], &[("CPM_SOURCE_CACHE", &shared), ("MESON_PACKAGE_CACHE_DIR", &tree)]);
@@ -733,10 +743,20 @@ fn a_package_that_is_not_built_or_not_found_leaves_the_others_in_the_list() {
     conanfile("[requires]\nfmt/11.0\n");
     let lines = bed.of_tree("one", true);
     assert_eq!((names(&lines).contains(&"shop/fmt 11.0".to_string()), names(&lines).iter().any(|name| name.starts_with("dependencies"))), (true, false), "{lines:?}");
-    // The build tool needs the package to come to the download.
+    // The build tool goes on to the downloads without the package.
     bed.cmake();
+    bed.root.file("unfound", "");
+    bed.root.file("one/main.cpp", "#include <fmt.h>\n#include <zlib.h>\n");
+    bed.root.file("usr/lib/pkgconfig/fmt.pc", &format!("prefix={}/usr\nVersion: 9\nCflags: -I${{prefix}}/include\n", bed.root.0.display()));
+    bed.root.file("usr/include/fmt.h", "");
+    bed.root.file("one/CMakeLists.txt", "find_package(fmt REQUIRED)\nFetchContent_Declare(json URL https://example.org/json-9.1.0.zip)\n");
+    let lines = bed.of_tree("one", true);
+    assert!(one(&lines, "json")["source"].is_string() && one(&lines, "shop/fmt")["source"].is_string());
+    assert!(!names(&lines).iter().any(|name| name.starts_with("dependencies") || name.starts_with("fmt ")), "{lines:?}");
+    assert!(names(&lines).contains(&ZLIB.to_string()), "the system still has the rest: {lines:?}");
+    // It needs the package for more.
     bed.root.file("broken", "");
-    bed.root.file("one/CMakeLists.txt", "FetchContent_Declare(json URL https://example.org/json-9.1.0.zip)\n");
+    bed.root.file("one/CMakeLists.txt", "include(fmt)\nFetchContent_Declare(json URL https://example.org/json-9.1.0.zip)\n");
     let lines = bed.of_tree("one", true);
     assert_eq!(one(&lines, "shop/fmt")["version"].as_str().unwrap().split('#').next(), Some("11.0"));
     assert!(one(&lines, "dependencies")["download"].as_str().unwrap().contains("conan install conanfile.txt --build=missing"), "{lines:?}");

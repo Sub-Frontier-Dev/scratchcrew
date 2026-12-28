@@ -190,11 +190,11 @@ impl Seen {
         let shared: Vec<PathBuf> = search.shared().cloned().collect();
         let includes = self.facts.as_ref().filter(|facts| facts.compiler.is_some()).map(|facts| facts.includes.as_slice());
         let mut wanted = self.project.includes();
-        if includes.is_none() {
-            // Without the folders of the build, a header of the system hides the same one of a package.
-            let held: Vec<PathBuf> = self.fetched()?.iter().filter_map(|library| library.files().ok()).flatten().collect();
-            wanted.retain(|include| !held.iter().any(|file| file.ends_with(&include.path)));
-        }
+        // The folders of a build do not name a package that is not built, and without a build they name none. So
+        // the header of such a library would seem to be that of the system.
+        let hidden = |library: &fetched::Fetched| includes.is_none() || library.is_package;
+        let held: Vec<PathBuf> = self.fetched()?.iter().filter(|library| hidden(library)).filter_map(|library| library.files().ok()).flatten().collect();
+        wanted.retain(|include| !held.iter().any(|file| file.ends_with(&include.path)));
         let mut found = System::of(&self.packages(), &shared).used(&wanted, includes, &Distribution::of(Path::new("/")));
         if self.facts.is_none() {
             // The build downloads its own version of such a library.

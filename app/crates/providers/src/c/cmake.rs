@@ -115,8 +115,9 @@ pub(super) fn forget(build: &Path, closed: bool, changed: &[String]) -> Result<(
         let source = notes.source().unwrap_or_else(|| build.join(DEPS).join(format!("{}{SOURCE}", notes.name)));
         let is_unnamed = version_of_checkout(&source).is_none() && notes.from(&source).as_deref().and_then(address).is_none();
         let is_patched = notes.patch().is_none_or(|command| !command.is_empty());
-        if source.starts_with(build) && (changed.contains(&notes.name) || !closed && (is_unnamed || is_patched)) {
-            for path in [&notes.folder, &source].into_iter().filter(|path| path.is_dir()) {
+        // The folder of a work tree has the packages of CPM beside the build.
+        if build.parent().is_some_and(|own| source.starts_with(own)) && (changed.contains(&notes.name) || !closed && (is_unnamed || is_patched)) {
+            for path in [&notes.folder, &source].into_iter().filter(|path| path.is_dir() && !path.is_symlink()) {
                 scratchcrew_base::shared_files::remove_tree(path).with_context(|| format!("cannot remove {}", path.display()))?;
             }
         }
@@ -225,10 +226,42 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
     Ok(found)
 }
 
+/// The line of CMake after the last build file. All downloads are there then.
+pub(super) const CONFIGURED: &str = "Configuring done";
+
+/// Lets each `find_package` of the project succeed, so that a package that is not built does not stop CMake
+/// before the downloads. A project that then uses the package fails after them. The system can have a package
+/// of the same name, and that is not the one that the project uses.
+const WITHOUT_PACKAGES: &str = r"macro(scratchcrew_find_package method name)
+  string(TOLOWER ${name} scratchcrew_name)
+  list(FIND scratchcrew_unbuilt ${scratchcrew_name} scratchcrew_at)
+  if(scratchcrew_at EQUAL -1)
+    set(scratchcrew_arguments ${ARGN})
+    list(REMOVE_ITEM scratchcrew_arguments REQUIRED)
+    find_package(${name} ${scratchcrew_arguments} QUIET BYPASS_PROVIDER)
+  endif()
+  set(${name}_FOUND TRUE)
+endmacro()
+cmake_language(SET_DEPENDENCY_PROVIDER scratchcrew_find_package SUPPORTED_METHODS FIND_PACKAGE)
+";
+
+/// The argument for a project whose `packages` are not built. `own` gets the file that it names.
+pub(super) fn without_packages(own: &Path, packages: &[Fetched]) -> Result<String> {
+    let file = own.join("without-packages.cmake");
+    let names: Vec<String> = packages.iter().map(|package| package.name.to_lowercase()).filter(|name| is_word(name, "_", "._+-")).collect();
+    std::fs::write(&file, format!("set(scratchcrew_unbuilt {})\n{WITHOUT_PACKAGES}", names.join(" "))).with_context(|| format!("cannot write {}", file.display()))?;
+    Ok(format!("-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES={}", file.display()))
+}
+
 /// The calls in build files of CMake that download a library, each with its arguments.
 pub(super) fn declared(cmake: &[String]) -> Vec<String> {
     static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage)\s*\(([^)]*)\)").expect("the pattern is valid"));
     cmake.iter().flat_map(|text| CALL.captures_iter(text).map(|call| call[1].to_string())).collect()
+}
+
+/// The calls that change the sources of a library after the download.
+pub(super) fn patched(cmake: &[String]) -> Vec<String> {
+    declared(cmake).into_iter().filter(|call| call.contains("PATCH")).collect()
 }
 
 /// True if a build file has `name` as a word, in small or capital letters.
@@ -375,21 +408,28 @@ mod tests {
     #[test]
     fn a_download_that_cmake_would_wrongly_keep_goes() {
         let root = scratchcrew_testing::Folder::new("c-forget");
-        let at = root.0.display().to_string();
+        let build = root.0.join("build");
+        let at = build.display().to_string();
         for (name, url, patch) in [("plain", "https://a.example/x.zip", ""), ("local", "/p/x.zip", ""), ("patched", "https://a.example/y.zip", "patch;-i;a.diff")] {
-            root.file(&format!("_deps/{name}-src/a.h"), "");
-            root.file(&format!("CMakeFiles/fc-stamp/{name}/{name}-urlinfo.txt"), &format!("source_dir={at}/_deps/{name}-src\nurl(s)={url}\n"));
-            root.file(&format!("CMakeFiles/fc-stamp/{name}/{name}-patch-info.txt"), &format!("command={patch}\n"));
+            root.file(&format!("build/_deps/{name}-src/a.h"), "");
+            root.file(&format!("build/CMakeFiles/fc-stamp/{name}/{name}-urlinfo.txt"), &format!("source_dir={at}/_deps/{name}-src\nurl(s)={url}\n"));
+            root.file(&format!("build/CMakeFiles/fc-stamp/{name}/{name}-patch-info.txt"), &format!("command={patch}\n"));
         }
-        let left = || files::entries(&root.0.join("_deps"), |_| true).iter().map(|path| files::name(path)).collect::<Vec<_>>();
-        forget(&root.0, true, &[]).unwrap();
-        assert_eq!(left(), ["local-src", "patched-src", "plain-src"], "a closed web brings nothing back");
-        forget(&root.0, true, &["patched".into()]).unwrap();
+        // CPM has its packages beside the build.
+        root.file("cpm/cached/1/a.h", "");
+        root.file("build/_deps/cached-subbuild/cached-populate-prefix/src/cached-populate-stamp/cached-gitinfo.txt", &format!("source_dir={}/cpm/cached/1\n", root.0.display()));
+        root.file("build/_deps/cached-subbuild/cached-populate-prefix/src/cached-populate-stamp/cached-patch-info.txt", "command=patch\n");
+        let left = || files::entries(&build.join("_deps"), |_| true).iter().map(|path| files::name(path)).collect::<Vec<_>>();
+        forget(&build, true, &[]).unwrap();
+        assert_eq!(left(), ["cached-subbuild", "local-src", "patched-src", "plain-src"], "a closed web brings nothing back");
+        assert!(root.0.join("cpm/cached/1").exists());
+        forget(&build, true, &["patched".into(), "cached".into()]).unwrap();
+        assert!(!root.0.join("cpm/cached/1").exists());
         assert_eq!(left(), ["local-src", "plain-src"], "old sources are worse than none");
-        root.file("_deps/patched-src/a.h", "");
-        root.file("CMakeFiles/fc-stamp/patched/patched-patch-info.txt", "command=patch\n");
-        forget(&root.0, false, &[]).unwrap();
+        root.file("build/_deps/patched-src/a.h", "");
+        root.file("build/CMakeFiles/fc-stamp/patched/patched-patch-info.txt", "command=patch\n");
+        forget(&build, false, &[]).unwrap();
         assert_eq!(left(), ["plain-src"]);
-        assert_eq!(files::entries(&root.0.join("CMakeFiles/fc-stamp"), |_| true).len(), 1, "with its notes, so that CMake makes it again");
+        assert_eq!(files::entries(&build.join("CMakeFiles/fc-stamp"), |_| true).len(), 1, "with its notes, so that CMake makes it again");
     }
 }

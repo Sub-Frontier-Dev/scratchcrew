@@ -267,7 +267,7 @@ impl Build<'_> {
     fn run(&self, stale: &[String], known: Option<&Facts>) -> Result<(Option<Facts>, Option<String>)> {
         let packages = self.packages()?;
         let built = match &self.tool {
-            Some(tool) => tool.run(self.at, self.closed, stale, &packages.arguments),
+            Some(tool) => tool.run(self.at, &Downloads { closed: self.closed, changed: stale, patched: cmake::patched(&self.project.cmake_texts()?.cmake) }, &packages),
             None => Ok(Facts { tree: self.at.tree.clone(), ..Facts::default() }),
         };
         let facts = match built {
@@ -295,7 +295,7 @@ impl Build<'_> {
         let gap = match &packages.unbuilt {
             // The packages have their sources, and only the build tool needs more.
             Some(_) if !can_download => None,
-            Some(command) => Some(("the build needs packages that are not built on this computer".to_string(), Some(format!("run once in the repository: {command}")))),
+            Some(command) => Some((format!("the build needs packages that are not built on this computer. {why}"), Some(format!("run once in the repository: {command}")))),
             None => Some((why, None)),
         };
         let facts = Facts { tree: self.at.tree.clone(), fetched: [now, before].concat(), gap, ..Facts::default() };
@@ -335,6 +335,15 @@ pub(super) enum Kind {
     Meson,
 }
 
+/// How a build gets the downloads of the project.
+struct Downloads<'a> {
+    closed: bool,
+    /// The names of those whose files in the project changed.
+    changed: &'a [String],
+    /// The calls in the build files that patch one.
+    patched: Vec<String>,
+}
+
 /// A build tool with the folder of its first build file.
 struct Tool {
     kind: Kind,
@@ -355,17 +364,24 @@ impl Tool {
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, closed: bool, stale: &[String], packages: &[String]) -> Result<Facts> {
+    fn run(&self, at: &Place, downloads: &Downloads, packages: &Packages) -> Result<Facts> {
         let own = folder_of(&at.tree, &at.state)?;
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
-            Kind::CMake => (self.folder.clone(), self.cmake(&build, closed, stale)?),
-            Kind::Meson => meson(&self.folder, &own.join("source"), &build, closed)?,
+            Kind::CMake => (self.folder.clone(), self.cmake(&build, downloads)?),
+            Kind::Meson => meson(&self.folder, &own.join("source"), &build, downloads.closed, packages.unbuilt.is_some())?,
         };
-        let done = tool::run({ command }.args(packages))?;
-        if !done.status.success() {
-            let lines = tool::lines(&done);
+        let mut command = command;
+        command.args(&packages.arguments);
+        if self.kind == Kind::CMake && packages.unbuilt.is_some() {
+            command.arg(cmake::without_packages(&own, &packages.fetched)?);
+        }
+        let done = tool::run(&mut command)?;
+        let lines = tool::lines(&done);
+        // Without the packages, only the step after the downloads fails.
+        let has_downloads = packages.unbuilt.is_some() && lines.iter().any(|line| line.contains(cmake::CONFIGURED));
+        if !done.status.success() && !has_downloads {
             bail!(
                 "{}",
                 lines
@@ -395,12 +411,12 @@ impl Tool {
         Ok(facts)
     }
 
-    fn cmake(&self, build: &Path, closed: bool, stale: &[String]) -> Result<Command> {
+    fn cmake(&self, build: &Path, downloads: &Downloads) -> Result<Command> {
         // They also name the libraries of earlier runs. The downloads beside them stay.
         for file in [cmake::CACHE, database::NAME] {
             scratchcrew_base::shared_files::remove_mark(build.join(file))?;
         }
-        cmake::forget(build, closed, stale)?;
+        cmake::forget(build, downloads.closed, downloads.changed)?;
         let mut command = program("cmake")?;
         command.arg("-S").arg(&self.folder).arg("-B").arg(build).arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON").current_dir(build);
         // A project can set a folder of its own for the downloads, and nothing goes into the project.
@@ -409,12 +425,14 @@ impl Tool {
         if tool::which("make").is_none() && tool::which("ninja").is_some() {
             command.args(["-G", "Ninja"]);
         }
-        if closed {
+        if downloads.closed {
             command.arg("-DFETCHCONTENT_FULLY_DISCONNECTED=ON");
         }
         if let Some(cache) = set(CPM_CACHE).map(PathBuf::from) {
             let own = build.with_file_name("cpm");
-            for package in files::entries(&cache, |_| true).iter().filter(|package| package.is_dir()) {
+            // CPM names a package by the path of its patch, so the shared one can have another patch.
+            let is_patched = |package: &Path| downloads.patched.iter().any(|call| cmake::names(call, &files::name(package)));
+            for package in files::entries(&cache, |_| true).iter().filter(|package| package.is_dir() && !is_patched(package)) {
                 let own = own.join(files::name(package));
                 std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
                 add_links(package, &own, |_| true)?;
@@ -445,8 +463,9 @@ pub(super) fn program(name: &str) -> Result<Command> {
 }
 
 /// Meson unpacks its libraries into the source folder. So it gets a folder of links to the project in
-/// `folder`, with a folder for the libraries that is its own.
-fn meson(folder: &Path, source: &Path, build: &Path, closed: bool) -> Result<(PathBuf, Command)> {
+/// `folder`, with a folder for the libraries that is its own. If packages are `unbuilt`, Meson cannot configure
+/// the project, and it only downloads the libraries.
+fn meson(folder: &Path, source: &Path, build: &Path, closed: bool, unbuilt: bool) -> Result<(PathBuf, Command)> {
     // The archives stay for the next run. The unpacked libraries do not, as Meson keeps an old one.
     const ARCHIVES: &str = "packagecache";
     let subprojects = source.join(SUBPROJECTS);
@@ -471,7 +490,11 @@ fn meson(folder: &Path, source: &Path, build: &Path, closed: bool) -> Result<(Pa
     }
     let mut command = program("meson")?;
     command.env_remove(MESON_CACHE);
-    command.arg("setup").args(closed.then_some("--wrap-mode=nodownload")).arg(build).arg(source).current_dir(build);
+    if unbuilt && !closed {
+        command.args(["subprojects", "download", "--sourcedir"]).arg(source).current_dir(build);
+    } else {
+        command.arg("setup").args(closed.then_some("--wrap-mode=nodownload")).arg(build).arg(source).current_dir(build);
+    }
     Ok((source.to_path_buf(), command))
 }
 

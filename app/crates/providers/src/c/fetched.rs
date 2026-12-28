@@ -9,9 +9,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{content, sources};
+use crate::exact::Exact;
 use crate::{files, is_word, origin};
 use scratchcrew_index::index::copy::{self, Reach};
 use scratchcrew_index::index::provider::Library;
+use scratchcrew_sandbox::nuget::is_public_site;
 
 /// The folder of FetchContent in a build folder.
 pub(super) const DEPS: &str = "_deps";
@@ -33,6 +35,9 @@ pub(super) struct Fetched {
     /// The folder of the sources, which can be missing before a build.
     pub(super) source: PathBuf,
     pub(super) direct: bool,
+    /// The build files alone say what the content is: a public address with a version or a commit, and no
+    /// patch. Any other download can differ in another work tree with the same build files.
+    pub(super) is_fixed: bool,
     /// The digest of the sources, once they are a copy that no build changes.
     #[serde(default)]
     pub(super) digest: Option<String>,
@@ -65,6 +70,7 @@ impl Fetched {
             ecosystem: super::ECOSYSTEM.into(),
             version: self.version.clone(),
             direct: self.direct,
+            of_tree: !self.is_fixed,
             names: Some(self.name.clone()).filter(|own| *own != name).into_iter().collect(),
             name,
             ..Default::default()
@@ -73,11 +79,11 @@ impl Fetched {
             let download = "run once in the repository: scratchcrew index --build".to_string();
             return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
         }
-        let version = match self.digest() {
-            Ok(digest) => content::marked(&self.version, &digest),
+        let Exact { version, of_tree } = match self.digest() {
+            Ok(digest) => Exact::of_files(&self.version, &digest, library.of_tree),
             Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
         };
-        Library { version, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
+        Library { version, of_tree, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
     }
 
     /// Copy the sources into a folder below `kept` that has its name from their content. The next build
@@ -171,6 +177,14 @@ pub(super) fn forget_unnamed(build: &Path) -> Result<()> {
     Ok(())
 }
 
+/// True unless CMake wrote down that it runs no patch for the download of `name`.
+fn is_patched(build: &Path, name: &str) -> bool {
+    let of = |folder: PathBuf| files::entries(&folder, |file| file.ends_with("-patch-info.txt")).into_iter().next();
+    let [new, own_build] = notes(build, name);
+    let file = of(new).or_else(|| of(own_build.join(format!("{name}-populate-prefix/src/{name}-populate-stamp"))));
+    !file.and_then(|file| files::text(&file).ok()).is_some_and(|text| text.lines().any(|line| line.trim_end() == "command="))
+}
+
 /// The address that CMake wrote down for the download of `name`.
 fn address(build: &Path, name: &str) -> Option<String> {
     let [new, own_build] = notes(build, name);
@@ -210,7 +224,10 @@ pub(super) fn of_cmake(build: &Path, cmake: &[String]) -> Result<Vec<Fetched>> {
             (None, Some(url)) => version_of_archive(url)?,
             (None, None) => UNKNOWN.into(),
         };
-        found.push(Fetched { name: name.into(), version, url, direct: cmake.iter().any(|text| names(text, name)), source, digest: None });
+        // The name of a branch is in no version: a checkout of it has the start of its commit.
+        let is_pinned = version_in(&version).is_some() || cmake.iter().any(|text| text.contains(&version));
+        let is_fixed = is_pinned && url.as_deref().is_some_and(is_public_site) && !is_patched(build, name);
+        found.push(Fetched { name: name.into(), version, url, direct: cmake.iter().any(|text| names(text, name)), source, is_fixed, digest: None });
     }
     Ok(found)
 }
@@ -253,6 +270,13 @@ impl Wrap {
         self.values.iter().find(|(own, _)| own == name).map(|(_, value)| value.as_str()).filter(|value| !value.is_empty())
     }
 
+    /// True if the file names a commit or a checksum, or a release by its number, and no patch of the project.
+    fn is_pinned(&self) -> bool {
+        let is_exact = self.value("source_hash").is_some() || self.value("revision").is_some_and(|revision| is_commit(revision) || version_in(revision).is_some());
+        let has_local_patch = self.value("patch_filename").is_some() && !self.value("patch_url").is_some_and(is_public_site);
+        is_exact && !has_local_patch && ["patch_directory", "diff_files"].iter().all(|name| self.value(name).is_none())
+    }
+
     fn version(&self, source: &Path, folder: &str, name: &str) -> Result<String> {
         if let Some(revision) = self.value("revision") {
             // A branch, or `head`, says nothing about the state that is here.
@@ -283,8 +307,9 @@ fn of_wrap(path: &Path) -> Result<Option<Fetched>> {
     let Some(source) = beside(path, &folder).filter(|_| is_word(&name, "_", "._+-")) else { return Ok(None) };
     let version = wrap.version(&source, &folder, &name)?;
     let url = wrap.value("url").or_else(|| wrap.value("source_url")).map(String::from);
+    let is_fixed = url.as_deref().is_some_and(is_public_site) && wrap.is_pinned();
     // A wrap without an address only names a folder of the project itself.
-    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, digest: None }))
+    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, is_fixed, digest: None }))
 }
 
 /// The libraries of the wrap files of a project. A library can have wrap files too, and they do not count.
@@ -367,6 +392,48 @@ mod tests {
         assert!(of_cmake(&root.0.join("gone"), &[]).unwrap().is_empty());
         let calls = declared(&["fetchcontent_declare (\n  json\n  URL https://a.example/nlohmann/json.zip)\nfind_package(ZLIB)\nCPMAddPackage(\"gh:fmtlib/fmt.git#10.1\")".into()]);
         assert!(names(&calls[0], "nlohmann") && names(&calls[1], "fmt") && calls.len() == 2);
+    }
+
+    #[test]
+    fn only_a_download_that_the_build_files_name_is_the_same_in_each_work_tree() {
+        let root = scratchcrew_testing::Folder::new("c-fixed");
+        let (git, zip) = ("repository=https://github.com/a/fmt.git", "url(s)=https://a.example/fmt-9.1.0.zip");
+        let cases = [
+            (git, COMMIT, Some("command=\n"), "GIT_TAG 0c9fce2ffefecfdce794e1859584e25877b7b592", true),
+            (zip, "", Some("command=\nwork_dir=\n"), "", true),
+            // A branch, a patch, a CMake that says nothing of a patch, a server of this computer and a folder.
+            (git, COMMIT, Some("command=\n"), "GIT_TAG main", false),
+            (zip, "", Some("command=patch;-i;a.diff\n"), "", false),
+            (zip, "", None, "", false),
+            ("url(s)=http://localhost:8000/fmt-9.1.0.zip", "", Some("command=\n"), "", false),
+            ("repository=../fmt.git", COMMIT, Some("command=\n"), "GIT_TAG 0c9fce2ffefecfdce794e1859584e25877b7b592", false),
+        ];
+        for (at, (address, head, patch, cmake, is_fixed)) in cases.into_iter().enumerate() {
+            root.file(&format!("{at}/_deps/fmt-src/fmt.h"), "");
+            root.file(&format!("{at}/CMakeCache.txt"), "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+            let kind = if head.is_empty() { "url" } else { "git" };
+            root.file(&format!("{at}/CMakeFiles/fc-stamp/fmt/fmt-{kind}info.txt"), address);
+            if !head.is_empty() {
+                root.file(&format!("{at}/_deps/fmt-src/.git/HEAD"), head);
+            }
+            if let Some(patch) = patch {
+                root.file(&format!("{at}/CMakeFiles/fc-stamp/fmt/fmt-patch-info.txt"), patch);
+            }
+            let found = of_cmake(&root.0.join(at.to_string()), &[format!("FetchContent_Declare(fmt {cmake})")]).unwrap();
+            assert_eq!(found[0].library().of_tree, !is_fixed, "{address} {patch:?} {cmake}");
+        }
+        for (wrap, is_fixed) in [
+            ("[wrap-file]\nsource_url = https://a.example/x.zip\nsource_hash = 12\npatch_filename = p.zip\npatch_url = https://wrapdb.mesonbuild.com/p.zip", true),
+            ("[wrap-git]\nurl = https://git.example/x.git\nrevision = v1.2.0", true),
+            ("[wrap-git]\nurl = https://git.example/x.git\nrevision = head", false),
+            ("[wrap-file]\nsource_url = https://a.example/x.zip", false),
+            ("[wrap-file]\nsource_url = https://a.example/x.zip\nsource_hash = 12\npatch_filename = p.zip", false),
+            ("[wrap-git]\nurl = https://git.example/x.git\nrevision = v1.2.0\npatch_directory = x", false),
+            ("[wrap-git]\nurl = https://git.example/x.git\nrevision = v1.2.0\ndiff_files = a.diff", false),
+        ] {
+            root.file("x.wrap", wrap);
+            assert_eq!(of_wrap(&root.0.join("x.wrap")).unwrap().unwrap().is_fixed, is_fixed, "{wrap}");
+        }
     }
 
     #[test]

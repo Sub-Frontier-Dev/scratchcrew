@@ -124,7 +124,9 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
         touch "$4/CMakeFiles/fc-stamp/$name/done"
     else
         cp "$2/CMakeLists.txt" "$4/_deps/$name-src/fmt.h"
-        grep -q PATCH "$2/CMakeLists.txt" && touch "$4/_deps/$name-src/patched.h"
+        patch=
+        grep -q PATCH "$2/CMakeLists.txt" && patch=x && touch "$4/_deps/$name-src/patched.h"
+        echo "command=$patch" > "$4/CMakeFiles/fc-stamp/$name/$name-patch-info.txt"
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
@@ -141,8 +143,8 @@ END
 fn names(lines: &[Value]) -> Vec<String> {
     let version = |l: &Value| {
         let (version, end) = l["version"].as_str().unwrap().split_once("-signatures").map_or((l["version"].as_str().unwrap(), ""), |(version, _)| (version, "-signatures"));
-        let is_mark = |mark: &str| mark.len() == 8 && mark.chars().all(|c| c.is_ascii_hexdigit());
-        format!("{}{end}", version.rsplit_once('-').filter(|(_, mark)| is_mark(mark)).map_or(version, |(version, _)| version))
+        let is_mark = |mark: &str| mark.len() == 12 && mark.chars().all(|c| c.is_ascii_hexdigit());
+        format!("{}{end}", version.rsplit_once('#').filter(|(_, mark)| is_mark(mark)).map_or(version, |(version, _)| version))
     };
     let mut names: Vec<String> = lines.iter().map(|l| format!("{} {}", l["name"].as_str().unwrap(), version(l))).collect();
     names.sort();
@@ -171,8 +173,9 @@ fn a_project_without_a_build_gets_the_usual_compiler_and_the_libraries_that_it_i
     assert_eq!(one(&lines, "glib-2.0")["names"], json!(["gio-2.0"]));
     let origins = bed.lines("origins", &[]);
     assert_eq!(
-        (&one(&origins, "zlib")["repository"], one(&origins, "zlib")["version"].as_str().unwrap().split('-').next()),
-        (&json!("https://github.com/shop/zlib"), Some("1.3.1"))
+        (&one(&origins, "zlib")["repository"], &one(&origins, "zlib")["version"]),
+        (&json!("https://github.com/shop/zlib"), &json!("1.3.1")),
+        "the documentation knows no mark"
     );
     assert!(bed.lines("related", &[]).is_empty());
     let (works, reason) = bed.call(&["resolve", bed.at("project").to_str().unwrap(), "zlib"], &[]);
@@ -222,7 +225,8 @@ fn a_build_folder_names_the_compiler_the_folders_and_the_downloaded_libraries() 
     assert_eq!(names(&lines), ["curl/curl 8.1.0", "std clang-19.1.7", ZLIB], "glib is in no folder of the build");
     let curl = one(&lines, "curl/curl");
     assert_eq!((&curl["direct"], &curl["names"], &curl["signatures"]), (&json!(true), &json!(["curl"]), &Value::Null));
-    assert_eq!(one(&bed.lines("origins", &[]), "curl/curl")["repository"], "https://github.com/curl/curl");
+    let origin = one(&bed.lines("origins", &[]), "curl/curl").clone();
+    assert_eq!((&origin["repository"], &origin["version"]), (&json!("https://github.com/curl/curl"), &json!("8.1.0")));
     bed.root.file("project/build/compile_commands.json", "[{\"direc");
     assert!(names(&bed.list()).contains(&GCC.into()), "a file that a build writes at the moment");
 }
@@ -309,7 +313,7 @@ fn meson_unpacks_its_wraps_outside_the_project() {
     let fmt = |lines: &[Value]| one(lines, "fmtlib/fmt").clone();
     assert!(fmt(&bed.list())["missing"].is_string());
     let built = fmt(&bed.build());
-    assert_eq!((built["version"].as_str().unwrap().split('-').next(), built["source"].as_str().unwrap().contains("/state/")), (Some("9.1.0"), true));
+    assert_eq!((built["version"].as_str().unwrap().split('#').next(), built["source"].as_str().unwrap().contains("/state/")), (Some("9.1.0"), true));
     assert_eq!(fmt(&bed.list()), built);
     assert!(!bed.at("project/subprojects/fmt-9.1.0").exists());
     // After a change of the wrap files, the unpacked libraries go, and the archives stay.
@@ -384,7 +388,9 @@ fn an_answer_counts_only_for_its_own_work_tree() {
             for build in [true, false] {
                 assert!(bed.header(&tree, "fmt", build).1.contains(&tree), "{tree} {build}");
             }
-            one(&bed.of_tree(&tree, false), "fmt")["version"].clone()
+            let library = one(&bed.of_tree(&tree, false), "fmt").clone();
+            assert_eq!(library["of_tree"], true, "{tree}: a worker of another work tree must not take over this list");
+            library["version"].clone()
         });
         assert_ne!(versions[0], versions[1], "{kind}: the index keeps one copy of a version for all repositories");
         // A change that no build file shows.
@@ -421,7 +427,7 @@ fn one_version_in_two_prefixes_gives_two_versions() {
         one(&bed.lines("list", &[("PKG_CONFIG_PATH", &at.join("lib/pkgconfig"))]), "pay")["version"].as_str().unwrap().to_string()
     };
     let (first, same, other) = (version("opt-a", "int a;"), version("opt-b", "int a;"), version("opt-c", "int c;"));
-    assert!(first.starts_with("1.0-") && first.ends_with("-signatures"), "{first}");
+    assert!(first.starts_with("1.0#") && first.ends_with("-signatures"), "{first}");
     assert_eq!(first, same);
     assert_ne!(first, other);
 }
@@ -464,6 +470,7 @@ fn a_patch_of_one_work_tree_reaches_no_other_one_and_old_build_folders_go() {
         bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
         bed.root.file(&format!("{tree}/CMakeLists.txt"), &format!("FetchContent_Declare(fmt{patch})\n# {number}\n"));
         assert_eq!(is_patched(&tree), !patch.is_empty(), "{tree}");
+        assert_eq!(one(&bed.of_tree(&tree, false), "fmt")["of_tree"] == true, !patch.is_empty(), "{tree}");
     }
     assert_eq!(std::fs::read_dir(bed.at("state/trees")).unwrap().count(), 4);
     // The answer of a tree stays without its build folder.

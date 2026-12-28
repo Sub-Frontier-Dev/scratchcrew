@@ -187,12 +187,15 @@ impl Provider for C {
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
         let Some(seen) = Seen::of(at)? else { return Ok(Vec::new()) };
         let mut found = vec![match &seen.search {
-            Ok((call, search)) => standard::library(call, search)?,
+            Ok((call, search)) => standard::library(call, search, &at.tree)?,
             Err(why) => standard::missing(seen.is_cpp, why),
         }];
         found.extend(seen.unknown()?);
         found.extend(seen.fetched()?.iter().map(fetched::Fetched::library));
         found.extend(seen.system()?);
+        for library in &mut found {
+            library.of_tree |= library.source.as_ref().is_some_and(|source| source.starts_with(&at.tree));
+        }
         Ok(found)
     }
 

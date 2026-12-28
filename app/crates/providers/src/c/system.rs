@@ -10,6 +10,7 @@ use super::content;
 use super::pkgconfig::Package;
 use super::sources::{self, Include};
 use super::standard;
+use crate::exact::Exact;
 use crate::{files, strings};
 use scratchcrew_index::index::provider::Library;
 
@@ -294,7 +295,7 @@ impl System {
         let Package { name, version, .. } = &owner.package;
         let version = if version.is_empty() { "unknown" } else { version };
         // The same version in another prefix can have other headers.
-        let marked = content::digest(&source, &headers(&paths)).map(|digest| content::marked(version, &digest)).inspect_err(|e| eprintln!("{name}: {e:#}")).ok()?;
+        let marked = content::digest(&source, &headers(&paths)).map(|digest| Exact::of_files(version, &digest, false).version).inspect_err(|e| eprintln!("{name}: {e:#}")).ok()?;
         // A part with headers of its own has its own entry.
         let has_entry = |other: &String| self.owners.iter().any(|owner| owner.package.name == *other);
         let mut names: BTreeSet<String> = owner.others.iter().filter(|other| !has_entry(other)).cloned().collect();
@@ -323,6 +324,7 @@ fn headers(paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_index::index::provider::without_mark;
     use scratchcrew_testing::Folder;
 
     /// Packages from `name version folders links`, with the folders below `usr` of the test.
@@ -341,7 +343,7 @@ mod tests {
     /// The version without the mark of the content.
     fn plain_version(version: &str) -> String {
         let (rest, end) = version.rsplit_once('-').unwrap();
-        format!("{}-{end}", rest.rsplit_once('-').unwrap().0)
+        format!("{}-{end}", without_mark(rest))
     }
 
     /// The names of the libraries that a program with these includes uses, each with its files.

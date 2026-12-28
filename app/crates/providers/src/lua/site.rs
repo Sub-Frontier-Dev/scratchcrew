@@ -68,10 +68,11 @@ fn kept(at: &Place, name: &str, version: &str) -> PathBuf {
     at.cache.join("luarocks").join(format!("{}@{version}", name.replace('/', "+")))
 }
 
-/// The rockspec of a rock that an earlier call got from the server.
-pub(super) fn rockspec(at: &Place, name: &str, version: &str) -> PathBuf {
-    let (_, short) = folder(name);
-    kept(at, name, version).join(format!("{short}-{version}.rockspec"))
+/// The places for the rockspec of a rock that an earlier call got from the server: in its source rock,
+/// or alone. A rockspec alone lies beside the folder, because a folder that exists counts as unpacked.
+pub(super) fn rockspecs(at: &Place, name: &str, version: &str) -> [PathBuf; 2] {
+    let ((_, short), kept) = (folder(name), kept(at, name, version));
+    [kept.join(format!("{short}-{version}.rockspec")), kept.with_file_name(format!("{}.rockspec", files::name(&kept)))]
 }
 
 /// A rock from the server. Its source rock holds the rockspec, and the code as files or as one archive.
@@ -92,7 +93,7 @@ pub(super) fn get(at: &Place, name: &str, version: &str) -> Result<Library> {
         };
         return Ok(Library { source: Some(source), include: strings(&CODE), ..bare });
     }
-    let path = rockspec(at, name, version);
+    let [_, path] = rockspecs(at, name, version);
     if !registry::download(&rockspec_address(name, version), &path, None)? {
         bail!("luarocks.org has no {name} {version}: {url}");
     }

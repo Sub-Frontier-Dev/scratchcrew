@@ -100,7 +100,7 @@ An agent can also ask for something that your project does not use yet, such as 
 | Name | Meaning |
 |---|---|
 | `zod`, `io.javalin:javalin`, `react 18` | A library, as its package registry writes it, with or without a version. scratchcrew asks the registries of the languages of your project. |
-| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven`, `nuget`, `composer` or `luarocks`. |
+| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven`, `nuget`, `composer`, `luarocks` or `rubygems`. |
 | `postgresql`, `docker`, `bash` | A tool or a language that DevDocs has. [DevDocs](https://devdocs.io) is an open collection of documentations. |
 | `https://github.com/OWNER/REPOSITORY@v1.2.3` | Any public repository, for a server or a tool that is no package. |
 
@@ -225,6 +225,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | C#, F# | Packages of `project.assets.json` and the reference libraries of .NET, decompiled | nuget.org, decompiled |
 | PHP | Packages of `composer.lock`, also those for development, and signature files of PHP and its extensions | Packagist |
 | Lua | Rocks of `luarocks.lock`, else the rocks that LuaRocks installed for the project, and signatures of the standard library of Lua or LuaJIT | luarocks.org |
+| Ruby | Installed gems of `Gemfile.lock`, the standard library, the built-in classes from their signatures | rubygems.org |
 
 If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 
@@ -252,7 +253,8 @@ A worker cannot read the code index of another repository. It sees the index of 
 - Copies of source repositories stay until you run `scratchcrew clean`.
 - For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
-- The `go`, `dotnet`, `php` and `lua` providers ran only on small sample projects.
+- The `go`, `dotnet`, `php`, `lua` and `ruby` providers ran only on small sample projects.
+- Ruby code can define methods while it runs. Rails does this for the columns and relations of a model. The graph holds only what the code writes down, so such a method is in no graph.
 
 ## Turn it off
 

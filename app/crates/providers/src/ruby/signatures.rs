@@ -1,0 +1,297 @@
+//! Ruby code from RBS files, the signatures that come with Ruby. The classes that Ruby has built in,
+//! such as `String`, are compiled, and their signatures with their comments are the only text about them
+//! that an installation holds. The graph reads no RBS. So each class, module and method becomes
+//! the same declaration in Ruby, and the types of a method become a comment in its body.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::super::files;
+
+/// What the call `fetch` turns into Ruby code. The key of the library holds it as JSON.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Signatures {
+    /// Each folder with RBS files, and its name below the target.
+    folders: Vec<(String, PathBuf)>,
+}
+
+/// Signatures of RubyGems and of RBS itself, which are no part of the language.
+const NOT_CORE: [&str; 2] = ["rubygems", "rbs"];
+
+impl Signatures {
+    /// The signatures in the folder of the gem `rbs`: those of the language, and those of the libraries
+    /// whose compiled files are in `compiled`. The other libraries are Ruby code, which the
+    /// standard library shows itself.
+    pub(super) fn of(rbs: &Path, compiled: &Path) -> Option<Signatures> {
+        let core = rbs.join("core");
+        if !core.is_dir() {
+            return None;
+        }
+        let is_compiled = |library: &str| [library.replace('-', "/"), format!("{library}_core")].iter().any(|file| compiled.join(format!("{file}.so")).is_file());
+        let libraries = files::entries(&rbs.join("stdlib"), is_compiled).into_iter().map(|folder| (format!("stdlib/{}", files::name(&folder)), folder));
+        Some(Signatures { folders: std::iter::once(("core".to_string(), core)).chain(libraries).collect() })
+    }
+
+    pub(super) fn key(&self) -> Result<String> {
+        serde_json::to_string(self).context("cannot write the key of the signatures")
+    }
+
+    pub(super) fn write(key: &str, target: &Path) -> Result<()> {
+        let signatures: Signatures = serde_json::from_str(key).context("the key names no signatures")?;
+        for (name, folder) in signatures.folders {
+            for file in files::find(&folder, &NOT_CORE, files::DEPTH, &|file| file.ends_with(".rbs"))? {
+                let to = target.join(&name).join(file.strip_prefix(&folder).unwrap_or(&file)).with_extension("rb");
+                std::fs::create_dir_all(to.parent().unwrap_or(target)).with_context(|| format!("cannot make the folder of {}", to.display()))?;
+                std::fs::write(&to, to_ruby(&files::text(&file)?)).with_context(|| format!("cannot write {}", to.display()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One declaration can go over several lines: until its brackets are closed, and further while a
+/// line starts with the `|` of an overload.
+fn to_ruby(rbs: &str) -> String {
+    let mut lines = rbs.lines().peekable();
+    let mut out = String::new();
+    // The declarations of an interface are no methods of a class.
+    let mut in_interface = false;
+    while let Some(line) = lines.next() {
+        let content = line.trim();
+        let indent = line.get(..line.len() - line.trim_start().len()).unwrap_or_default();
+        if content.is_empty() || content.starts_with('#') {
+            out += &format!("{line}\n");
+            continue;
+        }
+        let mut whole = vec![content];
+        let mut depth = open_brackets(content);
+        while let Some(next) = lines.next_if(|next| depth > 0 || next.trim_start().starts_with('|')) {
+            depth += open_brackets(next);
+            whole.push(next.trim());
+        }
+        in_interface |= content.starts_with("interface ");
+        let written = if in_interface { commented(&whole) } else { declaration(&whole) };
+        in_interface &= content != "end";
+        for line in written {
+            out += &format!("{indent}{line}\n");
+        }
+    }
+    out
+}
+
+/// How many more brackets a line opens than it closes, outside of text values and comments.
+fn open_brackets(line: &str) -> i32 {
+    let (mut depth, mut quote, mut before) = (0, None, ' ');
+    for c in line.chars() {
+        match (quote, c) {
+            (Some(end), _) if c == end && before != '\\' => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '#') if before == ' ' => break,
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, _) => {}
+        }
+        before = c;
+    }
+    depth
+}
+
+fn commented(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| format!("# {line}")).collect()
+}
+
+/// `text` without the parts in square brackets, which are type parameters.
+fn without_parameters(text: &str) -> String {
+    let mut depth = 0;
+    let keep = |c: &char| {
+        depth += i32::from(*c == '[');
+        let outside = depth == 0;
+        depth -= i32::from(*c == ']');
+        outside
+    };
+    text.chars().filter(keep).collect::<String>().trim_end().to_string()
+}
+
+/// The Ruby lines of a declaration. One that Ruby has no form for stays as a comment.
+fn declaration(lines: &[&str]) -> Vec<String> {
+    let Some((first, more)) = lines.split_first() else { return Vec::new() };
+    // An annotation such as %a{pure} stands before the declaration or alone.
+    let first = first.strip_prefix("%a{").and_then(|rest| rest.split_once('}')).map_or(*first, |(_, rest)| rest.trim_start());
+    let (word, rest) = first.split_once(' ').unwrap_or((first, ""));
+    match word {
+        "" => Vec::new(),
+        "end" | "private" | "public" if rest.is_empty() => vec![word.into()],
+        "private" | "public" if rest.starts_with("def ") => method(&format!("{word} def"), rest.get(4..).unwrap_or_default(), more),
+        "def" => method("def", rest, more),
+        "class" | "module" => {
+            let plain = without_parameters(rest);
+            match plain.split_once(" = ") {
+                Some((name, other)) => vec![format!("{name} = {other}")],
+                // The types that a module needs follow a colon.
+                None => vec![format!("{word} {}", plain.split(" : ").next().unwrap_or(&plain))],
+            }
+        }
+        "alias" => match rest.split_once(' ') {
+            Some((new, old)) if new.starts_with("self.") => method("def", &format!("{new}: alias of {}", old.trim()), &[]),
+            _ => vec![first.into()],
+        },
+        "include" | "extend" | "prepend" if !rest.rsplit("::").next().unwrap_or(rest).starts_with('_') => vec![format!("{word} {}", without_parameters(rest))],
+        "attr_reader" | "attr_writer" | "attr_accessor" if !rest.starts_with("self.") => match rest.split_once(':') {
+            Some((name, kind)) => vec![format!("{word} :{} # {}", name.split(['(', ' ']).next().unwrap_or(name), kind.trim())],
+            None => commented(lines),
+        },
+        _ => match first.split_once(": ") {
+            Some((name, kind)) if name.starts_with(|c: char| c.is_ascii_uppercase()) && more.is_empty() => vec![format!("{name} = _ # {kind}")],
+            _ => commented(lines),
+        },
+    }
+}
+
+/// A method with its types as a comment. `rest` is its name, a colon and its first type.
+fn method(word: &str, rest: &str, more: &[&str]) -> Vec<String> {
+    // The name ends at a colon with a space or a line end after it: `self?.exist?: (path) -> bool`.
+    let (name, kind) = rest.split_once(": ").or_else(|| rest.strip_suffix(':').map(|name| (name, ""))).unwrap_or((rest, ""));
+    // `self?.` stands for a method of the module and of each object that includes it.
+    let name = name.trim().replacen("self?.", "self.", 1);
+    // Backquotes stand around a name that is a word of RBS. Alone, one is the name of a method.
+    let name = if name.matches('`').count() == 2 { name.replace('`', "") } else { name };
+    let types = std::iter::once(kind.trim()).chain(more.iter().copied()).filter(|line| !line.is_empty());
+    let mut lines = vec![format!("{word} {name}(*)")];
+    lines.extend(types.map(|line| format!("  # {line}")));
+    lines.push("end".into());
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scratchcrew_testing::Folder;
+
+    #[test]
+    fn each_declaration_becomes_the_same_one_in_ruby() {
+        let rbs = r##"# A list.
+%a{annotate:rdoc:source:from=array.c}
+class Array[unchecked out Elem] < Object
+  include Enumerable[Elem]
+  include Array::_Rand
+
+  # Calls the block.
+  def each_slice: (Integer n) { (::Array[Elem]) -> void } -> self
+                | (Integer n) -> ::Enumerator[::Array[Elem], self]
+
+  %a{pure} def []: (int index) -> Elem
+  def self?.open: (
+      String name, # with a ) in it
+      ?mode: "(" | string
+    ) -> Integer
+  private def <=>: (untyped) -> Integer?
+  def `class`: () -> Class
+  def self?.`: (String) -> String
+  alias map collect
+  alias self.create self.open
+  attr_reader size (@n): Integer
+  attr_accessor self.shared: bool
+
+  type index = Integer
+             | Range[Integer]
+  interface _Rand
+    def rand: (Integer max) -> Integer
+  end
+  private
+  def last: () -> Elem
+  MAX: Integer
+  @hidden: String
+end
+module Comparable : _WithSpaceship
+end
+class Thread::Queue[E = untyped] < Object
+end
+class Mutex = Thread::Mutex
+$stdout: IO
+"##;
+        let ruby = r##"# A list.
+class Array < Object
+  include Enumerable
+  # include Array::_Rand
+
+  # Calls the block.
+  def each_slice(*)
+    # (Integer n) { (::Array[Elem]) -> void } -> self
+    # | (Integer n) -> ::Enumerator[::Array[Elem], self]
+  end
+
+  def [](*)
+    # (int index) -> Elem
+  end
+  def self.open(*)
+    # (
+    # String name, # with a ) in it
+    # ?mode: "(" | string
+    # ) -> Integer
+  end
+  private def <=>(*)
+    # (untyped) -> Integer?
+  end
+  def class(*)
+    # () -> Class
+  end
+  def self.`(*)
+    # (String) -> String
+  end
+  alias map collect
+  def self.create(*)
+    # alias of self.open
+  end
+  attr_reader :size # Integer
+  # attr_accessor self.shared: bool
+
+  # type index = Integer
+  # | Range[Integer]
+  # interface _Rand
+    # def rand: (Integer max) -> Integer
+  # end
+  private
+  def last(*)
+    # () -> Elem
+  end
+  MAX = _ # Integer
+  # @hidden: String
+end
+module Comparable
+end
+class Thread::Queue < Object
+end
+Mutex = Thread::Mutex
+# $stdout: IO
+"##;
+        assert_eq!(to_ruby(rbs), ruby);
+        // A file that ends in the middle of a declaration, and one of another language.
+        for text in ["def x: (", "class", "}{][", "%a{", "alias a", "é: é\n| ü"] {
+            to_ruby(text);
+        }
+    }
+
+    #[test]
+    fn the_signatures_are_those_of_the_language_and_of_compiled_libraries() {
+        let at = Folder::new("scratchcrew-ruby-rbs");
+        for file in
+            ["core/array.rbs", "core/io/wait.rbs", "core/rubygems/version.rbs", "stdlib/date/0/date.rbs", "stdlib/io-console/0/console.rbs", "stdlib/optparse/0/optparse.rbs"]
+        {
+            at.file(&format!("rbs/{file}"), "class A\nend\n");
+        }
+        for file in ["date_core.so", "io/console.so"] {
+            at.file(&format!("compiled/{file}"), "");
+        }
+        let signatures = Signatures::of(&at.join("rbs"), &at.join("compiled")).unwrap();
+        Signatures::write(&signatures.key().unwrap(), &at.join("out")).unwrap();
+        let mut found: Vec<String> =
+            files::find(&at.join("out"), &[], 6, &|_| true).unwrap().iter().map(|f| f.strip_prefix(at.join("out")).unwrap().display().to_string()).collect();
+        found.sort();
+        assert_eq!(found, ["core/array.rb", "core/io/wait.rb", "stdlib/date/0/date.rb", "stdlib/io-console/0/console.rb"]);
+        assert_eq!(Signatures::of(&at.join("none"), &at.join("compiled")), None);
+        assert!(Signatures::write("no key", &at.join("out")).is_err());
+    }
+}

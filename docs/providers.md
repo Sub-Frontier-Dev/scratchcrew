@@ -2,7 +2,7 @@
 
 A provider knows one language or package system. It tells `scratchcrew` which libraries a repository uses, and where their sources are. The rest of `scratchcrew` knows no language. It copies the sources, builds a code graph of each library once, and tells the agents the names. See the [code index](code-index.md).
 
-Eight providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
+Nine providers come with `scratchcrew`. Their code is in `app/crates/providers/src`. You can add one for another language as a program of your own.
 
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
@@ -14,6 +14,7 @@ Eight providers come with `scratchcrew`. Their code is in `app/crates/providers/
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the installed PHP | `composer.lock` and the vendor folder |
 | `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
+| `ruby` | Ruby | `.ruby-version` or `.tool-versions`, else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
 
 If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
 
@@ -26,6 +27,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `dotnet`: the .NET SDK, and `dotnet tool install -g ilspycmd`. If the newest version does not install on your SDK, add `--version` with an older one.
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
+- `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).
 
 ## Lua projects
 
@@ -40,6 +42,19 @@ With a lock file, the list has the rocks of that file, and those that only the r
 A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org, or their code in an archive that scratchcrew cannot read. The answer then names the repository that has the code, and you can index that one as a source.
 
 Luau, the language of Roblox, has another package system. The provider does not cover it.
+
+## Ruby
+
+A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also installs nothing. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library.
+
+The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps. A gem that is not there is in the list without sources. `bundle install` brings it. If a gem is a part of the repository, it is no library, because the index has its code already.
+
+The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
+
+The standard library of Ruby comes in two parts:
+
+- `ruby-std` has the Ruby files that come with Ruby.
+- `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own. Without the gem, there is no `ruby-core`.
 
 ## Libraries in the image of a build
 
@@ -122,6 +137,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 | `dotnet` | `Name[@version]`, `Name/version` | nuget.org |
 | `php` | `vendor/name[@version]` | Packagist |
 | `lua` | `name[@version]`, `user/name[@version]`. A version without its revision, such as `3.1.0` for `3.1.0-1`, means the newest revision. | luarocks.org |
+| `ruby` | `name[@version]` | rubygems.org |
 
 Without a version, the provider takes the version of the repository: a lock file, a requirements file, `go.mod`, a .NET project file, the last build, a platform or a version catalog. If the repository names none, the provider takes the newest stable version. A library that is already on this computer needs no download.
 
@@ -145,6 +161,7 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `SCRATCHCREW_NUGET_URL` | `https://api.nuget.org/v3-flatcontainer` |
 | `SCRATCHCREW_PACKAGIST_URL` | `https://repo.packagist.org` |
 | `SCRATCHCREW_LUAROCKS_URL` | `https://luarocks.org` |
+| `SCRATCHCREW_RUBYGEMS_URL` | `https://rubygems.org` |
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 

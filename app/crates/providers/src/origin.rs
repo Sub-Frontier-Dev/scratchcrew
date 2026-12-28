@@ -16,7 +16,7 @@ pub(crate) fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {
 
 /// Websites that show the packages of everybody. Their pages hold the comments in the code, which the
 /// code index has already.
-const REGISTRIES: [&str; 12] = [
+const REGISTRIES: [&str; 14] = [
     "docs.rs",
     "crates.io",
     "pypi.org",
@@ -29,6 +29,8 @@ const REGISTRIES: [&str; 12] = [
     "mvnrepository.com",
     "jsdocs.io",
     "luarocks.org",
+    "rubygems.org",
+    "rubydoc.info",
 ];
 
 /// The https address of a repository, from forms such as `scm:git:git://github.com/o/r.git`,

@@ -411,7 +411,7 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_INDEX_BIG_JOBS` | How many large index jobs run at once. Default 1. |
 | `SCRATCHCREW_INDEX_MEMORY_MB` | The memory limit of the graph program. Default 60% of the memory. `0` turns it off. |
 | `SCRATCHCREW_SOURCE_MAX_FILES` | The most files of a source repository that scratchcrew indexes whole. Default: two files for each MB of the memory limit of the graph program. |
-| `SCRATCHCREW_GRADLE`, `SCRATCHCREW_MVN`, `SCRATCHCREW_GO`, `SCRATCHCREW_DOTNET`, `SCRATCHCREW_ILSPY` | The program that a language provider runs, if it is not on `PATH` |
+| `SCRATCHCREW_GRADLE`, `SCRATCHCREW_MVN`, `SCRATCHCREW_GO`, `SCRATCHCREW_DOTNET`, `SCRATCHCREW_ILSPY`, `SCRATCHCREW_RUBY` | The program that a language provider runs, if it is not on `PATH` |
 | `SCRATCHCREW_M2` | The local repository of Maven that the code index uses, if it is not `~/.m2/repository`. The index tells Maven this folder, so a `localRepository` of the Maven settings file does not count for it. |
 
 Other variables go with one call of `scratchcrew delegate`:

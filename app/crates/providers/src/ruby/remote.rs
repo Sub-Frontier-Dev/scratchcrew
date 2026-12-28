@@ -1,0 +1,93 @@
+//! Gems from a gem server: what it says about one version, and the files of the gem. A gem is a tar
+//! file with the archive `data.tar.gz` of its files, so it unpacks in two steps.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use scratchcrew_index::index::provider::Origin;
+
+use super::super::registry::{self, Address, Checksum};
+use super::super::{Place, files, origin, set};
+use super::is_part;
+
+const PUBLIC: &str = "https://rubygems.org";
+
+/// What a gem server says about one version.
+#[derive(Debug, Serialize, Deserialize)]
+struct Release {
+    version: String,
+    /// `ruby` for a gem for all platforms. A gem that has only builds for platforms gives one of
+    /// them, and their Ruby files are the same.
+    platform: String,
+    /// The SHA-256 of the gem.
+    sha: Option<String>,
+    source_code_uri: Option<String>,
+    documentation_uri: Option<String>,
+    homepage_uri: Option<String>,
+}
+
+/// The answer about `version`, or about the newest one. None if the server has no such gem.
+fn ask(server: &Address, name: &str, version: Option<&str>) -> Result<Option<Release>> {
+    registry::json(&server.at(match version {
+        Some(version) => format!("api/v2/rubygems/{name}/versions/{version}.json"),
+        None => format!("api/v1/gems/{name}.json"),
+    }))
+}
+
+/// Where the files of a gem lie that a server gave, and beside them what the server said about it.
+fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf) {
+    let folder = at.cache.join("gems").join(name);
+    (folder.join(version), folder.join(format!("{version}.json")))
+}
+
+/// The version and the folder of a gem from the gem server.
+pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<(String, PathBuf)> {
+    if let Some(version) = version {
+        let (files, about) = place(at, name, version);
+        if files.is_dir() && about.is_file() {
+            return Ok((version.to_string(), files));
+        }
+    }
+    let server = Address::new(&set("SCRATCHCREW_RUBYGEMS_URL").unwrap_or(PUBLIC.into()));
+    let Some(release) = ask(&server, name, version)? else {
+        bail!("{}", format!("{server} has no gem {name} {}", version.unwrap_or_default()).trim());
+    };
+    if !is_part(&release.version) || !is_part(&release.platform) {
+        bail!("{server} gives {name} a version that is no version");
+    }
+    let sha = release.sha.clone().with_context(|| format!("{server} gives no checksum for {name} {}", release.version))?;
+    let full = if release.platform == "ruby" { format!("{name}-{}", release.version) } else { format!("{name}-{}-{}", release.version, release.platform) };
+    let (target, about) = place(at, name, &release.version);
+    let gem = target.with_file_name(format!("{full}.gem"));
+    if !registry::download(&server.at(format!("gems/{full}.gem")), &gem, Some(&Checksum::Sha256(sha)))? {
+        bail!("{server} has no file of {name} {}", release.version);
+    }
+    let outer = target.with_file_name(format!("{full}.parts"));
+    registry::unpack(&gem, &outer, 0, registry::LARGEST)?;
+    let files = registry::unpack(&outer.join("data.tar.gz"), &target, 0, registry::LARGEST_SOURCE)?;
+    let text = serde_json::to_string(&release).context("cannot write what the gem server said")?;
+    std::fs::write(&about, text).with_context(|| format!("cannot write {}", about.display()))?;
+    for leftover in [std::fs::remove_dir_all(&outer), std::fs::remove_file(&gem)] {
+        // Another call for the same gem can have removed it.
+        if let Err(e) = leftover
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("cannot remove the download of {full}: {e}");
+        }
+    }
+    Ok((release.version, files))
+}
+
+/// The origin of a gem that [`fetch`] got.
+pub(super) fn origin(at: &Place, name: &str, version: &str) -> Option<Origin> {
+    let (_, about) = place(at, name, version);
+    let release: Release = serde_json::from_str(&files::text(&about).ok()?).ok()?;
+    Some(origin::of(release.source_code_uri.as_deref(), [release.documentation_uri.as_deref(), release.homepage_uri.as_deref()]))
+}
+
+/// True if rubygems.org has this version of the gem.
+pub(super) fn is_public(name: &str, version: &str) -> Result<bool> {
+    Ok(ask(&Address::new(PUBLIC), name, Some(version))?.is_some())
+}

@@ -1,0 +1,271 @@
+//! Ruby: the standard library and the built-in classes of the Ruby of the project, and the gems of
+//! `Gemfile.lock` in the gem folders of RubyGems and Bundler. A `Gemfile` and a gemspec are programs,
+//! so this provider runs neither of them, and it installs nothing.
+
+mod gem;
+mod installed;
+mod lock;
+mod remote;
+mod signatures;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+
+use super::{Place, Provider, files, is_word, origin, strings};
+use gem::Installed;
+use installed::{Choice, Computer};
+use lock::{Gem, Lock, Source};
+use scratchcrew_index::index::provider::{Library, Origin};
+use signatures::Signatures;
+
+pub(crate) struct Ruby;
+
+const SKIP: [&str; 5] = ["target", "node_modules", "vendor", "tmp", "log"];
+
+/// The ecosystem of the gems. What comes with Ruby itself has the ecosystem `ruby`.
+const GEMS: &str = "rubygems";
+const RUBY: &str = "ruby";
+
+/// True for a name, a version or a platform that can be a part of a path.
+fn is_part(text: &str) -> bool {
+    is_word(text, "_", "._-")
+}
+
+/// A lock file: the folder of its project, and what it names.
+struct Project {
+    root: PathBuf,
+    lock: Lock,
+}
+
+fn projects(tree: &Path) -> Result<Vec<Project>> {
+    let read = |path: PathBuf| Ok(Project { root: path.parent().unwrap_or(tree).to_path_buf(), lock: Lock::parse(&files::text(&path)?) });
+    files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile.lock" | "gems.locked"))?.into_iter().map(read).collect()
+}
+
+/// True for a repository without a lock file that is still a Ruby project. A gemspec alone counts only
+/// with Ruby code beside it, as some packages of other languages have one too.
+fn is_unlocked_project(tree: &Path) -> Result<bool> {
+    let found = files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
+    let has_code = |file: &PathBuf| !files::entries(&file.with_file_name("lib"), |name| name.ends_with(".rb")).is_empty();
+    Ok(found.iter().any(|file| !files::name(file).ends_with(".gemspec") || has_code(file)))
+}
+
+fn gem_library(name: &str, version: &str) -> Library {
+    Library { ecosystem: GEMS.into(), name: name.into(), version: version.into(), ..Default::default() }
+}
+
+fn part_of_ruby(name: &str, version: &str) -> Library {
+    Library { ecosystem: RUBY.into(), name: name.into(), version: version.into(), direct: true, standard: true, include: strings(&[".rb"]), ..Default::default() }
+}
+
+/// The version of a gem for the index. A Git repository can have other code under each version, so
+/// its revision counts too.
+fn version_of(gem: &Gem) -> String {
+    match &gem.source {
+        Source::Git { revision, .. } => format!("{}-git-{}", gem.version, revision.get(..7).unwrap_or(revision)),
+        Source::Server | Source::Folder => gem.version.clone(),
+    }
+}
+
+/// The gems of one project, with the places where they can be.
+struct Gems<'a> {
+    project: &'a Project,
+    homes: Vec<PathBuf>,
+    ruby: Option<&'a installed::Ruby>,
+}
+
+impl<'a> Gems<'a> {
+    fn of(project: &'a Project, ruby: Option<&'a installed::Ruby>, computer: &Computer) -> Result<Gems<'a>> {
+        let mut homes = installed::bundle_folders(Some(&project.root));
+        homes.extend(ruby.into_iter().flat_map(|ruby| ruby.gems.clone()));
+        homes.extend(computer.gem_folders()?);
+        Ok(Gems { project, homes, ruby })
+    }
+
+    fn find(&self, gem: &Gem) -> Option<Installed> {
+        match &gem.source {
+            Source::Git { .. } => gem::find_clone(&self.homes, gem),
+            Source::Server | Source::Folder => gem::find(&self.homes, &gem.name, &gem.version, &gem.platforms),
+        }
+    }
+
+    fn library(&self, gem: &Gem) -> Library {
+        let library = Library { direct: self.project.lock.direct().contains(gem.name.as_str()), ..gem_library(&gem.name, &version_of(gem)) };
+        if let Some(found) = self.find(gem) {
+            return found.sources(library);
+        }
+        // A gem of the standard library has its files there.
+        if let Some(ruby) = self.ruby.filter(|_| gem.source == Source::Server)
+            && let Some(parts) = gem::default_files(&ruby.default_gems, &ruby.library, &gem.name, &gem.version)
+        {
+            return if parts.is_empty() {
+                Library { missing: Some(format!("a part of Ruby {} without Ruby files", ruby.version)), ..library }
+            } else {
+                Library { source: Some(ruby.library.clone()), parts, include: strings(&[".rb"]), import: Some(REQUIRE.into()), ..library }
+            };
+        }
+        Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..library }
+    }
+}
+
+const REQUIRE: &str = "require \"{module/}\"";
+
+/// The parts of RubyGems and Bundler in the standard library, which no project calls.
+const TOOLS_OF_RUBY: [&str; 2] = ["bundler", "rubygems"];
+
+/// The standard library, and the classes that Ruby has built in.
+fn from_ruby(choice: &Choice) -> Result<Vec<Library>> {
+    let missing = |version: &str, why: String| Ok(vec![Library { missing: Some(why), ..part_of_ruby("std", version) }]);
+    match choice {
+        Choice::None => missing("unknown", "no Ruby installation found".into()),
+        Choice::Other { wanted, have: Some(have) } => missing(wanted, format!("the project asks for Ruby {wanted}, this computer has {have}")),
+        Choice::Other { wanted, have: None } => missing(wanted, format!("the project asks for Ruby {wanted}, and no Ruby installation was found")),
+        Choice::Found(ruby) => {
+            let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.version) };
+            let mut found = vec![standard];
+            if let Some(signatures) = signatures_of(ruby) {
+                found.push(Library { fetch: Some(signatures.key()?), ..part_of_ruby("core", &ruby.version) });
+            }
+            Ok(found)
+        }
+    }
+}
+
+/// The signatures that came with this Ruby: those of the oldest `rbs` in its own gem folders. A
+/// newer one that a user installed can name methods that this Ruby does not have.
+fn signatures_of(ruby: &installed::Ruby) -> Option<Signatures> {
+    let is_rbs = |name: &str| name.strip_prefix("rbs-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
+    let mut found: Vec<PathBuf> = ruby.gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
+    found.sort_by_key(|folder| super::numbers(&files::name(folder)));
+    found.iter().find_map(|rbs| Signatures::of(rbs, &ruby.compiled))
+}
+
+/// The one Ruby for a repository. The file of a version manager lies at its top or beside a lock file.
+fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
+    let locked = projects.iter().find_map(|project| project.lock.ruby.as_deref());
+    let folders: Vec<&Path> = std::iter::once(tree).chain(projects.iter().map(|project| project.root.as_path())).collect();
+    computer.choose(&folders, locked)
+}
+
+impl Provider for Ruby {
+    fn name(&self) -> &'static str {
+        "ruby"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &["Gemfile", "Gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
+    }
+
+    /// The folders in the gem folders and never a gem folder itself, as `~/.gem` can hold a key too.
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        let computer = Computer::look()?;
+        let inside = |home: PathBuf| ["gems", "bundler/gems", "specifications"].map(|folder| home.join(folder));
+        Ok(computer.gem_folders()?.into_iter().flat_map(inside).chain(computer.libraries()).collect())
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let projects = projects(&at.tree)?;
+        let is_unlocked = projects.is_empty() && is_unlocked_project(&at.tree)?;
+        if projects.is_empty() && !is_unlocked {
+            return Ok(Vec::new());
+        }
+        let computer = Computer::look()?;
+        let choice = choose(computer, &at.tree, &projects);
+        let mut found = from_ruby(&choice)?;
+        if is_unlocked {
+            let why = "the project has no Gemfile.lock, so the versions of its gems are not known".to_string();
+            found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", "unknown") });
+        }
+        for project in &projects {
+            let gems = Gems::of(project, choice.ruby(), computer)?;
+            found.extend(project.lock.gems().map(|gem| gems.library(gem)));
+        }
+        Ok(found)
+    }
+
+    /// The gems that the direct gems use, one level.
+    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+        let projects = projects(&at.tree)?;
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let computer = Computer::look()?;
+        let choice = choose(computer, &at.tree, &projects);
+        let mut found = Vec::new();
+        for project in &projects {
+            let gems = Gems::of(project, choice.ruby(), computer)?;
+            let by_name: BTreeMap<&str, &Gem> = project.lock.gems().map(|gem| (gem.name.as_str(), gem)).collect();
+            let direct = project.lock.direct();
+            let mut told: BTreeSet<&str> = direct.clone();
+            for from in direct.iter().filter_map(|name| by_name.get(name)) {
+                for used in from.uses.iter().filter_map(|name| by_name.get(name.as_str())) {
+                    if told.insert(&used.name) {
+                        found.push(Library { near: Some(from.name.clone()), ..gems.library(used) });
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
+        if library.standard {
+            let series: Vec<&str> = library.version.split('.').take(2).collect();
+            let pages = (series.len() == 2).then(|| format!("https://docs.ruby-lang.org/en/{}/", series.join(".")));
+            return Ok(origin::of(Some("https://github.com/ruby/ruby"), [pages.as_deref(), None]));
+        }
+        if let Some(told) = remote::origin(at, &library.name, &library.version) {
+            return Ok(told);
+        }
+        let computer = Computer::look()?;
+        for project in projects(&at.tree)? {
+            let Some(gem) = project.lock.gems().find(|gem| gem.name == library.name && version_of(gem) == library.version) else { continue };
+            if let Source::Git { address, .. } = &gem.source {
+                return Ok(origin::of(Some(address), [None, None]));
+            }
+            if let Some(found) = Gems::of(&project, None, computer)?.find(gem) {
+                return Ok(found.origin());
+            }
+        }
+        let anywhere = gem::find(&computer.gem_folders()?, &library.name, &library.version, &gem::for_all_platforms());
+        Ok(anywhere.map(|found| found.origin()).unwrap_or_default())
+    }
+
+    /// From a gem folder, else from the gem server. Without a version, the lock file of the project
+    /// gives it.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+        let (name, pinned) = super::at_version(name);
+        let version = version.or(pinned);
+        if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
+            return Ok(None);
+        }
+        let projects = projects(&at.tree)?;
+        let locked = projects.iter().flat_map(|project| project.lock.gems()).find(|gem| gem.name == name && gem.source == Source::Server);
+        let version = version.map(String::from).or_else(|| locked.map(|gem| gem.version.clone()));
+        if let Some(version) = &version {
+            let mut homes: Vec<PathBuf> = projects.iter().flat_map(|project| installed::bundle_folders(Some(&project.root))).collect();
+            homes.extend(Computer::look()?.gem_folders()?);
+            let platforms = locked.filter(|gem| gem.version == *version).map_or_else(gem::for_all_platforms, |gem| gem.platforms.clone());
+            if let Some(found) = gem::find(&homes, name, version, &platforms) {
+                return Ok(Some(found.sources(gem_library(name, version))));
+            }
+        }
+        let (version, folder) = remote::fetch(at, name, version.as_deref())?;
+        Ok(Some(gem::sources_of_server(&folder, gem_library(name, &version))))
+    }
+
+    /// A gem of a Git repository has a version that rubygems.org never has.
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        if ecosystem != GEMS || !is_part(name) || !is_part(version) || version.contains('-') {
+            return Ok(false);
+        }
+        remote::is_public(name, version)
+    }
+
+    /// The built-in classes as Ruby code, from their signatures.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        Signatures::write(key, target)
+    }
+}

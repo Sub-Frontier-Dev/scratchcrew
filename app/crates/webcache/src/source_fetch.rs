@@ -157,6 +157,10 @@ fn package(host: &str, path: &[&str]) -> Option<Fetch> {
             ["manifests", user, file] => Some(Fetch::Package { library: format!("{user}/{}", rock(file)?) }),
             _ => None,
         },
+        "rubygems.org" => match path {
+            ["gems" | "downloads", file] => gem(file),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -166,6 +170,14 @@ fn rock(file: &str) -> Option<String> {
     let (rest, revision) = file.strip_suffix(".rock")?.rsplit_once('.')?.0.rsplit_once('-')?;
     let (name, version) = rest.rsplit_once('-')?;
     Some(format!("{name}@{version}-{revision}"))
+}
+
+/// `name-version.gem` or `name-version-platform.gem`. The name can have hyphens, and a version starts
+/// with a digit and has a dot.
+fn gem(file: &str) -> Option<Fetch> {
+    let parts: Vec<&str> = file.strip_suffix(".gem")?.split('-').collect();
+    let at = parts.iter().position(|part| part.starts_with(|c: char| c.is_ascii_digit()) && part.contains('.')).filter(|at| *at > 0)?;
+    Some(Fetch::Package { library: format!("{}@{}", parts.get(..at)?.join("-"), parts.get(at)?) })
 }
 
 /// A file, an archive or an API answer of GitHub.
@@ -307,6 +319,8 @@ mod tests {
             ("https://api.nuget.org/v3-flatcontainer/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg", "newtonsoft.json@13.0.3"),
             ("https://luarocks.org/lua-cjson-2.1.0.10-1.src.rock", "lua-cjson@2.1.0.10-1"),
             ("https://luarocks.org/manifests/leafo/etlua-1.3.0-1.all.rock", "leafo/etlua@1.3.0-1"),
+            ("https://rubygems.org/gems/rspec-core-3.13.2.gem", "rspec-core@3.13.2"),
+            ("https://rubygems.org/downloads/nokogiri-1.16.0-x86_64-linux-gnu.gem", "nokogiri@1.16.0"),
         ];
         for (url, library) in cases {
             assert_eq!(package(url).as_deref(), Some(library), "{url}");

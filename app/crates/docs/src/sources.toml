@@ -24,6 +24,11 @@ devdocs = "python"
 for = ["go:std"]
 devdocs = "go"
 
+# The page of a class of the core is in the same documentation as that of the standard library.
+[[docs]]
+for = ["ruby:std", "ruby:core"]
+devdocs = "ruby"
+
 [[docs]]
 for = ["lua:std"]
 devdocs = "lua"

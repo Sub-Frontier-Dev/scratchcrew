@@ -69,11 +69,13 @@ crewhand runs tools such as `read` and `grep` in its own process, outside bubble
 
 ## Download caches
 
-Workers do not use your own caches, such as `~/.m2` or `~/.npm`. They share a separate set in `~/.cache/scratchcrew`, so they download each library only once. A worker that misbehaves can put a bad file into that shared set, and another worker can then use it. Your own builds cannot use it.
+Workers do not use your own caches, such as `~/.m2` or `~/.npm`. They share a separate set in `~/.cache/scratchcrew`, so they download most libraries only once. A worker that misbehaves can put a bad file into that shared set, and another worker can then use it. Your own builds cannot use it.
 
 What a Maven or Gradle build installs itself stays apart for each worker. `mvn install` writes into a folder of its worker in the shared repository, which goes away with the worker. `publishToMavenLocal` of Gradle writes into the home folder of the worker. So no worker takes the Maven or Gradle build of another worker as a library. A build of one part of a project finds the other parts only in its own work tree, for example with `mvn -pl PART -am`, or in what its own worker installed. A check of the task starts without what the worker installed. Maven before 3.9 and an older Maven wrapper do not know this separation. They keep everything in the home folder of the worker, so they share no downloads.
 
 NuGet packages stay apart for each work tree. Each work tree has a packages folder of its own, and NuGet only reads the shared set. A package that came from a public site gets a copy in the shared set when a worker ends, or when the code index lists the packages. A package from a folder stays with its work tree. So does a package from a feed on your own computer, in a container or in your local network. That covers a package that your project builds itself. So no work tree takes the NuGet package that a worker built in another one. After a work tree is gone, its packages folder goes away when the next worker starts. Workers that run at the same time each download a package that the shared set does not hold yet.
+
+Each worker has a cache of Composer of its own, which goes away with the worker. Composer names an archive in its cache only by its address, and it takes the archive without a look at the content. An address such as `dist/lib.zip`, or one of a server on `localhost`, means another package in each work tree. In a shared cache, a worker would get the package that another worker built. So each worker downloads its Composer packages once.
 
 A build file that reads a package through `$(NuGetPackageRoot)` finds only the packages that its own work tree downloaded. A package from the shared set is not there. The path property of a package, which `GeneratePathProperty` turns on, names the right place in both cases.
 

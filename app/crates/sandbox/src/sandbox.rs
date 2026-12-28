@@ -14,7 +14,7 @@ use scratchcrew_config::config::RoleSandbox;
 pub const HIDDEN: i32 = scratchcrew_base::exit::NO;
 
 /// Programs of the common toolchains in the home folder. A folder that does not exist is skipped.
-const TOOLCHAINS: [&str; 28] = [
+const TOOLCHAINS: [&str; 30] = [
     ".sdkman",
     ".rustup",
     ".cargo/bin",
@@ -39,6 +39,8 @@ const TOOLCHAINS: [&str; 28] = [
     ".ghcup",
     ".elan",
     ".juliaup",
+    ".phpenv",
+    ".phpbrew",
     "miniforge3",
     "miniconda3",
     "anaconda3",

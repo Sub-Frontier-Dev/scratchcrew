@@ -273,6 +273,10 @@ impl Room {
             ("SCRATCHCREW_WRITABLE".to_string(), folders.writable(home)),
             // The commands build no graph of the code index: scratchcrew does that outside the sandbox.
             ("SCRATCHCREW_NO_GRAPH".to_string(), "1".to_string()),
+            // Composer names a downloaded archive by its address alone and takes it without a
+            // question. An address such as `dist/lib.zip` or a server on localhost is another
+            // package in each work tree, so the workers share no cache of Composer.
+            ("COMPOSER_CACHE_DIR".to_string(), self.tmp.join("composer-cache").display().to_string()),
         ];
         vars.extend(CACHES.iter().map(|(name, folder)| (name.to_string(), workers.join(folder).display().to_string())));
         let with = |name: &str, option: String| (name.to_string(), format!("{} {option}", inherited(name).unwrap_or_default()));
@@ -418,6 +422,7 @@ pub(crate) mod tests {
                  -Daether.lrm.enhanced.split=true -Daether.lrm.enhanced.remotePrefix=. -Daether.lrm.enhanced.localPrefix=installed/{id}"
             )
         );
+        assert_eq!(vars["COMPOSER_CACHE_DIR"], room.tmp.join("composer-cache").display().to_string(), "no other worker has this folder");
         // NuGet writes the packages folder of the work tree and only reads the folder that all
         // workers share. Each room of one work tree gets the same folder.
         let packages = PathBuf::from(&vars["NUGET_PACKAGES"]);

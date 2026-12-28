@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
-use super::{Place, Provider, files, is_word, set, strings, xml};
+use super::{Place, Provider, build_failure, files, is_word, set, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -139,11 +139,7 @@ fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> R
         (None, None) => match Build::run(tool, folder, at, closed) {
             Ok(made) => return Ok((Some(made), None)),
             Err(problem) => {
-                // Without the folder: a worker that reads this must not go there, because it works in
-                // another work tree.
-                let place = folder.display().to_string();
-                let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
-                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+                let text = build_failure::told(&problem, folder);
                 Build::keep_failure(folder, at, &text, closed);
                 format!("the build failed: {text}")
             }

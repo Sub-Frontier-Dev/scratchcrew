@@ -11,6 +11,7 @@
 // The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
+mod build_failure;
 mod build_image;
 mod dotnet;
 mod exact;

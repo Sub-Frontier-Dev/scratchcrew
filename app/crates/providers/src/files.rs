@@ -50,6 +50,16 @@ pub(crate) fn text(path: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// A mark of the texts `first` and of the content of the files `paths`.
+pub(crate) fn digest(first: &[&str], paths: &[PathBuf]) -> Result<String> {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    first.iter().for_each(|text| digest.update(text.as_bytes()));
+    for path in paths {
+        digest.update(&std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?);
+    }
+    Ok(crate::registry::hex(digest.finish().as_ref()))
+}
+
 /// A TOML file of a project. One that is missing or broken counts as empty: the build tool of the
 /// project reports it better, and the other files still count.
 pub(crate) fn toml(path: &Path) -> toml::Table {

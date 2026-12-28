@@ -12,14 +12,14 @@ use super::provider::{BuildFiles, InstallNote, is_build_file};
 use super::read_json;
 
 /// Folders that the walk does not enter: build output and downloaded dependencies.
-const SKIP: [&str; 7] = ["node_modules", "build", "target", "out", "dist", "bin", "obj"];
+pub(super) const SKIP: [&str; 7] = ["node_modules", "build", "target", "out", "dist", "bin", "obj"];
 /// The most bytes of a file in which a build tool notes what it installed.
 const MOST_NOTE_BYTES: u64 = 32 * 1024 * 1024;
 /// How many folders deep the walk looks for build files.
 const DEPTH: u32 = 4;
 
 /// The build files of the folder, in a fixed order.
-fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
+pub(super) fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
     let mut walk = Walk { patterns, found: Vec::new(), installed: BTreeMap::new() };
     walk.enter(folder, "", DEPTH);
     let Walk { mut found, installed, .. } = walk;
@@ -96,9 +96,14 @@ impl Walk<'_> {
 
 /// Changes when a build file of the folder changes: the path, size and change time of each.
 pub(super) fn build_stamp(folder: &Path, patterns: &[BuildFiles]) -> String {
+    stamp_of(&build_files(folder, patterns))
+}
+
+/// The path, size and change time of each file.
+pub(super) fn stamp_of(files: &[PathBuf]) -> String {
     let mut stamp = String::new();
-    for path in build_files(folder, patterns) {
-        if let Ok(meta) = std::fs::metadata(&path) {
+    for path in files {
+        if let Ok(meta) = std::fs::metadata(path) {
             let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
             stamp += &format!("{} {} {modified}\n", path.display(), meta.len());
         }

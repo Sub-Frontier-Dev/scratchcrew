@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::made_from::Uses;
 use super::provider::RULES;
 use super::{Catalog, Entry, Indexer, build_files, cache, read_json, write_json};
 use scratchcrew_base::git;
@@ -130,6 +131,8 @@ pub(crate) struct Offer {
     pub(crate) in_cache: bool,
     /// The list is of another work tree and holds a library whose content belongs to that one alone.
     pub(crate) of_other_tree: bool,
+    /// What the list was made from besides the build files is not what the work tree has now.
+    pub(crate) outdated: bool,
     /// The providers that failed for the list, with their causes.
     pub(crate) problems: Vec<String>,
 }
@@ -156,6 +159,7 @@ pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer]) -> Option<usize> {
         let lasting = || offers.iter().enumerate().any(|(other_at, other)| other_at != at && other.build_files == offer.build_files && other.problems == offer.problems);
         let fits = offer.in_cache
             && !offer.of_other_tree
+            && !offer.outdated
             && offer.build_files.as_deref() == Some(build_files)
             && (offer.build_tool || !wanted.build_tool)
             && (!offer.web_closed || wanted.web_closed);
@@ -344,8 +348,9 @@ impl Indexer {
         let (graph, from) = self.graph_at_start(tree).await?;
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let digest = self.list_key(tree).await;
+        let uses = self.uses(tree).await;
         let wanted = Wanted { build_files: digest.as_deref(), build_tool: build_in.is_some(), web_closed: scratchcrew_web::reach::for_child().is_some() };
-        if let Some(list) = self.list_for(tree, wanted) {
+        if let Some(list) = self.list_for(tree, wanted, &uses) {
             return self.with_list(tree, graph, list, from);
         }
         // One start at a time makes the list of a repository. The others wait and take it over.
@@ -353,7 +358,7 @@ impl Indexer {
         if let Err(e) = self.renew_checkout(tree, digest.as_deref()).await {
             eprintln!("note: the list of libraries of the checkout is of an older version, and it is not built again: {e:#}");
         }
-        if let Some(list) = self.list_for(tree, wanted) {
+        if let Some(list) = self.list_for(tree, wanted, &uses) {
             return self.with_list(tree, graph, list, from);
         }
         let lent = self.lent(tree, digest.as_deref());
@@ -470,9 +475,9 @@ impl Indexer {
     }
 
     /// The first catalog of [`Self::lists`] whose list `tree` takes over whole.
-    fn list_for(&self, tree: &Path, wanted: Wanted) -> Option<Catalog> {
+    fn list_for(&self, tree: &Path, wanted: Wanted, uses: &Uses) -> Option<Catalog> {
         let lists = self.lists(tree);
-        let offers: Vec<Offer> = lists.iter().map(|catalog| self.offer(tree, catalog)).collect();
+        let offers: Vec<Offer> = lists.iter().map(|catalog| self.offer(tree, catalog, uses)).collect();
         let at = list_plan(wanted, &offers)?;
         lists.into_iter().nth(at)
     }
@@ -489,13 +494,14 @@ impl Indexer {
         entry.project.as_ref().is_none_or(|project| self.layout().done(cache::Copy::Library, project).exists())
     }
 
-    fn offer(&self, tree: &Path, catalog: &Catalog) -> Offer {
+    fn offer(&self, tree: &Path, catalog: &Catalog, uses: &Uses) -> Offer {
         Offer {
             build_files: catalog.build_files.clone(),
             build_tool: catalog.build_tool,
             web_closed: catalog.web_closed,
             in_cache: catalog.libraries.iter().filter(|entry| !entry.resolved).all(|entry| self.in_cache(entry)),
             of_other_tree: catalog.root != tree && catalog.libraries.iter().any(|entry| entry.of_tree),
+            outdated: !catalog.made_from.covers(uses) || catalog.root == tree && !catalog.made_from.inputs_are_current(tree),
             problems: catalog.problems.clone(),
         }
     }
@@ -517,6 +523,7 @@ impl Indexer {
             problems: list.problems,
             managed: list.managed,
             build_files: list.build_files,
+            made_from: list.made_from,
             rules: list.rules,
             build_tool: list.build_tool,
             web_closed: list.web_closed,
@@ -690,6 +697,8 @@ mod tests {
         let other = Offer { of_other_tree: true, ..offer("d", true, false, true) };
         assert_eq!(list_plan(wanted(Some("d"), true, false), std::slice::from_ref(&other)), None, "the libraries of another work tree");
         assert_eq!(list_plan(wanted(Some("d"), true, false), &[other, offer("d", true, false, true)]), Some(1), "the own list after it");
+        let outdated = Offer { outdated: true, ..offer("d", true, false, true) };
+        assert_eq!(list_plan(wanted(Some("d"), true, false), &[outdated, offer("d", true, false, true)]), Some(1), "a list for a patch or for code of before");
         // A failure of a provider: once it can pass, twice in the same way it lasts.
         let now = wanted(Some("d"), true, false);
         assert_eq!(list_plan(now, &[failed("d", "no go")]), None, "one build failed");

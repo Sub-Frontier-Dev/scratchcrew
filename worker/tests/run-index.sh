@@ -44,7 +44,7 @@ EOF1
 log="$dir/plan.run/log.txt"
 grep -q '2 of 2 tasks are merged' "$dir/out" || fail "the run did not merge both tasks: $(tail -5 "$dir/out")"
 [ -s "$dir/slow-index" ] || fail "the merge of a build file asked for no new index of the repository: $(cat "$log")"
-built=$(grep -n 'index: a merge changed a build file, so the code index was built again' "$log" | head -1 | cut -d: -f1)
+built=$(grep -n 'index: a merge can bring other libraries, so the code index was built again' "$log" | head -1 | cut -d: -f1)
 [ -n "$built" ] || fail "the run ended without the result of the new index in its log: $(cat "$log")"
 started=$(grep -n 'task 2: .*worker starts' "$log" | head -1 | cut -d: -f1)
 [ -n "$started" ] || fail "task 2 started no worker: $(cat "$log")"

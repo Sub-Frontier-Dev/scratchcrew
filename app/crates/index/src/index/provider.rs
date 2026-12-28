@@ -3,7 +3,7 @@
 //! both kinds in the same way. The format is described in `docs/providers.md`.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -63,6 +63,10 @@ pub struct Library {
     /// source. Without it, nobody else may learn the name: see `Indexer::is_public`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub public: bool,
+    /// Files and folders of the work tree that this library is made from and that are no build files, such as
+    /// a patch. Each is a path below the work tree. A change of one makes the list anew.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<PathBuf>,
     /// Other names that mean this library, such as the import names of a package.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
@@ -175,6 +179,8 @@ pub struct BuiltIn {
     /// Folders in which a file with such a name is none of the repository.
     pub not_in: &'static [&'static str],
     pub installs: Option<&'static InstallNote>,
+    /// It answers the call `uses`.
+    pub names_uses: bool,
 }
 
 /// A JSON file in which a build tool notes where it installed each package. A project can choose these
@@ -249,6 +255,14 @@ impl Program {
         match self {
             Program::BuiltIn(built_in) => built_in.name.to_string(),
             Program::File(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        }
+    }
+
+    /// False for a provider that is known to have no answer to the call `uses`, so that no process starts.
+    pub(super) fn can_name_uses(&self) -> bool {
+        match self {
+            Program::BuiltIn(built_in) => built_in.names_uses,
+            Program::File(_) => true,
         }
     }
 
@@ -434,6 +448,13 @@ pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<Buil
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(BuildFiles::named).filter(BuildFiles::is_known).collect())
 }
 
+/// The names that the code of the repository takes from outside and that decide which libraries the provider
+/// lists, such as the headers of C. A provider that does not know this call prints nothing.
+pub async fn uses(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<BTreeSet<String>> {
+    let text = run(provider, &["uses".as_ref(), tree.as_os_str()], call, &[]).await?.text;
+    Ok(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect())
+}
+
 /// The folders of packages that one provider reads, such as a registry of Cargo or the store of
 /// Maven: full paths. A provider that does not know this call prints nothing.
 pub async fn caches(provider: &Program, call: &Call<'_>) -> Result<Vec<PathBuf>> {
@@ -495,7 +516,7 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None }), &answer, &cache).unwrap();
+        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false }), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();
@@ -551,12 +572,12 @@ mod tests {
             secrets: Vec::new(),
             allow_hosts: Vec::new(),
         };
-        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None };
+        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None, names_uses: false };
         assert_eq!(
             super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
             ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], installs: None })
         );
-        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None };
+        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None, names_uses: false };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

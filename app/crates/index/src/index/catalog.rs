@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::made_from::MadeFrom;
+
 const MOST_LISTED: usize = 30;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -64,6 +66,9 @@ pub struct Catalog {
     /// The build files and the providers that the list of libraries was made from (`Indexer::list_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_files: Option<String>,
+    /// What else the list of libraries was made from.
+    #[serde(default)]
+    pub made_from: MadeFrom,
     /// The rules of the providers that made the list (`provider::RULES`). An older scratchcrew wrote none.
     #[serde(default)]
     pub rules: u64,

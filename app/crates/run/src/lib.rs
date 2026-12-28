@@ -167,7 +167,9 @@ struct Runner<'a> {
     exe: PathBuf,
     checklist: Option<String>,
     index: Option<(Arc<Indexer>, Vec<BuildFiles>)>,
-    /// The rebuild of the index of the repository after a merge that changed a build file.
+    /// A merge changed a build file, and no rebuild of the index started since.
+    build_file_merged: bool,
+    /// The rebuild of the index of the repository after a merge that can bring other libraries.
     refresh: refresh::Refresh<Option<Result<scratchcrew_index::index::Catalog>>>,
     memory: memory::Memory,
     service: service::Service,
@@ -229,6 +231,7 @@ pub async fn run(config: &Config, options: Options) -> Result<i32> {
         exe: scratchcrew_base::procs::own_program()?,
         checklist,
         index,
+        build_file_merged: false,
         refresh: Default::default(),
         memory: memory::Memory::default(),
         service: service::Service::new(options.first_pause),
@@ -380,18 +383,22 @@ impl Runner<'_> {
         Ok(!busy && started == 0 && !self.service.any_waits(at))
     }
 
-    /// Builds the index of the repository again after a merge that changed a build file, beside the
+    /// Builds the index of the repository again after a merge that can bring other libraries, beside the
     /// loop: this records a rebuild that ended and starts one that a merge asked for. The workers that
     /// start while it runs measure their new libraries against the list of before.
     async fn look_at_refresh(&mut self) {
         match self.refresh.ended().await {
             Some(Ok(result)) => self.refreshed(result),
-            Some(Err(fault)) => self.log(&format!("index: a merge changed a build file, and the code index failed: its build stopped by a fault ({fault})")),
+            Some(Err(fault)) => self.log(&format!("index: a merge can bring other libraries, and the code index failed: its build stopped by a fault ({fault})")),
             None => {}
         }
         if let Some((indexer, _)) = &self.index {
             let (indexer, repo) = (indexer.clone(), self.repo.clone());
-            self.refresh.start(move || async move { indexer.rebuild(&repo).await });
+            let merged = &mut self.build_file_merged;
+            self.refresh.start(move || {
+                let build_file_merged = std::mem::take(merged);
+                async move { indexer.rebuild_if(&repo, build_file_merged).await }
+            });
         }
     }
 
@@ -399,10 +406,10 @@ impl Runner<'_> {
         match result {
             Some(Ok(catalog)) => {
                 let fresh = if catalog.fresh.is_empty() { "no new library".to_string() } else { format!("new library projects: {}", catalog.fresh.join(", ")) };
-                self.log(&format!("index: a merge changed a build file, so the code index was built again, {fresh}"));
+                self.log(&format!("index: a merge can bring other libraries, so the code index was built again, {fresh}"));
                 self.event(Event::Index { fresh: catalog.fresh });
             }
-            Some(Err(e)) => self.log(&format!("index: a merge changed a build file, and the code index failed: {e:#}")),
+            Some(Err(e)) => self.log(&format!("index: a merge can bring other libraries, and the code index failed: {e:#}")),
             None => {}
         }
     }
@@ -483,9 +490,8 @@ impl Runner<'_> {
         let effect = match merged {
             Ok(Ok((commit, files))) => {
                 self.mark_moved(n);
-                if let Some((_, patterns)) = &self.index
-                    && files.iter().any(|f| is_build_file(patterns, f))
-                {
+                if let Some((_, patterns)) = &self.index {
+                    self.build_file_merged |= files.iter().any(|f| is_build_file(patterns, f));
                     self.refresh.ask();
                 }
                 let task = self.task(n);

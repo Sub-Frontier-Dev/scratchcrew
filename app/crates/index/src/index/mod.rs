@@ -19,6 +19,7 @@ pub mod hand_first;
 mod later;
 pub mod links;
 pub mod lookup;
+pub mod made_from;
 mod marked;
 pub mod memory;
 pub mod notes;
@@ -48,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
+use made_from::MadeFrom;
 use provider::{BuildFiles, Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
@@ -658,7 +660,9 @@ impl Indexer {
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let takeover::Taken { graph, lent } = taken;
         let build_files = self.list_key(tree).await;
+        let uses = self.uses(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
+        let made_from = MadeFrom::of(tree, &libraries, uses);
         let managed = managed(&libraries);
         let (fetched, registry) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
         let old = self.catalog(tree);
@@ -682,6 +686,7 @@ impl Indexer {
             problems,
             managed: managed.into_iter().collect(),
             build_files,
+            made_from,
             rules: *provider::RULES,
             build_tool: build_in.is_some(),
             web_closed: scratchcrew_web::reach::for_child().is_some(),
@@ -817,28 +822,6 @@ impl Indexer {
         patterns.dedup();
         patterns
     }
-
-    /// Build the index of `tree` again if one of the changed `files` is a build file, so
-    /// that the next workers find the libraries of the change. The build tool runs in `tree`
-    /// unless `SCRATCHCREW_BUILD=0`. Gives None if no build file changed or if `SCRATCHCREW_INDEX=0`, and the
-    /// error of [`Self::require`] if the graph program cannot build it.
-    pub async fn after_change(self: &Arc<Self>, tree: &Path, patterns: &[BuildFiles], files: &[String]) -> Option<Result<Catalog>> {
-        if !files.iter().any(|f| provider::is_build_file(patterns, f)) {
-            return None;
-        }
-        self.rebuild(tree).await
-    }
-
-    pub async fn rebuild(self: &Arc<Self>, tree: &Path) -> Option<Result<Catalog>> {
-        if !enabled() {
-            return None;
-        }
-        if let Err(missing) = self.require() {
-            return Some(Err(missing));
-        }
-        let build_in = build_allowed().then_some(tree);
-        Some(self.build(tree, &[], build_in).await)
-    }
 }
 
 fn last_commit(home: &Path) -> Option<u64> {
@@ -870,7 +853,8 @@ fn entry_of(library: &Library) -> Entry {
         project: None,
         note,
         resolved: library.from_registry,
-        of_tree: library.of_tree,
+        // The state of the files is that of one work tree.
+        of_tree: library.of_tree || !library.inputs.is_empty(),
         public: library.public,
         import: library.import.clone(),
         import_skip: library.import_skip,

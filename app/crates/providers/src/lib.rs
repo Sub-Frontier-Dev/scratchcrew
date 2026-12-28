@@ -57,6 +57,17 @@ trait Provider: Sync {
         None
     }
 
+    /// True if [`Provider::uses`] has an answer.
+    fn names_uses(&self) -> bool {
+        false
+    }
+
+    /// The names that the code takes from outside and that decide what [`Provider::list`] gives, if no build
+    /// file holds them.
+    fn uses(&self, _at: &Place) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     /// The folders of packages that this provider reads sources from.
     fn caches(&self) -> Result<Vec<PathBuf>> {
         Ok(Vec::new())
@@ -144,7 +155,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
 /// name patterns of its build files.
 pub fn built_in() -> Vec<BuiltIn> {
-    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files(), not_in: p.build_files_not_in(), installs: p.install_note() }).collect()
+    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files(), not_in: p.build_files_not_in(), installs: p.install_note(), names_uses: p.names_uses() }).collect()
 }
 
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings
@@ -197,6 +208,7 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
         ["public", ecosystem, name, version] => return print([provider.is_public(ecosystem, name, version)?.to_string()].into_iter()),
         ["fetch", key, target] => return provider.fetch(key, Path::new(target)),
         ["build-files"] => return print(provider.build_files().iter().map(|p| p.to_string())),
+        ["uses", tree] => return print(provider.uses(&Place::from_env(tree)?)?.into_iter()),
         ["caches"] => return print(provider.caches()?.iter().map(|p| p.display().to_string())),
         // A newer scratchcrew can have more calls. A provider is silent about a call that it does not know.
         _ => return Ok(()),

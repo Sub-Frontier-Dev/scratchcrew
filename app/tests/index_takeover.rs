@@ -672,3 +672,88 @@ async fn starts_at_once_build_an_old_list_of_the_checkout_once_and_none_hangs() 
         assert_eq!(first.start(&bed.repo, None).await.unwrap().1.libraries, Origin::Kept, "{also:?}: the checkout has a list of now: {found:?}");
     }
 }
+
+/// A provider whose list holds a library for each line `use NAME` of the code, and one that is made from
+/// the file `fixes/a.patch` where it exists.
+fn code_names() -> Bed {
+    let bed = Bed::new();
+    let library = bed.cache.0.join("shared/fixtures/one");
+    let script = r#"#!/bin/sh
+echo "$1" >> LOG
+names() { sed -n 's/^use //p' "$2"/src/* | sort -u; }
+case "$1" in
+build-files) echo deps.x ;;
+uses) [ -e "$2/no-uses" ] && exit 1; names "$@" ;;
+list)
+    for name in $(names "$@"); do echo "{\"ecosystem\":\"x\",\"name\":\"$name\",\"version\":\"1\",\"direct\":true,\"source\":\"LIB\"}"; done
+    [ -e "$2/fixes/a.patch" ] || exit 0
+    echo "{\"ecosystem\":\"x\",\"name\":\"patched\",\"version\":\"$(cat "$2/fixes/a.patch")\",\"direct\":true,\"source\":\"LIB\",\"inputs\":[\"fixes/a.patch\"]}" ;;
+esac
+"#;
+    bed.providers.program("x", &script.replace("LOG", &bed.providers.0.join("calls").display().to_string()).replace("LIB", &library.display().to_string()));
+    bed
+}
+
+fn projects(catalog: &Catalog) -> Vec<&str> {
+    catalog.libraries.iter().filter_map(|entry| entry.project.as_deref()).collect()
+}
+
+/// The code of a work tree can use a library of the system that no build file names.
+#[tokio::test]
+async fn a_list_is_taken_over_only_by_code_that_uses_nothing_more() {
+    let bed = code_names();
+    let indexer = bed.indexer(None);
+    std::fs::write(bed.repo.join("src/b.x"), "use bz\nuse zip\n").unwrap();
+    assert_eq!(projects(&indexer.build(&bed.repo, &[], None).await.unwrap()), ["lib-x-bz-1", "lib-x-zip-1"]);
+    for (name, code, libraries, expected) in [
+        ("less", "use bz\n", Origin::Borrowed, &["lib-x-bz-1", "lib-x-zip-1"][..]),
+        ("more", "use bz\nuse png\n", Origin::Built, &["lib-x-bz-1", "lib-x-png-1", "lib-x-zip-1"]),
+        ("other", "use png\n", Origin::Borrowed, &["lib-x-bz-1", "lib-x-png-1", "lib-x-zip-1"]),
+    ] {
+        let tree = bed.tree(name, "HEAD");
+        std::fs::write(tree.join("src/b.x"), code).unwrap();
+        let (catalog, start) = indexer.start(&tree, None).await.unwrap();
+        let mut found = projects(&catalog);
+        found.sort_unstable();
+        assert_eq!((start.libraries, found.as_slice()), (libraries, expected), "{name}");
+        assert!(!indexer.is_outdated(&tree).await, "{name}");
+    }
+    let tree = bed.tree("unknown", "HEAD");
+    std::fs::write(tree.join("no-uses"), "").unwrap();
+    assert_eq!(indexer.start(&tree, None).await.unwrap().1.libraries, Origin::Built, "a provider that failed says nothing about the code");
+    assert!(!indexer.is_outdated(&tree).await, "and does not make each command build the index");
+}
+
+/// A change of the code or of a patch changes the list, and neither is a build file.
+#[tokio::test]
+async fn a_change_that_is_in_no_build_file_builds_the_list_again() {
+    let bed = code_names();
+    let indexer = bed.indexer(None);
+    let file = |path: &str, text: &str| {
+        std::fs::create_dir_all(bed.repo.join(path).parent().unwrap()).unwrap();
+        std::fs::write(bed.repo.join(path), text).unwrap();
+    };
+    file("src/b.x", "use bz\n");
+    file("fixes/a.patch", "10");
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let patterns = indexer.build_file_patterns(&bed.repo).await;
+    for (path, text, expected) in [
+        ("src/a.x", "class Config {}\n// more\n", None),
+        ("fixes/other.patch", "3", None),
+        ("fixes/a.patch", "200", Some(vec!["lib-x-bz-1", "lib-x-patched-200"])),
+        ("src/a.x", "use png\n", Some(vec!["lib-x-bz-1", "lib-x-patched-200", "lib-x-png-1"])),
+    ] {
+        file(path, text);
+        let built = indexer.after_change(&bed.repo, &patterns, &[path.into()]).await.map(Result::unwrap);
+        assert_eq!(built.as_ref().map(projects), expected, "{path}: {text}");
+    }
+    // The list of a patch belongs to its work tree, and a start there does not keep an old one.
+    git(&bed.repo, &["add", "-A"]);
+    git(&bed.repo, &["commit", "--quiet", "-m", "patch"]);
+    let tree = bed.tree("coder-1", "HEAD");
+    assert_eq!(indexer.start(&tree, None).await.unwrap().1.libraries, Origin::Built);
+    assert_eq!(indexer.start(&tree, None).await.unwrap().1.libraries, Origin::Kept);
+    std::fs::write(tree.join("fixes/a.patch"), "3000").unwrap();
+    let (catalog, start) = indexer.start(&tree, None).await.unwrap();
+    assert!(start.libraries == Origin::Built && projects(&catalog).contains(&"lib-x-patched-3000"), "{:?}", projects(&catalog));
+}

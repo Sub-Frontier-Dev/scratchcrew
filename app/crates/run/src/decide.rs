@@ -569,6 +569,7 @@ pub(super) mod tests {
             exe: PathBuf::new(),
             checklist: None,
             index: None,
+            build_file_merged: false,
             refresh: Default::default(),
             memory: Default::default(),
             service,

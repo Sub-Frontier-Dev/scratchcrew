@@ -17,7 +17,7 @@ use scratchcrew_worker::take as staging;
 use crate::cli::PlanAction;
 
 pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) -> Result<()> {
-    let crate::cli::IndexArgs { path, library, provider, json, source, folder, upgrade, build, build_in, related, docs, for_worker, start } = args;
+    let crate::cli::IndexArgs { path, library, provider, json, source, folder, upgrade, build, build_in, related, docs, for_worker, if_outdated, start } = args;
     let source = source.map(|s| (s, folder, upgrade));
     if !index::enabled() {
         eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
@@ -58,14 +58,11 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         print!("{}", indexer.resolve(&tree, build_in.as_deref()).await);
         return Ok(());
     }
-    if json {
-        let built = indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await;
-        let outcomes = match built {
-            Ok(catalog) => index::asked::Outcomes { libraries: catalog.asked },
-            Err(e) => index::asked::Outcomes::of_error(&library, &e),
-        };
-        println!("{}", serde_json::to_string(&outcomes)?);
+    if if_outdated && !indexer.is_outdated(&tree).await {
         return Ok(());
+    }
+    if json {
+        return print_outcomes(&library, indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await);
     }
     let catalog = match start {
         Some(record) => {
@@ -76,6 +73,16 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         None => indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?,
     };
     print!("{}", catalog.text(&scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?));
+    Ok(())
+}
+
+/// `scratchcrew index --library NAME --json`.
+fn print_outcomes(asked: &[String], built: Result<index::Catalog>) -> Result<()> {
+    let outcomes = match built {
+        Ok(catalog) => index::asked::Outcomes { libraries: catalog.asked },
+        Err(e) => index::asked::Outcomes::of_error(asked, &e),
+    };
+    println!("{}", serde_json::to_string(&outcomes)?);
     Ok(())
 }
 
@@ -124,10 +131,10 @@ pub(crate) async fn take(config: &Config, worktree: &Path) -> Result<()> {
     let patterns = indexer.build_file_patterns(&tree).await;
     match indexer.after_change(&tree, &patterns, &files).await {
         Some(Ok(catalog)) => {
-            println!("A build file changed, so the code index was built again.");
+            println!("The change can bring other libraries, so the code index was built again.");
             print!("{}", catalog.change_text(&scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?));
         }
-        Some(Err(e)) => println!("A build file changed, and the code index failed: {e:#}\nRun: scratchcrew index --build"),
+        Some(Err(e)) => println!("The change can bring other libraries, and the code index failed: {e:#}\nRun: scratchcrew index --build"),
         None if files.iter().any(|f| scratchcrew_index::index::provider::is_build_file(&patterns, f)) => println!("A build file changed. Run now: scratchcrew index --build"),
         None => {}
     }

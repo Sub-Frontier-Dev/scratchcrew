@@ -25,6 +25,7 @@ use super::bring::{arrival_note, bring_libraries, index_answers};
 use super::build_files::build_stamp;
 use super::commands::{archives, command_of, reads_by_hand, searched_name, unknown_names, uses_index};
 use super::later::{self, Coming};
+use super::made_from::last_change;
 use super::provider::BuildFiles;
 use scratchcrew_base::run_dir::RunDir;
 
@@ -66,6 +67,12 @@ pub struct Counts {
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
     built: Option<String>,
+    /// The state of the other files that the libraries are made from, for the last build of the index because of them.
+    #[serde(default)]
+    inputs: Option<String>,
+    /// The time of the last change of the code that the index was asked about (`made_from::last_change`).
+    #[serde(default)]
+    code: Option<i64>,
     /// The patterns of the build files of the work folder, from the providers of the index, as
     /// The start of the worker found them (`Indexer::build_file_patterns`).
     #[serde(default)]
@@ -210,6 +217,8 @@ impl Texts {
 struct Plan {
     /// Build the index again: a build file changed. The build claims its stamp when it runs.
     rebuild: bool,
+    /// The code changed, so it can use a library of the system that the list does not have.
+    look_at_uses: bool,
     find: Vec<String>,
     /// The libraries that a command read by hand, to bring into the index, each with the only
     /// provider that may answer for it.
@@ -224,9 +233,34 @@ struct Plan {
     arrived: Vec<(String, String)>,
 }
 
-/// Counts the call and decides what it gets. `stamp` is the build stamp of the work folder now,
+/// What the work folder holds now, as far as the libraries depend on it.
+struct Now {
+    build_files: String,
+    /// The state of the other files that the libraries are made from, if it is not that of the list.
+    inputs: Option<String>,
+    /// The time of the last change of the code, if the code decides which libraries there are.
+    code: Option<i64>,
+}
+
+impl Now {
+    fn of(folder: &Path, state: &State) -> Now {
+        let made_from = state.catalog.as_ref().and_then(|path| super::read_json::<super::Catalog>(path)).map(|catalog| catalog.made_from).unwrap_or_default();
+        Now {
+            build_files: build_stamp(folder, &state.build_files),
+            inputs: (!made_from.inputs_are_current(folder)).then(|| made_from.stamp_now(folder)),
+            code: made_from.has_uses().then(|| last_change(folder)),
+        }
+    }
+
+    /// True if the index is not built for these files. A build that failed for them counts as one.
+    fn is_due(&self, state: &State) -> bool {
+        state.built.as_ref() != Some(&self.build_files) || self.inputs.is_some() && state.inputs != self.inputs
+    }
+}
+
+/// Counts the call and decides what it gets. `now` is the state of the work folder,
 /// for a command, and `can_build` says whether a runner for a build was given.
-fn plan(state: &mut State, input: &Input, stamp: Option<String>, can_build: bool) -> Plan {
+fn plan(state: &mut State, input: &Input, now: Option<Now>, can_build: bool) -> Plan {
     let command = command_of(&input.arguments);
     let uses = uses_index(&input.tool, if input.tool == "bash" { &command } else { "" });
     let counts = &mut state.counts;
@@ -252,7 +286,11 @@ fn plan(state: &mut State, input: &Input, stamp: Option<String>, can_build: bool
         "bash" | "job_output" => {
             let mut plan = Plan { by_hand, order: by_hand, fetch_hint: input.tool == "bash" && command.contains("http"), ..Plan::default() };
             // Due here, claimed only by the build itself, under the build lock.
-            plan.rebuild = stamp.filter(|_| can_build).is_some_and(|now| state.built.as_deref() != Some(now.as_str()));
+            if let Some(now) = now.filter(|_| can_build) {
+                plan.rebuild = now.is_due(state);
+                plan.look_at_uses = !plan.rebuild && now.code.is_some_and(|code| state.code.is_none_or(|known| known < code));
+                state.code = now.code.or(state.code);
+            }
             let seen = state.seen.entry(input.session_id.clone()).or_default();
             plan.find = unknown_names(&input.result)
                 .into_iter()
@@ -281,6 +319,9 @@ fn perform(plan: &Plan, input: &Input, setup: &Setup, texts: &Texts) -> Result<(
     let mut notes = Vec::new();
     if plan.rebuild {
         notes.push(rebuild(setup, texts, &input.session_id));
+    }
+    if plan.look_at_uses {
+        notes.push(index_again(setup, texts, &input.session_id, &["--if-outdated"]));
     }
     if !plan.find.is_empty() {
         let mut args = vec!["find".to_string()];
@@ -332,10 +373,10 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     // The stamp of now, claimed under the build lock: a build that ran while this call waited
     // covers the change, and a call stopped while it waits leaves no claim.
     let due = with_state(setup, |state| {
-        let now = build_stamp(&setup.folder, &state.build_files);
-        let due = state.built.as_deref() != Some(now.as_str());
+        let now = Now::of(&setup.folder, state);
+        let due = now.is_due(state);
         if due {
-            state.built = Some(now.clone());
+            (state.built, state.inputs) = (Some(now.build_files), now.inputs);
         }
         due
     });
@@ -344,11 +385,23 @@ fn rebuild(setup: &Setup, texts: &Texts, session: &str) -> String {
     }
     let folder = setup.folder.display().to_string();
     let mut sandbox: Vec<String> = scratchcrew_sandbox::sandbox_run::PROFILE.map(String::from).to_vec();
-    sandbox.extend(["--bind".into(), folder.clone(), folder.clone(), "--".into(), setup.scratchcrew.display().to_string(), "index".into(), "--build".into()]);
-    let closed = scratchcrew_web::reach::report_of_worker().as_ref().and_then(scratchcrew_web::reach::var_of);
+    sandbox.extend(["--bind".into(), folder.clone(), folder, "--".into(), setup.scratchcrew.display().to_string(), "index".into(), "--build".into()]);
+    let closed = closed_web();
     let web = (scratchcrew_web::reach::CLOSED_VAR, closed.as_deref());
     run(runner, &sandbox, &setup.folder, &[("SCRATCHCREW_NO_GRAPH", Some("1")), web], INDEX_LIMIT);
-    let Some(made) = run(&setup.scratchcrew, &for_worker("index", &[folder]), &setup.folder, &[("SCRATCHCREW_NO_GRAPH", None), web], INDEX_LIMIT) else { return String::new() };
+    index_again(setup, texts, session, &[])
+}
+
+fn closed_web() -> Option<String> {
+    scratchcrew_web::reach::report_of_worker().as_ref().and_then(scratchcrew_web::reach::var_of)
+}
+
+/// Runs `scratchcrew index` for the work folder with `options`, and gives the note with its news.
+fn index_again(setup: &Setup, texts: &Texts, session: &str, options: &[&str]) -> String {
+    let closed = closed_web();
+    let web = (scratchcrew_web::reach::CLOSED_VAR, closed.as_deref());
+    let args: Vec<String> = options.iter().map(|option| option.to_string()).chain([setup.folder.display().to_string()]).collect();
+    let Some(made) = run(&setup.scratchcrew, &for_worker("index", &args), &setup.folder, &[("SCRATCHCREW_NO_GRAPH", None), web], INDEX_LIMIT) else { return String::new() };
     let mut lines: Vec<&str> = made.lines().filter(|l| [NEW_PROJECTS, "Library projects", "Not indexed", "Problem"].iter().any(|p| l.starts_with(p))).collect();
     if lines.is_empty() || !matches!(with_state(setup, |state| report_due(&mut state.reported, session, &lines)), Ok(true)) {
         return String::new();
@@ -398,6 +451,8 @@ pub fn baseline(setup: &Setup, patterns: Vec<BuildFiles>, catalog: Option<PathBu
         state.built = Some(stamp);
         state.build_files = patterns;
         state.catalog = catalog;
+        // The start of the worker compared the code of now with the list.
+        state.code = Some(last_change(&setup.folder));
     })
 }
 
@@ -412,9 +467,9 @@ pub fn after_tool(setup: &Setup, input: &Input) -> Result<Option<Answer>> {
             // Without a baseline, the stamp of now is the best one.
             state.built = Some(if changed_before(&setup.repo, &setup.folder, &state.build_files) { String::new() } else { build_stamp(&setup.folder, &state.build_files) });
         }
-        // The stamp is taken under the lock, so a later call never stores an older one.
-        let stamp = command.then(|| build_stamp(&setup.folder, &state.build_files));
-        let mut plan = plan(state, input, stamp, setup.runner.is_some());
+        // It is taken under the lock, so a later call never stores an older state.
+        let now = command.then(|| Now::of(&setup.folder, state));
+        let mut plan = plan(state, input, now, setup.runner.is_some());
         plan.arrived = later::take_ended(&mut state.coming, &input.session_id);
         plan
     })?;
@@ -602,8 +657,9 @@ pub(super) mod tests {
     fn a_build_file_change_after_the_baseline_builds_the_index_again() {
         let input = call("bash", json!({"command": "cargo add x"}), "", "a");
         let mut state = State { built: Some("before".into()), ..State::default() };
-        assert!(!plan(&mut state, &input, Some("changed".into()), false).rebuild);
-        assert!(plan(&mut state, &input, Some("changed".into()), true).rebuild);
+        let changed = || Some(Now { build_files: "changed".into(), inputs: None, code: None });
+        assert!(!plan(&mut state, &input, changed(), false).rebuild);
+        assert!(plan(&mut state, &input, changed(), true).rebuild);
         assert_eq!(state.built.as_deref(), Some("before"), "the plan claims nothing");
         // The first command after the baseline sees the change of its own build file: the runner
         // runs, and leaves its mark. Without the baseline, the first stamp would hold the change.
@@ -625,6 +681,53 @@ pub(super) mod tests {
                 after_tool(&setup, &input).unwrap();
                 assert!(!root.join("built").exists(), "one build for one change");
             }
+        }
+    }
+
+    #[test]
+    fn a_change_of_a_patch_or_of_the_code_looks_at_the_index_again_once() {
+        let input = call("bash", json!({"command": "make"}), "", "a");
+        let (root, mut setup) = worker();
+        let file = |path: &str, text: &str| {
+            let path = setup.folder.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        file("fixes/a.patch", "1");
+        file("src/a.c", "");
+        let program = |name: &str| {
+            let (path, calls) = (root.join(name), root.join("calls"));
+            scratchcrew_testing::script(&path, &format!("#!/bin/sh\nshift\necho \"{name} $1 $2\" >> '{}'\n", calls.display())).unwrap();
+            path
+        };
+        (setup.runner, setup.scratchcrew) = (Some(program("runner")), program("scratchcrew"));
+        let ran = || {
+            let found: Vec<String> = std::fs::read_to_string(root.join("calls")).unwrap_or_default().lines().map(String::from).collect();
+            std::fs::write(root.join("calls"), "").unwrap();
+            found.iter().map(|line| line.split(' ').take(3).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>()
+        };
+        let library = super::super::Library { inputs: vec!["fixes/a.patch".into()], ..Default::default() };
+        for (uses, of_code) in [(super::super::made_from::Uses::Names(["b.h".to_string()].into()), true), (super::super::made_from::Uses::None, false)] {
+            let made_from = super::super::MadeFrom::of(&setup.folder, std::slice::from_ref(&library), uses);
+            let catalog = root.join("catalog.json");
+            std::fs::write(&catalog, serde_json::to_string(&super::super::Catalog { made_from, ..Default::default() }).unwrap()).unwrap();
+            baseline(&setup, Vec::new(), Some(catalog)).unwrap();
+            after_tool(&setup, &input).unwrap();
+            assert!(ran().is_empty(), "nothing changed");
+            std::thread::sleep(Duration::from_millis(20));
+            file("src/a.c", &format!("int a_{of_code};"));
+            after_tool(&setup, &input).unwrap();
+            let expected: &[&str] = if of_code { &["scratchcrew --for-worker --if-outdated"] } else { &[] };
+            assert_eq!(ran(), expected, "the code changed");
+            after_tool(&setup, &input).unwrap();
+            assert!(ran().is_empty(), "one look for one change");
+            file("fixes/a.patch", &format!("changed {of_code}"));
+            after_tool(&setup, &input).unwrap();
+            let calls = ran();
+            assert!(calls.len() == 2 && calls[0].starts_with("runner") && calls[1].starts_with("scratchcrew --for-worker"), "a build for the patch: {calls:?}");
+            // The made-up program wrote no new catalog, as after a build that failed.
+            after_tool(&setup, &input).unwrap();
+            assert!(ran().is_empty(), "one build for one change");
         }
     }
 

@@ -626,6 +626,10 @@ pub(crate) struct IndexArgs {
     /// work tree. Without it, as by hand, they run as they are
     #[arg(long)]
     pub(crate) for_worker: bool,
+    /// Build only if the code uses names from outside that the list of libraries was not made for, or if a
+    /// file changed that a library is made from, such as a patch. The notes of a worker run it
+    #[arg(long, conflicts_with_all = ["library", "source", "related", "docs", "build"])]
+    pub(crate) if_outdated: bool,
     /// scratchcrew runs this at the start of a worker: take over the graph and the list of libraries
     /// that exist for the files of the folder, build only the rest, and write what was taken over
     /// into this file

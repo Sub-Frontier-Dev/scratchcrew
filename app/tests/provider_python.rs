@@ -117,6 +117,34 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
     }
 }
 
+/// uv installs the project itself with a link to its folder. That must not end the takeover of its list.
+#[test]
+fn a_package_without_files_or_with_its_code_in_the_repository_belongs_to_no_work_tree() {
+    let (tree, state, outside) = (folder(), folder(), folder());
+    let at = |folder: &Path, more: &str| format!("{{\"url\": \"file://{}\", \"dir_info\": {{{more}}}}}", folder.display());
+    tree.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"lib\"]\n");
+    tree.file(".venv/pyvenv.cfg", "version = 3.13.1\n");
+    let site = tree.0.join(".venv/lib/python3.13/site-packages");
+    let own = |direct: &str, record: &str| {
+        install(&site, Some(direct));
+        std::fs::write(site.join("lib-1.0.dist-info/RECORD"), record).unwrap();
+    };
+    for (why, direct, record, listed) in [
+        ("the project itself", at(&tree.0, "\"editable\": true"), "__editable__.lib.pth,,\n", false),
+        ("a part of a workspace", at(&tree.0.join("packages/lib"), "\"editable\": true"), "__editable__.lib.pth,,\n", false),
+        ("a copy of a part of a workspace", at(&tree.0.join("packages/lib"), ""), "lib.py,,\n", false),
+        ("a link to a folder outside of the repository", at(&outside.0, "\"editable\": true"), "__editable__.lib.pth,,\n", true),
+        ("a compiled package", at(&outside.0, ""), "lib.so,,\n", true),
+    ] {
+        own(&direct, record);
+        let list = call(&tree, &state, &["list"], &[]);
+        assert_eq!(list.iter().any(|l| l["name"] == "lib"), listed, "{why}: {list:?}");
+        assert!(list.iter().all(|l| l["of_tree"].is_null()), "{why}: {list:?}");
+        let asked = library(&call(&tree, &state, &["resolve", "lib"], &[]));
+        assert!(asked["missing"].is_string() && asked["version"] == "1.0", "PyPI is not asked for it: {why}: {asked}");
+    }
+}
+
 /// All work trees of a repository read the saved answer of the build.
 #[test]
 fn a_local_package_that_the_build_of_one_work_tree_reports_is_missing_in_another_one() {

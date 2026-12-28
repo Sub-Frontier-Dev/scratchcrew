@@ -124,6 +124,7 @@ impl Seen {
             self.image.reach(site, Some(entries), InImage { name: package.name.clone(), version: package.version.clone(), info }, &mut found)?;
         }
         let lacking = match &package.parts {
+            _ if package.own => Some("its code is in the repository"),
             None => Some("in the image of the build, the list of its files could not be read"),
             Some(parts) if parts.is_empty() => Some("the package lists no source files"),
             Some(_) => None,
@@ -340,6 +341,7 @@ mod tests {
             name: "six".into(),
             version: "1.17.0".into(),
             exact: Exact::release("1.17.0"),
+            own: false,
             info: PathBuf::from("/scratchcrew-no-such-site/six-1.17.0.dist-info"),
             parts,
             about: Metadata::default(),

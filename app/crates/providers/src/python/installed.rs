@@ -21,6 +21,9 @@ pub(super) struct Package {
     pub(super) version: String,
     /// The version that the index gives it.
     pub(super) exact: Exact,
+    /// Its code is in the work tree, so the index has it from there.
+    #[serde(default)]
+    pub(super) own: bool,
     /// Its folder with the metadata. Its parent is the folder of the packages.
     pub(super) info: PathBuf,
     /// The entries of the folder of the packages that hold its source files. None if its list of files
@@ -33,8 +36,10 @@ impl Package {
     /// The package with the metadata in `info`, without its entries. `direct` is its `direct_url.json`.
     pub(super) fn new(project: &Project, version: &str, info: PathBuf, about: Metadata, name: &str, direct: Option<&Direct>) -> Package {
         let name = plain(name);
-        let exact = project.exact(&name, version, direct);
-        Package { exact, name, version: version.into(), info, parts: None, about }
+        let own = direct.is_some_and(|direct| direct.is_folder_in(project.tree));
+        // The index takes no files of it from here, so nothing of one work tree can reach another one.
+        let exact = if own { Exact::release(version) } else { project.exact(&name, version, direct) };
+        Package { exact, name, version: version.into(), own, info, parts: None, about }
     }
 }
 
@@ -46,6 +51,8 @@ pub(super) struct Direct {
     url: String,
     vcs_info: Vcs,
     archive_info: Archive,
+    /// It is there only for a folder.
+    dir_info: Option<serde::de::IgnoredAny>,
 }
 
 impl Direct {
@@ -56,6 +63,11 @@ impl Direct {
     /// The commit or the checksum of the package.
     pub(super) fn content(&self) -> Option<&str> {
         self.vcs_info.commit_id.as_ref().or_else(|| self.archive_info.hashes.get("sha256")).map(String::as_str)
+    }
+
+    fn is_folder_in(&self, tree: &Path) -> bool {
+        let folder = self.dir_info.as_ref().and_then(|_| url::Url::parse(&self.url).ok()?.to_file_path().ok());
+        folder.is_some_and(|folder| folder.starts_with(tree) || folder.canonicalize().is_ok_and(|folder| folder.starts_with(tree)))
     }
 }
 
@@ -150,8 +162,11 @@ pub(super) fn with_parts(found: Vec<(Package, Option<Vec<PathBuf>>)>) -> Vec<Pac
         .zip(parts)
         .map(|((package, files), parts)| {
             let (site, here) = (site(&package), package.info.is_dir());
-            let parts = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
-            Package { parts, ..package }
+            let parts: Option<Vec<PathBuf>> = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
+            // Without files, no work tree can read those of another one.
+            let is_empty = parts.as_ref().is_some_and(Vec::is_empty);
+            let exact = if is_empty { Exact::release(&package.version) } else { package.exact };
+            Package { parts, exact, ..package }
         })
         .collect()
 }

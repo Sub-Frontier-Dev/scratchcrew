@@ -264,7 +264,7 @@ fn from_build(at: &Place, wanted: &BTreeSet<String>) -> Result<Vec<Library>> {
         let download = Some("create it and install the dependencies".into());
         return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", &Exact::release("missing")) }]);
     }
-    seen.packages.iter().map(|package| seen.library(&at.tree, package, wanted.contains(&package.name))).collect()
+    seen.packages.iter().filter(|package| !package.own).map(|package| seen.library(&at.tree, package, wanted.contains(&package.name))).collect()
 }
 
 impl Provider for Python {
@@ -286,7 +286,7 @@ impl Provider for Python {
         let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
         let seen = Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &Project::of(&at.tree)?));
         let mut found = vec![environment.standard_library(lib)?];
-        for package in &seen.packages {
+        for package in seen.packages.iter().filter(|package| !package.own) {
             found.push(seen.library(&at.tree, package, wanted.contains(&package.name))?);
         }
         Ok(found)
@@ -302,7 +302,7 @@ impl Provider for Python {
         let mut found = Vec::new();
         for owner in seen.packages.iter().filter(|p| wanted.contains(&p.name)) {
             for name in owner.about.requires() {
-                if let Some(used) = seen.packages.iter().find(|p| p.name == name && p.parts.as_ref().is_some_and(|parts| !parts.is_empty()))
+                if let Some(used) = seen.packages.iter().find(|p| p.name == name && !p.own && p.parts.as_ref().is_some_and(|parts| !parts.is_empty()))
                     && told.insert(name)
                 {
                     found.push(Library { near: Some(owner.name.clone()), ..seen.library(&at.tree, used, false)? });

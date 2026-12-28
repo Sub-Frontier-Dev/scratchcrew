@@ -1735,6 +1735,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 
 [[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2889,6 +2898,7 @@ dependencies = [
  "anyhow",
  "base64",
  "flate2",
+ "lzma-rust2",
  "regex",
  "reqwest",
  "ring",

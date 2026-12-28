@@ -215,6 +215,10 @@ pub(crate) fn unpack(archive: &Path, target: &Path, strip: usize, largest: u64) 
     done.map(|()| target.to_path_buf())
 }
 
+/// The most KiB of memory for the dictionary of an xz archive, which its author sets. The highest level
+/// of the xz program needs 65 MiB.
+const MOST_XZ_MEMORY: u32 = 100 * 1024;
+
 enum Opened {
     Zip(Box<zip::ZipArchive<std::fs::File>>),
     Tar(Box<dyn Read>),
@@ -222,13 +226,18 @@ enum Opened {
 
 fn opened(archive: &Path) -> Result<Opened> {
     let mut file = std::fs::File::open(archive)?;
-    let mut start = [0; 2];
+    let mut start = [0; 6];
     let known = file.read(&mut start)?;
     file.rewind()?;
-    if start.get(..known) == Some(b"PK".as_slice()) {
+    let start = start.get(..known).unwrap_or_default();
+    if start.starts_with(b"PK") {
         return Ok(Opened::Zip(Box::new(zip::ZipArchive::new(file)?)));
     }
-    Ok(Opened::Tar(if start == [0x1f, 0x8b] { Box::new(flate2::read::MultiGzDecoder::new(file)) } else { Box::new(file) }))
+    Ok(Opened::Tar(match start {
+        [0x1f, 0x8b, ..] => Box::new(flate2::read::MultiGzDecoder::new(file)),
+        [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(lzma_rust2::XzReader::new_mem_limit(std::io::BufReader::new(file), true, MOST_XZ_MEMORY)),
+        _ => Box::new(file),
+    }))
 }
 
 fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()> {
@@ -343,6 +352,31 @@ mod tests {
             assert!(target.join("src/a.txt").is_file() && target.join("b.txt").is_file(), "{name}");
             assert!(super::super::files::find(&at, &[], 9, &|name| name == "bad").unwrap().is_empty(), "{name}");
         }
+    }
+
+    /// The files hold `top/a.txt` with the text `ok`, and come from tar with xz.
+    #[test]
+    fn each_kind_of_compressed_tar_is_unpacked() {
+        use base64::Engine as _;
+        let at = Folder::new("scratchcrew-unpack");
+        let (kind, content) = (
+            "xz",
+            "/Td6WFoAAATm1rRGBMB1gFAhARwAAAAAAAAAAGukD6zgJ/8AbV0AOhvKYyQElLNKyLzR/kJLYl7X5PdsQYwiCNLnr2E9wVmr2sT5G8k6BU78e0gjET/fBanv+2lAjEf3ChIQ+RKR6Ef4tnQspV5riSa9NXeGsgzRtmBU5TkL7Qz+vw6A1OpQ/9r+LtKgwx9cHlfEAAAAAABQY5h3mciNewABkQGAUAAAAKDqqbHEZ/sCAAAAAARZWg==",
+        );
+        let archive = at.0.join(kind);
+        std::fs::write(&archive, base64::engine::general_purpose::STANDARD.decode(content).unwrap()).unwrap();
+        let target = unpack(&archive, &at.0.join(format!("{kind}-out")), 1, 100).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "ok", "{kind}");
+        // Byte 19 is the size of the dictionary in the header of the block, and bytes 28 to 31 are the
+        // checksum of that header.
+        let mut large = std::fs::read(at.0.join("xz")).unwrap();
+        large[19] = 40;
+        let mut sum = flate2::Crc::new();
+        sum.update(&large[12..28]);
+        large[28..32].copy_from_slice(&sum.sum().to_le_bytes());
+        std::fs::write(at.0.join("large"), large).unwrap();
+        let error = format!("{:#}", unpack(&at.0.join("large"), &at.0.join("large-out"), 1, 100).unwrap_err());
+        assert!(error.contains("memory"), "{error}");
     }
 
     #[test]

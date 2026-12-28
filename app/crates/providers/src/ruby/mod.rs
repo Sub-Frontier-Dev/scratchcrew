@@ -111,24 +111,27 @@ impl<'a> Gems<'a> {
 
     /// The gem for the index, which keeps one copy of each version for all repositories. So a
     /// plain version stands only for the content that rubygems.org has under it. Any other gem names
-    /// its content in its version: the revision of a Git repository, else the mark of its files.
+    /// its content in its version: the revision of a Git repository, else the mark of its files. The
+    /// lock file names no such mark, so another work tree with the same file can have other content.
     fn library(&self, gem: &Gem) -> Library {
         if let Some(public) = self.public_copy(gem) {
             return public;
         }
         let named = |mark: &str| Library { direct: self.is_direct(gem), ..gem_library(&gem.name, &format!("{}{mark}", gem.version)) };
         let missing = |mark: &str| Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..named(mark) };
+        let of_tree = |mark: &str| Library { of_tree: true, ..named(mark) };
         let found = self.find(gem);
         match &gem.source {
             Source::Git { revision, .. } => {
                 let mark = format!("-git-{}", revision.get(..7).unwrap_or(revision));
                 found.map_or_else(|| missing(&mark), |found| found.sources(named(&mark)))
             }
-            Source::Server { .. } if gem.source.is_public() => found.map_or_else(|| missing(""), |found| found.sources(named(&local(&found)))),
-            Source::Server { .. } => {
-                found.map_or_else(|| self.part_of_ruby(gem).unwrap_or_else(|| missing(PRIVATE)), |found| found.sources(named(&format!("{PRIVATE}-{}", found.mark()))))
-            }
-            Source::Folder { .. } => Library { missing: Some("its folder is outside of the repository".into()), ..named(PRIVATE) },
+            Source::Server { .. } if gem.source.is_public() => found.map_or_else(|| missing(""), |found| found.sources(of_tree(&local(&found)))),
+            Source::Server { .. } => found.map_or_else(
+                || self.part_of_ruby(gem).unwrap_or_else(|| Library { of_tree: true, ..missing(PRIVATE) }),
+                |found| found.sources(of_tree(&format!("{PRIVATE}-{}", found.mark()))),
+            ),
+            Source::Folder { .. } => Library { missing: Some("its folder is outside of the repository".into()), ..of_tree(PRIVATE) },
         }
     }
 
@@ -256,6 +259,10 @@ impl Provider for Ruby {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["Gemfile", "Gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     /// The folders in the gem folders and never a gem folder itself, as `~/.gem` can hold a key too.

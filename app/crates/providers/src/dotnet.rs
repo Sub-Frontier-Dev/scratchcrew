@@ -42,9 +42,25 @@ fn decompiler() -> Result<Option<PathBuf>> {
     Ok(set("SCRATCHCREW_ILSPY").map(PathBuf::from).or_else(|| tool::which("ilspycmd")).or(own.is_file().then_some(own)))
 }
 
-/// The folder where NuGet keeps its packages.
-fn package_folder() -> Result<PathBuf> {
-    Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".nuget/packages")))
+/// The fallback folders of NuGet, which it only reads. For the commands of a worker, this is the
+/// folder that all workers share.
+fn fallback_folders() -> Vec<PathBuf> {
+    set("NUGET_FALLBACK_PACKAGES").unwrap_or_default().split(';').filter(|folder| !folder.is_empty()).map(PathBuf::from).collect()
+}
+
+/// The folders where NuGet keeps its packages: the one that it writes, then its fallback folders.
+fn package_folders() -> Result<Vec<PathBuf>> {
+    let own = set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".nuget/packages"));
+    Ok(std::iter::once(own).chain(fallback_folders()).collect())
+}
+
+/// The place of the file `below` a packages folder, in the first of `folders` that has it. A
+/// fallback folder comes first: a package of a site lies there for all work trees, so its path
+/// is the same in the list of each of them.
+fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
+    let fallback = fallback_folders();
+    let (shared, own): (Vec<&PathBuf>, Vec<&PathBuf>) = folders.iter().partition(|folder| fallback.iter().any(|f| f.components().eq(folder.components())));
+    shared.into_iter().chain(own).map(|folder| folder.join(below)).find(|path| path.exists())
 }
 
 fn nuget() -> Address {
@@ -159,7 +175,8 @@ fn restored(root: &Path) -> Result<Vec<Package>> {
         for (key, target) in assets.newest_target().into_iter().flatten().filter(|(_, t)| t.is_package()) {
             let (name, version) = key.split_once('/').unwrap_or((key, ""));
             let below = assets.libraries.get(key).and_then(|l| l.path.clone()).unwrap_or(key.to_lowercase());
-            let mut dlls: Vec<PathBuf> = assets.package_folders.keys().flat_map(|f| target.libraries().map(|dll| f.join(&below).join(dll))).filter(|p| p.is_file()).collect();
+            let folders: Vec<PathBuf> = assets.package_folders.keys().cloned().collect();
+            let mut dlls: Vec<PathBuf> = target.libraries().filter_map(|dll| place(&folders, &Path::new(&below).join(dll))).collect();
             dlls.sort();
             if dlls.is_empty() {
                 continue;
@@ -185,6 +202,14 @@ fn packages(at: &Place) -> Result<Vec<Package>> {
 
 fn saved(at: &Place) -> PathBuf {
     at.state.join("packages.json")
+}
+
+/// Gives the packages that a restore downloaded their place for all work trees, so that a list
+/// names that place at once. Outside the sandbox of a worker this does nothing.
+fn hand_over() {
+    if let Err(problem) = scratchcrew_sandbox::nuget::hand_over_of_command(set) {
+        eprintln!("{problem:#}");
+    }
 }
 
 /// The newest target framework of the projects, such as `8.0`, and whether one of them is a web project.
@@ -365,7 +390,7 @@ impl Provider for Dotnet {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(vec![package_folder()?])
+        package_folders()
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -400,11 +425,14 @@ impl Provider for Dotnet {
             && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
             failure = restore(build)?;
+            hand_over();
             if failure.is_none() {
                 let text = serde_json::to_string(&restored(build)?).context("a path of a package is not UTF-8")?;
                 std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
             }
         }
+        // Also what a restore of the worker itself downloaded since the last call.
+        hand_over();
         let packages = packages(at)?;
         if packages.is_empty() && projects.iter().any(|p| files::text(p).is_ok_and(|t| xml::parse(&t).is_some_and(|file| !references(&file).is_empty()))) {
             let (why, download) = match failure {
@@ -438,10 +466,10 @@ impl Provider for Dotnet {
         let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
-        let package = package_folder()?.join(library.name.to_lowercase()).join(library.version.to_lowercase());
+        let package = place(&package_folders()?, &Path::new(&library.name.to_lowercase()).join(library.version.to_lowercase()));
         // One from nuget.org lies in the cache of this provider.
         let own = at.cache.join("nuget").join(format!("{}.{}", library.name.to_lowercase(), library.version.to_lowercase()));
-        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain([package.as_path(), own.as_path()]);
+        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain(package.as_deref()).chain([own.as_path()]);
         let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
         let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
         let Some(package) = xml::parse(&text) else { return Ok(Origin::default()) };
@@ -478,10 +506,9 @@ impl Provider for Dotnet {
             },
         };
         let number = version.to_lowercase();
-        let installed = package_folder()?.join(&lower).join(&number);
-        let folder = match installed.is_dir() {
-            true => installed,
-            false => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
+        let folder = match place(&package_folders()?, &Path::new(&lower).join(&number)).filter(|installed| installed.is_dir()) {
+            Some(installed) => installed,
+            None => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
         };
         let entry = entry("nuget", name, &version);
         // A source package ships its code as files for the project.

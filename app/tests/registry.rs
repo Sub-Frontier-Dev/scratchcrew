@@ -473,6 +473,14 @@ fn dotnet_gets_a_package_from_nuget() {
     assert_eq!(answer.read("contentFiles/cs/any/Helper.cs"), "class Helper {}");
     let answer = resolve("dotnet", &tree, &cache, &["Absent.Package"], &environment);
     assert!(!answer.ok && answer.errors.contains("nuget.org has no package Absent.Package"), "{}", answer.errors);
+
+    // An installed package counts before nuget.org, also one in a fallback folder of NuGet.
+    let shared = Folder::new("scratchcrew-registry");
+    let dll = shared.file("inst.lib/3.0.0/lib/net8.0/Inst.Lib.dll", "dll");
+    let fallback = format!("/no/such/folder;{}", shared.0.display());
+    let answer = resolve("dotnet", &tree, &cache, &["Inst.Lib/3.0.0"], &[environment[0], environment[1], environment[2], ("NUGET_FALLBACK_PACKAGES", fallback.as_str())]);
+    let dlls: Vec<std::path::PathBuf> = serde_json::from_str(answer.one()["fetch"].as_str().unwrap()).unwrap();
+    assert_eq!(dlls, [dll]);
 }
 
 /// A project that targets an older .NET than the SDK has gets the reference pack of its framework

@@ -639,12 +639,13 @@ impl Indexer {
     async fn build_held(self: &Arc<Self>, tree: &Path, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
         self.forget_removed().await;
         let graph = self.build_graph(tree).await?;
-        self.finish(tree, graph, wanted, only, build_in).await
+        self.finish(tree, takeover::Taken { graph, lent: Vec::new() }, wanted, only, build_in).await
     }
 
-    /// The list of libraries of a work tree, built and written as its catalog with the graph `graph`.
-    async fn finish(self: &Arc<Self>, tree: &Path, graph: takeover::Graph, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
+    /// The list of libraries of a work tree, built and written as its catalog with what it took over.
+    async fn finish(self: &Arc<Self>, tree: &Path, taken: takeover::Taken, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
+        let takeover::Taken { graph, lent } = taken;
         let build_files = self.list_key(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let managed = managed(&libraries);
@@ -653,8 +654,9 @@ impl Indexer {
         let first_project = takeover::first_project(old.as_ref(), &graph);
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
-        let Indexed { mut entries, hits, here } = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
+        let Indexed { entries, hits, here } = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
         let asked = asked::outcomes(wanted, &hits, &fetched, &entries, &here, registry);
+        let mut entries = takeover::completed(entries, lent);
         // Libraries from a registry stay in the list until the build uses them.
         let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
         entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));

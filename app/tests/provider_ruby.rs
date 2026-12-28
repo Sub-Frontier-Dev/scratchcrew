@@ -287,7 +287,7 @@ async fn two_work_trees(lock: &str) -> ([String; 2], Origin) {
 }
 
 #[tokio::test]
-async fn a_work_tree_takes_over_no_list_with_a_gem_that_the_lock_file_does_not_pin() {
+async fn a_work_tree_takes_over_no_gem_that_the_lock_file_does_not_pin() {
     let server = |remote: &str| format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own\n");
     // The gem server of the test does not have the gem, so the build of each work tree is the only one.
     for lock in [

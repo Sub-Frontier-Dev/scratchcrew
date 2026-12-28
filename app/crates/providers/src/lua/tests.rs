@@ -174,6 +174,7 @@ fn rocks_of_one_tree_name_only_their_own_files() {
     let found = list(&at);
     assert_eq!(parts(one(&found, "alpha")), ["tool/a.lua", "tool.lua"]);
     assert_eq!(parts(one(&found, "beta")), ["beta_1_0_1-tool/a.lua", "tool/b.lua"]);
+    assert_eq!((one(&found, "alpha").import.is_some(), one(&found, "beta").import.is_some()), (true, false), "a renamed file does not have the name of its module");
 }
 
 #[test]

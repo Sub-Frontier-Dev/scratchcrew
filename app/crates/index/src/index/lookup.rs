@@ -108,7 +108,9 @@ pub fn import_line(entry: &Entry, file: &str, name: &str) -> Option<String> {
     let folders: Vec<&str> = parts.into_iter().skip(entry.import_skip).collect();
     let stem = leaf.split('.').next().unwrap_or(leaf);
     let mut module = folders.clone();
-    if !["mod", "lib", "__init__", "index"].contains(&stem) {
+    // Lua finds a folder only through its file `init.lua`.
+    let of_folder: &[&str] = if leaf.ends_with(".lua") { &["init"] } else { &["mod", "lib", "__init__", "index"] };
+    if !of_folder.contains(&stem) {
         module.push(stem);
     }
     let mut line = form.to_string();
@@ -635,6 +637,12 @@ mod tests {
         let php = entry(r"use Acme\{folder\}\{name};", 1);
         assert_eq!(import_line(&php, "src/Log/Handler/Stream.php", "Stream").unwrap(), r"use Acme\Log\Handler\Stream;");
         assert_eq!(import_line(&php, "src/Logger.php", "Logger").unwrap(), r"use Acme\Logger;");
+        let lua = entry("require(\"{module}\")", 0);
+        for (file, line) in
+            [("pl/init.lua", "require(\"pl\")"), ("socket/http.lua", "require(\"socket.http\")"), ("app/lib.lua", "require(\"app.lib\")"), ("index.lua", "require(\"index\")")]
+        {
+            assert_eq!(import_line(&lua, file, "X").unwrap(), line);
+        }
         assert!(import_line(&Entry::default(), "a/B.java", "B").is_none());
     }
 

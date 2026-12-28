@@ -1,23 +1,22 @@
 # Security
 
-scratchcrew runs AI workers on your computer and limits what they can reach. A hole in these limits is a security problem.
+scratchcrew runs AI workers on your computer in a sandbox. The sandbox keeps the workers apart, so that they do not disturb each other or your files by mistake. It is not a wall against a model that attacks on purpose. The page [isolation](docs/isolation.md) says what it does and what it leaves open.
 
 ## What counts
 
-If a worker can do one of these things, report it:
+Report it in private if scratchcrew itself puts you at risk without a model that attacks. Examples:
 
-- Read something that the sandbox must hide, such as your home folder, your keys or the files of another project.
-- Write outside its own work tree and its own temporary folders.
-- Reach another worker.
-- Reach a network port that must be closed.
+- scratchcrew sends a key or a token to a place where it does not belong, or writes it into a file that workers read.
+- A worker reads your home folder or your keys in normal work, with no trick.
+- A program of scratchcrew that listens on the network answers a stranger.
 
 ## What does not count
 
-We know the open points that the page [isolation](docs/isolation.md#what-it-does-not-protect-you-from) names. Examples are that the web is open to a worker, and that a role with the container socket can mount any folder of yours. A report that only repeats one of them is not a security problem, but a way to close one is welcome as an ordinary issue.
+A way for a model to leave the sandbox on purpose is no security problem of this project, because the sandbox does not promise to hold such a model. The page [isolation](docs/isolation.md#what-it-does-not-protect-you-from) names the ways that we know. If you find another one, or a way to close one, open an ordinary issue. A worker that disturbs another worker or your files by accident is an ordinary bug too, and we want to hear of it.
 
 ## How to report
 
-Use a private security advisory of GitHub. Open the tab "Security" of the repository and choose "Report a vulnerability". Do not open a public issue for a hole that is not fixed yet.
+Use a private security advisory of GitHub. Open the tab "Security" of the repository and choose "Report a vulnerability". Do not open a public issue for a problem of the kind above before it is fixed.
 
 Say which version you used, what you did, and what you saw. A short script that shows the problem helps most. We answer as soon as we can, and we tell you when the fix is out.
 

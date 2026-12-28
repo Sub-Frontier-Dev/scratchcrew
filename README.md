@@ -112,7 +112,7 @@ $ claude
 | [Troubleshooting](docs/troubleshooting.md) | Why does it not work? |
 | [Development](docs/development.md) | How is it built, and how do I change it? |
 
-If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md). If you find a hole in the sandbox, read [SECURITY.md](SECURITY.md).
+If you want to help, read [CONTRIBUTING.md](CONTRIBUTING.md). If you find a security problem, read [SECURITY.md](SECURITY.md).
 
 ## License
 

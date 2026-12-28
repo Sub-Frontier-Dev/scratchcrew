@@ -121,6 +121,13 @@ own_packages=$(sed -n 's/^NUGET_PACKAGES=//p' <<<"$own_env")
 [ "$own_packages" = "$packages" ] || fail "two rooms of one work tree have two NuGet packages folders: $own_packages"
 out=$(box writes "mkdir -p '$own_packages/own.package/1.0.0' && ls '$shared/from.site' '$own_packages/from.folder' && echo nuget-ok")
 grep -q nuget-ok <<<"$out" && [ -d "$packages/own.package" ] || fail "a command cannot write its NuGet packages or read the shared ones: $out"
+# The rooms of a work tree have one gem folder of RubyGems. A gem file that Bundler keeps for
+# rubygems.org reaches the folder that all workers share, and stays there after its room.
+gems=$(sed -n 's/^GEM_HOME=//p' <<<"$own_env")
+[[ $gems == "$fake/.cache/scratchcrew/workers/gem-trees/"*/gems ]] && grep -qx "GEM_HOME=$gems" <<<"$room_env" || fail "two rooms of one work tree have two gem folders: $gems"
+out=$(box writes "mkdir -p '$gems/gems/own-1.0' && cd ~/.bundle/cache/gems/rubygems.org.443.* && echo gem >public-1.0.gem && echo gems-ok")
+grep -q gems-ok <<<"$out" && [ -d "$gems/gems/own-1.0" ] && [ -f "$fake/.cache/scratchcrew/workers/bundler/rubygems.org/public-1.0.gem" ] ||
+  fail "a command cannot write its gems or the shared gem files: $out"
 # TMPDIR of the room names its tmp at its own place, which the sandbox shows too: a temporary folder
 # has a path that a service outside the sandbox finds, and /tmp holds the same folder.
 grep -qx "TMPDIR=$tmp" <<<"$(room_scratchcrew env "$tmp" -- env)" || fail "TMPDIR is not the tmp of the room"

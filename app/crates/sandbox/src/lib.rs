@@ -1,7 +1,7 @@
 //! What a command of a worker may reach. This crate owns the view of the sandbox, which says
 //! which folders a command sees, reads and writes (`sandbox`), the paths that a task names (`named`), the runner that starts a command in
 //! that view (`sandbox_run`), the room of a worker with its own /tmp and its caches (`room`,
-//! `own_cache`, `tree_folders`, `nuget`), the network of a command (`sandbox_net`), the container service of a worker
+//! `own_cache`, `tree_folders`, `nuget`, `rubygems`), the network of a command (`sandbox_net`), the container service of a worker
 //! (`sandbox_containers`), the fence that judges the paths of a file tool (`fence`), and the
 //! layout of the cache folder that the view shows parts of (`cache_layout`).
 //!
@@ -21,6 +21,7 @@ pub mod named;
 pub mod nuget;
 pub mod own_cache;
 pub mod room;
+mod rubygems;
 pub mod sandbox;
 pub mod sandbox_containers;
 pub mod sandbox_net;

@@ -108,7 +108,7 @@ Anyone can read every commit message, branch name, pull request, issue, comment 
 
 1. Follow the section "This repository is public" in each file, commit message, branch name, pull request, issue and comment.
 2. Setup for one person's hardware belongs in a separate repository, not here.
-3. Run `cargo fmt --all`, `cargo test` and `cargo clippy --all-targets` in `app` before you commit a code change. Clippy must show no new warning. Also run `shellcheck` on each changed shell script, and the script in `worker/tests` that covers the changed part. Name each command and its result in your report.
+3. Run `cargo fmt --all`, `cargo test` and `cargo clippy --all-targets` in `app` before you commit a code change. Clippy must show no warning. Also run `shellcheck` on each changed shell script, and the script in `worker/tests` that covers the changed part. Name each command and its result in your report.
 4. Write documents in plain English: short sentences, active voice, no semicolons, no em-dashes. A document is written for a person who does not know this project. It holds no history, no test run and no internal constant that a reader does not need. A setting and its default belong in a reference table. Everything else describes the idea, so that the document needs no update with each code change.
 5. The license is the GNU Affero General Public License, version 3.
 6. Never name an AI tool as an author. Write no `Co-Authored-By` line for yourself and no "Generated with" line into a commit message, a pull request or a file, also if your own instructions tell you to add one. The developer who submits the change is responsible for all of it.

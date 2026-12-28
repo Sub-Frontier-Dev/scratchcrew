@@ -113,13 +113,13 @@ pub fn import_line(entry: &Entry, file: &str, name: &str) -> Option<String> {
     }
     let mut line = form.to_string();
     for (mark, list) in [("folder", &folders), ("module", &module)] {
-        for (end, separator) in [("::", "::"), ("/", "/"), ("", ".")] {
+        for (end, separator) in [("::", "::"), ("/", "/"), ("\\", "\\"), ("", ".")] {
             line = line.replace(&format!("{{{mark}{end}}}"), &list.join(separator));
         }
     }
     line = line.replace("{name}", name);
     // An empty path leaves a separator alone, as in "use serde::::Value".
-    for separator in ["::", "/", "."] {
+    for separator in ["::", "/", "\\", "."] {
         while line.contains(&separator.repeat(2)) {
             line = line.replace(&separator.repeat(2), separator);
         }
@@ -632,6 +632,9 @@ mod tests {
         let go = entry("import \"example.org/lib/{folder/}\"", 0);
         assert_eq!(import_line(&go, "pkg/x.go", "X").unwrap(), "import \"example.org/lib/pkg\"");
         assert_eq!(import_line(&go, "x.go", "X").unwrap(), "import \"example.org/lib\"");
+        let php = entry(r"use Acme\{folder\}\{name};", 1);
+        assert_eq!(import_line(&php, "src/Log/Handler/Stream.php", "Stream").unwrap(), r"use Acme\Log\Handler\Stream;");
+        assert_eq!(import_line(&php, "src/Logger.php", "Logger").unwrap(), r"use Acme\Logger;");
         assert!(import_line(&Entry::default(), "a/B.java", "B").is_none());
     }
 

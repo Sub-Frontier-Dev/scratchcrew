@@ -42,6 +42,7 @@ static UNKNOWN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"The name '([A-Za-z_]\w*)' does not exist in the current context",
         r"does not contain a definition for '([A-Za-z_]\w*)'",
         r#"(?:[Cc]lass|[Ii]nterface|[Tt]rait|[Ee]num) "?\\?(?:\w+\\)*([A-Za-z_]\w*)"? not found"#,
+        r"uninitialized constant (?:\w+::)*([A-Za-z_]\w*)",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
@@ -61,6 +62,8 @@ static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // The cache of Gradle by its own layout, also under a home of Gradle that is not ~/.gradle.
         r"caches/modules-2/files-2\.1",
         COMPOSER_PACKAGE,
+        // A gem in a gem folder of RubyGems or Bundler, which many places can hold.
+        r"/gems/[A-Za-z_][\w.-]*-\d",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
@@ -192,7 +195,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d[\w.+-]*$").expect("a valid pattern"));
     static BANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!([a-z])").expect("a valid pattern"));
     static PLACES: LazyLock<Vec<(Regex, &'static str, Name)>> = LazyLock::new(|| {
-        let places: [(&str, &str, Name); 13] = [
+        let places: [(&str, &str, Name); 15] = [
             (r"(?:^|[^\w.-])([A-Za-z][\w-]*?)-(\d+\.\d+\.\d+[\w.+-]*)\.crate\b", "rust", |m| format!("{}@{}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.]*?)-(\d[\w.+!]*)-[\w.-]+\.whl\b", "python", |m| format!("{}=={}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)\.(\d+\.\d+\.\d+[\w-]*)\.nupkg\b", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
@@ -206,6 +209,9 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
             (COMPOSER_PACKAGE, "php", |m| m[1].to_string()),
             (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)-(\w[\w.]*-\d+)\.[\w-]+\.rock\b", "lua", |m| format!("{}@{}", &m[1], &m[2])),
             (r"lib/luarocks/rocks-[\d.]+/([\w.-]+)/(\w[\w.]*-\d+)", "lua", |m| format!("{}@{}", &m[1], &m[2])),
+            // A gem for one platform has the platform after its version.
+            (r"(?:^|[^\w.-])([A-Za-z_][\w.-]*?)-(\d+(?:\.\w+)+)(?:-[\w.-]+)?\.gem\b", "ruby", |m| format!("{}@{}", &m[1], &m[2])),
+            (r"/gems/([A-Za-z_][\w.-]*?)-(\d+(?:\.\w+)+)(?:-[\w.-]+)?(?:[^\w.-]|$)", "ruby", |m| format!("{}@{}", &m[1], &m[2])),
         ];
         places.into_iter().map(|(p, provider, f)| (Regex::new(p).expect("a valid pattern"), provider, f)).collect()
     });
@@ -706,6 +712,7 @@ pub(super) mod tests {
         let text = "e: Unresolved reference: UserRepo\nerror[E0412]: cannot find type `Config` in this scope\nUnresolved reference: get\nCannot find name 'Widget'.\nundefined: pkg.Handler";
         assert_eq!(unknown_names(text), ["UserRepo", "Config", "Widget", "Handler"]);
         assert_eq!(unknown_names("Unresolved reference: get\nUnresolved reference 'then'\nUnresolved reference: QuarkusTest"), ["QuarkusTest"]);
+        assert_eq!(unknown_names("app.rb:3:in '<main>': uninitialized constant Rack::Buildr (NameError)\nuninitialized constant Shop"), ["Buildr", "Shop"]);
         let csharp = "Program.cs(3,7): error CS0246: The type or namespace name 'CsvReader' could not be found (are you missing a using directive or an assembly reference?)\n\
                       Program.cs(4,7): error CS0234: The type or namespace name 'Retry' does not exist in the namespace 'Polly' (are you missing an assembly reference?)\n\
                       Program.cs(9,9): error CS0103: The name 'Log' does not exist in the current context\n\
@@ -740,6 +747,7 @@ pub(super) mod tests {
             "grep -rn request lua_modules/share/lua/5.4/socket",
             "cat ~/.luarocks/share/lua/5.1/pl/init.lua",
             "cat lua_modules/lib/luarocks/rocks-5.4/luasocket/3.1.0-1/luasocket-3.1.0-1.rockspec",
+            "grep -rn call ~/.rbenv/versions/3.4.1/lib/ruby/gems/3.4.0/gems/rack-3.1.8/lib",
         ] {
             assert!(reads_by_hand(command), "{command}");
         }
@@ -773,7 +781,7 @@ pub(super) mod tests {
 
     #[test]
     fn archive_names_of_each_ecosystem() {
-        let cases: [(&str, &[&str]); 24] = [
+        let cases: [(&str, &[&str]); 29] = [
             ("ls ~/.m2/repository/io/quarkus/quarkus-core/3.15.1/", &["io.quarkus:quarkus-core:3.15.1"]),
             ("grep -rn safe_load .venv/lib/python3.12/site-packages/yaml/", &["yaml"]),
             ("unzip -l ~/.m2/repository/io/quarkus/quarkus-core/3.40.2/quarkus-core-3.40.2.jar", &["quarkus-core", "io.quarkus:quarkus-core:3.40.2"]),
@@ -798,6 +806,11 @@ pub(super) mod tests {
             ("ls *x.jar 1a.jar a.jar.b", &["a"]),
             ("sed -n 1,9p vendor/monolog/monolog/lib/Logger.php; ls vendor/symfony/http-kernel/src", &["monolog/monolog", "symfony/http-kernel"]),
             ("vendor/bin/phpunit tests/LoggerTest.php; cat vendor/github.com/x/y/src/a.go", &[]),
+            ("tar xf rspec-core-3.13.2.gem && tar xf nokogiri-1.16.0-x86_64-linux-gnu.gem", &["rspec-core@3.13.2", "nokogiri@1.16.0"]),
+            ("grep -rn call ~/.rbenv/versions/3.4.1/lib/ruby/gems/3.4.0/gems/rack-3.1.8/lib", &["rack@3.1.8"]),
+            ("ls 'vendor/bundle/ruby/3.4.0/gems/nokogiri-1.16.0-x86_64-linux-gnu' /x/gems/rails-8.0.0.rc1", &["nokogiri@1.16.0", "rails@8.0.0.rc1"]),
+            ("ls vendor/bundle/ruby/3.4.0/bundler/gems/pay-0123456789ab/lib", &[]),
+            ("ls /usr/local/lib/ruby/gems/3.4.0", &[]),
         ];
         for (command, expected) in cases {
             let expected: &[&str] = expected;
@@ -809,6 +822,7 @@ pub(super) mod tests {
         let providers = |command: &str| archives(command).into_iter().map(|(p, _)| p).collect::<Vec<_>>();
         assert_eq!(providers("curl -o qc.jar https://x/quarkus-core-4.0.2.jar && unzip -l qc.jar"), ["jvm", "jvm"]);
         assert_eq!(providers("tar xzf serde-1.0.200.crate; unzip requests-2.32.3-py3-none-any.whl"), ["rust", "python"]);
+        assert_eq!(providers("tar xf rack-3.1.8.gem; ls /x/gems/rake-13.2.1/lib"), ["ruby", "ruby"]);
         assert_eq!(providers("ls node_modules/react ~/go/pkg/mod/a/b@v1.0.0 ~/.nuget/packages/x/1.0.0"), ["node", "go", "dotnet"]);
         assert_eq!(providers("unzip say-1.4.1-3.src.rock"), ["lua"]);
     }

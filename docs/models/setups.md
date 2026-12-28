@@ -28,6 +28,7 @@ So a hosted model for the planner costs little money, because it sends few reque
 - A second plan reviewer of another family, such as GLM-5.3-Flash. *Our runs used this.*
 - Senior and task reviewer: DeepSeek V4.1 Flash. *Our runs used this.*
 - Another senior and task reviewer: Hy 4.1 Flash. *One full run used this.* See [Hy 4.1 Flash](large.md#hy-41-flash).
+- Another task reviewer: Kimi K3.2 Flash. *Tested in its role.* See [Kimi K3.2 Flash](large.md#kimi-k32-flash).
 - Another planner and reviewer: Mistral 5 Flash, with Mistral 5 Nano as senior and task reviewer. *Two runs used this*: one full run and one small change to an existing project. It works, but the runs were not faster than with DeepSeek V4.1 Flash, and we cannot compare them fairly yet. See [Mistral 5 Flash](large.md#mistral-5-flash).
 - Orchestrator: Claude Code. *Our runs used this.* A strong hosted model such as GLM 5.4 Max or Kimi 3.1 Pro in an agent that can load a skill is *an idea*.
 - Coders, researchers and scouts: Qwen4-35B-A3B. *Our runs used this*, from a hosted service. On your own cards it is the same model, so the result depends on the number of bits and on your server.

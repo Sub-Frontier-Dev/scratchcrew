@@ -23,6 +23,10 @@ static UNKNOWN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"does not contain a definition for '([A-Za-z_]\w*)'",
         r#"(?:[Cc]lass|[Ii]nterface|[Tt]rait|[Ee]num) "?\\?(?:\w+\\)*([A-Za-z_]\w*)"? not found"#,
         r"uninitialized constant (?:\w+::)*([A-Za-z_]\w*)",
+        // GCC writes its quotes in the character set of the shell. Clang always writes '.
+        r"['‘](?:\w+::)*([A-Za-z_]\w*)['’](?: in namespace ['‘][\w:]+['’])? (?:does not name a|was not declared in this scope|has not been declared|undeclared\b)",
+        r"has no member named ['‘]([A-Za-z_]\w*)['’]",
+        r"(?:unknown type name|undeclared identifier|no (?:member|type|template) named|implicit declaration of function|undeclared function) ['‘]([A-Za-z_]\w*)['’]",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
@@ -44,6 +48,8 @@ static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         COMPOSER_PACKAGE,
         // A gem in a gem folder of RubyGems or Bundler, which many places can hold.
         r"/gems/[A-Za-z_][\w.-]*-\d",
+        // A compiler call names these folders too, so only a program that reads counts.
+        r"(^|[\s;&|(])(cat|head|tail|less|sed|awk|grep|egrep|rg|ag|ack|find|ls)\s[^|;&]*(/usr/(local/)?include\b|\b_deps/[\w.+-]+-src\b)",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("a valid pattern"))
@@ -176,7 +182,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d[\w.+-]*$").expect("a valid pattern"));
     static BANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!([a-z])").expect("a valid pattern"));
     static PLACES: LazyLock<Vec<(Regex, &'static str, Name)>> = LazyLock::new(|| {
-        let places: [(&str, &str, Name); 15] = [
+        let places: [(&str, &str, Name); 16] = [
             (r"(?:^|[^\w.-])([A-Za-z][\w-]*?)-(\d+\.\d+\.\d+[\w.+-]*)\.crate\b", "rust", |m| format!("{}@{}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.]*?)-(\d[\w.+!]*)-[\w.-]+\.whl\b", "python", |m| format!("{}=={}", &m[1], &m[2])),
             (r"(?:^|[^\w.-])([A-Za-z][\w.-]*?)\.(\d+\.\d+\.\d+[\w-]*)\.nupkg\b", "dotnet", |m| format!("{}@{}", &m[1], &m[2])),
@@ -193,6 +199,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
             // A gem for one platform has the platform after its version.
             (r"(?:^|[^\w.-])([A-Za-z_][\w.-]*?)-(\d+(?:\.\w+)+)(?:-[\w.-]+)?\.gem\b", "ruby", |m| format!("{}@{}", &m[1], &m[2])),
             (r"/gems/([A-Za-z_][\w.-]*?)-(\d+(?:\.\w+)+)(?:-[\w.-]+)?(?:[^\w.-]|$)", "ruby", |m| format!("{}@{}", &m[1], &m[2])),
+            (r"\b_deps/([\w.+-]+)-src\b", "c", |m| m[1].to_string()),
         ];
         places.into_iter().map(|(p, provider, f)| (Regex::new(p).expect("a valid pattern"), provider, f)).collect()
     });
@@ -234,6 +241,49 @@ mod tests {
                    Error: Interface \"LoggerInterface\" not found\n\
                    Instantiated class App\\Mailer not found.";
         assert_eq!(unknown_names(php), ["StreamHandler", "LoggerInterface", "Mailer"]);
+    }
+
+    #[test]
+    fn gcc_and_clang_name_what_they_do_not_know_in_each_character_set() {
+        let gcc = "e.cpp:4:1: error: ‘Foo’ does not name a type\n\
+                   e.cpp:5:6: error: ‘Optional’ in namespace ‘std’ does not name a template type\n\
+                   e.cpp:6:13: error: 'Bar' was not declared in this scope\n\
+                   e.cpp:6:31: error: ‘struct Order’ has no member named ‘Total’\n\
+                   e.cpp:6:49: error: ‘shop::Baz’ has not been declared\n\
+                   f.c:1:1: error: unknown type name ‘Row’\n\
+                   f.c:2:34: error: implicit declaration of function ‘Quux’ [-Wimplicit-function-declaration]\n\
+                   f.c:2:50: error: ‘Nope’ undeclared (first use in this function)\n\
+                   f.c:2:24: error: storage size of ‘Known’ isn’t known";
+        assert_eq!(unknown_names(gcc), ["Foo", "Optional", "Bar", "Baz", "Nope", "Total", "Row", "Quux"]);
+        let clang = "e.cpp:4:1: error: unknown type name 'Foo'\n\
+                     e.cpp:5:6: error: no template named 'Optional' in namespace 'std'\n\
+                     e.cpp:6:31: error: no member named 'Total' in 'Order'\n\
+                     e.cpp:6:111: error: use of undeclared identifier 'Missing'; did you mean 'Known'?\n\
+                     f.c:2:34: error: call to undeclared function 'Quux'; ISO C99 and later do not support implicit function declarations";
+        assert_eq!(unknown_names(clang), ["Foo", "Optional", "Total", "Missing", "Quux"]);
+    }
+
+    #[test]
+    fn a_compiler_call_with_the_folders_of_the_system_reads_nothing_by_hand() {
+        for command in
+            ["grep -rn EVP_Digest /usr/include/openssl", "cd /w && cat build/_deps/fmt-src/include/fmt/core.h", "find /usr/include -name zlib.h", "ls /usr/local/include/"]
+        {
+            assert!(reads_by_hand(command), "{command}");
+        }
+        for command in ["g++ -I/usr/include/glib-2.0 -c a.cpp", "cmake --build build && ls build", "cat src/a.cpp; g++ -I build/_deps/fmt-src/include a.cpp", "ls /usr/lib"] {
+            assert!(!reads_by_hand(command), "{command}");
+        }
+        assert_eq!(archives("head build/_deps/json-src/a.hpp"), [("c", "json".to_string())]);
+    }
+
+    /// A header does not say which library it belongs to, so the note about the library must not name one.
+    #[test]
+    fn a_header_of_the_system_names_no_library() {
+        for command in
+            ["cat /usr/include/zlib.h", "grep x /usr/include/x86_64-linux-gnu/curl/curl.h", "ls /usr/include/linux", "head /usr/include/sys/epoll.h", "ls /usr/include/c++/14/"]
+        {
+            assert!(reads_by_hand(command) && archives(command).is_empty(), "{command}");
+        }
     }
 
     #[test]

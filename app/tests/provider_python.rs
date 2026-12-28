@@ -76,6 +76,47 @@ fn a_package_of_an_environment_has_the_version_of_its_content_or_of_its_work_tre
     }
 }
 
+/// Only a lock file says which package index a package came from.
+#[test]
+fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_its_work_tree() {
+    let uv = |registry: &str, version: &str, wheels: &str| {
+        format!("[[package]]\nname = \"Lib\"\nversion = \"{version}\"\nsource = {{ registry = \"{registry}\" }}\nwheels = [{wheels}]\n")
+    };
+    let hashed = |sum: &str| format!("{{ url = \"https://site.example/lib-1.0.whl\", hash = \"sha256:{sum}\" }},");
+    let poetry = |source: &str| format!("[[package]]\nname = \"lib\"\nversion = \"1.0\"\nfiles = [{{file = \"lib-1.0.whl\", hash = \"sha256:{SUM}\"}}]\n{source}");
+    let pylock = |index: &str, url: &str| {
+        format!("[[packages]]\nname = \"lib\"\nversion = \"1.0\"\n{index}\n[[packages.wheels]]\nurl = \"{url}\"\n[packages.wheels.hashes]\nsha256 = \"{SUM}\"\n")
+    };
+    let (pypi, wheel) = ("https://pypi.org/simple", "{ path = \"lib-1.0.whl\" },");
+    let (release, content) = (Some("1.0".to_string()), SUM.get(..12).map(|start| format!("1.0#{start}")));
+    let legacy = "[package.source]\ntype = \"legacy\"\nurl = \"http://localhost:8000/simple\"\nreference = \"local\"\n";
+    for (why, file, lock, version) in [
+        ("uv: PyPI", "uv.lock", uv(pypi, "1.0", &hashed(SUM)), release.clone()),
+        ("uv: a folder of archives", "uv.lock", uv("wheels", "1.0", wheel), None),
+        ("uv: a server", "uv.lock", uv("https://site.example/simple", "1.0", &hashed(SUM)), content.clone()),
+        ("uv: two archives, one without a checksum", "uv.lock", uv("https://site.example/simple", "1.0", &(hashed(SUM) + wheel)), None),
+        ("uv: a server for this version, and PyPI for another one", "uv.lock", uv("https://site.example/simple", "1.0", &hashed(SUM)) + &uv(pypi, "2.0", ""), content.clone()),
+        ("uv: an environment that is older than the lock file", "uv.lock", uv("https://site.example/simple", "2.0", &hashed(SUM)), None),
+        ("uv: PyPI and a folder", "uv.lock", uv(pypi, "1.0", "") + &uv("wheels", "1.0", wheel), None),
+        ("Poetry: PyPI", "poetry.lock", poetry(""), release.clone()),
+        ("Poetry: a server", "poetry.lock", poetry(legacy), content.clone()),
+        ("pylock.toml of uv", "pylock.toml", pylock("index = \"http://localhost:8000/simple\"", "https://files.pythonhosted.org/lib-1.0.whl"), content.clone()),
+        ("pylock.toml of pip: PyPI", "pylock.toml", pylock("", "https://files.pythonhosted.org/packages/lib-1.0.whl"), release),
+        ("pylock.toml of pip: a server", "pylock.toml", pylock("", "http://localhost:8000/simple/lib-1.0.whl"), content),
+    ] {
+        let found = [folder(), folder()].map(|tree| {
+            tree.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"lib\"]\n");
+            tree.file(file, &lock);
+            tree.file(".venv/pyvenv.cfg", "version = 3.13.1\n");
+            install(&tree.0.join(".venv/lib/python3.13/site-packages"), None);
+            library(&call(&tree, &folder(), &["list"], &[]))
+        });
+        assert_eq!(found.each_ref().map(|l| l["of_tree"] == true), [version.is_none(); 2], "{why}: {found:?}");
+        assert_eq!(found[0]["version"] != found[1]["version"], version.is_none(), "{why}: {found:?}");
+        assert!(version.is_none_or(|version| found[0]["version"] == version), "{why}: {found:?}");
+    }
+}
+
 /// All work trees of a repository read the saved answer of the build.
 #[test]
 fn a_local_package_that_the_build_of_one_work_tree_reports_is_missing_in_another_one() {

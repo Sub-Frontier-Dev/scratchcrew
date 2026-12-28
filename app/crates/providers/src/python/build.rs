@@ -10,7 +10,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::installed::{self, Direct, Metadata, Package, Project};
+use super::installed::{self, Direct, Metadata, Package};
+use super::locks::Project;
 use super::{library, modules, plain, safe};
 use crate::{Place, build_image, files, tool};
 use scratchcrew_index::index::provider::Library;
@@ -195,13 +196,9 @@ fn packages(reported: Vec<Reported>, project: &Project) -> Vec<Package> {
     reported
         .into_iter()
         .filter(usable)
-        .map(|r| Package {
-            name: plain(&r.metadata.name),
-            version: r.metadata.version.clone(),
-            exact: project.exact(&r.metadata.version, r.direct_url.as_ref()),
-            info: r.metadata_location,
-            parts: None,
-            about: r.metadata,
+        .map(|r| {
+            let (name, version) = (r.metadata.name.clone(), r.metadata.version.clone());
+            Package::new(project, &version, r.metadata_location, r.metadata, &name, r.direct_url.as_ref())
         })
         .collect()
 }
@@ -254,7 +251,7 @@ mod tests {
     const SAMPLE: &str = include_str!("../../../../tests/data/pip-inspect.json");
 
     fn nowhere() -> Project<'static> {
-        Project { tree: Path::new("/w"), locks: String::new() }
+        Project::bare(Path::new("/w"))
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 mod build;
 mod installed;
+mod locks;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,8 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use self::build::Seen;
-use self::installed::{Package, Project};
+use self::installed::Package;
+use self::locks::{LOCKS, Project};
 use super::exact::Exact;
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
@@ -164,14 +166,6 @@ fn library(name: &str, version: &Exact) -> Library {
     }
 }
 
-const LOCKS: [&str; 3] = ["uv.lock", "poetry.lock", "pylock.toml"];
-
-/// What tells the content of the installed packages of a work tree.
-fn project(tree: &Path) -> Result<Project<'_>> {
-    let locks = files::find(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || n == "Pipfile.lock" || is_requirements(n))?;
-    Ok(Project { tree, locks: locks.iter().map(|path| files::text(path)).collect::<Result<_>>()? })
-}
-
 /// The version that a lock file or a requirements file pins.
 fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
     for path in files::find(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
@@ -182,11 +176,8 @@ fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
             }
             continue;
         }
-        let table = files::toml(&path);
-        let packages = ["package", "packages"].into_iter().filter_map(|k| table.get(k)?.as_array()).flatten();
-        let field = |package: &Value, name: &str| package.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
-        if let Some(version) = packages.filter(|p| plain(&field(p, "name")) == wanted).map(|p| field(p, "version")).find(|v| safe(v)) {
-            return Ok(Some(version));
+        if let Some(package) = locks::packages(&path).into_iter().find(|package| plain(&package.name) == wanted && safe(&package.version)) {
+            return Ok(Some(package.version));
         }
     }
     Ok(None)
@@ -259,12 +250,12 @@ fn wheel_modules(archive: &Path) -> Result<Vec<String>> {
 /// The packages of `.venv`, else those that the last build reported. None for a `.venv` without packages.
 fn known(at: &Place) -> Result<Option<Seen>> {
     let Some(environment) = Environment::of(&at.tree) else { return Ok(Some(Seen::saved(at))) };
-    environment.lib.map(|lib| Ok(Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &project(&at.tree)?)))).transpose()
+    environment.lib.map(|lib| Ok(Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &Project::of(&at.tree)?)))).transpose()
 }
 
 /// The packages that the build reports, for a project without `.venv`.
 fn from_build(at: &Place, wanted: &BTreeSet<String>) -> Result<Vec<Library>> {
-    let seen = Seen::of(at, &project(&at.tree)?)?;
+    let seen = Seen::of(at, &Project::of(&at.tree)?)?;
     if seen.packages.is_empty() {
         let missing = match &seen.failed {
             Some(why) => format!("no .venv in the repository, and the build lists no packages: {why}"),
@@ -293,7 +284,7 @@ impl Provider for Python {
         let wanted = named(&manifests)?;
         let Some(environment) = Environment::of(&at.tree) else { return from_build(at, &wanted) };
         let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
-        let seen = Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &project(&at.tree)?));
+        let seen = Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &Project::of(&at.tree)?));
         let mut found = vec![environment.standard_library(lib)?];
         for package in &seen.packages {
             found.push(seen.library(&at.tree, package, wanted.contains(&package.name))?);

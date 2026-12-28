@@ -8,8 +8,9 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::locks::Project;
 use super::{plain, required_name};
-use crate::exact::{Exact, is_digest};
+use crate::exact::Exact;
 use crate::files;
 
 /// A package in a folder of packages.
@@ -28,6 +29,15 @@ pub(super) struct Package {
     pub(super) about: Metadata,
 }
 
+impl Package {
+    /// The package with the metadata in `info`, without its entries. `direct` is its `direct_url.json`.
+    pub(super) fn new(project: &Project, version: &str, info: PathBuf, about: Metadata, name: &str, direct: Option<&Direct>) -> Package {
+        let name = plain(name);
+        let exact = project.exact(&name, version, direct);
+        Package { exact, name, version: version.into(), info, parts: None, about }
+    }
+}
+
 /// `direct_url.json` in the metadata of a package. An installer writes it only for a package that did
 /// not come from a package index: one from an address, a repository or a folder.
 #[derive(Default, Deserialize)]
@@ -36,6 +46,17 @@ pub(super) struct Direct {
     url: String,
     vcs_info: Vcs,
     archive_info: Archive,
+}
+
+impl Direct {
+    pub(super) fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The commit or the checksum of the package.
+    pub(super) fn content(&self) -> Option<&str> {
+        self.vcs_info.commit_id.as_ref().or_else(|| self.archive_info.hashes.get("sha256")).map(String::as_str)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -48,23 +69,6 @@ struct Vcs {
 #[serde(default)]
 struct Archive {
     hashes: BTreeMap<String, String>,
-}
-
-/// What tells the content of an installed package: its work tree, and the text of the lock files there.
-pub(super) struct Project<'a> {
-    pub(super) tree: &'a Path,
-    pub(super) locks: String,
-}
-
-impl Project<'_> {
-    /// The version of a package. A commit or a checksum counts only if a lock file names it, because
-    /// another work tree sees the lock files and not the installed package.
-    pub(super) fn exact(&self, version: &str, direct: Option<&Direct>) -> Exact {
-        let Some(direct) = direct else { return Exact::release(version) };
-        let content = direct.vcs_info.commit_id.as_ref().or_else(|| direct.archive_info.hashes.get("sha256"));
-        let named = content.filter(|content| is_digest(content) && self.locks.contains(content.as_str()));
-        Exact::marked(version, named.map(String::as_str), &direct.url, self.tree)
-    }
 }
 
 /// The fields of the metadata of a package that the provider reads, with the names that `pip inspect`
@@ -124,8 +128,7 @@ pub(super) fn installed(site: &Path, project: &Project) -> Vec<Package> {
         let record = files::text(&info.join("RECORD")).unwrap_or_default();
         // A file that cannot be read still says that the package came from no index.
         let direct = files::text(&info.join("direct_url.json")).ok().map(|t| serde_json::from_str::<Direct>(&t).unwrap_or_default());
-        let package = Package { name: plain(name), version: version.into(), exact: project.exact(version, direct.as_ref()), info, parts: None, about };
-        Some((package, Some(owned(&record))))
+        Some((Package::new(project, version, info.clone(), about, name, direct.as_ref()), Some(owned(&record))))
     };
     with_parts(files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect())
 }
@@ -246,7 +249,7 @@ mod tests {
         site.file("six-1.17.0.dist-info/METADATA", "Name: six\nVersion: 1.17.0\n");
         site.file("six.py", "");
         site.file("bare-1.0.dist-info/METADATA", "Name: bare\n");
-        let found = installed(&site.0, &Project { tree: Path::new("/w"), locks: String::new() });
+        let found = installed(&site.0, &Project::of(&site.0).unwrap());
         let shown: Vec<(&str, &str, Option<Vec<PathBuf>>)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.parts.clone())).collect();
         assert_eq!(shown, [("bare", "1.0", Some(Vec::new())), ("six", "1.17.0", Some(paths(&["six.py"])))]);
     }

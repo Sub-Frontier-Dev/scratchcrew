@@ -130,7 +130,7 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
 /// `closed`, the build runs offline, and a build that must download first does not run.
 fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> Result<(Option<Build>, Option<String>)> {
     let Some(tool) = Tool::of(folder) else { return Ok((saved, None)) };
-    if matches!(&saved, Some(build) if build.is_current(folder)?) {
+    if matches!(&saved, Some(build) if build.is_current(folder, closed)?) {
         return Ok((saved, None));
     }
     let why = match (Build::failed(folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {
@@ -300,11 +300,12 @@ impl Provider for Jvm {
         }
         let build = Build::saved(at)?;
         let short = fields.get(..fields.len().min(2)).unwrap_or_default().join(":");
-        // No repository is asked for a module: its name is private.
-        if build.iter().flat_map(|b| &b.modules).any(|module| module.is_meant_by(&short)) {
-            bail!("{short} is a module of this project. Its code is in the repository, and it is no library of the index.");
-        }
         let hits = known(at, build.as_ref(), &short)?;
+        // No repository is asked for a module by its name alone: the name is private. A library
+        // of the build can have the same name, and a version asks for a published library.
+        if hits.is_empty() && version.is_none() && build.iter().flat_map(|b| &b.modules).any(|module| module.is_meant_by(&short)) {
+            bail!("{short} is a module of this project. Its code is in the repository. For a published library with that name, give group:artifact:version.");
+        }
         let mut places = Repositories::of(at)?;
         let mut version = version.map(String::from);
         let (group, artifact) = match (&fields[..], hits.first()) {

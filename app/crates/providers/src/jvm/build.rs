@@ -118,6 +118,8 @@ pub(crate) struct Build {
     /// The libraries that the platforms of the build manage.
     #[serde(deserialize_with = "managed")]
     pub managed: BTreeSet<Coordinate>,
+    /// The build tool ran offline, so the build can lack what a download brings.
+    offline: bool,
 }
 
 /// An older scratchcrew wrote a library as `group:artifact:version`.
@@ -168,9 +170,10 @@ impl Build {
         Ok(self.stamp == stamp(root)?)
     }
 
-    /// True if a new build would tell the same: same build files, and the archives are still there.
-    pub(crate) fn is_current(&self, root: &Path) -> Result<bool> {
-        Ok(self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
+    /// True if a new build would tell the same: same build files, the archives are still there,
+    /// and no build with downloads can tell more. `closed`: the way to the web is closed now.
+    pub(crate) fn is_current(&self, root: &Path, closed: bool) -> Result<bool> {
+        Ok((closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
     }
 
     fn failure_file(at: &Place) -> PathBuf {
@@ -203,7 +206,7 @@ impl Build {
             Tool::Gradle => gradle(folder, &at.state, offline)?,
             Tool::Maven => maven(folder, &at.state, offline)?,
         };
-        let build = Build { stamp, ..made };
+        let build = Build { stamp, offline, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
         scratchcrew_base::shared_files::remove_mark(Build::failure_file(at))?;
@@ -230,12 +233,6 @@ pub(super) fn first_download(tool: Tool, folder: &Path) -> Result<Option<String>
     }
 }
 
-/// The first lines of what a build tool printed, for an error.
-fn first_lines(done: &std::process::Output) -> String {
-    let lines = tool::lines(done);
-    lines.get(..lines.len().min(12)).unwrap_or_default().join("\n")
-}
-
 /// Run the wrapper of the project, else `program`. Gives the program that ran and its answer.
 fn ran(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<(PathBuf, std::process::Output)> {
     let program = wrapper(tool, folder).unwrap_or(program);
@@ -247,7 +244,8 @@ fn ran(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Res
 fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
     let (program, done) = ran(tool, folder, program, arguments)?;
     if !done.status.success() {
-        bail!("{} failed:\n{}", program.display(), first_lines(&done));
+        let lines = tool::lines(&done);
+        bail!("{} failed:\n{}", program.display(), lines.get(..lines.len().min(12)).unwrap_or_default().join("\n"));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
@@ -302,30 +300,35 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     if tree.exists() {
         std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
     }
-    // A Maven before 3.9 does not read MAVEN_ARGS, where the room of a worker names the repository.
-    let repository = maven::named_store().map(|store| format!("-Dmaven.repo.local={}", store.display()));
+    // Maven gets the repository that the provider reads. Its own choice can be another one: a
+    // settings file can name one, and a Maven before 3.9 does not read MAVEN_ARGS.
+    let store = maven::store()?;
+    let repository = format!("-Dmaven.repo.local={}", store.display());
     let call = |first: &[&str], goal: &str, options: &[&str]| -> Vec<String> {
         let offline: &[&str] = if offline { &["-o"] } else { &[] };
         let goal = format!("{DEPENDENCY_PLUGIN}:{goal}");
         // One thread: the modules write one after the other into the file of the trees.
-        let common = offline.iter().chain(&["-B", "-q", "-T", "1"]).chain(first).copied().chain(repository.as_deref());
+        let common = offline.iter().chain(&["-B", "-q", "-T", "1"]).chain(first).copied().chain([repository.as_str()]);
         common.chain([goal.as_str()]).chain(options.iter().copied()).map(String::from).collect()
     };
     let file = format!("-DoutputFile={}", tree.display());
     tell(Tool::Maven, folder, program.clone(), &call(&[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))?;
+    // Each module writes its tree, also one without libraries.
+    let text = files::text(&tree).context("Maven wrote no file with the trees of its modules")?;
+    let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;
     tell(Tool::Maven, folder, program.clone(), &call(&[], "collect", &["-Dclassifier=sources"]))?;
     // Maven resolves the compiled archives of a module only together with the modules that it
     // needs, and it has those only after a build of the project. It downloads the other archives
     // before it fails for such a module. So its status says nothing, and the archives do.
     let (program, done) = ran(Tool::Maven, folder, program, &call(&["--fail-never"], "resolve", &[]))?;
-    let store = maven::store()?;
-    let text = if tree.is_file() { files::text(&tree)? } else { String::new() };
-    let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;
     let file = |at: &Coordinate, end: &str| Some(maven::path(&store, at, end)).filter(|p| p.is_file());
-    let lost: Vec<&Coordinate> = trees.libraries.iter().filter(|(at, told)| told.jar && file(at, ".jar").is_none()).map(|(at, _)| at).collect();
+    let lost = trees.lost(|at, end| file(at, end).is_some());
     if let Some(first) = lost.first() {
         let more = if lost.len() > 1 { format!(" and of {} more libraries", lost.len() - 1) } else { String::new() };
-        bail!("{} got no archive of {first}{more}:\n{}", program.display(), first_lines(&done));
+        // What Maven said about this library. Its other lines are about the modules of the project.
+        let name = format!("{}:{}:", first.group, first.artifact);
+        let said: Vec<String> = tool::lines(&done).into_iter().filter(|line| line.contains(&name)).take(3).collect();
+        bail!("{} got no archive of {first}{more} into {}\n{}", program.display(), store.display(), said.join("\n"));
     }
     let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone() };
     let libraries = trees.libraries.iter().map(of).collect();
@@ -396,6 +399,12 @@ impl Trees {
         }
         Ok(Trees { modules, libraries })
     }
+
+    /// The libraries that the download did not bring: a module uses the plain archive, and the
+    /// repository `has` neither that archive nor the sources archive. The index works with either.
+    fn lost(&self, has: impl Fn(&Coordinate, &str) -> bool) -> Vec<&Coordinate> {
+        self.libraries.iter().filter(|(at, told)| told.jar && !has(at, ".jar") && !has(at, "-sources.jar")).map(|(at, _)| at).collect()
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +421,27 @@ mod tests {
         assert_eq!((build.jdk, platforms.len(), build.libraries.len()), (Some("/jdk".into()), 1, 1));
         let core = &build.libraries[0];
         assert_eq!((core.direct, core.sources.clone(), core.binary.clone()), (true, Some("/core-sources.jar".into()), Some("/core.jar".into())));
+    }
+
+    #[test]
+    fn a_build_that_ran_offline_is_made_anew_once_the_way_to_the_web_is_open() {
+        let root = scratchcrew_testing::Folder::new("scratchcrew-jvm-build");
+        root.file("pom.xml", "<project></project>");
+        let archive = root.file("store/a.jar", "jar");
+        let build = |offline: bool| Build {
+            stamp: stamp(&root.0).unwrap(),
+            offline,
+            libraries: vec![Artifact { binary: Some(archive.clone()), ..Default::default() }],
+            ..Default::default()
+        };
+        for (offline, closed, current) in [(false, false, true), (false, true, true), (true, true, true), (true, false, false)] {
+            assert_eq!(build(offline).is_current(&root.0, closed).unwrap(), current, "offline {offline}, closed {closed}");
+        }
+        let gone = Build { libraries: vec![Artifact { sources: Some(root.0.join("store/gone.jar")), ..Default::default() }], ..build(false) };
+        assert!(!gone.is_current(&root.0, false).unwrap());
+        let before = build(false);
+        root.file("pom.xml", "<project><name>changed</name></project>");
+        assert!(!before.is_current(&root.0, false).unwrap(), "the build files changed");
     }
 
     #[test]
@@ -440,18 +470,29 @@ mod tests {
         let lib = node(
             "io.demo",
             "lib",
-            &[leaf("org.one", "core", "3.14.0"), other("bom", "pom", ""), other("native", "jar", "linux-x86_64"), other("tests", "test-jar", "tests"), of_project],
+            &[
+                leaf("org.one", "core", "3.14.0"),
+                other("bom", "pom", ""),
+                other("native", "jar", "linux-x86_64"),
+                other("epoll", "jar", "linux-x86_64"),
+                other("tests", "test-jar", "tests"),
+                of_project,
+            ],
         );
-        let guava = node("org.two", "guava", &[leaf("org.two", "failureaccess", "1.0.2"), leaf("..", "bad", "1"), other("native", "jar", "")]);
+        let guava = node("org.two", "guava", &[leaf("org.two", "failureaccess", "1.0.2"), leaf("..", "bad", "1"), other("native", "jar", ""), leaf("io.demo", "lib", "0.9")]);
         let app = node("io.demo", "app", &[node("io.demo", "lib", &[leaf("org.one", "core", "3.15.0")]), guava, leaf("org.two", "failureaccess", "1.0.2")]);
         let trees = Trees::read(&[parent, lib, app].join("\n")).unwrap();
         assert_eq!(trees.modules.iter().map(Coordinate::to_string).collect::<Vec<_>>(), ["io.demo:app:1", "io.demo:lib:1", "io.demo:parent:1"]);
         let told: Vec<(String, bool, bool)> = trees.libraries.iter().map(|(at, told)| (at.to_string(), told.direct, told.jar)).collect();
         let expected = [
+            // A published version of a module is a library. The module itself, at its own version, is none.
+            ("io.demo:lib:0.9", false, true),
             // Two modules resolve `core` at two versions: direct for lib, and through lib for app.
             ("org.one:core:3.14.0", true, true),
             ("org.one:core:3.15.0", false, true),
             ("org.three:bom:2", true, false),
+            // Only with a classifier: its file has another name.
+            ("org.three:epoll:2", true, false),
             ("org.three:local:2", true, false),
             // With a classifier in one place and plain in another: its plain archive counts.
             ("org.three:native:2", true, true),
@@ -461,6 +502,12 @@ mod tests {
             ("org.two:guava:1", true, true),
         ];
         assert_eq!(told, expected.map(|(at, direct, jar)| (at.to_string(), direct, jar)));
+        // Lost is a library whose plain archive a module uses, and that has neither that archive nor its sources.
+        let lost = |held: &[&str]| -> Vec<String> { trees.lost(|at, end| held.contains(&format!("{}{end}", at.artifact).as_str())).iter().map(|at| at.to_string()).collect() };
+        let plain = ["io.demo:lib:0.9", "org.one:core:3.14.0", "org.one:core:3.15.0", "org.three:native:2", "org.two:failureaccess:1.0.2", "org.two:guava:1"];
+        assert_eq!(lost(&[]), plain);
+        assert_eq!(lost(&["lib.jar", "core-sources.jar", "native.jar", "failureaccess.jar", "failureaccess-sources.jar"]), ["org.two:guava:1"]);
+        assert!(lost(&["lib.jar", "core.jar", "native-sources.jar", "failureaccess.jar", "guava.jar"]).is_empty());
         assert!(Trees::read("").unwrap().libraries.is_empty(), "a build without modules writes no tree");
         let close = r#"{"groupId":"a","artifactId":"b","version":"1","children":[{"groupId":"c","artifactId":"d","version":"1"}]}{"groupId":"a","artifactId":"c","version":"1"}"#;
         assert_eq!(Trees::read(close).unwrap().libraries.len(), 1, "no space between two trees");

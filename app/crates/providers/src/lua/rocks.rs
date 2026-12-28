@@ -116,6 +116,8 @@ pub(super) struct Modules {
     /// The Lua files below it.
     pub(super) lua: Vec<PathBuf>,
     pub(super) has_compiled: bool,
+    /// LuaRocks renamed one of the files, so its path does not give the name of the module.
+    pub(super) has_renamed: bool,
 }
 
 const ROCKS: &str = "lib/luarocks";
@@ -203,8 +205,9 @@ impl Installed {
             collect(table, Path::new(""), &mut lua);
         }
         let folder = self.tree.modules();
-        let lua = lua.iter().filter_map(|file| [self.beside(file), file.clone()].into_iter().find(|f| folder.join(f).is_file())).collect();
-        Ok(Modules { folder, lua, has_compiled: manifest.table("lib").is_some_and(|lib| !lib.named.is_empty()) })
+        let present: Vec<PathBuf> = lua.iter().filter_map(|file| [self.beside(file), file.clone()].into_iter().find(|f| folder.join(f).is_file())).collect();
+        let has_renamed = present.iter().any(|file| !lua.contains(file));
+        Ok(Modules { folder, lua: present, has_renamed, has_compiled: manifest.table("lib").is_some_and(|lib| !lib.named.is_empty()) })
     }
 
     /// The place of a module file while another rock, or another version of this one, has the file of

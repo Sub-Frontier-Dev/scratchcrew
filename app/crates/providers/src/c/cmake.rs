@@ -388,11 +388,16 @@ mod tests {
             let shown: Vec<_> = found.iter().map(|f| (f.name.as_str(), f.source.strip_prefix(&root.0).unwrap().to_str().unwrap(), f.library().name)).collect();
             assert_eq!(shown, [("fmt", source, "a/fmt".to_string())], "{why}");
         }
+    }
+
+    #[test]
+    fn a_patched_or_a_given_folder_has_content_that_no_build_file_fixes() {
+        let root = scratchcrew_testing::Folder::new("c-given");
+        let at = root.0.display().to_string();
         root.file("fixes/a.patch", "");
-        root.file("build/CMakeCache.txt", &cache("build/_deps", &cpm));
         root.file("cpm/fmt/2622/fmt.h", "");
-        scratchcrew_base::shared_files::remove_tree(&root.0.join("build/CMakeFiles")).unwrap_or_default();
-        let call = format!("CPMAddPackage(NAME fmt URL {zip} PATCH_COMMAND patch -i ${{CMAKE_SOURCE_DIR}}/fixes/a.patch)");
+        root.file("build/CMakeCache.txt", &format!("CPM_PACKAGES:INTERNAL=fmt\nCPM_PACKAGE_fmt_SOURCE_DIR:INTERNAL={at}/cpm/fmt/2622\nCPM_PACKAGE_fmt_VERSION:INTERNAL=9.1.0\n"));
+        let call = "CPMAddPackage(NAME fmt URL https://github.com/a/fmt/archive/9.1.0.zip PATCH_COMMAND patch -i ${CMAKE_SOURCE_DIR}/fixes/a.patch)".to_string();
         let found = of_cmake(&root.0.join("build"), &texts(&root.0, &[call])).unwrap();
         assert_eq!(
             (found[0].is_fixed, found[0].inputs.paths.iter().collect::<Vec<_>>()),
@@ -400,7 +405,7 @@ mod tests {
             "a patch of a library in the cache of CPM"
         );
         root.file("mine/fmt.h", "");
-        root.file("build/CMakeCache.txt", &cache("build/_deps", &format!("{used}{at}/mine")));
+        root.file("build/CMakeCache.txt", &format!("FETCHCONTENT_SOURCE_DIR_FMT:PATH={at}/mine\n"));
         let found = of_cmake(&root.0.join("build"), &texts(&root.0, &[])).unwrap();
         assert!(found[0].source.ends_with("mine") && !found[0].is_fixed, "a folder that the person who builds gave");
     }

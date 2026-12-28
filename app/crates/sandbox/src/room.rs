@@ -69,6 +69,11 @@ impl Folders {
         self.root.join("kotlin")
     }
 
+    /// The local repository of Maven that all workers share.
+    pub fn maven(&self) -> PathBuf {
+        self.workers().join("m2")
+    }
+
     /// The folder that the workers share in place of `entry` of ~/.cargo, `registry` or `git`. It
     /// lies outside `workers`, as a command could swap a folder there for a link.
     pub fn cargo(&self, entry: &str) -> PathBuf {
@@ -93,6 +98,15 @@ impl Folders {
 fn kotlin_of_user(home: &Path) -> PathBuf {
     home.join(".local/share/kotlin")
 }
+
+/// The folder in a local repository of Maven for what builds install themselves, with a folder
+/// for each room in it.
+const MAVEN_INSTALLED: &str = "installed";
+
+/// The starts of the names of the options of Maven that keep what a build installs apart from
+/// the downloads. Maven 3.9 knows only the first. Maven 3.10 knows both, and names the first as
+/// one that it will drop.
+const MAVEN_SPLIT: [&str; 2] = ["aether.enhancedLocalRepository", "aether.lrm.enhanced"];
 
 /// The most characters of the name of a work tree in the name of its room.
 const NAME_CHARS: usize = 16;
@@ -146,7 +160,7 @@ impl Room {
             return Room::make(folders, home, work);
         }
         let layout = Layout::new(&folders.root);
-        for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.workers().join("m2"), folders.kotlin(), kotlin_of_user(home)] {
+        for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.maven(), folders.kotlin(), kotlin_of_user(home)] {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
         Room::bare(folders, work)
@@ -217,6 +231,32 @@ impl Room {
         self.folder().join(format!("{}-seed", cache.name))
     }
 
+    /// The options of Maven for the commands of this room, with the repository that all workers share.
+    fn maven_options(&self, repository: &Path) -> String {
+        // Maven locks the shared repository by locks of files, which reach across the network of
+        // each worker. Its default locks hold only in one process.
+        let locks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav";
+        // What a build installs itself gets a folder of this room. At the top of the repository,
+        // the build of another worker would take it as a library, in place of the code of its
+        // own work tree. The downloads stay at the top. The folder is named from the repository,
+        // so it also fits a repository that a command names itself.
+        let own = Room::maven_installed(self.folder()).map(|installed| {
+            let options = |name| format!("-D{name}.split=true -D{name}.remotePrefix=. -D{name}.localPrefix={}", installed.display());
+            MAVEN_SPLIT.map(options).join(" ")
+        });
+        let shared = format!("-Dmaven.repo.local={} {locks}", repository.display());
+        std::iter::once(shared).chain(own).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The folder of the room `folder` in a local repository of Maven, from that repository. Its
+    /// name is the random part of the name of the room, which has no space: Maven splits its
+    /// options at spaces. None for a name without such a part, which all such rooms would share.
+    fn maven_installed(folder: &Path) -> Option<PathBuf> {
+        let name = folder.file_name()?.to_string_lossy().into_owned();
+        let id: String = name.rsplit('.').next()?.chars().filter(char::is_ascii_alphanumeric).collect();
+        (!id.is_empty()).then(|| Path::new(MAVEN_INSTALLED).join(id))
+    }
+
     /// The variables of the commands of a worker in this room. `inherited` gives a variable of the
     /// caller, whose options the commands keep.
     pub fn variables(&self, folders: &Folders, home: &Path, inherited: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
@@ -232,10 +272,7 @@ impl Room {
         ];
         vars.extend(CACHES.iter().map(|(name, folder)| (name.to_string(), workers.join(folder).display().to_string())));
         let with = |name: &str, option: String| (name.to_string(), format!("{} {option}", inherited(name).unwrap_or_default()));
-        // Maven shares its repository and locks it by locks of files, which reach across the
-        // network of each worker. Its default locks hold only in one process.
-        let locks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav";
-        vars.push(with("MAVEN_ARGS", format!("-Dmaven.repo.local={} {locks}", workers.join("m2").display())));
+        vars.push(with("MAVEN_ARGS", self.maven_options(&folders.maven())));
         // The daemons of Gradle belong to each worker too: "gradle --stop" of one worker stops only
         // the daemons of that worker. The commands see the room only at /tmp.
         vars.extend(OWN_CACHES.iter().map(|c| (c.variable.to_string(), c.place_for_commands())));
@@ -264,6 +301,16 @@ impl Room {
                 eprintln!("scratchcrew: the {} cache of {} is no snapshot for the next workers: {e:#}", cache.name, room.folder().display());
             }
         }
+        // What the builds of the room installed in the shared repository of Maven goes with it. A
+        // command can write there, so a link in place of a folder stays.
+        let is_folder = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+        if let Some(installed) = Room::maven_installed(&folder).map(|installed| folders.maven().join(installed))
+            && is_folder(&folders.maven().join(MAVEN_INSTALLED))
+            && is_folder(&installed)
+            && let Err(e) = scratchcrew_base::shared_files::remove_tree(&installed)
+        {
+            eprintln!("scratchcrew: cannot remove {}: {e:#}", installed.display());
+        }
         scratchcrew_base::shared_files::remove_tree(&folder).with_context(|| format!("cannot remove {}", folder.display()))
     }
 }
@@ -290,6 +337,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_maven_installs_has_a_folder_for_each_room_that_goes_with_the_room() {
+        let root = Folder::new("scratchcrew-room-maven");
+        let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
+        let options = |room: &Room| room.variables(&folders, &home, |_| None).into_iter().find(|(name, _)| name == "MAVEN_ARGS").unwrap().1;
+        let make = |work: &str| Room::for_call(&folders, &home, Path::new(work), false).unwrap();
+        // Each room has its own folder, also two rooms of one work tree. A name of a work tree
+        // with a space adds no word to the options, which Maven splits at spaces.
+        let (first, second, spaced) = (make("/w/coder-x"), make("/w/coder-x"), make("/w/my tree"));
+        assert_ne!(options(&first), options(&second));
+        assert_eq!(options(&spaced).split_whitespace().count(), 9, "{}", options(&spaced));
+        let named = |folder: &str| Room::maven_installed(Path::new(folder));
+        assert_eq!(named("/r/my room.ab12"), Some(PathBuf::from("installed/ab12")));
+        // A name without a part that tells rooms apart gives no folder, as all such rooms would share it.
+        assert_eq!([named("/r/foo."), named("/r/work.\u{2026}"), named("/")], [None, None, None]);
+        // The folder goes with its room, and that of another room stays.
+        let installed = |room: &Room| folders.maven().join(Room::maven_installed(room.folder()).unwrap());
+        for room in [&first, &second, &spaced] {
+            std::fs::create_dir_all(installed(room).join("g/a/1")).unwrap();
+        }
+        Room::remove(&folders, &second.tmp).unwrap();
+        assert!(!installed(&second).exists() && installed(&first).join("g/a/1").is_dir() && installed(&spaced).join("g/a/1").is_dir());
+        // A room without such a part in its name removes nothing in the repository.
+        let nameless = folders.rooms().join("foo.");
+        std::fs::create_dir_all(nameless.join("tmp")).unwrap();
+        Room::remove(&folders, &nameless.join("tmp")).unwrap();
+        assert!(!nameless.exists() && installed(&first).join("g/a/1").is_dir());
+        // A command can write the repository. Where it left a link in place of the folder of all
+        // rooms, the folder that the link leads to keeps its files.
+        let (all, kept) = (folders.maven().join(MAVEN_INSTALLED), root.join("kept"));
+        std::fs::rename(&all, &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &all).unwrap();
+        Room::remove(&folders, &spaced.tmp).unwrap();
+        assert!(!spaced.folder().exists() && kept.join(installed(&spaced).file_name().unwrap()).join("g/a/1").is_dir(), "a link is not followed");
+        // A room without anything installed goes as before.
+        std::fs::remove_file(&all).unwrap();
+        Room::remove(&folders, &first.tmp).unwrap();
+        assert!(!first.folder().exists());
+    }
+
+    #[test]
     fn a_room_is_made_with_its_variables_and_removed_only_in_its_place() {
         let root = Folder::new("scratchcrew-room");
         let (folders, home) = (Folders::new(&root.join("cache")), root.join("home"));
@@ -309,9 +396,17 @@ pub(crate) mod tests {
         // own, so each worker gets a home of its own. Maven locks its shared repository by files.
         assert_eq!(vars["GRADLE_USER_HOME"], "/tmp/gradle-home");
         assert_eq!(vars["GRADLE_OPTS"], "-Xmx1g -Dorg.gradle.daemon.registry.base=/tmp/gradle-daemons", "the options of the caller stay");
+        // What a Maven build installs itself goes into a folder of the room in the repository,
+        // and the downloads stay at the top of that repository.
+        let id = room.folder().file_name().unwrap().to_string_lossy().rsplit('.').next().unwrap().to_string();
+        assert!(id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
         assert_eq!(
             vars["MAVEN_ARGS"],
-            format!(" -Dmaven.repo.local={cache}/workers/m2 -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")
+            format!(
+                " -Dmaven.repo.local={cache}/workers/m2 -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav \
+                 -Daether.enhancedLocalRepository.split=true -Daether.enhancedLocalRepository.remotePrefix=. -Daether.enhancedLocalRepository.localPrefix=installed/{id} \
+                 -Daether.lrm.enhanced.split=true -Daether.lrm.enhanced.remotePrefix=. -Daether.lrm.enhanced.localPrefix=installed/{id}"
+            )
         );
         let beside = root.join("cache/elsewhere/tmp");
         std::fs::create_dir_all(&beside).unwrap();

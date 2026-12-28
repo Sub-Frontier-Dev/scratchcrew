@@ -77,6 +77,10 @@ rm "$room_home/.cargo"
 room_scratchcrew() { HOME="$fake" SCRATCHCREW_CACHE_DIR="$fake/.cache/scratchcrew" "$scratchcrew" sandbox room "$@"; }
 made=$(room_scratchcrew make "$fake/work")
 room_env=$(room_scratchcrew env "$made" -- env)
+repository=$(sed -n 's/^MAVEN_ARGS=.*-Dmaven.repo.local=\([^ ]*\).*/\1/p' <<<"$room_env")
+installed=$(sed -n 's/^MAVEN_ARGS=.*-Daether.enhancedLocalRepository.localPrefix=\([^ ]*\).*/\1/p' <<<"$room_env")
+[ "$repository" = "$fake/.cache/scratchcrew/workers/m2" ] && [[ $installed == installed/?* ]] || fail "what Maven installs has no folder of the room: $room_env"
+mkdir -p "$repository/$installed/g/a"
 room_scratchcrew remove "$made"
 [ ! -e "$made" ] || fail "a room stays after its removal: $made"
 registry=$(sed -n 's/^GRADLE_OPTS=.*-Dorg.gradle.daemon.registry.base=//p' <<<"$room_env")
@@ -85,6 +89,16 @@ out=$(box writes "mkdir -p '$registry' && echo registry-made" SCRATCHCREW_SANDBO
 grep -q registry-made <<<"$out" || fail "a command cannot make the registry of Gradle daemons: $out"
 grep -qx "GRADLE_USER_HOME=/tmp/gradle-home" <<<"$room_env" || fail "the Gradle home is not the own one of the worker: $room_env"
 grep -q "^MAVEN_ARGS=.*-Daether.syncContext.named.factory=file-lock" <<<"$room_env" || fail "Maven does not lock its shared repository by files: $room_env"
+# What a Maven build installs itself gets a folder of its room in the repository, which goes with
+# the room. A command can write there, also in a repository that it names itself.
+[ ! -e "$repository/$installed" ] || fail "the folder of a room in the repository of Maven stays after the room: $repository/$installed"
+own_env=$(room_scratchcrew env "$tmp" -- env)
+own=$(sed -n 's/^MAVEN_ARGS=.*-Daether.enhancedLocalRepository.localPrefix=\([^ ]*\).*/\1/p' <<<"$own_env")
+[[ $own == installed/?* ]] && [ "$own" != "$installed" ] || fail "two rooms share one folder for what Maven installs: $own"
+out=$(box writes "for r in '$repository' /tmp/m2 m2-in-work; do mkdir -p \$r/$own/g/a && echo made-\$r; done")
+[ "$(grep -c '^made-' <<<"$out")" = 3 ] || fail "a command cannot write what Maven installs: $out"
+[ -d "$repository/$own/g/a" ] || fail "what Maven installs is not in the folder of its room in the repository"
+rm -rf "$fake/work/m2-in-work"
 # TMPDIR of the room names its tmp at its own place, which the sandbox shows too: a temporary folder
 # has a path that a service outside the sandbox finds, and /tmp holds the same folder.
 grep -qx "TMPDIR=$tmp" <<<"$(room_scratchcrew env "$tmp" -- env)" || fail "TMPDIR is not the tmp of the room"

@@ -112,6 +112,31 @@ fn sibling(places: &mut Repositories, at: &Coordinate, near: &str) -> Option<Lib
     places.file(at, ".jar").filter(|_| signatures::possible()).map(|jar| signed(library, &jar))
 }
 
+/// A library from the first repository that has it. `hits` are the libraries of the last build with its name.
+fn published(places: &mut Repositories, wanted: &Coordinate, hits: &[Artifact]) -> Result<Library> {
+    // A Kotlin multiplatform library can keep its Java code in a second artifact.
+    let second = (!wanted.artifact.ends_with("-jvm")).then(|| Coordinate { artifact: format!("{}-jvm", wanted.artifact), ..wanted.clone() });
+    if let Some(source) = places.file(wanted, "-sources.jar").or_else(|| second.as_ref().and_then(|s| places.file(s, "-sources.jar"))) {
+        return Ok(Library { source: Some(source), ..entry(wanted) });
+    }
+    // No sources archive: signatures of the compiled archive, as for `list`.
+    let of_build = hits.iter().filter(|h| h.at == *wanted).find_map(|h| h.binary.clone()).filter(|b| b.is_file());
+    let jar = match of_build {
+        Some(jar) => Some(jar),
+        None => match second.as_ref().map(|s| places.compiled(s)).transpose()?.flatten() {
+            Some(jar) => Some(jar),
+            None => places.compiled(wanted)?,
+        },
+    };
+    let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
+    let library = signed(entry(wanted), &jar);
+    if !signatures::possible() {
+        let (missing, download) = (Some("no sources archive, and no javap to write signatures".into()), Some("install a JDK".into()));
+        return Ok(Library { missing, download, fetch: None, signatures: false, ..library });
+    }
+    Ok(library)
+}
+
 /// The libraries of the last build, of its platforms and of its version catalogs that a name means:
 /// `artifact`, `group.artifact` or `group:artifact`.
 fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>> {
@@ -329,27 +354,7 @@ impl Provider for Jvm {
         }
         let version = version.with_context(|| format!("no repository knows {group}:{artifact}.{}", places.tried()))?;
         let wanted = Coordinate { group, artifact, version };
-        // A Kotlin multiplatform library can keep its Java code in a second artifact.
-        let second = (!wanted.artifact.ends_with("-jvm")).then(|| Coordinate { artifact: format!("{}-jvm", wanted.artifact), ..wanted.clone() });
-        if let Some(source) = places.file(&wanted, "-sources.jar").or_else(|| second.as_ref().and_then(|s| places.file(s, "-sources.jar"))) {
-            return Ok(Some(Library { source: Some(source), ..entry(&wanted) }));
-        }
-        // No sources archive: signatures of the compiled archive, as for `list`.
-        let of_build = hits.iter().filter(|h| h.at == wanted).find_map(|h| h.binary.clone()).filter(|b| b.is_file());
-        let jar = match of_build {
-            Some(jar) => Some(jar),
-            None => match second.as_ref().map(|s| places.compiled(s)).transpose()?.flatten() {
-                Some(jar) => Some(jar),
-                None => places.compiled(&wanted)?,
-            },
-        };
-        let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
-        let library = signed(entry(&wanted), &jar);
-        if !signatures::possible() {
-            let (missing, download) = (Some("no sources archive, and no javap to write signatures".into()), Some("install a JDK".into()));
-            return Ok(Some(Library { missing, download, fetch: None, signatures: false, ..library }));
-        }
-        Ok(Some(library))
+        published(&mut places, &wanted, &hits).map(Some)
     }
 
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {

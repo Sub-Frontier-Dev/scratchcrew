@@ -1,6 +1,7 @@
 //! The libraries whose sources a build downloads: those of FetchContent in a build folder of CMake, and
 //! the wraps of Meson. This module only reads, and it owns the layout of both.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -58,7 +59,19 @@ impl Fetched {
 
     /// The files that the index takes.
     fn files(&self) -> Result<Vec<PathBuf>> {
-        files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| wanted().any(|end| name.ends_with(end)))
+        let mut found = files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| wanted().any(|end| name.ends_with(end)))?;
+        found.extend(self.headers_without_ending()?);
+        found.sort();
+        Ok(found)
+    }
+
+    fn headers_without_ending(&self) -> Result<Vec<PathBuf>> {
+        Ok(sources::without_ending(files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| !name.contains('.'))?))
+    }
+
+    /// The headers without an ending, for the entry of the library.
+    fn languages(&self) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+        Ok(sources::cpp(self.headers_without_ending()?.iter().filter_map(|file| file.strip_prefix(&self.source).ok()).map(Path::to_path_buf).collect()))
     }
 
     fn digest(&self) -> Result<String> {
@@ -80,20 +93,21 @@ impl Fetched {
             let download = "run once in the repository: scratchcrew index --build".to_string();
             return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
         }
-        let Exact { version, of_tree, .. } = match self.digest() {
-            Ok(digest) => Exact::of_files(&self.version, &digest, library.of_tree),
+        let (Exact { version, of_tree, .. }, languages) = match self.digest().and_then(|digest| Ok((digest, self.languages()?))) {
+            Ok((digest, languages)) => (Exact::of_files(&self.version, &digest, library.of_tree), languages),
             Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
         };
-        Library { version, of_tree, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
+        Library { version, of_tree, languages, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
     }
 
     /// Copy the sources into a folder below `kept` that has its name from their content. The next build
     /// changes the folder of the download while the index can still read it.
     pub(super) fn freeze(&mut self, kept: &Path) -> Result<()> {
-        let digest = content::digest(&self.source, &self.files()?)?;
+        let files = self.files()?;
+        let digest = content::digest(&self.source, &files)?;
         let (new, place) = (kept.join("new"), kept.join(&digest));
         if !place.is_dir() {
-            copy::copy(&self.library(), &new, &Reach::Within(self.source.clone()))?;
+            copy::plain(&self.source, &files, &new, &Reach::Within(self.source.clone()))?;
             std::fs::rename(&new, &place).with_context(|| format!("cannot keep {}", place.display()))?;
         }
         (self.source, self.digest) = (place, Some(digest));

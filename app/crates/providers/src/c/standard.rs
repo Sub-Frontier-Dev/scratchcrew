@@ -1,7 +1,6 @@
 //! The standard library: the headers of the compiler, of its C++ library and of the C library. The C
 //! library shares its folder with all other libraries of the system, so its headers are those that a
-//! standard names, and what they include. A standard header of C++ has no name ending, such as
-//! `optional`, and the graph program reads no such file. So the provider writes them as `optional.hpp`.
+//! standard names, and what they include.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -47,7 +46,7 @@ const SKIP: [&str; 2] = ["32", "x32"];
 const DEPTH: usize = 8;
 
 /// Raise it when `write` gives more or other files, so that the index takes them anew.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// What names the headers for the call `fetch`.
 #[derive(Serialize, Deserialize)]
@@ -115,16 +114,16 @@ pub(super) fn library(call: &Invocation, search: &Search, tree: &Path) -> Result
     let key = Key { format: FORMAT, state: format!("{} {}", search.line, state_of_libc(&c)), cpp: search.cpp().cloned().collect(), c, target: search.target.clone() };
     let fetch = serde_json::to_string(&key).context("a folder of the compiler is not UTF-8")?;
     let Exact { version, of_tree, .. } = version(search, call.is_cpp, &fetch, tree)?;
-    Ok(Library { of_tree, fetch: Some(fetch), include: strings(&sources::HEADERS), ..entry(&version, call.is_cpp) })
+    // The call `fetch` reports a folder that cannot be read.
+    let headers = of_cpp_library(&key.cpp).unwrap_or_default().into_iter().map(|(path, _)| path).filter(|path| sources::has_no_ending(path)).collect();
+    Ok(Library { of_tree, fetch: Some(fetch), include: strings(&sources::HEADERS), languages: sources::cpp(headers), ..entry(&version, call.is_cpp) })
 }
 
 /// Write the headers below `target`, each at the path that a program includes, for the call `fetch`.
 pub(super) fn write(key: &str, target: &Path) -> Result<()> {
     let key: Key = serde_json::from_str(key).context("cannot read the key of the headers")?;
-    for folder in key.cpp.iter().filter(|folder| !key.cpp.iter().any(|other| other != *folder && folder.starts_with(other))) {
-        for file in files::find(folder, &SKIP, DEPTH, &|name| !name.contains('.') || sources::is_header(name))? {
-            copy(&file, file.strip_prefix(folder).unwrap_or(&file), target)?;
-        }
+    for (path, file) in of_cpp_library(&key.cpp)? {
+        copy(&file, &path, target)?;
     }
     for (path, file) in of_c_library(&key.c, key.target.starts_with("arm") || key.target.starts_with("aarch64")) {
         copy(&file, &path, target)?;
@@ -134,10 +133,7 @@ pub(super) fn write(key: &str, target: &Path) -> Result<()> {
 
 /// The first folder of the search path wins, as it does for the compiler.
 fn copy(from: &Path, path: &Path, target: &Path) -> Result<()> {
-    let mut to = target.join(path);
-    if to.extension().is_none() {
-        to.set_extension("hpp");
-    }
+    let to = target.join(path);
     if to.exists() {
         return Ok(());
     }
@@ -145,6 +141,16 @@ fn copy(from: &Path, path: &Path, target: &Path) -> Result<()> {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make {}", folder.display()))?;
     }
     std::fs::copy(from, &to).with_context(|| format!("cannot copy {} to {}", from.display(), to.display())).map(drop)
+}
+
+/// The headers of the C++ library with the path that includes each, for its folders `folders`.
+fn of_cpp_library(folders: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let mut found = Vec::new();
+    for folder in folders.iter().filter(|folder| !folders.iter().any(|other| other != *folder && folder.starts_with(other))) {
+        let files = files::find(folder, &SKIP, DEPTH, &|name| !name.contains('.') || sources::is_header(name))?;
+        found.extend(files.into_iter().map(|file| (file.strip_prefix(folder).unwrap_or(&file).to_path_buf(), file)));
+    }
+    Ok(found)
 }
 
 /// The headers of the C library and of the compiler with the path that includes each: those that a
@@ -239,7 +245,7 @@ mod tests {
         let target = root.0.join("target");
         write(&serde_json::to_string(&key).unwrap(), &target).unwrap();
         let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
-        assert_eq!(found, ["bits/base.h", "bits/kind.h", "bits/near.h", "optional.hpp", "stdio.h", "x86/vector.h", "x86intrin.h"]);
+        assert_eq!(found, ["bits/base.h", "bits/kind.h", "bits/near.h", "optional", "stdio.h", "x86/vector.h", "x86intrin.h"]);
         assert!(write("no json", &target).is_err());
     }
 
@@ -261,6 +267,6 @@ mod tests {
         let target = root.0.join("target");
         write(&serde_json::to_string(&key).unwrap(), &target).unwrap();
         let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
-        assert_eq!(found, ["errno.h", "math.h", "vector.hpp"]);
+        assert_eq!(found, ["errno.h", "math.h", "vector"]);
     }
 }

@@ -199,13 +199,15 @@ fn headers_alone_are_a_project_and_a_c_file_in_another_language_is_none() {
 }
 
 #[test]
-fn the_standard_headers_are_written_with_a_name_that_the_graph_reads() {
+fn the_standard_headers_keep_their_names_and_the_entry_names_the_language_of_those_without_an_ending() {
     let bed = Bed::new();
     bed.root.file("project/CMakeLists.txt", "project(shop)\n");
-    let key = one(&bed.list(), "std")["fetch"].as_str().unwrap().to_string();
+    let list = bed.list();
+    let key = one(&list, "std")["fetch"].as_str().unwrap().to_string();
+    assert_eq!(one(&list, "std")["languages"], json!({"cpp": ["optional"]}));
     let target = bed.at("target");
     assert_eq!(bed.call(&["fetch", &key, target.to_str().unwrap()], &[]), (true, String::new()));
-    assert_eq!(std::fs::read_to_string(target.join("optional.hpp")).unwrap(), "class optional;\n");
+    assert_eq!(std::fs::read_to_string(target.join("optional")).unwrap(), "class optional;\n");
     assert!(target.join("stdio.h").is_file() && !target.join("zlib.h").exists());
 }
 

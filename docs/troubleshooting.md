@@ -1,50 +1,80 @@
 # Troubleshooting
 
-Start with `scratchcrew doctor`. It checks every part of the setup and names the fix.
+Start with `scratchcrew doctor`. It tests the programs, the configuration, the sandbox, the model servers and the services of scratchcrew, and names the fix for each problem.
 
 ## The worker does not start
 
-**`scratchcrew-sandbox: no own network for the command`, or pasta says `Permission denied`.** SELinux blocks it. This is the normal case on Fedora and RHEL. Run scratchcrew in [a container](container.md), or let the workers share the network of your computer: `export SCRATCHCREW_SANDBOX_HOST_NETWORK=1`. [Isolation](isolation.md#fedora-and-other-systems-with-selinux) says what you give up.
+### `pasta could not connect the namespace of the network` or `no own network for the command`
 
-**`bwrap: setting up uid map: Permission denied` or `Operation not permitted`.** The system does not let normal users make namespaces. Ubuntu 24.04 and newer do this through AppArmor. Run scratchcrew in [a container](container.md), or allow it for all programs of the system:
+The sandbox could not give the worker or the command a network of its own. pasta is the program that makes the connection to this network. If the message contains `Permission denied`, SELinux blocks pasta. This is the normal case on Fedora and RHEL. Run scratchcrew in [a container](container.md), or let the workers share the network of your computer: `export SCRATCHCREW_SANDBOX_HOST_NETWORK=1`. [Isolation](isolation.md#fedora-and-other-systems-with-selinux) says what you give up.
+
+### `bwrap: setting up uid map: Permission denied` or `Operation not permitted`
+
+The system does not let normal users make namespaces, which the sandbox needs. A worker can still start, but it can run no command. Ubuntu 24.04 and newer do this through AppArmor. Run scratchcrew in [a container](container.md), or allow namespaces for all programs of the system:
 
 ```bash
 echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-userns.conf
 sudo sysctl --system
 ```
 
-**`this version of pasta cannot forward the published ports of containers`.** Only roles that use Docker or Podman need this. Debian 13 and Ubuntu 24.04 ship a pasta that is too old for it. Run scratchcrew in [a container](container.md), or install a newer `passt` package.
+### `this version of pasta cannot forward the published ports of containers`
 
-**`the container socket of ... did not start` or `ended before it served`.** A role that uses Docker or Podman gets no command run without its container socket. The end of the message says why. `path must be shorter than SUN_LEN` means that the path of the cache folder is too long for a socket: set `SCRATCHCREW_CACHE_DIR` to a shorter folder.
+Only roles that use Docker or Podman need this. Debian 13 and Ubuntu 24.04 ship a pasta that is too old for it. Run scratchcrew in [a container](container.md), or install a newer `passt` package.
 
-**`crewhand` is not found.** Install it with `cargo install --locked --path crewhand`, or set `CREWHAND_BIN` to the full path of the program.
+### `the container socket of ... did not start` or `ended before it served`
 
-**The error names codebase-memory-mcp.** Run `scratchcrew graph install`. To work without the code index, set `export SCRATCHCREW_INDEX=0`.
+A role that uses Docker or Podman runs no command without its container socket, the connection to the container service. The end of the message says why the socket is missing. `path must be shorter than SUN_LEN` means that the path of the cache folder is too long for a socket. In this case, set `SCRATCHCREW_CACHE_DIR` to a folder with a shorter path.
+
+### `cannot start the harness crewhand`
+
+scratchcrew does not find the program crewhand, which runs each worker. Install it from your clone of its repository with `cargo install --locked --path crewhand`, or set `CREWHAND_BIN` to the full path of the program.
+
+### The error names codebase-memory-mcp
+
+This is the program of the code index, and it is missing or too old. Run `scratchcrew graph install`. To work without the code index, set `export SCRATCHCREW_INDEX=0`.
+
+### `the task names files that the sandbox of the ... worker hides`
+
+Workers do not see your home folder. The message lists the hidden files. Put each file into the folder of the task file, or add its folder to `read` in the table `[sandbox]` of `scratchcrew.toml`. Then start the worker again. If a worker continues a session, it starts in any case, and scratchcrew prints a warning that names the files.
 
 ## The worker starts and fails
 
-**A connection error.** The model server does not answer. Check `base_url` in `scratchcrew.toml`. Inside the container, `127.0.0.1` is the container and not your computer: see [A model server on your computer](container.md#a-model-server-on-your-computer).
+### A connection error
 
-**401 or 403.** The key is wrong, or the variable that `api_key_env` names is not set in this shell.
+The model server does not answer. Make sure that `base_url` in `scratchcrew.toml` is correct. Inside the container, `127.0.0.1` is the container and not your computer. See [A model server on your computer](container.md#a-model-server-on-your-computer).
 
-**The worker forgets its task or stops in the middle.** The context of the server is often smaller than `context_window` says. Set both to the same size. We recommend 128,000 tokens or more.
+### 401 or 403
 
-**The report shows text such as `<function name=...>`.** The model writes tool calls as plain text. The server needs the right tool call parser or chat template for this model. Look into the documentation of your model server, or take another model.
+The key is wrong, or the variable that `api_key_env` names is not set in this shell. The server can also refuse the model for your plan or your budget. If this happens in a run, no worker starts on that endpoint until you allow it again. See [when a model server refuses the account](running-a-plan.md#when-a-model-server-refuses-the-account).
 
-**All workers are slow.** The server gets more requests at once than it can serve. Set `parallel` of the roles to the number of requests that it serves at the same time.
+### The worker forgets its task or stops in the middle
+
+The context of the server is often smaller than `context_window` says. Set both to the same size. We recommend 128,000 tokens or more.
+
+### The report shows text such as `<function name=...>`
+
+The model writes tool calls as plain text. The server needs the right tool call parser or chat template for this model. Look into the documentation of your model server, or use another model.
+
+### All workers are slow
+
+The server gets more requests at once than it can serve. Set `parallel` of the roles to the number of requests that it serves at the same time.
 
 ## After a crash or a lost network
 
-A run survives a crash of the computer, a full memory and a network that was gone. The state of each task is in the folder of the run, and the work of each worker is kept.
+A run survives a crash of the computer, a full memory and a lost network. The folder of the run holds the state of each task, and scratchcrew keeps the work of each worker.
 
-1. Run `scratchcrew status`. Start what is down, with `scratchcrew up` and `scratchcrew serve`.
-2. Run `scratchcrew workers`. It marks the workers that were lost.
-3. Go on with `scratchcrew run plan.md --resume`. A worker that was lost goes on in its own session, if its session and its work tree are left. Else its step starts again with a new worker. A worker that got no answer of the model server ends, and the run starts no new worker on that endpoint for a while: one minute first, then longer, up to 15 minutes, or as long as the server asked. The task goes on after the pause, and this does not count as a try. Only after six such ends is the task an escalation, which you retry with `--retry N`. The log of the run names the cause of each failure.
-4. The lead agent may have ended too, as it also needs the network. Continue its session, for Claude Code with `claude --resume`, and tell it what happened. It reads the rest from `scratchcrew wait`.
+1. Run `scratchcrew status`. If a part is `DOWN`, start it with `scratchcrew up` or `scratchcrew serve`.
+2. Run `scratchcrew workers`. It marks the lost workers, whose process is gone.
+3. Go on with `scratchcrew run plan.md --resume`. If the session and the work tree of a lost worker are left, the worker goes on in that session. Else its step starts again with a new worker.
+4. The orchestrator, the agent that leads the run, also needs the network. If it ended too, continue its session, for Claude Code with `claude --resume`, and tell it what happened. It reads the rest from `scratchcrew wait`.
 
-If the memory was full: the tests and builds of the workers use it, not scratchcrew. `scratchcrew run` starts fewer jobs when little memory is free, but a test process can still grow after its start. Swap on a disk gives the room for such a peak. A check that the kernel stopped runs once more without a worker, and a second stop in a row is an escalation. See [when the machine stops a check](running-a-plan.md#when-the-machine-stops-a-check).
+If a worker gets no answer from the model server, it ends, and the run starts no new worker on that endpoint for a while. The first pause is one minute. Each further pause is longer, up to 15 minutes, or as long as the server asked. The task goes on after the pause, and this does not count as a try. If this happens more than six times in a row, the task is an escalation, which means that it waits for a decision. Retry it with `--retry N`. The log of the run names the cause of each failure.
 
-**Containers of workers are left, although no worker runs.** A worker removes its containers and volumes at its end, and the next worker removes what a stopped worker left. Each one has the label `scratchcrew.room` with the folder of its worker. A label without a full path comes from an older version, and scratchcrew does not remove those. List what is left, and remove what you do not need. With Docker, write `docker` in place of `podman`:
+The tests and builds of the workers fill the memory, not scratchcrew. If little memory is free, `scratchcrew run` starts fewer jobs, but a test process can still grow after its start. Swap on a disk gives the room for such a peak. If the kernel stopped a check, the check runs once more without a worker, and a second stop in a row is an escalation. See [when the machine stops a check](running-a-plan.md#when-the-machine-stops-a-check).
+
+### Containers of workers are left, although no worker runs
+
+A worker removes its containers and volumes at its end, and the next worker that uses containers removes what a stopped worker left. Each container and volume has the label `scratchcrew.room` with the folder of its worker. A label without a full path comes from an older version, and scratchcrew does not remove what has such a label. List what is left, and remove what you do not need. With Docker, write `docker` in place of `podman`:
 
 ```sh
 podman ps -a --filter label=scratchcrew.room --format '{{.ID}} {{.Names}} {{.Label "scratchcrew.room"}}'
@@ -55,14 +85,20 @@ podman volume rm VOLUME
 
 ## Other problems
 
-**The task names a file that the worker cannot find.** Workers do not see your home folder. Add the folder to `read` in the table `[sandbox]` of `scratchcrew.toml`, and start the worker again.
+### `scratchcrew up` says `no usable AMD or Intel card`
 
-**`scratchcrew up` says that there is no usable graphics card.** The browsers need an AMD or Intel card. If scratchcrew runs [in a container](container.md#real-browsers), start that container with the option `--device` for the card. Without a card, set `browsers = []` in `scratchcrew.toml`. Web search and page reading work without them.
+The browsers need an AMD or Intel graphics card. If scratchcrew runs [in a container](container.md#real-browsers), start that container with the option `--device` for the card. If you have no such card, set `browsers = []` in `scratchcrew.toml`. Web search and page reading work without the browsers.
 
-**`scratchcrew up` says that it cannot open the render node.** Your user has no right to use the card. On your computer, join the group that owns the node (`ls -l /dev/dri`). If scratchcrew runs in a container, start that container with `--group-add keep-groups` too.
+### `scratchcrew up` says `cannot open /dev/dri/...`
 
-**Web search gives nothing.** Look at `scratchcrew status`. If SearXNG is `DOWN`, run `scratchcrew up` and wait some seconds. Search engines also block an address for a while when it asks too often.
+Your user has no right to use the card. On your computer, join the group that owns the node of the card (`ls -l /dev/dri`). If scratchcrew runs in a container, start that container with `--group-add keep-groups` too.
 
-**The disk fills up.** `scratchcrew clean --unused` removes libraries of the code index that no repository uses. The folder `~/.cache/scratchcrew` holds only things that scratchcrew can make again. Delete it only when no worker runs.
+### Web search gives nothing
+
+Look at the output of `scratchcrew status`. If SearXNG, the search server, is `DOWN`, run `scratchcrew up` and wait some seconds. If an address asks a search engine too often, the engine also blocks it for a while.
+
+### The disk fills up
+
+`scratchcrew clean --unused` removes the libraries of the code index that no repository uses, and the graphs of repositories and work trees whose folder is gone. The folder `~/.cache/scratchcrew` holds only things that scratchcrew can make again. As long as a worker runs, do not delete that folder.
 
 If none of this helps, open an issue with the output of `scratchcrew doctor` and the last lines of the error. An issue is public, so look for keys, host names and private paths in the text first and take them out.

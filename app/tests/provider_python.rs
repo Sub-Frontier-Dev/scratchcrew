@@ -1,0 +1,98 @@
+//! The version that the provider `python` gives an installed package. The index keeps one copy of a
+//! version for all work trees, so two contents need two versions. Each test has two work trees with the
+//! same build files, and with the metadata that pip and uv write.
+
+use std::path::Path;
+use std::process::Command;
+
+use scratchcrew_testing::Folder;
+use serde_json::{Value, json};
+
+const COMMIT: &str = "ebd9b3af90247b8858d415a05e96e9ee61e48d07";
+const SUM: &str = "c1f5c31626260fcb1aba41a84cb59a3e7b6f1e872396a800b2f0aee90a0d44ec";
+
+fn folder() -> Folder {
+    Folder::new("scratchcrew-python")
+}
+
+fn call(tree: &Folder, state: &Folder, call: &[&str], environment: &[(&str, &str)]) -> Vec<Value> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+    command.args(["provider", "python", call[0]]).arg(&tree.0).args(&call[1..]).env_remove("SCRATCHCREW_BUILD_IN");
+    let output = command.env("SCRATCHCREW_STATE", &state.0).env("SCRATCHCREW_CACHE", &state.0).envs(environment.iter().copied()).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn library(lines: &[Value]) -> Value {
+    lines.iter().find(|l| l["name"] == "lib").unwrap_or_else(|| panic!("no lib in {lines:?}")).clone()
+}
+
+/// Puts the package `lib` into a folder of packages, with its `direct_url.json` if it has one.
+fn install(site: &Path, direct: Option<&str>) {
+    let info = site.join("lib-1.0.dist-info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(site.join("lib.py"), format!("# {}\n", site.display())).unwrap();
+    std::fs::write(info.join("RECORD"), "lib.py,,\n").unwrap();
+    std::fs::write(info.join("METADATA"), "Name: lib\nVersion: 1.0\n").unwrap();
+    if let Some(direct) = direct {
+        std::fs::write(info.join("direct_url.json"), direct).unwrap();
+    }
+}
+
+#[test]
+fn a_package_of_an_environment_has_the_version_of_its_content_or_of_its_work_tree() {
+    let git = json!({"url": "https://github.com/acme/lib", "vcs_info": {"vcs": "git", "commit_id": COMMIT}}).to_string();
+    let archive = json!({"url": "file:///w/dist/lib-1.0.tar.gz", "archive_info": {"hash": format!("sha256={SUM}"), "hashes": {"sha256": SUM}}}).to_string();
+    let local = json!({"url": "file:///w/lib", "dir_info": {}}).to_string();
+    let uv = format!("[[package]]\nname = \"lib\"\nversion = \"1.0\"\nsource = {{ git = \"https://github.com/acme/lib?rev=main#{COMMIT}\" }}\n");
+    let poetry = format!("[[package]]\nname = \"lib\"\nversion = \"1.0\"\nfiles = [{{ file = \"lib-1.0.tar.gz\", hash = \"sha256:{SUM}\" }}]\n");
+    let mark = |text: &str| text.get(..12).map(|start| format!("1.0#{start}"));
+    for (why, direct, lock, version) in [
+        ("from a package index", None, "", Some("1.0".to_string())),
+        ("a commit of the lock file", Some(git.as_str()), uv.as_str(), mark(COMMIT)),
+        ("an archive of the lock file", Some(&archive), &poetry, mark(SUM)),
+        ("a commit that no lock file names", Some(&git), "", None),
+        ("an archive that no lock file names", Some(&archive), "", None),
+        ("a folder", Some(&local), &uv, None),
+        ("an address without a checksum", Some(r#"{"url": "https://site.example/lib.zip", "archive_info": {}}"#), &uv, None),
+        ("metadata that cannot be read", Some("{"), &uv, None),
+    ] {
+        let (trees, state) = ([folder(), folder()], folder());
+        let found = trees.each_ref().map(|tree| {
+            tree.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"lib\"]\n");
+            tree.file(if lock.contains("source") { "uv.lock" } else { "poetry.lock" }, lock);
+            tree.file(".venv/pyvenv.cfg", "version = 3.13.1\n");
+            install(&tree.0.join(".venv/lib/python3.13/site-packages"), direct);
+            let library = library(&call(tree, &state, &["list"], &[]));
+            for asked in ["lib".to_string(), "lib==1.0".to_string(), format!("lib=={}", library["version"].as_str().unwrap())] {
+                assert_eq!(call(tree, &state, &["resolve", &asked], &[])[0]["version"], library["version"], "{why}: {asked}");
+            }
+            library
+        });
+        let of_tree = version.is_none();
+        assert_eq!(found.each_ref().map(|l| l["of_tree"] == true), [of_tree; 2], "{why}: {found:?}");
+        assert_eq!(found[0]["version"] != found[1]["version"], of_tree, "{why}: {found:?}");
+        assert!(version.is_none_or(|version| found[0]["version"] == version), "{why}: {found:?}");
+    }
+}
+
+/// All work trees of a repository read the saved answer of the build.
+#[test]
+fn a_local_package_that_the_build_of_one_work_tree_reports_is_missing_in_another_one() {
+    let local = json!({"url": "file:///w/lib", "dir_info": {}});
+    for (direct, shared) in [(Value::Null, true), (local, false)] {
+        let (one, two, state, python) = (folder(), folder(), folder(), folder());
+        install(&python.0.join("site"), None);
+        let report = json!({"version": "1", "installed": [{"metadata": {"name": "lib", "version": "1.0"}, "metadata_location": python.0.join("site/lib-1.0.dist-info"), "direct_url": direct}]});
+        python.program("python3", &format!("#!/bin/sh\ncat <<'END'\n{report}\nEND\n"));
+        for tree in [&one, &two] {
+            tree.file("requirements.txt", "lib\n");
+        }
+        let path = format!("{}:{}", python.0.display(), std::env::var("PATH").unwrap());
+        let built = library(&call(&one, &state, &["list"], &[("SCRATCHCREW_BUILD_IN", one.0.to_str().unwrap()), ("PATH", &path)]));
+        assert!(built["source"].is_string(), "{built}");
+        assert_eq!(library(&call(&one, &state, &["list"], &[])), built, "the saved answer");
+        let other = library(&call(&two, &state, &["list"], &[]));
+        assert_eq!((other["source"].is_string(), other["missing"].is_string()), (shared, !shared), "{other}");
+    }
+}

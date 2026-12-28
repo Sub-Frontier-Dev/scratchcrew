@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use scratchcrew_index::index::provider::without_mark;
+use serde::{Deserialize, Serialize};
 
 /// The digits of a SHA-1, which Git uses. A commit or a checksum in hexadecimal digits has at least as many.
 const DIGITS: usize = 40;
@@ -13,7 +14,7 @@ const DIGITS: usize = 40;
 const MARK: usize = 12;
 
 /// A version that names one content.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Exact {
     pub(crate) version: String,
     /// Only the work tree tells this content from another one. The value of `Library::of_tree`.

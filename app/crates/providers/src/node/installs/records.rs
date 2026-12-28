@@ -1,0 +1,319 @@
+//! The files of npm, pnpm, Yarn and Bun that say where each package came from. A reader takes the
+//! state that an install left in `node_modules`, because the lock file can be newer than the install.
+//! A checksum or a commit counts only if the lock file has it too: the other work trees see the lock
+//! file, and not the state. Bun leaves no state, so its lock file tells only the releases.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use url::Url;
+
+use crate::exact::is_digest;
+use crate::files;
+
+const NPM_STATE: &str = ".package-lock.json";
+const PNPM_STATE: &str = ".pnpm/lock.yaml";
+const YARN_STATE: &str = ".yarn-state.yml";
+const YARN_1_STATE: &str = ".yarn-integrity";
+const BUN_LOCK: &str = "bun.lock";
+
+/// The hosts that serve the public npm registry.
+const PUBLIC: [&str; 2] = ["registry.npmjs.org", "registry.yarnpkg.com"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Source {
+    /// A release of the public registry.
+    Release,
+    /// Any other package, with the commit or the checksum of it that the lock file names.
+    Other { address: String, content: Option<String> },
+}
+
+impl Source {
+    fn of(address: &str, content: Option<String>) -> Source {
+        if is_public_registry(address) { Source::Release } else { Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) } }
+    }
+
+    /// The same source, without a content that only the state of the install names.
+    fn checked(self, is_in_lock: bool) -> Source {
+        match self {
+            Source::Release => Source::Release,
+            Source::Other { address, content } => Source::Other { address, content: content.filter(|_| is_in_lock) },
+        }
+    }
+}
+
+/// A package that an install or a lock file names.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Known {
+    /// The path of its folder below the root of the install, if the package manager writes it.
+    pub(super) place: Option<String>,
+    pub(super) name: String,
+    /// Its version, if the package manager writes it.
+    pub(super) version: Option<String>,
+    pub(super) source: Source,
+}
+
+/// Reads the packages of the install in a folder. None if a file that it needs is missing or broken.
+type Reader = fn(&Path) -> Option<Vec<Known>>;
+
+const READERS: [(&str, Reader); 4] = [(NPM_STATE, npm), (PNPM_STATE, pnpm), (YARN_STATE, yarn), (YARN_1_STATE, yarn_1)];
+
+/// True for a folder that a package manager installed packages in.
+pub(super) fn is_install(root: &Path) -> bool {
+    READERS.iter().any(|(state, _)| root.join("node_modules").join(state).is_file()) || root.join(BUN_LOCK).is_file()
+}
+
+/// The packages of the install in `root`. A project that changed its package manager can hold two
+/// states, and the newest one is that of the packages that lie there now.
+pub(super) fn read(root: &Path) -> Vec<Known> {
+    let written = |state: &str| std::fs::metadata(root.join("node_modules").join(state)).and_then(|meta| meta.modified()).ok();
+    let newest = READERS.iter().filter_map(|(state, reader)| written(state).map(|at| (at, reader))).max_by_key(|(at, _)| *at);
+    // A state that cannot be read names no package, so each one counts as one of its work tree.
+    newest.map_or_else(|| bun(root), |(_, reader)| reader(root)).unwrap_or_default()
+}
+
+/// The commit or checksum at the end of an address, as in `git+ssh://git@host/a/b.git#COMMIT`,
+/// `https://host/lib.tgz#SHA1` and `https://host/a/b/tar.gz/COMMIT`.
+fn pinned(address: &str) -> Option<String> {
+    address.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().filter(|last| is_digest(last)).map(String::from)
+}
+
+fn is_public_registry(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| url.host_str().is_some_and(|host| PUBLIC.contains(&host)))
+}
+
+/// A package as `name@reference`, whose name can start with the `@` of a scope.
+fn split(package: &str) -> Option<(&str, &str)> {
+    let at = package.get(1..)?.find('@')? + 1;
+    Some((package.get(..at)?, package.get(at + 1..)?))
+}
+
+fn yaml<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    serde_norway::from_str(&files::text(file).ok()?).ok()
+}
+
+/// The packages of an install, with only the contents that the lock file names too.
+fn checked(state: Vec<Known>, lock: Option<Vec<Known>>) -> Vec<Known> {
+    let lock = lock.unwrap_or_default();
+    let named = |known: Known| Known { source: known.source.clone().checked(lock.contains(&known)), ..known };
+    state.into_iter().map(named).collect()
+}
+
+/// `package-lock.json`, `npm-shrinkwrap.json` and the state of npm.
+#[derive(Deserialize)]
+struct NpmLock {
+    packages: BTreeMap<String, NpmPackage>,
+}
+
+#[derive(Deserialize)]
+struct NpmPackage {
+    version: Option<String>,
+    #[serde(default)]
+    resolved: String,
+    integrity: Option<String>,
+}
+
+fn npm_packages(file: &Path) -> Option<Vec<Known>> {
+    let lock: NpmLock = serde_json::from_str(&files::text(file).ok()?).ok()?;
+    let known = |(place, package): (String, NpmPackage)| {
+        let name = place.rsplit_once("node_modules/")?.1.to_string();
+        Some(Known { name, place: Some(place), version: package.version, source: Source::of(&package.resolved, package.integrity) })
+    };
+    Some(lock.packages.into_iter().filter_map(known).collect())
+}
+
+fn npm(root: &Path) -> Option<Vec<Known>> {
+    let state = npm_packages(&root.join("node_modules").join(NPM_STATE))?;
+    // npm reads the first one of these files that is there.
+    let lock = npm_packages(&root.join("npm-shrinkwrap.json")).or_else(|| npm_packages(&root.join("package-lock.json")));
+    Some(checked(state, lock))
+}
+
+/// The registries of a project. pnpm and Yarn do not write the registry of a package.
+#[derive(Default)]
+struct Registries {
+    default: Option<String>,
+    /// The registry of each scope, with the `@`.
+    scopes: BTreeMap<String, String>,
+}
+
+impl Registries {
+    /// As pnpm writes them, with the name `default` among the scopes.
+    fn from_table(mut table: BTreeMap<String, String>) -> Registries {
+        Registries { default: table.remove("default"), scopes: table }
+    }
+
+    fn of(&self, name: &str) -> &str {
+        let scope = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));
+        scope.or(self.default.as_ref()).map_or("https://registry.npmjs.org/", String::as_str)
+    }
+}
+
+/// `pnpm-lock.yaml` and the state of pnpm.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PnpmLock {
+    #[serde(default)]
+    packages: BTreeMap<String, PnpmPackage>,
+    /// The patched packages, with the hash of each patch in a form that changed between versions.
+    #[serde(default)]
+    patched_dependencies: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct PnpmPackage {
+    version: Option<String>,
+    resolution: Resolution,
+}
+
+#[derive(Deserialize)]
+struct Resolution {
+    integrity: Option<String>,
+    tarball: Option<String>,
+    directory: Option<String>,
+    repo: Option<String>,
+    commit: Option<String>,
+}
+
+impl PnpmLock {
+    fn known(self, registries: &Registries) -> Vec<Known> {
+        let patch =
+            |name: &str| self.patched_dependencies.iter().find(|(key, _)| *key == name || split(key).is_some_and(|(own, _)| own == name)).map(|(_, patch)| patch.to_string());
+        let known = |(key, package): (&String, &PnpmPackage)| {
+            // Older versions write `/name@1.0.0(peer@1.0.0)`.
+            let (name, reference) = split(key.strip_prefix('/').unwrap_or(key))?;
+            let reference = reference.split_once('(').map_or(reference, |(reference, _)| reference);
+            let from = &package.resolution;
+            let place = from.tarball.as_ref().or(from.directory.as_ref()).or(from.repo.as_ref());
+            let address = place.map_or_else(|| registries.of(name), String::as_str);
+            let content = from.integrity.clone().or_else(|| from.commit.clone());
+            let source = match (Source::of(address, content.clone()), patch(name)) {
+                (source, None) => source,
+                (_, Some(patch)) => Source::Other { address: address.into(), content: content.map(|content| format!("{content} {patch}")) },
+            };
+            let version = package.version.clone().or_else(|| place.is_none().then(|| reference.to_string()));
+            Some(Known { place: None, name: name.into(), version, source })
+        };
+        self.packages.iter().filter_map(known).collect()
+    }
+}
+
+/// `.modules.yaml` in `node_modules`, and `pnpm-workspace.yaml`.
+#[derive(Deserialize)]
+struct PnpmSettings {
+    registries: Option<BTreeMap<String, String>>,
+}
+
+fn pnpm(root: &Path) -> Option<Vec<Known>> {
+    let modules = root.join("node_modules");
+    let written = |file: &Path| yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table);
+    // Newer versions leave the registries out of their state.
+    let registries = written(&modules.join(".modules.yaml")).or_else(|| written(&root.join("pnpm-workspace.yaml"))).unwrap_or_else(|| npmrc(root));
+    let state = yaml::<PnpmLock>(&modules.join(PNPM_STATE))?.known(&registries);
+    let lock = yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&registries));
+    Some(checked(state, lock))
+}
+
+/// The registries in the `.npmrc` of a project: `registry=ADDRESS` and `@scope:registry=ADDRESS`.
+fn npmrc(root: &Path) -> Registries {
+    let mut found = Registries::default();
+    for (key, value) in files::text(&root.join(".npmrc")).unwrap_or_default().lines().filter_map(|line| line.split_once('=')) {
+        let value = value.trim().trim_matches('"').to_string();
+        if key.trim() == "registry" {
+            found.default = Some(value);
+        } else if let Some(scope) = key.trim().strip_suffix(":registry") {
+            found.scopes.insert(scope.into(), value);
+        }
+    }
+    found
+}
+
+/// An entry of the `yarn.lock` of Yarn 2 and later, and one of its state. The first entry of each file
+/// tells about the file and has none of these fields.
+#[derive(Deserialize)]
+struct YarnPackage {
+    resolution: Option<String>,
+    checksum: Option<String>,
+    #[serde(default)]
+    locations: Vec<String>,
+}
+
+/// The settings of Yarn 2 and later.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct YarnSettings {
+    npm_registry_server: Option<String>,
+    npm_scopes: BTreeMap<String, YarnScope>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YarnScope {
+    npm_registry_server: Option<String>,
+}
+
+fn yarn(root: &Path) -> Option<Vec<Known>> {
+    let state: BTreeMap<String, YarnPackage> = yaml(&root.join("node_modules").join(YARN_STATE))?;
+    let lock: BTreeMap<String, YarnPackage> = yaml(&root.join("yarn.lock")).unwrap_or_default();
+    let checksums: BTreeMap<String, String> = lock.into_values().filter_map(|package| Some((package.resolution?, package.checksum?))).collect();
+    let settings: YarnSettings = yaml(&root.join(".yarnrc.yml")).unwrap_or_default();
+    let scopes = settings.npm_scopes.into_iter().filter_map(|(scope, of)| Some((format!("@{scope}"), of.npm_registry_server?)));
+    let registries = Registries { default: settings.npm_registry_server, scopes: scopes.collect() };
+    let known = |(resolution, package): (&String, &YarnPackage)| {
+        let (name, reference) = split(resolution)?;
+        let release = reference.strip_prefix("npm:").filter(|version| !version.contains("::"));
+        let source = match release {
+            Some(_) if is_public_registry(registries.of(name)) => Source::Release,
+            Some(_) | None => Source::Other { address: reference.into(), content: checksums.get(resolution).cloned() },
+        };
+        let known = Known { place: None, name: name.into(), version: None, source };
+        Some(package.locations.iter().map(move |place| Known { place: Some(place.clone()), ..known.clone() }).collect::<Vec<_>>())
+    };
+    Some(state.iter().filter_map(known).flatten().collect())
+}
+
+/// The state of Yarn 1.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Yarn1State {
+    /// The address of each package, with its commit or checksum.
+    lockfile_entries: BTreeMap<String, String>,
+}
+
+fn yarn_1(root: &Path) -> Option<Vec<Known>> {
+    let state: Yarn1State = serde_json::from_str(&files::text(&root.join("node_modules").join(YARN_1_STATE)).ok()?).ok()?;
+    // Its lock file has a format of its own, with a line `resolved "ADDRESS"` for each package.
+    let lock = files::text(&root.join("yarn.lock")).unwrap_or_default();
+    let named: BTreeSet<&str> = lock.lines().filter_map(|line| line.trim().strip_prefix("resolved \"")?.strip_suffix('"')).collect();
+    let known = |(pattern, address): (String, String)| {
+        let source = Source::of(&address, None);
+        Some(Known { place: None, name: split(&pattern)?.0.into(), version: None, source: source.checked(named.contains(address.as_str())) })
+    };
+    Some(state.lockfile_entries.into_iter().filter_map(known).collect())
+}
+
+/// `bun.lock`, which is JSON with commas at the end of a list, and so also YAML.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BunLock {
+    /// For each package its `name@version`, and for one of a registry then the address of the archive,
+    /// which is empty for the public registry.
+    packages: BTreeMap<String, Vec<serde_json::Value>>,
+    #[serde(default)]
+    patched_dependencies: BTreeMap<String, String>,
+}
+
+fn bun(root: &Path) -> Option<Vec<Known>> {
+    let lock: BunLock = yaml(&root.join(BUN_LOCK))?;
+    let known = |package: &Vec<serde_json::Value>| {
+        let id = package.first()?.as_str()?;
+        let (name, version) = split(id)?;
+        let archive = package.get(1).and_then(serde_json::Value::as_str);
+        let is_release = archive.is_some_and(|archive| archive.is_empty() || is_public_registry(archive)) && !lock.patched_dependencies.contains_key(id);
+        let source = if is_release { Source::Release } else { Source::Other { address: version.into(), content: None } };
+        Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source })
+    };
+    Some(lock.packages.values().filter_map(known).collect())
+}

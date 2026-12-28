@@ -25,6 +25,7 @@ scratchcrew-sandbox.workspace = true
 scratchcrew-web.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_norway.workspace = true
 tar.workspace = true
 toml.workspace = true
 url.workspace = true

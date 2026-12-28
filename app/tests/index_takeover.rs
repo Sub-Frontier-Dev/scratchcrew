@@ -509,3 +509,52 @@ async fn an_installed_rock_of_one_work_tree_does_not_reach_another_one() {
         }
     }
 }
+
+/// The provider of npm in place of the made-up one, and a project with two direct packages: a release
+/// of the public registry, and `lib`, which `package.json` names by `address`.
+fn npm(address: &str) -> Bed {
+    let bed = Bed::new();
+    std::fs::remove_file(bed.providers.0.join("x")).unwrap();
+    let program = env!("CARGO_BIN_EXE_scratchcrew");
+    bed.providers.program("node", &format!("#!/bin/sh\n[ \"$1\" != build-files ] || exec printf 'package.json\\npackage-lock.json\\n'\nexec {program} provider node \"$@\"\n"));
+    std::fs::write(bed.repo.join(".gitignore"), "node_modules/\ndist/\n").unwrap();
+    std::fs::write(bed.repo.join("package.json"), json!({"dependencies": {"lib": address, "release": "^1.0.0"}}).to_string()).unwrap();
+    git(&bed.repo, &["add", "-A"]);
+    git(&bed.repo, &["commit", "--quiet", "-m", "packages"]);
+    bed
+}
+
+/// Install the packages of `package.json` as npm does it, each with a file that names `by`.
+fn npm_install(tree: &Path, by: &str) {
+    let mut packages = json!({"node_modules/release": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/release/-/release-1.0.0.tgz"}});
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(tree.join("package.json")).unwrap()).unwrap();
+    packages["node_modules/lib"] = json!({"version": "1.0.0", "resolved": manifest["dependencies"]["lib"], "integrity": format!("sha512-{by}")});
+    for name in ["lib", "release"] {
+        let folder = tree.join("node_modules").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("package.json"), json!({"name": name, "version": "1.0.0"}).to_string()).unwrap();
+        std::fs::write(folder.join("lib.js"), format!("// made by {by}\n")).unwrap();
+    }
+    std::fs::write(tree.join("node_modules/.package-lock.json"), json!({"packages": packages}).to_string()).unwrap();
+}
+
+/// The build files are the same in both work trees, and the code of the package is not.
+#[tokio::test]
+async fn a_local_npm_package_of_one_work_tree_does_not_reach_another_one() {
+    for address in ["file:dist/lib.tgz", "file:../lib", "http://localhost:8000/lib.tgz", "https://site.example/latest.tgz"] {
+        for installed in [false, true] {
+            let case = format!("{address}, installed before the start: {installed}");
+            let bed = npm(address);
+            let indexer = bed.indexer(None);
+            npm_install(&bed.repo, "the checkout");
+            indexer.build(&bed.repo, &[], None).await.unwrap();
+            let tree = bed.tree("coder-1", "HEAD");
+            if installed {
+                npm_install(&tree, "coder-1");
+            }
+            indexer.start(&tree, None).await.unwrap();
+            assert_eq!(held_file(&bed, &indexer, &tree, "lib", "lib.js").as_deref(), installed.then_some("// made by coder-1\n"), "{case}");
+            assert_eq!(held_file(&bed, &indexer, &bed.repo, "lib", "lib.js").as_deref(), Some("// made by the checkout\n"), "{case}");
+        }
+    }
+}

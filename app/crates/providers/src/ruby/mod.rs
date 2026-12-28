@@ -45,7 +45,11 @@ struct Project {
 impl Project {
     /// The gems that are no code of the repository, which the index has already.
     fn gems(&self) -> impl Iterator<Item = &Gem> {
-        self.lock.gems().filter(|gem| !matches!(&gem.source, Source::Folder { address } if self.is_inside(address)))
+        self.lock.gems().filter(|gem| !self.is_own(gem))
+    }
+
+    fn is_own(&self, gem: &Gem) -> bool {
+        matches!(&gem.source, Source::Folder { address } if self.is_inside(address))
     }
 
     /// True for a folder of the repository. The folder can be hidden or missing, so its path tells.
@@ -353,8 +357,8 @@ impl Provider for Ruby {
         Ok(anywhere.map(|found| found.origin()).unwrap_or_default())
     }
 
-    /// Without a version, the lock file of the project gives it. A gem that the lock file has from
-    /// another source than rubygems.org never comes from there, whatever the version: the gem of this
+    /// Without a version, the lock file of the project gives it. A gem that the lock files have only
+    /// from another source than rubygems.org never comes from there, whatever the version: the gem of this
     /// name there can be another one. An installed gem counts after the server, as nothing says
     /// where it is from.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
@@ -367,25 +371,38 @@ impl Provider for Ruby {
         let computer = Computer::look()?;
         let projects = projects(&at.tree)?;
         let choice = choose(computer, &at.tree, &projects);
-        let (mut wanted, mut is_private, mut installed) = (version.map(String::from), false, None);
+        let (mut refusal, mut locked, mut installed) = (None, None, None);
         for project in &projects {
             let gems = Gems::of(at, project, choice.ruby(), computer)?;
-            for gem in project.gems().filter(|gem| gem.name == name) {
-                is_private |= !gem.source.is_public();
-                let library = gems.library(gem);
+            for gem in project.lock.gems().filter(|gem| gem.name == name) {
+                if project.is_own(gem) {
+                    refusal = Some(anyhow!("the gem {name} is code of the repository, which the index has already"));
+                    continue;
+                }
+                let is_public = gem.source.is_public();
+                if !is_public {
+                    refusal = Some(anyhow!("the project does not get the gem {name} from rubygems.org, and it is not installed"));
+                }
                 if version.is_some_and(|v| v != gem.version) {
                     continue;
                 }
+                let library = gems.library(gem);
                 let has_sources = library.source.is_some();
-                if has_sources && (!gem.source.is_public() || gems.public_copy(gem).is_some()) {
+                if has_sources && (!is_public || gems.public_copy(gem).is_some()) {
                     return Ok(Some(library));
                 }
-                wanted = Some(gem.version.clone());
-                installed = installed.or_else(|| has_sources.then_some(library));
+                if is_public {
+                    locked = Some(gem.version.clone());
+                    installed = installed.or_else(|| has_sources.then_some(library));
+                }
             }
         }
-        let served =
-            if is_private { Err(anyhow!("the project does not get the gem {name} from rubygems.org, and it is not installed")) } else { from_server(at, name, wanted.as_deref()) };
+        let is_locked = locked.is_some();
+        let wanted = locked.or_else(|| version.map(String::from));
+        let served = match refusal {
+            Some(refusal) if !is_locked => Err(refusal),
+            _ => from_server(at, name, wanted.as_deref()),
+        };
         if served.is_err() && installed.is_some() {
             return Ok(installed);
         }

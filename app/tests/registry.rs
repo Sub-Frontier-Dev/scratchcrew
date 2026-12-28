@@ -755,6 +755,29 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
 }
 
 #[test]
+fn a_gem_that_is_code_of_the_repository_never_comes_from_the_gem_server() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    let released = gem(&registry, "own-3.0", "3.0", "ruby", &[("lib/own.rb", "")]).to_string();
+    registry.file("api/v1/gems/own.json", &released);
+    registry.file("api/v2/rubygems/own/versions/3.0.json", &released);
+    let (address, home) = (registry.url(), home.0.to_str().unwrap());
+    let environment = [("SCRATCHCREW_RUBYGEMS_URL", address.as_str()), ("HOME", home), ("SCRATCHCREW_RUBY", "/nonexistent/ruby"), ("GEM_HOME", ""), ("GEM_PATH", "")];
+    let ask = |arguments: &[&str]| resolve("ruby", &tree, &cache, arguments, &environment);
+
+    for folder in [".", "engines/own"] {
+        tree.file("Gemfile.lock", &format!("PATH\n  remote: {folder}\n  specs:\n    own (0.0.1)\n"));
+        for arguments in [&["own"][..], &["own", "0.0.1"], &["own@3.0"]] {
+            let answer = ask(arguments);
+            assert!(!answer.ok && answer.lines.is_empty() && answer.errors.contains("code of the repository"), "{folder} {arguments:?}: {}", answer.errors);
+        }
+    }
+    // Another project of the repository can use the release.
+    tree.file("shop/Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    own (3.0)\n");
+    assert_eq!((&ask(&["own"]).one()["version"], &ask(&["own", "3.0"]).one()["version"]), (&"3.0".into(), &"3.0".into()));
+    assert!(!ask(&["own", "0.0.1"]).ok);
+}
+
+#[test]
 fn a_build_of_the_index_fails_if_the_gem_server_fails_and_still_brings_the_other_gems() {
     let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
     for name in ["a-sum", "b-none", "c-version", "d-good"] {

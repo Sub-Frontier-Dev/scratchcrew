@@ -113,7 +113,7 @@ jobs:
         # The two repositories share the file. A change of it goes into both in the same form.
         run: |
           cmp .agents/skills/rust/SKILL.md crewhand/.agents/skills/rust/SKILL.md || {
-            echo "::error::.agents/skills/rust/SKILL.md differs from the file of crewhand at the commit that app/Cargo.toml names for crewhand-protocol. Make the same change in both repositories, and move that rev to the commit of crewhand that has it."
+            echo "::error::.agents/skills/rust/SKILL.md differs from the file of crewhand at the state that app/Cargo.toml names for crewhand-protocol. Make the same change in both repositories, and name a state of crewhand there that has it."
             exit 1
           }
       - name: Install what the scripts need

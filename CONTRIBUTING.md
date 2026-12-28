@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest. This page tells you how to build the project, how to test a change, and what a good pull request looks like.
+Thank you for your interest. This page tells you how to build the project, how to test a change, and what a good pull request holds.
 
 ## Build and test
 
@@ -14,11 +14,11 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The code is formatted with rustfmt, and CI checks it. Clippy must show no warning.
+`cargo fmt` formats the code with rustfmt, and CI refuses code that is not formatted. Clippy must show no warning.
 
-A change of the dependencies must also pass `cargo deny check`, from [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). The file `app/deny.toml` holds its rules: the licenses that fit the AGPL-3.0, the security advisories, and crates.io as the only source.
+A change of the dependencies must also pass `cargo deny check`, from [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). The file `app/deny.toml` holds its rules: the licenses that fit the AGPL-3.0, the security advisories, and the sources, which are crates.io and the GitHub organization of this project.
 
-The shell scripts need `shellcheck` with no warning. The scripts in `worker/tests` run real workers against a fake model server, so they need no real model. They need `crewhand`, the worker harness from [crewhand](https://github.com/Sub-Frontier-Dev/crewhand). Name it with `CREWHAND_BIN` and the built `scratchcrew` with `SCRATCHCREW_BIN`. The page [development](docs/development.md#tests) says which script covers which part.
+`shellcheck` must show no warning for the shell scripts. The scripts in `worker/tests` run real workers against a fake model server, so they need no real model. They need `crewhand`, the worker harness from [crewhand](https://github.com/Sub-Frontier-Dev/crewhand). Name it with `CREWHAND_BIN` and the built `scratchcrew` with `SCRATCHCREW_BIN`. The page [development](docs/development.md#tests) says which script covers which part.
 
 ## The layout
 
@@ -37,7 +37,7 @@ The shell scripts need `shellcheck` with no warning. The scripts in `worker/test
 
 The repository is public, and so is each pull request, issue and comment, for good. Put no secret, no local path, no host name and no personal data into them, also not in a log that you paste.
 
-Fork the repository and open a pull request against `main`. CI runs on it without any secret, and no check is left out for a fork. For a first pull request, a maintainer may have to approve the run of CI.
+Fork the repository and open a pull request against `main`. CI runs on it without any secret, and leaves out no check for a fork. For a first pull request, a maintainer may have to approve the run of CI.
 
 ## A good pull request
 
@@ -45,9 +45,9 @@ Fork the repository and open a pull request against `main`. CI runs on it withou
 - It fixes a cause, not one case. For a bug, add a test that fails before the fix. It holds the case that you saw and at least two other cases of the same kind.
 - It has tests, and it passes the commands above.
 - It updates the documents that it touches, and the help text of a command that it changes.
-- A comment says why something is done in a certain way. The code says what. A comment never tells history.
-- Documents are plain English: short sentences, active voice, no semicolons and no em-dashes. They are written for a reader who does not know the project.
-- The core knows no language, framework or build tool. Such knowledge lives only in data that names it, such as the providers.
+- A comment says why the code does something in a certain way. The code says what it does. A comment never tells history.
+- Its documents are in plain English: short sentences, active voice, no semicolons and no em-dashes. Write them for a reader who does not know the project.
+- It keeps the core neutral: the core knows no language, framework or build tool. Such knowledge lives only in data that names it, such as the providers.
 - It has no personal names, host names, addresses, local paths or secrets, also not in its description and its commit messages.
 
 ## The version of crewhand
@@ -56,14 +56,14 @@ One line names the state of crewhand that scratchcrew needs: the dependency `cre
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on `main`. The workflow `.github/workflows/release.yml` runs the checks of CI at that tag, builds the program and the container image, and publishes both. To make one:
+A release is a tag `vX.Y.Z` on `main`. The workflow `.github/workflows/release.yml` runs the checks of CI at that tag, builds the program and the container image, and publishes both. To make a release:
 
 1. Set `version` in `app/Cargo.toml` to `X.Y.Z`, run `cargo build` in `app` so that `Cargo.lock` follows, and merge that change.
 2. Tag the merged commit with `vX.Y.Z` and push the tag.
 
-The workflow refuses a tag that differs from the version in `app/Cargo.toml`. A start of the workflow by hand, without a tag, builds everything and publishes nothing.
+The workflow refuses a tag that differs from the version in `app/Cargo.toml`. If you start the workflow by hand, without a tag, it builds everything and publishes nothing.
 
-The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program looks for `worker` and `deploy` where it was built, so a user of the file sets `worker_dir` and `deploy_dir` in the settings.
+The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program looks for `worker` and `deploy` where it was built, so a user of the file sets `worker_dir` and `deploy_dir` in `scratchcrew.toml`.
 
 ## Add a language
 
@@ -71,7 +71,7 @@ A new language provider is the easiest first contribution. A provider tells scra
 
 ## Changes written with the help of AI
 
-They are welcome. Before you open the pull request, a person must have read the change, understood it and tested it. You answer for it as for code that you wrote yourself.
+Such changes are welcome. Before you open the pull request, a person must read the change, understand it and test it. You answer for it as for code that you wrote yourself.
 
 Name no AI tool as an author or co-author. A commit or a pull request has no `Co-Authored-By` line for a tool, and no line such as "Generated with". This also holds if your tool adds such a line by default. The developer who submits a change is its author and is responsible for all of it.
 
@@ -79,4 +79,4 @@ The file [AGENTS.md](AGENTS.md) holds the stricter rules for agents that work in
 
 ## License
 
-The project is under the GNU Affero General Public License, version 3 only. By contributing, you agree that your work uses the same license.
+The project is under the GNU Affero General Public License, version 3 only. If you contribute, you agree that your work uses the same license.

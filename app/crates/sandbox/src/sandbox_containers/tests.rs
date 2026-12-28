@@ -37,6 +37,39 @@ async fn service(listener: UnixListener, calls: Arc<Mutex<Vec<String>>>, rooms: 
     }
 }
 
+/// A service that gives the same answer to each call.
+async fn answering(listener: UnixListener, status: &'static str, answer: &'static str) {
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else { return };
+        tokio::spawn(async move {
+            let Ok(Some(_)) = read_head(&mut stream).await else { return };
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            #[expect(clippy::let_underscore_must_use, reason = "a client that closed the connection first is no error")]
+            let _ = stream.write_all(reply.as_bytes()).await;
+        });
+    }
+}
+
+#[tokio::test]
+async fn containers_keep_the_user_with_the_setting_on_a_podman_without_root() {
+    let base = Folder::new("scratchcrew-keeps-user");
+    let (rootless, with_root) = (r#"{"host":{"security":{"rootless":true}}}"#, r#"{"host":{"security":{"rootless":false}}}"#);
+    let cases = [
+        ("a Podman without root", "200 OK", rootless, true, true),
+        ("the setting is off", "200 OK", rootless, false, false),
+        ("a Podman with root", "200 OK", with_root, true, false),
+        ("a service without the call, as Docker", "404 Not Found", r#"{"message":"page not found"}"#, true, false),
+        ("an answer that is no JSON", "200 OK", "ok", true, false),
+    ];
+    for (number, (name, status, answer, wanted, expected)) in cases.into_iter().enumerate() {
+        let socket = base.join(format!("{number}.sock"));
+        let serving = tokio::spawn(answering(UnixListener::bind(&socket).unwrap(), status, answer));
+        assert_eq!(keeps_user(wanted, &socket).await, expected, "{name}");
+        serving.abort();
+    }
+    assert!(!keeps_user(true, &base.join("none.sock")).await, "a socket that nobody serves");
+}
+
 async fn call(socket: &Path, request: &str) -> String {
     let mut stream = UnixStream::connect(socket).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();

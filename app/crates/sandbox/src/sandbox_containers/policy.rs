@@ -368,6 +368,9 @@ mod tests {
             ("DELETE", "/images/postgres:18"),
             ("POST", "/exec/e1/start"),
             ("GET", "/_ping"),
+            // The archive of an image, which a worker uses to measure the image.
+            ("GET", "/v1.41/images/x/get"),
+            ("GET", "/v5.0.0/libpod/images/export?references=x"),
         ] {
             assert_eq!(route(passed.0, passed.1), Route::Pass, "{passed:?}");
         }

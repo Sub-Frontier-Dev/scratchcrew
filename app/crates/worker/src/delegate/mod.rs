@@ -314,6 +314,7 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
     let launch = harness::launch(config, &worker.setup(&room, &sessions, hard_limit.clone()), &worker.work, &vars).await?;
     setup.launch_ms = millis(step.elapsed());
     worker.event(finish::start_event(&worker, &sessions, mark.as_deref(), setup));
+    let containers = input::Containers::of_worker(config, &worker).await;
     let text = input::text(
         &worker,
         &input::Parts {
@@ -323,10 +324,7 @@ async fn live(config: &Config, mut worker: Worker<'_>, chosen: &models::Chosen, 
             hidden: hidden.as_deref(),
             runs_product: config.review.iteration_runs_product,
             tests: config.plan.tests,
-            without_containers: input::without_containers(scratchcrew_sandbox::sandbox::gets_containers(
-                worker.vars.get(scratchcrew_sandbox::sandbox::CONTAINERS).as_deref(),
-                config.sandbox.of_role(worker.role()).containers,
-            )),
+            containers,
         },
     )?;
     let harness = Harness { launch: &launch, vars: &vars, work: &worker.work, run: &worker.run, limit: limit.map(std::time::Duration::from_secs), left: worker.left };

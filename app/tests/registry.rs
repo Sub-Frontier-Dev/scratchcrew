@@ -295,6 +295,7 @@ fn no_error_of_a_provider_holds_the_password_of_a_registry() {
         ("rust", "SCRATCHCREW_CRATES_INDEX", "left"),
         ("go", "GOPROXY", "example.com/left"),
         ("dotnet", "SCRATCHCREW_NUGET_URL", "left"),
+        ("ruby", "SCRATCHCREW_RUBYGEMS_URL", "left"),
     ] {
         for status in ["404 Not Found", "403 Forbidden", "503 Service Unavailable"] {
             let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
@@ -622,6 +623,77 @@ fn lua_names_the_content_of_a_version_in_development() {
     }
 }
 
+/// A gem in the form of a gem server, a tar file with the archive of its files, and the answer about it.
+fn gem(registry: &Folder, full: &str, version: &str, platform: &str, entries: &[(&str, &str)]) -> Value {
+    let work = Folder::new("scratchcrew-registry");
+    for (entry, text) in entries {
+        work.file(&format!("files/{entry}"), text);
+    }
+    work.file("metadata.gz", "");
+    let gem = registry.0.join(format!("gems/{full}.gem"));
+    std::fs::create_dir_all(gem.parent().unwrap()).unwrap();
+    // The names in a gem have no folder above them.
+    let names: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
+    assert!(Command::new("tar").arg("czf").arg(work.0.join("data.tar.gz")).arg("-C").arg(work.0.join("files")).args(names).status().unwrap().success());
+    assert!(Command::new("tar").arg("cf").arg(&gem).arg("-C").arg(&work.0).args(["metadata.gz", "data.tar.gz"]).status().unwrap().success());
+    let sum = Command::new("sha256sum").arg(&gem).output().unwrap().stdout;
+    let sha = String::from_utf8(sum).unwrap().split_whitespace().next().unwrap().to_string();
+    serde_json::json!({"version": version, "platform": platform, "sha": sha, "gem_uri": "https://elsewhere.example/x.gem", "source_code_uri": "https://github.com/shop/demo/tree/v2", "homepage_uri": null})
+}
+
+#[test]
+fn ruby_gets_a_gem_from_a_gem_server() {
+    let (tree, cache, registry, home) =
+        (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    let (address, own) = (registry.url(), home.0.to_str().unwrap().to_string());
+    let gems = format!("{own}/gems");
+    let environment =
+        [("SCRATCHCREW_RUBYGEMS_URL", address.as_str()), ("HOME", own.as_str()), ("SCRATCHCREW_RUBY", "/nonexistent/ruby"), ("GEM_HOME", gems.as_str()), ("GEM_PATH", "")];
+    let files = [("lib/demo.rb", "module Demo; end"), ("test/demo_test.rb", "")];
+    registry.file("api/v1/gems/demo.json", &gem(&registry, "demo-2.1.0", "2.1.0", "ruby", &files).to_string());
+    registry.file("api/v2/rubygems/demo/versions/1.5.0.json", &gem(&registry, "demo-1.5.0-x86_64-linux-gnu", "1.5.0", "x86_64-linux-gnu", &files).to_string());
+    let with = |key: &str, value: Value| {
+        let mut about = gem(&registry, "bad-1.0", "1.0", "ruby", &files);
+        about[key] = value;
+        registry.file("api/v1/gems/bad.json", &about.to_string());
+        resolve("ruby", &tree, &cache, &["bad"], &environment)
+    };
+
+    let answer = resolve("ruby", &tree, &cache, &["demo"], &environment);
+    assert_eq!((&answer.one()["version"], &answer.one()["ecosystem"], &answer.one()["parts"]), (&"2.1.0".into(), &"rubygems".into(), &serde_json::json!(["lib"])));
+    assert_eq!(answer.read("lib/demo.rb"), "module Demo; end");
+    let left: Vec<_> = std::fs::read_dir(cache.0.join("cache/gems/demo")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert!(left.len() == 2 && left.contains(&"2.1.0.json".to_string()), "a download stays: {left:?}");
+    // The version of the lock file counts, and a gem for one platform has the same Ruby files.
+    tree.file("Gemfile.lock", "GEM\n  specs:\n    demo (1.5.0-x86_64-linux-gnu)\n");
+    assert_eq!(resolve("ruby", &tree, &cache, &["demo"], &environment).one()["version"], "1.5.0");
+    // A gem that keeps its files in a folder of its own gets no line that requires them.
+    assert_eq!(answer.one()["import"], "require \"{module/}\"");
+    registry.file("api/v1/gems/deeper.json", &gem(&registry, "deeper-1.0", "1.0", "ruby", &[("lib/deeper/deeper.rb", "")]).to_string());
+    assert_eq!(resolve("ruby", &tree, &cache, &["deeper"], &environment).one()["import"], Value::Null);
+    // What the call got once needs no server.
+    std::fs::remove_dir_all(registry.0.join("api/v2")).unwrap();
+    assert_eq!(resolve("ruby", &tree, &cache, &["demo@1.5.0"], &environment).one()["version"], "1.5.0");
+    for (key, value, problem) in [
+        ("sha", Value::from("0000"), "checksum does not match"),
+        ("sha", Value::Null, "no checksum"),
+        ("version", Value::from("../../x"), "no version"),
+        ("platform", Value::from("../x"), "no version"),
+    ] {
+        let answer = with(key, value);
+        assert!(!answer.ok && answer.errors.contains(problem), "{key}: {}", answer.errors);
+    }
+    let answer = resolve("ruby", &tree, &cache, &["absent"], &environment);
+    assert!(!answer.ok && answer.errors.contains("has no gem absent"), "{}", answer.errors);
+    // An installed gem needs no download.
+    home.file("gems/gems/deep-0.3.0/lib/deep.rb", "");
+    home.file("gems/specifications/deep-0.3.0.gemspec", "");
+    assert_eq!(resolve("ruby", &tree, &cache, &["deep", "0.3.0"], &environment).one()["source"].as_str().unwrap(), format!("{gems}/gems/deep-0.3.0"));
+    for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
+        assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
+    }
+}
+
 /// Downloads of small real packages. Run with: cargo test --test registry -- --ignored
 #[test]
 #[ignore = "needs the network"]
@@ -637,6 +709,7 @@ fn real_registries_give_small_packages() {
         ("rust", "cfg-if@1.0.0", "src/lib.rs"),
         ("go", "github.com/google/uuid@v1.6.0", "uuid.go"),
         ("lua", "inspect@3.1.1-0", "inspect.lua-3.1.1/inspect.lua"),
+        ("ruby", "rack@3.1.8", "lib/rack.rb"),
     ];
     let cache = Folder::new("scratchcrew-registry");
     for (provider, name, file) in cases {

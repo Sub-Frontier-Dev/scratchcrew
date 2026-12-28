@@ -59,7 +59,7 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     let tool = one(&found, "tool");
     assert_eq!((tool.ecosystem.as_str(), plain(&tool.version), tool.direct), ("luarocks", "1.0.2-1", true));
     assert_eq!((tool.source.clone(), parts(tool)), (Some(at.0.join(MODULES)), vec!["tool.lua".to_string()]));
-    assert_eq!(tool.import.as_deref(), Some("require(\"{module}\")"));
+    assert_eq!(tool.import.as_deref(), Some("require(\"{module=init}\")"));
     assert!(!one(&found, "helper").direct);
     let checker = one(&found, "checker");
     assert_eq!((checker.version.as_str(), checker.direct, why(checker)), ("2.0-1", true, "not installed"));

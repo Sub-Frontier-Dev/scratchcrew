@@ -50,7 +50,7 @@ fn plain(version: &str) -> &str {
 }
 
 fn library(name: &str, version: &str) -> Library {
-    Library { ecosystem: "luarocks".into(), name: name.into(), version: version.into(), import: Some("require(\"{module}\")".into()), ..Default::default() }
+    Library { ecosystem: "luarocks".into(), name: name.into(), version: version.into(), import: Some("require(\"{module=init}\")".into()), ..Default::default() }
 }
 
 fn absent(name: &str, version: &str, why: String) -> Library {

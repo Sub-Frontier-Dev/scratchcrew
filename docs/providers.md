@@ -188,9 +188,10 @@ The marks of `import` come from the path of the file that defines the name. The 
 |---|---|---|
 | `{name}` | The name | `Core` |
 | `{folder}`, `{folder::}`, `{folder/}`, `{folder\}` | The folders of the file, joined with `.`, `::`, `/` or `\` | `io.demo` |
-| `{module}`, `{module::}`, `{module/}`, `{module\}` | The folders and the file name without its extension, but without a file name such as `mod`, `lib`, `__init__` or `index`. For a Lua file, only `init` is left out. | `io.demo.Core` |
+| `{module}`, `{module::}`, `{module/}`, `{module\}` | The folders and the file name without its extension, but without a file name such as `mod`, `lib`, `__init__` or `index` | `io.demo.Core` |
+| `{module=NAME}` | The same as `{module}`, but only the file name `NAME` is left out | `io.demo.Core` |
 
-Examples: `import {folder}.{name};` for Java and Kotlin, `use serde::{module::}::{name};` for Rust, `from {module} import {name}` for Python, `import "example.org/lib/{folder/}"` for Go, `use Monolog\{folder\}\{name};` for PHP.
+Examples: `import {folder}.{name};` for Java and Kotlin, `use serde::{module::}::{name};` for Rust, `from {module} import {name}` for Python, `require("{module=init}")` for Lua, `import "example.org/lib/{folder/}"` for Go, `use Monolog\{folder\}\{name};` for PHP.
 
 `scratchcrew` indexes a library with the same `ecosystem`, `name` and `version` once for all repositories. If a library publishes no sources, write signature files. A signature file holds the public classes and functions without their bodies. The `jvm` provider does this. The `dotnet` provider writes the C# code that its decompiler gives.
 

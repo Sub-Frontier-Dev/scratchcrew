@@ -215,6 +215,58 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     assert!(std::fs::read_to_string(tools.0.join("args")).unwrap().contains("--nested-directories"));
 }
 
+/// In the sandbox of a worker, NuGet writes the packages folder of the work tree and reads the
+/// folder that all workers share. The provider gives a downloaded package its place in the shared
+/// folder and names that place, which is the same for each work tree. A package of a folder
+/// stays in the folder of its work tree.
+#[test]
+fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_local_one() {
+    let (project, cache, tools) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("App/App.csproj", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Site.Lib\" Version=\"1.0.0\" /></ItemGroup></Project>");
+    let ilspy = tools.program("ilspycmd", "#!/bin/sh\nexit 0\n");
+    let (own, shared) = (cache.0.join("workers/nuget-trees/tree.f00d/packages"), cache.0.join("workers/nuget-shared"));
+    std::fs::create_dir_all(&shared).unwrap();
+    let package = |name: &str, source: &str| {
+        cache.file(&format!("workers/nuget-trees/tree.f00d/packages/{name}/1.0.0/lib/net8.0/{name}.dll"), "dll");
+        cache.file(&format!("workers/nuget-trees/tree.f00d/packages/{name}/1.0.0/.nupkg.metadata"), &format!(r#"{{"version": 2, "source": "{source}"}}"#));
+    };
+    package("site.lib", "https://api.nuget.org/v3/index.json");
+    package("local.lib", &project.0.join("feed").display().to_string());
+    let assets = serde_json::json!({
+        "packageFolders": {own.to_str().unwrap(): {}, shared.to_str().unwrap(): {}},
+        "targets": {"net8.0": {
+            "Site.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/site.lib.dll": {}}},
+            "Local.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/local.lib.dll": {}}}
+        }},
+        "libraries": {"Site.Lib/1.0.0": {"path": "site.lib/1.0.0"}, "Local.Lib/1.0.0": {"path": "local.lib/1.0.0"}},
+        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0", "Local.Lib >= 1.0.0"]}
+    });
+    project.file("App/obj/project.assets.json", &assets.to_string());
+    let environment = [("SCRATCHCREW_ILSPY", ilspy.as_path()), ("NUGET_PACKAGES", own.as_path()), ("NUGET_FALLBACK_PACKAGES", shared.as_path())];
+    let lines = provider("dotnet", &project, &environment);
+    // The key is a list of full paths, which the lookup of a type reads.
+    let key = |name: &str| serde_json::from_str::<Vec<std::path::PathBuf>>(one(&lines, name)["fetch"].as_str().unwrap()).unwrap();
+    assert_eq!(key("Site.Lib"), [shared.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]);
+    assert_eq!(key("Local.Lib"), [own.join("local.lib/1.0.0/lib/net8.0/local.lib.dll")]);
+    assert!(own.join("site.lib/1.0.0/lib/net8.0/site.lib.dll").is_file() && !shared.join("local.lib").exists(), "the work tree keeps its copy, and the local package stays there");
+    // The packages folder of a user is no folder of a work tree: nothing is copied from it.
+    let user = Folder::new("scratchcrew-providers");
+    user.file("site.lib/1.0.0/lib/net8.0/site.lib.dll", "dll");
+    user.file("site.lib/1.0.0/.nupkg.metadata", r#"{"version": 2, "source": "https://api.nuget.org/v3/index.json"}"#);
+    let fallback = Folder::new("scratchcrew-providers");
+    let assets = serde_json::json!({
+        "packageFolders": {user.0.to_str().unwrap(): {}, fallback.0.to_str().unwrap(): {}},
+        "targets": {"net8.0": {"Site.Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/site.lib.dll": {}}}}},
+        "libraries": {"Site.Lib/1.0.0": {"path": "site.lib/1.0.0"}},
+        "projectFileDependencyGroups": {"net8.0": ["Site.Lib >= 1.0.0"]}
+    });
+    project.file("App/obj/project.assets.json", &assets.to_string());
+    let lines = provider("dotnet", &project, &[environment[0], ("NUGET_PACKAGES", user.0.as_path()), ("NUGET_FALLBACK_PACKAGES", fallback.0.as_path())]);
+    let key: Vec<std::path::PathBuf> = serde_json::from_str(one(&lines, "Site.Lib")["fetch"].as_str().unwrap()).unwrap();
+    assert_eq!(key, [user.0.join("site.lib/1.0.0/lib/net8.0/site.lib.dll")]);
+    assert_eq!(std::fs::read_dir(&fallback.0).unwrap().count(), 0);
+}
+
 /// The rules of the dotnet provider for the shapes of real projects: a failed restore, a
 /// project deep in the tree, several target frameworks, and an older framework than the SDK.
 #[test]

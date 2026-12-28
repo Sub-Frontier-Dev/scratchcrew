@@ -21,6 +21,7 @@ roxmltree.workspace = true
 scratchcrew-base.workspace = true
 scratchcrew-config.workspace = true
 scratchcrew-index.workspace = true
+scratchcrew-sandbox.workspace = true
 scratchcrew-web.workspace = true
 serde.workspace = true
 serde_json.workspace = true

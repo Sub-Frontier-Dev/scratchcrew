@@ -5,7 +5,7 @@ This guide installs scratchcrew and starts a first worker. A worker is an AI age
 You need:
 
 - A computer with Linux. Windows is not supported. macOS does not work, because the sandbox of the workers uses features of the Linux kernel.
-- Models that can call tools, behind an address that speaks the OpenAI chat completions API. The address can belong to a local server such as vLLM, llama.cpp or Ollama, or a service such as OpenRouter.
+- Models that can call tools, behind an address that speaks the OpenAI chat completions API. The address can belong to a local server such as vLLM, llama.cpp or Ollama, or to a service such as OpenRouter.
 - For work that is larger than one small task, a lead agent. The other pages call it the orchestrator. This guide uses [Claude Code](https://code.claude.com/docs), which led our runs. Any strong agent that can load a skill can lead. You can start a single worker without a lead agent.
 
 ## Choose a way to install
@@ -15,7 +15,7 @@ You need:
 | We recommend it | yes | if you use scratchcrew every day and know your system |
 | You install | Podman and git | the packages in the table below and Rust |
 | Works with SELinux (Fedora, RHEL) | yes | only with a weaker network setup |
-| What a worker reaches if it breaks out of its sandbox | the container | your user account |
+| What a worker can reach if it breaks out of its sandbox | the container | your user account |
 | Real browsers for web pages | yes, with an AMD or Intel graphics card and [one more option](container.md#real-browsers) | yes, with an AMD or Intel graphics card |
 
 If you take the container, do the steps of [that page](container.md) now. Then continue with [Settings](#settings), and type all commands in the shell of the container.
@@ -81,7 +81,7 @@ The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.
    | Example file | For |
    |---|---|
    | `scratchcrew-local.toml` | One server and one model for all workers |
-   | `scratchcrew-openrouter.toml` | OpenRouter, with a model for each role, such as planner, coder or reviewer |
+   | `scratchcrew-openrouter.toml` | OpenRouter, with a model for each role, which is the kind of work that a worker does, such as planner, coder or reviewer |
    | `scratchcrew-litellm.toml` | A LiteLLM router in front of several servers |
    | `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs |
 
@@ -145,7 +145,7 @@ The first line of the output names the folder where the worker made its change:
 worktree: /home/you/.cache/scratchcrew-worktrees/coder-44f04f
 ```
 
-The files of your own repository did not change. Look at the change, and take it if you like it. Use the folder that your worker printed:
+The files of your own repository did not change. Look at the change. If you like it, take it. Use the folder that your worker printed:
 
 ```bash
 git -C /home/you/.cache/scratchcrew-worktrees/coder-44f04f diff
@@ -153,7 +153,7 @@ scratchcrew take /home/you/.cache/scratchcrew-worktrees/coder-44f04f
 git diff --staged
 ```
 
-`scratchcrew take` stages the change in your repository, and you commit it yourself. After that, you do not need the folder of the worker any more. `git worktree remove --force FOLDER` deletes it.
+`scratchcrew take` stages the change in your repository, and you commit it yourself. After that, you do not need the folder of the worker anymore. `git worktree remove --force FOLDER` deletes it.
 
 ## Connect your lead agent
 
@@ -180,7 +180,7 @@ Start `claude` in your repository, type `/orchestrate`, and say what you want:
 > Add an export of the order list as a CSV file, with the same columns as the page.
 ```
 
-You write no file for this. `/orchestrate` turns on the orchestration mode for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
+You write no file for this. `/orchestrate` loads the skill for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
 
 1. It asks you about the decisions that are yours. It writes what you want into the file `spec.md` and shows you the text, so that you can correct it before the work starts.
 2. It collects facts with research workers.
@@ -188,7 +188,7 @@ You write no file for this. `/orchestrate` turns on the orchestration mode for t
 4. It gives the plan to a reviewer, and then starts `scratchcrew run`, which starts a worker for each task.
 5. It decides what the run asks. At the end, it tells you what changed and what is still open.
 
-For a small goal, such as one fix, it skips steps 3 and 4 and gives the task to one worker.
+For a small goal, such as one fix, it skips steps 3 and 4 and gives the task to one worker. A reviewer still reads the change, and the final review still runs, unless you turned them off.
 
 If you already have a specification, name its path in your message, such as `Build what docs/export.md describes`. You do not need a specification to start.
 

@@ -17,7 +17,7 @@ Give it one question at a time. Its makers do not recommend it for writing code 
 
 ## Ling 3.0 Tiny
 
-It is a surprisingly good scout, also for simple facts from the web. We ran it at Q4 with a context window of 120,000 tokens.
+Ling 3.0 Tiny is a surprisingly good scout, also for simple facts from the web. We ran it at Q4 with a context window of 120,000 tokens.
 
 It does well:
 

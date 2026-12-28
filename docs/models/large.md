@@ -4,7 +4,7 @@ These models need a server or several graphics cards. We used them through hoste
 
 ## GLM-5.3-Flash
 
-It is good as planner, as reviewer of plans and as final reviewer. We used it in these roles in most of our full runs.
+GLM-5.3-Flash is good as planner, as reviewer of plans and as final reviewer. We used it in these roles in most of our full runs.
 
 It does well:
 
@@ -26,7 +26,7 @@ Our advice: always let a model of another family review its plans, and expect tw
 
 ## DeepSeek V4.1 Flash
 
-It is good as planner with a review, as senior, as reviewer of single tasks and as reviewer of plans.
+DeepSeek V4.1 Flash is good as planner with a review, as senior, as reviewer of single tasks and as reviewer of plans.
 
 It does well:
 
@@ -44,7 +44,7 @@ Watch out for:
 
 ## Mistral 5 Flash
 
-It is usable as planner with a review, and good as reviewer of plans and of a whole change. We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
+Mistral 5 Flash is usable as planner with a review, and good as reviewer of plans and of a whole change. We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
 
 It does well:
 
@@ -63,7 +63,7 @@ Watch out for:
 
 ## Mistral 5 Nano
 
-It is usable as senior and as reviewer of single tasks, but it was slow in our runs. We used it in two runs, and we did not check its size.
+Mistral 5 Nano is usable as senior and as reviewer of single tasks, but it was slow in our runs. We used it in two runs, and we did not check its size.
 
 It does well:
 
@@ -78,7 +78,7 @@ Watch out for:
 
 ## Qwen3.8-Flash
 
-It is the best researcher that we tested, and the best coder on our fixed tickets. It is usable as senior and good as reviewer of single tasks.
+Qwen3.8-Flash is the best researcher that we tested, and the best coder on our fixed tickets. It is usable as senior and good as reviewer of single tasks.
 
 It does well:
 

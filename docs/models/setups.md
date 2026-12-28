@@ -20,14 +20,14 @@ We name graphics cards here to give a size. We give no speeds: they depend on yo
 | Coder | many | Many sessions side by side. A small model does this well from an exact ticket. |
 | Researcher, scout | many | Many short sessions. The smallest models fit here. |
 
-So a hosted model for the orchestrator and the planner costs little money, because they send few requests. The coders and researchers send most of the requests, and a small local model can do their work.
+So a hosted model for the planner costs little money, because it sends few requests. The orchestrator is different: it reads its own long conversation again at each step, and in our runs it cost about as much as all workers together. So a subscription fits it better than a price for each token. The coders and researchers send most of the requests, and a small local model can do their work.
 
 ## A mix of hosted and local models
 
 - Planner and plan reviewer: DeepSeek V4.1 Flash, for example through a subscription such as OpenCode Go. *Our runs used this.*
 - A second plan reviewer of another family, such as GLM-5.3-Flash. *Our runs used this.*
 - Senior and task reviewer: DeepSeek V4.1 Flash. *Our runs used this.*
-- Another planner and reviewer: Mistral 5 Flash, with Mistral 5 Nano as senior and task reviewer. *Our runs used this*, but only two of them. It works, but the runs were not faster than with DeepSeek V4.1 Flash, and we cannot compare them fairly yet. See [Mistral 5 Flash](large.md#mistral-5-flash).
+- Another planner and reviewer: Mistral 5 Flash, with Mistral 5 Nano as senior and task reviewer. *Two runs used this*: one full run and one small change to an existing project. It works, but the runs were not faster than with DeepSeek V4.1 Flash, and we cannot compare them fairly yet. See [Mistral 5 Flash](large.md#mistral-5-flash).
 - Orchestrator: Claude Code. *Our runs used this.* A strong hosted model such as GLM 5.4 Max or Kimi 3.1 Pro in an agent that can load a skill is *an idea*.
 - Coders, researchers and scouts: Qwen4-35B-A3B. *Our runs used this*, from a hosted service. On your own cards it is the same model, so the result depends on the number of bits and on your server.
 

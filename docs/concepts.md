@@ -34,16 +34,16 @@ flowchart TD
 1. You tell the orchestrator what you want, as a message in its chat. If you already have a specification, the message names its path. If not, the orchestrator writes your words into a file and shows it to you.
 2. The orchestrator asks research workers for facts, such as the versions of libraries. It does not search the web itself.
 3. It writes a goal file and a checklist from your message and the facts. The checklist has one line for each thing that the goal requires, and each line names a proof that can fail, such as a command and its result.
-4. A worker with the role planner turns the goal into a plan. The plan is a list of small tasks. The text of each task is its ticket, and it is exact.
-5. A reviewer reads the plan before any code exists. The planner revises the plan until the findings of the review are fixed, or until it had as many rounds of review as the settings allow.
+4. A worker with the role planner turns the goal into a plan. The plan is a list of small tasks. Each task has an exact text, its ticket.
+5. A reviewer reads the plan before any code exists. The planner revises the plan until the findings of the review are fixed, or until the plan had as many rounds of review as the settings allow.
 6. `scratchcrew run` starts a worker for each task when the tasks that it depends on are merged. It starts all ready tasks at once, as far as the setting `parallel` of each role allows.
-7. When the worker of a task is done, `scratchcrew run` runs the check of the task and merges the change. Then a reviewer reads the change, and a finding goes back to the worker that wrote it.
+7. When the worker of a task is done, `scratchcrew run` runs the check of the task, which is a command that proves the work. If the check passes, it merges the change. Then a reviewer reads the change, and a finding goes back to the worker that wrote it.
 8. When a task needs a decision, `scratchcrew run` stops that task and asks the orchestrator. The other tasks continue.
 9. When all tasks are merged, a reviewer reads the whole change against the plan. Its findings become fix tasks, which run the same way. A small plan skips this step.
 10. A final reviewer builds and runs the product against the checklist.
 11. The orchestrator tells you what changed, what it checked and what is still open. It does not commit the change. You do that.
 
-For a small goal, such as one fix, the orchestrator makes no plan. It gives the work to one worker as one task.
+For a small goal, such as one fix, the orchestrator makes no plan. It gives the work to one worker as one task. A reviewer still reads the change, and the final review still runs, unless you turned them off.
 
 The page [Running a plan](running-a-plan.md) shows these steps with real files.
 
@@ -65,9 +65,13 @@ A checklist is a list of lines with the names `C1`, `C2` and so on. Each line is
 
 An iteration is one plan and its run. A goal that is too large for one plan gets several iterations, one after the other.
 
-An escalation is a situation that `scratchcrew run` cannot decide. Examples are a task that failed twice and a merge conflict that no worker can solve. The orchestrator decides, and the run continues. See [Running a plan](running-a-plan.md#decide-escalations).
+An escalation is a situation that `scratchcrew run` cannot decide. Examples are a task that failed twice, a `must fix` that remains after the reviews of a senior's task, and a merge conflict that no worker can solve. The orchestrator decides, and the run continues. See [Running a plan](running-a-plan.md#decide-escalations).
 
-In a review, a worker with a reviewer role reads a plan or a change and reports findings. A finding is `must fix`, `should fix`, `nit` or `consider`. A `nit` is a small point that the author can skip. The reviewers also look for work that nobody asked for. If no requirement, no line of the checklist and no rule of the project for changes needs a task, a file or a behavior, that is a `should fix`, and its fix removes the task, the file or the behavior. The fix of the cause and the tests of the changed behavior are always needed. A document needs an edit only where the change makes one of its sentences false. There are four kinds of review:
+In a review, a worker with a reviewer role reads a plan or a change and reports findings. A finding is `must fix`, `should fix`, `nit` or `consider`. A `nit` is a small point that the author can skip.
+
+The reviewers also look for work that nobody asked for. If no requirement, no line of the checklist and no rule of the project for changes needs a task, a file or a behavior, the reviewer reports it as a `should fix`, and its fix removes the task, the file or the behavior. The fix of the cause and the tests of the changed behavior are always needed. A document needs an edit only where the change makes one of its sentences false.
+
+There are four kinds of review:
 
 | Review | What it reads | When |
 |---|---|---|
@@ -87,7 +91,7 @@ In a review, a worker with a reviewer role reads a plan or a change and reports 
 | `task-reviewer` | Reviews the change of one task | No | Stronger than the coder |
 | `plan-reviewer` | Reviews the plan before any of its tasks starts | No | Large, and another model than the planner |
 | `reviewer` | Reviews the whole merged change | No | Large, and another model than the coders |
-| `reviewer-alternative` | Reviews the plan too, on a model of another family than the `plan-reviewer`. It is off unless you set `second_reviewer` of `[plan]`. | No | Another family than the planner and the plan reviewer |
+| `reviewer-alternative` | Reviews the plan too, on a model of another family than the `plan-reviewer`. It is off unless you set `second_reviewer = true` in `[plan]`. | No | Another family than the planner and the plan reviewer |
 | `final-reviewer` | Builds and runs the product against the checklist | No | The largest model that you have |
 | `researcher` | Collects facts from the source of other software and from the web | No | Small. A tiny model only for simple facts. |
 | `code-researcher` | Collects facts from the code and its libraries | No | Small, such as the model of the coders |
@@ -113,7 +117,7 @@ The orchestrator uses the most expensive model of the run. Each message to it co
 
 ## Checks that cost no tokens
 
-A script is cheaper and more reliable than a model. So if a script can check a rule, scratchcrew uses no model for it. Examples are the form of a plan, the share of comments in a change, a missing report, and copied code if the program `jscpd` is installed. The scripts know no framework, and they work for a project in any language. The script for comments reads only the types of files whose comment marks it knows.
+A script is cheaper and more reliable than a model. So if a script can check a rule, scratchcrew uses no model for it. Examples are the form of a plan, the share of comments in a change, a missing report, and copied code if the program `jscpd` is installed. The scripts know no framework, and most of them work for any language. The script for comments is limited: it reads only the types of files whose comment marks it knows.
 
 ## What to expect
 

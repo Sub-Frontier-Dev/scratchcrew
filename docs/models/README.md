@@ -57,11 +57,11 @@ Give a coder a context window of at least about 120,000 tokens. It starts with u
 
 [Example setups](setups.md) has more setups, also for old and cheap hardware. [Tuning for your models](tuning.md) says how much review and planning larger models need.
 
-## Ideas that we did not build yet
+## Ideas that are not built yet
 
-The first idea is tools on demand, as a setting for each model. Some models can start with a few tools and a search tool, and load the description of another tool when they need it. This can save much of the first prompt. The model, its chat template and the server must all support it. We did not see a measured result for a small model yet.
+The first idea is tools on demand, as a setting for each model. Some models can start with a few tools and a search tool, and load the description of another tool when they need it. This can save much of the first prompt. The model, its chat template and the server must all support it. We know of no measured result for a small model.
 
-The second idea is several tries for one ticket. Cheap models work on the same ticket side by side, and the check picks the winner. This costs many more tokens, so it must be off by default.
+The second idea is several tries for one ticket. Cheap models could work on the same ticket side by side, and the check picks the winner. This costs many more tokens, so it is an idea for a setting that is off by default.
 
 ## Add your results
 

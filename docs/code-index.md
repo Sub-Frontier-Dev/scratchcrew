@@ -106,7 +106,17 @@ An agent can also ask for something that your project does not use yet, such as 
 
 An answer waits at most 110 seconds for this. After that, the download goes on, and a later question finds the documentation. It then belongs to your repository like the others.
 
-The pages come from the first source that has them. If the list of sources, which this section explains below, names a website for the library, that website comes first. Then the order is:
+Most packages name their repository or their website. For the others, scratchcrew has a [list of sources](../app/crates/docs/src/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first. An entry looks like this:
+
+```toml
+[[docs]]
+for = ["npm:acme-shop"]
+website = "https://docs.shop.example/guide/"
+```
+
+An address must not hold a user or a password. If one does, scratchcrew refuses the whole file, because it has no setting for the login of a website.
+
+The pages come from the first source that has them. If the list of sources names a website for the library, that website comes first. Then the order is:
 
 1. DevDocs, if it has the minor version that the project uses.
 2. The repository of the library, at the tag of the version. If there is no such tag, scratchcrew takes the newest state, and an answer says so. scratchcrew reads Markdown, AsciiDoc and reStructuredText, and the example code that a page takes from other files.
@@ -118,16 +128,6 @@ The pages come from the first source that has them. If the list of sources, whic
 scratchcrew finds the pages of a website in its sitemap, in its files for language models (`llms.txt` and `llms-full.txt`), or through its links. If the website has pages for several versions, scratchcrew takes those that fit your project. If a website has no versions, scratchcrew reads it again after 30 days, when a job next needs it. It reads at most 1500 pages, four at a time, and obeys the `robots.txt` of the website. It cannot read a website that shows its text only with scripts.
 
 The comments in the code stand next to the definitions in the code index, so there is no second index of them.
-
-Most packages name their repository or their website. For the others, scratchcrew has a [list of sources](../app/crates/docs/src/sources.toml). To add your own entries, write a file `docs.toml` in the same form into your settings folder, usually `~/.config/scratchcrew`. Your entries come first. An entry looks like this:
-
-```toml
-[[docs]]
-for = ["npm:acme-shop"]
-website = "https://docs.shop.example/guide/"
-```
-
-An address must not hold a user or a password. If one does, scratchcrew refuses the whole file, because it has no setting for the login of a website.
 
 ### context7
 
@@ -206,7 +206,7 @@ Small models often do not ask the index by themselves. So scratchcrew gives each
 - After a command that changed a build file, the hook builds the index again and names the new library projects.
 - If a command reports an unknown type, the hook runs `scratchcrew find` and adds the answer.
 - The first time that a worker reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, the command does not run. The worker gets the name of the project to use instead. It also learns that the same command runs if it sends it again, because the index cannot answer every question, for example one about a file of a library that is no code.
-- If the index cannot answer for such a command, the command runs at once. There are two such cases. The library of the command could not come into the index, for example because scratchcrew cannot download its source. Or the command names no library, and the index holds no library of the repository apart from a standard library.
+- If the index cannot answer for such a command, the command runs at once. There are two such cases. In the first case, the library of the command could not come into the index, for example because scratchcrew cannot download its source. In the second case, the command names no library, and the index holds no library of the repository apart from a standard library.
 - After such a command ran, a note names the project to use instead. If the library is not in the index yet, the hook brings it in. If that takes more than a few seconds, the worker goes on, and a later note names the project, or says that the library did not come into the index.
 - If a library did not come into the index, the note tells the worker to read its files by hand only if they can be on your computer. If no sources of the library are on your computer, for example because they lie only in the image of a build that scratchcrew cannot read, the note says so and gives the reason. It then names the two ways that are left, the documentation search and the package registry.
 - If a command downloads library code, a note names the `code_index` call that replaces the download.
@@ -228,7 +228,7 @@ If a Java or Kotlin library has no sources, the provider writes signature files.
 
 ## Who gets which tools
 
-The planner, the senior, the reviewers, the researcher and the code researcher get `code_lookup`, `code_index`, `code_libraries` and all tools of the graph program. The coder and the frontend worker get the same, but without the tools of the graph program that list projects or query the structure of a graph. The scout gets the four short tools and `code_lookup`. The file [roles.toml](../worker/prompts/roles.toml) sets this with the entry `code`.
+The planner, the senior, the reviewers, the researcher and the code researcher get `code_lookup`, `code_index`, `code_libraries`, `docs_search` and all tools of the graph program. The coder and the frontend worker get the same, but without the tools of the graph program that list projects or query the structure of a graph. The scout gets the four short tools and `code_lookup`. The scout has no `docs_search`. The file [roles.toml](../worker/prompts/roles.toml) sets this with the entry `code`.
 
 A worker cannot read the code index of another repository. It sees the index of its own repository, and it can name any source repository that scratchcrew indexed, because those are public.
 
@@ -241,7 +241,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.
-- For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
+- For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
 - The `go` and `dotnet` providers ran only on small sample projects.
 

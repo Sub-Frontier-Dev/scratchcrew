@@ -132,7 +132,7 @@ A swap loads a model and unloads the models that are in its way. The class of a 
 
 | `swap` | Use it for | What the scheduler does |
 |---|---|---|
-| `"hot"` | Small models that load in seconds | It compares nothing for a swap between hot models. The wanted model loads, and no stand-in takes the job. |
+| `"hot"` | Small models that load in seconds | It makes a swap between hot models without a comparison. The wanted model loads, and no stand-in takes the job. |
 | `"normal"` | Most models | It compares the swap with a stand-in. |
 | `"heavy"` | Models that load for minutes | It compares like `normal`. A swap that loads or unloads a heavy model also waits while a model in its way has announced jobs, and a request waits longer before it goes first. |
 
@@ -148,7 +148,7 @@ A swap also ends the model server, and with it the cache of each conversation. F
 - Work that can wait gets four times as long before it goes first. It never goes to a stand-in.
 - No request waits longer than three quarters of `queue_timeout_secs` before it goes first.
 - A request does not give up while its model loads. A streamed request that waits gets comment lines, so that the client does not give up.
-- If the wanted model is not loaded and a stand-in is, the scheduler compares two times, and the shorter one wins. The first is the time of a swap plus the time of the jobs. The time of a swap includes the load of the wanted model and a later load of each model that it unloads. The second is the time of the jobs on the stand-in, with the jobs that the stand-in already has. The time of the jobs is their number divided by `parallel`, rounded up, times `job_secs`.
+- If the wanted model is not loaded and a stand-in is, the scheduler compares two times, and the shorter one wins. The first is the time of a swap plus the time of the jobs. The time of a swap includes the load of the wanted model and a later load of each model that it unloads. If one of the models to unload is busy, the time of one of its jobs counts too. The second is the time of the jobs on the stand-in, with the jobs that the stand-in already has. The time of the jobs is their number divided by `parallel`, rounded up, times `job_secs`.
 
 The numbers are in the table `[rules]` of `scheduler.toml`. All times are in seconds.
 
@@ -170,8 +170,8 @@ The numbers are in the table `[rules]` of `scheduler.toml`. All times are in sec
 
 ### Limits
 
-- It loses the measured load times at a restart.
-- It does not measure how long a job takes. A wrong `job_secs` leads to a wrong choice between a swap and a stand-in.
-- It does not move one model to a second node while the first one is busy.
-- It does not use vLLM sleep mode by itself. llama-swap can do that in its stop command.
-- It ran with real models on one desktop computer. Nobody tested it with vLLM or with more than one machine.
+- The scheduler loses the measured load times at a restart.
+- The scheduler does not measure how long a job takes. A wrong `job_secs` leads to a wrong choice between a swap and a stand-in.
+- The scheduler does not move one model to a second node while the first one is busy.
+- The scheduler does not use vLLM sleep mode by itself. llama-swap can do that in its stop command.
+- The scheduler ran with real models on one desktop computer. Nobody tested it with vLLM or with more than one machine.

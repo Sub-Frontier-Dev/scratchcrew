@@ -1,6 +1,6 @@
 # Development
 
-This page is for people who change scratchcrew. It shows the parts, how a worker starts, where each kind of logic lives, and how to test a change. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first, because it is the short version. The page [concepts](concepts.md) explains the words of the project, such as plan, ticket and role.
+This page is for people who change scratchcrew. It shows the parts, how a worker starts, where each kind of logic lives, and how to test a change. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first. It is the short version of this page. The page [concepts](concepts.md) explains the words of the project, such as plan, ticket and role.
 
 ## The parts
 
@@ -133,7 +133,7 @@ Some rules need no model. They know no language or framework.
 |---|---|
 | Notes of crewhand | Ask the model to go on after an answer that reached the length limit, and tell it when its planned time is over and how full its context window is |
 | `before_tool` hook `scratchcrew sandbox call` | Gives the file tools the view of the sandbox: it refuses a call that names a path which the sandbox hides |
-| `before_tool` hook `scratchcrew hook before-tool` | Refuses the first command that reads a library by hand once, names the way through the code index, and brings the library into the index. If the index cannot answer for the library, the command runs at once. |
+| `before_tool` hook `scratchcrew hook before-tool` | Refuses the first command of a worker that reads a library by hand, names the way through the code index, and brings the library into the index. The same command runs when the worker sends it again. If the index cannot answer for the library, the command runs at once. |
 | `after_tool` hook `scratchcrew hook after-tool` | The notes of the [code index](code-index.md#during-a-task) |
 | `after_tool` hook `scratchcrew hook lookups` | After a long run of lookups, asks a worker with helpers to give the rest of the question to a helper |
 | `after_tool` hook `scratchcrew hook answers` | Gives a worker the answers of the planner that change its task and that came during its work |
@@ -166,7 +166,7 @@ The scripts in `worker/tests` run real workers of crewhand against a fake model 
 
 A script that needs two tasks of a run in a certain order names the event, not a number of seconds. The goal of the task holds `RUN-AFTER=FILE TEXT`, and the worker writes only when that file in the test folder holds the text. The file is the log of the run, or a file that the script writes.
 
-`scratchcrew run` has two flags for these scripts, which `--help` does not show. `--poll-ms` sets how many milliseconds the run waits between two looks at its jobs. The variable `quick` of `run-lib.sh` gives the scripts a short wait. `--first-pause` sets how many seconds the run waits after the first worker that gets no answer from its model server.
+`scratchcrew run` has two flags for these scripts, which `--help` does not show. `--poll-ms` sets how many milliseconds the run waits between two looks at its jobs. The variable `quick` of `run-lib.sh` gives the scripts a short wait. `--first-pause` sets the first pause of an endpoint: how many seconds the run starts no new job there after the first worker that got no answer from its model server.
 
 | Changed part | Scripts |
 |---|---|
@@ -192,7 +192,7 @@ The skill `skills/orchestrate` has scenario tests in `skills/orchestrate/eval`. 
 | `plan.run/state.json`, `summary.md` and `log.txt` | `scratchcrew run` | `scratchcrew wait`, `scratchcrew dash`, the orchestrator |
 | `plan.answers.md`, the answers of the planner | `scratchcrew ask` | Later workers of the same plan |
 | `plan.starts`, the commit that each task starts from | `scratchcrew delegate` | The review of a join |
-| The event log, one JSON line for each event | `scratchcrew delegate`, `scratchcrew run` | `scratchcrew dash`, `scratchcrew workers`, `scratchcrew worker` |
+| The event log, one JSON line for each event | `scratchcrew delegate`, `scratchcrew run` | `scratchcrew dash`, `scratchcrew workers`, `scratchcrew worker`, `scratchcrew run` |
 | The sessions of the workers, as compressed JSON lines | crewhand | `scratchcrew dash`, `scratchcrew workers` |
 | The lines of a provider, one JSON object for each library | A provider | `scratchcrew index` |
 | The settings of the sandbox, as JSON | `scratchcrew delegate`, and `scratchcrew check`, which `scratchcrew run` starts | `scratchcrew sandbox` |

@@ -4,7 +4,7 @@ These models have about 15 to 35 billion parameters in total. Only a part of the
 
 ## Qwen4-35B-A3B
 
-It is a good coder for exact tickets, if another model reviews its work. It is also a good researcher. This is the small model that we know best: it wrote most of the code of our full runs. We used hosted versions, and our own server.
+Qwen4-35B-A3B is a good coder for exact tickets, if another model reviews its work. It is also a good researcher. This is the small model that we know best: it wrote most of the code of our full runs. We used hosted versions, and our own server.
 
 It does well:
 
@@ -28,7 +28,7 @@ Watch out for:
 
 ## MiniCPM5-15B-A2.5B
 
-It is a coder for small, exact tickets, if a stronger model plans and reviews. It is weak as a researcher. As a coder it had a context window of about 120,000 tokens and ran in two sizes: Q3 and Q6. Each ticket had one try, so read the numbers as a direction.
+MiniCPM5-15B-A2.5B is a coder for small, exact tickets, if a stronger model plans and reviews. It is weak as a researcher. As a coder it had a context window of about 120,000 tokens and ran in two sizes: Q3 and Q6. Each ticket had one try, so read the numbers as a direction.
 
 It does well:
 
@@ -50,6 +50,6 @@ Thinking was on for all of these tickets. The model has no levels of effort, onl
 
 ## Inkling 2 Mini
 
-It is a fast and good researcher. It got as many facts right as Qwen4-35B-A3B, in less time. At a low level of effort it was clearly worse.
+Inkling 2 Mini is a fast and good researcher. It got as many facts right as Qwen4-35B-A3B, in less time. At a low level of effort it was clearly worse.
 
 It also planned and reviewed a tiny task in most of our tries. That says nothing about a real plan.

@@ -92,7 +92,7 @@ Some fixes treat only the case. Such a fix names a value that you saw, such as a
 
 ## Analyzing runs
 
-If you monitor or judge a run of the harness, make sure of each cause in the data before you state it: the session files of the workers, the event log, the reports and error output of each worker, and `scratchcrew dash`. Name the evidence with each finding. If you cannot make sure of a cause, say that it is not proven and how to prove it. Never present a guess as a finding. `.agents/skills/analyzing-runs/SKILL.md` names where each piece of data is.
+If you monitor or judge a run of the harness, check each cause in the data before you state it: the session files of the workers, the event log, the reports and error output of each worker, and `scratchcrew dash`. Name the evidence with each finding. If you cannot check a cause, say that it is not checked and how to check it. Never present a guess as a finding. `.agents/skills/analyzing-runs/SKILL.md` names where each piece of data is.
 
 ## This repository is public
 

@@ -55,6 +55,9 @@ jobs:
           echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin" cargo-nextest
       - run: cargo nextest run --locked --no-fail-fast
+      # The image of the runner has a Ruby. The test fails if no Ruby answers.
+      - name: Run the test that needs a real Ruby
+        run: cargo nextest run --locked --run-ignored only -E 'binary(provider_ruby)'
       # nextest runs no example of a doc comment.
       - run: cargo test --doc --locked
 

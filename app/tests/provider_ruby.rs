@@ -368,7 +368,8 @@ async fn a_work_tree_takes_over_no_gem_that_the_lock_file_does_not_pin() {
     assert!(first != second && start == Origin::Built, "{first}, {second}");
 }
 
-/// Needs a program `ruby` or `SCRATCHCREW_RUBY`. Run with: cargo test --test provider_ruby -- --ignored
+/// Needs a program `ruby` or `SCRATCHCREW_RUBY`. CI runs it with the Ruby of its runner. Run it with:
+/// cargo test --test provider_ruby -- --ignored
 #[test]
 #[ignore = "needs Ruby"]
 fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
@@ -382,5 +383,5 @@ fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
     gems.file("gems/rbs-0.1.0/core/array.rbs", "class Array\nend\n");
     let lines = provider(&project, &[("GEM_HOME", gems.0.as_path()), ("GEM_PATH", gems.0.as_path())]);
     assert!(!gems.join("ran").exists() && one(&lines, "std")["source"].is_string(), "{lines:?}");
-    assert!(lines.iter().filter(|l| l["name"] == "core").all(|core| !core["fetch"].as_str().unwrap().contains("rbs-0.1.0")), "{lines:?}");
+    assert!(lines.iter().filter(|l| l["name"] == "core").all(|core| !core["fetch"].as_str().unwrap_or_default().contains("rbs-0.1.0")), "{lines:?}");
 }

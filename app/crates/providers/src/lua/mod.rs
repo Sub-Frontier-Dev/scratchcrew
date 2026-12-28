@@ -63,7 +63,8 @@ fn unread(why: String) -> Library {
 }
 
 /// A rock of a tree, with the files that are its own. `luarocks make` installs the code of a folder, so
-/// two trees can have other code under the same version.
+/// two trees can have other code under the same version. LuaRocks does not note where a rock came from, and
+/// a lock file names only versions. So no work tree can take over a rock from the list of another one.
 fn of_tree(rock: &Installed) -> Library {
     let bare = library(&rock.name(), &rock.version);
     let modules = rock.modules().and_then(|modules| Ok((marked(&rock.version, modules.content()?), modules)));
@@ -73,7 +74,9 @@ fn of_tree(rock: &Installed) -> Library {
             let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
             Library { missing: Some(why.into()), ..bare }
         }
-        Ok((version, modules)) => Library { version, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare },
+        Ok((version, modules)) => {
+            Library { version, of_tree: true, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare }
+        }
     }
 }
 

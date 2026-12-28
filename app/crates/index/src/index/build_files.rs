@@ -29,6 +29,8 @@ fn walk(folder: &Path, below: &str, depth: u32, patterns: &[BuildFiles], found: 
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if depth > 0 && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
                 walk(&entry.path(), &format!("{below}{name}/"), depth - 1, patterns, found);
+            } else if patterns.iter().any(|pattern| pattern.folder() == Some(name.as_str())) {
+                walk(&entry.path(), &format!("{below}{name}/"), 0, patterns, found);
             }
         } else if is_build_file(patterns, &format!("{below}{name}")) {
             found.push(entry.path());
@@ -96,6 +98,29 @@ mod tests {
         std::fs::write(root.join("work/sub/Cargo.toml"), "x").unwrap();
         let stamp = build_stamp(&root.join("work"), &[BuildFiles::named("*.rockspec")]);
         assert!(stamp.contains("app-1.0.rockspec") && !stamp.contains("Cargo.toml") && !stamp.contains("pom.xml"), "{stamp}");
+    }
+
+    /// A build tool can keep its settings in a folder whose name starts with a dot.
+    #[test]
+    fn a_hidden_folder_counts_only_if_a_pattern_names_it() {
+        let root = Folder::new("scratchcrew-hidden");
+        let patterns = [".tool/settings*.toml", "pom.xml"].map(BuildFiles::named);
+        let both = || (build_stamp(&root.0, &patterns), build_digest(&root.0, &patterns));
+        for (file, counts) in [
+            (".tool/settings.toml", true),
+            ("sub/.tool/settings-2.toml", true),
+            (".tool/other.toml", false),
+            (".tool/sub/settings.toml", false),
+            (".tool/sub/pom.xml", false),
+            (".other/settings.toml", false),
+            (".other/pom.xml", false),
+            ("settings.toml", false),
+        ] {
+            let before = both();
+            root.file(file, "x");
+            let after = both();
+            assert_eq!((before.0 != after.0, before.1 != after.1), (counts, counts), "{file}");
+        }
     }
 
     #[test]

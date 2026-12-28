@@ -20,6 +20,9 @@ pub struct Entry {
     /// It came from a package registry on request, and the build does not use it.
     #[serde(default)]
     pub resolved: bool,
+    /// Its content belongs to this work tree alone. See `Library::of_tree`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub of_tree: bool,
     /// How a name of this library is imported. See docs/providers.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<String>,

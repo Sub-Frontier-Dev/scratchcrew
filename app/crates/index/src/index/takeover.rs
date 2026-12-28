@@ -118,6 +118,8 @@ pub(crate) struct Offer {
     pub(crate) web_closed: bool,
     /// Each project of the list is still in the cache.
     pub(crate) in_cache: bool,
+    /// The list is of another work tree and holds a library whose content belongs to that one alone.
+    pub(crate) of_other_tree: bool,
     /// The providers that failed for the list, with their causes.
     pub(crate) problems: Vec<String>,
 }
@@ -134,14 +136,18 @@ pub(crate) struct Wanted<'a> {
 /// The offer whose list a start takes over, by its place: the first list for the same build
 /// files that a build of now could not make better. Such a list was made with the build tool, or
 /// this start may not run it either, and it was made with the way to the web open, or that way is
-/// closed now too. A library without sources stays in such a list: a new list would lack it too.
+/// closed now too. Its libraries are also those of this work tree. A library without sources stays in such a list: a new list would lack it too.
 /// A list for which a provider failed counts only if a second list for the same build files has
 /// the same failures: then the fault does not pass, and a build of now would fail the same way.
 pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer]) -> Option<usize> {
     let build_files = wanted.build_files?;
     offers.iter().enumerate().position(|(at, offer)| {
         let lasting = || offers.iter().enumerate().any(|(other_at, other)| other_at != at && other.build_files == offer.build_files && other.problems == offer.problems);
-        let fits = offer.in_cache && offer.build_files.as_deref() == Some(build_files) && (offer.build_tool || !wanted.build_tool) && (!offer.web_closed || wanted.web_closed);
+        let fits = offer.in_cache
+            && !offer.of_other_tree
+            && offer.build_files.as_deref() == Some(build_files)
+            && (offer.build_tool || !wanted.build_tool)
+            && (!offer.web_closed || wanted.web_closed);
         fits && (offer.problems.is_empty() || lasting())
     })
 }
@@ -406,12 +412,12 @@ impl Indexer {
             }
         }
         catalogs.sort_by_key(|(written, catalog)| (catalog.root != tree, std::cmp::Reverse(*written)));
-        let offers: Vec<Offer> = catalogs.iter().map(|(_, catalog)| self.offer(catalog)).collect();
+        let offers: Vec<Offer> = catalogs.iter().map(|(_, catalog)| self.offer(tree, catalog)).collect();
         let at = list_plan(wanted, &offers)?;
         catalogs.into_iter().nth(at).map(|(_, catalog)| catalog)
     }
 
-    fn offer(&self, catalog: &Catalog) -> Offer {
+    fn offer(&self, tree: &Path, catalog: &Catalog) -> Offer {
         let layout = self.layout();
         let in_cache = |entry: &Entry| entry.project.as_ref().is_none_or(|project| layout.done(cache::Copy::Library, project).exists());
         Offer {
@@ -419,6 +425,7 @@ impl Indexer {
             build_tool: catalog.build_tool,
             web_closed: catalog.web_closed,
             in_cache: catalog.libraries.iter().filter(|entry| !entry.resolved).all(in_cache),
+            of_other_tree: catalog.root != tree && catalog.libraries.iter().any(|entry| entry.of_tree),
             problems: catalog.problems.clone(),
         }
     }
@@ -591,7 +598,7 @@ mod tests {
     #[test]
     fn a_start_takes_a_list_of_the_same_build_files_that_a_build_of_now_could_not_better() {
         let offer =
-            |build_files: &str, build_tool: bool, web_closed: bool, in_cache: bool| Offer { build_files: id(build_files), build_tool, web_closed, in_cache, problems: Vec::new() };
+            |build_files: &str, build_tool: bool, web_closed: bool, in_cache: bool| Offer { build_files: id(build_files), build_tool, web_closed, in_cache, ..Offer::default() };
         let failed = |build_files: &str, problem: &str| Offer { problems: vec![problem.to_string()], ..offer(build_files, true, false, true) };
         let wanted = |build_files: Option<&'static str>, build_tool: bool, web_closed: bool| Wanted { build_files, build_tool, web_closed };
         let offers = [offer("x", true, false, true), offer("d", false, false, true), offer("d", true, false, false), offer("d", true, true, true), offer("d", true, false, true)];
@@ -606,8 +613,12 @@ mod tests {
         }
         let weaker = [offer("d", false, false, true), offer("d", true, false, false), offer("d", true, true, true)];
         assert_eq!(list_plan(wanted(Some("d"), true, false), &weaker), None, "a list without the build tool, a list with a project that is gone, and a list without the web");
-        let old = [Offer { build_files: None, build_tool: true, web_closed: false, in_cache: true, problems: Vec::new() }];
+        let old = [Offer { build_files: None, build_tool: true, web_closed: false, in_cache: true, ..Offer::default() }];
         assert_eq!(list_plan(wanted(Some("d"), true, false), &old), None, "a catalog of an older version");
+        // A library that is another one in each work tree.
+        let other = Offer { of_other_tree: true, ..offer("d", true, false, true) };
+        assert_eq!(list_plan(wanted(Some("d"), true, false), &[other.clone()]), None, "the libraries of another work tree");
+        assert_eq!(list_plan(wanted(Some("d"), true, false), &[other, offer("d", true, false, true)]), Some(1), "the own list after it");
         // A failure of a provider: once it can pass, twice in the same way it lasts.
         let now = wanted(Some("d"), true, false);
         assert_eq!(list_plan(now, &[failed("d", "no go")]), None, "one build failed");

@@ -855,6 +855,7 @@ fn entry_of(library: &Library) -> Entry {
         project: None,
         note,
         resolved: library.from_registry,
+        of_tree: library.of_tree,
         import: library.import.clone(),
         import_skip: library.import_skip,
         near: library.near.clone(),

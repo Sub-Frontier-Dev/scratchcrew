@@ -57,7 +57,7 @@ static BY_HAND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\b(unzip|jar\s+[tx]\w*|7z|bsdtar|tar)\s[^|;&]*\.(jar|aar|war|nupkg|whl|egg|crate|gem|vsix|rock)\b",
         r"(node_modules|\.gradle/caches|\.m2/repository|\.cargo/registry|go/pkg/mod|site-packages|\.nuget/packages)",
         // Not the search path of Lua, which has a `?` for the name of the module.
-        r"lua_modules/(share/lua/|lib/luarocks/rocks-)[\d.]+/\w",
+        r"(lua_modules|\.luarocks)/(share/lua/|lib/luarocks/rocks-)[\d.]+/\w",
         // The cache of Gradle by its own layout, also under a home of Gradle that is not ~/.gradle.
         r"caches/modules-2/files-2\.1",
         COMPOSER_PACKAGE,
@@ -738,6 +738,7 @@ pub(super) mod tests {
             "grep -rn 'function push' ./vendor/laravel/framework/src/Illuminate",
             "unzip luasocket-3.1.0-1.src.rock",
             "grep -rn request lua_modules/share/lua/5.4/socket",
+            "cat ~/.luarocks/share/lua/5.1/pl/init.lua",
             "cat lua_modules/lib/luarocks/rocks-5.4/luasocket/3.1.0-1/luasocket-3.1.0-1.rockspec",
         ] {
             assert!(reads_by_hand(command), "{command}");
@@ -754,6 +755,7 @@ pub(super) mod tests {
             "ls vendor/zlib/contrib/minizip",
             "LUA_PATH='lua_modules/share/lua/5.4/?.lua' lua main.lua",
             "lua_modules/bin/busted",
+            "~/.luarocks/bin/busted",
         ] {
             assert!(!reads_by_hand(command), "{command}");
         }

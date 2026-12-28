@@ -32,7 +32,7 @@ git clone https://github.com/Sub-Frontier-Dev/crewhand
 git -C crewhand checkout "$(scratchcrew/deploy/crewhand-ref.sh)"
 ```
 
-The script prints a commit or a tag of crewhand, which it reads from `app/Cargo.toml`. We build and test this state of scratchcrew with it. A release of scratchcrew names the same commit or tag in its file `crewhand.ref`.
+The script prints a commit or a tag of crewhand, which it reads from `app/Cargo.toml`. We build and test this state of scratchcrew with it. A release of scratchcrew names a tag of crewhand in its file `crewhand.ref`.
 
 ## 3. Build the image
 

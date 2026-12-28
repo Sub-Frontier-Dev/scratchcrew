@@ -13,7 +13,7 @@ You need:
 | | [In a container](container.md) | [Directly on your system](#install-without-a-container) |
 |---|---|---|
 | We recommend it | yes | if you use scratchcrew every day and know your system |
-| You install | Podman and git | the packages in the table below and Rust |
+| You install | Podman and git | the packages in the table below, and Rust or the built programs of a release |
 | Works with SELinux (Fedora, RHEL) | yes | only with a weaker network setup |
 | What a worker can reach if it breaks out of its sandbox | the container | your user account |
 | Real browsers for web pages | yes, with an AMD or Intel graphics card and [one more option](container.md#real-browsers) | yes, with an AMD or Intel graphics card |
@@ -40,6 +40,8 @@ If you take the container, do the steps of [that page](container.md) now. Then c
    | gcc, build-essential or base-devel, and jq | The build in step 3 |
    | Podman with podman-compose | The search service and the browsers. Without them, workers have no web search. |
 
+   The steps 2 and 3 build both programs. In their place, you can take the built programs of a release. See [Install the programs of a release](#install-the-programs-of-a-release).
+
 2. If `cargo --version` gives no answer or a version before 1.100.1, install [Rust](https://rustup.rs). The build needs Rust 1.100.1 or newer, so an older package of your system is not enough.
 
 3. Get and build scratchcrew and [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), the program that the workers run in:
@@ -56,8 +58,6 @@ If you take the container, do the steps of [that page](container.md) now. Then c
 
    Do not move or delete the folder `scratchcrew`. The program reads its prompts and scripts from there.
 
-   You can take the built programs of a release in place of steps 2 and 3. See [Install the programs of a release](#install-the-programs-of-a-release).
-
 4. Make sure that both programs answer:
 
    ```bash
@@ -71,34 +71,38 @@ On Ubuntu 24.04 and newer, the system can block the sandbox with the message `Op
 
 ### Install the programs of a release
 
-Each release has built programs for Linux on x86-64. They need glibc 2.39 or newer, as in Ubuntu 24.04, Debian 13 and Fedora 40. With them you need no Rust and no build.
+Each release has built programs for Linux on x86-64. They need glibc 2.39 or newer, as in Ubuntu 24.04, Debian 13 and Fedora 40. With them you need no Rust and no build. In the commands below, VERSION is the number of the release without the `v`, such as `0.1.0`.
 
-1. Open the page [Releases](https://github.com/Sub-Frontier-Dev/scratchcrew/releases) of scratchcrew. Download the file `scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz` and the file with `.sha256` at its end. Then check the download and unpack it:
+1. Open the page [Releases](https://github.com/Sub-Frontier-Dev/scratchcrew/releases) of scratchcrew. Download the file `scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz` and the file with `.sha256` at its end. In the folder of the download, check the file and unpack it:
 
    ```bash
    sha256sum -c scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz.sha256
    mkdir -p ~/.local/share ~/.local/bin
    tar -xzf scratchcrew-VERSION-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/share
-   ln -s ~/.local/share/scratchcrew-VERSION-x86_64-unknown-linux-gnu/scratchcrew ~/.local/bin/scratchcrew
+   ln -sfn ~/.local/share/scratchcrew-VERSION-x86_64-unknown-linux-gnu/bin/scratchcrew ~/.local/bin/scratchcrew
    ```
 
-   Do not copy the program out of its folder, and do not move the folder. The program reads its prompts and scripts from the folders beside it. The link in `~/.local/bin` is enough.
+   Do not copy the program out of its folder, and do not move or delete the folder. The program reads its prompts and scripts from the folders beside its folder `bin`. The link in `~/.local/bin` is enough.
 
-2. The file `crewhand.ref` in the unpacked folder names the version of crewhand that this release was built and tested with, such as `v0.1.0`. Open the page [Releases](https://github.com/Sub-Frontier-Dev/crewhand/releases) of crewhand and download the files of that version. Then check the download and unpack it:
+2. The file `crewhand.ref` in the unpacked folder names the release of crewhand that this release was built and tested with, such as `v0.1.0`. Open the page [Releases](https://github.com/Sub-Frontier-Dev/crewhand/releases) of crewhand and download the two files of that release. Their names hold the number without the `v`. In the folder of the download, check the file and unpack it:
 
    ```bash
    sha256sum -c crewhand-VERSION-x86_64-unknown-linux-gnu.tar.gz.sha256
    tar -xzf crewhand-VERSION-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/share
-   ln -s ~/.local/share/crewhand-VERSION-x86_64-unknown-linux-gnu/crewhand ~/.local/bin/crewhand
+   ln -sfn ~/.local/share/crewhand-VERSION-x86_64-unknown-linux-gnu/crewhand ~/.local/bin/crewhand
    ```
 
 3. Continue with step 4 of [Install without a container](#install-without-a-container), which makes sure that both programs answer.
+
+In the rest of this guide, the folder of scratchcrew is `~/.local/share/scratchcrew-VERSION-x86_64-unknown-linux-gnu`. It holds the folders `examples` and `skills` that later steps name.
+
+To update, do the same steps with the files of the new release. The commands set both links anew. Then run `scratchcrew up` again, set the link to the skill `orchestrate` anew if you made one, and delete the folder of the old release.
 
 ## Settings
 
 The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.toml`.
 
-1. Copy one of the example files to that place. In the container, the examples are in `/opt/scratchcrew/examples`.
+1. Copy one of the example files to that place. In the container, the examples are in `/opt/scratchcrew/examples`. With the programs of a release, they are in the folder `examples` of the unpacked folder.
 
    ```bash
    mkdir -p ~/.config/scratchcrew
@@ -194,7 +198,7 @@ mkdir -p ~/.claude/skills
 ln -s /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
 ```
 
-In the container, the folder is `/opt/scratchcrew`.
+In the container, the folder is `/opt/scratchcrew`. With the programs of a release, it is the unpacked folder.
 
 The skill has the open [Agent Skills](https://agentskills.io) format, so other agents can load it too. To use another agent, link the skill into the skill folder of that agent, or into `~/.agents/skills`, the folder that agents share.
 

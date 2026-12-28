@@ -76,7 +76,7 @@ The project is young. This is what we know so far:
 - Models that can call tools and have room for long conversations, behind an address that speaks the OpenAI chat completions API.
 - An agent that can load a skill, if you do not want to lead yourself.
 
-The workers run in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), our small agent program. Both ways to install scratchcrew install it too.
+The workers run in [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), our small agent program. The container and the build from source install it too. With the built programs of a release, you take crewhand from its own release.
 
 ## Start
 

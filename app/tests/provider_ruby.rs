@@ -172,28 +172,52 @@ fn ruby_names_only_the_folders_of_gems_and_no_gem_folder_itself() {
 
 /// The index keeps one copy of each version for all repositories, so the version must name one content.
 #[test]
-fn a_gem_of_another_source_than_rubygems_org_names_its_content() {
-    let version = |remote: &str, code: Option<&str>| {
+fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
+    const PUBLIC: &str = "https://rubygems.org/";
+    // The gem in the folder `gems` of the installation, in one that commands write, or nowhere.
+    let version = |remote: &str, installed: Option<(&str, &str)>| {
         let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
         let ruby = ruby_with(&home, "3.4.1");
         project.file("Gemfile.lock", &format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0.0)\n\nDEPENDENCIES\n  own\n"));
-        if let Some(code) = code {
-            installed_gem(&home, "gems", "own-1.0.0", &[], "");
-            home.file("gems/gems/own-1.0.0/lib/own.rb", code);
+        let gem_home = home.join("tree");
+        if let Some((place, code)) = installed {
+            let (folder, at) = if place == "vendor" { (&project, "vendor/bundle/ruby/3.4.0") } else { (&home, place) };
+            folder.file(&format!("{at}/gems/own-1.0.0/lib/own.rb"), code);
+            folder.file(&format!("{at}/specifications/own-1.0.0.gemspec"), "");
         }
-        let nowhere = Path::new("");
-        let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", nowhere), ("GEM_PATH", nowhere)];
+        let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", &gem_home), ("GEM_PATH", Path::new(""))];
         one(&provider(&project, &environment), "own")["version"].as_str().unwrap().to_string()
     };
-    for public in ["https://rubygems.org/", "http://rubygems.org/"] {
-        assert_eq!([version(public, Some("first")), version(public, None)], ["1.0.0", "1.0.0"], "{public}");
+    for remote in [PUBLIC, "http://rubygems.org/"] {
+        assert_eq!([version(remote, Some(("gems", "first"))), version(remote, None)], ["1.0.0", "1.0.0"], "{remote}");
     }
+    let marked = |remote: &str, place: &str, start: &str| {
+        let first = version(remote, Some((place, "first")));
+        assert!(first.starts_with(start) && first != version(remote, Some((place, "second"))), "{remote} {place}: {first}");
+        assert_eq!(first, version(remote, Some((place, "first"))), "one content has one copy");
+    };
+    // A command of the project can build a gem under the name of a public one, or change an installed one.
+    marked(PUBLIC, "tree", "1.0.0-local-");
+    marked(PUBLIC, "vendor", "1.0.0-local-");
     for remote in ["http://localhost:9292/", "https://gems.example.org/", "https://rubygems.org/\n  remote: https://gems.example.org/"] {
-        let first = version(remote, Some("first"));
-        assert!(first.starts_with("1.0.0-private-") && first != version(remote, Some("second")), "{remote}: {first}");
-        assert_eq!(first, version(remote, Some("first")), "one content has one copy");
+        marked(remote, "gems", "1.0.0-private-");
+        marked(remote, "tree", "1.0.0-private-");
         assert_eq!(version(remote, None), "1.0.0-private");
     }
+}
+
+#[test]
+fn a_gem_in_a_folder_outside_of_the_repository_is_in_the_list_with_its_reason() {
+    let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    let ruby = ruby_with(&home, "3.4.1");
+    let folders = [("inside", "."), ("beside", "../engines/beside"), ("full", project.0.to_str().unwrap()), ("above", "../../above"), ("elsewhere", "/opt/elsewhere/pay")];
+    let sections: String = folders.iter().map(|(name, folder)| format!("PATH\n  remote: {folder}\n  specs:\n    {name} (1.0)\n\n")).collect();
+    project.file("shop/Gemfile.lock", &sections);
+    let lines = provider(&project, &[("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path())]);
+    let names: Vec<&str> = lines.iter().map(|l| l["name"].as_str().unwrap()).filter(|name| *name != "std").collect();
+    assert_eq!(names, ["above", "elsewhere"], "the index has the code of the repository already");
+    assert!(one(&lines, "above")["missing"].as_str().unwrap().contains("outside of the repository"));
+    assert_eq!(one(&lines, "above")["version"], "1.0-private");
 }
 
 #[test]

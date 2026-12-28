@@ -12,8 +12,8 @@ pub(super) enum Source {
     Server { addresses: Vec<String> },
     /// A Git repository. A clone can hold several gems.
     Git { address: String, revision: String },
-    /// A folder of the repository or of the computer: code of the project itself.
-    Folder,
+    /// A folder of the repository or of the computer.
+    Folder { address: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +73,7 @@ impl Lock {
                 4 => {
                     let source = match section {
                         "GIT" => Source::Git { address: addresses.join(" "), revision: revision.clone() },
-                        "PATH" => Source::Folder,
+                        "PATH" => Source::Folder { address: addresses.join(" ") },
                         "GEM" | "PLUGIN SOURCE" => Source::Server { addresses: addresses.clone() },
                         // `CHECKSUMS` and a section of a later version of Bundler.
                         _ => continue,
@@ -98,15 +98,14 @@ impl Lock {
         key
     }
 
-    /// The gems of other people: all but those of a folder.
     pub(super) fn gems(&self) -> impl Iterator<Item = &Gem> {
-        self.gems.values().filter(|gem| gem.source != Source::Folder)
+        self.gems.values()
     }
 
     /// The gems that the project names itself: in its `Gemfile`, or in the gemspec of a gem that is
     /// its own code.
     pub(super) fn direct(&self) -> BTreeSet<&str> {
-        let own = self.gems.values().filter(|gem| gem.source == Source::Folder).flat_map(|gem| &gem.uses);
+        let own = self.gems.values().filter(|gem| matches!(gem.source, Source::Folder { .. })).flat_map(|gem| &gem.uses);
         own.chain(&self.named).map(String::as_str).collect()
     }
 }
@@ -185,7 +184,7 @@ BUNDLED WITH
     fn a_lock_file_names_its_gems_their_sources_and_what_the_project_names_itself() {
         let lock = Lock::parse(LOCK);
         let gems: Vec<String> = lock.gems().map(|g| format!("{} {}", g.name, g.version)).collect();
-        assert_eq!(gems, ["nokogiri 1.16.0", "pay 1.2.0", "racc 1.8.1", "rack 3.1.8", "tilt 2.6.0"]);
+        assert_eq!(gems, ["nokogiri 1.16.0", "pay 1.2.0", "racc 1.8.1", "rack 3.1.8", "shop 0.1.0", "tilt 2.6.0"]);
         assert_eq!(lock.direct().into_iter().collect::<Vec<_>>(), ["nokogiri", "pay", "rack", "shop", "tilt"]);
         assert_eq!(lock.ruby.as_deref(), Some("3.4.1"));
         let gem = |name: &str| lock.gems().find(|g| g.name == name).unwrap();
@@ -206,7 +205,7 @@ BUNDLED WITH
             assert!(!other.gems().any(|g| g.source.is_public()), "{remotes}");
         }
         // The file of Windows, and one of a merge that nobody ended.
-        assert_eq!(Lock::parse(&LOCK.replace('\n', "\r\n")).gems().count(), 5);
+        assert_eq!(Lock::parse(&LOCK.replace('\n', "\r\n")).gems().count(), 6);
         let merge = LOCK.replace("    tilt (2.6.0)\n", "<<<<<<< ours\n    tilt (2.6.0)\n=======\n    tilt (2.5.0)\n>>>>>>> theirs\n");
         assert!(Lock::parse(&merge).gems().any(|g| g.name == "rack"));
         assert_eq!(Lock::parse("").gems().count() + Lock::parse("no lock file\n  at: all\n").gems().count(), 0);

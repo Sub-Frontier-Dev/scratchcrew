@@ -45,11 +45,22 @@ Luau, the language of Roblox, has another package system. The provider does not 
 
 ## Ruby
 
-A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library.
+A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library. The provider asks the installed Ruby where its library and its gems are. For this question, Ruby loads no gem.
 
-The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps. If a direct gem is not there, a build of the index gets its files from rubygems.org into the cache of `scratchcrew`. This installs nothing, and your project does not see these files. An indirect gem comes only on request.
+The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps.
 
-A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. The version of such a gem in the index also names its content, such as `1.2.0-git-0a1b2c3` or `1.2.0-private-4d5e6f7a`. So two projects with other code under one name and version do not read the code of each other. If a gem is a part of the repository, it is no library, because the index has its code already.
+A build of the index gets each direct gem of rubygems.org from there into the cache of `scratchcrew`, unless it is in a gem folder that no command of the project writes. So a new work tree has its gems in the index before `bundle install`. This installs nothing, and your project does not see these files. An indirect gem comes only on request.
+
+A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. A gem in a folder outside of the repository is in the list without sources. If a gem is a part of the repository, it is no library, because the index has its code already.
+
+A plain version stands for the content that rubygems.org has. Each other gem names its content in its version, so two projects with other code under one name and version do not read the code of each other:
+
+| Version | Gem |
+|---|---|
+| `1.2.0` | A gem of rubygems.org |
+| `1.2.0-git-0a1b2c3` | A gem of a Git repository, with the start of its revision |
+| `1.2.0-private-4d5e6f7a` | A gem of another gem server, with a number of its files |
+| `1.2.0-local-4d5e6f7a` | A gem in a folder that commands of the project write, which the provider did not get from rubygems.org |
 
 The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
 

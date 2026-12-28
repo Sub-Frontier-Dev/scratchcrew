@@ -61,6 +61,7 @@ struct Answer {
     errors: String,
 }
 
+/// Run "PROVIDER resolve TREE ARGUMENTS" with a cache and a state folder of its own.
 fn resolve(provider: &str, tree: &Folder, cache: &Folder, arguments: &[&str], environment: &[(&str, &str)]) -> Answer {
     call(provider, "resolve", tree, cache, arguments, environment)
 }
@@ -669,7 +670,7 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     let left: Vec<_> = std::fs::read_dir(cache.0.join("cache/gems/demo")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(left.len() == 2 && left.contains(&"2.1.0.json".to_string()), "a download stays: {left:?}");
     // The version of the lock file counts, and a gem for one platform has the same Ruby files.
-    tree.file("Gemfile.lock", "GEM\n  specs:\n    demo (1.5.0-x86_64-linux-gnu)\n");
+    tree.file("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    demo (1.5.0-x86_64-linux-gnu)\n");
     assert_eq!(resolve("ruby", &tree, &cache, &["demo"], &environment).one()["version"], "1.5.0");
     // A gem that keeps its files in a folder of its own gets no line that requires them.
     assert_eq!(answer.one()["import"], "require \"{module/}\"");
@@ -694,7 +695,7 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     home.file("gems/specifications/deep-0.3.0.gemspec", "");
     let answer = resolve("ruby", &tree, &cache, &["deep", "0.3.0"], &environment);
     assert_eq!(answer.one()["source"].as_str().unwrap(), format!("{gems}/gems/deep-0.3.0"));
-    assert!(answer.one()["version"].as_str().unwrap().starts_with("0.3.0-private-"));
+    assert!(answer.one()["version"].as_str().unwrap().starts_with("0.3.0-local-"));
     for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
         assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
     }
@@ -726,14 +727,60 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     let with_sources = |environment: &[(&str, &str)]| {
         let answer = call("ruby", "list", &tree, &cache, &[], environment);
         assert!(answer.ok, "{}", answer.errors);
-        answer.lines.iter().filter(|l| l["source"].is_string()).map(|l| l["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        let sources = answer.lines.iter().filter(|l| l["source"].is_string());
+        sources.map(|l| format!("{} {}", l["name"].as_str().unwrap(), l["version"].as_str().unwrap())).collect::<Vec<_>>()
     };
 
     // A list without the build tool only reads files.
     assert!(with_sources(&environment[..5]).is_empty());
+    // A gem that a command of the project put there can have other code than the public one.
+    tree.file("vendor/bundle/ruby/3.4.0/gems/demo-1.0/lib/demo.rb", "module Changed; end");
+    tree.file("vendor/bundle/ruby/3.4.0/specifications/demo-1.0.gemspec", "");
+    assert!(with_sources(&environment[..5]).iter().all(|demo| demo.starts_with("demo 1.0-local-")));
     // A gem of another source can be another one than the public gem of its name.
-    assert_eq!(with_sources(&environment), ["demo"]);
-    assert_eq!(with_sources(&environment[..5]), ["demo"]);
+    assert_eq!(with_sources(&environment), ["demo 1.0"]);
+    assert_eq!(with_sources(&environment[..5]), ["demo 1.0"]);
+    let answer = resolve("ruby", &tree, &cache, &["demo"], &environment[..5]);
+    assert_eq!(answer.read("lib/demo.rb"), "", "the copy of the server comes first");
+    for version in ["1.0", "2.0"] {
+        let answer = resolve("ruby", &tree, &cache, &["private", version], &environment);
+        assert!(!answer.ok && answer.errors.contains("not get the gem private from rubygems.org"), "{}", answer.errors);
+    }
+}
+
+#[test]
+fn a_build_of_the_index_fails_if_the_gem_server_fails_and_still_brings_the_other_gems() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    for name in ["a-sum", "b-none", "c-version", "d-good"] {
+        let mut about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[("lib/x.rb", "")]);
+        match name {
+            "a-sum" => about["sha"] = Value::from("0000"),
+            "b-none" => about["sha"] = Value::Null,
+            "c-version" => about["version"] = Value::from("../x"),
+            _ => {}
+        }
+        registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
+    }
+    let names = ["a-sum", "b-none", "c-version", "d-good"];
+    let lines = |indent: &str, end: &str| names.iter().map(|name| format!("{indent}{name}{end}\n")).collect::<String>();
+    tree.file("Gemfile.lock", &format!("GEM\n  remote: https://rubygems.org/\n  specs:\n{}\nDEPENDENCIES\n{}", lines("    ", " (1.0)"), lines("  ", "")));
+    let (address, own, build_in) = (registry.url(), home.0.to_str().unwrap(), tree.0.to_str().unwrap());
+    let list = |server: &str, more: &[(&str, &str)]| {
+        let environment = [("SCRATCHCREW_RUBYGEMS_URL", server), ("HOME", own), ("SCRATCHCREW_RUBY", "/nonexistent/ruby"), ("GEM_HOME", ""), ("GEM_PATH", "")];
+        call("ruby", "list", &tree, &cache, &[], &[&environment[..], more].concat())
+    };
+    let build = ("SCRATCHCREW_BUILD_IN", build_in);
+
+    // While the way to the web is closed, the list holds what the computer has.
+    let answer = list("http://127.0.0.1:9", &[build, ("SCRATCHCREW_WEB_CLOSED", r#"{"cause":{"kind":"refused"},"calls":3,"keys":3}"#)]);
+    assert!(answer.ok && answer.lines.iter().any(|l| l["name"] == "d-good"), "{}", answer.errors);
+    // Nothing listens on this port. Each gem after the first one would fail the same way.
+    let answer = list("http://127.0.0.1:9", &[build]);
+    assert!(!answer.ok && answer.errors.contains("a-sum 1.0") && !answer.errors.contains("b-none"), "{}", answer.errors);
+    let answer = list(&address, &[build]);
+    assert!(!answer.ok && names[..3].iter().all(|name| answer.errors.contains(name)) && !answer.errors.contains("d-good"), "{}", answer.errors);
+    let answer = list(&address, &[]);
+    assert!(answer.ok && answer.lines.iter().any(|l| l["name"] == "d-good" && l["source"].is_string()), "{}", answer.errors);
 }
 
 /// Downloads of small real packages. Run with: cargo test --test registry -- --ignored

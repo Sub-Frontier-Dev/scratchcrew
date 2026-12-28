@@ -40,6 +40,12 @@ impl Exact {
         };
         Exact { version: format!("{version}#{mark}"), of_tree }
     }
+
+    /// The version of files that a build left on this computer, with the `digest` of all of them. The
+    /// caller says whether another work tree with the same build files can have other files.
+    pub(crate) fn of_files(version: &str, digest: &str, of_tree: bool) -> Exact {
+        Exact { version: format!("{version}#{}", mark(digest)), of_tree }
+    }
 }
 
 /// The version that the documentation of a library has: a release without its mark. The version of a branch
@@ -85,6 +91,7 @@ mod tests {
             assert_eq!((one.of_tree, one != two), (of_tree, of_tree), "{content:?} {address}");
             assert!(one.version.strip_prefix("1.0.0#").is_some_and(|mark| mark.len() == MARK), "{}", one.version);
         }
+        assert_eq!(Exact::of_files("1.0.0", sha, true), Exact { version: "1.0.0#0123456789ab".into(), of_tree: true });
         assert_eq!(["1.0.0#0123456789ab", "v2.1#0123456789ab", "main#0123456789ab", "1.0.0"].map(documented), ["1.0.0", "v2.1", "main#0123456789ab", "1.0.0"]);
         assert_eq!(of(Some(sha), "../b", "/w/one").version, "1.0.0#0123456789ab", "a commit stays readable");
         // Two checksums that start in the same way, two addresses and two folders are two contents.

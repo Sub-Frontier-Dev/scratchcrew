@@ -18,7 +18,7 @@ use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "3";
+const FORMAT: &str = "4";
 /// How many answers stay. An index run copies the sources soon after its answer.
 const ANSWERS: usize = 30;
 /// How many work trees keep their build folder with its downloads.

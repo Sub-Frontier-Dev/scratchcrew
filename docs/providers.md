@@ -85,7 +85,7 @@ Many system libraries share the folder `/usr/include`, and no file says which he
 - If two different libraries can have a header, or if none has its name, no entry has it.
 - If a distribution splits one project into several packages, or if two projects use one folder name, an entry can hold headers of the other package.
 
-A version of C or C++ does not name one content. A build can patch a library, and two folders can hold two builds of one version. So each version ends in a mark of its content, such as `11.0.2-1f31bb72`.
+A version of C or C++ does not name one content. A build can patch a library, and two folders can hold two builds of one version. So each version ends in a mark of its content, such as `11.0.2#1f31bb72b13e`. If another work tree with the same build files can have other content, the library has the field `of_tree`. Examples are an archive in the project, a branch and a patch.
 
 Some system libraries are not in the list. Examples are Boost, which has no file for pkg-config, and bzip2, whose header is `bzlib.h`.
 

@@ -18,7 +18,7 @@ use super::{Place, Provider, files, is_word, origin, registry, strings};
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
-use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin, without_mark};
 use signatures::Signatures;
 
 pub(crate) struct Ruby;
@@ -358,7 +358,7 @@ impl Provider for Ruby {
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = super::at_version(name);
         // The mark says which copy the index has. The gem is asked by the version of its author.
-        let version = version.or(pinned).and_then(|version| version.split('#').next());
+        let version = version.or(pinned).map(without_mark);
         if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
             return Ok(None);
         }

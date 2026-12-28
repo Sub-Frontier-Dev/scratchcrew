@@ -365,11 +365,15 @@ fn install(tree: &Path, by: &str) {
 
 /// What the index of `tree` holds of a library, also of a related one: the text of its file.
 fn held(bed: &Bed, indexer: &Indexer, tree: &Path, name: &str) -> Option<String> {
+    held_file(bed, indexer, tree, name, "Lib.php")
+}
+
+fn held_file(bed: &Bed, indexer: &Indexer, tree: &Path, name: &str, file: &str) -> Option<String> {
     let catalog = indexer.catalog(tree).unwrap();
     let project = catalog.libraries.iter().chain(&catalog.related).filter(|e| e.name == name).find_map(|e| e.project.clone())?;
     let copies = indexer.copies_for(&[bed.home()]);
     let copy = copies.iter().find(|folder| folder.ends_with(&project)).unwrap_or_else(|| panic!("no copy of {project} in {copies:?}"));
-    Some(std::fs::read_to_string(copy.join("Lib.php")).unwrap())
+    Some(std::fs::read_to_string(copy.join(file)).unwrap())
 }
 
 /// The places of a package that the lock file names without a checksum or a commit, and that are
@@ -441,5 +445,67 @@ async fn a_package_from_a_folder_of_the_repository_is_in_no_list_and_a_list_with
     for folder in [&bed.repo, &tree] {
         assert_eq!(held(&bed, &indexer, folder, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "the commit names the content");
         assert!(indexer.catalog(folder).unwrap().libraries.iter().all(|e| e.name != "acme/lib"));
+    }
+}
+
+/// A Lua project with two rocks, of which only `direct` stands in the rockspec, and with this lock file.
+fn lua(lock: Option<&str>) -> Bed {
+    let bed = Bed::new();
+    std::fs::remove_file(bed.providers.0.join("x")).unwrap();
+    let (home, program) = (bed.root.0.join("no-home"), env!("CARGO_BIN_EXE_scratchcrew"));
+    let closed = r#"SCRATCHCREW_WEB_CLOSED='{"cause":{"kind":"refused"},"calls":3,"keys":3}'"#;
+    bed.providers.program(
+        "lua",
+        &format!("#!/bin/sh\n[ \"$1\" != build-files ] || exec printf '*.rockspec\\nluarocks.lock\\n'\nHOME={} {closed} exec {program} provider lua \"$@\"\n", home.display()),
+    );
+    std::fs::write(bed.repo.join(".gitignore"), "lua_modules/\n").unwrap();
+    std::fs::write(bed.repo.join("app-1.0-1.rockspec"), "package = 'app'\ndependencies = { 'lua == 5.4', 'direct' }\n").unwrap();
+    if let Some(lock) = lock {
+        std::fs::write(bed.repo.join("luarocks.lock"), lock).unwrap();
+    }
+    git(&bed.repo, &["add", "-A"]);
+    git(&bed.repo, &["commit", "--quiet", "-m", "rocks"]);
+    bed
+}
+
+/// Install both rocks as `luarocks make` does, each with a file that names `by`.
+fn install_rocks(tree: &Path, by: &str) {
+    let (rocks, modules) = (tree.join("lua_modules/lib/luarocks/rocks-5.4"), tree.join("lua_modules/share/lua/5.4"));
+    std::fs::create_dir_all(&modules).unwrap();
+    for name in ["direct", "other"] {
+        let rock = rocks.join(name).join("1.0-1");
+        std::fs::create_dir_all(&rock).unwrap();
+        std::fs::write(rock.join("rock_manifest"), format!("rock_manifest = {{ lua = {{ [\"{name}.lua\"] = \"0\" }} }}")).unwrap();
+        std::fs::write(modules.join(format!("{name}.lua")), format!("-- made by {by}\n")).unwrap();
+    }
+    let needs = "dependencies = { direct = { [\"1.0-1\"] = { { constraints = { }, name = \"other\" } } }, other = { [\"1.0-1\"] = { } } }";
+    std::fs::write(rocks.join("manifest"), needs).unwrap();
+}
+
+/// The rockspec and the lock file are the same in both work trees, and the code of the rocks is not.
+#[tokio::test]
+async fn an_installed_rock_of_one_work_tree_does_not_reach_another_one() {
+    for lock in [None, Some("return { dependencies = { direct = '1.0-1', lua = '5.4-1', other = '1.0-1' } }\n")] {
+        let bed = lua(lock);
+        let indexer = bed.indexer(None);
+        install_rocks(&bed.repo, "the checkout");
+        indexer.build(&bed.repo, &[], None).await.unwrap();
+        for (name, installed) in [("coder-1", true), ("coder-2", true), ("coder-3", false)] {
+            let tree = bed.tree(name, "HEAD");
+            if installed {
+                install_rocks(&tree, name);
+            }
+            let (_, start) = indexer.start(&tree, None).await.unwrap();
+            assert_eq!(start.libraries, Origin::Built, "{name} {lock:?}");
+            indexer.index_related(&tree).await.unwrap();
+            for rock in ["direct", "other"] {
+                let code = held_file(&bed, &indexer, &tree, rock, &format!("{rock}.lua"));
+                assert_eq!(code, installed.then(|| format!("-- made by {name}\n")), "{rock} {lock:?}");
+            }
+        }
+        for tree in [bed.repo.clone(), bed.root.0.join("trees/coder-1")] {
+            let by = if tree == bed.repo { "the checkout" } else { "coder-1" };
+            assert_eq!(held_file(&bed, &indexer, &tree, "direct", "direct.lua"), Some(format!("-- made by {by}\n")), "after the others: {lock:?}");
+        }
     }
 }

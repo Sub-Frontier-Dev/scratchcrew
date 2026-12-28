@@ -58,6 +58,7 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     assert_eq!((std.version.as_str(), std.standard, std.direct), ("5.4", true, true));
     let tool = one(&found, "tool");
     assert_eq!((tool.ecosystem.as_str(), plain(&tool.version), tool.direct), ("luarocks", "1.0.2-1", true));
+    assert!(tool.of_tree, "the lock file does not name the content");
     assert_eq!((tool.source.clone(), parts(tool)), (Some(at.0.join(MODULES)), vec!["tool.lua".to_string()]));
     assert_eq!(tool.import.as_deref(), Some("require(\"{module=init}\")"));
     assert!(!one(&found, "helper").direct);

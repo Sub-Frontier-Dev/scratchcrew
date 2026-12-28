@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::provider::RULES;
 use super::{Catalog, Entry, Indexer, build_files, cache, read_json, write_json};
 use scratchcrew_base::git;
 
@@ -59,8 +60,9 @@ pub(super) struct Graph {
 /// What a build of the index of a work tree got already.
 pub(super) struct Taken {
     pub(super) graph: Graph,
-    /// Libraries of another list for the same build files, for those that the own list has no sources of.
-    pub(super) lent: Vec<Entry>,
+    /// The lists of other work trees for the same build files, for the libraries that the own list has no
+    /// sources of.
+    pub(super) lent: Vec<Vec<Entry>>,
 }
 
 /// What the choice of a graph reads. Each id is the git tree of the files of a folder
@@ -132,14 +134,6 @@ pub(crate) struct Offer {
     pub(crate) problems: Vec<String>,
 }
 
-/// Which lists count: one that a work tree takes over whole, or one that also holds libraries of
-/// another work tree, so that only the rest can be lent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Share {
-    Whole,
-    Rest,
-}
-
 /// What a start asks of a list of libraries: its build files, whether it may run the build tool,
 /// and whether the way to the web is closed now.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -156,12 +150,12 @@ pub(crate) struct Wanted<'a> {
 /// in such a list: a new list would lack it too. A list for which a provider failed counts only if a
 /// second list for the same build files has the same failures: then the fault does not pass, and a
 /// build of now would fail the same way.
-pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer], share: Share) -> Option<usize> {
+pub(crate) fn list_plan(wanted: Wanted, offers: &[Offer]) -> Option<usize> {
     let build_files = wanted.build_files?;
     offers.iter().enumerate().position(|(at, offer)| {
         let lasting = || offers.iter().enumerate().any(|(other_at, other)| other_at != at && other.build_files == offer.build_files && other.problems == offer.problems);
         let fits = offer.in_cache
-            && offer.of_other_tree == (share == Share::Rest)
+            && !offer.of_other_tree
             && offer.build_files.as_deref() == Some(build_files)
             && (offer.build_tool || !wanted.build_tool)
             && (!offer.web_closed || wanted.web_closed);
@@ -351,26 +345,44 @@ impl Indexer {
         let build_in = build_in.filter(|folder| self.may_build_in(folder));
         let digest = self.list_key(tree).await;
         let wanted = Wanted { build_files: digest.as_deref(), build_tool: build_in.is_some(), web_closed: scratchcrew_web::reach::for_child().is_some() };
-        if let Some(list) = self.list_for(tree, wanted, Share::Whole) {
+        if let Some(list) = self.list_for(tree, wanted) {
             return self.with_list(tree, graph, list, from);
         }
         // One start at a time makes the list of a repository. The others wait and take it over.
         let turn = self.list_turn(tree).await;
-        if let Some(list) = self.list_for(tree, wanted, Share::Whole) {
+        if let Err(e) = self.renew_checkout(tree, digest.as_deref()).await {
+            eprintln!("note: the list of libraries of the checkout is of an older version, and it is not built again: {e:#}");
+        }
+        if let Some(list) = self.list_for(tree, wanted) {
             return self.with_list(tree, graph, list, from);
         }
-        let lent = self.list_for(tree, wanted, Share::Rest).map(|list| list.libraries).unwrap_or_default();
+        let lent = self.lent(tree, digest.as_deref());
         let catalog = self.finish(tree, Taken { graph, lent }, &[], None, build_in).await?;
         drop(turn);
         Ok((catalog, Start { graph: from, libraries: Origin::Built }))
     }
 
     /// What the list of libraries of a work tree is made from: its build files, and the providers
-    /// that read them with their rules. None if the build files are unknown.
+    /// that read them. None if the build files are unknown.
     pub(super) async fn list_key(&self, tree: &Path) -> Option<String> {
         let files = build_files::build_digest(tree, &self.build_file_patterns(tree).await)?;
         let providers: Vec<String> = self.providers.find().iter().map(super::provider::Program::name).collect();
-        Some(format!("{files}-{}-{:016x}", super::provider::RULES, super::hash(providers.join("\n").as_bytes())))
+        Some(format!("{files}-{:016x}", super::hash(providers.join("\n").as_bytes())))
+    }
+
+    /// Builds the list of the checkout again if older rules of the providers made it. No work tree takes over
+    /// such a list, and a new work tree has no installed packages from which it could make a full one.
+    async fn renew_checkout(self: &Arc<Self>, tree: &Path, build_files: Option<&str>) -> Result<()> {
+        let Some(checkout) = place(tree).ok().and_then(|place| place.lender).map(|lender| lender.work) else { return Ok(()) };
+        let outdated = |list: &Catalog| list.rules != RULES && list.build_files.as_deref() == build_files;
+        if !self.recorded(&checkout).is_some_and(|list| outdated(&list)) {
+            return Ok(());
+        }
+        // A build of the checkout that runs now makes the new list itself.
+        let Some(_alone) = scratchcrew_base::flock::Held::try_take(scratchcrew_base::flock::open(&self.layout().build_lock(&checkout))?)? else { return Ok(()) };
+        let Some(list) = self.recorded(&checkout).filter(outdated) else { return Ok(()) };
+        let graph = Graph { project: list.project, files: list.files, lender: list.lender };
+        self.finish(&checkout, Taken { graph, lent: Vec::new() }, &[], None, None).await.map(|_| ())
     }
 
     async fn graph_at_start(self: &Arc<Self>, tree: &Path) -> Result<(Graph, Origin)> {
@@ -438,33 +450,49 @@ impl Indexer {
         tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await.ok()?.ok()
     }
 
-    /// A catalog of the repository of `tree` whose list of libraries fits its build files: its own
+    /// The catalogs of the repository of `tree` whose list of libraries the rules of now made: its own
     /// first, then the newest, so that a new build of an index replaces the lists of before.
-    fn list_for(&self, tree: &Path, wanted: Wanted, share: Share) -> Option<Catalog> {
-        let home = home_of(tree)?;
+    fn lists(&self, tree: &Path) -> Vec<Catalog> {
+        let Some(home) = home_of(tree) else { return Vec::new() };
         let mut catalogs = Vec::new();
         for entry in std::fs::read_dir(self.layout().repos()).into_iter().flatten().flatten() {
             let Some(catalog) = read_json::<Catalog>(&entry.path()) else { continue };
             // A catalog without a time of its last change counts as the oldest.
             let written = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            if home_of(&catalog.root).is_some_and(|other| other == home) {
+            if catalog.rules == RULES && home_of(&catalog.root).is_some_and(|other| other == home) {
                 catalogs.push((written, catalog));
             }
         }
         catalogs.sort_by_key(|(written, catalog)| (catalog.root != tree, std::cmp::Reverse(*written)));
-        let offers: Vec<Offer> = catalogs.iter().map(|(_, catalog)| self.offer(tree, catalog)).collect();
-        let at = list_plan(wanted, &offers, share)?;
-        catalogs.into_iter().nth(at).map(|(_, catalog)| catalog)
+        catalogs.into_iter().map(|(_, catalog)| catalog).collect()
+    }
+
+    /// The first catalog of [`Self::lists`] whose list `tree` takes over whole.
+    fn list_for(&self, tree: &Path, wanted: Wanted) -> Option<Catalog> {
+        let lists = self.lists(tree);
+        let offers: Vec<Offer> = lists.iter().map(|catalog| self.offer(tree, catalog)).collect();
+        let at = list_plan(wanted, &offers)?;
+        lists.into_iter().nth(at)
+    }
+
+    /// What the other work trees have for the same build files. A list that `tree` cannot take over whole,
+    /// because the build tool did not run for it or because it has a library of its work tree, still has
+    /// libraries that `tree` lacks.
+    fn lent(&self, tree: &Path, build_files: Option<&str>) -> Vec<Vec<Entry>> {
+        let others = self.lists(tree).into_iter().filter(|list| list.root != tree && build_files.is_some() && list.build_files.as_deref() == build_files);
+        others.map(|list| list.libraries.into_iter().filter(|entry| self.in_cache(entry)).collect()).collect()
+    }
+
+    fn in_cache(&self, entry: &Entry) -> bool {
+        entry.project.as_ref().is_none_or(|project| self.layout().done(cache::Copy::Library, project).exists())
     }
 
     fn offer(&self, tree: &Path, catalog: &Catalog) -> Offer {
-        let layout = self.layout();
-        let in_cache = |entry: &Entry| entry.project.as_ref().is_none_or(|project| layout.done(cache::Copy::Library, project).exists());
         Offer {
             build_files: catalog.build_files.clone(),
             build_tool: catalog.build_tool,
             web_closed: catalog.web_closed,
-            in_cache: catalog.libraries.iter().filter(|entry| !entry.resolved).all(in_cache),
+            in_cache: catalog.libraries.iter().filter(|entry| !entry.resolved).all(|entry| self.in_cache(entry)),
             of_other_tree: catalog.root != tree && catalog.libraries.iter().any(|entry| entry.of_tree),
             problems: catalog.problems.clone(),
         }
@@ -487,6 +515,7 @@ impl Indexer {
             problems: list.problems,
             managed: list.managed,
             build_files: list.build_files,
+            rules: list.rules,
             build_tool: list.build_tool,
             web_closed: list.web_closed,
             fresh,
@@ -637,7 +666,6 @@ mod tests {
 
     #[test]
     fn a_start_takes_a_list_of_the_same_build_files_that_a_build_of_now_could_not_better() {
-        let list_plan = |wanted: Wanted, offers: &[Offer]| super::list_plan(wanted, offers, Share::Whole);
         let offer =
             |build_files: &str, build_tool: bool, web_closed: bool, in_cache: bool| Offer { build_files: id(build_files), build_tool, web_closed, in_cache, ..Offer::default() };
         let failed = |build_files: &str, problem: &str| Offer { problems: vec![problem.to_string()], ..offer(build_files, true, false, true) };
@@ -659,8 +687,6 @@ mod tests {
         // A library that is another one in each work tree.
         let other = Offer { of_other_tree: true, ..offer("d", true, false, true) };
         assert_eq!(list_plan(wanted(Some("d"), true, false), std::slice::from_ref(&other)), None, "the libraries of another work tree");
-        assert_eq!(super::list_plan(wanted(Some("d"), true, false), &[offer("d", true, false, true), other.clone()], Share::Rest), Some(1), "the rest of such a list");
-        assert_eq!(super::list_plan(wanted(Some("e"), true, false), std::slice::from_ref(&other), Share::Rest), None, "the rest of a list of other build files");
         assert_eq!(list_plan(wanted(Some("d"), true, false), &[other, offer("d", true, false, true)]), Some(1), "the own list after it");
         // A failure of a provider: once it can pass, twice in the same way it lasts.
         let now = wanted(Some("d"), true, false);

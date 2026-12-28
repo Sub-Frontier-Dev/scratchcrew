@@ -656,7 +656,7 @@ impl Indexer {
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
         let Indexed { entries, hits, here } = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
         let asked = asked::outcomes(wanted, &hits, &fetched, &entries, &here, registry);
-        let mut entries = takeover::completed(entries, lent);
+        let mut entries = lent.into_iter().fold(entries, takeover::completed);
         // Libraries from a registry stay in the list until the build uses them.
         let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
         entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
@@ -671,6 +671,7 @@ impl Indexer {
             problems,
             managed: managed.into_iter().collect(),
             build_files,
+            rules: provider::RULES,
             build_tool: build_in.is_some(),
             web_closed: scratchcrew_web::reach::for_child().is_some(),
             asked,

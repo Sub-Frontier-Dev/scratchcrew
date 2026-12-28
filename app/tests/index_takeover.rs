@@ -567,27 +567,43 @@ fn list_of(indexer: &Indexer, tree: &Path) -> PathBuf {
     files.into_iter().find(of).unwrap()
 }
 
-/// A list of an older scratchcrew gives a local package the plain version and does not say that it belongs
-/// to its work tree. Its key names no rules of the providers.
-#[tokio::test]
-async fn a_list_that_older_rules_made_is_taken_over_by_no_work_tree() {
-    let bed = npm("file:dist/lib.tgz");
-    let indexer = bed.indexer(None);
-    npm_install(&bed.repo, "the checkout");
-    indexer.build(&bed.repo, &[], None).await.unwrap();
-    let file = list_of(&indexer, &bed.repo);
+/// Makes the list of `tree` one of an older scratchcrew, which names no rules and no library of one work tree.
+fn make_old(indexer: &Indexer, tree: &Path) {
+    let file = list_of(indexer, tree);
     let mut list: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    let key: Vec<String> = list["build_files"].as_str().unwrap().split('-').map(String::from).collect();
-    list["build_files"] = format!("{}-{}", key[0], key[key.len() - 1]).into();
+    list.as_object_mut().unwrap().remove("rules");
     for library in list["libraries"].as_array_mut().unwrap() {
         library.as_object_mut().unwrap().remove("of_tree");
     }
+    std::fs::write(&file, list.to_string()).unwrap();
+}
 
-    let tree = bed.tree("coder-1", "HEAD");
-    for (folder, code) in [(&tree, None), (&bed.repo, Some("// made by the checkout\n"))] {
-        std::fs::write(&file, list.to_string()).unwrap();
-        assert_eq!(indexer.start(folder, None).await.unwrap().1.libraries, Origin::Built, "{}", folder.display());
-        assert_eq!(held_file(&bed, &indexer, folder, "lib", "lib.js").as_deref(), code);
-        std::fs::remove_file(list_of(&indexer, folder)).unwrap();
+/// A new work tree has no installed packages. So the first start builds the list of the checkout again and
+/// takes over what the rules of now allow, also if it may run the build tool.
+#[tokio::test]
+async fn a_list_that_older_rules_made_is_built_again_and_not_taken_over() {
+    for (address, with_build, libraries) in [
+        ("file:dist/lib.tgz", false, Origin::Built),
+        ("file:dist/lib.tgz", true, Origin::Built),
+        ("https://registry.npmjs.org/lib/-/lib-1.0.0.tgz", false, Origin::Borrowed),
+        ("https://registry.npmjs.org/lib/-/lib-1.0.0.tgz", true, Origin::Built),
+    ] {
+        let case = format!("{address}, with the build tool: {with_build}");
+        let bed = npm(address);
+        let indexer = bed.indexer(None);
+        npm_install(&bed.repo, "the checkout");
+        indexer.build(&bed.repo, &[], None).await.unwrap();
+        make_old(&indexer, &bed.repo);
+        let is_local = address.starts_with("file:");
+        for name in ["coder-1", "coder-2"] {
+            let tree = bed.tree(name, "HEAD");
+            let start = indexer.start(&tree, with_build.then_some(tree.as_path())).await.unwrap().1;
+            // The second one takes over the list of the first one.
+            assert_eq!(start.libraries, if name == "coder-1" { libraries } else { Origin::Borrowed }, "{case}, {name}");
+            assert_eq!(held_file(&bed, &indexer, &tree, "release", "lib.js").as_deref(), Some("// a release\n"), "{case}, {name}");
+            assert_eq!(held_file(&bed, &indexer, &tree, "lib", "lib.js").is_none(), is_local, "{case}, {name}");
+        }
+        assert_eq!(indexer.start(&bed.repo, None).await.unwrap().1.libraries, Origin::Kept, "{case}: the checkout has its new list");
+        assert_eq!(held_file(&bed, &indexer, &bed.repo, "lib", "lib.js").as_deref(), Some("// made by the checkout\n"), "{case}");
     }
 }

@@ -72,7 +72,7 @@ Build the code graphs of a repository again. With library, also index that libra
 <!-- part tool-full-path-of-a-folder-4 -->
 full path of a folder in the repository. Not needed with source.
 <!-- part tool-name-as-in-its-registry -->
-name as in its registry, version optional: group:artifact[:version], an npm, PyPI, crate, Go module or NuGet name such as serde@1.0.200, or rust-std, jdk
+name as in its package registry or lock file, version optional, such as serde@1.0.200, owner/package@2.1.0 or group:artifact:1.4.0. The project name of a library of the build works too, such as that of a standard library
 <!-- part tool-https-address-of-a-public -->
 https address of a public git repository, ref optional: https://github.com/owner/repo@v1.2.3. Without a ref, the default branch.
 <!-- part tool-with-source-one-folder-of -->

@@ -15,12 +15,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use self::project::{LOCK, Project};
-use self::rocks::{Installed, Rockspec, Tree};
+use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::version::Dependency;
-use super::registry::hex;
+use super::exact::Exact;
 use super::{Place, Provider, at_version, files, is_word, origin, tool};
-use ring::digest::Context as Digest;
-use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua;
 
@@ -34,19 +33,10 @@ fn is_version(version: &str) -> bool {
     is_word(version, "", "._+-")
 }
 
-/// How many digits of a hash mark a content. They tell the few contents of one version apart.
-const MARK: usize = 12;
-
-/// The version of a rock whose name and version do not say which code it has, such as `1.0-1#0f3a…`. The
-/// index keeps one copy of each version for all work trees.
-fn marked(version: &str, content: Digest) -> String {
-    let digits = hex(content.finish().as_ref());
-    format!("{version}#{}", digits.get(..MARK).unwrap_or(&digits))
-}
-
-/// The version as LuaRocks writes it.
-fn plain(version: &str) -> &str {
-    version.split_once('#').map_or(version, |(version, _)| version)
+/// The version of a rock with this content, which is a checksum in hexadecimal digits.
+fn marked(version: &str, content: &str) -> Exact {
+    // The content is known, so neither an address nor a work tree counts.
+    Exact::marked(version, Some(content), "", Path::new(""))
 }
 
 fn library(name: &str, version: &str) -> Library {
@@ -67,15 +57,16 @@ fn unread(why: String) -> Library {
 /// a lock file names only versions. So no work tree can take over a rock from the list of another one.
 fn of_tree(rock: &Installed) -> Library {
     let bare = library(&rock.name(), &rock.version);
-    let modules = rock.modules().and_then(|modules| Ok((marked(&rock.version, modules.content()?), modules)));
+    let exact = |modules: &Modules| -> Result<Exact> { Ok(Exact { of_tree: true, ..marked(&rock.version, &modules.content()?) }) };
+    let modules = rock.modules().and_then(|modules| Ok((exact(&modules)?, modules)));
     match modules {
         Err(e) => Library { missing: Some(format!("{e:#}")), ..bare },
         Ok((_, modules)) if modules.lua.is_empty() => {
             let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
             Library { missing: Some(why.into()), ..bare }
         }
-        Ok((version, modules)) => {
-            Library { version, of_tree: true, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare }
+        Ok((Exact { version, of_tree }, modules)) => {
+            Library { version, of_tree, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare }
         }
     }
 }

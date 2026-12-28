@@ -69,19 +69,18 @@ pub struct Library {
     pub near: Option<String>,
 }
 
+/// A version without the mark of its content. A provider adds the mark after a `#` if the version alone does
+/// not say which content it has.
+pub fn without_mark(version: &str) -> &str {
+    version.split_once('#').map_or(version, |(version, _)| version)
+}
+
 impl Library {
     /// Name of the graph project. The same library version has the same name in every
     /// repository, so it is indexed once.
     pub fn project(&self) -> String {
         let name = if self.standard && self.name == "std" { "std" } else { &self.name };
         super::project_name(&format!("{}{}-{name}-{}", super::cache::Copy::Library.prefix(), self.ecosystem, self.version))
-    }
-
-    /// The version, and the one without the mark of its content. A provider adds the mark after a `#` if
-    /// the version alone does not say which content it has.
-    fn versions(&self) -> impl Iterator<Item = &str> {
-        let without = self.version.split_once('#').map(|(version, _)| version);
-        std::iter::once(self.version.as_str()).chain(without)
     }
 
     pub fn matches(&self, wanted: &str) -> bool {
@@ -92,7 +91,7 @@ impl Library {
         wanted == self.name
             || self.names.iter().any(|n| n == wanted)
             || wanted == self.project()
-            || self.versions().any(|version| ["-", "@", " "].iter().any(|between| wanted == format!("{}{between}{version}", self.name)))
+            || [self.version.as_str(), without_mark(&self.version)].iter().any(|version| ["-", "@", " "].iter().any(|between| wanted == format!("{}{between}{version}", self.name)))
             || (self.standard && (wanted == format!("{}-{}", self.ecosystem, self.name) || (self.name == "std" && wanted == self.ecosystem)))
             // Long names such as "group.artifact" or "host/owner/module": the end is enough.
             || ['.', '/'].iter().any(|s| self.name.ends_with(&format!("{s}{wanted}")))

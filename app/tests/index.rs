@@ -129,6 +129,28 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
     assert_eq!(all, ["lib-x-qa-1", "lib-x-qc-1", "lib-y-qa-1"], "without a name every provider answers here");
 }
 
+/// The list of a build names a library with the version that its registry has too, but this computer
+/// has no sources of it.
+#[tokio::test]
+async fn a_library_of_the_build_without_sources_comes_from_its_registry_in_the_same_version() {
+    let (repo, library, graph, providers, cache) = Folder::with_library();
+    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    library.file("a.x", "fn a()");
+    let list = [r#""name":"named","direct":true,"missing":"not installed""#, r#""name":"used","direct":false,"missing":"not installed""#, r#""name":"silent","direct":true"#]
+        .map(|fields| format!(r#"{{"ecosystem":"x","version":"1",{fields}}}"#));
+    let answer = format!(r#"{{"ecosystem":"x","name":"'"$3"'","version":"1","source":"{}"}}"#, library.0.display());
+    providers.program("x", &format!("#!/bin/sh\nif [ \"$1\" = resolve ]; then echo '{answer}'; exit 0; fi\ncat <<'END'\n{}\nEND\n", list.join("\n")));
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
+    for name in ["named", "used", "silent"] {
+        let text = indexer.build(&repo.0, &[name.into()], None).await.unwrap().text(&texts());
+        assert!(text.contains(&format!("Library \"{name}\": lib-x-{name}-1 (from its package registry)")), "{text}");
+        assert!(indexed(&graph).contains(&format!("lib-x-{name}-1")));
+        assert!(!text.contains(&format!("Not indexed: {name}")), "{text}");
+    }
+    let later = indexer.build(&repo.0, &[], None).await.unwrap().text(&texts());
+    assert!(later.contains("lib-x-named-1") && !later.contains("Not indexed") && !later.contains("not indexed yet"), "{later}");
+}
+
 #[tokio::test]
 async fn libraries_of_any_provider_are_copied_and_indexed() {
     let (repo, library, graph, providers, cache) = Folder::with_library();

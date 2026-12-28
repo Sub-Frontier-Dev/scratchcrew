@@ -92,9 +92,16 @@ impl Catalog {
         texts.say("catalog-new-library-projects-since-the", &[("FRESH", &self.fresh.join(", "))]) + "\n"
     }
 
+    /// The libraries of the build that the index does not hold. The build can lack the sources of a
+    /// library that came from its registry in the same version, and then the list has both.
+    fn gaps(&self) -> impl Iterator<Item = &Entry> {
+        let held = |gap: &Entry| self.libraries.iter().any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version));
+        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !held(e))
+    }
+
     fn gaps_text(&self, texts: &Parts) -> String {
         let mut out = String::new();
-        let missing: Vec<&Entry> = self.libraries.iter().filter(|e| e.direct && e.project.is_none()).collect();
+        let missing: Vec<&Entry> = self.gaps().filter(|e| e.direct).collect();
         for entry in missing.iter().take(15) {
             out += &(texts.say("catalog-not-indexed", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("YET", &entry.note.as_deref().unwrap_or("not built yet"))]) + "\n");
         }
@@ -129,7 +136,7 @@ impl Catalog {
             out += &(texts.say("catalog-if-you-do-not-know", &[]) + "\n");
         }
         out += &self.gaps_text(texts);
-        let other = self.libraries.iter().filter(|e| !e.direct && !e.resolved && e.project.is_none()).count();
+        let other = self.gaps().filter(|e| !e.direct).count();
         if other > 0 {
             out += &(texts.say("catalog-libraries-that-other-libraries-use", &[("OTHER", &other)]) + "\n");
         }

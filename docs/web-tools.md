@@ -136,7 +136,8 @@ The other settings are in [configuration](configuration.md#web_cache). Workers t
 - For an HTTPS request, the proxy opens the connection with a certificate that its CA signs. It reads the request, answers from the disk or asks the site, and sends the answer back.
 - It stores an answer only if the request is a plain `GET` without `Authorization`, `Cookie`, `Range` or conditions, and the site does not forbid it with `no-store`, `private` or `no-cache`. It does not store a body larger than `max_entry_mb`.
 - It keeps an answer for `max_age_hours`. It does not follow `max-age` of the site, so a file that changes within a day can come from the cache in its old form.
-- It passes on requests to `localhost` and private addresses, and every request that is not a `GET`, and stores nothing of them.
+- It refuses a request to the computer that it runs on: `localhost` and each address of the computer in your network. The proxy runs outside the network of the workers, so a request that it passes on reaches the services of your computer. A worker reaches a service that it started itself without the proxy. It reaches a service of your computer only at `localhost`, and only if the setting `host_ports` names its port.
+- It passes on requests to other private addresses of your network and to model servers on other computers, and every request that is not a `GET`, and stores nothing of them.
 - Java, Gradle and Maven go to the web directly. The JDK reads its proxy and its certificates from other places.
 - It refuses a download of library code by `curl`, `wget` or a script, with a note that names the `code_index` call. A worker that reads files one by one sees few of them, and the index holds all of them. `refuse_source_downloads = false` turns this off.
 

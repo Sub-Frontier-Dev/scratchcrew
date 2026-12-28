@@ -246,6 +246,48 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     assert_eq!(indexed(&graph).len(), graphs);
 }
 
+/// Nothing in the build files names the content of a library of one work tree, so its version stays when its
+/// files change.
+#[tokio::test]
+async fn a_library_of_one_work_tree_is_indexed_again_when_one_of_its_files_changes() {
+    let (repo, library, graph, providers, cache) = Folder::with_library();
+    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    let file = library.file("src/deep/a.x", "one");
+    let line = |name: &str, more: &str| format!(r#"{{"ecosystem":"x","name":"{name}","version":"1#ab","direct":true,"source":"{}","include":[".x"]{more}}}"#, library.0.display());
+    let lines = [line("own", r#","of_tree":true"#), line("part", r#","of_tree":true,"parts":["src"]"#), line("same", "")];
+    providers.program("x", &format!("#!/bin/sh\n[ \"$1\" = list ] && cat <<'END'\n{}\nEND\nexit 0\n", lines.join("\n")));
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
+    let build = async || {
+        let before = indexed(&graph).len();
+        indexer.build(&repo.0, &[], None).await.unwrap();
+        let mut names = indexed(&graph).split_off(before);
+        names.sort();
+        names
+    };
+    assert_eq!(build().await.len(), 3);
+    assert_eq!(build().await, [""; 0], "nothing changed");
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let changes: [(&str, &dyn Fn()); 5] = [
+        ("other content", &|| std::fs::write(&file, "other").unwrap()),
+        ("the same size and time", &|| {
+            std::fs::write(&file, "OTHER").unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
+        }),
+        ("a new file", &|| drop(library.file("src/deep/b.x", "two"))),
+        ("a file less", &|| std::fs::remove_file(library.0.join("src/deep/b.x")).unwrap()),
+        ("another name", &|| std::fs::rename(&file, library.0.join("src/deep/c.x")).unwrap()),
+    ];
+    for (why, change) in changes {
+        change();
+        let names = build().await;
+        assert!(names.len() == 2 && names[0].starts_with("lib-x-own") && names[1].starts_with("lib-x-part"), "{why}: {names:?}");
+    }
+    let copy = cache.0.join("lib").join(indexed(&graph).iter().find(|name| name.starts_with("lib-x-own")).unwrap());
+    assert_eq!(std::fs::read_to_string(copy.join("src/deep/c.x")).unwrap(), "OTHER");
+    library.file("src/deep/notes.other", "not wanted");
+    assert_eq!(build().await, [""; 0], "a file that the index does not hold");
+}
+
 #[tokio::test]
 async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_index() {
     let (repo, library, graph, providers, cache) = Folder::with_library();

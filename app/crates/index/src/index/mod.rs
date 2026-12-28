@@ -563,7 +563,7 @@ impl Indexer {
         let lock = scratchcrew_base::flock::open(&layout.lock(cache::Copy::Library, &name))?;
         let lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??;
         let done = layout.done(cache::Copy::Library, &name);
-        let stamp = stamp(library);
+        let stamp = copy::stamp(library);
         let same = std::fs::read_to_string(&done).is_ok_and(|text| text == stamp);
         if !again && same && (known.contains(&name) || self.projects().await?.contains(&name)) {
             return Ok(name);
@@ -918,12 +918,6 @@ pub fn short(text: &str) -> String {
         Some((cut, _)) => format!("{}...", line.get(..cut).unwrap_or(&line)),
         None => line,
     }
-}
-
-/// Changes when the sources of a library change.
-fn stamp(library: &Library) -> String {
-    let about = library.source.as_ref().and_then(|s| s.metadata().ok()).map(|m| (m.len(), m.modified().ok()));
-    format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude))
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {

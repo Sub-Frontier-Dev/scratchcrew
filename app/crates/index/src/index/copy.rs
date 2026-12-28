@@ -202,7 +202,7 @@ pub(super) fn copy_within(library: &Library, target: &Path, most: Option<(usize,
     Ok(count)
 }
 
-fn from_folder(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnMut(&Path, &[u8]) -> Result<()>) -> Result<()> {
+fn files_of(library: &Library, source: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if library.parts.is_empty() {
         collect(library, source, &mut files);
@@ -211,7 +211,29 @@ fn from_folder(library: &Library, source: &Path, reach: &Reach, place: &mut dyn 
         let part = source.join(part);
         if part.is_file() { files.push(part) } else { collect(library, &part, &mut files) }
     }
+    files
+}
+
+/// Changes when the sources of a library change, so that a copy of older sources does not stay. The version
+/// of a library of one work tree does not name its content, so each of its files counts.
+pub(super) fn stamp(library: &Library) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let about = library.source.as_ref().and_then(|s| s.metadata().ok()).map(|m| (m.len(), m.modified().ok()));
+    let place = format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude));
+    let Some(source) = library.source.as_ref().filter(|_| library.of_tree) else { return place };
+    let mut files = if source.is_dir() { files_of(library, source) } else { vec![source.clone()] };
+    files.sort();
+    let mut state = String::new();
     for file in files {
+        // The time of the last change of the entry also moves when a program sets the time of the content back.
+        let about = file.metadata().ok().map(|m| (m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()));
+        state += &format!("{file:?} {about:?}\n");
+    }
+    format!("{place} {:016x}", super::hash(state.as_bytes()))
+}
+
+fn from_folder(library: &Library, source: &Path, reach: &Reach, place: &mut dyn FnMut(&Path, &[u8]) -> Result<()>) -> Result<()> {
+    for file in files_of(library, source) {
         let Some(opened) = open_checked(&file, reach)? else { continue };
         if opened.metadata().is_ok_and(|m| m.len() <= MOST_BYTES) {
             let mut bytes = Vec::new();

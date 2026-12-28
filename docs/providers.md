@@ -260,7 +260,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `manages` | No | Names of libraries that a build can add, such as those of a platform, each as `group:artifact:version`. `scratchcrew artifacts` searches them. An entry with this list is no library itself. |
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |
 | `import_skip` | No | How many folders at the start of a file path are not part of the import path, such as 1 for `src` of a Rust crate |
-| `of_tree` | No | `true`: another work tree of the repository with the same build files can have other content for this library, because the build files name no checksum or commit of it. Then no other work tree takes over this library. Give the library a `version` with a mark of its content or of its work tree, because the index keeps one copy of each version. |
+| `of_tree` | No | `true`: another work tree of the repository with the same build files can have other content for this library, because the build files name no checksum or commit of it. Then no other work tree takes over this library, and `scratchcrew` indexes it again when one of its files changes. Give the library a `version` with a mark of its content or of its work tree, because the index keeps one copy of each version. |
 | `public` | No | `true`: the files of the project or of its build tool name the public registry of the language as the source of this library. Without it, `scratchcrew` sends the name of the library to no service such as [context7](code-index.md#context7). |
 | `near` | No | Only for `related`: the name of the direct library that this one belongs to |
 

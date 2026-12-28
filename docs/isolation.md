@@ -79,7 +79,7 @@ Each worker has a cache of Composer of its own, which goes away with the worker.
 
 A build file that reads a package through `$(NuGetPackageRoot)` finds only the packages that its own work tree downloaded. A package from the shared set is not there. The path property of a package, which `GeneratePathProperty` turns on, names the right place in both cases.
 
-Rocks of LuaRocks are not shared. LuaRocks names its cache only after the address of a server, so with one shared cache a worker could get a rock that another worker built and served on the same local address. Each worker has the cache in its own home folder and downloads its rocks itself. What `luarocks make` and `luarocks install` write goes into the work tree or into the home folder of the worker.
+Rocks of LuaRocks are not shared. LuaRocks names its cache only after the address of a server, so with one shared cache a worker could get a rock that another worker built and served on the same local address. Each worker has the cache in its own home folder and downloads its rocks itself. What `luarocks make` and `luarocks install` write goes into the work tree or into the home folder of the worker. If you have rocks in your own `~/.luarocks`, a worker can use them but not change them. Then `luarocks install --local` fails for a worker, and it installs a rock into a folder of the work tree with `--tree`.
 
 A command that cleans a shared cache removes files that a build of another worker reads at that moment. Examples are `npm cache clean --force`, `go clean -modcache` and `mvn dependency:purge-local-repository`.
 

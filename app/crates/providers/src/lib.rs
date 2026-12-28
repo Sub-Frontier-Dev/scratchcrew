@@ -243,7 +243,9 @@ mod tests {
     fn the_index_gets_each_provider_of_scratchcrew_with_its_build_files() {
         let given = built_in();
         assert_eq!(given.iter().map(|b| b.name).collect::<Vec<_>>(), names().collect::<Vec<_>>());
-        for (name, pattern) in [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json")] {
+        for (name, pattern) in
+            [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json"), ("dotnet", "nuget.config"), ("dotnet", "NuGet.config"), ("dotnet", "NuGet.Config")]
+        {
             let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
             assert!(found.build_files.contains(&pattern), "{name}: {:?}", found.build_files);
         }

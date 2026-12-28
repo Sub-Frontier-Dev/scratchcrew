@@ -493,7 +493,8 @@ impl Provider for Dotnet {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", "packages.lock.json", "global.json", "NuGet.config"]
+        // NuGet reads its settings from each of these three spellings.
+        &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", LOCK, "global.json", "nuget.config", "NuGet.config", "NuGet.Config"]
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

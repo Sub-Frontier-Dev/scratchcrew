@@ -14,7 +14,7 @@ use scratchcrew_config::config::RoleSandbox;
 pub const HIDDEN: i32 = scratchcrew_base::exit::NO;
 
 /// Programs of the common toolchains in the home folder. A folder that does not exist is skipped.
-const TOOLCHAINS: [&str; 30] = [
+const TOOLCHAINS: [&str; 33] = [
     ".sdkman",
     ".rustup",
     ".cargo/bin",
@@ -41,6 +41,10 @@ const TOOLCHAINS: [&str; 30] = [
     ".juliaup",
     ".phpenv",
     ".phpbrew",
+    // Not the whole folder: LuaRocks keeps the key of its server in it.
+    ".luarocks/bin",
+    ".luarocks/lib",
+    ".luarocks/share",
     "miniforge3",
     "miniconda3",
     "anaconda3",
@@ -660,6 +664,19 @@ pub(crate) mod tests {
         let open = View::new(&given);
         assert!(open.hidden.is_empty() && !open.containers && open.visible(&home.join(".ssh/id")));
         assert_eq!(open.writable.len(), 2, "SCRATCHCREW_WRITABLE stays without the hidden home");
+    }
+
+    #[test]
+    fn the_view_shows_the_rocks_of_the_user_without_the_settings_of_luarocks() {
+        let home = scratch("rocks");
+        for folder in ["bin", "share/lua/5.4", "lib/luarocks"] {
+            fs::create_dir_all(home.join(".luarocks").join(folder)).unwrap();
+        }
+        let view = View::new(&inputs(&home));
+        assert!(
+            view.visible(&home.join(".luarocks/bin/tool")) && view.visible(&home.join(".luarocks/share/lua/5.4/tool.lua")) && view.visible(&home.join(".luarocks/lib/luarocks"))
+        );
+        assert!(!view.visible(&home.join(".luarocks/upload_config.lua")) && !view.visible(&home.join(".luarocks/config-5.4.lua")));
     }
 
     fn git(repo: &Path, args: &[&str]) {

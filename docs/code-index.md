@@ -224,7 +224,9 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
 | C#, F# | Packages of `project.assets.json` and the reference libraries of .NET, decompiled | nuget.org, decompiled |
 
-If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
+If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments.
+
+For Maven, the provider reads the libraries from the pom files and downloads their archives. So a Maven project with several modules needs no build and no `mvn install` first. A module of the project itself is not in the list of libraries, because the index has its code from the repository. The provider needs Maven 3.6.3 or newer. A new language needs one new provider. See the [provider contract](providers.md).
 
 ## Who gets which tools
 

@@ -312,6 +312,87 @@ fn java_names_the_platforms_of_maven_parents_and_gradle_catalogs() {
     assert_eq!(one(&lines, "platforms")["manages"], serde_json::json!(["io.demo.p:io.demo.p.gradle.plugin:3.0", "io.demo:a:1.0", "io.demo:b:2.0"]));
 }
 
+/// A stand-in for Maven. For the goal `tree` it appends `tree` to the file that the call names. For
+/// the goal `resolve` it puts `archives` into `store`, and then fails like a Maven that misses a
+/// module of the project.
+fn maven_with(home: &Folder, store: &Folder, tree: &str, archives: &[&str]) -> std::path::PathBuf {
+    let trees = home.file("trees.json", tree);
+    let puts: String = archives.iter().map(|a| format!("mkdir -p \"$(dirname '{0}/{a}')\" && : > '{0}/{a}'\n", store.0.display())).collect();
+    let script = format!(
+        "#!/bin/sh\necho \"mvn $*\" >> '{calls}'\nfor a in \"$@\"; do case \"$a\" in -DoutputFile=*) cat '{trees}' >> \"${{a#-DoutputFile=}}\";; esac; done\n\
+         case \"$*\" in *:resolve*) {puts}echo '[ERROR] Could not find artifact io.demo:lib:jar:1'; exit 1;; esac\nexit 0\n",
+        calls = home.0.join("calls").display(),
+        trees = trees.display(),
+    );
+    home.program("mvn-with-trees", &script)
+}
+
+#[test]
+fn maven_lists_a_project_with_modules_from_its_trees_and_fails_for_an_archive_that_did_not_come() {
+    let node = |at: &str, children: &str| {
+        let fields: Vec<&str> = at.split(':').collect();
+        format!(r#"{{"groupId":"{}","artifactId":"{}","version":"{}","type":"jar","scope":"compile","classifier":"","children":[{children}]}}"#, fields[0], fields[1], fields[2])
+    };
+    let lib = node("io.demo:lib:1", &node("org.one:core:3", ""));
+    let app = node("io.demo:app:1", &format!("{lib},{}", node("org.two:guava:33", &node("org.two:failureaccess:1", ""))));
+    let tree = [node("io.demo:parent:1", ""), lib, app].join("\n");
+    let all = ["org/one/core/3/core-3.jar", "org/one/core/3/core-3-sources.jar", "org/two/guava/33/guava-33.jar", "org/two/failureaccess/1/failureaccess-1.jar"];
+    let run = |archives: &[&str]| {
+        let (project, home, store) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+        project.file("pom.xml", "<project></project>");
+        let maven = maven_with(&home, &store, &tree, archives);
+        let sdkman = home.0.join("sdkman");
+        let environment = [
+            ("HOME", home.0.as_path()),
+            ("SDKMAN_DIR", sdkman.as_path()),
+            ("SCRATCHCREW_MVN", maven.as_path()),
+            ("SCRATCHCREW_M2", store.0.as_path()),
+            ("SCRATCHCREW_BUILD_IN", project.0.as_path()),
+        ];
+        let lines = provider("jvm", &project, &environment);
+        let again = provider("jvm", &project, &environment);
+        (lines, again, calls(&home), project, home, store)
+    };
+
+    let (lines, again, called, project, home, store) = run(&all);
+    let named: Vec<&str> =
+        lines.iter().filter(|l| l["ecosystem"] == "maven").filter_map(|l| l["name"].as_str()).filter(|n| n.starts_with("org.") || n.starts_with("io.")).collect();
+    assert_eq!(named, ["org.one.core", "org.two.failureaccess", "org.two.guava"], "a module of the project is no library");
+    assert_eq!(one(&lines, "org.one.core")["source"], store.0.join(all[1]).to_str().unwrap());
+    assert_eq!((one(&lines, "org.one.core")["direct"].clone(), one(&lines, "org.two.guava")["direct"].clone()), (true.into(), true.into()));
+    assert_ne!(one(&lines, "org.two.failureaccess")["direct"], true, "{lines:?}");
+    // Three calls, each with the repository that the provider reads. The status of the last one does not count.
+    let called: Vec<&str> = called.lines().collect();
+    assert_eq!(called.len(), 3, "the second list comes from the saved build: {called:?}");
+    let repository = format!("-Dmaven.repo.local={}", store.0.display());
+    assert!(called.iter().all(|call| call.contains(&repository) && call.contains(" -T 1 ")), "{called:?}");
+    assert!(
+        called[0].contains(":tree ") && called[1].contains(":collect -Dclassifier=sources") && called[2].contains("--fail-never") && called[2].ends_with(":resolve"),
+        "{called:?}"
+    );
+    assert_eq!(again.len(), lines.len());
+    // The name of a module goes to no repository.
+    let asked = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+        .args(["provider", "jvm", "resolve"])
+        .arg(&project.0)
+        .arg("io.demo:lib")
+        .env("SCRATCHCREW_STATE", project.0.join(".state"))
+        .env("SCRATCHCREW_CACHE", project.0.join(".cache"))
+        .env("SCRATCHCREW_MAVEN_REPOSITORIES", "http://127.0.0.1:9/unused")
+        .env("HOME", &home.0)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&asked.stderr);
+    assert!(!asked.status.success() && said.contains("io.demo:lib is a module of this project"), "{said}");
+
+    // Without the archive of one library the build fails, and it is kept as failed.
+    let (lines, again, called, ..) = run(&all[..2]);
+    let missing = one(&lines, "dependencies")["missing"].as_str().unwrap().to_string();
+    assert!(missing.contains("got no archive of org.two:failureaccess:1 and of 1 more libraries") && missing.contains("Could not find artifact io.demo:lib:jar:1"), "{missing}");
+    assert_eq!(called.lines().count(), 3, "a build that failed a moment ago does not run again: {called}");
+    assert_eq!(one(&again, "dependencies")["missing"], missing.as_str());
+}
+
 #[test]
 fn java_takes_sdkman_first_and_keeps_gradle_when_the_build_fails() {
     let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));

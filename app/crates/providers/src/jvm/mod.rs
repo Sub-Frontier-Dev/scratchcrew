@@ -119,7 +119,7 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
     let of_catalog = if Tool::of(&at.tree).is_some() { catalog::libraries(&at.tree)? } else { BTreeSet::new() };
     let managed = build.map(|b| b.managed.clone()).unwrap_or_default();
     found.extend(managed.into_iter().chain(of_catalog).map(|at| Artifact { at, ..Default::default() }));
-    found.retain(|a| name == a.at.artifact || name == format!("{}.{}", a.at.group, a.at.artifact) || name == format!("{}:{}", a.at.group, a.at.artifact));
+    found.retain(|a| a.at.is_meant_by(name));
     Ok(found)
 }
 
@@ -299,7 +299,12 @@ impl Provider for Jvm {
             return Ok(None);
         }
         let build = Build::saved(at)?;
-        let hits = known(at, build.as_ref(), &fields.get(..fields.len().min(2)).unwrap_or_default().join(":"))?;
+        let short = fields.get(..fields.len().min(2)).unwrap_or_default().join(":");
+        // No repository is asked for a module: its name is private.
+        if build.iter().flat_map(|b| &b.modules).any(|module| module.is_meant_by(&short)) {
+            bail!("{short} is a module of this project. Its code is in the repository, and it is no library of the index.");
+        }
+        let hits = known(at, build.as_ref(), &short)?;
         let mut places = Repositories::of(at)?;
         let mut version = version.map(String::from);
         let (group, artifact) = match (&fields[..], hits.first()) {

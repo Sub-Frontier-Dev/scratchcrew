@@ -14,7 +14,7 @@ use crate::{Place, files, registry, set, tool, xml};
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
 /// How long a failed build counts for the same build files. Each start of a worker asks for the
 /// build, and a build that fails by its build files fails each time in the same way. After this
 /// time a failure with a cause outside of them, such as the network, gets a new try.
@@ -74,6 +74,11 @@ impl Coordinate {
     pub(crate) fn key(&self) -> (String, String) {
         (self.group.clone(), self.artifact.clone())
     }
+
+    /// True if `name` means this library: `artifact`, `group.artifact` or `group:artifact`.
+    pub(crate) fn is_meant_by(&self, name: &str) -> bool {
+        name == self.artifact || name == format!("{}.{}", self.group, self.artifact) || name == format!("{}:{}", self.group, self.artifact)
+    }
 }
 
 /// One library of a build, with the archives that the build tool has.
@@ -108,6 +113,8 @@ pub(crate) struct Build {
     pub jdk: Option<PathBuf>,
     pub gradle: Option<Distribution>,
     pub libraries: Vec<Artifact>,
+    /// The modules of the project itself. Maven tells them, and they are no libraries.
+    pub modules: BTreeSet<Coordinate>,
     /// The libraries that the platforms of the build manage.
     #[serde(deserialize_with = "managed")]
     pub managed: BTreeSet<Coordinate>,
@@ -223,13 +230,24 @@ pub(super) fn first_download(tool: Tool, folder: &Path) -> Result<Option<String>
     }
 }
 
-/// Run the wrapper of the project, else `program`, and give what it prints.
-fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
+/// The first lines of what a build tool printed, for an error.
+fn first_lines(done: &std::process::Output) -> String {
+    let lines = tool::lines(done);
+    lines.get(..lines.len().min(12)).unwrap_or_default().join("\n")
+}
+
+/// Run the wrapper of the project, else `program`. Gives the program that ran and its answer.
+fn ran(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<(PathBuf, std::process::Output)> {
     let program = wrapper(tool, folder).unwrap_or(program);
     let done = tool::run(Command::new(&program).args(arguments).current_dir(folder))?;
+    Ok((program, done))
+}
+
+/// Run the wrapper of the project, else `program`, and give what it prints.
+fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
+    let (program, done) = ran(tool, folder, program, arguments)?;
     if !done.status.success() {
-        let lines = tool::lines(&done);
-        bail!("{} failed:\n{}", program.display(), lines.get(..lines.len().min(12)).unwrap_or_default().join("\n"));
+        bail!("{} failed:\n{}", program.display(), first_lines(&done));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
@@ -272,45 +290,111 @@ fn told_by_gradle(text: &str) -> (Build, BTreeSet<PathBuf>) {
     (build, platforms)
 }
 
+/// The dependency plugin of Maven, with its version. A project or its Maven can name another
+/// version, which has other goals and another form of its answer. This one needs Maven 3.6.3.
+const DEPENDENCY_PLUGIN: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1";
+
+/// The libraries of a Maven build and their archives. No call needs a module of the project that
+/// a build made before: the tree and the sources come from the pom files alone.
 fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     let program = set("SCRATCHCREW_MVN").map(PathBuf::from).unwrap_or_else(|| toolchain::program_of("mvn", Tool::Maven));
-    let (every, direct) = (state.join("all.txt"), state.join("direct.txt"));
-    for path in [&every, &direct] {
-        if path.exists() {
-            std::fs::remove_file(path).with_context(|| format!("cannot remove {}", path.display()))?;
-        }
+    let tree = state.join("tree.json");
+    if tree.exists() {
+        std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
     }
-    let goal = |file: &Path, first: &[&str], last: &[&str]| -> Vec<String> {
-        let file = format!("-DoutputFile={}", file.display());
-        let common = ["-B", "-q", "dependency:list", "-DappendOutput=true", &file];
+    // A Maven before 3.9 does not read MAVEN_ARGS, where the room of a worker names the repository.
+    let repository = maven::named_store().map(|store| format!("-Dmaven.repo.local={}", store.display()));
+    let call = |first: &[&str], goal: &str, options: &[&str]| -> Vec<String> {
         let offline: &[&str] = if offline { &["-o"] } else { &[] };
-        offline.iter().chain(first).chain(&common).chain(last).map(|s| s.to_string()).collect()
+        let goal = format!("{DEPENDENCY_PLUGIN}:{goal}");
+        // One thread: the modules write one after the other into the file of the trees.
+        let common = offline.iter().chain(&["-B", "-q", "-T", "1"]).chain(first).copied().chain(repository.as_deref());
+        common.chain([goal.as_str()]).chain(options.iter().copied()).map(String::from).collect()
     };
-    tell(Tool::Maven, folder, program.clone(), &goal(&every, &["dependency:sources"], &[]))?;
-    tell(Tool::Maven, folder, program, &goal(&direct, &[], &["-DexcludeTransitive=true"]))?;
-    let (store, named) = (maven::store()?, listed(&direct)?);
-    let of = |at: Coordinate| {
-        let file = |end: &str| Some(maven::path(&store, &at, end)).filter(|p| p.is_file());
-        Artifact { direct: named.contains(&at), sources: file("-sources.jar"), binary: file(".jar"), at }
-    };
-    Ok(Build { libraries: listed(&every)?.into_iter().map(of).collect(), managed: catalog::managed(&catalog::imported(folder, &store)?), ..Default::default() })
+    let file = format!("-DoutputFile={}", tree.display());
+    tell(Tool::Maven, folder, program.clone(), &call(&[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))?;
+    tell(Tool::Maven, folder, program.clone(), &call(&[], "collect", &["-Dclassifier=sources"]))?;
+    // Maven resolves the compiled archives of a module only together with the modules that it
+    // needs, and it has those only after a build of the project. It downloads the other archives
+    // before it fails for such a module. So its status says nothing, and the archives do.
+    let (program, done) = ran(Tool::Maven, folder, program, &call(&["--fail-never"], "resolve", &[]))?;
+    let store = maven::store()?;
+    let text = if tree.is_file() { files::text(&tree)? } else { String::new() };
+    let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;
+    let file = |at: &Coordinate, end: &str| Some(maven::path(&store, at, end)).filter(|p| p.is_file());
+    let lost: Vec<&Coordinate> = trees.libraries.iter().filter(|(at, told)| told.jar && file(at, ".jar").is_none()).map(|(at, _)| at).collect();
+    if let Some(first) = lost.first() {
+        let more = if lost.len() > 1 { format!(" and of {} more libraries", lost.len() - 1) } else { String::new() };
+        bail!("{} got no archive of {first}{more}:\n{}", program.display(), first_lines(&done));
+    }
+    let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone() };
+    let libraries = trees.libraries.iter().map(of).collect();
+    Ok(Build { libraries, modules: trees.modules, managed: catalog::managed(&catalog::imported(folder, &store)?), ..Default::default() })
 }
 
-/// The libraries that Maven lists in a file. A build without libraries writes no file.
-fn listed(path: &Path) -> Result<BTreeSet<Coordinate>> {
-    let text = if path.is_file() { files::text(path)? } else { String::new() };
-    Ok(text.lines().filter_map(listed_line).collect())
+/// One library in the tree of a module, as the dependency plugin writes it.
+#[derive(Deserialize)]
+struct Node {
+    #[serde(rename = "groupId")]
+    group: String,
+    #[serde(rename = "artifactId")]
+    artifact: String,
+    version: String,
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    classifier: String,
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    children: Vec<Node>,
 }
 
-/// One line of Maven: `group:artifact:type[:classifier]:version[:scope]`, and maybe a note on the
-/// module. `dependency:list` gives the scope, and `dependency:sources` gives none.
-fn listed_line(line: &str) -> Option<Coordinate> {
-    const SCOPES: [&str; 6] = ["compile", "provided", "runtime", "test", "system", "import"];
-    let mut fields: Vec<&str> = line.split_whitespace().next()?.split(':').collect();
-    fields.pop_if(|last| SCOPES.contains(last));
-    match fields[..] {
-        [group, artifact, _, version] | [group, artifact, _, _, version] => Coordinate::new(group, artifact, version),
-        _ => None,
+impl Node {
+    fn at(&self) -> Option<Coordinate> {
+        Coordinate::new(&self.group, &self.artifact, &self.version)
+    }
+
+    /// True if the local repository holds this library as `artifact-version.jar`. Another type or
+    /// a classifier has another file or none, and the scope `system` names a file of the project.
+    fn is_plain_archive(&self) -> bool {
+        self.kind == "jar" && self.classifier.is_empty() && self.scope != "system"
+    }
+}
+
+/// What the trees tell about one library.
+#[derive(Debug, Default, PartialEq)]
+struct Told {
+    /// A module names it itself.
+    direct: bool,
+    /// A module uses its plain archive, which the download must bring.
+    jar: bool,
+}
+
+/// The trees of all modules of a project.
+#[derive(Debug, Default)]
+struct Trees {
+    modules: BTreeSet<Coordinate>,
+    /// A module of the project is none: its code is in the repository.
+    libraries: BTreeMap<Coordinate, Told>,
+}
+
+impl Trees {
+    /// From the file of the dependency plugin: one tree for each module, one after the other.
+    fn read(text: &str) -> Result<Trees> {
+        let roots = serde_json::Deserializer::from_str(text).into_iter::<Node>().collect::<Result<Vec<_>, _>>()?;
+        let modules: BTreeSet<Coordinate> = roots.iter().filter_map(Node::at).collect();
+        let mut libraries: BTreeMap<Coordinate, Told> = BTreeMap::new();
+        let mut open: Vec<(&Node, bool)> = roots.iter().flat_map(|module| &module.children).map(|node| (node, true)).collect();
+        while let Some((node, direct)) = open.pop() {
+            open.extend(node.children.iter().map(|child| (child, false)));
+            if let Some(at) = node.at().filter(|at| !modules.contains(at)) {
+                let told = libraries.entry(at).or_default();
+                told.direct |= direct;
+                told.jar |= node.is_plain_archive();
+            }
+        }
+        Ok(Trees { modules, libraries })
     }
 }
 
@@ -341,11 +425,46 @@ mod tests {
     }
 
     #[test]
-    fn the_version_of_maven_stands_before_the_scope_or_at_the_end() {
-        for line in ["   g:a:jar:1.0:compile", "g:a:jar:sources:1.0 -- module a [auto]", "g:a:jar:linux-x86_64:1.0:runtime", "g:a:pom:1.0"] {
-            assert_eq!(listed_line(line).map(|at| at.to_string()).as_deref(), Some("g:a:1.0"), "{line}");
-        }
-        assert!(["", "The following files have been resolved:", "   none", "g:a"].iter().all(|line| listed_line(line).is_none()));
+    fn the_trees_of_maven_become_the_libraries_without_the_modules_of_the_project() {
+        let leaf = |group: &str, artifact: &str, version: &str| {
+            format!(r#"{{"groupId":"{group}","artifactId":"{artifact}","version":"{version}","type":"jar","scope":"compile","classifier":""}}"#)
+        };
+        let of_project = r#"{"groupId":"org.three","artifactId":"local","version":"2","type":"jar","classifier":"","scope":"system"}"#.to_string();
+        let other = |artifact: &str, kind: &str, classifier: &str| {
+            format!(r#"{{"groupId":"org.three","artifactId":"{artifact}","version":"2","type":"{kind}","classifier":"{classifier}"}}"#)
+        };
+        let node = |group: &str, artifact: &str, children: &[String]| {
+            format!(r#"{{"groupId":"{group}","artifactId":"{artifact}","version":"1","type":"jar","children":[{}]}}"#, children.join(","))
+        };
+        let parent = r#"{"groupId":"io.demo","artifactId":"parent","version":"1","type":"pom"}"#.to_string();
+        let lib = node(
+            "io.demo",
+            "lib",
+            &[leaf("org.one", "core", "3.14.0"), other("bom", "pom", ""), other("native", "jar", "linux-x86_64"), other("tests", "test-jar", "tests"), of_project],
+        );
+        let guava = node("org.two", "guava", &[leaf("org.two", "failureaccess", "1.0.2"), leaf("..", "bad", "1"), other("native", "jar", "")]);
+        let app = node("io.demo", "app", &[node("io.demo", "lib", &[leaf("org.one", "core", "3.15.0")]), guava, leaf("org.two", "failureaccess", "1.0.2")]);
+        let trees = Trees::read(&[parent, lib, app].join("\n")).unwrap();
+        assert_eq!(trees.modules.iter().map(Coordinate::to_string).collect::<Vec<_>>(), ["io.demo:app:1", "io.demo:lib:1", "io.demo:parent:1"]);
+        let told: Vec<(String, bool, bool)> = trees.libraries.iter().map(|(at, told)| (at.to_string(), told.direct, told.jar)).collect();
+        let expected = [
+            // Two modules resolve `core` at two versions: direct for lib, and through lib for app.
+            ("org.one:core:3.14.0", true, true),
+            ("org.one:core:3.15.0", false, true),
+            ("org.three:bom:2", true, false),
+            ("org.three:local:2", true, false),
+            // With a classifier in one place and plain in another: its plain archive counts.
+            ("org.three:native:2", true, true),
+            ("org.three:tests:2", true, false),
+            // Through guava and by the module app itself.
+            ("org.two:failureaccess:1.0.2", true, true),
+            ("org.two:guava:1", true, true),
+        ];
+        assert_eq!(told, expected.map(|(at, direct, jar)| (at.to_string(), direct, jar)));
+        assert!(Trees::read("").unwrap().libraries.is_empty(), "a build without modules writes no tree");
+        let close = r#"{"groupId":"a","artifactId":"b","version":"1","children":[{"groupId":"c","artifactId":"d","version":"1"}]}{"groupId":"a","artifactId":"c","version":"1"}"#;
+        assert_eq!(Trees::read(close).unwrap().libraries.len(), 1, "no space between two trees");
+        assert!(Trees::read(r#"{"groupId":"a","artifactId":"b","version":"1","children":["#).is_err(), "a tree that Maven did not finish");
     }
 
     #[test]

@@ -17,7 +17,7 @@ If a project asks for a version that this computer does not have, the provider s
 
 ## What the providers need
 
-- `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set (see [Calls](#calls)), it installs a missing JDK (Temurin) or build tool. It does not change your default version.
+- `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven 3.6.3 or newer, or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set (see [Calls](#calls)), it installs a missing JDK (Temurin) or build tool. It does not change your default version.
 - `rust`: `cargo`, if the project builds in a container image. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `python`: a virtual environment in the folder `.venv` or `venv` of the project. The rest of this document writes `.venv` for both. For a project without one, it needs a `python3` or `python` in the build, version 3.8 or newer. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.

@@ -15,6 +15,8 @@ use super::provider::Library;
 
 /// The mark, before the name of the language. A `~` is in no usual ending, so no real name has it.
 const MARK: &str = ".scratchcrew~";
+/// The end of the name of an entry for a whole file, after the name of the file.
+const WHOLE_FILE: &str = ".__file__";
 /// The settings of the graph program for one folder.
 pub(super) const SETTINGS: &str = ".codebase-memory.json";
 
@@ -69,7 +71,10 @@ fn real_names(text: &str) -> Cow<'_, str> {
     let mut parts = text.split(MARK);
     let mut real = parts.next().unwrap_or_default().to_string();
     for part in parts {
-        real.push_str(part.trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        let rest = part.trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
+        // Without the mark, the program does not know the name of this entry. The name before it is that of
+        // the entry with the text of the same file.
+        real.push_str(rest.strip_prefix(WHOLE_FILE).unwrap_or(rest));
     }
     Cow::Owned(real)
 }
@@ -94,7 +99,7 @@ mod tests {
         let text =
             "results: 2\n  lib.Eigen.Dense.scratchcrew~cpp.__file__ File Eigen/Dense.scratchcrew~cpp - 0\n  f Function src/a.cpp 2-2\nfile_path: /c/optional.scratchcrew~cpp";
         let given = json!({"content": [{"type": "text", "text": text}], "structuredContent": {"files": ["Eigen/Dense.scratchcrew~cpp"], "count": 1}, "isError": false});
-        let wanted = "results: 2\n  lib.Eigen.Dense.__file__ File Eigen/Dense - 0\n  f Function src/a.cpp 2-2\nfile_path: /c/optional";
+        let wanted = "results: 2\n  lib.Eigen.Dense File Eigen/Dense - 0\n  f Function src/a.cpp 2-2\nfile_path: /c/optional";
         assert_eq!(cut(given), json!({"content": [{"type": "text", "text": wanted}], "structuredContent": {"files": ["Eigen/Dense"], "count": 1}, "isError": false}));
         for same in ["", "a.cpp", ".scratchcrew", "~cpp"] {
             assert_eq!(real_names(same), same);

@@ -5,7 +5,7 @@
 //! nothing tells whether another package manager ran after it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -220,15 +220,26 @@ impl PnpmLock {
 
 /// `.modules.yaml` in `node_modules`, and `pnpm-workspace.yaml`.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PnpmSettings {
     registries: Option<BTreeMap<String, String>>,
+    virtual_store_dir: Option<PathBuf>,
+}
+
+const PNPM_MODULES: &str = ".modules.yaml";
+
+/// The folder of the installed packages that pnpm shares between projects, if the project uses it. The
+/// `node_modules` folder then has only links to it.
+pub(super) fn shared_store(root: &Path) -> Option<PathBuf> {
+    let modules = root.join("node_modules");
+    Some(modules.join(yaml::<PnpmSettings>(&modules.join(PNPM_MODULES))?.virtual_store_dir?))
 }
 
 fn pnpm(root: &Path) -> Option<Vec<Known>> {
     let modules = root.join("node_modules");
     let written = |file: &Path| yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table);
     // Newer versions leave the registries out of their state.
-    let registries = written(&modules.join(".modules.yaml")).or_else(|| written(&root.join("pnpm-workspace.yaml"))).unwrap_or_else(|| npmrc(root));
+    let registries = written(&modules.join(PNPM_MODULES)).or_else(|| written(&root.join("pnpm-workspace.yaml"))).unwrap_or_else(|| npmrc(root));
     let state = yaml::<PnpmLock>(&modules.join(PNPM_STATE))?.known(&registries);
     let lock = yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&registries));
     Some(checked(state, lock))

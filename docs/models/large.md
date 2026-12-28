@@ -42,6 +42,23 @@ Watch out for:
 - Its own work needs a review too. More than half of its tasks got at least one demand for a fix, and it had the hardest tasks.
 - Its highest level of effort costs about 50 percent more thinking tokens, and we saw no better reviews.
 
+## Hy 4.1 Flash
+
+Hy 4.1 Flash is good as reviewer of single tasks and as senior. We used it in these two roles through OpenCode Go, in one full run that built a small service, and as senior in two small tests after it. We did not test it in another role.
+
+It does well:
+
+- As reviewer of single tasks it sent back 6 of 28 results. Most of its demands for a fix came with the exact case that fails, such as three calls in a row that break a unique index.
+- It writes open questions beside its findings and says what it did not check. One of these questions was a real fault, and a later review confirmed it.
+- As senior it finished each task that its ticket allowed it to finish, among them the first build setup of the project.
+- As senior in a join it fixed small mismatches between the parts in a few lines. It reported a missing feature as blocked and did not build it.
+- It uses the tools well. About one in a hundred of its calls failed.
+
+Watch out for:
+
+- As reviewer it passed three tasks with a fault that a later review of the whole found: a build command in the CI that cannot work, an error on a very large page number, and a wrong API document. It had said of the document that it did not read it. So keep the review of the whole change.
+- It sent one result back only because a test for one more input was missing.
+
 ## Mistral 5 Flash
 
 Mistral 5 Flash is usable as planner with a review, and good as reviewer of plans and of a whole change. We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.

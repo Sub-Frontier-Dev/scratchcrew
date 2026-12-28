@@ -426,6 +426,20 @@ pub fn blocking(tasks: &[PlanTask]) -> BTreeSet<u64> {
     found
 }
 
+/// The tasks whose review gets the bounds of a fix: each join, or in a plan without a join each
+/// task that depends on a task of the acceptance tests. The planning method lets a join, or the end
+/// task of a plan without one, fix what only the whole shows. A plan has no mark for its end task,
+/// so this is a guess: it can name a task that is no end task, and it finds none in a plan without
+/// a join and without acceptance tests.
+pub fn fixes_the_whole(tasks: &[PlanTask]) -> BTreeSet<u64> {
+    let joins: BTreeSet<u64> = tasks.iter().filter(|t| !t.joins.is_empty()).map(|t| t.number).collect();
+    if !joins.is_empty() {
+        return joins;
+    }
+    let tests: BTreeSet<u64> = tasks.iter().filter(|t| t.acceptance).map(|t| t.number).collect();
+    tasks.iter().filter(|t| t.depends.iter().any(|n| tests.contains(n))).map(|t| t.number).collect()
+}
+
 pub const SPECIFICATION: &str = "Specification";
 /// The headings of the sections that every task of a plan gets with its own section.
 pub const SHARED: [&str; 3] = [SPECIFICATION, "Conventions", "Data model"];
@@ -677,5 +691,37 @@ mod tests {
         assert_eq!(graph(&plain).levels(), BTreeMap::from([(1, 1), (2, 2), (3, 2), (4, 3)]));
         let marked = vec![task(1, vec![], vec![], false), task(2, vec![], vec![], true), task(3, vec![2], vec![], false)];
         assert_eq!(blocking(&marked), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn a_join_fixes_the_whole_and_without_a_join_the_task_that_runs_the_acceptance_tests() {
+        let task = |number, depends: Vec<u64>, joins: Vec<u64>, acceptance| PlanTask { number, depends, joins, acceptance, ..PlanTask::default() };
+        let part = |number| task(number, vec![1], vec![], false);
+        let cases = [
+            (
+                "the join, not the end task after it",
+                vec![part(2), part(3), task(4, vec![1], vec![], true), task(5, vec![2, 3, 4], vec![2, 3], false), task(6, vec![5], vec![], false)],
+                vec![5],
+            ),
+            ("each join of two", vec![part(2), part(3), task(4, vec![2, 3], vec![2, 3], false), task(5, vec![1], vec![], true), task(6, vec![4, 5], vec![4], false)], vec![4, 6]),
+            (
+                "a join that does not depend on the tests",
+                vec![part(2), task(3, vec![1], vec![], true), task(4, vec![2], vec![2], false), task(5, vec![3, 4], vec![], false)],
+                vec![4],
+            ),
+            (
+                "without a join the end task, not the task after it",
+                vec![part(2), task(3, vec![1], vec![], true), task(4, vec![2, 3], vec![], false), task(5, vec![4], vec![], false)],
+                vec![4],
+            ),
+            ("without a join and without acceptance tests", vec![part(2), part(3), task(4, vec![2, 3], vec![], false)], vec![]),
+            ("acceptance tests that no task runs", vec![part(2), task(3, vec![1], vec![], true)], vec![]),
+            ("each task that depends on the tests", vec![part(2), task(3, vec![1], vec![], true), task(4, vec![2, 3], vec![], false), task(5, vec![3], vec![], false)], vec![4, 5]),
+            ("one end task for two tasks of tests", vec![task(2, vec![1], vec![], true), task(3, vec![1], vec![], true), part(4), task(5, vec![2, 3, 4], vec![], false)], vec![5]),
+            ("a plan of one task", vec![task(1, vec![], vec![], false)], vec![]),
+        ];
+        for (name, tasks, expected) in cases {
+            assert_eq!(fixes_the_whole(&tasks), BTreeSet::from_iter(expected), "{name}");
+        }
     }
 }

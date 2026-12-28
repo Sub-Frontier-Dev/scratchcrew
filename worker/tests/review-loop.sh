@@ -94,6 +94,7 @@ git -C "$dir/repo" add src/UserCount.kt
 git -C "$dir/repo" -c user.name=test -c user.email=test@localhost commit -qm "task 1"
 out=$(run coder "$dir/plan.md" TASK_NO=2 REVIEW=1 2>"$dir/err") || fail "the join task failed: $(tail -3 "$dir/err")"
 grep -q "This task joins the tasks 1 of the plan.*git diff $first HEAD" "$dir/log.jsonl" || fail "the review of the join does not see its group"
+grep -q 'Each of these is a `must fix`, unless the ticket asks for it' "$dir/log.jsonl" || fail "the review of the join does not get the bounds of its fixes"
 grep -q '^Review 2 of the task-reviewer: ship' <<<"$out" || fail "the join review did not ship: $out"
 
 # The reviewer of an iteration hears where its change is, and hears of a run of the product only with

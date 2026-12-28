@@ -132,4 +132,5 @@ if not first[4]["time"] > max(e["time"] for e in events if e["event"] == "review
     fail("the join started before the reviews of its parts were done")
 PY
 grep -q 'This task joins the tasks 2, 3 of the plan' "$dir/log.jsonl" || fail "the review of the join does not see its group"
+grep -q 'Each of these is a `must fix`, unless the ticket asks for it' "$dir/log.jsonl" || fail "the review of the join does not get the bounds of its fixes"
 echo "ok: scratchcrew run starts the parts in parallel after the base, merges, fixes after a review, and resumes"

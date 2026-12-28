@@ -183,17 +183,21 @@ fn newest(rockspecs: &[PathBuf]) -> Vec<PathBuf> {
     found.into_values().map(|(_, file)| file.clone()).collect()
 }
 
+/// The exact versions of a lock file. LuaRocks writes one table for each kind of dependency, and leaves
+/// out the tables without an entry.
 fn read_lock(path: &Path) -> Result<BTreeMap<String, String>> {
     let read = || format!("cannot read {LOCK}");
     let file = data::read(&files::text(path)?).with_context(read)?;
-    let locked =
-        file.returned.as_ref().and_then(data::Value::table).and_then(|table| table.table("dependencies")).context("it returns no table `dependencies`").with_context(read)?;
-    Ok(locked
-        .named
-        .iter()
-        .filter_map(|(name, version)| Some((name.to_lowercase(), version.text()?.to_string())))
-        .filter(|(name, version)| is_name(name) && is_version(version))
-        .collect())
+    let tables = file.returned.as_ref().and_then(data::Value::table).context("it returns no table").with_context(read)?;
+    let mut found = BTreeMap::new();
+    // The last table counts for a rock of several ones: the versions with which the code itself runs.
+    for kind in ["build_dependencies", "test_dependencies", "dependencies"] {
+        let Some(value) = tables.named.get(kind) else { continue };
+        let locked = value.table().with_context(|| format!("the file computes its table `{kind}`")).with_context(read)?;
+        let versions = locked.named.iter().filter_map(|(name, version)| Some((name.to_lowercase(), version.text()?.to_string())));
+        found.extend(versions.filter(|(name, version)| is_name(name) && is_version(version)));
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

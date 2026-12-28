@@ -36,7 +36,15 @@ jobs:
       # The dependency crewhand-protocol in app/Cargo.toml names the state of crewhand.
       - name: Read the wanted state of the worker harness
         id: crewhand
-        run: echo "ref=$(deploy/crewhand-ref.sh)" >>"$GITHUB_OUTPUT"
+        # A user of the release file gets the program crewhand from a release of crewhand, so a release names a version of it.
+        run: |
+          ref=$(deploy/crewhand-ref.sh)
+          echo "app/Cargo.toml names crewhand at $ref"
+          if [ "$GITHUB_REF_TYPE" = tag ] && ! printf '%s\n' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::app/Cargo.toml names crewhand at the commit $ref. A release needs a tag of crewhand there, such as v1.2.3."
+            exit 1
+          fi
+          echo "ref=$ref" >>"$GITHUB_OUTPUT"
       - name: Get the worker harness
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -84,6 +92,10 @@ jobs:
           echo "$CREWHAND_REF" >"dist/$name/crewhand.ref"
           git archive --format=tar HEAD worker skills deploy examples | tar -x -C "dist/$name"
           [ "$("dist/$name/scratchcrew" --version)" = "scratchcrew $VERSION" ]
+          # The packed program takes its files from the folders beside it, also without the checkout.
+          mv worker worker.checkout
+          "dist/$name/scratchcrew" gitignore Rust | grep -q "^# --- Rust ---"
+          mv worker.checkout worker
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
           cp dist/*.tar.gz dist/*.tar.gz.sha256 out/
@@ -113,7 +125,11 @@ jobs:
           name: release
           path: out
       - name: Publish the release
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes out/*.tar.gz out/*.tar.gz.sha256
+        # A version before 1.0.0 and a version with a suffix, such as 1.2.0-rc.1, is a prerelease.
+        run: |
+          set -- "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          case "$VERSION" in 0.* | *-*) set -- "$@" --prerelease ;; esac
+          gh release create "$@" out/*.tar.gz out/*.tar.gz.sha256
       - name: Push the container image
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"

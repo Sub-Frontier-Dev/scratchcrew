@@ -572,6 +572,21 @@ impl Config {
     const DEFAULT_SEARCH_MIN_INTERVAL_MS: u64 = 1500;
 }
 
+/// The folder with the folders `worker` and `deploy` that the program ships with.
+fn shipped() -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // The real place of the program, as a user can link it into a folder of the PATH.
+    let program = scratchcrew_base::procs::own_program().ok().and_then(|program| program.canonicalize().ok());
+    shipped_for(program.as_deref(), &source)
+}
+
+/// A release file holds the two folders beside the program. A build from the source has them in
+/// the source tree, where no folder beside the program has both.
+fn shipped_for(program: Option<&Path>, source: &Path) -> PathBuf {
+    let beside = program.and_then(Path::parent).filter(|folder| folder.join("worker/prompts/roles.toml").is_file() && folder.join("deploy/compose.yml").is_file());
+    beside.unwrap_or(source).to_path_buf()
+}
+
 impl Default for Config {
     fn default() -> Self {
         let slot = |mcp: u16, viewer: u16| BrowserSlot { mcp: format!("http://127.0.0.1:{mcp}/mcp"), viewer: format!("http://127.0.0.1:{viewer}") };
@@ -590,8 +605,8 @@ impl Default for Config {
             challenge_settle_secs: Config::DEFAULT_CHALLENGE_SETTLE_SECS,
             search_min_interval_ms: Config::DEFAULT_SEARCH_MIN_INTERVAL_MS,
             notify: true,
-            deploy_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deploy"),
-            worker_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"),
+            deploy_dir: shipped().join("deploy"),
+            worker_dir: shipped().join("worker"),
             llm: Llm::default(),
             roles: BTreeMap::new(),
             endpoints: BTreeMap::new(),
@@ -672,6 +687,25 @@ pub fn load_or_create_token(dir: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use scratchcrew_testing::Folder;
+
+    #[test]
+    fn the_folders_of_a_release_file_lie_beside_the_program_and_those_of_a_build_in_the_source() {
+        let root = Folder::new("scratchcrew-config");
+        let source = root.0.join("source");
+        root.file("release/worker/prompts/roles.toml", "");
+        root.file("release/deploy/compose.yml", "");
+        assert_eq!(shipped_for(Some(&root.file("release/scratchcrew", "")), &source), root.0.join("release"));
+        // The folder of a build holds no such folders, and half a set does not count.
+        assert_eq!(shipped_for(Some(&root.file("build/target/release/scratchcrew", "")), &source), source);
+        root.file("half/worker/prompts/roles.toml", "");
+        assert_eq!(shipped_for(Some(&root.file("half/scratchcrew", "")), &source), source);
+        root.file("other/deploy/compose.yml", "");
+        assert_eq!(shipped_for(Some(&root.file("other/scratchcrew", "")), &source), source);
+        assert_eq!(shipped_for(None, &source), source);
+        // The program of this test is a build, so its folders are those of the source.
+        let config = Config::default();
+        assert!(config.worker_dir.join("prompts/roles.toml").is_file() && config.deploy_dir.join("compose.yml").is_file());
+    }
 
     #[test]
     fn a_hosted_server_gets_a_short_stream_limit_and_a_local_one_a_long_one() {

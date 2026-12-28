@@ -14,6 +14,30 @@ use super::lock;
 /// further down are code, such as `lib/rack/test`.
 const LEFT_OUT: [&str; 8] = ["test", "tests", "spec", "specs", "features", "ext", "benchmark", "benchmarks"];
 
+/// A gem with more files than this has something of its own, such as data.
+const MOST_OF_NONE: usize = 20;
+
+/// True for a gem that defines no method and has no compiled code, such as `rails` or `rspec`. It only
+/// brings other gems. A gem without sources says nothing.
+pub(super) fn has_no_code(gem: &Library) -> bool {
+    let Some(folder) = gem.source.as_deref().filter(|folder| !folder.join("ext").is_dir()) else { return false };
+    let mut code = Vec::new();
+    for part in gem.parts.iter().map(|part| folder.join(part)) {
+        if part.is_dir() {
+            let Ok(found) = files::find(&part, &[], files::DEPTH, &is_code) else { return false };
+            code.extend(found);
+        } else if is_code(&files::name(&part)) {
+            code.push(part);
+        }
+    }
+    let defines = |file: &PathBuf| files::text(file).map_or(true, |text| text.lines().any(|line| line.trim_start().starts_with("def ")));
+    code.len() <= MOST_OF_NONE && code.iter().all(|file| file.extension().is_some_and(|end| end == "rb")) && !code.iter().any(defines)
+}
+
+fn is_code(name: &str) -> bool {
+    [".rb", ".so", ".bundle", ".jar"].iter().any(|end| name.ends_with(end))
+}
+
 #[derive(Debug)]
 pub(super) struct Installed {
     pub folder: PathBuf,
@@ -160,6 +184,25 @@ end
         assert!(values(GEMSPEC, "licenses").is_empty() && metadata(GEMSPEC, "wiki_uri").is_none() && metadata("", "x").is_none());
         let origin = Installed { folder: PathBuf::new(), gemspec: GEMSPEC.into() }.origin();
         assert_eq!((origin.repository.as_deref(), origin.pages.as_deref()), (Some("https://github.com/rack/rack"), Some("https://rack.example.org/")));
+    }
+
+    #[test]
+    fn a_gem_that_only_brings_others_has_no_code() {
+        for (kind, files, wanted) in [
+            ("rails", &[("README.md", "def x")][..], true),
+            ("rspec", &[("lib/rspec.rb", "require 'rspec/core'\nrequire 'rspec/version'"), ("lib/rspec/version.rb", "module RSpec\n  STRING = '3'\nend")], true),
+            ("rack", &[("lib/rack.rb", "module Rack\n  def self.release = 3\nend")], false),
+            ("compiled", &[("lib/a.rb", "require 'a.so'"), ("ext/a/a.c", "")], false),
+            ("built", &[("lib/a.rb", "require 'a.so'"), ("lib/a.so", "")], false),
+        ] {
+            let at = scratchcrew_testing::Folder::new("scratchcrew-ruby");
+            for (file, text) in files {
+                at.file(file, text);
+            }
+            let parts = files.iter().filter_map(|(file, _)| file.split('/').next()).filter(|part| *part != "ext").map(PathBuf::from).collect();
+            assert_eq!(has_no_code(&Library { source: Some(at.0.clone()), parts, ..Default::default() }), wanted, "{kind}");
+        }
+        assert!(!has_no_code(&Library::default()), "a gem without sources");
     }
 
     #[test]

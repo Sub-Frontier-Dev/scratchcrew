@@ -694,6 +694,13 @@ fn lua_names_the_content_of_a_version_in_development() {
     }
 }
 
+/// The variables for a computer without Ruby. The last one asks for a build of the index.
+fn without_ruby<'a>(address: &'a str, home: &'a Folder, tree: &'a Folder) -> [(&'static str, &'a str); 6] {
+    let (home, build_in) = (home.0.to_str().unwrap(), tree.0.to_str().unwrap());
+    let ruby = ("SCRATCHCREW_RUBY", "/nonexistent/ruby");
+    [("SCRATCHCREW_RUBYGEMS_URL", address), ("HOME", home), ruby, ("GEM_HOME", ""), ("GEM_PATH", ""), ("SCRATCHCREW_BUILD_IN", build_in)]
+}
+
 /// Puts a gem on the server, and gives what the server says about it.
 fn gem(registry: &Folder, full: &str, version: &str, platform: &str, entries: &[(&str, &str)]) -> Value {
     let sha = scratchcrew_testing::gem(&registry.0.join(format!("gems/{full}.gem")), entries).unwrap();
@@ -772,11 +779,37 @@ fn ruby_gets_the_build_of_a_gem_for_java() {
     assert!(!other.ok && other.errors.contains("has no gem both 1.0-jruby"), "{}", other.errors);
 }
 
+/// The project uses the gems that such a gem names, and calls nothing of the gem itself.
+#[test]
+fn a_direct_gem_without_code_makes_the_gems_that_it_uses_direct() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    for (name, text) in [("frame", ""), ("parts", "require 'records'"), ("records", "def find; end"), ("model", "def name; end")] {
+        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), text)]);
+        registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
+    }
+    tree.file(
+        "Gemfile.lock",
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    frame (1.0)\n      parts\n    model (1.0)\n    parts (1.0)\n      records\n    records (1.0)\n      model\n\nDEPENDENCIES\n  frame\n",
+    );
+    let address = registry.url();
+    let environment = without_ruby(&address, &home, &tree);
+    let direct = |asked: &str, environment: &[(&str, &str)]| {
+        let answer = call("ruby", asked, &tree, &cache, &[], environment);
+        assert!(answer.ok, "{}", answer.errors);
+        let gems = answer.lines.iter().filter(|line| line["ecosystem"] == "rubygems");
+        gems.map(|line| (line["name"].as_str().unwrap().to_string(), line["direct"] == true, line["source"].is_string())).collect::<Vec<_>>()
+    };
+    let wanted = [("frame", true, true), ("model", false, false), ("parts", true, true), ("records", true, true)].map(|(name, direct, here)| (name.to_string(), direct, here));
+    assert_eq!(direct("list", &environment), wanted);
+    assert_eq!(direct("list", &environment[..5]), wanted, "a later list without the build");
+    assert_eq!(direct("related", &environment[..5]), [wanted[1].clone()]);
+}
+
 #[test]
 fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
     for name in ["demo", "indirect", "private", "cloned"] {
-        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), "")]);
+        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), "def call; end")]);
         registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
     }
     tree.file(
@@ -786,15 +819,8 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
          GEM\n  remote: https://rubygems.org/\n  specs:\n    absent (1.0)\n    demo (1.0)\n      indirect\n    indirect (1.0)\n\n\
          DEPENDENCIES\n  absent\n  cloned!\n  demo\n  private!\n",
     );
-    let (address, own, build_in) = (registry.url(), home.0.to_str().unwrap(), tree.0.to_str().unwrap());
-    let environment = [
-        ("SCRATCHCREW_RUBYGEMS_URL", address.as_str()),
-        ("HOME", own),
-        ("SCRATCHCREW_RUBY", "/nonexistent/ruby"),
-        ("GEM_HOME", ""),
-        ("GEM_PATH", ""),
-        ("SCRATCHCREW_BUILD_IN", build_in),
-    ];
+    let address = registry.url();
+    let environment = without_ruby(&address, &home, &tree);
     let with_sources = |environment: &[(&str, &str)]| {
         let answer = call("ruby", "list", &tree, &cache, &[], environment);
         assert!(answer.ok, "{}", answer.errors);
@@ -805,7 +831,7 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     // A list without the build tool only reads files.
     assert!(with_sources(&environment[..5]).is_empty());
     // A gem that a command of the project put there can have other code than the public one.
-    tree.file("vendor/bundle/ruby/3.4.0/gems/demo-1.0/lib/demo.rb", "module Changed; end");
+    tree.file("vendor/bundle/ruby/3.4.0/gems/demo-1.0/lib/demo.rb", "def changed; end");
     tree.file("vendor/bundle/ruby/3.4.0/specifications/demo-1.0.gemspec", "");
     assert!(with_sources(&environment[..5]).iter().all(|demo| demo.starts_with("demo 1.0#")));
     // A gem of another source can be another one than the public gem of its name. An indirect gem
@@ -819,7 +845,7 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     let other = resolve("ruby", &tree, &cache, &["demo@1.0#0123456789ab"], &environment);
     assert!(!other.ok && other.errors.contains("is not installed"), "the public gem is another content: {:?}", other.lines);
     let answer = resolve("ruby", &tree, &cache, &["demo"], &environment[..5]);
-    assert_eq!(answer.read("lib/demo.rb"), "", "the copy of the server comes first");
+    assert_eq!(answer.read("lib/demo.rb"), "def call; end", "the copy of the server comes first");
     for version in ["1.0", "2.0"] {
         let answer = resolve("ruby", &tree, &cache, &["private", version], &environment);
         assert!(!answer.ok && answer.errors.contains("not get the gem private from rubygems.org"), "{}", answer.errors);

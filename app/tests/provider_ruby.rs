@@ -59,6 +59,7 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
         "  s.metadata = { \"source_code_uri\" => \"https://github.com/rack/rack\" }\n",
     );
     installed_gem(&home, "gems", "native-1.16.0-x86_64-linux-gnu", &["lib/native.rb"], "  s.require_paths = [\"lib\".freeze]\n");
+    home.file("gems/gems/native-1.16.0-x86_64-linux-gnu/lib/native.rb", "def call; end");
     // Without its gemspec, an installation did not end.
     home.file("gems/gems/gone-1.0.0/lib/gone.rb", "");
     // The gems of the project itself, where Bundler keeps them.

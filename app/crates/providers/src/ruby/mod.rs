@@ -106,6 +106,8 @@ struct Gems<'a> {
     ruby: Option<&'a installed::Ruby>,
     /// Why a gem did not come from a server of the project, by its name and version.
     refused: BTreeMap<(String, String), String>,
+    /// The names of the gems that the project uses itself, by `find_direct`.
+    direct: BTreeSet<String>,
 }
 
 impl<'a> Gems<'a> {
@@ -113,7 +115,34 @@ impl<'a> Gems<'a> {
         let written = installed::written_folders(&project.root);
         let mut others: Vec<PathBuf> = ruby.into_iter().flat_map(|ruby| ruby.gems.clone()).chain(computer.gem_folders()?).collect();
         others.retain(|folder| !written.contains(folder));
-        Ok(Gems { at, project, written, others, ruby, refused: BTreeMap::new() })
+        let mut gems = Gems { at, project, written, others, ruby, refused: BTreeMap::new(), direct: BTreeSet::new() };
+        gems.find_direct();
+        Ok(gems)
+    }
+
+    /// Finds the gems that the `Gemfile` names. If one of them has no code of its own, such as `rails`, the
+    /// project uses the gems that this one names. That shows only in the files of a gem, so this runs
+    /// again when more gems are there. True if it found another one than before.
+    fn find_direct(&mut self) -> bool {
+        let by_name = self.by_name();
+        let mut direct = BTreeSet::new();
+        let mut waiting: Vec<&str> = self.project.lock.direct().into_iter().collect();
+        while let Some(name) = waiting.pop() {
+            if direct.insert(name.to_string())
+                && let Some(gem) = by_name.get(name)
+                && gem::has_no_code(&self.library(gem))
+            {
+                waiting.extend(gem.uses.iter().map(String::as_str));
+            }
+        }
+        let has_more = !direct.is_subset(&self.direct);
+        self.direct = direct;
+        has_more
+    }
+
+    fn by_name(&self) -> BTreeMap<&'a str, &'a Gem> {
+        let project = self.project;
+        project.gems().map(|gem| (gem.name.as_str(), gem)).collect()
     }
 
     fn find(&self, gem: &Gem) -> Option<Installed> {
@@ -180,7 +209,7 @@ impl<'a> Gems<'a> {
     }
 
     fn is_direct(&self, gem: &Gem) -> bool {
-        self.project.lock.direct().contains(gem.name.as_str())
+        self.direct.contains(&gem.name)
     }
 
     /// A gem of rubygems.org with the content that this server has: the copy that an earlier call got,
@@ -231,19 +260,35 @@ fn bring(at: &Place, all: &mut [Gems]) -> Result<()> {
     if remote::server().is_closed() {
         return Ok(());
     }
-    let mut failed = Vec::new();
+    let mut failed = BTreeMap::new();
     for gems in all.iter_mut() {
-        bring_private(at, gems)?;
-        for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
-            if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
-                failed.push(format!("{} {}: {e:#}", gem.name, gem.version));
-                if e.is::<registry::NoAnswer>() {
-                    bail!("gems did not come from the gem server: {}", failed.join("\n"));
+        loop {
+            bring_private(at, gems)?;
+            for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
+                let name = format!("{} {}", gem.name, gem.version);
+                if failed.contains_key(&name) {
+                    continue;
                 }
+                if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
+                    failed.insert(name, format!("{e:#}"));
+                    if e.is::<registry::NoAnswer>() {
+                        return not_brought(&failed);
+                    }
+                }
+            }
+            if !gems.find_direct() {
+                break;
             }
         }
     }
-    if failed.is_empty() { Ok(()) } else { bail!("gems did not come from the gem server: {}", failed.join("\n")) }
+    not_brought(&failed)
+}
+
+fn not_brought(failed: &BTreeMap<String, String>) -> Result<()> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    bail!("gems did not come from the gem server: {}", failed.iter().map(|(gem, why)| format!("{gem}: {why}")).collect::<Vec<_>>().join("\n"))
 }
 
 fn why_not(why: &str) -> String {
@@ -419,11 +464,9 @@ impl Provider for Ruby {
         let look = Look::at(at, projects)?;
         let mut found = Vec::new();
         for gems in look.gems()? {
-            let project = gems.project;
-            let by_name: BTreeMap<&str, &Gem> = project.gems().map(|gem| (gem.name.as_str(), gem)).collect();
-            let direct = project.lock.direct();
-            let mut told: BTreeSet<&str> = direct.clone();
-            for from in direct.iter().filter_map(|name| by_name.get(name)) {
+            let by_name = gems.by_name();
+            let mut told: BTreeSet<&str> = gems.direct.iter().map(String::as_str).collect();
+            for from in gems.direct.iter().filter_map(|name| by_name.get(name.as_str())) {
                 for used in from.uses.iter().filter_map(|name| by_name.get(name.as_str())) {
                     if told.insert(&used.name) {
                         found.push(Library { near: Some(from.name.clone()), ..gems.library(used) });

@@ -24,7 +24,7 @@ To wait for a step that you started in the background, run `scratchcrew wait` wi
 
 ## An example
 
-The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that `scratchcrew run` can run. The files show the form. The plan also runs to its end with real models, so it is a good first run. It has three tasks with their checks and reviews. One of them is the base, the task that the others build on.
+The folder [examples/plan](../examples/plan) holds a small goal, its checklist and a plan that passes `scratchcrew plan check`, also with the checklist. The files show the form. The plan also runs to its end with real models, so it is a good first run. It has three tasks with their checks and reviews. One of them is the base, the task that the others build on.
 
 The goal file states the goal and the inputs. It does not set the form of the tasks or their order, because the planner does that.
 

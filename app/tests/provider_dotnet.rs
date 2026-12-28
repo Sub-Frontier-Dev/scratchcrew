@@ -93,6 +93,8 @@ fn only_a_package_of_a_public_site_or_of_the_lock_file_is_one_for_all_work_trees
         ("/work/feed", "three", false, true),
         ("/work/feed", "four", false, true),
         ("http://localhost:5000/index.json", "five", false, true),
+        ("/usr/share/dotnet/sdk/9.0.321/FSharp/library-packs", "six", false, false),
+        ("/usr/share/dotnet-feed", "seven", false, true),
         ("", "", false, true),
     ] {
         bed.install(source, content);
@@ -105,7 +107,7 @@ fn only_a_package_of_a_public_site_or_of_the_lock_file_is_one_for_all_work_trees
     }
     versions.sort();
     versions.dedup();
-    assert_eq!(versions.len(), 7, "each content has a version of its own: {versions:?}");
+    assert_eq!(versions.len(), 9, "each content has a version of its own: {versions:?}");
     // Another work tree reads the checksum in the lock file, so it knows this content.
     bed.install("/work/feed", "three");
     tree.file("App/packages.lock.json", &json!({"version": 1, "dependencies": {"net8.0": {"Lib": {"type": "Direct", "resolved": "1.0.0", "contentHash": "three"}}}}).to_string());
@@ -117,7 +119,9 @@ fn only_a_package_of_a_public_site_or_of_the_lock_file_is_one_for_all_work_trees
 
 #[test]
 fn a_local_package_of_the_last_restore_does_not_reach_another_work_tree() {
-    for (source, reaches) in [("/work/feed", false), ("http://10.0.0.7/index.json", false), ("https://feed.example.org/index.json", true), (NUGET, true)] {
+    for (source, reaches) in
+        [("/work/feed", false), ("/usr/lib/dotnet/library-packs", true), ("http://10.0.0.7/index.json", false), ("https://feed.example.org/index.json", true), (NUGET, true)]
+    {
         let bed = Bed::new();
         bed.install(source, "one");
         let answer = bed.tools.file("assets.json", &assets(&bed.packages.0));

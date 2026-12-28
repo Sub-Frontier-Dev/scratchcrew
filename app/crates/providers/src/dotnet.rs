@@ -186,7 +186,7 @@ impl Project<'_> {
         let content = Some(origin.content.as_str()).filter(|content| !content.is_empty());
         let known = content.is_some_and(|content| origin.is_shared() || self.locked.contains(content));
         // The mark is one of the content also for a package of this work tree, as a new build can have the same version.
-        Exact { of_tree: !known, ..Exact::marked(version, content, &origin.source, self.tree) }
+        content.map_or_else(|| Exact::marked(version, None, &origin.source, self.tree), |content| Exact::of_files(version, content, !known))
     }
 }
 

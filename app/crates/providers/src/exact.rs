@@ -41,8 +41,8 @@ impl Exact {
         Exact { version: format!("{version}#{mark}"), of_tree }
     }
 
-    /// The version of files that a build left on this computer, with the `digest` of all of them. The
-    /// caller says whether another work tree with the same build files can have other files.
+    /// The version of files that lie on this computer, with the `digest` of all of them. The caller says
+    /// whether another work tree with the same build files can have other files.
     pub(crate) fn of_files(version: &str, digest: &str, of_tree: bool) -> Exact {
         Exact { version: format!("{version}#{}", mark(digest)), of_tree }
     }

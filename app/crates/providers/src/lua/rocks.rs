@@ -2,6 +2,7 @@
 //! All rocks of a tree put their modules into one folder, and the `rock_manifest` of each one says
 //! which files are its own.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -54,12 +55,32 @@ impl Rockspec {
     }
 }
 
-/// The dependencies in a field of a rockspec. None if Lua computes one of them.
+/// The names that LuaRocks has for this system, in the order in which it reads their fields.
+const PLATFORMS: &[&str] = if cfg!(target_os = "macos") { &["unix", "bsd", "macosx"] } else { &["unix", "linux"] };
+
+/// The dependencies in a field of a rockspec. None if Lua computes one of them, or if a place in the list
+/// is empty: then LuaRocks itself can stop there or go on. The part for a platform replaces the line at the
+/// same place, and LuaRocks reads no field with another name.
 fn lines(field: Option<&Value>) -> Option<Vec<Dependency>> {
-    match field {
-        None => Some(Vec::new()),
-        Some(value) => value.table()?.list.iter().map(|line| Dependency::new(line.text()?)).collect(),
+    let Some(field) = field else { return Some(Vec::new()) };
+    let table = field.table()?;
+    let mut places = numbered(table);
+    if let Some(platforms) = table.named.get("platforms") {
+        let platforms = platforms.table()?;
+        for part in PLATFORMS.iter().filter_map(|name| platforms.named.get(*name)) {
+            places.extend(numbered(part.table()?));
+        }
     }
+    if !places.keys().copied().eq(1..=places.len()) {
+        return None;
+    }
+    places.into_values().map(|line| Dependency::new(line.text()?)).collect()
+}
+
+/// The values of a list by their places, also those that the file writes as `[2] = value`.
+fn numbered(table: &Table) -> BTreeMap<usize, &Value> {
+    let named = table.named.iter().filter_map(|(name, value)| Some((name.parse().ok()?, value)));
+    named.chain(table.list.iter().enumerate().map(|(at, value)| (at + 1, value))).collect()
 }
 
 /// The name and the version in the name of a rockspec, `name-version-revision.rockspec`.
@@ -243,6 +264,27 @@ mod tests {
         assert_eq!(spec.homepage.as_deref(), Some("https://example.org"));
         assert_eq!(spec.dependencies.unwrap().iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["lpeg", "busted"]);
         assert!(spec.lua.unwrap().allows("5.4"));
+    }
+
+    #[test]
+    fn dependencies_with_numbers_or_platforms_are_read_as_luarocks_does() {
+        let names = |fields: &str| {
+            Rockspec::parse(&format!("dependencies = {{ {fields} }}")).unwrap().dependencies.map(|all| all.into_iter().map(|d| d.name).collect::<Vec<_>>().join(" "))
+        };
+        for (fields, wanted) in [
+            ("[1] = 'one', [2] = 'two'", Some("one two")),
+            ("[2] = 'two', 'one'", Some("one two")),
+            ("'one', platforms = { unix = { [2] = 'posix' }, windows = { [2] = 'winapi' } }", Some("one posix")),
+            ("'one', 'two', platforms = { unix = { 'posix' } }", Some("posix two")),
+            ("'one', platforms = { windows = make() }", Some("one")),
+            ("'one', platforms = make()", None),
+            ("'one', platforms = { unix = make() }", None),
+            ("'one', platforms = { unix = { [2] = make() } }", None),
+            ("'one', [3] = 'three'", None),
+            ("'one', other = 'two'", Some("one")),
+        ] {
+            assert_eq!(names(fields).as_deref(), wanted, "{fields}");
+        }
     }
 
     #[test]

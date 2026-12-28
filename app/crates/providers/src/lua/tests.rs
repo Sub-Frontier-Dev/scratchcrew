@@ -206,7 +206,7 @@ fn a_rockspec_never_runs_and_a_broken_one_gives_an_entry_with_the_reason() {
     let unknown = one(&found, "dependencies");
     assert!(why(unknown).contains("shop-1.0-1.rockspec") && why(unknown).contains("line 3") && unknown.direct, "{unknown:?}");
     at.file("shop-1.0-1.rockspec", "package = 'shop'\ndependencies = make()\n");
-    assert!(why(one(&list(&at), "dependencies")).contains("computes its dependencies"));
+    assert!(why(one(&list(&at), "dependencies")).contains("as plain values"));
     at.file("shop-1.0-1.rockspec", "package = 'shop'\ndependencies = { 'zz-lib' }\n");
     at.file("luarocks.lock", "return os.execute()");
     let found = list(&at);

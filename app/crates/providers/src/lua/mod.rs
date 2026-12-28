@@ -164,7 +164,7 @@ fn problem(project: &Project, has_rocks: bool) -> Option<String> {
     match broken {
         Some(e) => Some(format!("{e:#}")),
         None if !has_rocks && !project.rockspecs.is_empty() && project.dependencies().is_none() => {
-            Some(format!("the rockspec computes its dependencies, and there is no {LOCK} and no installed rock"))
+            Some(format!("the rockspec does not list its dependencies as plain values, and there is no {LOCK} and no installed rock"))
         }
         None => None,
     }

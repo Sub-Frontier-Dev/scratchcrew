@@ -26,12 +26,20 @@ pub(crate) fn path(root: &Path, at: &Coordinate, end: &str) -> PathBuf {
 /// The local repository of Maven: `SCRATCHCREW_M2`, else the last `-Dmaven.repo.local` in `MAVEN_ARGS`,
 /// which Maven reads and scratchcrew adds for the build tools of workers, else `~/.m2/repository`.
 pub(crate) fn store() -> Result<PathBuf> {
+    match named_store() {
+        Some(folder) => Ok(folder),
+        None => Ok(scratchcrew_base::paths::home()?.join(".m2/repository")),
+    }
+}
+
+/// The local repository that `SCRATCHCREW_M2` or `MAVEN_ARGS` names. None leaves the choice to
+/// Maven and its settings.
+pub(crate) fn named_store() -> Option<PathBuf> {
     if let Some(folder) = set("SCRATCHCREW_M2") {
-        return Ok(folder.into());
+        return Some(folder.into());
     }
     let arguments = words(&set("MAVEN_ARGS").unwrap_or_default());
-    let named = arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local="));
-    Ok(named.map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".m2/repository")))
+    arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local=")).map(PathBuf::from)
 }
 
 /// The words of a line as a shell splits them, with quotes.

@@ -143,6 +143,31 @@ struct Answer {
 pub struct BuiltIn {
     pub name: &'static str,
     pub build_files: &'static [&'static str],
+    /// Folders in which a file with such a name is none of the repository.
+    pub not_in: &'static [&'static str],
+}
+
+/// The build files of one name pattern, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct BuildFiles {
+    pub name: String,
+    /// Names of folders whose files do not count, at any depth, such as a folder in which the build
+    /// tool of this language installs packages with build files of their own. The folder can hold
+    /// code of the repository for another language.
+    #[serde(default)]
+    pub not_in: Vec<String>,
+}
+
+impl BuildFiles {
+    pub fn named(name: impl Into<String>) -> BuildFiles {
+        BuildFiles { name: name.into(), not_in: Vec::new() }
+    }
+
+    /// `path` starts at the folder of the repository.
+    fn holds(&self, path: &str) -> bool {
+        let mut parts = path.rsplit('/');
+        glob(self.name.as_bytes(), parts.next().unwrap_or(path).as_bytes()) && !parts.any(|folder| self.not_in.iter().any(|name| name == folder))
+    }
 }
 
 /// A provider that the index can start.
@@ -331,15 +356,16 @@ pub async fn is_public(provider: &Program, library: &Origin, call: &Call<'_>) ->
     Ok(run(provider, &arguments, call, &[]).await?.text.trim() == "true")
 }
 
-/// The file name patterns of the build files of the language of one provider, such as
-/// `*.gradle.kts` or `Cargo.toml`. A provider that does not know this call prints nothing.
-pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<String>> {
+/// The build files of the language of one provider. A provider that does not know this call prints
+/// nothing.
+pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<BuildFiles>> {
     // The patterns of a provider that comes with scratchcrew are fixed data, so no process starts.
     if let Program::BuiltIn(built_in) = provider {
-        return Ok(built_in.build_files.iter().map(|pattern| (*pattern).to_string()).collect());
+        let not_in: Vec<String> = built_in.not_in.iter().map(|folder| (*folder).to_string()).collect();
+        return Ok(built_in.build_files.iter().map(|name| BuildFiles { name: (*name).to_string(), not_in: not_in.clone() }).collect());
     }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
-    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(String::from).collect())
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains('/')).map(BuildFiles::named).collect())
 }
 
 /// The folders of packages that one provider reads, such as a registry of Cargo or the store of
@@ -349,11 +375,10 @@ pub async fn caches(provider: &Program, call: &Call<'_>) -> Result<Vec<PathBuf>>
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute()).collect())
 }
 
-/// True if the file name at the end of `path` matches one of the patterns of [`build_files`]. A `*`
-/// stands for any text.
-pub fn is_build_file(patterns: &[String], path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    patterns.iter().any(|pattern| glob(pattern.as_bytes(), name.as_bytes()))
+/// True if one of the `patterns` of [`build_files`] holds the file at `path`, which starts at the folder
+/// of the repository.
+pub fn is_build_file(patterns: &[BuildFiles], path: &str) -> bool {
+    patterns.iter().any(|pattern| pattern.holds(path))
 }
 
 fn glob(pattern: &[u8], name: &[u8]) -> bool {
@@ -404,7 +429,7 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[] }), &answer, &cache).unwrap();
+        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[] }), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();
@@ -418,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_build_file_is_found_by_the_name_at_the_end_of_its_path() {
-        let patterns: Vec<String> = ["*.gradle.kts", "pom.xml", "requirements*.txt"].map(String::from).into();
+        let patterns: Vec<super::BuildFiles> = ["*.gradle.kts", "pom.xml", "requirements*.txt"].map(super::BuildFiles::named).into();
         for path in ["build.gradle.kts", "app/build.gradle.kts", "pom.xml", "requirements-dev.txt", "requirements.txt"] {
             assert!(super::is_build_file(&patterns, path), "{path}");
         }
@@ -443,9 +468,12 @@ mod tests {
             own_caches: false,
             secrets: Vec::new(),
         };
-        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"] };
-        assert_eq!(super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(), ["*.build", "Buildfile"]);
-        let none = super::BuiltIn { name: "none", build_files: &[] };
+        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"] };
+        assert_eq!(
+            super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
+            ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()] })
+        );
+        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[] };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

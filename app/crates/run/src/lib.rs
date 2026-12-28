@@ -52,6 +52,7 @@ use scratchcrew_base::git;
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::Role;
 use scratchcrew_index::index::Indexer;
+use scratchcrew_index::index::provider::{BuildFiles, is_build_file};
 use scratchcrew_plan::plan::{self, PlanTask};
 use scratchcrew_plan::report::{self, Outcome};
 use scratchcrew_worker::delegate::check_end::CheckEnd;
@@ -165,7 +166,7 @@ struct Runner<'a> {
     events: Option<PathBuf>,
     exe: PathBuf,
     checklist: Option<String>,
-    index: Option<(Arc<Indexer>, Vec<String>)>,
+    index: Option<(Arc<Indexer>, Vec<BuildFiles>)>,
     /// The rebuild of the index of the repository after a merge that changed a build file.
     refresh: refresh::Refresh<Option<Result<scratchcrew_index::index::Catalog>>>,
     memory: memory::Memory,
@@ -483,7 +484,7 @@ impl Runner<'_> {
             Ok(Ok((commit, files))) => {
                 self.mark_moved(n);
                 if let Some((_, patterns)) = &self.index
-                    && files.iter().any(|f| scratchcrew_index::index::provider::is_build_file(patterns, f))
+                    && files.iter().any(|f| is_build_file(patterns, f))
                 {
                     self.refresh.ask();
                 }

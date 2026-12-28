@@ -24,6 +24,7 @@ use serde_json::Value;
 use super::bring::{arrival_note, bring_libraries, index_answers};
 use super::build_files::build_stamp;
 use super::later::{self, Coming};
+use super::provider::BuildFiles;
 use scratchcrew_base::run_dir::RunDir;
 
 /// Compiler messages that name something unknown. The group is the name.
@@ -227,7 +228,7 @@ pub fn archives(command: &str) -> Vec<(&'static str, String)> {
 /// build stamp is empty and the first command builds the index again. Git runs on the git folder
 /// that the repository keeps for the work tree. A work tree that git cannot answer for counts as
 /// changed.
-fn changed_before(repo: &Path, folder: &Path, patterns: &[String]) -> bool {
+fn changed_before(repo: &Path, folder: &Path, patterns: &[BuildFiles]) -> bool {
     use scratchcrew_base::git::{At, Tree, output};
     let status = Tree::of(repo, folder).and_then(|tree| output(At::Tree(&tree), &["status", "--porcelain", "--untracked-files=all"], None));
     status.map_or(true, |out| {
@@ -257,7 +258,7 @@ pub(super) struct State {
     /// The patterns of the build files of the work folder, from the providers of the index, as
     /// The start of the worker found them (`Indexer::build_file_patterns`).
     #[serde(default)]
-    build_files: Vec<String>,
+    build_files: Vec<BuildFiles>,
     /// For each agent, how often each unknown name came.
     seen: BTreeMap<String, BTreeMap<String, u32>>,
     pub(super) tried: BTreeSet<String>,
@@ -589,7 +590,7 @@ pub(super) fn with_state<T>(setup: &Setup, change: impl FnOnce(&mut State) -> T)
 /// for a worker of crewhand. A work tree that an earlier worker changed gets an empty stamp, so that its
 /// first command builds the index again. `catalog` is the file of the catalog of the work folder in
 /// the index, if it is known.
-pub fn baseline(setup: &Setup, patterns: Vec<String>, catalog: Option<PathBuf>) -> Result<()> {
+pub fn baseline(setup: &Setup, patterns: Vec<BuildFiles>, catalog: Option<PathBuf>) -> Result<()> {
     let stamp = if changed_before(&setup.repo, &setup.folder, &patterns) { String::new() } else { build_stamp(&setup.folder, &patterns) };
     with_state(setup, |state| {
         state.built = Some(stamp);
@@ -670,7 +671,7 @@ pub(super) mod tests {
         git(&repo, &["add", "-A"]);
         git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start"]);
         git(&repo, &["worktree", "add", "-q", tree.to_str().unwrap()]);
-        let patterns = vec!["Cargo.toml".to_string()];
+        let patterns = vec![BuildFiles::named("Cargo.toml")];
         assert!(!changed_before(&repo, &tree, &patterns), "a clean work tree");
         // A command points .git at a git folder of its own with a clean filter, and changes the build.
         let evil = tree.join(".evil");
@@ -909,7 +910,7 @@ pub(super) mod tests {
             let (root, mut setup) = worker();
             std::fs::write(setup.folder.join("Cargo.toml"), "[package]\n").unwrap();
             if with_baseline {
-                baseline(&setup, vec!["Cargo.toml".into()], None).unwrap();
+                baseline(&setup, vec![BuildFiles::named("Cargo.toml")], None).unwrap();
             }
             let runner = root.join("runner");
             scratchcrew_testing::script(&runner, &format!("#!/bin/sh\ntouch '{}'\n", root.join("built").display())).unwrap();

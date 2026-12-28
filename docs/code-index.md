@@ -242,6 +242,8 @@ A worker cannot read the code index of another repository. It sees the index of 
 - In TypeScript type files, the methods of an interface are not separate entries. To see them, find the interface, then search its text.
 - Decompiled files and the signature files of Java and Kotlin show no comments.
 - The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.
+- A worker can take over the list of libraries of another work tree with the same build files. A PHP package from a folder outside of the repository, or from a server on your computer, can have no checksum in `composer.lock`. Two work trees with the same lock file can then hold different code of it, and the worker sees the code of the other work tree. A new build of the index in the work tree of the worker corrects this.
+- If the vendor folder of a PHP project has another name than `vendor`, each `composer install` looks like a change of the build files. The index is then built again, and a work tree without the installed packages builds its own list.
 - A PHP package that Composer installs from a folder of the repository is not in the list of libraries, because the index has its code from the repository.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.

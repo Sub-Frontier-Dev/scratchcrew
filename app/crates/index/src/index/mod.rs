@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use provider::{Call, Library, Program, Providers};
+use provider::{BuildFiles, Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
@@ -789,7 +789,7 @@ impl Indexer {
         Ok(copy::Reach::workers(view, &self.cache, tree, &inputs.written(), &caches, &covered))
     }
 
-    pub async fn build_file_patterns(&self, tree: &Path) -> Vec<String> {
+    pub async fn build_file_patterns(&self, tree: &Path) -> Vec<BuildFiles> {
         let mut patterns = Vec::new();
         for program in self.providers.find() {
             // The call prints fixed patterns and opens no folder of packages, so it asks for none.
@@ -807,7 +807,7 @@ impl Indexer {
     /// that the next workers find the libraries of the change. The build tool runs in `tree`
     /// unless `SCRATCHCREW_BUILD=0`. Gives None if no build file changed or if `SCRATCHCREW_INDEX=0`, and the
     /// error of [`Self::require`] if the graph program cannot build it.
-    pub async fn after_change(self: &Arc<Self>, tree: &Path, patterns: &[String], files: &[String]) -> Option<Result<Catalog>> {
+    pub async fn after_change(self: &Arc<Self>, tree: &Path, patterns: &[BuildFiles], files: &[String]) -> Option<Result<Catalog>> {
         if !files.iter().any(|f| provider::is_build_file(patterns, f)) {
             return None;
         }

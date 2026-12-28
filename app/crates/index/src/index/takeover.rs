@@ -354,12 +354,12 @@ impl Indexer {
         Ok((catalog, Start { graph: from, libraries: Origin::Built }))
     }
 
-    /// What the list of libraries of a work tree is made from: its build files and the providers
-    /// that read them. None if the build files are unknown.
+    /// What the list of libraries of a work tree is made from: its build files, and the providers
+    /// that read them with their rules. None if the build files are unknown.
     pub(super) async fn list_key(&self, tree: &Path) -> Option<String> {
         let files = build_files::build_digest(tree, &self.build_file_patterns(tree).await)?;
         let providers: Vec<String> = self.providers.find().iter().map(super::provider::Program::name).collect();
-        Some(format!("{files}-{:016x}", super::hash(providers.join("\n").as_bytes())))
+        Some(format!("{files}-{}-{:016x}", super::provider::RULES, super::hash(providers.join("\n").as_bytes())))
     }
 
     async fn graph_at_start(self: &Arc<Self>, tree: &Path) -> Result<(Graph, Origin)> {

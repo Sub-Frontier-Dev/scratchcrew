@@ -235,6 +235,7 @@ fn opened(archive: &Path) -> Result<Opened> {
     }
     Ok(Opened::Tar(match start {
         [0x1f, 0x8b, ..] => Box::new(flate2::read::MultiGzDecoder::new(file)),
+        [b'B', b'Z', b'h', ..] => Box::new(bzip2::read::MultiBzDecoder::new(file)),
         [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(lzma_rust2::XzReader::new_mem_limit(std::io::BufReader::new(file), true, MOST_XZ_MEMORY)),
         _ => Box::new(file),
     }))
@@ -354,19 +355,26 @@ mod tests {
         }
     }
 
-    /// The files hold `top/a.txt` with the text `ok`, and come from tar with xz.
+    /// The files hold `top/a.txt` with the text `ok`, and come from tar with bzip2 and xz.
     #[test]
     fn each_kind_of_compressed_tar_is_unpacked() {
         use base64::Engine as _;
         let at = Folder::new("scratchcrew-unpack");
-        let (kind, content) = (
-            "xz",
-            "/Td6WFoAAATm1rRGBMB1gFAhARwAAAAAAAAAAGukD6zgJ/8AbV0AOhvKYyQElLNKyLzR/kJLYl7X5PdsQYwiCNLnr2E9wVmr2sT5G8k6BU78e0gjET/fBanv+2lAjEf3ChIQ+RKR6Ef4tnQspV5riSa9NXeGsgzRtmBU5TkL7Qz+vw6A1OpQ/9r+LtKgwx9cHlfEAAAAAABQY5h3mciNewABkQGAUAAAAKDqqbHEZ/sCAAAAAARZWg==",
-        );
-        let archive = at.0.join(kind);
-        std::fs::write(&archive, base64::engine::general_purpose::STANDARD.decode(content).unwrap()).unwrap();
-        let target = unpack(&archive, &at.0.join(format!("{kind}-out")), 1, 100).unwrap();
-        assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "ok", "{kind}");
+        for (kind, content) in [
+            (
+                "bz2",
+                "QlpoOTFBWSZTWfIdNjsAAI/7gMmAAAFAAdeAAIRgCN5ACAggAHQShIaaaA0aDagklGjRk0eoDQPu8ZUYgkBxekhFr1HjIMnYiYCEMAy5qcXGCiF4oIdVgIQKTzq0l2gsY4KyFOTx2GNyw7n0bOSmIgfi7kinChIeQ6bHYA==",
+            ),
+            (
+                "xz",
+                "/Td6WFoAAATm1rRGBMB1gFAhARwAAAAAAAAAAGukD6zgJ/8AbV0AOhvKYyQElLNKyLzR/kJLYl7X5PdsQYwiCNLnr2E9wVmr2sT5G8k6BU78e0gjET/fBanv+2lAjEf3ChIQ+RKR6Ef4tnQspV5riSa9NXeGsgzRtmBU5TkL7Qz+vw6A1OpQ/9r+LtKgwx9cHlfEAAAAAABQY5h3mciNewABkQGAUAAAAKDqqbHEZ/sCAAAAAARZWg==",
+            ),
+        ] {
+            let archive = at.0.join(kind);
+            std::fs::write(&archive, base64::engine::general_purpose::STANDARD.decode(content).unwrap()).unwrap();
+            let target = unpack(&archive, &at.0.join(format!("{kind}-out")), 1, 100).unwrap();
+            assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "ok", "{kind}");
+        }
         // Byte 19 is the size of the dictionary in the header of the block, and bytes 28 to 31 are the
         // checksum of that header.
         let mut large = std::fs::read(at.0.join("xz")).unwrap();

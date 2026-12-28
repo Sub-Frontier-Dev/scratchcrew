@@ -17,6 +17,7 @@ license = "AGPL-3.0-only"
 # Each crate from outside once, with its version and its features. A crate of the workspace names
 # the ones that it uses with `workspace = true`.
 [workspace.dependencies]
+bzip2 = "0.6"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 scratchcrew-ops = { path = "crates/ops" }
 scratchcrew-run = { path = "crates/run" }

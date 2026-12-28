@@ -14,9 +14,12 @@ ignore = []
 # Licenses whose terms allow a use in a program under the AGPL-3.0. A new license is a decision, not a routine addition.
 allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.8
+# The license of bzip2 is a BSD license with two clauses more: a changed version says so, and nobody claims
+# to be the author of the original. It is allowed for the one crate that is a port of it.
 # The MPL-2.0 keeps its terms for the files of these crates and allows a larger work under the AGPL-3.0.
 # It is allowed by crate, so that a new crate under it is a decision.
 exceptions = [
+    { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "cssparser-macros" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },

@@ -19,17 +19,17 @@ const ORIGINS: &str = "_remote.repositories";
 const DOWNLOADED: &str = "files-2.1";
 
 /// Gives the library of the build at `at` the version of its archive, from which its code comes.
-pub(super) fn versioned(library: Library, at: &Coordinate, archive: &Path, tree: &Path) -> Result<Library> {
+pub(super) fn versioned(library: Library, at: &Coordinate, archive: &Path) -> Result<Library> {
     let downloaded = archive.components().any(|part| part.as_os_str() == DOWNLOADED) || came_from_a_repository(archive);
-    of(library, at, archive, tree, downloaded)
+    of(library, at, archive, downloaded)
 }
 
 /// As [`versioned`], for an archive that this provider downloaded from a repository.
-pub(super) fn downloaded(library: Library, at: &Coordinate, archive: &Path, tree: &Path) -> Result<Library> {
-    of(library, at, archive, tree, true)
+pub(super) fn downloaded(library: Library, at: &Coordinate, archive: &Path) -> Result<Library> {
+    of(library, at, archive, true)
 }
 
-fn of(library: Library, at: &Coordinate, archive: &Path, tree: &Path, downloaded: bool) -> Result<Library> {
+fn of(library: Library, at: &Coordinate, archive: &Path, downloaded: bool) -> Result<Library> {
     // A snapshot with a time stamp in place of the word never changes.
     if downloaded && !at.version.ends_with("-SNAPSHOT") {
         return Ok(library);
@@ -37,8 +37,8 @@ fn of(library: Library, at: &Coordinate, archive: &Path, tree: &Path, downloaded
     let bytes = std::fs::read(archive).with_context(|| format!("cannot read {}", archive.display()))?;
     let content = registry::hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
     // No build file names this content, so another work tree with the same build files can have another one.
-    let Exact { version, .. } = Exact::marked(&at.version, Some(&content), "", tree);
-    Ok(Library { version, of_tree: true, ..library })
+    let Exact { version, of_tree } = Exact::of_files(&at.version, &content, true);
+    Ok(Library { version, of_tree, ..library })
 }
 
 /// True if Maven downloaded the file and no build installed it since then.

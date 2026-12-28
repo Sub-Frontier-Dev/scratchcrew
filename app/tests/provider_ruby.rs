@@ -196,18 +196,14 @@ fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
     for (remote, installed) in [(public, "gems"), (public, ""), ("http://rubygems.org/", "gems")] {
         assert_eq!(entry(remote, installed), ("1.0.0".into(), false), "{remote} {installed}");
     }
-    // Each of these can have another content in each work tree. A command of the project can also
-    // build a gem under the name of a public one, or change an installed one.
+    // Each of these can have another content in each work tree. The provider reads no checksum of a gem
+    // of another server, also of a public one. A command of the project can also build a gem under the
+    // name of a public one, or change an installed one.
     for (remote, installed) in
-        [(public, "tree"), (public, "vendor"), (other, "tree"), (local, "tree"), (local, "gems"), (local, ""), (with_local, "gems"), (with_local, ""), (two, "tree")]
+        [(public, "tree"), (public, "vendor")].into_iter().chain([other, two, local, with_local].into_iter().flat_map(|remote| [(remote, "tree"), (remote, "gems"), (remote, "")]))
     {
         let ((first, of_tree), (second, _)) = (entry(remote, installed), entry(remote, installed));
         assert!(of_tree && first.starts_with("1.0.0#") && first != second, "{remote} {installed}: {first}, {second}");
-    }
-    // Another public site has one content for a version too, which can be another one.
-    for remote in [other, two] {
-        let (version, of_tree) = entry(remote, "gems");
-        assert!(version.starts_with("1.0.0#") && !of_tree && entry(remote, "") == (version, false), "{remote}");
     }
 }
 

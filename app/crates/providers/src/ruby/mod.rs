@@ -19,7 +19,6 @@ use gem::Installed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
 use scratchcrew_index::index::provider::{Library, Origin};
-use scratchcrew_sandbox::nuget::is_public_site;
 use signatures::Signatures;
 
 pub(crate) struct Ruby;
@@ -83,11 +82,6 @@ fn gem_library(name: &str, exact: Exact) -> Library {
     Library { ecosystem: GEMS.into(), name: name.into(), version: exact.version, of_tree: exact.of_tree, ..Default::default() }
 }
 
-/// The address for a gem that can come from each of the servers. One that is no public site decides.
-fn place_of(servers: &[String]) -> String {
-    servers.iter().find(|server| !is_public_site(server)).cloned().unwrap_or_else(|| servers.join(" "))
-}
-
 /// The version of a gem in a gem folder of which nothing says that rubygems.org has the same one. The
 /// folder is its address, and each work tree can have another content there.
 fn of_folder(version: &str, folder: &Path, tree: &Path) -> Exact {
@@ -144,7 +138,7 @@ impl<'a> Gems<'a> {
             (source, _) if source.is_public() => Exact::release(&gem.version),
             (Source::Server { addresses }, found) => match self.part_of_ruby(gem) {
                 Some(part) if found.is_none() => return part,
-                _ => Exact::marked(&gem.version, None, &place_of(addresses), &self.at.tree),
+                _ => Exact::marked(&gem.version, None, &addresses.join(" "), &self.at.tree),
             },
             (Source::Folder { address }, _) => Exact::marked(&gem.version, None, address, &self.at.tree),
         };

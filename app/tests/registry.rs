@@ -695,7 +695,7 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     home.file("gems/specifications/deep-0.3.0.gemspec", "");
     let answer = resolve("ruby", &tree, &cache, &["deep", "0.3.0"], &environment);
     assert_eq!(answer.one()["source"].as_str().unwrap(), format!("{gems}/gems/deep-0.3.0"));
-    assert!(answer.one()["version"].as_str().unwrap().starts_with("0.3.0-local-"));
+    assert!(answer.one()["version"].as_str().unwrap().starts_with("0.3.0#"));
     for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
         assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
     }
@@ -736,10 +736,16 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
     // A gem that a command of the project put there can have other code than the public one.
     tree.file("vendor/bundle/ruby/3.4.0/gems/demo-1.0/lib/demo.rb", "module Changed; end");
     tree.file("vendor/bundle/ruby/3.4.0/specifications/demo-1.0.gemspec", "");
-    assert!(with_sources(&environment[..5]).iter().all(|demo| demo.starts_with("demo 1.0-local-")));
-    // A gem of another source can be another one than the public gem of its name.
+    assert!(with_sources(&environment[..5]).iter().all(|demo| demo.starts_with("demo 1.0#")));
+    // A gem of another source can be another one than the public gem of its name. An indirect gem
+    // comes too if a command installed it, as each work tree would else have a copy of its own.
     assert_eq!(with_sources(&environment), ["demo 1.0"]);
-    assert_eq!(with_sources(&environment[..5]), ["demo 1.0"]);
+    tree.file("vendor/bundle/ruby/3.4.0/gems/indirect-1.0/lib/indirect.rb", "");
+    tree.file("vendor/bundle/ruby/3.4.0/specifications/indirect-1.0.gemspec", "");
+    for environment in [&environment[..], &environment[..5]] {
+        assert_eq!(with_sources(environment), ["demo 1.0", "indirect 1.0"]);
+    }
+    assert_eq!(resolve("ruby", &tree, &cache, &["demo@1.0#0123456789ab"], &environment).one()["version"], "1.0", "the name in the index");
     let answer = resolve("ruby", &tree, &cache, &["demo"], &environment[..5]);
     assert_eq!(answer.read("lib/demo.rb"), "", "the copy of the server comes first");
     for version in ["1.0", "2.0"] {

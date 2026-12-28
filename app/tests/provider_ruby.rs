@@ -89,7 +89,7 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
     assert_eq!(rack["parts"], serde_json::json!(["README.md", "lib"]));
     assert_eq!((&one(&lines, "native")["version"], &one(&lines, "native")["missing"]), (&"1.16.0".into(), &Value::Null));
     assert_eq!((&one(&lines, "active-tool")["names"], &one(&lines, "active-tool")["direct"]), (&serde_json::json!(["active_tool", "active/tool"]), &false.into()));
-    assert_eq!(one(&lines, "pay")["version"], "1.2.0-git-0123456");
+    assert_eq!(one(&lines, "pay")["version"], "1.2.0#0123456789ab");
     assert!(one(&lines, "pay")["source"].as_str().unwrap().ends_with("pay-0123456789ab/engines/pay"));
     assert_eq!((&one(&lines, "gone")["missing"], &one(&lines, "gone")["download"]), (&"not installed".into(), &"run: bundle install".into()));
     assert_eq!((one(&lines, "optparse")["source"].as_str(), &one(&lines, "optparse")["parts"]), (home.0.join("lib").to_str(), &serde_json::json!(["optparse.rb"])));
@@ -176,36 +176,38 @@ fn ruby_names_only_the_folders_of_gems_and_no_gem_folder_itself() {
 /// The index keeps one copy of each version for all repositories, so the version must name one content.
 #[test]
 fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
-    const PUBLIC: &str = "https://rubygems.org/";
     // The gem in the folder `gems` of the installation, in one that commands write, or nowhere.
-    let version = |remote: &str, installed: Option<(&str, &str)>| {
+    let entry = |remote: &str, installed: &str| {
         let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
         let ruby = ruby_with(&home, "3.4.1");
         project.file("Gemfile.lock", &format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0.0)\n\nDEPENDENCIES\n  own\n"));
-        let gem_home = home.join("tree");
-        if let Some((place, code)) = installed {
-            let (folder, at) = if place == "vendor" { (&project, "vendor/bundle/ruby/3.4.0") } else { (&home, place) };
-            folder.file(&format!("{at}/gems/own-1.0.0/lib/own.rb"), code);
+        if !installed.is_empty() {
+            let (folder, at) = if installed == "vendor" { (&project, "vendor/bundle/ruby/3.4.0") } else { (&home, installed) };
+            folder.file(&format!("{at}/gems/own-1.0.0/lib/own.rb"), "");
             folder.file(&format!("{at}/specifications/own-1.0.0.gemspec"), "");
         }
+        let gem_home = home.join("tree");
         let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", &gem_home), ("GEM_PATH", Path::new(""))];
-        one(&provider(&project, &environment), "own")["version"].as_str().unwrap().to_string()
+        let own = one(&provider(&project, &environment), "own").clone();
+        (own["version"].as_str().unwrap().to_string(), own["of_tree"] == true)
     };
-    for remote in [PUBLIC, "http://rubygems.org/"] {
-        assert_eq!([version(remote, Some(("gems", "first"))), version(remote, None)], ["1.0.0", "1.0.0"], "{remote}");
+    let (public, local, other) = ("https://rubygems.org/", "http://localhost:9292/", "https://gems.example.org/");
+    let (two, with_local) = ("https://rubygems.org/\n  remote: https://gems.example.org/", "https://rubygems.org/\n  remote: http://localhost:9292/");
+    for (remote, installed) in [(public, "gems"), (public, ""), ("http://rubygems.org/", "gems")] {
+        assert_eq!(entry(remote, installed), ("1.0.0".into(), false), "{remote} {installed}");
     }
-    let marked = |remote: &str, place: &str, start: &str| {
-        let first = version(remote, Some((place, "first")));
-        assert!(first.starts_with(start) && first != version(remote, Some((place, "second"))), "{remote} {place}: {first}");
-        assert_eq!(first, version(remote, Some((place, "first"))), "one content has one copy");
-    };
-    // A command of the project can build a gem under the name of a public one, or change an installed one.
-    marked(PUBLIC, "tree", "1.0.0-local-");
-    marked(PUBLIC, "vendor", "1.0.0-local-");
-    for remote in ["http://localhost:9292/", "https://gems.example.org/", "https://rubygems.org/\n  remote: https://gems.example.org/"] {
-        marked(remote, "gems", "1.0.0-private-");
-        marked(remote, "tree", "1.0.0-private-");
-        assert_eq!(version(remote, None), "1.0.0-private");
+    // Each of these can have another content in each work tree. A command of the project can also
+    // build a gem under the name of a public one, or change an installed one.
+    for (remote, installed) in
+        [(public, "tree"), (public, "vendor"), (other, "tree"), (local, "tree"), (local, "gems"), (local, ""), (with_local, "gems"), (with_local, ""), (two, "tree")]
+    {
+        let ((first, of_tree), (second, _)) = (entry(remote, installed), entry(remote, installed));
+        assert!(of_tree && first.starts_with("1.0.0#") && first != second, "{remote} {installed}: {first}, {second}");
+    }
+    // Another public site has one content for a version too, which can be another one.
+    for remote in [other, two] {
+        let (version, of_tree) = entry(remote, "gems");
+        assert!(version.starts_with("1.0.0#") && !of_tree && entry(remote, "") == (version, false), "{remote}");
     }
 }
 
@@ -220,7 +222,7 @@ fn a_gem_in_a_folder_outside_of_the_repository_is_in_the_list_with_its_reason() 
     let names: Vec<&str> = lines.iter().map(|l| l["name"].as_str().unwrap()).filter(|name| *name != "std").collect();
     assert_eq!(names, ["above", "elsewhere"], "the index has the code of the repository already");
     assert!(one(&lines, "above")["missing"].as_str().unwrap().contains("outside of the repository"));
-    assert_eq!(one(&lines, "above")["version"], "1.0-private");
+    assert!(one(&lines, "above")["version"].as_str().unwrap().starts_with("1.0#") && one(&lines, "above")["of_tree"] == true);
 }
 
 #[test]
@@ -291,20 +293,23 @@ async fn two_work_trees(lock: &str) -> ([String; 2], Origin) {
 #[tokio::test]
 async fn a_work_tree_takes_over_no_list_with_a_gem_that_the_lock_file_does_not_pin() {
     let server = |remote: &str| format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own\n");
-    for remote in ["http://localhost:9292/", "https://gems.example.org/"] {
-        let ([first, second], start) = two_work_trees(&server(remote)).await;
-        assert!(first.starts_with("1.0-private-") && second.starts_with("1.0-private-") && first != second, "{remote}: {first}, {second}");
-        assert_eq!(start, Origin::Built, "{remote}");
+    // The gem server of the test does not have the gem, so the build of each work tree is the only one.
+    for lock in [
+        server("http://localhost:9292/"),
+        server("https://gems.example.org/"),
+        server("https://rubygems.org/"),
+        "PATH\n  remote: /opt/elsewhere/own\n  specs:\n    own (1.0)\n".into(),
+    ] {
+        let ([first, second], start) = two_work_trees(&lock).await;
+        assert!(first.starts_with("1.0#") && second.starts_with("1.0#") && first != second, "{lock}: {first}, {second}");
+        assert_eq!(start, Origin::Built, "{lock}");
     }
-    // The gem server has no such gem, so the build of each work tree is the only one.
-    let ([first, second], start) = two_work_trees(&server("https://rubygems.org/")).await;
-    assert!(first.starts_with("1.0-local-") && second.starts_with("1.0-local-") && first != second && start == Origin::Built, "{first}, {second}");
-    let ([first, second], start) = two_work_trees("PATH\n  remote: /opt/elsewhere/own\n  specs:\n    own (1.0)\n").await;
-    assert!(first == "1.0-private" && second == first && start == Origin::Built, "{first}, {second}");
-    // The lock file names the revision of a clone.
-    let clone = "GIT\n  remote: https://git.example.org/own\n  revision: 0123456789abcdef\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own!\n";
-    let ([first, second], start) = two_work_trees(clone).await;
-    assert!(first == "1.0-git-0123456" && second == first && start == Origin::Borrowed, "{first}, {second}");
+    // The lock file names the revision of a clone, and a word is no revision.
+    let clone = |revision: &str| format!("GIT\n  remote: http://localhost/own\n  revision: {revision}\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own!\n");
+    let ([first, second], start) = two_work_trees(&clone("0123456789abcdef0123456789abcdef01234567")).await;
+    assert!(first == "1.0#0123456789ab" && second == first && start == Origin::Borrowed, "{first}, {second}");
+    let ([first, second], start) = two_work_trees(&clone("main")).await;
+    assert!(first != second && start == Origin::Built, "{first}, {second}");
 }
 
 /// Needs a program `ruby` or `SCRATCHCREW_RUBY`. Run with: cargo test --test provider_ruby -- --ignored

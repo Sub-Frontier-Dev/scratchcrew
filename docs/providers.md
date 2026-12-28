@@ -49,18 +49,11 @@ A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of t
 
 The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps.
 
-A build of the index gets each direct gem of rubygems.org from there into the cache of `scratchcrew`, unless it is in a gem folder that no command of the project writes. So a new work tree has its gems in the index before `bundle install`. This installs nothing, and your project does not see these files. An indirect gem comes only on request.
+A build of the index gets each direct gem of rubygems.org from there into the cache of `scratchcrew`, unless it is in a gem folder that no command of the project writes. So a new work tree has its gems in the index before `bundle install`. This installs nothing, and your project does not see these files. An indirect gem comes only if a command of the project installed it, or on request.
 
 A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. A gem in a folder outside of the repository is in the list without sources. If a gem is a part of the repository, it is no library, because the index has its code already.
 
-A plain version stands for the content that rubygems.org has. Each other gem names its content in its version, so two projects with other code under one name and version do not read the code of each other:
-
-| Version | Gem |
-|---|---|
-| `1.2.0` | A gem of rubygems.org |
-| `1.2.0-git-0a1b2c3` | A gem of a Git repository, with the start of its revision |
-| `1.2.0-private-4d5e6f7a` | A gem of another gem server, with a number of its files |
-| `1.2.0-local-4d5e6f7a` | A gem in a folder that commands of the project write, which the provider did not get from rubygems.org |
+A plain version, such as `1.2.0`, stands for the content that rubygems.org has. Each other gem has a mark after its version, such as `1.2.0#0a1b2c3d4e5f`, so two projects with other code under one name and version do not read the code of each other. The mark is the start of the revision for a gem of a Git repository, else a number of the place that the gem comes from. If neither the lock file nor a public site says which content a gem has, the mark also stands for the work tree. This holds for a gem in a folder, a gem of a server on this computer, and a gem in a folder that commands of the project write, if the provider did not get it from rubygems.org.
 
 The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
 

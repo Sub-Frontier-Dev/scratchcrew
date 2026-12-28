@@ -188,6 +188,6 @@ end
         }
         assert_eq!(folder("https://github.com/shop/pay", "0123"), None);
         assert_eq!(folder("https://github.com/shop/..", "../../../../x"), None);
-        assert_eq!(clone_folder(&lock::Source::Folder), None);
+        assert_eq!(clone_folder(&lock::Source::Folder { address: ".".into() }), None);
     }
 }

@@ -51,6 +51,11 @@ impl Address {
     pub fn at(&self, path: impl std::fmt::Display) -> Address {
         Address(format!("{}/{path}", self.0))
     }
+
+    /// True if a request to this address does not go out, because the way to the web is closed.
+    pub(crate) fn is_closed(&self) -> bool {
+        scratchcrew_web::reach::refusal_for(&self.0).is_some()
+    }
 }
 
 impl std::fmt::Display for Address {
@@ -89,7 +94,7 @@ pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
             Err(e) => return Err(e).with_context(|| url.to_string()),
         };
     } else {
-        if scratchcrew_web::reach::refusal_for(&url.0).is_some() {
+        if url.is_closed() {
             bail!("{url} was not asked, as the way to the web is closed");
         }
         let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;

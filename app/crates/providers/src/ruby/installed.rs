@@ -193,6 +193,14 @@ fn of_variable(name: &str) -> Vec<PathBuf> {
     set(name).iter().flat_map(|value| value.split(':')).map(PathBuf::from).collect()
 }
 
+/// The gem folders that the commands of a project write: `GEM_HOME` and those of Bundler. A gem in one
+/// of them can be a build of the project itself, also under the name and version of a public gem.
+pub(super) fn written_folders(root: &Path) -> Vec<PathBuf> {
+    let mut folders = bundle_folders(Some(root));
+    folders.extend(of_variable("GEM_HOME"));
+    folders
+}
+
 /// The value of one setting in a file of Bundler, such as `BUNDLE_PATH: "vendor/bundle"`. Bundler
 /// writes one setting in a line, and its own parser of this file knows no more of YAML.
 fn setting(file: &Path, name: &str) -> Option<String> {

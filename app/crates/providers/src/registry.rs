@@ -126,16 +126,21 @@ pub(crate) fn download(url: &Address, path: &Path, checksum: Option<&Checksum>) 
     if checksum.is_some_and(|c| !c.fits(&body)) {
         bail!("{url}: the checksum does not match");
     }
+    keep(&body, path)?;
+    Ok(true)
+}
+
+/// Write a file of the cache as a whole, so that another call never reads a part of it.
+pub(crate) fn keep(body: &[u8], path: &Path) -> Result<()> {
     let folder = path.parent().with_context(|| format!("{} has no folder", path.display()))?;
     std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
     let part = beside(path);
-    let saved = std::fs::write(&part, &body).and_then(|()| std::fs::rename(&part, path));
+    let saved = std::fs::write(&part, body).and_then(|()| std::fs::rename(&part, path));
     if saved.is_err() {
         #[expect(clippy::let_underscore_must_use, reason = "the part is of no use, and the error below says what went wrong")]
         let _ = std::fs::remove_file(&part);
     }
-    saved.with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(true)
+    saved.with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// A name next to `path` that no other call uses.

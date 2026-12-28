@@ -25,6 +25,11 @@ pub(super) fn split_revision(text: &str) -> (&str, Option<u64>) {
     }
 }
 
+/// True for a version of the code in development, such as `scm-1`. Its code moves on under the same version.
+pub(super) fn moves_on(version: &str) -> bool {
+    version.split(|c: char| !c.is_ascii_alphabetic()).any(|word| WORDS.iter().any(|(name, place)| *name == word && *place > 0))
+}
+
 impl Version {
     pub(super) fn new(text: &str) -> Version {
         let (mut rest, revision) = split_revision(text.trim());

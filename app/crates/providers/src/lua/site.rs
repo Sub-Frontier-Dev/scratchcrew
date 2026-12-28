@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use ring::digest::SHA256;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::rocks::Rockspec;
-use super::version::{Dependency, newest, split_revision};
-use super::{files, is_version, library};
+use super::version::{Dependency, moves_on, newest, split_revision};
+use super::{Digest, files, is_version, library, marked, plain};
 use crate::registry::{self, Address};
 use crate::{Place, set, strings};
 use scratchcrew_index::index::provider::Library;
@@ -35,13 +36,13 @@ fn folder(name: &str) -> (Address, &str) {
     }
 }
 
-fn rockspec_address(name: &str, version: &str) -> Address {
+fn address(name: &str, version: &str, ending: &str) -> Address {
     let (folder, short) = folder(name);
-    folder.at(format!("{short}-{version}.rockspec"))
+    folder.at(format!("{short}-{version}{ending}"))
 }
 
 pub(super) fn has(name: &str, version: &str) -> Result<bool> {
-    Ok(registry::get(&rockspec_address(name, version))?.is_some())
+    Ok(registry::get(&address(name, version, ROCKSPEC))?.is_some())
 }
 
 /// The version of a rock on the server: the newest one that fits. `wanted` can lack the revision, and
@@ -63,41 +64,54 @@ pub(super) fn version(name: &str, wanted: Option<&str>, needed: &[Dependency], l
     Ok(found.into())
 }
 
-/// Where the cache keeps what comes from the server about a version.
-fn kept(at: &Place, name: &str, version: &str) -> PathBuf {
-    at.cache.join("luarocks").join(format!("{}@{version}", name.replace('/', "+")))
+const ROCK: &str = ".src.rock";
+const ROCKSPEC: &str = ".rockspec";
+
+/// Where the cache keeps what comes from the server about a version: a file with this ending, or a folder.
+fn kept(at: &Place, name: &str, version: &str, ending: &str) -> PathBuf {
+    at.cache.join("luarocks").join(format!("{}@{version}{ending}", name.replace('/', "+")))
+}
+
+/// A file of the server, and the version that says which content it has. The cache keeps the file of a
+/// release for good. A version in development has another file after each upload.
+fn stored(at: &Place, name: &str, version: &str, ending: &str) -> Result<Option<(String, PathBuf)>> {
+    let url = address(name, version, ending);
+    if !moves_on(version) {
+        let path = kept(at, name, version, ending);
+        return Ok(registry::download(&url, &path, None)?.then(|| (version.into(), path)));
+    }
+    let Some(body) = registry::get(&url)? else { return Ok(None) };
+    let mut content = Digest::new(&SHA256);
+    content.update(&body);
+    let version = marked(version, content);
+    let path = kept(at, name, &version, ending);
+    registry::keep(&body, &path)?;
+    Ok(Some((version, path)))
 }
 
 /// The places for the rockspec of a rock that an earlier call got from the server: in its source rock,
 /// or alone. A rockspec alone lies beside the folder, because a folder that exists counts as unpacked.
 pub(super) fn rockspecs(at: &Place, name: &str, version: &str) -> [PathBuf; 2] {
-    let ((_, short), kept) = (folder(name), kept(at, name, version));
-    [kept.join(format!("{short}-{version}.rockspec")), kept.with_file_name(format!("{}.rockspec", files::name(&kept)))]
+    let (_, short) = folder(name);
+    [kept(at, name, version, "").join(format!("{short}-{}{ROCKSPEC}", plain(version))), kept(at, name, version, ROCKSPEC)]
 }
 
 /// A rock from the server. Its source rock holds the rockspec, and the code as files or as one archive.
 /// A rock whose code never came to the server has only a rockspec, which names the repository.
 pub(super) fn get(at: &Place, name: &str, version: &str) -> Result<Library> {
-    let (site, short) = folder(name);
-    let folder = kept(at, name, version);
-    let rock = folder.with_file_name(format!("{}.src.rock", files::name(&folder)));
-    let url = site.at(format!("{short}-{version}.src.rock"));
     // The rockspec names the file of each module. The path of a file alone gives no line for `require`.
-    let bare = Library { import: None, ..library(name, version) };
-    if registry::download(&url, &rock, None)? {
-        registry::unpack(&rock, &folder, 0, registry::LARGEST)?;
+    let bare = |version: &str| Library { import: None, ..library(name, version) };
+    if let Some((version, rock)) = stored(at, name, version, ROCK)? {
+        let folder = registry::unpack(&rock, &kept(at, name, &version, ""), 0, registry::LARGEST)?;
         let archive = files::entries(&folder, |file| ARCHIVES.iter().any(|end| file.ends_with(end))).into_iter().find(|file| file.is_file());
         let source = match archive {
-            Some(archive) => registry::unpack(&archive, &folder.with_file_name(format!("{}.code", files::name(&folder))), 0, registry::LARGEST_SOURCE)?,
+            Some(archive) => registry::unpack(&archive, &kept(at, name, &version, ".code"), 0, registry::LARGEST_SOURCE)?,
             None => folder,
         };
-        return Ok(Library { source: Some(source), include: strings(&CODE), ..bare });
+        return Ok(Library { source: Some(source), include: strings(&CODE), ..bare(&version) });
     }
-    let [_, path] = rockspecs(at, name, version);
-    if !registry::download(&rockspec_address(name, version), &path, None)? {
-        bail!("luarocks.org has no {name} {version}: {url}");
-    }
+    let Some((version, path)) = stored(at, name, version, ROCKSPEC)? else { bail!("luarocks.org has no {name} {version}: {}", address(name, version, ROCK)) };
     let spec = Rockspec::read(&path)?;
     let code = spec.code.map(|code| format!("whose code is at {code}{}", spec.reference.map(|r| format!(" at {r}")).unwrap_or_default()));
-    Ok(Library { missing: Some("luarocks.org has only its rockspec".into()), download: code, ..bare })
+    Ok(Library { missing: Some("luarocks.org has only its rockspec".into()), download: code, ..bare(&version) })
 }

@@ -584,6 +584,31 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
     assert!(resolve(&["../zz-plain"]).lines.is_empty(), "no name of a rock");
 }
 
+/// The code of a version in development moves on, and the index keeps one copy of each version.
+#[test]
+fn lua_names_the_content_of_a_version_in_development() {
+    let (tree, cache, server) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    let url = server.url();
+    let asked = |arguments: &[&str]| resolve("lua", &tree, &cache, arguments, &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap())]);
+    for version in ["scm-1", "dev-1", "2.0dev-1"] {
+        let name = format!("zz-moving@{version}");
+        let upload = |code: &str| server.zip(&format!("zz-moving-{version}.src.rock"), &[(&format!("zz-moving-{version}.rockspec"), "source = {}"), ("moving.lua", code)]);
+        upload("-- one");
+        let one = asked(&[&name]);
+        let again = asked(&[&name]);
+        assert_eq!((&again.one()["version"], again.read("moving.lua")), (&one.one()["version"], "-- one".into()));
+        upload("-- two");
+        let two = asked(&[&name]);
+        assert_eq!((one.read("moving.lua"), two.read("moving.lua")), ("-- one".into(), "-- two".into()), "{name}");
+        for answer in [&one, &two] {
+            assert!(answer.one()["version"].as_str().unwrap().starts_with(&format!("{version}#")), "{:?}", answer.lines);
+        }
+        assert_ne!(one.one()["version"], two.one()["version"]);
+        let marked = format!("zz-moving@{}", two.one()["version"].as_str().unwrap());
+        assert_eq!(asked(&[&marked]).one()["version"], two.one()["version"], "the version of an answer is a version to ask for");
+    }
+}
+
 /// Downloads of small real packages. Run with: cargo test --test registry -- --ignored
 #[test]
 #[ignore = "needs the network"]

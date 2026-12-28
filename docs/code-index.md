@@ -250,6 +250,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - A rockspec can compute its dependencies with Lua code. scratchcrew does not run that code, so without a lock file and without installed rocks it lists no rocks of such a project. It then says so.
 - The signatures of the standard library of Lua come from the Lua language server. The first `scratchcrew index --build` in a Lua project downloads them from GitHub.
 - In the headers of C and C++, a function without a body is not a separate entry. If no entry has the name, a lookup names the headers that hold it.
+- The list of a C or C++ project holds the system libraries that its `#include` lines name. These lines are in no build file. A worker takes over the list of another work tree with the same build files, so a library that only its own code includes can be missing. After a change of a build file, or with `scratchcrew index`, the list is right again.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.

@@ -83,10 +83,13 @@ Many system libraries share the folder `/usr/include`, and no file says which he
 - A library that adds a folder of its own to the search path has the headers in that folder.
 - In a shared folder, a library has the headers and the folders with its own name, such as `zlib.h` for `zlib` and `curl` for `libcurl`. It also has the headers that these headers include and that no other library has.
 - If two different libraries can have a header, or if none has its name, no entry has it.
+- If a distribution splits one project into several packages, or if two projects use one folder name, an entry can hold headers of the other package.
 
-So some system libraries are not in the list. Examples are Boost, which has no file for pkg-config, and bzip2, whose header is `bzlib.h`.
+A version of C or C++ does not name one content. A build can patch a library, and two folders can hold two builds of one version. So each version ends in a mark of its content, such as `11.0.2-1f31bb72`.
 
-In a build of the index, the provider configures the project with `cmake` or `meson setup`. It compiles nothing. The build folder and the downloads lie in `SCRATCHCREW_STATE`, so the work tree does not change. If the project has a compile database that is newer than its build files, the provider reads that one and configures nothing. CMake and Meson run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`.
+Some system libraries are not in the list. Examples are Boost, which has no file for pkg-config, and bzip2, whose header is `bzlib.h`.
+
+In a build of the index, the provider configures the project with `cmake` or `meson setup`. It compiles nothing. The build folder and the downloads lie in `SCRATCHCREW_STATE`, so the work tree does not change. Each work tree has a build folder of its own there, and only the newest ones stay. If the project has a compile database that is newer than its build files, the provider reads that one and configures nothing. CMake and Meson run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
 
 The provider does not read the packages of Conan and vcpkg.
 

@@ -58,14 +58,38 @@ fn includes(arguments: &[String], directory: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Read a database. The files below `foreign` belong to libraries, whose sources the build compiles too.
-pub(super) fn read(path: &Path, foreign: &[PathBuf]) -> Result<Database> {
+/// The entries of a database with the folder of its file.
+pub(super) struct Calls {
+    path: PathBuf,
+    entries: Vec<Entry>,
+}
+
+pub(super) fn calls(path: &Path) -> Result<Calls> {
     let text = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let entries: Vec<Entry> = serde_json::from_slice(&text).with_context(|| format!("{} is no compile database", path.display()))?;
-    let base = path.parent().unwrap_or(Path::new("/"));
-    let (mut calls, mut seen, mut folders) = (BTreeMap::<Invocation, usize>::new(), BTreeSet::new(), Vec::new());
-    for entry in entries {
-        let directory = plain(&base.join(&entry.directory));
+    let entries = serde_json::from_slice(&text).with_context(|| format!("{} is no compile database", path.display()))?;
+    Ok(Calls { path: path.to_path_buf(), entries })
+}
+
+impl Calls {
+    fn directory(&self, entry: &Entry) -> PathBuf {
+        plain(&self.path.parent().unwrap_or(Path::new("/")).join(&entry.directory))
+    }
+
+    /// The build folder of these calls: that of `builds` in which they run, else the folder of the file.
+    /// People copy the file to the root of their project for their editor.
+    pub(super) fn build(&self, builds: &[PathBuf]) -> Option<PathBuf> {
+        let runs_in = |build: &&PathBuf| self.entries.iter().any(|entry| self.directory(entry).starts_with(build));
+        builds.iter().find(runs_in).cloned().or_else(|| self.path.parent().map(Path::to_path_buf))
+    }
+}
+
+/// What the calls for the project say. The files below `foreign` belong to libraries, whose sources the
+/// build compiles too.
+pub(super) fn of_project(calls: Calls, foreign: &[PathBuf]) -> Result<Database> {
+    let path = calls.path.clone();
+    let (mut counts, mut seen, mut folders) = (BTreeMap::<Invocation, usize>::new(), BTreeSet::new(), Vec::new());
+    let directories: Vec<PathBuf> = calls.entries.iter().map(|entry| calls.directory(entry)).collect();
+    for (entry, directory) in calls.entries.into_iter().zip(directories) {
         let file = plain(&directory.join(&entry.file));
         let Some(is_cpp) = sources::is_cpp(&files::name(&file)).filter(|_| !foreign.iter().any(|f| file.starts_with(f))) else { continue };
         let arguments = match (entry.arguments, entry.command) {
@@ -75,10 +99,10 @@ pub(super) fn read(path: &Path, foreign: &[PathBuf]) -> Result<Database> {
         };
         folders.extend(includes(&arguments, &directory).into_iter().filter(|folder| seen.insert(folder.clone())));
         if let Some(call) = Invocation::of(&arguments, &directory, is_cpp) {
-            *calls.entry(call).or_default() += 1;
+            *counts.entry(call).or_default() += 1;
         }
     }
-    let compiler = calls.into_iter().max_by_key(|(call, count)| (call.is_cpp, *count)).map(|(call, _)| call);
+    let compiler = counts.into_iter().max_by_key(|(call, count)| (call.is_cpp, *count)).map(|(call, _)| call);
     Ok(Database { compiler, includes: folders })
 }
 
@@ -90,7 +114,7 @@ mod tests {
         let folder = scratchcrew_testing::Folder::new("c-database");
         let path = folder.0.join(NAME);
         std::fs::write(&path, text).unwrap();
-        read(&path, foreign)
+        of_project(calls(&path)?, foreign)
     }
 
     #[test]

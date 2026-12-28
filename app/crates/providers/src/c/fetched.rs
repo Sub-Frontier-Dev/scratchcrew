@@ -8,13 +8,17 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::sources;
+use super::{content, sources};
 use crate::{files, is_word, origin};
 use scratchcrew_index::index::copy::{self, Reach};
 use scratchcrew_index::index::provider::Library;
 
 /// The folder of FetchContent in a build folder.
 pub(super) const DEPS: &str = "_deps";
+/// The settings of a configured build folder of CMake.
+pub(super) const CACHE: &str = "CMakeCache.txt";
+/// The version of a library whose origin says nothing about its content.
+const UNKNOWN: &str = "unknown";
 /// Folders with tests of a library. They hold many names that no program uses.
 const NOT_WANTED: [&str; 4] = ["test", "tests", "testing", "unittests"];
 
@@ -29,6 +33,9 @@ pub(super) struct Fetched {
     /// The folder of the sources, which can be missing before a build.
     pub(super) source: PathBuf,
     pub(super) direct: bool,
+    /// The digest of the sources, once they are a copy that no build changes.
+    #[serde(default)]
+    pub(super) digest: Option<String>,
 }
 
 impl Fetched {
@@ -36,6 +43,20 @@ impl Fetched {
     fn full_name(&self) -> String {
         let repository = self.url.as_deref().and_then(|url| origin::of(Some(url), [None, None]).repository);
         repository.and_then(|url| url.splitn(4, '/').nth(3).map(str::to_string)).unwrap_or_else(|| self.name.clone())
+    }
+
+    /// True if the build files name the content, so that another build downloads the same.
+    pub(super) fn is_named(&self) -> bool {
+        self.version != UNKNOWN
+    }
+
+    /// The files that the index takes.
+    fn files(&self) -> Result<Vec<PathBuf>> {
+        files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| wanted().any(|end| name.ends_with(end)))
+    }
+
+    fn digest(&self) -> Result<String> {
+        self.digest.clone().map_or_else(|| content::digest(&self.source, &self.files()?), Ok)
     }
 
     pub(super) fn library(&self) -> Library {
@@ -52,24 +73,30 @@ impl Fetched {
             let download = "run once in the repository: scratchcrew index --build".to_string();
             return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
         }
-        let include = sources::endings().map(String::from).chain([".md".into()]).collect();
-        Library { source: Some(self.source.clone()), include, exclude: crate::strings(&NOT_WANTED), ..library }
+        let version = match self.digest() {
+            Ok(digest) => content::marked(&self.version, &digest),
+            Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
+        };
+        Library { version, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
     }
 
-    /// Copy the sources into a folder below `kept` that has its name from their content. The next build,
-    /// also one of another work tree, changes the folder of the download while the index can still read it.
+    /// Copy the sources into a folder below `kept` that has its name from their content. The next build
+    /// changes the folder of the download while the index can still read it.
     pub(super) fn freeze(&mut self, kept: &Path) -> Result<()> {
-        let new = kept.join("new");
-        copy::copy(&self.library(), &new, &Reach::Within(self.source.clone()))?;
-        let files = files::find(&new, &[], usize::MAX, &|_| true)?;
-        let paths: Vec<_> = files.iter().filter_map(|file| file.strip_prefix(&new).ok()).map(|path| format!("{}\n", path.display())).collect();
-        let place = kept.join(files::digest(&paths.iter().map(String::as_str).collect::<Vec<_>>(), &files)?);
+        let digest = content::digest(&self.source, &self.files()?)?;
+        let (new, place) = (kept.join("new"), kept.join(&digest));
         if !place.is_dir() {
+            copy::copy(&self.library(), &new, &Reach::Within(self.source.clone()))?;
             std::fs::rename(&new, &place).with_context(|| format!("cannot keep {}", place.display()))?;
         }
-        self.source = place;
+        (self.source, self.digest) = (place, Some(digest));
         Ok(())
     }
+}
+
+/// The endings of the files that the index takes from a library with sources.
+fn wanted() -> impl Iterator<Item = &'static str> {
+    sources::endings().chain([".md"])
 }
 
 /// The part of an address or a tag that looks like a version, without the ending of an archive.
@@ -123,36 +150,67 @@ fn version_of_checkout(folder: &Path) -> Option<String> {
     is_commit(&commit).then(|| version_of_revision(tag.unwrap_or(&commit)))
 }
 
-/// The address that CMake wrote down for the download of `name`. CMake 3.30 has the file at another place.
-fn address(build: &Path, deps: &Path, name: &str) -> Option<String> {
-    let old = deps.join(format!("{name}-subbuild/{name}-populate-prefix/src/{name}-populate-stamp"));
-    let new = build.join("CMakeFiles/fc-stamp").join(name);
-    let of = |folder: PathBuf| files::entries(&folder, |file| file.ends_with("-gitinfo.txt") || file.ends_with("-urlinfo.txt")).into_iter().next();
+/// The folders of `build` with the notes of CMake about the download of `name`: that of CMake 3.30 and
+/// newer, and the older one with the download in a build of its own.
+fn notes(build: &Path, name: &str) -> [PathBuf; 2] {
+    [build.join("CMakeFiles/fc-stamp").join(name), build.join(DEPS).join(format!("{name}-subbuild"))]
+}
+
+/// Remove the downloads that no build file names. CMake keeps the old sources of an archive in the project
+/// that changed.
+pub(super) fn forget_unnamed(build: &Path) -> Result<()> {
+    for source in files::entries(&build.join(DEPS), |name| name.ends_with("-src")) {
+        let folder = files::name(&source);
+        let name = folder.trim_end_matches("-src");
+        if version_of_checkout(&source).is_none() && address(build, name).is_none() {
+            for path in notes(build, name).into_iter().chain([source.clone()]).filter(|path| path.is_dir()) {
+                scratchcrew_base::shared_files::remove_tree(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The address that CMake wrote down for the download of `name`.
+fn address(build: &Path, name: &str) -> Option<String> {
+    let [new, own_build] = notes(build, name);
+    let old = own_build.join(format!("{name}-populate-prefix/src/{name}-populate-stamp"));
+    // After a change from a checkout to an archive, the file of the checkout stays.
+    let ending = if build.join(DEPS).join(format!("{name}-src/.git")).exists() { "-gitinfo.txt" } else { "-urlinfo.txt" };
+    let of = |folder: PathBuf| files::entries(&folder, |file| file.ends_with(ending)).into_iter().next();
     let text = files::text(&of(new).or_else(|| of(old))?).ok()?;
     let value = text.lines().find_map(|line| line.strip_prefix("repository=").or_else(|| line.strip_prefix("url(s)=")))?;
     // Several addresses of one archive stand in a list of CMake.
     value.split(';').map(|url| url.trim_matches('\'')).find(|url| url.starts_with("https://") || url.starts_with("http://")).map(String::from)
 }
 
+/// The names, in capital letters, of the libraries that the last run of CMake used. The folder of an
+/// earlier run stays in `_deps`.
+fn used(build: &Path) -> Vec<String> {
+    let cache = files::text(&build.join(CACHE)).unwrap_or_default();
+    let entry = |line: &str| line.strip_prefix("FETCHCONTENT_SOURCE_DIR_").and_then(|line| line.split_once(':')).map(|(name, _)| name.to_string());
+    cache.lines().filter_map(entry).collect()
+}
+
 /// The libraries of FetchContent in the folder `build`. `cmake` holds the build files of the project,
 /// which name the direct libraries.
 pub(super) fn of_cmake(build: &Path, cmake: &[String]) -> Result<Vec<Fetched>> {
-    let deps = build.join(DEPS);
+    let used = used(build);
     let mut found = Vec::new();
-    for source in files::entries(&deps, |name| name.ends_with("-src")).into_iter().filter(|folder| folder.is_dir()) {
+    for source in files::entries(&build.join(DEPS), |name| name.ends_with("-src")).into_iter().filter(|folder| folder.is_dir()) {
         let folder = files::name(&source);
         let name = folder.trim_end_matches("-src");
         // CMake makes the folder before the download.
-        if !is_word(name, "_", "._+-") || files::entries(&source, |_| true).is_empty() {
+        if !is_word(name, "_", "._+-") || !used.contains(&name.to_uppercase()) || files::entries(&source, |_| true).is_empty() {
             continue;
         }
-        let url = address(build, &deps, name);
+        let url = address(build, name);
         let version = match (version_of_checkout(&source), &url) {
             (Some(version), _) => version,
             (None, Some(url)) => version_of_archive(url)?,
-            (None, None) => "unknown".into(),
+            (None, None) => UNKNOWN.into(),
         };
-        found.push(Fetched { name: name.into(), version, url, direct: cmake.iter().any(|text| names(text, name)), source });
+        found.push(Fetched { name: name.into(), version, url, direct: cmake.iter().any(|text| names(text, name)), source, digest: None });
     }
     Ok(found)
 }
@@ -226,7 +284,7 @@ fn of_wrap(path: &Path) -> Result<Option<Fetched>> {
     let version = wrap.version(&source, &folder, &name)?;
     let url = wrap.value("url").or_else(|| wrap.value("source_url")).map(String::from);
     // A wrap without an address only names a folder of the project itself.
-    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct }))
+    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, digest: None }))
 }
 
 /// The libraries of the wrap files of a project. A library can have wrap files too, and they do not count.
@@ -297,7 +355,10 @@ mod tests {
             "_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-urlinfo.txt",
             "url(s)='https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz;https://mirror.example/x'\n",
         );
+        root.file("_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-gitinfo.txt", "repository=https://github.com/old/json.git\n");
         root.file("_deps/fmt-build/x.h", "");
+        root.file("_deps/old-src/old.hpp", "");
+        root.file(CACHE, "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++\nFETCHCONTENT_SOURCE_DIR_FMT:PATH=\nFETCHCONTENT_SOURCE_DIR_JSON:PATH=\nFETCHCONTENT_SOURCE_DIR_LATER:PATH=\n");
         std::fs::create_dir_all(root.0.join("_deps/later-src")).unwrap();
         let found = of_cmake(&root.0, &["FetchContent_Declare(FMT GIT_TAG x)\nset(my-json 1)".into()]).unwrap();
         let shown: Vec<_> = found.iter().map(|f| (f.library().name, f.version.as_str(), f.direct)).collect();

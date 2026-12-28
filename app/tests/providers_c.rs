@@ -77,13 +77,18 @@ impl Bed {
         self.lines("list", &[("SCRATCHCREW_BUILD_IN", &self.at("project"))])
     }
 
-    /// The text of the header `fmt.h` of the library `name` in an answer for the work tree `tree`.
-    fn header(&self, tree: &str, name: &str, build: bool) -> (PathBuf, String) {
+    /// The answer for the work tree `tree`.
+    fn of_tree(&self, tree: &str, build: bool) -> Vec<Value> {
         let tree = self.at(tree);
         let place = [("SCRATCHCREW_BUILD_IN", tree.as_path())];
         let (works, text) = self.call(&["list", tree.to_str().unwrap()], if build { &place } else { &[] });
         assert!(works, "{text}");
-        let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
+    /// The text of the header `fmt.h` of the library `name` in an answer for the work tree `tree`.
+    fn header(&self, tree: &str, name: &str, build: bool) -> (PathBuf, String) {
+        let lines = self.of_tree(tree, build);
         let header = Path::new(one(&lines, name)["source"].as_str().unwrap()).join("fmt.h");
         let text = std::fs::read_to_string(&header).unwrap();
         (header, text)
@@ -102,24 +107,43 @@ impl Bed {
         self.root.file(&format!("{folder}/compile_commands.json"), &entry.to_string());
     }
 
-    /// A script that writes a build folder as CMake does: `cmake -S SOURCE -B BUILD ...`.
+    /// A script that writes a build folder as CMake does: `cmake -S SOURCE -B BUILD ...`. It downloads the
+    /// library of each call, or takes it from the folder `vendor` of the project, which has no address.
     fn cmake(&self) {
         let command = format!("g++ -I{}", self.at("usr/include/glib-2.0").display());
         let entry = json!([{"directory": "/", "file": self.at("project/src/main.cpp"), "command": command}]);
-        let at = self.root.0.display();
-        self.root.program(
-            "bin/cmake",
-            &format!(
-                "#!/bin/sh\necho \"$0 $*\" >> {at}/calls\n[ -e {at}/broken ] && {{ echo \"CMake Error at $2/CMakeLists.txt:1\"; exit 1; }}\nmkdir -p \"$4/_deps/fmt-src\"\ncp \"$2/CMakeLists.txt\" \"$4/_deps/fmt-src/fmt.h\"\ncat > \"$4/compile_commands.json\" <<'END'\n{entry}\nEND\n"
-            ),
-        );
+        let script = r#"#!/bin/sh
+echo "$0 $*" >> AT/calls
+[ -e AT/broken ] && { echo "CMake Error at $2/CMakeLists.txt:1"; exit 1; }
+echo 'CMAKE_GENERATOR:INTERNAL=Unix Makefiles' > "$4/CMakeCache.txt"
+for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLists.txt"); do
+    mkdir -p "$4/_deps/$name-src" "$4/CMakeFiles/fc-stamp/$name"
+    if [ -d "$2/vendor" ]; then
+        # CMake does not unpack an archive again that changed at the same path.
+        [ -e "$4/CMakeFiles/fc-stamp/$name/done" ] || cp "$2/vendor/"* "$4/_deps/$name-src"
+        touch "$4/CMakeFiles/fc-stamp/$name/done"
+    else
+        cp "$2/CMakeLists.txt" "$4/_deps/$name-src/fmt.h"
+        grep -q PATCH "$2/CMakeLists.txt" && touch "$4/_deps/$name-src/patched.h"
+        echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
+    fi
+    echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
+done
+cat > "$4/compile_commands.json" <<'END'
+ENTRY
+END
+"#;
+        self.root.program("bin/cmake", &script.replace("AT/", &format!("{}/", self.root.0.display())).replace("ENTRY", &entry.to_string()));
     }
 }
 
-/// `name version` of each entry, sorted. The folders of the test are no usual ones, so the version of the
-/// standard library also names them, and that part stays out.
+/// `name version` of each entry, sorted, without the mark of the content.
 fn names(lines: &[Value]) -> Vec<String> {
-    let version = |l: &Value| l["version"].as_str().unwrap().split(&format!("-{}-linux-gnu-", std::env::consts::ARCH)).next().unwrap().to_string();
+    let version = |l: &Value| {
+        let (version, end) = l["version"].as_str().unwrap().split_once("-signatures").map_or((l["version"].as_str().unwrap(), ""), |(version, _)| (version, "-signatures"));
+        let is_mark = |mark: &str| mark.len() == 8 && mark.chars().all(|c| c.is_ascii_hexdigit());
+        format!("{}{end}", version.rsplit_once('-').filter(|(_, mark)| is_mark(mark)).map_or(version, |(version, _)| version))
+    };
     let mut names: Vec<String> = lines.iter().map(|l| format!("{} {}", l["name"].as_str().unwrap(), version(l))).collect();
     names.sort();
     names
@@ -146,7 +170,10 @@ fn a_project_without_a_build_gets_the_usual_compiler_and_the_libraries_that_it_i
     assert_eq!((&zlib["direct"], &zlib["signatures"]), (&json!(true), &json!(true)));
     assert_eq!(one(&lines, "glib-2.0")["names"], json!(["gio-2.0"]));
     let origins = bed.lines("origins", &[]);
-    assert_eq!((&one(&origins, "zlib")["repository"], &one(&origins, "zlib")["version"]), (&json!("https://github.com/shop/zlib"), &json!("1.3.1")));
+    assert_eq!(
+        (&one(&origins, "zlib")["repository"], one(&origins, "zlib")["version"].as_str().unwrap().split('-').next()),
+        (&json!("https://github.com/shop/zlib"), Some("1.3.1"))
+    );
     assert!(bed.lines("related", &[]).is_empty());
     let (works, reason) = bed.call(&["resolve", bed.at("project").to_str().unwrap(), "zlib"], &[]);
     assert!(!works && reason.contains("C and C++ have no package registry"), "{reason}");
@@ -188,6 +215,7 @@ fn a_build_folder_names_the_compiler_the_folders_and_the_downloaded_libraries() 
     assert!(!without.iter().any(|l| l["name"] == "libcurl"), "the build downloads its own version");
     bed.root.file("project/build/_deps/curl-src/include/curl/curl.h", "");
     bed.root.file("project/build/_deps/curl-src/tests/a.c", "");
+    bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_CURL:PATH=\n");
     bed.root.file("project/build/CMakeFiles/fc-stamp/curl/curl-urlinfo.txt", "url(s)=https://github.com/curl/curl/releases/download/curl-8_1_0/curl-8.1.0.tar.gz\n");
     bed.database("project/build", "ccache clang++ -I_deps/curl-src/include -c ../src/main.cpp");
     let lines = bed.list();
@@ -225,7 +253,7 @@ fn cmake_runs_only_in_a_build_outside_the_project_and_once_for_the_same_build_fi
     bed.list();
     assert_eq!(runs(), 0);
     let lines = bed.build();
-    let known = ["fmt unknown", GLIB, CURL, GCC, ZLIB];
+    let known = ["fmt 9.1.0", GLIB, CURL, GCC, ZLIB];
     assert_eq!((names(&lines), runs()), (known.map(String::from).to_vec(), 1));
     assert!(one(&lines, "fmt")["source"].as_str().unwrap().contains("/state/"));
     assert!(!bed.at("project/build").exists());
@@ -281,12 +309,18 @@ fn meson_unpacks_its_wraps_outside_the_project() {
     let fmt = |lines: &[Value]| one(lines, "fmtlib/fmt").clone();
     assert!(fmt(&bed.list())["missing"].is_string());
     let built = fmt(&bed.build());
-    assert_eq!((&built["version"], built["source"].as_str().unwrap().contains("/state/")), (&json!("9.1.0"), true));
+    assert_eq!((built["version"].as_str().unwrap().split('-').next(), built["source"].as_str().unwrap().contains("/state/")), (Some("9.1.0"), true));
     assert_eq!(fmt(&bed.list()), built);
     assert!(!bed.at("project/subprojects/fmt-9.1.0").exists());
     // After a change of the wrap files, the unpacked libraries go, and the archives stay.
     bed.root.file("project/subprojects/extra.wrap", "[wrap-git]\nurl = https://github.com/shop/extra\nrevision = v2\n");
-    let unpacked = ["old/a.h", "packagecache/a.zip"].map(|name| bed.root.file(&format!("state/source/subprojects/{name}"), ""));
+    let tree = std::fs::read_dir(bed.at("state/trees")).unwrap().next().unwrap().unwrap().path();
+    let unpacked = ["old/a.h", "packagecache/a.zip"].map(|name| {
+        let file = tree.join("source/subprojects").join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        file
+    });
     let lines = bed.build();
     assert_eq!(unpacked.map(|path| path.exists()), [false, true]);
     assert!(!lines.iter().any(|l| l["name"] == "shop/extra"), "the build took the library from the system");
@@ -316,4 +350,122 @@ fn two_work_trees_with_other_versions_never_get_the_sources_of_each_other() {
             assert_eq!(&bed.header(tree, "fmt", false), &(header.clone(), text.clone()), "{tool}: {tree} got the answer of the other tree");
         }
     }
+}
+
+/// The build files are the same in both trees, and other files of the tree say what the library is.
+#[test]
+fn an_answer_counts_only_for_its_own_work_tree() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.program("bin/meson", "#!/bin/sh\necho '[]' > \"$2/compile_commands.json\"\n");
+    let wrap = "[wrap-file]\ndirectory = fmt-9\nsource_url = https://example.org/fmt-9.0.zip\n";
+    // An archive of the project, a folder of a wrap in the project, and a build folder of the project.
+    for (kind, header) in [("archive", "vendor/fmt.h"), ("wrap", "subprojects/fmt-9/fmt.h"), ("own", "build/_deps/fmt-src/fmt.h")] {
+        let trees = ["one", "two"].map(|tree| format!("{kind}-{tree}"));
+        for tree in &trees {
+            bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
+            bed.root.file(&format!("{tree}/{header}"), &format!("int of_{tree};\n"));
+            match kind {
+                "wrap" => drop([bed.root.file(&format!("{tree}/meson.build"), "project('shop')\n"), bed.root.file(&format!("{tree}/subprojects/fmt.wrap"), wrap)]),
+                _ => drop(bed.root.file(&format!("{tree}/CMakeLists.txt"), "FetchContent_Declare(fmt)\n")),
+            }
+        }
+        if kind == "own" {
+            // Only the first tree is built.
+            bed.root.file("own-one/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+            let entry = json!([{"directory": bed.at("own-one/build"), "file": "../src/main.cpp", "command": "g++ -I_deps/fmt-src"}]);
+            bed.root.file("own-one/build/compile_commands.json", &entry.to_string());
+            std::fs::remove_dir_all(bed.at("own-two/build")).unwrap();
+            assert!(bed.header("own-one", "fmt", true).1.contains("own-one"));
+            assert_eq!(bed.header("own-two", "fmt", true).1, "FetchContent_Declare(fmt)\n");
+            continue;
+        }
+        let versions = trees.clone().map(|tree| {
+            for build in [true, false] {
+                assert!(bed.header(&tree, "fmt", build).1.contains(&tree), "{tree} {build}");
+            }
+            one(&bed.of_tree(&tree, false), "fmt")["version"].clone()
+        });
+        assert_ne!(versions[0], versions[1], "{kind}: the index keeps one copy of a version for all repositories");
+        // A change that no build file shows.
+        bed.root.file(&format!("{}/{header}", trees[0]), "int changed;\n");
+        assert_eq!(bed.header(&trees[0], "fmt", true).1, "int changed;\n", "{kind}");
+        assert_ne!(one(&bed.of_tree(&trees[0], false), "fmt")["version"], versions[0], "{kind}");
+    }
+}
+
+#[test]
+fn a_library_of_an_earlier_run_in_the_shared_build_folder_is_not_in_the_list() {
+    let bed = Bed::new();
+    bed.cmake();
+    for (tree, text) in [("one", "FetchContent_Declare(fmt)\n"), ("two", "find_package(fmt)\n")] {
+        bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/CMakeLists.txt"), text);
+    }
+    let has_fmt = |tree: &str| bed.of_tree(tree, true).iter().any(|line| line["name"] == "fmt");
+    assert_eq!([has_fmt("one"), has_fmt("two")], [true, false]);
+    // The same project moves from a download to a package of the system.
+    bed.root.file("one/CMakeLists.txt", "find_package(fmt)\n");
+    assert!(!has_fmt("one"));
+}
+
+#[test]
+fn one_version_in_two_prefixes_gives_two_versions() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "project(shop)\n");
+    bed.root.file("project/src/main.cpp", "#include <pay.h>\n");
+    let version = |prefix: &str, text: &str| {
+        let at = bed.at(prefix);
+        bed.root.file(&format!("{prefix}/include/pay/pay.h"), text);
+        bed.root.file(&format!("{prefix}/lib/pkgconfig/pay.pc"), &format!("Name: pay\nVersion: 1.0\nCflags: -I{}/include/pay\n", at.display()));
+        one(&bed.lines("list", &[("PKG_CONFIG_PATH", &at.join("lib/pkgconfig"))]), "pay")["version"].as_str().unwrap().to_string()
+    };
+    let (first, same, other) = (version("opt-a", "int a;"), version("opt-b", "int a;"), version("opt-c", "int c;"));
+    assert!(first.starts_with("1.0-") && first.ends_with("-signatures"), "{first}");
+    assert_eq!(first, same);
+    assert_ne!(first, other);
+}
+
+#[test]
+fn a_copy_of_the_compile_database_keeps_the_downloaded_libraries() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\n");
+    bed.root.file("project/build/_deps/fmt-src/fmt.h", "int x;\n");
+    bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+    bed.database("project/build", "g++ -I_deps/fmt-src");
+    let known = names(&bed.list());
+    assert!(known.contains(&"fmt unknown".to_string()), "{known:?}");
+    std::fs::copy(bed.at("project/build/compile_commands.json"), bed.at("project/compile_commands.json")).unwrap();
+    std::fs::File::open(bed.at("project/build/compile_commands.json")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(names(&bed.list()), known);
+}
+
+#[test]
+fn a_moved_build_file_is_another_state_of_the_build_files() {
+    let bed = Bed::new();
+    bed.cmake();
+    let runs = || bed.calls().iter().filter(|call| call.starts_with("cmake")).count();
+    bed.root.file("project/CMakeLists.txt", "project(shop)\n");
+    bed.root.file("project/a/one.cmake", "set(a 1)\n");
+    bed.build();
+    assert_eq!(runs(), 1);
+    std::fs::rename(bed.at("project/a/one.cmake"), bed.at("project/a/two.cmake")).unwrap();
+    bed.build();
+    assert_eq!(runs(), 1);
+}
+
+#[test]
+fn a_patch_of_one_work_tree_reaches_no_other_one_and_old_build_folders_go() {
+    let bed = Bed::new();
+    bed.cmake();
+    let is_patched = |tree: &str| bed.header(tree, "fmt", true).0.with_file_name("patched.h").exists();
+    for (number, patch) in ["", " PATCH_COMMAND x", "", "", "", ""].iter().enumerate() {
+        let tree = format!("tree-{number}");
+        bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/CMakeLists.txt"), &format!("FetchContent_Declare(fmt{patch})\n# {number}\n"));
+        assert_eq!(is_patched(&tree), !patch.is_empty(), "{tree}");
+    }
+    assert_eq!(std::fs::read_dir(bed.at("state/trees")).unwrap().count(), 4);
+    // The answer of a tree stays without its build folder.
+    assert!(is_patched("tree-1") && bed.calls().iter().filter(|call| call.starts_with("cmake")).count() == 6);
 }

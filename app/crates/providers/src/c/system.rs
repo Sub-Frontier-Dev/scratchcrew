@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::content;
 use super::pkgconfig::Package;
 use super::sources::{self, Include};
 use super::standard;
@@ -292,6 +293,8 @@ impl System {
         let parts = paths.iter().filter_map(|path| path.strip_prefix(&source).ok()).filter(|part| !part.as_os_str().is_empty()).map(Path::to_path_buf).collect();
         let Package { name, version, .. } = &owner.package;
         let version = if version.is_empty() { "unknown" } else { version };
+        // The same version in another prefix can have other headers.
+        let marked = content::digest(&source, &headers(&paths)).map(|digest| content::marked(version, &digest)).inspect_err(|e| eprintln!("{name}: {e:#}")).ok()?;
         // A part with headers of its own has its own entry.
         let has_entry = |other: &String| self.owners.iter().any(|owner| owner.package.name == *other);
         let mut names: BTreeSet<String> = owner.others.iter().filter(|other| !has_entry(other)).cloned().collect();
@@ -299,7 +302,7 @@ impl System {
         Some(Library {
             ecosystem: super::ECOSYSTEM.into(),
             name: name.clone(),
-            version: format!("{version}-signatures"),
+            version: format!("{marked}-signatures"),
             direct: true,
             signatures: true,
             source: Some(source),
@@ -309,6 +312,12 @@ impl System {
             ..Default::default()
         })
     }
+}
+
+/// The headers in `paths`, which are files and folders.
+fn headers(paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+    let below = |path: &PathBuf| if path.is_dir() { files::find(path, &[], usize::MAX, &sources::is_header).unwrap_or_default() } else { vec![path.clone()] };
+    paths.iter().flat_map(below).collect()
 }
 
 #[cfg(test)]
@@ -329,6 +338,12 @@ mod tests {
         list.iter().map(of).collect()
     }
 
+    /// The version without the mark of the content.
+    fn plain_version(version: &str) -> String {
+        let (rest, end) = version.rsplit_once('-').unwrap();
+        format!("{}-{end}", rest.rsplit_once('-').unwrap().0)
+    }
+
     /// The names of the libraries that a program with these includes uses, each with its files.
     fn used(root: &Folder, list: &[(&str, &str, &str, &str)], wanted: &[&str], includes: Option<&[&str]>) -> Vec<String> {
         let base = root.0.canonicalize().unwrap();
@@ -339,7 +354,7 @@ mod tests {
             let source = library.source.unwrap();
             let source = source.strip_prefix(&base).unwrap().display().to_string();
             let parts: Vec<String> = library.parts.iter().map(|part| part.display().to_string()).collect();
-            format!("{} {} {source}[{}] {}", library.name, library.version, parts.join(" "), library.names.join(" ")).trim_end().to_string()
+            format!("{} {} {source}[{}] {}", library.name, plain_version(&library.version), parts.join(" "), library.names.join(" ")).trim_end().to_string()
         };
         let mut shown: Vec<String> = system.used(&wanted, includes.as_deref()).into_iter().map(shown).collect();
         shown.sort();

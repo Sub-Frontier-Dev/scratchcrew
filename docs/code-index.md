@@ -36,8 +36,8 @@ In the graph program, each repository and each library is a project with a name.
 After a change of a build file, scratchcrew builds the index again at these times:
 
 - Before each worker starts, unless an index for the same files exists. See [what the start of a worker takes over](#what-the-start-of-a-worker-takes-over).
-- During the work of a worker, after a command that changed a build file.
-- In `scratchcrew run` and `scratchcrew take`, if the change that they bring into the repository holds a build file.
+- During the work of a worker, after a command that changed a build file or a file that a library is made from, such as a patch. The same holds if the code then uses a library from outside that no build file names, such as a system library of C.
+- In `scratchcrew run` and `scratchcrew take`, if the change that they bring into the repository holds a build file, a file that a library is made from, or code that uses such a library for the first time.
 
 If you change a build file yourself, you can also run the command again.
 
@@ -65,6 +65,7 @@ A start builds its own list of libraries if no earlier list fits the build files
 - scratchcrew made the earlier list without the build tool, and this start can run it.
 - scratchcrew made the earlier list while the [way to the web was closed](web-tools.md#when-the-web-does-not-answer), and that way is open now.
 - The cache no longer holds a library of the earlier list.
+- The code of the work tree uses a name from outside that no build file names and that the earlier list does not cover, such as the header of a system library of C.
 
 If a library had no sources when scratchcrew made the list, it stays without them for the workers that take the list over. If you change something outside the build files that brings sources, such as a new toolchain, run `scratchcrew index --build` in the repository. The next starts take that list.
 
@@ -208,7 +209,7 @@ After you upgrade a framework, run `scratchcrew index` in the repository first. 
 
 Small models often do not ask the index by themselves. So scratchcrew gives each worker two hooks, which are programs that run before or after a tool call. `scratchcrew hook before-tool` can stop a command before it runs, and `scratchcrew hook after-tool` adds notes to the result of a call. Neither needs a request from the model:
 
-- After a command that changed a build file, the hook builds the index again and names the new library projects.
+- After a command that changed a build file or another file that the list depends on, the hook builds the index again and names the new library projects.
 - If a command reports an unknown type, the hook runs `scratchcrew find` and adds the answer.
 - The first time that a worker reads a library by hand, such as with a decompiler or in the folder of downloaded dependencies, the command does not run. The worker gets the name of the project to use instead. It also learns that the same command runs if it sends it again, because the index cannot answer every question, for example one about a file of a library that is no code.
 - If the index cannot answer for such a command, the command runs at once. There are two such cases. In the first case, the library of the command could not come into the index, for example because scratchcrew cannot download its source. In the second case, the command names no library, and the index holds no library of the repository apart from a standard library.
@@ -231,7 +232,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | PHP | Packages of `composer.lock`, also those for development, and signature files of PHP and its extensions | Packagist |
 | Lua | Rocks of `luarocks.lock`, else the rocks that LuaRocks installed for the project, and signatures of the standard library of Lua or LuaJIT | luarocks.org |
 | Ruby | Installed gems of `Gemfile.lock`, the standard library, the built-in classes from their signatures | rubygems.org |
-| C, C++ | The headers of the compiler and of the C library, libraries that CMake or Meson downloads, headers of system libraries | None |
+| C, C++ | The headers of the compiler and of the C library, libraries that CMake, Meson, Conan or vcpkg downloads, headers of system libraries | None |
 
 If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 
@@ -254,7 +255,6 @@ A worker cannot read the code index of another repository. It sees the index of 
 - A rockspec can compute its dependencies with Lua code. scratchcrew does not run that code, so without a lock file and without installed rocks it lists no rocks of such a project. It then says so.
 - The signatures of the standard library of Lua come from the Lua language server. The first `scratchcrew index --build` in a Lua project downloads them from GitHub.
 - In the headers of C and C++, a function without a body is not a separate entry. If no entry has the name, a lookup names the headers that hold it.
-- The list of a C or C++ project holds the system libraries that its `#include` lines name. These lines are in no build file. A worker takes over the list of another work tree with the same build files, so a library that only its own code includes can be missing. After a change of a build file, or with `scratchcrew index`, the list is right again.
 - The index keeps one copy of each version of a library. It keeps a package that is no release of the public registry apart, if the package manager writes down where the package came from. For Python, only the files `uv.lock`, `poetry.lock` and `pylock.toml` name the package index of a package. Without one of them, scratchcrew takes a package from another index, or from a folder of archives (`--find-links`), for one of PyPI. pnpm and Yarn do not write down a registry that only your user settings name. Gradle does not write down which repository a release came from, and the index does not look at the note of Maven about it. That includes a Maven repository in a folder of the project, with an address such as `file://${project.basedir}/repo`. Two such packages with the same name and version share one copy.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one. For PHP, [a server in `composer.json`](providers.md#private-composer-servers) works too, if it needs no login.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.

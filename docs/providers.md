@@ -15,7 +15,7 @@ Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the version in `.php-version` or `.phpbrewrc`, else the installed PHP | `composer.lock` and the vendor folder |
 | `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
 | `ruby` | Ruby | `.ruby-version` or `.tool-versions`, else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
-| `c` | C, C++ | The headers of GCC or Clang, as the build calls it | FetchContent of CMake, the wraps of Meson, and the headers of system libraries |
+| `c` | C, C++ | The headers of GCC or Clang, as the build calls it | FetchContent and CPM of CMake, the wraps of Meson, the packages of Conan 2 and vcpkg, and the headers of system libraries |
 
 If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
 
@@ -30,7 +30,7 @@ If a project asks for a version that this computer does not have, the provider s
 - `php`: the packages that `composer install` put into the vendor folder. It never runs Composer, because Composer runs plugins and scripts of the project. Without a vendor folder, it uses the archives in the cache of Composer. A [private server](#private-composer-servers) can give the packages too. PHP has its functions in C, so their signatures and descriptions come from the package `jetbrains/phpstorm-stubs`. The provider uses the release that the project installs. If the project does not install it, the first `scratchcrew index --build` downloads the newest release from Packagist and keeps it.
 - `lua`: nothing. The provider reads the files of LuaRocks and does not run it. If a rockspec allows several versions of Lua, the version of the installed `lua` or `luajit` counts, else the newest version that the rockspec allows.
 - `ruby`: Ruby and the installed gems of the project. See [Ruby](#ruby).
-- `c`: GCC or Clang. In a build of the index it also needs CMake or Meson, if the project uses one of them. See [C and C++](#c-and-c).
+- `c`: GCC or Clang. In a build of the index it also needs CMake, Meson, Conan 2 or vcpkg, if the project uses one of them. It finds vcpkg through the variable `VCPKG_ROOT`, in the folder `vcpkg` of the project, or on `PATH`. See [C and C++](#c-and-c).
 
 ## Go modules
 
@@ -83,30 +83,44 @@ The standard library of Ruby comes in two parts:
 
 C and C++ have no registry and no lock file that all projects share. So the `c` provider reads what a build leaves behind.
 
-A project counts as C or C++ if it has code in one of the two languages and one of these build files: `CMakeLists.txt`, `meson.build`, `conanfile.py`, `conanfile.txt`, `vcpkg.json` or `compile_commands.json`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write `compile_commands.json`.
+A project counts as C or C++ if it has code in one of the two languages and a build file of CMake, Meson, Conan, vcpkg, autotools, xmake or premake, or the compile database `compile_commands.json`. A `Makefile`, an `SConstruct` and a project file of qmake count only if they name a C or C++ file or a C compiler, because other languages use such files too.
 
 The provider gives these libraries:
 
-- **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library. The graph program reads no file without an extension, so the header `<optional>` has the name `optional.hpp` there.
-- **Downloaded libraries, with their sources.** They come from the folder `_deps` in the build folder of CMake, and from the wrap files of Meson. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
-- **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers, and if the library has a file for pkg-config.
+- **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library.
+- **Downloaded libraries, with their sources.** CMake downloads them with FetchContent or [CPM](https://github.com/cpm-cmake/CPM.cmake), and Meson with its wrap files. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
+- **Packages of Conan 2 and vcpkg.** A build of the index gets their sources. See [Conan and vcpkg](#conan-and-vcpkg).
+- **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers.
 
-The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
+The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write it. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
 
-Many system libraries share the folder `/usr/include`, and no file says which header belongs to which library. The provider uses these rules:
+Many system libraries share the folder `/usr/include`. The provider uses these rules to find out which header belongs to which library:
 
-- A library that adds a folder of its own to the search path has the headers in that folder.
-- In a shared folder, a library has the headers and the folders with its own name, such as `zlib.h` for `zlib` and `curl` for `libcurl`. It also has the headers that these headers include and that no other library has.
-- If two different libraries can have a header, or if none has its name, no entry has it.
-- If a distribution splits one project into several packages, or if two projects use one folder name, an entry can hold headers of the other package.
+- A library that adds a folder of its own to the search path has the headers in that folder. Its file for pkg-config names the folder.
+- For any other header, the provider asks the database of the distribution which package has the file. It reads the databases of dpkg, RPM, pacman and apk. So it also finds a library without a file for pkg-config, such as Boost, and one whose header has another name, such as `bzlib.h` of bzip2.
+- Without such a database, a library has the headers and the folders with its own name, such as `zlib.h` for `zlib`. If two libraries can have a header, or if none has its name, no entry has it.
 
-A version of C or C++ does not name one content. A build can patch a library, and two folders can hold two builds of one version. So each version ends in a mark of its content, such as `11.0.2#1f31bb72b13e`. If another work tree with the same build files can have other content, the library has the field `of_tree`. Examples are an archive in the project, a branch and a patch.
+A version of C or C++ does not name one content. A build can patch a library, and two folders can hold two builds of one version. So each version ends in a mark of its content, such as `11.0.2#1f31bb72b13e`. If another work tree with the same build files can have other content, the library has the field `of_tree`. Examples are an archive in the project, a branch and a patch. The field `inputs` names the files of the project that a library is made from, such as a patch. If one of them changes, the old sources no longer count, and the next build of the index makes new ones.
 
-Some system libraries are not in the list. Examples are Boost, which has no file for pkg-config, and bzip2, whose header is `bzlib.h`.
+In a build of the index, the provider configures the project with `cmake` or `meson setup`. It compiles nothing. The build folder and the downloads lie in `SCRATCHCREW_STATE`, so the work tree does not change. Each work tree has a build folder of its own there, and only the newest ones stay. If you set `CPM_SOURCE_CACHE` or `MESON_PACKAGE_CACHE_DIR`, the build takes downloads from that folder and writes nothing into it. It does not take a library that the project patches, because the folder can hold it with another patch.
 
-In a build of the index, the provider configures the project with `cmake` or `meson setup`. It compiles nothing. The build folder and the downloads lie in `SCRATCHCREW_STATE`, so the work tree does not change. Each work tree has a build folder of its own there, and only the newest ones stay. If the project has a compile database that is newer than its build files, the provider reads that one and configures nothing. CMake and Meson run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
+If the project has a build folder that is newer than its build files, the provider reads that one and configures nothing. It finds the downloads of that build also outside the project, for example in the folder that `FETCHCONTENT_BASE_DIR` names, and keeps a copy of them that a worker can read.
 
-The provider does not read the packages of Conan and vcpkg.
+CMake, Meson, Conan and vcpkg run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
+
+### Conan and vcpkg
+
+A build of the index asks the package manager for the sources of all packages. It compiles no package. Before that build, the provider lists what the project itself says:
+
+- For Conan, `conan.lock` names each package with its version, but it does not hold the sources.
+- For vcpkg, the folder `vcpkg_installed` holds the headers of the installed packages.
+- A build folder of CMake that you configured with one of the two gives the headers of its packages.
+
+A package can have other content for the same version, because its recipe can patch the sources. So the revision of the recipe in Conan, and the port version in vcpkg, are a part of the mark after the version. All work trees share a package only if the build files fix its content. For Conan, `conan.lock` does that. For vcpkg, a baseline in `vcpkg.json` or `vcpkg-configuration.json` does. An overlay port of the project always belongs to its work tree.
+
+Conan uses your own Conan folder if it has a profile, so it knows your private servers. In the sandbox of a worker that folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
+
+If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
 
 ## Libraries in the image of a build
 
@@ -146,9 +160,10 @@ A provider runs on your computer with your rights. Before you add a provider, re
 | `PROVIDER origin FOLDER NAME [VERSION]` | Print the same object for one library, whether the repository uses it or not. The name is that of `resolve`. |
 | `PROVIDER public ECOSYSTEM NAME VERSION` | Print `true` if the public registry of this ecosystem has the library, else `false`. The name is that of `origins`. scratchcrew sends only such names to a service such as [context7](code-index.md#context7). If you are not sure, print `false`. `scratchcrew` never makes this call for a library that your list has, because the question tells its name to the registry. There, the [field](#fields-of-a-library) `public` answers. |
 | `PROVIDER caches` | Print the folders of packages that you read sources from, one full path on each line, such as `~/.cargo/registry`. `scratchcrew` copies a library only from a place that workers see or from such a folder. |
+| `PROVIDER uses FOLDER` | Print the names that the code uses from outside and that no build file names, one on each line. An example is a header of a system library. If the code of a work tree has other names than the code of the list that it takes over, `scratchcrew` builds the list again. Print nothing if each library of your language is in a build file. |
 | `PROVIDER build-files` | Print the name patterns of the build files of your language, one on each line, such as `*.gradle.kts` or `Cargo.toml`. A `*` stands for any text. If the name of its folder starts with a dot, put that name in front, as in `.luarocks/config-5.*.lua`. `scratchcrew` builds the index again when a change holds such a file. The provider `php` also names the folder `vendor` as one where its build files do not count, because Composer installs packages there. For the other languages, build files in `vendor` count. A project can also choose another folder. So `scratchcrew` reads the file `composer/installed.json` of the vendor folder, and leaves out the folder of each package in it. During `scratchcrew run`, that build runs beside the run. The next workers start at once, and the run ends only after the build ends. |
 
-The start of a worker calls `list` if no earlier index of the repository has a list for the same build files and the same providers, or if that list has a library with the field `of_tree`. So name each file that changes your list in `build-files`. See [what the start of a worker takes over](code-index.md#what-the-start-of-a-worker-takes-over).
+The start of a worker calls `list` if no earlier index of the repository has a list for the same build files and the same providers, if that list has a library with the field `of_tree`, or if the call `uses` gives other names than for that list. So name each file that changes your list in `build-files`. See [what the start of a worker takes over](code-index.md#what-the-start-of-a-worker-takes-over).
 
 If your provider does not know a call, print nothing and exit with status zero. `scratchcrew` then skips it. If your provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run. If your call `list` fails while it can run the build tool, `scratchcrew` keeps the reason and calls `list` again without `SCRATCHCREW_BUILD_IN`. Then print what the computer has already. If a call takes longer than 30 minutes, `scratchcrew` stops it.
 
@@ -241,7 +256,7 @@ The built-in providers also start no program that downloads by itself, because s
 | `jvm` | Gradle and Maven run offline and take only what their caches hold. For Maven, the caches must also hold the dependency plugin that the provider uses, from an earlier build of the index. If a wrapper must download its build tool first, it does not run, and SDKMAN installs nothing. If a build fails offline, it does not run again while the way stays closed, unless the build files change. |
 | `go` | `go mod download` does not run. The modules in the module cache still count. |
 | `dotnet` | `dotnet restore` does not run, because it has no offline mode. The packages of the last restore still count. |
-| `c` | CMake and Meson configure the project without downloads. If a library is missing, this fails, and it does not run again while the way stays closed, unless the build files change. |
+| `c` | CMake and Meson configure the project without downloads. Conan and vcpkg take only what this computer has. If a library is missing, this fails, and it does not run again while the way stays closed, unless the build files change. |
 
 After the way opens again, a provider no longer gets the variable, and its next call downloads as before.
 
@@ -255,6 +270,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `direct` | No | `true`: the project names the library itself. `scratchcrew` indexes these at once. |
 | `standard` | No | `true` for a library that comes with the language |
 | `source` | No | Full path of a folder or a zip archive with the sources |
+| `languages` | No | Files whose names do not say their language, such as the C++ header `optional`. An object with the language as the key, as the graph program names it, and a list of paths below `source`, such as `{"cpp": ["optional"]}`. |
 | `parts` | No | Only these folders and files below `source` |
 | `include` | No | Only files with these name endings. Without it, `scratchcrew` takes each text file. |
 | `exclude` | No | Folder names to leave out |
@@ -267,6 +283,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |
 | `import_skip` | No | How many folders at the start of a file path are not part of the import path, such as 1 for `src` of a Rust crate |
 | `of_tree` | No | `true`: another work tree of the repository with the same build files can have other content for this library, because the build files name no checksum or commit of it. Then no other work tree takes over this library, and `scratchcrew` indexes it again when one of its files changes. Give the library a `version` with a mark of its content or of its work tree, because the index keeps one copy of each version. |
+| `inputs` | No | The files and folders of the work tree that this library is made from and that are no build files, such as a patch. Each is a path below the work tree. If one of them changes, `scratchcrew` builds the list again. A library with this field counts as one with `of_tree`. |
 | `public` | No | `true`: the files of the project or of its build tool name the public registry of the language as the source of this library. Without it, `scratchcrew` sends the name of the library to no service such as [context7](code-index.md#context7). |
 | `near` | No | Only for `related`: the name of the direct library that this one belongs to |
 

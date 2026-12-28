@@ -49,6 +49,8 @@ The worker reads the graph of your checkout while both folders hold the same fil
 
 The list of libraries comes from an earlier index of the repository, which scratchcrew made for the same build files with the same providers. If a build file in the work tree changes, scratchcrew builds the list again. It also builds the list for each work tree if the lock file of the project does not say which content a package has, such as a package from a folder outside of the repository. Another work tree can then have other code of that package. The same holds for a Lua project with installed rocks, because LuaRocks does not note where a rock came from. The list of a worker then has the rocks of its own work tree and those of `~/.luarocks`. A worker can still ask for another rock by its name.
 
+If the new work tree does not have such a package or rock yet, scratchcrew takes over the other libraries of the earlier list, and only that one is missing.
+
 If the graph of your checkout is older than its files, the first start builds it again, and the starts beside it wait for that one build. If a whole build of the index of your checkout runs, such as `scratchcrew index`, a start does not wait for it. It builds its own graph.
 
 A start also builds its own graph in these cases:

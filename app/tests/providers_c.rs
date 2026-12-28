@@ -389,7 +389,7 @@ fn an_answer_counts_only_for_its_own_work_tree() {
                 assert!(bed.header(&tree, "fmt", build).1.contains(&tree), "{tree} {build}");
             }
             let library = one(&bed.of_tree(&tree, false), "fmt").clone();
-            assert_eq!(library["of_tree"], true, "{tree}: a worker of another work tree must not take over this list");
+            assert_eq!(library["of_tree"], true, "{tree}: a worker of another work tree must not take over this library");
             library["version"].clone()
         });
         assert_ne!(versions[0], versions[1], "{kind}: the index keeps one copy of a version for all repositories");

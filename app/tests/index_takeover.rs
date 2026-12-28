@@ -524,7 +524,7 @@ fn npm(address: &str) -> Bed {
     bed
 }
 
-/// Install the packages of `package.json` as npm does it, each with a file that names `by`.
+/// Install the packages of `package.json` as npm does it. The file of `lib` names `by`.
 fn npm_install(tree: &Path, by: &str) {
     let mut packages = json!({"node_modules/release": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/release/-/release-1.0.0.tgz"}});
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(tree.join("package.json")).unwrap()).unwrap();
@@ -533,7 +533,7 @@ fn npm_install(tree: &Path, by: &str) {
         let folder = tree.join("node_modules").join(name);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("package.json"), json!({"name": name, "version": "1.0.0"}).to_string()).unwrap();
-        std::fs::write(folder.join("lib.js"), format!("// made by {by}\n")).unwrap();
+        std::fs::write(folder.join("lib.js"), if name == "lib" { format!("// made by {by}\n") } else { "// a release\n".to_string() }).unwrap();
     }
     std::fs::write(tree.join("node_modules/.package-lock.json"), json!({"packages": packages}).to_string()).unwrap();
 }
@@ -555,6 +555,7 @@ async fn a_local_npm_package_of_one_work_tree_does_not_reach_another_one() {
             indexer.start(&tree, None).await.unwrap();
             assert_eq!(held_file(&bed, &indexer, &tree, "lib", "lib.js").as_deref(), installed.then_some("// made by coder-1\n"), "{case}");
             assert_eq!(held_file(&bed, &indexer, &bed.repo, "lib", "lib.js").as_deref(), Some("// made by the checkout\n"), "{case}");
+            assert_eq!(held_file(&bed, &indexer, &tree, "release", "lib.js").as_deref(), Some("// a release\n"), "the other packages stay without an install: {case}");
         }
     }
 }

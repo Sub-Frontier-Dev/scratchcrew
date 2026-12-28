@@ -361,7 +361,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
 
     // Only a change of a build file builds the index again.
     let patterns = indexer.build_file_patterns(&repo.0).await;
-    assert_eq!(patterns, ["*.lock", "build.x"]);
+    assert_eq!(patterns, ["*.lock", "build.x"].map(scratchcrew_index::index::provider::BuildFiles::named));
     assert!(indexer.after_change(&repo.0, &patterns, &["src/main.x".into()]).await.is_none());
     assert!(matches!(indexer.after_change(&repo.0, &patterns, &["sub/Cargo.lock".into()]).await, Some(Ok(_))));
 }

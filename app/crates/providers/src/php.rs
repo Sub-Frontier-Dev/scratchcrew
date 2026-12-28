@@ -514,6 +514,10 @@ impl Provider for Php {
         &["composer.json", "composer.lock"]
     }
 
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
+    }
+
     fn caches(&self) -> Result<Vec<PathBuf>> {
         archives()
     }

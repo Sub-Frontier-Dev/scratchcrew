@@ -1,8 +1,8 @@
 # Which model for which role
 
-This folder says what we saw when real models did the work of the roles, and what we think each model can do. It helps you choose a first setup. It does not replace a test with your own project.
+This folder says what we saw when real models did the work of the [roles](../concepts.md#roles), and what we think each model can do. It helps you choose a first setup. It does not replace a test with your own project. [Concepts](../concepts.md#words) explains the words that these pages use, such as plan, ticket and check.
 
-Many ratings of coders and reviewers come from a fixed set of tickets with hidden tests. We do not publish these tickets yet: once they are public, they can land in the training data of new models, and a good result would then say nothing.
+Many ratings of coders and reviewers come from a fixed set of tickets with hidden tests. We do not publish these tickets yet. Once they are public, the training data of a new model can contain them, and then a good result says nothing.
 
 ## How sure is this?
 
@@ -10,9 +10,9 @@ Read each rating with these limits in mind:
 
 - Most of our full runs built the same kind of project: one small service with a database, a web API, tests and container images. Other kinds of work can give other results.
 - Many observations rest on a few runs. Where we have only one or two small tests, the page says so.
-- Models were used in different ways: some from a hosted service, some on our own graphics cards, some in 4 bits. A smaller number of bits or another server can change the result.
+- We used the models in different ways: some from a hosted service, some on our own graphics cards, some in 4 bits. A smaller number of bits or another server can change the result.
 - The prompts and the harness changed between the tests. So compare the kinds of strengths and faults, not small differences.
-- A model that nobody tested in a role is marked as not tested. That is no judgment.
+- If nobody tested a model in a role, the table says "not tested". This is not a judgment.
 
 ## Overview
 
@@ -29,21 +29,21 @@ Read each rating with these limits in mind:
 | [Ling 3.0 Tiny](tiny.md#ling-30-tiny) | tiny | not tested | not tested | not tested | not tested | only simple web facts | good, with a time limit |
 | [LFM3-1.7B](tiny.md#lfm3-17b) | tiny | no | no | not tested | not tested | not tested | with care |
 
-Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Claude Haiku 5.5 led one tiny run. Any strong agent that can load a skill can lead. We have not tested another one.
+Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Claude Haiku 5.5 led one tiny run. Any strong agent that can load a skill can lead. We did not test another one.
 
 "Large" means a model that needs a server or several graphics cards. "Small" means a model of about 15 to 35 billion parameters that one or two graphics cards can hold. "Tiny" is below that and can run on a processor.
 
 ## What we learned about the roles
 
-- **The plan decides the result.** The worst faults of our products were already in the plan: a wrong fact about a platform, or a rule that nobody thought through. Small coders build a good plan well, and they build a bad plan just as faithfully. Put your strongest model here.
-- **Let another model family review.** A second reviewer of another family found faults in plans that the first one did not see.
-- **Coders can be small if the ticket is exact.** Exact names, signatures, an example and a check matter more than the size of the model. Without a planned data model, small coders chose a poor one in each of our tests. With it, they built it correctly.
-- **Plan for one round of fixes.** Work that passes its own tests is often not right yet. In our fixed tickets, a small coder never said that a wrong result was unfinished: each one compiled, passed its own tests and was reported as done.
-- **Put the rare cases into the ticket.** Small coders test the cases that a ticket names, and forget the ones beside them, such as the value on the other side of a limit or a text with a part too many. To remind the coder in general terms did not help in our test. To give the reviewer a list of such cases seemed to help.
-- **Research for a plan needs more than a tiny model.** A tiny model can look up a simple fact. But wrong details from research go into the plan, and nobody questions them later. It is the wrong place to save.
-- **No model knows the newest versions.** Every model wrote names and settings of old library versions from memory, also the large ones. The [code index](../code-index.md) helps more than a larger model.
-- **More thinking is not always better.** In the run where we used the highest level of effort, planning took much longer and the reviews did not find more faults. Start with the second highest level for planners and reviewers, and with a low one for coders. If a small coder often misses rare cases, try a higher level.
-- **One good model alone is faster.** It did the same plan in a fraction of the time. The team gave the better result, but not by a large margin.
+- The plan decides the result. The worst faults of our products were already in the plan: a wrong fact about a platform, or a rule that nobody thought through. Small coders build a good plan well, and they build a bad plan just as faithfully. Use your strongest model as the planner.
+- Let a model of another family review. A second reviewer of another family found faults in plans that the first one did not see.
+- If the ticket is exact, the coder can be small. Exact names, signatures, an example and a check matter more than the size of the model. Without a planned data model, small coders chose a poor one in each of our tests. With a planned one, they built it correctly.
+- Plan for one round of fixes. Work that passes its own tests is often not right yet. In our fixed tickets, a small coder never said that a wrong result was unfinished. Each wrong result compiled and passed its own tests, and the coder reported it as done.
+- Put the rare cases into the ticket. Small coders test the cases that a ticket names, and forget the ones beside them, such as the value on the other side of a limit or a text with one part too many. A general reminder to the coder did not help in our test. A list of such cases for the reviewer seemed to help.
+- Research for a plan needs more than a tiny model. A tiny model can look up a simple fact. But wrong details from research go into the plan, and nobody questions them later. So research for a plan is the wrong place to save.
+- No model knows the newest versions. Every model, including the large ones, wrote names and settings of old library versions from memory. The [code index](../code-index.md) helps more than a larger model.
+- More thinking is not always better. In the run where we used the highest level of effort, planning took much longer and the reviews did not find more faults. Start with the second highest level for planners and reviewers, and with a low one for coders. If a small coder often misses rare cases, try a higher level.
+- One good model alone is faster. It did the same plan in a fraction of the time. The team gave the better result, but not by a large margin.
 
 ## Where to start
 
@@ -53,14 +53,15 @@ Claude Opus 5.5 led our full runs as the orchestrator, and it did this well. Cla
 | One or two graphics cards and some budget | A hosted large model for planner and reviewers, because they send few requests. Coders and researchers run on your cards. |
 | One small graphics card, such as 6 GB | Ling 3.0 Tiny as the scout on your card, or MiniCPM5-15B-A2.5B in Q6 as a coder for small tickets, with a part of it in system memory. Hosted models take the other roles. We have no tested setup that runs everything on such a card. |
 
-Give a coder a context window of at least about 120,000 tokens. It starts with up to 20,000 tokens of rules, tools and plan, and some tasks pass 100,000.
+Give a coder a context window of at least about 120,000 tokens. It starts with up to 20,000 tokens of rules, tools and plan, and some tasks use more than 100,000.
 
 [Example setups](setups.md) has more setups, also for old and cheap hardware. [Tuning for your models](tuning.md) says how much review and planning larger models need.
 
-## Ideas that we have not built
+## Ideas that we did not build yet
 
-- **Tools on demand, as a setting for each model.** Some models can start with a few tools and a search tool, and load the description of another tool when they need it. This would save much of the first prompt. The model, its chat template and the server must all support it. We have not seen a measured result for a small model.
-- **Several tries for one ticket.** Cheap models could work on the same ticket side by side, and the check picks the winner. This costs many more tokens, so it would be off by default.
+The first idea is tools on demand, as a setting for each model. Some models can start with a few tools and a search tool, and load the description of another tool when they need it. This can save much of the first prompt. The model, its chat template and the server must all support it. We did not see a measured result for a small model yet.
+
+The second idea is several tries for one ticket. Cheap models work on the same ticket side by side, and the check picks the winner. This costs many more tokens, so it must be off by default.
 
 ## Add your results
 

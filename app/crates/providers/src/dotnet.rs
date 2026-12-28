@@ -161,6 +161,8 @@ struct Locked {
 struct Project<'a> {
     tree: &'a Path,
     locked: BTreeSet<String>,
+    /// The folders of the installations of .NET.
+    installations: Vec<PathBuf>,
 }
 
 impl Project<'_> {
@@ -172,19 +174,21 @@ impl Project<'_> {
             let Ok(lock) = serde_json::from_str::<Lock>(&files::text(&path)?) else { continue };
             locked.extend(lock.dependencies.into_values().flat_map(BTreeMap::into_values).map(|package| package.content).filter(|content| !content.is_empty()));
         }
-        Ok(Project { tree, locked })
+        Ok(Project { tree, locked, installations: installations()? })
     }
 
     /// The version of the package in this folder. A feed on a public site never serves a second content
-    /// under one version, so another work tree gets the same one. A package of a folder or of a server on
-    /// this computer can be a build of this work tree. Another one knows it only if a lock file names it.
+    /// under one version, so another work tree gets the same one. So does a package that .NET itself brings,
+    /// such as `FSharp.Core`. Any other package of a folder or of a server on this computer can be a build of
+    /// this work tree. Another one knows it only if a lock file names it.
     fn exact(&self, version: &str, package: &Path) -> Exact {
         let origin = nuget::Origin::of(package).unwrap_or_default();
         if origin.is_release() {
             return Exact::release(version);
         }
         let content = Some(origin.content.as_str()).filter(|content| !content.is_empty());
-        let known = content.is_some_and(|content| origin.is_shared() || self.locked.contains(content));
+        let is_of_dotnet = || self.installations.iter().any(|root| Path::new(&origin.source).starts_with(root));
+        let known = content.is_some_and(|content| origin.is_shared() || is_of_dotnet() || self.locked.contains(content));
         // The mark is one of the content also for a package of this work tree, as a new build can have the same version.
         content.map_or_else(|| Exact::marked(version, None, &origin.source, self.tree), |content| Exact::of_files(version, content, !known))
     }
@@ -346,14 +350,19 @@ struct Reference {
     dlls: Vec<PathBuf>,
 }
 
-/// From an installed SDK. The first installation that has the framework counts, as it is the one that
-/// builds the project.
-fn installed_pack(pack: &str, framework: &str) -> Result<Option<Reference>> {
+/// The folders where .NET can be installed. The first one is that of the program which builds the project.
+fn installations() -> Result<Vec<PathBuf>> {
     let program = dotnet()?;
     let of_program = program.is_file().then(|| program.canonicalize().ok()).flatten().and_then(|p| p.parent().map(Path::to_path_buf));
     let own = scratchcrew_base::paths::home()?.join(".dotnet");
     let usual = ["/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"].map(PathBuf::from);
-    for root in set("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(of_program).chain([own]).chain(usual) {
+    Ok(set("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(of_program).chain([own]).chain(usual).collect())
+}
+
+/// From an installed SDK. The first installation that has the framework counts, as it is the one that
+/// builds the project.
+fn installed_pack(pack: &str, framework: &str) -> Result<Option<Reference>> {
+    for root in installations()? {
         let mut folders = files::entries(&root.join("packs").join(pack), |n| n.starts_with(&format!("{framework}.")));
         folders.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
         if let Some((folder, reference)) = folders.iter().map(|f| (f, f.join("ref").join(format!("net{framework}")))).find(|(_, r)| r.is_dir()) {

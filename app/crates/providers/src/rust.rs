@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use super::exact::{Exact, is_digest};
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -48,13 +49,56 @@ fn library(name: &str, version: &str) -> Library {
     }
 }
 
+/// The addresses of crates.io in a lock file.
+const CRATES_IO: [&str; 2] = ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"];
+/// The hosts of crates.io, with which Cargo starts the names of its folders for a registry.
+const CRATES_IO_FOLDERS: [&str; 2] = ["index.crates.io-", "github.com-"];
+
 /// One package of a lock file that comes from a registry or from git.
 #[derive(Clone)]
 struct Package {
     name: String,
     version: String,
     source: String,
+    checksum: String,
     uses: Vec<String>,
+}
+
+impl Package {
+    fn is_release(&self) -> bool {
+        CRATES_IO.contains(&self.source.as_str())
+    }
+
+    /// The commit of a package from git.
+    fn commit(&self) -> Option<&str> {
+        self.source.strip_prefix("git+")?.rsplit_once('#').map(|(_, commit)| commit)
+    }
+
+    fn exact(&self, tree: &Path) -> Exact {
+        if self.is_release() {
+            return Exact::release(&self.version);
+        }
+        let content = self.commit().unwrap_or(&self.checksum);
+        Exact::marked(&self.version, Some(content).filter(|content| is_digest(content)), &self.source, tree)
+    }
+
+    /// The folder of its sources that Cargo made on this computer.
+    fn folder(&self, cargo_home: &Path) -> Result<Option<PathBuf>> {
+        let name = format!("{}-{}", self.name, self.version);
+        if self.source.starts_with("git+") {
+            let commit: String = self.commit().unwrap_or_default().chars().take(7).collect();
+            return git_source(cargo_home, &commit, &self.name);
+        }
+        if self.is_release() {
+            return Ok(downloaded(cargo_home, "src", &name));
+        }
+        // Two registries can lie on one host, and the names of their folders do not tell them apart.
+        let is_this = |folder: &PathBuf| {
+            let archive = cargo_home.join("registry/cache").join(files::name(folder)).join(format!("{name}.crate"));
+            std::fs::read(archive).is_ok_and(|archive| Checksum::Sha256(self.checksum.clone()).fits(&archive))
+        };
+        Ok(files::entries(&cargo_home.join("registry/src"), |_| true).into_iter().find(is_this).map(|folder| folder.join(&name)).filter(|source| source.is_dir()))
+    }
 }
 
 /// The packages of the lock files. Packages without a source are part of the repository, or a path
@@ -65,7 +109,7 @@ fn locked(tree: &Path) -> Result<Vec<Package>> {
         for package in files::toml(&lock).get("package").and_then(Value::as_array).into_iter().flatten() {
             let field = |name: &str| package.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
             let uses = package.get("dependencies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-            let package = Package { name: field("name"), version: field("version"), source: field("source"), uses };
+            let package = Package { name: field("name"), version: field("version"), source: field("source"), checksum: field("checksum"), uses };
             if !package.source.is_empty() && safe(&package.name) && safe(&package.version) {
                 found.push(package);
             }
@@ -111,21 +155,18 @@ fn git_source(cargo_home: &Path, commit: &str, name: &str) -> Result<Option<Path
     Ok(None)
 }
 
-/// The folder or the archive of a crate version that Cargo downloaded.
+/// The folder or the archive of a crate version of crates.io that Cargo downloaded. A project can
+/// replace crates.io by a mirror, whose folder has another name, so the other folders count last.
 fn downloaded(cargo_home: &Path, kind: &str, name: &str) -> Option<PathBuf> {
-    files::entries(&cargo_home.join("registry").join(kind), |_| true).iter().map(|r| r.join(name)).find(|p| p.exists())
+    let mut registries = files::entries(&cargo_home.join("registry").join(kind), |_| true);
+    registries.sort_by_key(|registry| !CRATES_IO_FOLDERS.iter().any(|host| files::name(registry).starts_with(host)));
+    registries.iter().map(|r| r.join(name)).find(|p| p.exists())
 }
 
-fn library_of(package: &Package, direct: bool, near: Option<&str>, seen: &Seen) -> Result<Library> {
-    let (cargo_home, mut version) = (cargo_home()?, package.version.clone());
-    let source = if package.source.starts_with("git+") {
-        let commit: String = package.source.rsplit('#').next().unwrap_or_default().chars().take(7).collect();
-        version = format!("{version}-git-{commit}");
-        git_source(&cargo_home, &commit, &package.name)?
-    } else {
-        downloaded(&cargo_home, "src", &format!("{}-{version}", package.name))
-    };
-    let mut library = Library { direct, source, near: near.map(String::from), ..library(&package.name, &version) };
+fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, seen: &Seen) -> Result<Library> {
+    let Exact { version, of_tree } = package.exact(tree);
+    let source = package.folder(&cargo_home()?)?;
+    let mut library = Library { direct, source, of_tree, near: near.map(String::from), ..library(&package.name, &version) };
     if library.source.is_none() {
         seen.reach(package, &mut library)?;
     }
@@ -417,7 +458,7 @@ impl Provider for Rust {
         let seen = Seen::of(at)?;
         let mut found = vec![standard_library(&at.tree)?];
         for package in locked(&at.tree)?.iter().filter(|p| !own.contains(&p.name)) {
-            found.push(library_of(package, named.contains(&package.name), None, &seen)?);
+            found.push(library_of(&at.tree, package, named.contains(&package.name), None, &seen)?);
         }
         Ok(found)
     }
@@ -435,7 +476,7 @@ impl Provider for Rust {
                 if let Some(used) = packages.iter().find(|p| p.name == name && (version.is_empty() || p.version == version))
                     && told.insert(&used.name)
                 {
-                    found.push(library_of(used, false, Some(&package.name), &seen)?);
+                    found.push(library_of(&at.tree, used, false, Some(&package.name), &seen)?);
                 }
             }
         }
@@ -460,13 +501,20 @@ impl Provider for Rust {
     /// From the folders of Cargo, else from crates.io. The name is `name` or `name@version`.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = at_version(name);
-        if !safe(name) || version.or(pinned).is_some_and(|v| !safe(v)) {
+        if !safe(name) {
             return Ok(None);
         }
-        let version = match version.or(pinned) {
-            Some(version) => Some(version.to_string()),
-            None => locked(&at.tree)?.into_iter().filter(|p| p.name == name && p.source.starts_with("registry+")).map(|p| p.version).max_by_key(|v| numbers(v)),
-        };
+        let version = version.or(pinned);
+        let mut packages = locked(&at.tree)?;
+        packages.retain(|p| p.name == name && version.is_none_or(|v| v == p.version || v == p.exact(&at.tree).version));
+        let package = packages.into_iter().max_by_key(|p| numbers(&p.version));
+        if let Some(package) = package.as_ref().filter(|p| !p.is_release()) {
+            return library_of(&at.tree, package, false, None, &Seen::saved(at)).map(Some);
+        }
+        if version.is_some_and(|v| !safe(v)) {
+            return Ok(None);
+        }
+        let version = version.map(String::from).or(package.map(|p| p.version));
         let (cargo_home, cache) = (cargo_home()?, at.cache.join("crates"));
         if let Some(version) = &version {
             let folder = format!("{name}-{version}");

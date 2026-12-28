@@ -408,7 +408,7 @@ fn rust_gets_a_crate_from_the_registry() {
     assert_eq!(answer.one()["version"], "1.0.0");
     assert_eq!(answer.read("src/lib.rs"), "// 1.0.0");
     // The lock file decides the version.
-    tree.file("Cargo.lock", "[[package]]\nname = \"demo\"\nversion = \"0.9.0\"\nsource = \"registry+x\"\n");
+    tree.file("Cargo.lock", "[[package]]\nname = \"demo\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n");
     assert_eq!(resolve("rust", &tree, &cache, &["demo"], &environment).read("src/lib.rs"), "// 0.9.0");
     // A crate that Cargo has unpacked already needs no download.
     cargo.file("registry/src/index-1/demo-0.8.0/src/lib.rs", "// local");

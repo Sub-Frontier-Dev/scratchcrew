@@ -1,6 +1,6 @@
 //! The room of a worker that writes: a folder of its own in the cache of scratchcrew, with the /tmp of its
-//! commands, their home folder, their /var/tmp, a folder for podman and the own caches of the tools
-//! of `OWN_CACHES` (`own_cache`), and the folders of the cache that the commands of all workers
+//! commands, their home folder, their /var/tmp, a folder for podman, the own caches of the tools
+//! of `OWN_CACHES` (`own_cache`) and the own packages of NuGet (`nuget`), and the folders of the cache that the commands of all workers
 //! write. This module owns their layout, the lists of the caches and the variables that the
 //! commands get.
 
@@ -14,7 +14,7 @@ use crate::own_cache::{OwnCache, Seeds};
 
 /// The variables of the build tools that point a shared download cache into the folder `workers`,
 /// each with its folder there.
-const CACHES: [(&str, &str); 8] = [
+const CACHES: [(&str, &str); 7] = [
     ("npm_config_cache", "npm"),
     ("npm_config_store_dir", "pnpm"),
     ("YARN_CACHE_FOLDER", "yarn"),
@@ -22,7 +22,6 @@ const CACHES: [(&str, &str); 8] = [
     ("UV_CACHE_DIR", "uv"),
     ("GOMODCACHE", "go/mod"),
     ("GOCACHE", "go/build"),
-    ("NUGET_PACKAGES", "nuget"),
 ];
 
 /// The caches that each worker keeps on its own, filled from a snapshot (`own_cache`). Gradle asks
@@ -160,7 +159,9 @@ impl Room {
             return Room::make(folders, home, work);
         }
         let layout = Layout::new(&folders.root);
-        for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.maven(), folders.kotlin(), kotlin_of_user(home)] {
+        // NuGet refuses a fallback folder that is missing.
+        let nuget = crate::nuget::shared(&folders.workers());
+        for folder in [layout.state(), layout.shared(), folders.workers().join("gradle"), folders.maven(), nuget, folders.kotlin(), kotlin_of_user(home)] {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
         Room::bare(folders, work)
@@ -272,6 +273,7 @@ impl Room {
         ];
         vars.extend(CACHES.iter().map(|(name, folder)| (name.to_string(), workers.join(folder).display().to_string())));
         let with = |name: &str, option: String| (name.to_string(), format!("{} {option}", inherited(name).unwrap_or_default()));
+        vars.extend(crate::nuget::variables(&self.tmp, &workers));
         vars.push(with("MAVEN_ARGS", self.maven_options(&folders.maven())));
         // The daemons of Gradle belong to each worker too: "gradle --stop" of one worker stops only
         // the daemons of that worker. The commands see the room only at /tmp.
@@ -300,6 +302,10 @@ impl Room {
             if let Err(e) = folders.seeds(cache).give_back(&cache.home(&room.tmp), taken) {
                 eprintln!("scratchcrew: the {} cache of {} is no snapshot for the next workers: {e:#}", cache.name, room.folder().display());
             }
+        }
+        // A failure loses only the downloads of this worker for the next ones.
+        if let Err(e) = crate::nuget::give_back(&crate::nuget::own(&room.tmp), &crate::nuget::shared(&folders.workers())) {
+            eprintln!("scratchcrew: the NuGet packages of {} stay with it: {e:#}", room.folder().display());
         }
         // What the builds of the room installed in the shared repository of Maven goes with it. A
         // command can write there, so a link in place of a folder stays.
@@ -384,7 +390,14 @@ pub(crate) mod tests {
         assert!(room.tmp.is_dir() && room.folder().parent() == Some(folders.rooms().as_path()));
         assert!(room.folder().file_name().unwrap().to_string_lossy().starts_with("coder-x."));
         assert_eq!(std::fs::metadata(room.folder()).unwrap().permissions().mode() & 0o777, 0o700, "only the user enters a room");
-        for made in [root.join("cache/state"), root.join("cache/shared"), folders.workers().join("gradle"), folders.kotlin(), home.join(".local/share/kotlin")] {
+        for made in [
+            root.join("cache/state"),
+            root.join("cache/shared"),
+            folders.workers().join("gradle"),
+            folders.workers().join("nuget"),
+            folders.kotlin(),
+            home.join(".local/share/kotlin"),
+        ] {
             assert!(made.is_dir(), "{}", made.display());
         }
         let vars: BTreeMap<String, String> = room.variables(&folders, &home, |name| (name == "GRADLE_OPTS").then(|| "-Xmx1g".to_string())).into_iter().collect();
@@ -408,6 +421,16 @@ pub(crate) mod tests {
                  -Daether.lrm.enhanced.split=true -Daether.lrm.enhanced.remotePrefix=. -Daether.lrm.enhanced.localPrefix=installed/{id}"
             )
         );
+        // NuGet writes into a folder of the room and only reads the folder that all workers share.
+        assert_eq!(vars["NUGET_PACKAGES"], format!("{}/nuget-packages", room.tmp.display()));
+        assert_eq!(vars["NUGET_FALLBACK_PACKAGES"], format!("{cache}/workers/nuget"));
+        let package = |source: &str| {
+            let folder = room.tmp.join("nuget-packages").join(source).join("1.0.0");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(".nupkg.metadata"), format!(r#"{{"version": 2, "source": "{source}://feed/index.json"}}"#)).unwrap();
+        };
+        package("https");
+        package("file");
         let beside = root.join("cache/elsewhere/tmp");
         std::fs::create_dir_all(&beside).unwrap();
         std::os::unix::fs::symlink(room.folder(), folders.rooms().join("to-room")).unwrap();
@@ -426,6 +449,8 @@ pub(crate) mod tests {
         std::fs::write(jar(&room.tmp), "jar").unwrap();
         Room::remove(&folders, &room.tmp).unwrap();
         assert!(!room.folder().exists());
+        // The package that the room downloaded stays for the next workers. The one of a folder went with the room.
+        assert!(folders.workers().join("nuget/https/1.0.0/.nupkg.metadata").is_file() && !folders.workers().join("nuget/file").exists());
         let next = Room::make(&folders, &home, Path::new("/w/coder-y")).unwrap();
         assert_eq!(std::fs::read_to_string(jar(&next.tmp)).unwrap(), "jar");
         Room::remove(&folders, &next.tmp).unwrap();

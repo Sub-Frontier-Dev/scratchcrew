@@ -168,6 +168,7 @@ fn go_uses_go_mod_and_the_module_cache() {
 fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     let (project, packages, kit, tools) =
         (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    let shared = Folder::new("scratchcrew-providers");
     project.file("App/App.csproj", "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Json.Lib\" Version=\"13.0.1\" /></ItemGroup></Project>");
     // A decompiler that writes the namespace Json.Lib in nested folders, as --nested-directories asks.
     let ilspy = tools.program(
@@ -186,7 +187,7 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     }
     // Json.Lib uses Dep.Lib. Meta.Pack has no code of its own, only the package Assert.Lib.
     let assets = serde_json::json!({
-        "packageFolders": {packages.0.to_str().unwrap(): {}},
+        "packageFolders": {packages.0.to_str().unwrap(): {}, shared.0.to_str().unwrap(): {}},
         "targets": {"net8.0": {
             "Json.Lib/13.0.1": {"type": "package", "compile": {"lib/net6.0/Json.Lib.dll": {}}, "dependencies": {"Dep.Lib": "2.0.0"}},
             "Dep.Lib/2.0.0": {"type": "package", "compile": {"lib/net6.0/Dep.Lib.dll": {}}},
@@ -206,13 +207,36 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     let related = provider_call("dotnet", "related", &project, &environment);
     assert_eq!((&one(&related, "Dep.Lib")["near"], &one(&related, "Dep.Lib")["direct"]), (&"Json.Lib".into(), &false.into()));
     assert!(related.iter().all(|l| l["name"] != "Json.Lib" && l["name"] != "Assert.Lib"), "only libraries next to the direct ones: {related:?}");
+    // The key holds the file below a packages folder, and the folders of the restore.
     let key = package["fetch"].as_str().unwrap();
-    assert!(key.contains(dll.to_str().unwrap()), "{key}");
-    let out = Folder::new("scratchcrew-providers");
-    assert!(Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "dotnet", "fetch", key]).arg(&out.0).env("SCRATCHCREW_ILSPY", &ilspy).status().unwrap().success());
+    let mut folders = [packages.0.clone(), shared.0.clone()];
+    folders.sort();
+    assert_eq!(serde_json::from_str::<Value>(key).unwrap(), serde_json::json!({"folders": folders, "files": ["json.lib/13.0.1/lib/net6.0/Json.Lib.dll"]}));
+    let fetch = |key: &str| {
+        let out = Folder::new("scratchcrew-providers");
+        let done = Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "dotnet", "fetch", key]).arg(&out.0).env("SCRATCHCREW_ILSPY", &ilspy).output().unwrap();
+        let args = std::fs::read_to_string(tools.0.join("args")).unwrap_or_default();
+        (done.status.success(), out, args.lines().last().unwrap_or_default().to_string(), String::from_utf8_lossy(&done.stderr).into_owned())
+    };
+    let (worked, out, args, _) = fetch(key);
     // The namespace folders lie at the top of the copy, as the packages of Java do.
-    assert!(out.0.join("Json/Lib/FromDll.cs").is_file());
-    assert!(std::fs::read_to_string(tools.0.join("args")).unwrap().contains("--nested-directories"));
+    assert!(worked && out.0.join("Json/Lib/FromDll.cs").is_file());
+    assert!(args.contains("--nested-directories") && args.ends_with(dll.to_str().unwrap()), "{args}");
+    // An older scratchcrew wrote the key as a list of paths.
+    let (worked, _, args, _) = fetch(&serde_json::json!([dll]).to_string());
+    assert!(worked && args.ends_with(dll.to_str().unwrap()), "{args}");
+    // The package moves to the folder that the workers share when its worker ends. The same key
+    // and the same file of the restore find it there.
+    let moved = shared.0.join("json.lib/13.0.1");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(packages.0.join("json.lib/13.0.1"), &moved).unwrap();
+    let (worked, _, args, _) = fetch(key);
+    assert!(worked && args.ends_with(moved.join("lib/net6.0/Json.Lib.dll").to_str().unwrap()), "{args}");
+    assert_eq!(one(&provider("dotnet", &project, &environment), "Json.Lib")["fetch"], key);
+    // A package that is nowhere fails with a reason, and starts no decompiler.
+    std::fs::remove_dir_all(&moved).unwrap();
+    let (worked, _, after, said) = fetch(key);
+    assert!(!worked && after == args && said.contains("the compiled files of the library are gone"), "{said}");
 }
 
 /// The rules of the dotnet provider for the shapes of real projects: a failed restore, a

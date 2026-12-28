@@ -81,8 +81,19 @@ repository=$(sed -n 's/^MAVEN_ARGS=.*-Dmaven.repo.local=\([^ ]*\).*/\1/p' <<<"$r
 installed=$(sed -n 's/^MAVEN_ARGS=.*-Daether.enhancedLocalRepository.localPrefix=\([^ ]*\).*/\1/p' <<<"$room_env")
 [ "$repository" = "$fake/.cache/scratchcrew/workers/m2" ] && [[ $installed == installed/?* ]] || fail "what Maven installs has no folder of the room: $room_env"
 mkdir -p "$repository/$installed/g/a"
+# NuGet writes its packages into a folder of the room and only reads the folder that the workers
+# share. A package that the room downloaded from a site moves there when the room goes, and a
+# package of a folder goes with the room.
+packages=$(sed -n 's/^NUGET_PACKAGES=//p' <<<"$room_env")
+shared=$(sed -n 's/^NUGET_FALLBACK_PACKAGES=//p' <<<"$room_env")
+[ "$packages" = "$made/nuget-packages" ] && [ "$shared" = "$fake/.cache/scratchcrew/workers/nuget" ] && [ -d "$shared" ] ||
+  fail "NuGet has no packages folder of the room beside the shared one: $room_env"
+mkdir -p "$packages/from.site/1.0.0" "$packages/from.folder/1.0.0"
+echo '{"version": 2, "source": "https://api.nuget.org/v3/index.json"}' >"$packages/from.site/1.0.0/.nupkg.metadata"
+echo "{\"version\": 2, \"source\": \"$fake/work/feed\"}" >"$packages/from.folder/1.0.0/.nupkg.metadata"
 room_scratchcrew remove "$made"
 [ ! -e "$made" ] || fail "a room stays after its removal: $made"
+[ -f "$shared/from.site/1.0.0/.nupkg.metadata" ] && [ ! -e "$shared/from.folder" ] || fail "the shared NuGet folder holds the wrong packages: $(ls "$shared")"
 registry=$(sed -n 's/^GRADLE_OPTS=.*-Dorg.gradle.daemon.registry.base=//p' <<<"$room_env")
 [[ $registry == /tmp/* ]] || fail "the registry of Gradle daemons is not in the /tmp of the worker: $room_env"
 out=$(box writes "mkdir -p '$registry' && echo registry-made" SCRATCHCREW_SANDBOX_HOME=0)
@@ -99,6 +110,9 @@ out=$(box writes "for r in '$repository' /tmp/m2 m2-in-work; do mkdir -p \$r/$ow
 [ "$(grep -c '^made-' <<<"$out")" = 3 ] || fail "a command cannot write what Maven installs: $out"
 [ -d "$repository/$own/g/a" ] || fail "what Maven installs is not in the folder of its room in the repository"
 rm -rf "$fake/work/m2-in-work"
+own_packages=$(sed -n 's/^NUGET_PACKAGES=//p' <<<"$own_env")
+out=$(box writes "mkdir -p '$own_packages/own.package/1.0.0' && ls '$shared/from.site' && echo nuget-ok")
+grep -q nuget-ok <<<"$out" && [ -d "$tmp/nuget-packages/own.package" ] || fail "a command cannot write its NuGet packages or read the shared ones: $out"
 # TMPDIR of the room names its tmp at its own place, which the sandbox shows too: a temporary folder
 # has a path that a service outside the sandbox finds, and /tmp holds the same folder.
 grep -qx "TMPDIR=$tmp" <<<"$(room_scratchcrew env "$tmp" -- env)" || fail "TMPDIR is not the tmp of the room"

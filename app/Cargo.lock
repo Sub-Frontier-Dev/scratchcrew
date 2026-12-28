@@ -2903,6 +2903,7 @@ dependencies = [
  "scratchcrew-base",
  "scratchcrew-config",
  "scratchcrew-testing",
+ "serde",
  "serde_json",
  "tokio",
  "url",

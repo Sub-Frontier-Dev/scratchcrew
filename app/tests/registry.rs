@@ -466,13 +466,35 @@ fn dotnet_gets_a_package_from_nuget() {
     // The newest stable version, and the libraries for the framework of the project.
     let answer = resolve("dotnet", &tree, &cache, &["Demo.Lib"], &environment);
     assert_eq!(answer.one()["version"], "1.0.0");
-    let dlls: Vec<String> = serde_json::from_str(answer.one()["fetch"].as_str().unwrap()).unwrap();
-    assert!(dlls.len() == 1 && dlls[0].ends_with("lib/net6.0/Demo.Lib.dll"), "{dlls:?}");
+    let key: Value = serde_json::from_str(answer.one()["fetch"].as_str().unwrap()).unwrap();
+    let dlls = key["files"].as_array().unwrap();
+    assert!(
+        dlls.len() == 1 && dlls[0].as_str().unwrap().ends_with("lib/net6.0/Demo.Lib.dll") && dlls[0].as_str().unwrap().starts_with('/'),
+        "the copy of the provider stays at its place: {key}"
+    );
     // A source package gives its source files.
     let answer = resolve("dotnet", &tree, &cache, &["Source.Only/1.0.0"], &environment);
     assert_eq!(answer.read("contentFiles/cs/any/Helper.cs"), "class Helper {}");
     let answer = resolve("dotnet", &tree, &cache, &["Absent.Package"], &environment);
     assert!(!answer.ok && answer.errors.contains("nuget.org has no package Absent.Package"), "{}", answer.errors);
+
+    // An installed package counts before nuget.org, also one in a fallback folder of NuGet. Its
+    // files are paths below a packages folder, because a package can move between the folders.
+    let shared = Folder::new("scratchcrew-registry");
+    shared.file("inst.lib/3.0.0/lib/net8.0/Inst.Lib.dll", "dll");
+    let fallback = format!("/no/such/folder;{}", shared.0.display());
+    let with_fallback = [environment[0], environment[1], environment[2], ("NUGET_FALLBACK_PACKAGES", fallback.as_str())];
+    let answer = resolve("dotnet", &tree, &cache, &["Inst.Lib/3.0.0"], &with_fallback);
+    let key: Value = serde_json::from_str(answer.one()["fetch"].as_str().unwrap()).unwrap();
+    assert_eq!(key, serde_json::json!({"folders": [folder, "/no/such/folder", shared.0], "files": ["inst.lib/3.0.0/lib/net8.0/Inst.Lib.dll"]}));
+    // The index reads a source package where it lies. The packages folder of a worker goes away
+    // with the worker, so there the copy of nuget.org counts, and elsewhere the installed one.
+    packages.file("source.only/1.0.0/contentFiles/cs/any/Helper.cs", "class Installed {}");
+    let answer = resolve("dotnet", &tree, &cache, &["Source.Only/1.0.0"], &environment);
+    assert_eq!(answer.read("contentFiles/cs/any/Helper.cs"), "class Installed {}");
+    let of_worker = [environment[0], environment[1], environment[2], ("SCRATCHCREW_TMP", folder.as_str())];
+    let answer = resolve("dotnet", &tree, &cache, &["Source.Only/1.0.0"], &of_worker);
+    assert_eq!(answer.read("contentFiles/cs/any/Helper.cs"), "class Helper {}");
 }
 
 /// A project that targets an older .NET than the SDK has gets the reference pack of its framework

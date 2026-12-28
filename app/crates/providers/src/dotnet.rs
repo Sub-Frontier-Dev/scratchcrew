@@ -42,9 +42,70 @@ fn decompiler() -> Result<Option<PathBuf>> {
     Ok(set("SCRATCHCREW_ILSPY").map(PathBuf::from).or_else(|| tool::which("ilspycmd")).or(own.is_file().then_some(own)))
 }
 
-/// The folder where NuGet keeps its packages.
-fn package_folder() -> Result<PathBuf> {
-    Ok(set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".nuget/packages")))
+/// The folders where NuGet keeps its packages: the one that it writes, then its fallback folders,
+/// which it only reads.
+fn package_folders() -> Result<Vec<PathBuf>> {
+    let own = set("NUGET_PACKAGES").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".nuget/packages"));
+    let fallback = set("NUGET_FALLBACK_PACKAGES").unwrap_or_default();
+    Ok(std::iter::once(own).chain(fallback.split(';').filter(|folder| !folder.is_empty()).map(PathBuf::from)).collect())
+}
+
+/// True for a folder in the temporary folder of this call, which goes away with the call. The
+/// packages folder of a worker is such a folder.
+fn is_temporary(folder: &Path) -> bool {
+    set("SCRATCHCREW_TMP").is_some_and(|tmp| folder.starts_with(tmp))
+}
+
+/// The compiled files of a library. A package that a worker downloaded moves from the packages
+/// folder of that worker to the one that all workers share, with the same path below the folder.
+/// So a file of a package is a path below a packages folder, with the folders that can hold it.
+/// A path from the root, such as a file of an SDK, stands for itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written")]
+struct Dlls {
+    folders: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+/// An older scratchcrew wrote the files as a list of paths from the root.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Paths(Vec<PathBuf>),
+    Below { folders: Vec<PathBuf>, files: Vec<PathBuf> },
+}
+
+impl From<Written> for Dlls {
+    fn from(written: Written) -> Dlls {
+        match written {
+            Written::Paths(files) => Dlls::fixed(files),
+            Written::Below { folders, files } => Dlls { folders, files },
+        }
+    }
+}
+
+impl Dlls {
+    /// Files at a place that stays.
+    fn fixed(files: Vec<PathBuf>) -> Dlls {
+        Dlls { folders: Vec::new(), files }
+    }
+
+    /// The files of a package that lie in `folder`, which is a folder below one of `folders`.
+    /// None if it is below none of them.
+    fn below(folders: Vec<PathBuf>, folder: &Path, files: &[PathBuf]) -> Option<Dlls> {
+        let root = folders.iter().find(|root| folder.starts_with(root))?;
+        let files = files.iter().map(|file| file.strip_prefix(root).map(Path::to_path_buf)).collect::<Result<_, _>>().ok()?;
+        Some(Dlls { folders, files })
+    }
+
+    /// The place of each file now. A file that is nowhere is left out.
+    fn present(&self) -> Vec<PathBuf> {
+        let place = |file: &PathBuf| match file.is_absolute() {
+            true => Some(file.clone()).filter(|file| file.is_file()),
+            false => self.folders.iter().map(|folder| folder.join(file)).find(|path| path.is_file()),
+        };
+        self.files.iter().filter_map(place).collect()
+    }
 }
 
 fn nuget() -> Address {
@@ -92,7 +153,7 @@ struct Package {
     name: String,
     version: String,
     direct: bool,
-    dlls: Vec<PathBuf>,
+    dlls: Dlls,
     #[serde(default)]
     uses: BTreeSet<String>,
 }
@@ -159,9 +220,8 @@ fn restored(root: &Path) -> Result<Vec<Package>> {
         for (key, target) in assets.newest_target().into_iter().flatten().filter(|(_, t)| t.is_package()) {
             let (name, version) = key.split_once('/').unwrap_or((key, ""));
             let below = assets.libraries.get(key).and_then(|l| l.path.clone()).unwrap_or(key.to_lowercase());
-            let mut dlls: Vec<PathBuf> = assets.package_folders.keys().flat_map(|f| target.libraries().map(|dll| f.join(&below).join(dll))).filter(|p| p.is_file()).collect();
-            dlls.sort();
-            if dlls.is_empty() {
+            let dlls = Dlls { folders: assets.package_folders.keys().cloned().collect(), files: target.libraries().map(|dll| Path::new(&below).join(dll)).collect() };
+            if dlls.present().is_empty() {
                 continue;
             }
             let package =
@@ -287,7 +347,7 @@ fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
 
 /// A library whose sources the decompiler writes. It writes C#, whose files import the namespace of
 /// their folder.
-fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
+fn decompiled(entry: Library, dlls: &Dlls) -> Result<Library> {
     if decompiler()?.is_none() {
         return Ok(Library { missing: Some("no decompiler".into()), download: Some("install it: dotnet tool install -g ilspycmd".into()), ..entry });
     }
@@ -365,7 +425,7 @@ impl Provider for Dotnet {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(vec![package_folder()?])
+        package_folders()
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -382,7 +442,7 @@ impl Provider for Dotnet {
                 for (name, pack) in packs.into_iter().take(if web { 2 } else { 1 }) {
                     let downloaded = || downloaded_pack(pack, &framework, at).inspect_err(|e| eprintln!("cannot get {pack} {framework} from NuGet: {e:#}")).ok().flatten();
                     found.push(match installed_pack(pack, &framework)?.or_else(downloaded) {
-                        Some(reference) => decompiled(standard(name, &reference.version), &reference.dlls)?,
+                        Some(reference) => decompiled(standard(name, &reference.version), &Dlls::fixed(reference.dlls))?,
                         None => {
                             let why = format!("the project targets net{framework}, and its reference pack is not here");
                             let download =
@@ -435,14 +495,14 @@ impl Provider for Dotnet {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Vec<PathBuf>>(key).ok()).and_then(|dlls| dlls.into_iter().next());
+        let dll = library.fetch.as_deref().and_then(|key| serde_json::from_str::<Dlls>(key).ok()).and_then(|dlls| dlls.present().into_iter().next());
         // The folder of a package has its description at the top: `name/version/name.nuspec`.
         // Without the decompiler a library has no files to read, and the package is still there.
-        let package = package_folder()?.join(library.name.to_lowercase()).join(library.version.to_lowercase());
+        let packages = package_folders()?.into_iter().map(|folder| folder.join(library.name.to_lowercase()).join(library.version.to_lowercase()));
         // One from nuget.org lies in the cache of this provider.
         let own = at.cache.join("nuget").join(format!("{}.{}", library.name.to_lowercase(), library.version.to_lowercase()));
-        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain([package.as_path(), own.as_path()]);
-        let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
+        let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).map(Path::to_path_buf).chain(packages).chain([own]);
+        let description = folders.into_iter().find_map(|f| files::entries(&f, |n| n.ends_with(".nuspec")).into_iter().next());
         let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
         let Some(package) = xml::parse(&text) else { return Ok(Origin::default()) };
         let repository = xml::all(package.root_element(), "metadata/repository").first().and_then(|r| r.attribute("url")).map(String::from);
@@ -478,15 +538,21 @@ impl Provider for Dotnet {
             },
         };
         let number = version.to_lowercase();
-        let installed = package_folder()?.join(&lower).join(&number);
-        let folder = match installed.is_dir() {
-            true => installed,
-            false => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
+        // A source package ships its code as files for the project.
+        let code = |folder: &Path| -> Vec<PathBuf> {
+            let parts: Vec<PathBuf> = ["contentFiles", "src"].into_iter().map(PathBuf::from).filter(|p| folder.join(p).is_dir()).collect();
+            if parts.iter().any(|p| has_code(&folder.join(p))) { parts } else { Vec::new() }
+        };
+        let folders = package_folders()?;
+        // The index reads the code of a source package where it lies, so its folder must stay.
+        let installed = folders.iter().map(|folder| folder.join(&lower).join(&number)).find(|package| package.is_dir() && !(is_temporary(package) && !code(package).is_empty()));
+        let folder = match installed {
+            Some(installed) => installed,
+            None => package(&lower, &number, &at.cache.join("nuget"))?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?,
         };
         let entry = entry("nuget", name, &version);
-        // A source package ships its code as files for the project.
-        let parts: Vec<PathBuf> = ["contentFiles", "src"].into_iter().map(PathBuf::from).filter(|p| folder.join(p).is_dir()).collect();
-        if parts.iter().any(|p| has_code(&folder.join(p))) {
+        let parts = code(&folder);
+        if !parts.is_empty() {
             return Ok(Some(Library { source: Some(folder), parts, include: strings(&[".cs"]), ..entry }));
         }
         let framework = if projects.is_empty() { None } else { frameworks(&at.tree, &projects)?.0 };
@@ -494,14 +560,17 @@ impl Provider for Dotnet {
         if dlls.is_empty() {
             bail!("the package {name} {version} has no compiled libraries and no source files");
         }
-        decompiled(entry, &dlls).map(Some)
+        decompiled(entry, &Dlls::below(folders, &folder, &dlls).unwrap_or_else(|| Dlls::fixed(dlls))).map(Some)
     }
 
     /// All libraries of a package share one folder of nested namespace folders, as the packages of Java
     /// do: a file `Newtonsoft/Json/JsonConvert.cs` names the type `Newtonsoft.Json.JsonConvert`.
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {
         let program = decompiler()?.context("there is no ilspycmd")?;
-        let dlls: Vec<PathBuf> = serde_json::from_str(key).context("the key is no list of libraries")?;
+        let dlls = serde_json::from_str::<Dlls>(key).context("the key is no list of libraries")?.present();
+        if dlls.is_empty() {
+            bail!("the compiled files of the library are gone. Build the list of libraries again");
+        }
         let mut failed = Vec::new();
         for dll in &dlls {
             let mut command = Command::new(&program);

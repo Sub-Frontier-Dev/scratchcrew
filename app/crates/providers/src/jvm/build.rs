@@ -14,7 +14,8 @@ use crate::{Place, build_failure, files, set, tool, xml};
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "2";
+const FORMAT: &str = "3";
+
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Coordinate {
@@ -57,10 +58,20 @@ pub(crate) struct Artifact {
     pub at: Coordinate,
     #[serde(default)]
     pub direct: bool,
+    /// The archives lie in a store of the build tool, or in the work tree. A path in the work tree is
+    /// relative, because all work trees of a repository read the saved build.
     #[serde(default, deserialize_with = "not_empty")]
     pub sources: Option<PathBuf>,
     #[serde(default, deserialize_with = "not_empty")]
     pub binary: Option<PathBuf>,
+}
+
+impl Artifact {
+    /// Makes a path in `folder`, where the build ran, relative.
+    fn relative_to(self, folder: &Path) -> Artifact {
+        let relative = |path: PathBuf| path.strip_prefix(folder).map(Path::to_path_buf).unwrap_or(path);
+        Artifact { sources: self.sources.map(relative), binary: self.binary.map(relative), ..self }
+    }
 }
 
 fn not_empty<'a, D: Deserializer<'a>>(from: D) -> Result<Option<PathBuf>, D::Error> {
@@ -136,7 +147,7 @@ impl Build {
     /// True if a new build would tell the same: same build files, the archives are still there,
     /// and no build with downloads can tell more. `closed`: the way to the web is closed now.
     pub(crate) fn is_current(&self, root: &Path, closed: bool) -> Result<bool> {
-        Ok((closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| p.is_file()))
+        Ok((closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
     }
 
     /// How the last build of the build files of `folder` failed, if that failure still counts while
@@ -161,7 +172,10 @@ impl Build {
             Tool::Gradle => gradle(folder, &at.state, offline)?,
             Tool::Maven => maven(folder, &at.state, offline)?,
         };
-        let build = Build { stamp, offline, ..made };
+        // A build tool can name the folder without the links in its path.
+        let real = folder.canonicalize().with_context(|| format!("cannot read {}", folder.display()))?;
+        let libraries = made.libraries.into_iter().map(|library| library.relative_to(folder).relative_to(&real)).collect();
+        let build = Build { stamp, offline, libraries, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
         build_failure::clear(&at.state)?;

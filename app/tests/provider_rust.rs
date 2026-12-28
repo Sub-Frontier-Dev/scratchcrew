@@ -65,6 +65,32 @@ fn a_crate_that_is_no_release_of_crates_io_has_a_version_and_a_folder_of_its_own
     assert!(list.iter().find(|l| l["name"] == "lib").unwrap()["missing"].is_string(), "{list:?}");
 }
 
+/// Cargo has a folder for each registry. That of a mirror of crates.io has the archives of crates.io.
+#[test]
+fn a_release_of_crates_io_comes_from_no_folder_of_another_registry() {
+    for (why, folders, found) in [
+        ("another registry alone", vec![("a.example-1", "theirs")], None),
+        ("a registry whose index lies on the host of the old index", vec![("github.com-2", "theirs")], None),
+        ("a mirror beside another registry", vec![("a.example-1", "theirs"), ("mirror.example-1", "ours")], Some("mirror.example-1")),
+        ("the old folder of crates.io", vec![("github.com-1", "ours"), ("github.com-2", "theirs")], Some("github.com-1")),
+        ("crates.io itself", vec![("a.example-1", "ours"), ("index.crates.io-1", "ours")], Some("index.crates.io-1")),
+    ] {
+        let cargo = folder();
+        for (registry, archive) in folders {
+            cargo.file(&format!("registry/cache/{registry}/lib-1.0.0.crate"), archive);
+            cargo.file(&format!("registry/src/{registry}/lib-1.0.0/src/lib.rs"), archive);
+        }
+        let tree = locked(CRATES_IO, OURS);
+        let place = found.map(|registry| cargo.0.join(format!("registry/src/{registry}/lib-1.0.0")));
+        let list = call(&tree, &cargo, &["list"]);
+        let library = list.iter().find(|l| l["name"] == "lib").unwrap();
+        assert_eq!((library["version"].as_str(), library["source"].as_str().map(Path::new)), (Some("1.0.0"), place.as_deref()), "{why}");
+        if place.is_some() {
+            assert_eq!(call(&tree, &cargo, &["resolve", "lib"])[0]["source"], library["source"], "{why}");
+        }
+    }
+}
+
 #[test]
 fn a_registry_without_a_checksum_in_the_lock_file_gives_a_crate_of_its_work_tree() {
     let cargo = folder();

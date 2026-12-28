@@ -50,8 +50,8 @@ fn rust_uses_the_lock_file_and_the_pinned_toolchain() {
         "Cargo.lock",
         "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n[[package]]\nname = \"real\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\ndependencies = [\"deep 0.4.0\", \"gone\"]\n[[package]]\nname = \"deep\"\nversion = \"0.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n[[package]]\nname = \"gone\"\nversion = \"2.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
     );
-    cargo.file("registry/src/index/real-1.2.3/src/lib.rs", "");
-    cargo.file("registry/src/index/deep-0.4.0/src/lib.rs", "");
+    cargo.file("registry/src/index.crates.io-1/real-1.2.3/src/lib.rs", "");
+    cargo.file("registry/src/index.crates.io-1/deep-0.4.0/src/lib.rs", "");
     project.file("rust-toolchain.toml", "[toolchain]\nchannel = \"1.9.0\"\n");
     let homes = [("CARGO_HOME", cargo.0.as_path()), ("RUSTUP_HOME", rustup.0.as_path())];
     let lines = provider("rust", &project, &homes);

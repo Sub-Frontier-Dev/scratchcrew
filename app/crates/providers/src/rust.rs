@@ -51,8 +51,9 @@ fn library(name: &str, version: &str) -> Library {
 
 /// The addresses of crates.io in a lock file.
 const CRATES_IO: [&str; 2] = ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"];
-/// The hosts of crates.io, with which Cargo starts the names of its folders for a registry.
-const CRATES_IO_FOLDERS: [&str; 2] = ["index.crates.io-", "github.com-"];
+/// The start of the name of the folder that Cargo has for crates.io. Older versions name it after the host
+/// `github.com`, where the index of another registry can lie too.
+const CRATES_IO_FOLDER: &str = "index.crates.io-";
 
 /// One package of a lock file that comes from a registry or from git.
 #[derive(Clone)]
@@ -89,15 +90,12 @@ impl Package {
             let commit: String = self.commit().unwrap_or_default().chars().take(7).collect();
             return git_source(cargo_home, &commit, &self.name);
         }
-        if self.is_release() {
-            return Ok(downloaded(cargo_home, "src", &name));
-        }
-        // Two registries can lie on one host, and the names of their folders do not tell them apart.
-        let is_this = |folder: &PathBuf| {
-            let archive = cargo_home.join("registry/cache").join(files::name(folder)).join(format!("{name}.crate"));
-            std::fs::read(archive).is_ok_and(|archive| Checksum::Sha256(self.checksum.clone()).fits(&archive))
-        };
-        Ok(files::entries(&cargo_home.join("registry/src"), |_| true).into_iter().find(is_this).map(|folder| folder.join(&name)).filter(|source| source.is_dir()))
+        Ok(self.registry(cargo_home).map(|registry| cargo_home.join("registry/src").join(registry).join(&name)).filter(|source| source.is_dir()))
+    }
+
+    /// The name of the folder that Cargo has for the registry of this crate, if it downloaded the crate.
+    fn registry(&self, cargo_home: &Path) -> Option<String> {
+        registry_of(cargo_home, &format!("{}-{}", self.name, self.version), &self.checksum, self.is_release())
     }
 }
 
@@ -155,12 +153,18 @@ fn git_source(cargo_home: &Path, commit: &str, name: &str) -> Result<Option<Path
     Ok(None)
 }
 
-/// The folder or the archive of a crate version of crates.io that Cargo downloaded. A project can
-/// replace crates.io by a mirror, whose folder has another name, so the other folders count last.
-fn downloaded(cargo_home: &Path, kind: &str, name: &str) -> Option<PathBuf> {
-    let mut registries = files::entries(&cargo_home.join("registry").join(kind), |_| true);
-    registries.sort_by_key(|registry| !CRATES_IO_FOLDERS.iter().any(|host| files::name(registry).starts_with(host)));
-    registries.iter().map(|r| r.join(name)).find(|p| p.exists())
+/// The name of the folder that Cargo has for the registry of a crate that it downloaded, whose name and
+/// version are `name`. Two registries can lie on one host, and a mirror can replace crates.io, so the name
+/// of the folder says only for crates.io itself what it holds. Any other one counts if its archive of the
+/// crate has the `checksum` of the lock file.
+fn registry_of(cargo_home: &Path, name: &str, checksum: &str, is_release: bool) -> Option<String> {
+    let registry = cargo_home.join("registry");
+    let archive = |folder: &String| registry.join("cache").join(folder).join(format!("{name}.crate"));
+    let folders: BTreeSet<String> = ["src", "cache"].iter().flat_map(|kind| files::entries(&registry.join(kind), |_| true)).map(|folder| files::name(&folder)).collect();
+    let of_crates_io =
+        |folder: &&String| is_release && folder.starts_with(CRATES_IO_FOLDER) && (registry.join("src").join(folder).join(name).is_dir() || archive(folder).is_file());
+    let has_checksum = |folder: &&String| std::fs::read(archive(folder)).is_ok_and(|archive| Checksum::Sha256(checksum.into()).fits(&archive));
+    folders.iter().find(of_crates_io).or_else(|| folders.iter().find(has_checksum)).cloned()
 }
 
 fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, seen: &Seen) -> Result<Library> {
@@ -178,6 +182,9 @@ fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, 
 struct Placed {
     name: String,
     version: String,
+    /// As in the lock file. Empty in an answer that an older scratchcrew saved, which fits no crate.
+    #[serde(default)]
+    source: String,
     folder: PathBuf,
 }
 
@@ -226,8 +233,8 @@ impl Seen {
         if !answered {
             return Ok(saved);
         }
-        folders.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
-        folders.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
+        folders.sort_by(|a, b| (&a.name, &a.version, &a.source).cmp(&(&b.name, &b.version, &b.source)));
+        folders.dedup_by(|a, b| (&a.name, &a.version, &a.source) == (&b.name, &b.version, &b.source));
         let outside = folders.iter().find(|p| !p.folder.is_dir()).map(|p| p.folder.join("Cargo.toml"));
         let image = build_image::Found::search(outside.as_deref(), &saved.image, "no image of the container service has the folder of this crate");
         let seen = Seen { folders, image };
@@ -238,7 +245,7 @@ impl Seen {
     /// Where the sources of a crate lie that Cargo has not downloaded on this computer: in the image of
     /// the build, which `fetch` reads, or nowhere that scratchcrew can read.
     fn reach(&self, package: &Package, library: &mut Library) -> Result<()> {
-        let outside = self.folders.iter().find(|p| p.name == package.name && p.version == package.version && !p.folder.is_dir());
+        let outside = self.folders.iter().find(|p| p.name == package.name && p.version == package.version && p.source == package.source && !p.folder.is_dir());
         match outside {
             Some(placed) => self.image.reach(&placed.folder, None, Crate { name: package.name.clone(), version: package.version.clone() }, library)?,
             None => {
@@ -286,11 +293,7 @@ fn ask_cargo(folder: &Path) -> Result<Vec<Placed>> {
         bail!("cargo metadata failed in {}: {}", folder.display(), tool::lines(&done).join(" "));
     }
     let Metadata { packages } = serde_json::from_slice(&done.stdout).with_context(|| format!("cargo metadata in {} gave no answer that scratchcrew can read", folder.display()))?;
-    Ok(packages
-        .into_iter()
-        .filter(|p| p.source.is_some())
-        .filter_map(|p| Some(Placed { folder: p.manifest_path.parent()?.to_path_buf(), name: p.name, version: p.version }))
-        .collect())
+    Ok(packages.into_iter().filter_map(|p| Some(Placed { source: p.source?, folder: p.manifest_path.parent()?.to_path_buf(), name: p.name, version: p.version })).collect())
 }
 
 /// The toolchain that the project asks for. Only a plain name counts: a "path" entry could name
@@ -514,15 +517,16 @@ impl Provider for Rust {
         if version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }
+        let checksum = package.as_ref().map(|p| p.checksum.clone()).unwrap_or_default();
         let version = version.map(String::from).or(package.map(|p| p.version));
         let (cargo_home, cache) = (cargo_home()?, at.cache.join("crates"));
         if let Some(version) = &version {
             let folder = format!("{name}-{version}");
-            let source = match downloaded(&cargo_home, "src", &folder) {
+            let registry = registry_of(&cargo_home, &folder, &checksum, true);
+            let place = |kind: &str, file: &str| registry.as_ref().map(|registry| cargo_home.join("registry").join(kind).join(registry).join(file)).filter(|path| path.exists());
+            let source = match place("src", &folder) {
                 Some(source) => Some(source),
-                None => downloaded(&cargo_home, "cache", &format!("{folder}.crate"))
-                    .map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE))
-                    .transpose()?,
+                None => place("cache", &format!("{folder}.crate")).map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE)).transpose()?,
             };
             if source.is_some() {
                 return Ok(Some(Library { source, ..library(name, version) }));

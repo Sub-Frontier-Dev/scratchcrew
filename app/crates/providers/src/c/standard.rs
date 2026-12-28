@@ -71,6 +71,12 @@ pub(super) fn resolve(folder: &Path, include: &str) -> Option<PathBuf> {
     Some(folder.join(include)).filter(|path| inside && path.is_file())
 }
 
+/// True if the real place of a header lies in one of the folders. All workers read the copies, and a link
+/// in a folder that a worker can write could lead to any file.
+fn is_inside(file: &Path, folders: &[PathBuf]) -> bool {
+    file.canonicalize().is_ok_and(|real| folders.iter().any(|folder| real.starts_with(folder)))
+}
+
 fn entry(version: &str, is_cpp: bool) -> Library {
     let names = if is_cpp { strings(&["c++", "cpp", "libstdc++", "libc++", "libc"]) } else { strings(&["libc"]) };
     Library { ecosystem: super::ECOSYSTEM.into(), name: "std".into(), version: version.into(), standard: true, direct: true, names, ..Default::default() }
@@ -150,7 +156,7 @@ fn of_c_library(folders: &[PathBuf], is_arm: bool) -> BTreeSet<(PathBuf, PathBuf
     let mut open: Vec<Include> = first.map(|name| Include { path: name.to_string(), quoted: false }).collect();
     let mut seen: BTreeSet<String> = open.iter().map(|include| include.path.clone()).collect();
     while let Some(include) = open.pop() {
-        let Some(file) = folders.iter().find_map(|folder| resolve(folder, &include.path)) else { continue };
+        let Some(file) = folders.iter().find_map(|folder| resolve(folder, &include.path)).filter(|file| is_inside(file, folders)) else { continue };
         for mut next in sources::included_by(&file) {
             // A quoted path counts from the folder of its file first.
             let beside = Path::new(&include.path).with_file_name(&next.path);
@@ -219,5 +225,26 @@ mod tests {
         let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
         assert_eq!(found, ["bits/base.h", "bits/kind.h", "bits/near.h", "optional.hpp", "stdio.h", "x86/vector.h", "x86intrin.h"]);
         assert!(write("no json", &target).is_err());
+    }
+
+    #[test]
+    fn a_header_that_is_a_link_out_of_the_folders_stays_out() {
+        let root = scratchcrew_testing::Folder::new("c-links");
+        root.file("inc/errno.h", "");
+        root.file("inc/real/math.h", "");
+        root.file("inc/c++/v1/vector", "");
+        let secret = root.file("hidden/key", "secret");
+        for (link, target) in
+            [("inc/stdio.h", secret.clone()), ("inc/c++/v1/id", secret.clone()), ("inc/sys", secret.parent().unwrap().into()), ("inc/math.h", root.0.join("inc/real/math.h"))]
+        {
+            std::os::unix::fs::symlink(target, root.0.join(link)).unwrap();
+        }
+        root.file("hidden/types.h", "secret");
+        let inc = root.0.join("inc").canonicalize().unwrap();
+        let key = Key { format: FORMAT, cpp: vec![inc.join("c++/v1")], c: vec![inc], target: String::new(), state: String::new() };
+        let target = root.0.join("target");
+        write(&serde_json::to_string(&key).unwrap(), &target).unwrap();
+        let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
+        assert_eq!(found, ["errno.h", "math.h", "vector.hpp"]);
     }
 }

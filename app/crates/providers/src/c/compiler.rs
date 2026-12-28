@@ -93,7 +93,7 @@ impl Invocation {
         if !done.status.success() {
             bail!("the compiler {name} does not say where it looks for headers: {}", tool::lines(&done).last().cloned().unwrap_or_default());
         }
-        Search::read(&String::from_utf8_lossy(&done.stderr)).with_context(|| format!("scratchcrew cannot read what the compiler {name} says about its headers"))
+        Search::read(&String::from_utf8_lossy(&done.stderr), tree).with_context(|| format!("scratchcrew cannot read what the compiler {name} says about its headers"))
     }
 }
 
@@ -117,14 +117,15 @@ pub(super) struct Search {
 }
 
 impl Search {
-    /// From what `-v` prints. The folders that are not here are left out.
-    fn read(text: &str) -> Result<Search> {
+    /// From what `-v` prints. The folders that are not here or that [`real_folder`] refuses are left out.
+    fn read(text: &str, tree: &Path) -> Result<Search> {
         static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^.*\b(gcc|clang) version (\d[\w.]*).*$").expect("the pattern is valid"));
         let version = VERSION.captures(text).context("it names no version")?;
         let target = text.lines().find_map(|line| line.strip_prefix("Target: ")).unwrap_or_default().trim().to_string();
+        let home = scratchcrew_base::paths::home()?;
         let mut folders: Vec<PathBuf> = Vec::new();
         for line in text.lines().skip_while(|line| !line.starts_with("#include")).take_while(|line| *line != "End of search list.").filter(|line| line.starts_with(' ')) {
-            if let Ok(folder) = Path::new(line.trim()).canonicalize()
+            if let Some(folder) = real_folder(Path::new(line.trim()), tree, &home)
                 && !folders.contains(&folder)
             {
                 folders.push(folder);
@@ -150,6 +151,19 @@ impl Search {
     pub(super) fn shared(&self) -> impl Iterator<Item = &PathBuf> {
         self.folders.iter().filter(|folder| !is_own(folder))
     }
+}
+
+/// The real place of a folder that a compiler searches. The index copies its headers for all workers, and
+/// the option that names a folder can come from the project. So no link may lead out of the project `tree`,
+/// or to another place in the home folder.
+fn real_folder(named: &Path, tree: &Path, home: &Path) -> Option<PathBuf> {
+    let real = named.canonicalize().ok()?;
+    let (tree, true_home) = (tree.canonicalize().ok()?, home.canonicalize().unwrap_or_else(|_| home.to_path_buf()));
+    let is_safe = match [named.to_path_buf(), plain(named)].iter().any(|name| name.starts_with(&tree)) {
+        true => real.starts_with(&tree),
+        false => !real.starts_with(&true_home) || plain(named).strip_prefix(home).is_ok_and(|inside| true_home.join(inside) == real) || plain(named) == real,
+    };
+    is_safe.then_some(real)
 }
 
 fn is_cpp_library(folder: &Path) -> bool {
@@ -219,7 +233,7 @@ mod tests {
         let gcc = format!(
             "Using built-in specs.\nTarget: x86_64-linux-gnu\ngcc version 14.2.0 (Debian 14.2.0-19) \nignoring nonexistent directory \"/x\"\n#include \"...\" search starts here:\n#include <...> search starts here:\n {r}/usr/lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14\n {r}/usr/lib/gcc/x86_64-linux-gnu/14/include\n {r}/gone\n {r}/usr/include\nEnd of search list.\n {r}/usr\n"
         );
-        let found = Search::read(&gcc).unwrap();
+        let found = Search::read(&gcc, Path::new("/")).unwrap();
         assert_eq!((found.compiler.as_str(), found.target.as_str(), found.line.as_str()), ("gcc-14.2.0", "x86_64-linux-gnu", "gcc version 14.2.0 (Debian 14.2.0-19)"));
         assert_eq!(found.cpp().collect::<Vec<_>>(), [&root.join("usr/include/c++/14")]);
         assert_eq!(found.c().collect::<Vec<_>>(), [&root.join("usr/lib/gcc/x86_64-linux-gnu/14/include"), &root.join("usr/include")]);
@@ -227,8 +241,47 @@ mod tests {
         let clang = format!(
             "Debian clang version 19.1.7 (3)\nTarget: x86_64-pc-linux-gnu\n#include <...> search starts here:\n {r}/usr/lib/llvm/lib/clang/19/include\n {r}/usr/include\nEnd of search list.\n"
         );
-        let found = Search::read(&clang).unwrap();
+        let found = Search::read(&clang, Path::new("/")).unwrap();
         assert_eq!((found.compiler.as_str(), found.cpp().count(), found.shared().count()), ("clang-19.1.7", 0, 1));
-        assert!(Search::read("gcc version 14.2.0\n").is_err() && Search::read("").is_err());
+        assert!(Search::read("gcc version 14.2.0\n", Path::new("/")).is_err() && Search::read("", Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn no_link_leads_a_search_folder_out_of_the_project_or_through_the_home_folder() {
+        let root = scratchcrew_testing::Folder::new("c-real-folder");
+        let base = root.0.canonicalize().unwrap();
+        let at = |path: &str| base.join(path);
+        for folder in ["home/tree/inc", "home/tree/deep/inc", "home/private/c++", "home/gcc/inc", "usr/include"] {
+            std::fs::create_dir_all(at(folder)).unwrap();
+        }
+        for (link, target) in [
+            ("home/tree/near", "home/tree/deep"),
+            ("home/tree/usr", "home/private"),
+            ("home/tree/system", "usr"),
+            ("home/gcc/usr", "home/private"),
+            ("opt", "home/private"),
+            ("lib", "usr"),
+            ("link", "home"),
+        ] {
+            std::os::unix::fs::symlink(at(target), at(link)).unwrap();
+        }
+        let real = |home: &str, folder: &str| real_folder(&at(folder), &at("home/tree"), &at(home));
+        for (folder, expected) in [
+            ("home/tree/inc", Some("home/tree/inc")),
+            ("home/tree/near/inc", Some("home/tree/deep/inc")),
+            ("home/tree/deep/../inc", Some("home/tree/inc")),
+            ("home/gcc/inc", Some("home/gcc/inc")),
+            ("lib/include", Some("usr/include")),
+            ("home/tree/usr/c++", None),
+            ("home/tree/system/include", None),
+            ("home/gcc/usr/c++", None),
+            ("opt/c++", None),
+            ("home/tree/gone", None),
+        ] {
+            assert_eq!(real("home", folder), expected.map(at), "{folder}");
+        }
+        // The home folder itself can be a link, as on some distributions.
+        assert_eq!(real("link", "link/gcc/inc"), Some(at("home/gcc/inc")));
+        assert_eq!(real("link", "link/gcc/usr/c++"), None);
     }
 }

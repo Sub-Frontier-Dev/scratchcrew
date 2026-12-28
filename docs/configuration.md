@@ -27,14 +27,14 @@ The folder [examples](../examples) holds more files that you can copy:
 | `scratchcrew-local.toml` | One server on this computer, one model for every role |
 | `scratchcrew-openrouter.toml` | A hosted service, with a model for each role |
 | `scratchcrew-litellm.toml` | A LiteLLM router in front of several servers |
-| `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs: a model, an effort and a time for each role, two plan reviewers, lean tests, and the limits of the workers. Start here when the first run works. |
+| `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs: a model, an effort and a time for each role, two plan reviewers, lean tests, and the limits of the workers. When the first run works, start here. |
 | `scheduler.toml` | The settings of `scratchcrew scheduler`. See [scheduler](scheduler.md). |
 
 ## Recipes
 
 ### Several models
 
-Each role asks for a model. The `model` of its table `[roles.NAME]` counts first, then the `model` of `[llm]`. Without both, the role name is the model name, for a router that offers models under role names. A role of the table below then uses the name of the role in the second column.
+Each role asks for a model. The `model` of its table `[roles.NAME]` counts first, then the `model` of `[llm]`. Without both, the role name is the model name, for a router that offers models under role names.
 
 Every role can use the same model. You gain the most from two or three sizes: a large model for the planner and the reviewers, and a small fast model for the coders. See the table of roles in [concepts](concepts.md#roles).
 
@@ -63,6 +63,8 @@ If one of these roles has no table of its own, it takes the settings of another 
 | `plan-reviewer`, `task-reviewer`, `final-reviewer` | `reviewer` |
 | `reviewer-alternative` | `senior` |
 
+If neither its own table nor `[llm]` names a `model`, a role of this table uses the name of the role in the second column as its model name.
+
 ### Two servers
 
 `[llm]` is the server of every role. A table `[endpoints.NAME]` adds another server, and a role names it with `endpoint`. So the senior can use a hosted model while the coders use a local router.
@@ -89,7 +91,7 @@ effort = "medium"
 efforts = { medium = "medium", high = "high" }
 ```
 
-The names on the left are the levels of crewhand: `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. The words on the right are what your model knows. If you start a second try at a task with `RETRY=1`, it gets the next higher level that `efforts` names. So if you want more effort for a second try, set `effort` below the highest level.
+The names on the left are the levels of crewhand: `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. The words on the right are what your model knows. If you start a second try at a task with `RETRY=1`, the worker gets the next higher level that `efforts` names. So if you want more effort for a second try, set `effort` below the highest level.
 
 Some models ignore the effort name. A server that knows the field `thinking_token_budget` can limit the thinking in tokens. Name a budget for each of the four levels in `[llm]`, and each request carries the budget of the level that the role has. The levels `xhigh` and `max` have no budget, and only the server of `[llm]` gets one, not a server of `[endpoints]`. If your server does not know the field, leave `thinking_budgets` out.
 
@@ -156,7 +158,7 @@ The planner cannot know that a review follows its plan. So `scratchcrew plan rev
 
 ### Reasoning in the history
 
-A model that reasons sends its reasoning in a field of its answer. With `reasoning_history = "keep"`, each request sends the reasoning of earlier answers back. `"drop"` leaves it out and makes each request smaller. Some APIs require the reasoning when a request has tools. `reasoning_field` names the field that the reasoning goes back in: `reasoning_content`, `reasoning` or `reasoning_text`. The word `thinking` sends it as parts of the message, the form of Mistral. A list, such as `["reasoning_content", "reasoning"]`, sends it in each field, for a router whose servers read different fields.
+A model that reasons sends its reasoning in a field of its answer. With `reasoning_history = "keep"`, each request sends the reasoning of earlier answers back. `"drop"` leaves it out and makes each request smaller. Some APIs ask for the reasoning when a request has tools, and fail or give worse answers without it. `reasoning_field` names the field that the reasoning goes back in: `reasoning_content`, `reasoning` or `reasoning_text`. The word `thinking` sends it as parts of the message, the form of Mistral. A list, such as `["reasoning_content", "reasoning"]`, sends it in each field, for a router whose servers read different fields.
 
 ### Hooks of your own for workers
 
@@ -194,7 +196,7 @@ In `[sandbox]` and `[hooks]`, a path that starts with `~/` starts in your home f
 |---|---|---|
 | `listen` | `127.0.0.1:8890` | Address of the MCP server of `scratchcrew serve`, which gives the workers their web tools and code tools. Keep it on `127.0.0.1`. |
 | `searxng_url` | `http://127.0.0.1:8888` | Address of SearXNG, the search server of the web tools |
-| `gpu` | `"auto"` | The graphics card of the browsers: `"auto"`, `"amd"`, `"intel"` or a render node such as `"/dev/dri/renderD128"`. `"auto"` takes an AMD card first, then an Intel card. NVIDIA cards are not supported. In a container, only the nodes that you passed to it count. |
+| `gpu` | `"auto"` | The graphics card of the browsers: `"auto"`, `"amd"`, `"intel"` or a render node such as `"/dev/dri/renderD128"`. `"auto"` takes an AMD card first, then an Intel card. scratchcrew does not support NVIDIA cards. In a container, only the nodes that you passed to it count. |
 | `spoof_webgl` | `false` | Report a fixed Intel graphics card to web pages |
 | `browser_sandbox` | `true` | Keep the sandbox of Chromium. `false` removes a safety wall. |
 | `site_isolation` | `true` | Keep each site in its own browser process. `false` removes a safety wall. |
@@ -206,7 +208,7 @@ In `[sandbox]` and `[hooks]`, a path that starts with `~/` starts in your home f
 | `challenge_settle_secs` | `8` | How long scratchcrew waits before it reads a page with a challenge again |
 | `search_min_interval_ms` | `1500` | The shortest time between two searches |
 | `notify` | `true` | Show a desktop notice when a person must solve a challenge |
-| `deploy_dir`, `worker_dir` | folders of this repository | Where the files of the containers and the files of the workers are. Set them only if you move them. |
+| `deploy_dir`, `worker_dir` | folders of this repository | Where the files of the containers and the files of the workers are. If you move these folders, set them. |
 
 After you change `gpu`, `spoof_webgl`, `browser_sandbox` or `site_isolation`, run `scratchcrew up` again. After you change another setting of this table, restart `scratchcrew serve`.
 
@@ -245,7 +247,7 @@ Every setting is optional. The names are `planner`, `senior`, `coder`, `frontend
 | `model` | the `model` of `[llm]`, else the role name | The model name. See [several models](#several-models). |
 | `endpoint` | the server of `[llm]` | The model server, by the NAME of its table `[endpoints.NAME]` |
 | `context_window` | `131072` | The context size of one request slot, in tokens. A scheduler can answer with another size. |
-| `max_tokens` | none | The longest answer, in tokens. Without it, a request names no limit. If a scheduler answers with a context size, scratchcrew cuts `max_tokens` to half of that size at most. |
+| `max_tokens` | none | The longest answer, in tokens. Without it, a request names no limit. If a scheduler answers with a context size, scratchcrew cuts `max_tokens` to at most half of that size. |
 | `effort` | none | The level of [effort](#effort). Without `efforts`, a request carries the name of the level as it is. |
 | `efforts` | none | Levels of crewhand, mapped to the words of the model. If the table does not hold a level, a request with that level carries no word. |
 | `parallel` | none | How many workers of this role `scratchcrew run` runs at once. Without it, every ready task starts at once. |
@@ -422,7 +424,7 @@ Other variables go with one call of `scratchcrew delegate`:
 | `REVIEW=1` | For a `senior`, `coder` or `frontend` worker: a `task-reviewer` reviews the change, and the same worker fixes the findings. scratchcrew runs at most two reviews. If the task has a `Check` line, scratchcrew runs that check once before the first review, and the reviewer reads its result. |
 | `PLAN=FILE` | The plan of the whole work, as background for the task |
 | `TASK_NO=N` | Take the section `## Task N` of the task file as the task |
-| `SESSION_ID=ID` | Continue a stored session |
+| `SESSION_ID=ID` | Continue a stored session of the same work folder (experimental) |
 | `WORKTREE=DIR` | Work in this work tree of the repository, in place of a new one |
 | `CHECKLIST=FILE` | For a planner: scratchcrew checks that the plan names each line of the checklist and that each ticket has the fields of its role. A plan with errors goes back to the planner once. |
 

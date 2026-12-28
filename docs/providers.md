@@ -17,7 +17,7 @@ If a project asks for a version that this computer does not have, the provider s
 
 ## What the providers need
 
-- `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set, it installs a missing JDK (Temurin) or build tool. It does not change your default version.
+- `jvm`: a JDK with the sources file `src.zip`, and Gradle, Maven or their wrapper. With [SDKMAN](https://sdkman.io), and with `SCRATCHCREW_BUILD_IN` set (see [Calls](#calls)), it installs a missing JDK (Temurin) or build tool. It does not change your default version.
 - `rust`: `cargo`, if the project builds in a container image. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `python`: a virtual environment in the folder `.venv` or `venv` of the project. The rest of this document writes `.venv` for both. For a project without one, it needs a `python3` or `python` in the build, version 3.8 or newer. See [Libraries in the image of a build](#libraries-in-the-image-of-a-build).
 - `go`: Go.
@@ -27,9 +27,7 @@ If a project asks for a version that this computer does not have, the provider s
 
 Some projects build only in a container image. The image holds the toolchain and the downloaded libraries. On your computer, the build command, such as `cargo` or `python3`, is a small program that runs the real tool in the image. The cache folder of the build tool on your computer is then empty.
 
-The `rust` and the `python` providers can read the libraries from such an image. In a build of the index, each one asks the build command where each library lies, and saves the answer.
-
-The `rust` provider runs `cargo metadata --locked --offline`.
+The `rust` and the `python` providers can read the libraries from such an image. In a build of the index, each one asks the build command where each library lies, and saves the answer. The `rust` provider runs `cargo metadata --locked --offline`.
 
 The `python` provider runs `python3 -I -m pip inspect`, or `python` if there is no `python3`. It does this only for a project without `.venv`. If that Python has no pip, such as one in a virtual environment that uv makes, the provider asks the same Python for its installed packages with `importlib.metadata` of the standard library. Both answers name the folder with the metadata of each package. The provider then reads the file `RECORD` of each package, which lists its files.
 
@@ -51,7 +49,7 @@ A provider runs on your computer with your rights. Before you add a provider, re
 
 ### Calls
 
-`scratchcrew` starts each provider as a process of its own in the folder `/`, also those that come with it. To try one of those by hand, set `SCRATCHCREW_STATE` and `SCRATCHCREW_CACHE` to empty folders and run `scratchcrew provider NAME CALL`.
+`scratchcrew` starts each provider, also those that come with it, as a process of its own in the folder `/`. To try one of those by hand, set `SCRATCHCREW_STATE` and `SCRATCHCREW_CACHE` to empty folders and run `scratchcrew provider NAME CALL`.
 
 | Call | Task |
 |---|---|
@@ -80,7 +78,7 @@ Without `SCRATCHCREW_BUILD_IN`, only read files. The call `resolve` also downloa
 For workers, `scratchcrew` runs a provider in the [sandbox](isolation.md) of a worker that writes. By hand, a provider runs without the sandbox. In the sandbox, these rules hold:
 
 - The home folder is hidden, except for the toolchains and the folders that your call `caches` names. These are read-only.
-- You can write to `SCRATCHCREW_STATE`, `SCRATCHCREW_CACHE`, `SCRATCHCREW_BUILD_IN`, the target of `fetch` and the shared caches of the build tools.
+- Your provider can write to `SCRATCHCREW_STATE`, `SCRATCHCREW_CACHE`, `SCRATCHCREW_BUILD_IN`, the target of `fetch` and the shared caches of the build tools.
 - The git folder of the repository is read-only, also for a work tree that keeps it elsewhere. So a build file that asks git for the branch or a tag gets its answer.
 - The network works.
 

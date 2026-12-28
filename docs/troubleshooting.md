@@ -95,7 +95,7 @@ Your user has no right to use the card. On your computer, join the group that ow
 
 ### Web search gives nothing
 
-Look at the output of `scratchcrew status`. If SearXNG, the search server, is `DOWN`, run `scratchcrew up` and wait some seconds. If an address asks a search engine too often, the engine also blocks it for a while.
+Look at the output of `scratchcrew status`. If SearXNG, the search server, is `DOWN`, run `scratchcrew up` and wait some seconds. If your network address sends too many searches, a search engine can block it for a while.
 
 ### The disk fills up
 

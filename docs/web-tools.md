@@ -15,7 +15,7 @@ Workers use these tools for research. The same server also gives the [code index
 1. Install Podman with `podman compose`.
 2. Run `scratchcrew up`. It picks the graphics card, writes `deploy/.env` and starts the containers: SearXNG and two browsers.
 3. Run `scratchcrew serve`, and keep it running.
-4. Run `scratchcrew doctor`. It checks the setup and says how to fix a problem. `scratchcrew status` shows which parts answer.
+4. Run `scratchcrew doctor`. It tests the setup and says how to fix a problem. `scratchcrew status` shows which parts answer.
 
 `scratchcrew down` stops the containers. The settings are in [configuration](configuration.md#top-level).
 
@@ -91,7 +91,7 @@ A computer can have no network, or a filter or a proxy (a program that sends req
 - A filter can close some sites and let others through. So a site that answered before, while `scratchcrew serve` runs, still gets its calls while the tool counts as closed. The answer of the tool names such sites. A site that then fails with the same cause loses this right.
 - A few minutes after the last failure, one call tries again. A call that reaches a new site ends the closed state at once.
 - Shortly before that time runs out, `scratchcrew serve` asks one more time the web address that failed last. That is an address that a worker asked for, not a fixed site. If it fails in the same way, the way stays closed for the next few minutes, also when no worker tries. If it answers, the way is open again at once.
-- This rule has a limit: if the filter allows a site that no call reached yet, the site has to wait for that call, which can take a few minutes.
+- This rule has a limit: if the filter allows a site that no call reached yet, a call to that site gets the closed answer until the next try. This can take a few minutes.
 - A worker that starts while a tool counts as closed reads this in its first message, with the cause. So it does not try the tool. Each of its helpers reads the same section at the start of its instructions. The check of the search server at the start of each worker counts too.
 - The other ways to the web obey the same rule. Each of them asks nothing while the way is closed for its site:
 
@@ -118,7 +118,7 @@ Only `web_fetch`, `web_search` and `code_index` of a web address count, because 
 
 Workers also run `curl`, `pip`, `npm`, `git` and similar programs in their shell. These programs do not use the tools above, and workers that run at the same time often fetch the same files again and again.
 
-The web cache is an HTTP proxy in `scratchcrew serve`. A proxy is a program that sends requests on for a client. This one keeps a copy of public answers on disk, so the second worker gets the file from the disk. It is off by default.
+The web cache is an HTTP proxy in `scratchcrew serve`. It keeps a copy of public answers on disk, so the second worker gets the file from the disk. It is off by default.
 
 To turn it on, add this table to `scratchcrew.toml` and restart `scratchcrew serve`:
 

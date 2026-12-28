@@ -4,12 +4,12 @@ scratchcrew runs AI workers on your computer and limits what they can reach. A h
 
 ## What counts
 
-Report it if a worker can
+If a worker can do one of these things, report it:
 
-- read something that the sandbox must hide, such as your home folder, your keys or the files of another project,
-- write outside its own work tree and its own temporary folders,
-- reach another worker, or
-- reach a network port that must be closed.
+- Read something that the sandbox must hide, such as your home folder, your keys or the files of another project.
+- Write outside its own work tree and its own temporary folders.
+- Reach another worker.
+- Reach a network port that must be closed.
 
 ## What does not count
 

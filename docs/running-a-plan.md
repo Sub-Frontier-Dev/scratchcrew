@@ -4,7 +4,7 @@ This page shows the steps from a goal to merged code, with the commands. The [co
 
 You do not need this page to start work. In orchestration mode, you [tell your lead agent what you want](getting-started.md#start-work-by-talking). This agent is the orchestrator. It writes the files and runs the commands for you. Read on to understand what it does, or to do the steps by hand.
 
-Run the commands inside the git repository that holds your code. Keep the files of the run, such as the goal and the plan, in one folder without secrets. A worker can read the folder of its task file, its work tree and the toolchains in your home folder. The sandbox hides the rest of your home folder, as [isolation](isolation.md) explains.
+Run the commands inside the git repository that holds your code. Keep the files of the run, such as the goal and the plan, in one folder without secrets. A worker can read the folder of its task file, its work tree, your checkout, the toolchains in your home folder, and a few files that its tools need. If it works in a work tree, it does not see the files of your checkout that git ignores. The sandbox hides the rest of your home folder, as [isolation](isolation.md) explains.
 
 ## The steps
 
@@ -77,11 +77,11 @@ Depends on: none.
 
 The `Check` line holds one command in one pair of code marks. If the command holds a backtick, open and close the marks with two backticks and a space, as in `` grep -F '`name`' notes.md ``. `scratchcrew plan check` and `scratchcrew run` refuse a `Check` line with more than one pair of code marks or with a backtick without its pair, because no part of such a line is surely the whole command.
 
-Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. The size in the `Role` line is S, M or L. It is a rough estimate of the work, like the size of a ticket in a sprint, and no plan is measured by it.
+Tasks 2 and 3 depend on task 1 and run at the same time. Task 2 writes the command line, and task 3 writes the readme. The size in the `Role` line is S, M or L. It is a rough estimate of the work, like the size of a ticket in a sprint, and scratchcrew measures no plan by it.
 
-A plan that the planner writes has more sections before its tasks:
+The example has two sections before its tasks, `## Design` and `## Chosen values`. A plan that the planner writes also has `## Facts to prove`. These sections hold:
 
-- `## Design` names the place in your project whose shape the change follows, and each new thing beside it with the sentence of the specification that demands it. If the planner wants to create a file of product code that this list does not name, scratchcrew sends the design back before the planner writes the tickets. A wish of the goal, such as "ideally", is no reason for a new mechanism: the planner keeps the shape of your project and lists the other way under `## Open questions`. A new product has no such place, so there the design says `none`.
+- `## Design` names the place in your project whose shape the change follows, and each new thing beside it with the sentence of the specification that demands it. If the planner wants to create a file of product code that this list does not name, scratchcrew sends the design back before the planner writes the tickets. A wish of the goal, such as "ideally", is no reason for a new mechanism: the planner keeps the shape of your project and lists the other way under `## Open questions`. A new product has no such place, so there the lines `Precedent:` and `New:` say `none`, as in the example.
 - `## Chosen values` lists each value that the plan chooses because the goal leaves it open. In the example it says `none`, because the plan chooses no such value.
 - `## Facts to prove` lists the facts about your computer and your build that the tickets rest on, each with a command.
 
@@ -95,11 +95,11 @@ scratchcrew plan check plan.md checklist.md
 
 The command prints the errors and warnings, and a line `shape` with the number of tasks at each level. The exit status is 0 if the plan has no error, and 3 if it has one.
 
-A plan for a goal, as `scratchcrew plan make` writes it, needs a base, a task that writes the acceptance tests and a task that writes the user documentation. The lines `Base: yes`, `Acceptance tests: yes` and `User documentation: yes` mark them. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. A plan can also have joins. A join is a task that combines the work of a group of tasks. In a plan with joins, a join depends on the task of the acceptance tests, because the join runs them first and can fix a scenario.
+A plan of `scratchcrew plan make` with more than eight tasks needs a base, a task that writes the acceptance tests and a task that writes the user documentation. The lines `Base: yes`, `Acceptance tests: yes` and `User documentation: yes` mark them. So a product gets a document that tells a user how to configure and start it, also when the goal asks for none. The final review starts the product from that document. A plan can also have joins. A join is a task that combines the work of a group of tasks. In a plan with joins, a join depends on the task of the acceptance tests, because the join runs them first and can fix a fault of such a test, for example a setup that does not work with the real parts. The join keeps the input and the expected output of a test, unless a sentence of the specification says that they are wrong.
 
-A plan of at most eight tasks needs only the base: each of its tasks tests its own change and changes each document that its change makes wrong. If a plan has no `Base: yes`, as the small example, the command checks it as a list of tasks. If you give the checklist, the command also asks for `## Design`, for `## Chosen values` and for each checklist line in the plan.
+A plan of two to eight tasks needs only the base: each of its tasks tests its own change and changes each document that its change makes wrong. If a plan has no `Base: yes`, such as the small example, the command checks it as a list of tasks. If you give the checklist, the command also asks for `## Design`, for `## Chosen values` and for each checklist line in the plan.
 
-A worker gets sections of the plan, so `scratchcrew plan make` and `scratchcrew plan revise` keep only the Status line and the title before the first section. They take any other text there out of the plan and name it in a warning.
+A worker gets sections of the plan, so `scratchcrew plan make` and `scratchcrew plan revise` keep only the Status line (the first line of a report) and the title before the first section. They take any other text there out of the plan and name it in a warning.
 
 A plan of `scratchcrew plan make` also has the sections `## Specification`, `## Conventions` and, if the work stores data, `## Data model`. The planner writes them. You do not write them by hand.
 
@@ -115,9 +115,9 @@ The size of the checklist decides the form of the plan. One coder task holds up 
 
 In the form of several parts, the planner first lists the independent parts of the change under the line `Independent parts:`, each with its files. An independent part is a piece that a worker can build apart from the others. Parts that name the same file count as one, and a part that holds only tests or documents does not count. Below this list, the planner writes a table of its tasks, the skeleton.
 
-`scratchcrew` measures the skeleton: one base, a short longest chain, a wide level, small tickets, and every checklist line in a task. It also limits the number of tasks. The plan can have one task for each part, and half as many more that serve all parts. Two of these are always allowed. So a small change to an existing project gets a small plan, however long its checklist is. The planner gets the numbers back for up to two rounds.
+`scratchcrew` measures the skeleton: one base, a short longest chain, a wide level, enough busy workers on average, small tickets, and every checklist line in a task. It also limits the number of tasks. The plan can have one task for each part, and half as many more that serve all parts. Two of these are always allowed. So a small change to an existing project gets a small plan, however long its checklist is. The planner gets the numbers back for up to two rounds.
 
-Then the planner writes the tickets, and a script checks their form again. The written plan keeps the targets of its skeleton. If the plan misses a target that the skeleton met, such as the most tasks for its parts, that is an error.
+Then the planner writes the tickets, and a script checks their form again. If the check finds errors, the planner corrects them in up to two rounds. The written plan keeps the targets of its skeleton. If the plan misses a target that the skeleton met, such as the most tasks for its parts, that is an error.
 
 Each ticket has the fields of its role. Each `Depends on` points to an earlier task. A chain of more than four tasks that is also longer than a quarter of the tasks is an error, because then few workers can run at the same time. Two tasks that can run at the same time and change the same file are an error too.
 
@@ -190,7 +190,7 @@ A task is `blocked` in two more cases. In the first case, its check fails and it
 
 If its model server gives no answer, a worker asks again for some minutes. If the server stays away, the worker ends. `scratchcrew run` then pauses the endpoint of that server, which is its table in `scratchcrew.toml`, and starts no new worker on it. The first pause lasts one minute. Each further such end doubles the pause, up to 15 minutes. If the server asked for a longer wait, the pause lasts that long. If a worker on the endpoint ends well, the pause of the endpoint ends too. The roles on other endpoints go on, and checks still run.
 
-After the pause, the task goes on in the session of its worker if it has one. The end does not count as one of the two workers that a task gets. But if the workers and reviews of one task end this way more than six times in a row, the next such end counts as a failure of the task, so the task can become an escalation. The count starts again when a server answers a worker or a review of the task, and when you give the task a `--retry`.
+After the pause, the task goes on in the session of its worker if it has one. The end does not count as one of the two workers that a task gets. But the seventh such end in a row of the workers and reviews of one task counts as a failure of the task, so the task can become an escalation. The count starts again when a server answers a worker or a review of the task, and when you give the task a `--retry`.
 
 ### When a model server refuses the account
 
@@ -212,7 +212,7 @@ A signal that a program brings on itself by a fault, such as SEGV, ABRT or PIPE,
 
 ### When a check cannot start
 
-A check runs in a sandbox. If `scratchcrew check` cannot set it up, no command of the check runs. This happens when bwrap does not work, when the network of the role cannot start, or when the container socket for the role does not start. The check then ends with exit status 126 and prints a line that starts with `scratchcrew-sandbox:` and gives the reason.
+A check runs in a sandbox. If `scratchcrew check` cannot set it up, no command of the check runs. This happens when bwrap, the program that makes the sandbox, does not work, when the network of the role cannot start, or when the container socket for the role does not start. The check then ends with exit status 126 and prints a line that starts with `scratchcrew-sandbox:` and gives the reason.
 
 `scratchcrew run` knows this end by both signs together. If a program of your check ends with 126 by itself, such as a script that the shell cannot run, the output has no such line. Then the check fails, and the worker gets its output.
 
@@ -237,7 +237,7 @@ These options set the limits:
 | Option | Meaning |
 |---|---|
 | `--checklist FILE` | Each review gets the checklist lines that its task names |
-| `--jobs N` | The most workers and reviews at once. The default is the sum of the `parallel` settings of the roles, and no limit if one of these roles has none. The setting `parallel` of a role also limits that role. |
+| `--jobs N` | The most workers and reviews at once. The default is the sum of the `parallel` settings of `coder`, `frontend`, `senior` and `task-reviewer`, and no limit if one of them has none. If the task reviews are off, `task-reviewer` does not count. The setting `parallel` of a role also limits that role. |
 | `--checks N` | The most `Check` commands at once. The default is 2. |
 | `--check-minutes N` | A check that runs longer fails. The default is 30. |
 | `--project-check COMMAND` | A check of the whole project for every task, such as a linter. See [a check for every task](#a-check-for-every-task). |
@@ -273,7 +273,7 @@ The run keeps the command in its state. A `--resume` without the option keeps it
 
 A task has the state of its next job already while this job waits for a free place. For example, a task whose dependencies are merged is `running`, also when its worker cannot start yet because of `--jobs`.
 
-If a coder or a frontend worker cannot finish its task, it can report `Status: handover` with a summary. A senior then takes the task over in the same work tree. It has a session of its own, and it gets the summary and the list of files that other running tasks own. `scratchcrew run` accepts a handover only after the work failed: a failed check, a review with findings, or an earlier worker that did not finish. If a worker asks before that, it goes on once in its session, and its second request counts. A task is handed over at most once, and the change of the new worker gets one review. The new worker fixes the findings of that review, and no second review follows. The setting `hand_over_to` of a role names the role that takes over.
+If a coder or a frontend worker cannot finish its task, it can report `Status: handover` with a summary. A senior then takes the task over in the same work tree. It has a session of its own, and it gets the summary and the list of files that other running tasks own. `scratchcrew run` accepts a handover only after the work failed: a failed check, a review with findings, or an earlier worker that did not finish. If a worker asks before that, it goes on once in its session, and its second request counts. `scratchcrew run` hands a task over at most once, and the change of the new worker gets one review. The new worker fixes the findings of that review, and no second review follows. The setting `hand_over_to` of a role names the role that takes over.
 
 ```text
 waiting -> running -> checking -> (merge) -> reviewing -> merged
@@ -317,7 +317,7 @@ If a `must fix` remains after the second review of a task of a coder or a fronte
 | The check could not start | Fix the cause that the escalation names, such as bwrap, the network of the role or the container socket. Then run it again with `--set-check` and the same command. Or accept the task. |
 | An endpoint refused a worker for reasons of the account | Fix the key, the credit or the plan of the endpoint, then allow it again with `--endpoint-ok NAME` |
 
-If a worker runs for more than twice the usual time of a task of its size, that is no escalation. `scratchcrew wait` shows it once. Look into it with `scratchcrew worker ID`, and step in only if it goes in circles.
+If a worker runs for more than twice the usual time of a task of its size, `scratchcrew wait` shows it once. This is no escalation. Look into it with `scratchcrew worker ID`, and step in only if it goes in circles.
 
 Each worker runs in the program crewhand, which sends the reasoning of earlier answers back to the model server. The server can drop it. The model then does not see what it thought before and decides again in each step, so the work takes much longer. crewhand measures this from the token counts of the server. `scratchcrew wait` shows such a worker once, after it ended, with its role, its endpoint and the count of steps. `scratchcrew delegate` prints the same line after the report, and `scratchcrew workers` shows it under the worker. This is no escalation, and the run goes on. Another worker on the same server gets the same result, so choose another server or model for the role.
 
@@ -337,7 +337,7 @@ While the run goes on, the same command gives the decision to this run, which ap
 
 A check runs in the work tree of the task, inside the sandbox, which hides the rest of your home folder. `--set-check` and `--project-check` refuse a command that names a path in your home folder. If a check needs a script, write it into the command itself, or let a task add the script to the repository.
 
-After `--retry`, a task keeps its work tree. Before its new worker starts, the run merges the newer work of other tasks into that tree. So a task that waited for a fix of another task sees the fix. If the two conflict, the new worker resolves the conflict. If git cannot write the conflict as markers, such as for a deleted file, the task needs a decision again. Its next retry starts in a new work tree.
+After `--retry`, a failed or blocked task keeps its work tree, unless its change did not merge. In that case, and for a merged task that you open again, the new worker starts in a new work tree from the merged work. If the task keeps its work tree, the run merges the newer work of other tasks into that tree before the new worker starts. So a task that waited for a fix of another task sees the fix. If the two conflict, the new worker resolves the conflict. If git cannot write the conflict as markers, such as for a deleted file, the task needs a decision again. Its next retry starts in a new work tree.
 
 `--done` merges the work tree of the task without its check. If this brings a change and no review read the task yet, a review follows. If that review finds problems, the task comes back to you.
 
@@ -395,8 +395,8 @@ When all tasks are merged:
    A reviewer reads the plan with `scratchcrew plan brief plan.md`, which leaves the working steps of the tickets out.
 2. Turn its findings into fix tasks: `scratchcrew plan fixes review-report.md --plan plan.md > fixes.md`. For work without a plan, leave out `--plan` and give the command that proves the work: `--check '<command>'`.
    If the report has few findings and they name their files, the command writes a plan of one task, and one worker fixes them in one session.
-   For any other report, the command starts the planner, which can take many minutes. The plan of the planner gets the same check and the same rounds of corrections as a first plan. If the plan is not fit to run, the command ends with exit status 3. Then the plan still has errors after the corrections, and the output lists them below the plan, or the planner is blocked and asks a question. Do not run such a plan. If the planner asks a question, write the answer into a copy of the review report, below the findings. Then run the command once more, with that copy if there is one. This starts a new planner. If the second plan is not fit to run either, stop. Decide yourself how to go on with the open findings.
-   In both cases, the check of the last fix task runs the checks of the tasks whose files the findings name, and then the check of the last task of the plan that has one. scratchcrew sends a plan of the planner back if its last task does not run them or does not depend on each other task.
+   For any other report, the command starts the planner, which can take many minutes. The plan of the planner gets the same check and the same rounds of corrections as a first plan. If the plan is not fit to run, the command ends with exit status 3. This happens if the plan still has errors after the corrections, which the output lists below the plan, or if the planner is blocked and asks a question. Do not run such a plan. If the planner asks a question, write the answer into a copy of the review report, below the findings. Then run the command once more, with that copy if there is one. This starts a new planner. If the second plan is not fit to run either, stop. Decide yourself how to go on with the open findings.
+   For a plan of one task and for a plan of the planner, the check of the last fix task runs the checks of the tasks whose files the findings name, and then the check of the last task of the plan that has one. If you give `--check`, that command takes their place. scratchcrew sends a plan of the planner back if its last task does not run them or does not depend on each other task.
 3. Run the fix tasks like the first ones: `scratchcrew run fixes.md --checklist checklist.md`.
 4. When every task is merged and no other worker runs, start the final review: `PLAN=plan.md scratchcrew delegate final-reviewer task-file.md`. It builds and runs the product, and a checklist line counts as met only with the output of a run.
 5. Read the staged changes and commit them.

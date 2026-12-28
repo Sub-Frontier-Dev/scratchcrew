@@ -32,7 +32,7 @@ git clone https://github.com/Sub-Frontier-Dev/crewhand
 git -C crewhand checkout "$(scratchcrew/deploy/crewhand-ref.sh)"
 ```
 
-The script prints the commit or the tag of crewhand that we build and test this state of scratchcrew with. It reads it from `app/Cargo.toml`. A release of scratchcrew names the same commit or tag in its file `crewhand.ref`.
+The script prints a commit or a tag of crewhand, which it reads from `app/Cargo.toml`. We build and test this state of scratchcrew with it. A release of scratchcrew names the same commit or tag in its file `crewhand.ref`.
 
 ## 3. Build the image
 
@@ -70,7 +70,7 @@ The options do this:
 |---|---|
 | `--userns=keep-id:...` | Files that the workers write belong to you |
 | `--security-opt label=disable` | SELinux does not block the project folder. It has no effect on other systems. |
-| `--security-opt unmask=ALL`, `seccomp=unconfined` | The workers get their own sandbox inside the container, and the container must be allowed to make one |
+| `--security-opt unmask=ALL`, `seccomp=unconfined` | The workers get their own sandbox inside the container, and these options let the container make one |
 | `--device /dev/net/tun` | Each worker gets its own network |
 | `--device /dev/fuse` | Podman works inside the container, for the search service and for tests that need containers |
 | `--device /dev/dri/renderD129` (optional) | One render node of your graphics card, for the [real browsers](#real-browsers) |

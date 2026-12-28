@@ -1,0 +1,251 @@
+//! The version that the provider `node` gives an installed package. The index keeps one copy of a
+//! version for all work trees, so two contents need two versions. Each test makes two work trees with
+//! the same build files, and with the state that a real install of each package manager leaves.
+
+use std::path::Path;
+use std::process::Command;
+
+use scratchcrew_testing::Folder;
+use serde_json::{Value, json};
+
+const SHA: &str = "1c6264b795492e8fdecbc82cb8802fcfbfc08d26";
+const SUM: &str = "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==";
+const PUBLIC: &str = "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz";
+
+/// What a version says about its content.
+#[derive(Debug, PartialEq)]
+enum Kind {
+    /// The plain version: a release of the public registry.
+    Release,
+    /// A mark of a commit or a checksum, which is the same in each work tree.
+    Content,
+    /// A mark of the work tree.
+    OfTree,
+}
+
+/// The files of an install and of its lock file, with their paths, and the folder of the package.
+struct Install {
+    files: Vec<(&'static str, String)>,
+    place: &'static str,
+}
+
+impl Install {
+    fn new(files: Vec<(&'static str, String)>) -> Install {
+        Install { files, place: "node_modules/lib" }
+    }
+
+    /// npm writes the lock file and the state of the install in the same form.
+    fn npm(package: &Value) -> Install {
+        let packages = json!({"packages": {"node_modules/lib": package}}).to_string();
+        Install::new(vec![("package-lock.json", packages.clone()), ("node_modules/.package-lock.json", packages)])
+    }
+
+    /// pnpm does so too. `modules` is its file with the registries.
+    fn pnpm(lock: &str, modules: &str) -> Install {
+        let files = vec![("pnpm-lock.yaml", lock.to_string()), ("node_modules/.pnpm/lock.yaml", lock.to_string()), ("node_modules/.modules.yaml", modules.to_string())];
+        Install { files, place: "node_modules/.pnpm/lib@x/node_modules/lib" }
+    }
+
+    fn yarn(resolution: &str, settings: &str) -> Install {
+        let lock = format!(
+            "__metadata:\n  version: 10\n  cacheKey: 10c0\n\n\"lib@any\":\n  version: 1.0.0\n  resolution: \"{resolution}\"\n  checksum: 10c0/{SHA}{SHA}\n  linkType: hard\n"
+        );
+        let state = format!("__metadata:\n  version: 1\n  nmMode: classic\n\n\"{resolution}\":\n  locations:\n    - \"node_modules/lib\"\n");
+        Install::new(vec![("yarn.lock", lock), ("node_modules/.yarn-state.yml", state), (".yarnrc.yml", settings.to_string())])
+    }
+
+    fn yarn_1(pattern: &str, address: &str) -> Install {
+        let lock = format!("# yarn lockfile v1\n\n\n\"{pattern}\":\n  version \"1.0.0\"\n  resolved \"{address}\"\n");
+        Install::new(vec![("yarn.lock", lock), ("node_modules/.yarn-integrity", json!({"lockfileEntries": {pattern: address}}).to_string())])
+    }
+
+    fn bun(package: &str) -> Install {
+        Install::new(vec![("bun.lock", format!("{{\n  \"lockfileVersion\": 1,\n  \"packages\": {{\n    \"lib\": {package},\n  }},\n}}\n"))])
+    }
+
+    /// The same install with another text in one of its files, or without the file.
+    fn with(mut self, file: &'static str, text: &str) -> Install {
+        self.files.retain(|(name, _)| *name != file);
+        if !text.is_empty() {
+            self.files.push((file, text.to_string()));
+        }
+        self
+    }
+
+    fn put(&self, tree: &Folder) {
+        tree.file("package.json", r#"{"dependencies":{"lib":"*"}}"#);
+        for (name, text) in &self.files {
+            tree.file(name, text);
+        }
+        tree.file(&format!("{}/package.json", self.place), r#"{"name":"lib","version":"1.0.0"}"#);
+        tree.file(&format!("{}/index.js", self.place), &format!("// {}", tree.0.display()));
+        if self.place != "node_modules/lib" {
+            std::os::unix::fs::symlink(tree.0.join(self.place), tree.0.join("node_modules/lib")).unwrap();
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        let trees = [Folder::new("scratchcrew-node"), Folder::new("scratchcrew-node")];
+        for tree in &trees {
+            self.put(tree);
+        }
+        kind(&trees)
+    }
+}
+
+fn call(tree: &Path, call: &[&str]) -> Vec<Value> {
+    let keep = Folder::new("scratchcrew-node");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+    command.args(["provider", "node", call[0]]).arg(tree).args(&call[1..]);
+    let output = command.env("SCRATCHCREW_STATE", &keep.0).env("SCRATCHCREW_CACHE", &keep.0).env_remove("SCRATCHCREW_BUILD_IN").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+/// The version of `lib` in two work trees, which must say in both whether it belongs to one of them.
+fn kind(trees: &[Folder; 2]) -> Kind {
+    let [one, two] = trees.each_ref().map(|tree| {
+        let lines = call(&tree.0, &["list"]);
+        let library = lines.iter().find(|l| l["name"] == "lib").unwrap_or_else(|| panic!("no lib in {lines:?}")).clone();
+        assert_eq!(call(&tree.0, &["resolve", "lib"])[0]["version"], library["version"], "an agent that asks for it gets the same");
+        let version = library["version"].as_str().unwrap();
+        assert_eq!(call(&tree.0, &["resolve", &format!("lib@{version}")])[0]["of_tree"], library["of_tree"], "also by the version of the list");
+        library
+    });
+    let of_tree = |library: &Value| library["of_tree"] == true;
+    assert_eq!((of_tree(&one), of_tree(&two)), (one["version"] != two["version"], one["version"] != two["version"]), "{one} {two}");
+    match (of_tree(&one), one["version"] == "1.0.0") {
+        (true, _) => Kind::OfTree,
+        (false, true) => Kind::Release,
+        (false, false) => Kind::Content,
+    }
+}
+
+fn check(cases: Vec<(&str, Install, Kind)>) {
+    for (why, install, kind) in cases {
+        assert_eq!(install.kind(), kind, "{why}");
+    }
+}
+
+#[test]
+fn npm_names_the_content_of_a_package_or_its_work_tree() {
+    let git = format!("git+ssh://git@github.com/acme/lib.git#{SHA}");
+    let local = json!({"version": "1.0.0", "resolved": "file:dist/lib.tgz", "integrity": SUM});
+    let without_sum = json!({"packages": {"node_modules/lib": {"version": "1.0.0", "resolved": "file:dist/lib.tgz"}}}).to_string();
+    check(vec![
+        ("a release", Install::npm(&json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM})), Kind::Release),
+        ("a release without a lock file", Install::npm(&json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM})).with("package-lock.json", ""), Kind::Release),
+        ("another registry", Install::npm(&json!({"version": "1.0.0", "resolved": "http://localhost:4873/lib/-/lib-1.0.0.tgz", "integrity": SUM})), Kind::Content),
+        ("a registry that npm does not name", Install::npm(&json!({"version": "1.0.0", "integrity": SUM})), Kind::Content),
+        ("a commit", Install::npm(&json!({"version": "1.0.0", "resolved": git})), Kind::Content),
+        ("an archive of a site", Install::npm(&json!({"version": "1.0.0", "resolved": "https://site.example/lib.tgz", "integrity": SUM})), Kind::Content),
+        ("a local archive", Install::npm(&local), Kind::Content),
+        ("a local archive of another build than in the lock file", Install::npm(&local).with("package-lock.json", &without_sum), Kind::OfTree),
+        ("a local archive without a lock file", Install::npm(&local).with("package-lock.json", ""), Kind::OfTree),
+        (
+            "a local archive in the other lock file of npm",
+            Install::npm(&local).with("npm-shrinkwrap.json", &json!({"packages": {"node_modules/lib": local}}).to_string()).with("package-lock.json", ""),
+            Kind::Content,
+        ),
+        ("the copy of a folder", Install::npm(&json!({"version": "1.0.0", "resolved": "file:../lib"})), Kind::OfTree),
+        ("no state of an install", Install::new(Vec::new()), Kind::OfTree),
+    ]);
+}
+
+#[test]
+fn pnpm_names_the_content_of_a_package_or_its_work_tree() {
+    let registry = "registries:\n  default: https://registry.npmjs.org/\n";
+    let lock = |key: &str, resolution: &str, more: &str| format!("lockfileVersion: '9.0'\n{more}\npackages:\n\n  {key}:\n    resolution: {{{resolution}}}\n    version: 1.0.0\n");
+    let release = format!("integrity: {SUM}");
+    let tarball = |address: &str| format!("tarball: {address}");
+    let patched = |hash: &str| format!("\npatchedDependencies:\n  lib@1.0.0: {hash}\n");
+    check(vec![
+        ("a release", Install::pnpm(&lock("lib@1.0.0", &release, ""), registry), Kind::Release),
+        ("a release of a version that writes no registries", Install::pnpm(&lock("lib@1.0.0", &release, ""), "layoutVersion: 5\n"), Kind::Release),
+        ("a release in the older form", Install::pnpm(&lock("/lib@1.0.0(peer@2.0.0)", &release, ""), registry), Kind::Release),
+        ("another registry", Install::pnpm(&lock("lib@1.0.0", &release, ""), "registries:\n  default: http://localhost:4873/\n"), Kind::Content),
+        ("a patch", Install::pnpm(&lock("lib@1.0.0", &release, &patched("\n    hash: abc\n    path: p/lib.patch")), registry), Kind::Content),
+        ("a patch in the newer form", Install::pnpm(&lock("lib@1.0.0", &release, &patched("abc")), registry), Kind::Content),
+        ("a commit", Install::pnpm(&lock("lib@x", &tarball(&format!("https://codeload.github.com/acme/lib/tar.gz/{SHA}")), ""), registry), Kind::Content),
+        ("an archive without a checksum", Install::pnpm(&lock("lib@x", &tarball("https://site.example/latest.tgz"), ""), registry), Kind::OfTree),
+        ("a local archive", Install::pnpm(&lock("lib@x", &format!("{release}, tarball: file:lib.tgz"), ""), registry), Kind::Content),
+        ("a local archive without a lock file", Install::pnpm(&lock("lib@x", &format!("{release}, tarball: file:lib.tgz"), ""), registry).with("pnpm-lock.yaml", ""), Kind::OfTree),
+        ("a folder", Install::pnpm(&lock("lib@file:../lib", "directory: ../lib, type: directory", ""), registry), Kind::OfTree),
+    ]);
+}
+
+#[test]
+fn yarn_names_the_content_of_a_package_or_its_work_tree() {
+    let git = format!("https://github.com/acme/lib.git#commit={SHA}");
+    check(vec![
+        ("a release", Install::yarn("lib@npm:1.0.0", ""), Kind::Release),
+        ("another registry", Install::yarn("lib@npm:1.0.0", "npmRegistryServer: \"http://localhost:4873\"\n"), Kind::Content),
+        ("a release from an address of its own", Install::yarn("lib@npm:1.0.0::__archiveUrl=https%3A%2F%2Fsite.example%2Flib.tgz", ""), Kind::Content),
+        ("a patch", Install::yarn("lib@patch:lib@npm%3A1.0.0#./p/lib.patch::version=1.0.0&hash=7cc5ca", ""), Kind::Content),
+        ("a commit", Install::yarn(&format!("lib@{git}"), ""), Kind::Content),
+        ("Yarn 1: a release", Install::yarn_1("lib@^1.0.0", &format!("https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz#{SHA}")), Kind::Release),
+        ("Yarn 1: another registry", Install::yarn_1("lib@^1.0.0", &format!("http://localhost:4873/lib/-/lib-1.0.0.tgz#{SHA}")), Kind::Content),
+        ("Yarn 1: a commit", Install::yarn_1("lib@acme/lib", &format!("git+https://github.com/acme/lib.git#{SHA}")), Kind::Content),
+        ("Yarn 1: a folder", Install::yarn_1("lib@file:../lib", ""), Kind::OfTree),
+        ("a lock file without the state of an install", Install::new(vec![("yarn.lock", "# yarn lockfile v1\n".to_string())]), Kind::OfTree),
+    ]);
+}
+
+#[test]
+fn bun_names_only_a_release_and_else_the_work_tree() {
+    check(vec![
+        ("a release", Install::bun(&format!(r#"["lib@1.0.0", "", {{}}, "{SUM}"]"#)), Kind::Release),
+        ("another registry", Install::bun(&format!(r#"["lib@1.0.0", "http://localhost:4873/lib/-/lib-1.0.0.tgz", {{}}, "{SUM}"]"#)), Kind::OfTree),
+        ("a commit", Install::bun(&format!(r#"["lib@github:acme/lib#1c6264b", {{}}, "acme-lib-1c6264b", "{SUM}"]"#)), Kind::OfTree),
+        ("a folder", Install::bun(r#"["lib@file:../lib", {}]"#), Kind::OfTree),
+        ("a lock file of another version than the install", Install::bun(&format!(r#"["lib@2.0.0", "", {{}}, "{SUM}"]"#)), Kind::OfTree),
+    ]);
+}
+
+/// The state of the install calls these packages releases.
+#[test]
+fn a_package_that_the_developer_changed_belongs_to_its_work_tree() {
+    let release = || Install::npm(&json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM}));
+    let trees = [Folder::new("scratchcrew-node"), Folder::new("scratchcrew-node")];
+    for tree in &trees {
+        release().put(tree);
+        tree.file("patches/other+1.0.0.patch", "");
+    }
+    assert_eq!(kind(&trees), Kind::Release, "a patch of another package");
+    for tree in &trees {
+        tree.file("patches/lib+1.0.0.patch", "");
+    }
+    assert_eq!(kind(&trees), Kind::OfTree, "a patch of the program patch-package");
+
+    let (trees, outside) = ([Folder::new("scratchcrew-node"), Folder::new("scratchcrew-node")], Folder::new("scratchcrew-node"));
+    outside.file("lib/package.json", r#"{"name":"lib","version":"1.0.0"}"#);
+    for tree in &trees {
+        release().put(tree);
+        std::fs::remove_dir_all(tree.0.join("node_modules/lib")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("lib"), tree.0.join("node_modules/lib")).unwrap();
+    }
+    assert_eq!(kind(&trees), Kind::OfTree, "a link to a folder of the developer");
+}
+
+/// The state of a workspace lies in its root, also for a package in a folder of the workspace.
+#[test]
+fn a_package_of_a_workspace_and_an_indirect_one_follow_the_same_rule() {
+    let tree = Folder::new("scratchcrew-node");
+    tree.file("package.json", r#"{"workspaces":["packages/*"]}"#);
+    tree.file("packages/shop/package.json", r#"{"dependencies":{"lib":"1.0.0"}}"#);
+    let packages = json!({"packages": {
+        "packages/shop/node_modules/lib": {"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM},
+        "node_modules/used": {"version": "2.0.0", "resolved": "file:../used"},
+        "node_modules/public": {"version": "3.0.0", "resolved": "https://registry.npmjs.org/public/-/public-3.0.0.tgz"},
+    }});
+    tree.file("node_modules/.package-lock.json", &packages.to_string());
+    tree.file("packages/shop/node_modules/lib/package.json", r#"{"name":"lib","version":"1.0.0","dependencies":{"used":"*","public":"*"}}"#);
+    tree.file("node_modules/used/package.json", r#"{"name":"used","version":"2.0.0"}"#);
+    tree.file("node_modules/public/package.json", r#"{"name":"public","version":"3.0.0"}"#);
+    let list = call(&tree.0, &["list"]);
+    assert_eq!((&list[0]["name"], &list[0]["version"]), (&"lib".into(), &"1.0.0".into()));
+    let related = call(&tree.0, &["related"]);
+    let of = |name: &str| related.iter().find(|l| l["name"] == name).unwrap();
+    assert_eq!((&of("public")["version"], of("public")["of_tree"] == true), (&"3.0.0".into(), false));
+    assert!(of("used")["version"].as_str().unwrap().starts_with("2.0.0#") && of("used")["of_tree"] == true, "{related:?}");
+}

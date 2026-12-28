@@ -83,6 +83,9 @@ fn node_uses_the_installed_packages() {
     project.file("node_modules/typescript/package.json", r#"{"name":"typescript","version":"5.4.2"}"#);
     project.file("node_modules/typescript/lib/lib.es5.d.ts", "");
     project.file("node_modules/typescript/lib/tsc.js", "");
+    let release = |name: &str| serde_json::json!({"resolved": format!("https://registry.npmjs.org/{name}/-/{name}.tgz")});
+    let packages = serde_json::json!({"node_modules/typed": release("typed"), "node_modules/plain": release("plain"), "node_modules/typescript": release("typescript")});
+    project.file("node_modules/.package-lock.json", &serde_json::json!({"packages": packages}).to_string());
     let lines = provider("node", &project, &[]);
     assert_eq!(one(&lines, "typed")["version"], "1.4.0");
     assert!(!one(&lines, "typed")["include"].as_array().unwrap().contains(&Value::from(".js")));

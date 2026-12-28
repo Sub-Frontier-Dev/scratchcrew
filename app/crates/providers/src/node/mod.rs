@@ -1,6 +1,8 @@
 //! JavaScript and TypeScript: the installed packages that the project names, and the standard types
 //! of its TypeScript version.
 
+mod installs;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -8,8 +10,10 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
+use crate::exact::Exact;
 use crate::registry::{self, Address, Checksum};
 use crate::{Place, Provider, at_version, files, is_word, origin, set, strings};
+use installs::Installs;
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Node;
@@ -100,13 +104,14 @@ fn shape(folder: &Path) -> (bool, bool) {
     (typed, twice)
 }
 
-fn library(name: &str, version: &str, folder: &Path) -> Library {
+fn library(name: &str, version: Exact, folder: &Path) -> Library {
     let (typed, twice) = shape(folder);
     Library {
         source: Some(folder.to_path_buf()),
         include: if typed { strings(&TYPES) } else { strings(&CODE) },
         exclude: if twice { strings(&["cjs"]) } else { Vec::new() },
-        ..bare(name, version)
+        of_tree: version.of_tree,
+        ..bare(name, &version.version)
     }
 }
 
@@ -162,7 +167,7 @@ impl Provider for Node {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
+        &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -170,7 +175,7 @@ impl Provider for Node {
         if packages.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut found, mut absent, mut types) = (BTreeMap::new(), BTreeSet::new(), Vec::new());
+        let (mut found, mut absent, mut types, mut installs) = (BTreeMap::new(), BTreeSet::new(), Vec::new(), Installs::default());
         let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
         for folder in &packages {
             let manifest = Manifest::read(folder);
@@ -190,19 +195,19 @@ impl Provider for Node {
                 if real.starts_with(&at.tree) && !real.components().any(|c| c.as_os_str() == "node_modules") {
                     continue;
                 }
-                let version = own.version.unwrap_or("0".into());
+                let version = installs.exact(&real, name, own.version.as_deref().unwrap_or("0"), &at.tree);
                 if name == "typescript" {
                     let parts =
                         files::entries(&real.join("lib"), |n| n.starts_with("lib.") && n.ends_with(".d.ts")).iter().map(|p| Path::new("lib").join(files::name(p))).collect();
-                    types.push(Library { source: Some(real), parts, ..standard(&version) });
+                    types.push(Library { source: Some(real), parts, of_tree: version.of_tree, ..standard(&version.version) });
                 } else {
-                    found.insert((name.clone(), version), real);
+                    found.insert((name.clone(), version.version.clone()), library(name, version, &real));
                 }
             }
         }
         let has_types = !types.is_empty();
         let mut libraries = types;
-        libraries.extend(found.iter().map(|((name, version), folder)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library(name, version, folder) }));
+        libraries.extend(found.into_iter().map(|((name, _), library)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library }));
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,
             missing: Some("not installed".into()),
@@ -227,7 +232,7 @@ impl Provider for Node {
             }
         }
         let mut told: BTreeSet<String> = direct.keys().cloned().collect();
-        let mut libraries = Vec::new();
+        let (mut libraries, mut installs) = (Vec::new(), Installs::default());
         for (name, folder) in &direct {
             let mut used: Vec<String> = Manifest::read(folder).used().cloned().collect();
             if let Some((scope, _)) = name.split_once('/') {
@@ -240,7 +245,8 @@ impl Provider for Node {
                 if let Some(place) = installed(folder, &other, &at.tree)
                     && let Some(version) = Manifest::read(&place).version.filter(|v| safe(v))
                 {
-                    libraries.push(Library { near: Some(name.clone()), ..library(&other, &version, &place) });
+                    let version = installs.exact(&place, &other, &version, &at.tree);
+                    libraries.push(Library { near: Some(name.clone()), ..library(&other, version, &place) });
                     told.insert(other);
                 }
             }
@@ -269,18 +275,21 @@ impl Provider for Node {
         if !is_name(name) {
             return Ok(None);
         }
-        if let Some(version) = version.filter(|v| !safe(v)) {
-            bail!("give an exact version or a tag of {name}, such as 1.2.3 or latest, not {version}");
-        }
-        let flat = name.replace('/', "+");
+        let (flat, mut installs) = (name.replace('/', "+"), Installs::default());
         // A package that another package uses can be installed already, also by pnpm.
         let pnpm = files::entries(&at.tree.join("node_modules/.pnpm"), |n| n.starts_with(&format!("{flat}@")));
         for folder in std::iter::once(at.tree.clone()).chain(pnpm.into_iter().rev()).map(|f| f.join("node_modules").join(name)) {
             let own = Manifest::read(&folder);
-            if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v) && version.is_none_or(|w| w == v)) {
+            if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v)) {
                 let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
-                return Ok(Some(library(name, &have, &real)));
+                let exact = installs.exact(&real, name, &have, &at.tree);
+                if version.is_none_or(|wanted| wanted == have || wanted == exact.version) {
+                    return Ok(Some(library(name, exact, &real)));
+                }
             }
+        }
+        if let Some(version) = version.filter(|v| !safe(v)) {
+            bail!("give an exact version or a tag of {name}, such as 1.2.3 or latest, not {version}");
         }
         let version = version.map(String::from).or_else(|| locked(&at.tree, name)).unwrap_or("latest".into());
         let url = address(name, &version);
@@ -294,7 +303,7 @@ impl Provider for Node {
         if !registry::download(&tarball, &archive, about.dist.checksum()?.as_ref())? {
             bail!("the npm registry has no archive of {name}: {tarball}");
         }
-        Ok(Some(library(name, &about.version, &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
+        Ok(Some(library(name, Exact::release(&about.version), &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
     }
 }
 

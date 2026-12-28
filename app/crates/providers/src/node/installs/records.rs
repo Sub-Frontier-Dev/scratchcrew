@@ -109,7 +109,7 @@ fn split(package: &str) -> Option<(&str, &str)> {
 }
 
 fn yaml<T: DeserializeOwned>(file: &Path) -> Option<T> {
-    serde_norway::from_str(&files::text(file).ok()?).ok()
+    serde_saphyr::from_str(&files::text(file).ok()?).ok()
 }
 
 /// The packages of an install, with only the contents that the lock file names too.

@@ -411,7 +411,7 @@ fn rust_gets_a_crate_from_the_registry() {
     tree.file("Cargo.lock", "[[package]]\nname = \"demo\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n");
     assert_eq!(resolve("rust", &tree, &cache, &["demo"], &environment).read("src/lib.rs"), "// 0.9.0");
     // A crate that Cargo has unpacked already needs no download.
-    cargo.file("registry/src/index-1/demo-0.8.0/src/lib.rs", "// local");
+    cargo.file("registry/src/index.crates.io-1/demo-0.8.0/src/lib.rs", "// local");
     assert_eq!(resolve("rust", &tree, &cache, &["demo@0.8.0"], &environment).read("src/lib.rs"), "// local");
     let answer = resolve("rust", &tree, &cache, &["absent"], &environment);
     assert!(!answer.ok && answer.errors.contains("crates.io has no crate absent"), "{}", answer.errors);
@@ -881,7 +881,7 @@ fn a_provider_asks_no_registry_while_the_way_to_the_web_is_closed() {
     let answer = resolve("rust", &tree, &cache, &["demo"], &environment);
     assert!(!answer.ok && answer.errors.contains("was not asked, as the way to the web is closed"), "{}", answer.errors);
     assert!(registry.accept().is_err(), "the registry got no connection");
-    cargo.file("registry/src/index-1/demo-0.8.0/src/lib.rs", "// local");
+    cargo.file("registry/src/index.crates.io-1/demo-0.8.0/src/lib.rs", "// local");
     assert_eq!(resolve("rust", &tree, &cache, &["demo@0.8.0"], &environment).read("src/lib.rs"), "// local", "a crate on this computer needs no web");
     let open_for_it = closed(&[&site]);
     let reached = [("SCRATCHCREW_CRATES_INDEX", address.as_str()), ("CARGO_HOME", cargo_home.as_str()), ("SCRATCHCREW_WEB_CLOSED", open_for_it.as_str())];

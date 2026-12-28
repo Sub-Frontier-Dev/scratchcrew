@@ -1,7 +1,7 @@
-//! C and C++: the headers of the compiler in use, the libraries that CMake and Meson download with
-//! their sources, and the headers of the libraries of the system. There is no registry and no lock file
-//! for all of them, so the provider reads the compile database of a build, the wraps, `_deps` and the
-//! files of pkg-config. Only with a build folder it runs `cmake` or `meson setup`.
+//! C and C++: the headers of the compiler in use, the libraries that CMake, Meson, Conan and vcpkg download
+//! with their sources, and the headers of the libraries of the system. There is no registry and no lock file
+//! for all of them, so the provider reads what a build leaves behind, the files of pkg-config and the
+//! packages of the distribution. Only with a build folder it runs a build tool or a package manager.
 
 mod build;
 mod cmake;
@@ -22,8 +22,10 @@ mod wraps;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
+use regex::Regex;
 
 use self::build::Facts;
 use self::compiler::{Invocation, Search};
@@ -43,7 +45,9 @@ const SKIP: [&str; 5] = ["node_modules", "target", "CMakeFiles", cmake::DEPS, vc
 /// Sources lie deeper than the build files that name them.
 const SOURCE_DEPTH: usize = 8;
 
-const BUILD_FILES: [&str; 12] = [
+/// The build files of tools that also build other languages. One counts only if it names C or C++ code.
+const SHARED: [&str; 5] = ["Makefile", "makefile", "GNUmakefile", "SConstruct", "*.pro"];
+const BUILD_FILES: [&str; 22] = [
     "CMakeLists.txt",
     "*.cmake",
     "meson.build",
@@ -55,11 +59,31 @@ const BUILD_FILES: [&str; 12] = [
     "conan.lock",
     "vcpkg.json",
     "vcpkg-configuration.json",
+    "configure.ac",
+    "configure.in",
+    "Makefile.am",
+    "xmake.lua",
+    "premake5.lua",
+    SHARED[0],
+    SHARED[1],
+    SHARED[2],
+    SHARED[3],
+    SHARED[4],
     database::NAME,
 ];
 
+/// True if the build file is one of C or C++.
+fn is_of_c(path: &Path) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.(c|cc|cpp|cxx|o)\b|\$[({]?(CC|CXX|CFLAGS|CXXFLAGS)\b").expect("the pattern is valid"));
+    !has_name(&SHARED, &files::name(path)) || files::text(path).is_ok_and(|text| CODE.is_match(&text))
+}
+
 fn is_build_file(name: &str) -> bool {
-    BUILD_FILES.iter().any(|pattern| match pattern.split_once('*') {
+    has_name(&BUILD_FILES, name)
+}
+
+fn has_name(patterns: &[&str], name: &str) -> bool {
+    patterns.iter().any(|pattern| match pattern.split_once('*') {
         Some((start, end)) => name.len() > start.len() + end.len() && name.starts_with(start) && name.ends_with(end),
         None => name == *pattern,
     })
@@ -92,7 +116,8 @@ impl Project {
         let builds: Vec<PathBuf> = named(cmake::CACHE).iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
         foreign.extend(databases.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).chain(builds.clone()).filter(|folder| folder != tree));
         let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
-        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && ![database::NAME, cmake::CACHE].contains(&files::name(path).as_str())).cloned().collect();
+        let build_files: Vec<PathBuf> =
+            found.iter().filter(|path| is_own(path) && ![database::NAME, cmake::CACHE].contains(&files::name(path).as_str()) && is_of_c(path)).cloned().collect();
         if build_files.is_empty() && databases.is_empty() {
             return Ok(None);
         }

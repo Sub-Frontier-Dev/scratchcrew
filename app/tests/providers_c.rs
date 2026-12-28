@@ -290,6 +290,24 @@ fn headers_alone_are_a_project_and_a_c_file_in_another_language_is_none() {
 }
 
 #[test]
+fn a_makefile_counts_only_if_it_names_c_code() {
+    let bed = Bed::new();
+    bed.root.file("project/Makefile", "test:\n\tpython3 -m pytest tests/test.py\n");
+    assert!(bed.list().is_empty(), "a Makefile of another language");
+    for (name, text) in [
+        ("Makefile", "shop: src/main.o\n\t$(CXX) -o $@ $^\n"),
+        ("GNUmakefile", "SOURCES = $(wildcard src/*.cpp)\n"),
+        ("SConstruct", "Program('src/main.cpp')\n"),
+        ("shop.pro", "SOURCES += src/main.cpp\n"),
+        ("configure.ac", "AC_INIT([shop], [1])\n"),
+    ] {
+        bed.root.file(&format!("project/{name}"), text);
+        assert!(names(&bed.list()).contains(&ZLIB.to_string()), "{name}");
+        std::fs::remove_file(bed.at("project").join(name)).unwrap();
+    }
+}
+
+#[test]
 fn the_standard_headers_keep_their_names_and_the_entry_names_the_language_of_those_without_an_ending() {
     let bed = Bed::new();
     bed.root.file("project/CMakeLists.txt", "project(shop)\n");

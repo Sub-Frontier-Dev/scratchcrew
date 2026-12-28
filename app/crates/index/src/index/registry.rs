@@ -33,7 +33,7 @@ impl Indexer {
                 Ok(found) => {
                     for library in found {
                         fetched.insert(library.project());
-                        if !libraries.iter().any(|l| l.project() == library.project()) {
+                        if !libraries.iter().any(|l| has_sources(l) && l.project() == library.project()) {
                             libraries.push(library);
                         }
                     }

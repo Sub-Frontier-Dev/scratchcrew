@@ -13,7 +13,8 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use self::build::Seen;
-use self::installed::Package;
+use self::installed::{Package, Project};
+use super::exact::Exact;
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -130,8 +131,13 @@ impl Environment {
         let settings: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).collect();
         let name = files::name(lib);
         let version = settings.get("version_info").or(settings.get("version")).copied().unwrap_or(name.trim_start_matches("python"));
-        let standard =
-            Library { standard: true, direct: true, include: strings(&[".py", ".pyi"]), exclude: strings(&["site-packages", "test", "tests"]), ..library("std", version) };
+        let standard = Library {
+            standard: true,
+            direct: true,
+            include: strings(&[".py", ".pyi"]),
+            exclude: strings(&["site-packages", "test", "tests"]),
+            ..library("std", &Exact::release(version))
+        };
         // Fedora and its relatives keep it in lib64.
         let root = settings.get("home").and_then(|h| Path::new(h).parent());
         let source = root.and_then(|root| ["lib", "lib64"].iter().map(|l| root.join(l).join(&name)).find(|s| s.join("os.py").is_file()));
@@ -146,20 +152,29 @@ fn modules<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     paths.filter_map(top).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().map(String::from).collect()
 }
 
-fn library(name: &str, version: &str) -> Library {
+fn library(name: &str, version: &Exact) -> Library {
     Library {
         ecosystem: "python".into(),
         name: name.into(),
-        version: version.into(),
+        version: version.version.clone(),
+        of_tree: version.of_tree,
         include: strings(&INCLUDE),
         import: Some("from {module} import {name}".into()),
         ..Default::default()
     }
 }
 
+const LOCKS: [&str; 3] = ["uv.lock", "poetry.lock", "pylock.toml"];
+
+/// What tells the content of the installed packages of a work tree.
+fn project(tree: &Path) -> Result<Project<'_>> {
+    let locks = files::find(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || n == "Pipfile.lock" || is_requirements(n))?;
+    Ok(Project { tree, locks: locks.iter().map(|path| files::text(path)).collect::<Result<_>>()? })
+}
+
 /// The version that a lock file or a requirements file pins.
 fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
-    for path in files::find(tree, &SKIP, files::DEPTH, &|n| ["uv.lock", "poetry.lock", "pylock.toml"].contains(&n) || is_requirements(n))? {
+    for path in files::find(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
         if is_requirements(&files::name(&path)) {
             let text = files::text(&path)?;
             if let Some(version) = text.lines().filter_map(requirement).filter(|(name, _)| plain(name) == wanted).find_map(|(_, rest)| exact(rest)) {
@@ -242,25 +257,23 @@ fn wheel_modules(archive: &Path) -> Result<Vec<String>> {
 }
 
 /// The packages of `.venv`, else those that the last build reported. None for a `.venv` without packages.
-fn known(at: &Place) -> Option<Seen> {
-    match Environment::of(&at.tree) {
-        Some(environment) => environment.lib.map(|lib| Seen::here(installed::installed(&lib.join("site-packages")))),
-        None => Some(Seen::saved(at)),
-    }
+fn known(at: &Place) -> Result<Option<Seen>> {
+    let Some(environment) = Environment::of(&at.tree) else { return Ok(Some(Seen::saved(at))) };
+    environment.lib.map(|lib| Ok(Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &project(&at.tree)?)))).transpose()
 }
 
 /// The packages that the build reports, for a project without `.venv`.
 fn from_build(at: &Place, wanted: &BTreeSet<String>) -> Result<Vec<Library>> {
-    let seen = Seen::of(at)?;
+    let seen = Seen::of(at, &project(&at.tree)?)?;
     if seen.packages.is_empty() {
         let missing = match &seen.failed {
             Some(why) => format!("no .venv in the repository, and the build lists no packages: {why}"),
             None => "no .venv in the repository".into(),
         };
         let download = Some("create it and install the dependencies".into());
-        return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", "missing") }]);
+        return Ok(vec![Library { direct: true, missing: Some(missing), download, include: Vec::new(), ..library("dependencies", &Exact::release("missing")) }]);
     }
-    seen.packages.iter().map(|package| seen.library(package, wanted.contains(&package.name))).collect()
+    seen.packages.iter().map(|package| seen.library(&at.tree, package, wanted.contains(&package.name))).collect()
 }
 
 impl Provider for Python {
@@ -280,10 +293,10 @@ impl Provider for Python {
         let wanted = named(&manifests)?;
         let Some(environment) = Environment::of(&at.tree) else { return from_build(at, &wanted) };
         let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
-        let seen = Seen::here(installed::installed(&lib.join("site-packages")));
+        let seen = Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &project(&at.tree)?));
         let mut found = vec![environment.standard_library(lib)?];
         for package in &seen.packages {
-            found.push(seen.library(package, wanted.contains(&package.name))?);
+            found.push(seen.library(&at.tree, package, wanted.contains(&package.name))?);
         }
         Ok(found)
     }
@@ -292,7 +305,7 @@ impl Provider for Python {
     /// lines of their metadata. Extras do not count.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
         let manifests = manifests(&at.tree)?;
-        let Some(seen) = known(at).filter(|_| !manifests.is_empty()) else { return Ok(Vec::new()) };
+        let Some(seen) = known(at)?.filter(|_| !manifests.is_empty()) else { return Ok(Vec::new()) };
         let wanted = named(&manifests)?;
         let mut told = wanted.clone();
         let mut found = Vec::new();
@@ -301,7 +314,7 @@ impl Provider for Python {
                 if let Some(used) = seen.packages.iter().find(|p| p.name == name && p.parts.as_ref().is_some_and(|parts| !parts.is_empty()))
                     && told.insert(name)
                 {
-                    found.push(Library { near: Some(owner.name.clone()), ..seen.library(used, false)? });
+                    found.push(Library { near: Some(owner.name.clone()), ..seen.library(&at.tree, used, false)? });
                 }
             }
         }
@@ -309,7 +322,7 @@ impl Provider for Python {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let package = known(at).and_then(|seen| seen.packages.into_iter().find(|p| p.name == library.name && p.version == library.version));
+        let package = known(at)?.and_then(|seen| seen.packages.into_iter().find(|p| p.name == library.name && p.exact.version == library.version));
         let urls = match package {
             // A package without metadata does not say where it comes from.
             Some(package) => package.about.urls(),
@@ -336,15 +349,18 @@ impl Provider for Python {
         let (name, pinned) = name.split_once("==").map_or((name, None), |(name, version)| (name, Some(version.trim()).filter(|v| !v.is_empty())));
         let name = name.split('[').next().unwrap_or_default().trim();
         let version = version.or(pinned);
-        if !safe(name) || version.is_some_and(|v| !safe(v)) {
+        if !safe(name) {
             return Ok(None);
         }
-        if let Some(seen) = known(at) {
+        if let Some(seen) = known(at)? {
             let top = name.split('.').next().unwrap_or(name);
             let means = |p: &Package| p.name == plain(name) || modules(p.parts.iter().flatten().filter_map(|part| part.to_str())).iter().any(|m| m == top);
-            if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| v == p.version)) {
-                return Ok(Some(seen.library(package, false)?));
+            if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| v == p.version || v == p.exact.version)) {
+                return Ok(Some(seen.library(&at.tree, package, false)?));
             }
+        }
+        if version.is_some_and(|v| !safe(v)) {
+            return Ok(None);
         }
         let package = IMPORTS.iter().find(|(import, _)| *import == name).map_or(name, |(_, package)| package);
         let version = match version {
@@ -365,7 +381,7 @@ impl Provider for Python {
             bail!("PyPI has no archive of {package} {version}: {url}");
         }
         let name = plain(package);
-        let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &version) };
+        let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &Exact::release(&version)) };
         if offered.filename.ends_with(".whl") {
             return Ok(Some(Library { names: wheel_modules(&archive)?, source: Some(archive), ..library }));
         }

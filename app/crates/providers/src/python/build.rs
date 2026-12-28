@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::installed::{self, Metadata, Package};
+use super::installed::{self, Direct, Metadata, Package, Project};
 use super::{library, modules, plain, safe};
 use crate::{Place, build_image, files, tool};
 use scratchcrew_index::index::provider::Library;
@@ -23,7 +23,7 @@ const FORMAT: &str = "1";
 /// of the standard library, in the form of the entries of `pip inspect`. A virtual environment that uv
 /// makes has no pip. `_path` is the folder with the metadata of a distribution in a folder of packages,
 /// and the standard library gives it no public name.
-const LISTED: &str = r#"import importlib.metadata as m,json;print(json.dumps([{"metadata_location":str(getattr(d,"_path","")),"metadata":{"name":d.metadata.get("Name")or"","version":d.version or"","requires_dist":d.requires or[],"project_url":d.metadata.get_all("Project-URL")or[],"home_page":d.metadata.get("Home-page")}}for d in m.distributions()]))"#;
+const LISTED: &str = r#"import importlib.metadata as m,json;print(json.dumps([{"metadata_location":str(getattr(d,"_path","")),"metadata":{"name":d.metadata.get("Name")or"","version":d.version or"","requires_dist":d.requires or[],"project_url":d.metadata.get_all("Project-URL")or[],"home_page":d.metadata.get("Home-page")},"direct_url":json.loads(d.read_text("direct_url.json")or"null")}for d in m.distributions()]))"#;
 
 /// The programs that can be the Python of the build command, in this order.
 const PROGRAMS: [&str; 2] = ["python3", "python"];
@@ -39,11 +39,16 @@ struct Report {
 struct Reported {
     metadata: Metadata,
     metadata_location: PathBuf,
+    #[serde(default)]
+    direct_url: Option<Direct>,
 }
 
 /// The installed packages that the project uses, and the image of the build for those that lie in it.
 #[derive(Serialize, Deserialize, Default)]
 pub(super) struct Seen {
+    /// The work tree of the packages. All work trees of a repository read the saved answer.
+    #[serde(default)]
+    tree: PathBuf,
     pub(super) packages: Vec<Package>,
     /// Why the build reported no packages. It stays only while no build reported any.
     pub(super) failed: Option<String>,
@@ -62,8 +67,8 @@ pub(super) struct InImage {
 
 impl Seen {
     /// The packages of a folder on this computer, such as that of `.venv`.
-    pub(super) fn here(packages: Vec<Package>) -> Seen {
-        Seen { packages, ..Seen::default() }
+    pub(super) fn here(tree: &Path, packages: Vec<Package>) -> Seen {
+        Seen { tree: tree.into(), packages, ..Seen::default() }
     }
 
     fn file(at: &Place) -> PathBuf {
@@ -77,15 +82,15 @@ impl Seen {
 
     /// The answer of the build, saved for the calls that run without a build. Without an answer, the
     /// saved one stays.
-    pub(super) fn of(at: &Place) -> Result<Seen> {
+    pub(super) fn of(at: &Place, project: &Project) -> Result<Seen> {
         let saved = Seen::saved(at);
         let Some(build) = &at.build_in else { return Ok(saved) };
         let seen = match ask_build(build) {
             Ok(reported) => {
-                let packages = packages(reported);
+                let packages = packages(reported, project);
                 let outside = packages.iter().find(|p| !p.info.is_dir()).map(|p| p.info.join("METADATA"));
                 let image = build_image::Found::search(outside.as_deref(), &saved.image, "no image of the container service has the folder of this package");
-                Seen { packages: with_records(packages, &image), failed: None, image }
+                Seen { tree: at.tree.clone(), packages: with_records(packages, &image), failed: None, image }
             }
             Err(e) => {
                 eprintln!("{e:#}");
@@ -101,10 +106,14 @@ impl Seen {
 
     /// The library of a package: its entries on this computer, or the key that copies them out of the
     /// image of the build.
-    pub(super) fn library(&self, package: &Package, direct: bool) -> Result<Library> {
+    pub(super) fn library(&self, tree: &Path, package: &Package, direct: bool) -> Result<Library> {
+        if package.exact.of_tree && self.tree != tree {
+            let missing = Some("only the build of another work tree installed it".into());
+            return Ok(Library { direct, missing, download: Some("build the index with the build tool".into()), ..library(&package.name, &package.exact) });
+        }
         let parts = package.parts.clone().unwrap_or_default();
         let names = modules(parts.iter().filter_map(|p| p.to_str()));
-        let mut found = Library { direct, parts: parts.clone(), names, ..library(&package.name, &package.version) };
+        let mut found = Library { direct, parts: parts.clone(), names, ..library(&package.name, &package.exact) };
         let site = package.info.parent().with_context(|| format!("{} lies in no folder", package.info.display()))?;
         if package.info.is_dir() {
             found.source = Some(site.to_path_buf());
@@ -181,12 +190,19 @@ fn pip_answer(ran: bool, errors: &str) -> Pip {
 
 /// The reported packages whose name, version and folder can be used. A name and a version become parts
 /// of paths, so only safe words count.
-fn packages(reported: Vec<Reported>) -> Vec<Package> {
+fn packages(reported: Vec<Reported>, project: &Project) -> Vec<Package> {
     let usable = |r: &Reported| safe(&r.metadata.name) && safe(&r.metadata.version) && r.metadata_location.is_absolute() && r.metadata_location.parent().is_some();
     reported
         .into_iter()
         .filter(usable)
-        .map(|r| Package { name: plain(&r.metadata.name), version: r.metadata.version.clone(), info: r.metadata_location, parts: None, about: r.metadata })
+        .map(|r| Package {
+            name: plain(&r.metadata.name),
+            version: r.metadata.version.clone(),
+            exact: project.exact(&r.metadata.version, r.direct_url.as_ref()),
+            info: r.metadata_location,
+            parts: None,
+            about: r.metadata,
+        })
         .collect()
 }
 
@@ -233,14 +249,19 @@ pub(super) fn same_package(key: &build_image::Key<InImage>, target: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact::Exact;
 
     const SAMPLE: &str = include_str!("../../../../tests/data/pip-inspect.json");
+
+    fn nowhere() -> Project<'static> {
+        Project { tree: Path::new("/w"), locks: String::new() }
+    }
 
     #[test]
     fn the_report_of_pip_names_each_package_with_its_folder() {
         let report: Report = serde_json::from_str(SAMPLE).unwrap();
         assert_eq!(report.version, FORMAT);
-        let found = packages(report.installed);
+        let found = packages(report.installed, &nowhere());
         let shown: Vec<(&str, &str, &Path)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.info.as_path())).collect();
         let site = "/usr/local/lib/python3.13/site-packages";
         let at = |folder: &str| Path::new(site).join(folder);
@@ -264,7 +285,7 @@ mod tests {
     #[test]
     fn the_list_of_a_python_without_pip_fills_the_same_packages_as_pip() {
         let reported: Vec<Reported> = serde_json::from_str(include_str!("../../../../tests/data/importlib-metadata.json")).unwrap();
-        let found = packages(reported);
+        let found = packages(reported, &nowhere());
         let site = Path::new("/opt/venv/lib/python3.13/site-packages");
         let shown: Vec<(&str, &str, PathBuf)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.info.clone())).collect();
         assert_eq!(
@@ -283,7 +304,7 @@ mod tests {
         assert_eq!(six.about.urls(), [("home-page".to_string(), "https://github.com/benjaminp/six".to_string())]);
         // A distribution that is not in a folder gives no place, and stays out.
         let odd: Vec<Reported> = serde_json::from_str(r#"[{"metadata_location": "", "metadata": {"name": "zipped", "version": "1"}}]"#).unwrap();
-        assert!(packages(odd).is_empty());
+        assert!(packages(odd, &nowhere()).is_empty());
     }
 
     #[test]
@@ -312,7 +333,7 @@ mod tests {
             {"metadata": {"name": "Good.Name", "version": "2.0"}, "metadata_location": "/site/good_name-2.0.dist-info"}
         ]}"#;
         let report: Report = serde_json::from_str(report).unwrap();
-        let names: Vec<String> = packages(report.installed).into_iter().map(|p| p.name).collect();
+        let names: Vec<String> = packages(report.installed, &nowhere()).into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["good-name"]);
     }
 
@@ -321,24 +342,25 @@ mod tests {
         let package = |parts: Option<Vec<PathBuf>>| Package {
             name: "six".into(),
             version: "1.17.0".into(),
+            exact: Exact::release("1.17.0"),
             info: PathBuf::from("/scratchcrew-no-such-site/six-1.17.0.dist-info"),
             parts,
             about: Metadata::default(),
         };
         let seen = Seen::default();
-        let found = seen.library(&package(Some(vec![PathBuf::from("six.py")])), true).unwrap();
+        let found = seen.library(Path::new("/w"), &package(Some(vec![PathBuf::from("six.py")])), true).unwrap();
         assert_eq!(found.missing.as_deref(), Some("in the image of the build, could not be read: no image was found"));
         assert_eq!((found.names, found.direct), (vec!["six".to_string()], true));
-        let found = seen.library(&package(Some(Vec::new())), false).unwrap();
+        let found = seen.library(Path::new("/w"), &package(Some(Vec::new())), false).unwrap();
         assert_eq!(found.missing.as_deref(), Some("in the image of the build, could not be read: no image was found"), "the first reason counts");
         let with_image: Seen = serde_json::from_str(r#"{"packages": [], "image": "sha256:b01dface"}"#).unwrap();
-        let found = with_image.library(&package(Some(vec![PathBuf::from("six.py")])), false).unwrap();
+        let found = with_image.library(Path::new("/w"), &package(Some(vec![PathBuf::from("six.py")])), false).unwrap();
         let key: serde_json::Value = serde_json::from_str(found.fetch.as_deref().unwrap()).unwrap();
         assert_eq!(key["folder"], "/scratchcrew-no-such-site");
         assert_eq!(key["entries"], serde_json::json!(["six.py", "six-1.17.0.dist-info/METADATA"]));
         assert_eq!(key["info"], "six-1.17.0.dist-info");
         for (parts, note) in [(None, "in the image of the build, the list of its files could not be read"), (Some(Vec::new()), "the package lists no source files")] {
-            let found = with_image.library(&package(parts), false).unwrap();
+            let found = with_image.library(Path::new("/w"), &package(parts), false).unwrap();
             assert_eq!((found.missing.as_deref(), found.fetch), (Some(note), None));
         }
     }

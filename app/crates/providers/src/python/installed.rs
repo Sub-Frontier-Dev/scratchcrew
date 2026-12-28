@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{plain, required_name};
+use crate::exact::{Exact, is_digest};
 use crate::files;
 
 /// A package in a folder of packages.
@@ -17,12 +18,53 @@ pub(super) struct Package {
     /// The name in the form of [`plain`].
     pub(super) name: String,
     pub(super) version: String,
+    /// The version that the index gives it.
+    pub(super) exact: Exact,
     /// Its folder with the metadata. Its parent is the folder of the packages.
     pub(super) info: PathBuf,
     /// The entries of the folder of the packages that hold its source files. None if its list of files
     /// could not be read.
     pub(super) parts: Option<Vec<PathBuf>>,
     pub(super) about: Metadata,
+}
+
+/// `direct_url.json` in the metadata of a package. An installer writes it only for a package that did
+/// not come from a package index: one from an address, a repository or a folder.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Direct {
+    url: String,
+    vcs_info: Vcs,
+    archive_info: Archive,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Vcs {
+    commit_id: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Archive {
+    hashes: BTreeMap<String, String>,
+}
+
+/// What tells the content of an installed package: its work tree, and the text of the lock files there.
+pub(super) struct Project<'a> {
+    pub(super) tree: &'a Path,
+    pub(super) locks: String,
+}
+
+impl Project<'_> {
+    /// The version of a package. A commit or a checksum counts only if a lock file names it, because
+    /// another work tree sees the lock files and not the installed package.
+    pub(super) fn exact(&self, version: &str, direct: Option<&Direct>) -> Exact {
+        let Some(direct) = direct else { return Exact::release(version) };
+        let content = direct.vcs_info.commit_id.as_ref().or_else(|| direct.archive_info.hashes.get("sha256"));
+        let named = content.filter(|content| is_digest(content) && self.locks.contains(content.as_str()));
+        Exact::marked(version, named.map(String::as_str), &direct.url, self.tree)
+    }
 }
 
 /// The fields of the metadata of a package that the provider reads, with the names that `pip inspect`
@@ -73,14 +115,16 @@ impl Metadata {
 }
 
 /// The packages of a folder of packages on this computer. A package without a RECORD lists no files.
-pub(super) fn installed(site: &Path) -> Vec<Package> {
+pub(super) fn installed(site: &Path, project: &Project) -> Vec<Package> {
     let of = |info: PathBuf| {
         let folder = files::name(&info);
         let (name, version) = folder.trim_end_matches(".dist-info").split_once('-')?;
         // A package without metadata says no more than the name of its folder.
         let about = files::text(&info.join("METADATA")).map(|t| Metadata::from_text(&t)).unwrap_or_default();
         let record = files::text(&info.join("RECORD")).unwrap_or_default();
-        let package = Package { name: plain(name), version: version.into(), info, parts: None, about };
+        // A file that cannot be read still says that the package came from no index.
+        let direct = files::text(&info.join("direct_url.json")).ok().map(|t| serde_json::from_str::<Direct>(&t).unwrap_or_default());
+        let package = Package { name: plain(name), version: version.into(), exact: project.exact(version, direct.as_ref()), info, parts: None, about };
         Some((package, Some(owned(&record))))
     };
     with_parts(files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect())
@@ -202,7 +246,7 @@ mod tests {
         site.file("six-1.17.0.dist-info/METADATA", "Name: six\nVersion: 1.17.0\n");
         site.file("six.py", "");
         site.file("bare-1.0.dist-info/METADATA", "Name: bare\n");
-        let found = installed(&site.0);
+        let found = installed(&site.0, &Project { tree: Path::new("/w"), locks: String::new() });
         let shown: Vec<(&str, &str, Option<Vec<PathBuf>>)> = found.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.parts.clone())).collect();
         assert_eq!(shown, [("bare", "1.0", Some(Vec::new())), ("six", "1.17.0", Some(paths(&["six.py"])))]);
     }

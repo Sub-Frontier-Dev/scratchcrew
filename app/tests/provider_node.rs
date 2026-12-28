@@ -54,6 +54,14 @@ impl Install {
         Install::new(vec![("yarn.lock", lock), ("node_modules/.yarn-state.yml", state), (".yarnrc.yml", settings.to_string())])
     }
 
+    /// The state names a package with peers in another form than the lock file.
+    fn yarn_with_peers(resolution: &str) -> Install {
+        let (name, reference) = resolution.split_once('@').unwrap();
+        let plain = Install::yarn(resolution, "");
+        let state = plain.files[1].1.replace(resolution, &format!("{name}@virtual:{SHA}{SHA}#{reference}"));
+        plain.with("node_modules/.yarn-state.yml", &state)
+    }
+
     fn yarn_1(pattern: &str, address: &str) -> Install {
         let lock = format!("# yarn lockfile v1\n\n\n\"{pattern}\":\n  version \"1.0.0\"\n  resolved \"{address}\"\n");
         Install::new(vec![("yarn.lock", lock), ("node_modules/.yarn-integrity", json!({"lockfileEntries": {pattern: address}}).to_string())])
@@ -183,6 +191,10 @@ fn yarn_names_the_content_of_a_package_or_its_work_tree() {
         ("a release from an address of its own", Install::yarn("lib@npm:1.0.0::__archiveUrl=https%3A%2F%2Fsite.example%2Flib.tgz", ""), Kind::Content),
         ("a patch", Install::yarn("lib@patch:lib@npm%3A1.0.0#./p/lib.patch::version=1.0.0&hash=7cc5ca", ""), Kind::Content),
         ("a commit", Install::yarn(&format!("lib@{git}"), ""), Kind::Content),
+        ("a release with peers", Install::yarn_with_peers("lib@npm:1.0.0"), Kind::Release),
+        ("a patch with peers", Install::yarn_with_peers("lib@patch:lib@npm%3A1.0.0#./p/lib.patch::version=1.0.0&hash=7cc5ca"), Kind::Content),
+        ("an archive with peers", Install::yarn_with_peers("lib@file:dist/lib.tgz#dist/lib.tgz::hash=7cc5ca&locator=app%40workspace%3A."), Kind::Content),
+        ("a folder with peers, which Yarn gives no checksum", Install::yarn_with_peers("lib@link:../lib").with("yarn.lock", ""), Kind::OfTree),
         ("Yarn 1: a release", Install::yarn_1("lib@^1.0.0", &format!("https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz#{SHA}")), Kind::Release),
         ("Yarn 1: another registry", Install::yarn_1("lib@^1.0.0", &format!("http://localhost:4873/lib/-/lib-1.0.0.tgz#{SHA}")), Kind::Content),
         ("Yarn 1: a commit", Install::yarn_1("lib@acme/lib", &format!("git+https://github.com/acme/lib.git#{SHA}")), Kind::Content),

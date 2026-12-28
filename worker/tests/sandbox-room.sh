@@ -95,6 +95,9 @@ room_scratchcrew remove "$made"
 [ ! -e "$made" ] || fail "a room stays after its removal: $made"
 [ -f "$shared/from.site/1.0.0/.nupkg.metadata" ] && [ ! -e "$shared/from.folder" ] || fail "the shared NuGet folder holds the wrong packages: $(ls "$shared")"
 [ -d "$packages/from.site/1.0.0" ] && [ -d "$packages/from.folder/1.0.0" ] || fail "the work tree lost its NuGet packages with a room: $(ls "$packages")"
+# Composer names an archive in its cache by its address alone, so each worker has a cache of its own.
+composer_cache=$(sed -n 's/^COMPOSER_CACHE_DIR=//p' <<<"$room_env")
+[[ $composer_cache == "$made"/?* ]] || fail "the cache of Composer is not in the room of the worker: $room_env"
 registry=$(sed -n 's/^GRADLE_OPTS=.*-Dorg.gradle.daemon.registry.base=//p' <<<"$room_env")
 [[ $registry == /tmp/* ]] || fail "the registry of Gradle daemons is not in the /tmp of the worker: $room_env"
 out=$(box writes "mkdir -p '$registry' && echo registry-made" SCRATCHCREW_SANDBOX_HOME=0)
@@ -111,6 +114,9 @@ out=$(box writes "for r in '$repository' /tmp/m2 m2-in-work; do mkdir -p \$r/$ow
 [ "$(grep -c '^made-' <<<"$out")" = 3 ] || fail "a command cannot write what Maven installs: $out"
 [ -d "$repository/$own/g/a" ] || fail "what Maven installs is not in the folder of its room in the repository"
 rm -rf "$fake/work/m2-in-work"
+own_cache=$(sed -n 's/^COMPOSER_CACHE_DIR=//p' <<<"$own_env")
+out=$(box writes "mkdir -p '$own_cache/files' && echo composer-ok")
+[ "$own_cache" != "$composer_cache" ] && grep -q composer-ok <<<"$out" || fail "a command has no cache of Composer of its own: $own_cache $out"
 own_packages=$(sed -n 's/^NUGET_PACKAGES=//p' <<<"$own_env")
 [ "$own_packages" = "$packages" ] || fail "two rooms of one work tree have two NuGet packages folders: $own_packages"
 out=$(box writes "mkdir -p '$own_packages/own.package/1.0.0' && ls '$shared/from.site' '$own_packages/from.folder' && echo nuget-ok")

@@ -300,11 +300,16 @@ impl Provider for Jvm {
         }
         let build = Build::saved(at)?;
         let short = fields.get(..fields.len().min(2)).unwrap_or_default().join(":");
-        let hits = known(at, build.as_ref(), &short)?;
-        // No repository is asked for a module by its name alone: the name is private. A library
-        // of the build can have the same name, and a version asks for a published library.
-        if hits.is_empty() && version.is_none() && build.iter().flat_map(|b| &b.modules).any(|module| module.is_meant_by(&short)) {
-            bail!("{short} is a module of this project. Its code is in the repository. For a published library with that name, give group:artifact:version.");
+        let mut hits = known(at, build.as_ref(), &short)?;
+        // No repository is asked for a module of the project: its name is private. A platform of
+        // the project can manage its modules, which makes them no libraries. A library of the
+        // build can have the same name, and another version asks for a published library.
+        let modules = || build.iter().flat_map(|b| &b.modules);
+        hits.retain(|hit| !modules().any(|module| *module == hit.at));
+        if hits.is_empty() && modules().any(|module| module.is_meant_by(&short) && version.is_none_or(|v| v == module.version)) {
+            bail!(
+                "{short} is a module of this project. Its code is in the repository. For a published library with that name, give group:artifact:version with the published version."
+            );
         }
         let mut places = Repositories::of(at)?;
         let mut version = version.map(String::from);

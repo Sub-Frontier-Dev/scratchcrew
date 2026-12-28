@@ -22,7 +22,7 @@ const GEMS: &str = "gems";
 /// The folder in `workers` with the gem files of rubygems.org.
 const SHARED: &str = "bundler/rubygems.org";
 /// The folder that Bundler uses for the gem files of <https://rubygems.org/>, from the home folder.
-/// Its name is the host, the port and the MD5 of the address, the same in all versions of Bundler.
+/// Its name is the host, the port and the MD5 of the address, in Bundler 2 and in Bundler 4.
 const FOLDER_OF_BUNDLER: &str = ".bundle/cache/gems/rubygems.org.443.29b0360b937aa4d161703e6160654e47";
 /// A gem is a tar file, which ends with two empty blocks.
 const END_OF_TAR: [u8; 1024] = [0; 1024];
@@ -104,7 +104,7 @@ mod tests {
             prepare(&workers, owner, &work, home).unwrap();
         }
         let gem_home = |owner: &str| variables(&workers, owner, |_| None).into_iter().find(|(name, _)| name == "GEM_HOME").unwrap().1;
-        assert!(Path::new(&gem_home("tree.1")).is_dir() && gem_home("tree.1") == gem_home("tree.1") && gem_home("tree.1") != gem_home("other.2"));
+        assert!(Path::new(&gem_home("tree.1")).is_dir() && gem_home("tree.1") != gem_home("other.2"));
         // A gem file of rubygems.org reaches the other work tree. One of a feed on this computer, a
         // clone and a compiled extension do not.
         std::fs::write(homes[0].join(FOLDER_OF_BUNDLER).join("rack-3.1.8.gem"), "gem").unwrap();

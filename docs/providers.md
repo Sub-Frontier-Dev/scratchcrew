@@ -49,7 +49,7 @@ A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of t
 
 The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps. If a direct gem is not there, a build of the index gets its files from rubygems.org into the cache of `scratchcrew`. This installs nothing, and your project does not see these files. An indirect gem comes only on request.
 
-A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. If a gem is a part of the repository, it is no library, because the index has its code already.
+A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. The version of such a gem in the index also names its content, such as `1.2.0-git-0a1b2c3` or `1.2.0-private-4d5e6f7a`. So two projects with other code under one name and version do not read the code of each other. If a gem is a part of the repository, it is no library, because the index has its code already.
 
 The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
 

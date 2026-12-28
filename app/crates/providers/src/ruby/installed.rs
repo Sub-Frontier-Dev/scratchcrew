@@ -122,8 +122,8 @@ impl Computer {
     }
 
     /// The Ruby for a repository whose lock file names the version `locked`. A file of a version
-    /// manager in one of the `folders`, best first, is a demand, as the manager takes no other version. The lock file only says
-    /// which Ruby made it, so that one comes first if it is there.
+    /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
+    /// version. The lock file only says which Ruby made it, so that one comes first if it is there.
     pub(super) fn choose(&self, folders: &[&Path], locked: Option<&str>) -> Choice {
         let of_version = |version: &str| {
             let fits = |folder: &&PathBuf| {

@@ -60,12 +60,18 @@ fn part_of_ruby(name: &str, version: &str) -> Library {
     Library { ecosystem: RUBY.into(), name: name.into(), version: version.into(), direct: true, standard: true, include: strings(&[".rb"]), ..Default::default() }
 }
 
-/// The version of a gem for the index. A Git repository can have other code under each version, so
-/// its revision counts too.
-fn version_of(gem: &Gem) -> String {
+/// The version of a gem for the index, which keeps one copy of each version for all repositories. A
+/// version of rubygems.org has one content. Another source can have other code under the same name
+/// and version, also at the same address, so its version names the content too: the revision of a
+/// Git repository, else the mark of the installed files.
+fn version_of(gem: &Gem, found: Option<&Installed>) -> String {
     match &gem.source {
         Source::Git { revision, .. } => format!("{}-git-{}", gem.version, revision.get(..7).unwrap_or(revision)),
-        Source::Server { .. } | Source::Folder => gem.version.clone(),
+        Source::Server { .. } | Source::Folder if gem.source.is_public() => gem.version.clone(),
+        Source::Server { .. } | Source::Folder => match found {
+            Some(found) => format!("{}-private-{}", gem.version, found.mark()),
+            None => format!("{}-private", gem.version),
+        },
     }
 }
 
@@ -93,8 +99,9 @@ impl<'a> Gems<'a> {
     }
 
     fn library(&self, gem: &Gem) -> Library {
-        let library = Library { direct: self.project.lock.direct().contains(gem.name.as_str()), ..gem_library(&gem.name, &version_of(gem)) };
-        if let Some(found) = self.find(gem) {
+        let found = self.find(gem);
+        let library = Library { direct: self.project.lock.direct().contains(gem.name.as_str()), ..gem_library(&gem.name, &version_of(gem, found.as_ref())) };
+        if let Some(found) = found {
             return found.sources(library);
         }
         if let Some(folder) = remote::held(self.at, &gem.name, &gem.version).filter(|_| gem.source.is_public()) {
@@ -104,6 +111,7 @@ impl<'a> Gems<'a> {
         if let Some(ruby) = self.ruby.filter(|_| matches!(gem.source, Source::Server { .. }))
             && let Some(parts) = gem::default_files(&ruby.default_gems, &ruby.library, &gem.name, &gem.version)
         {
+            let library = Library { version: gem.version.clone(), ..library };
             return if parts.is_empty() {
                 Library { missing: Some(format!("a part of Ruby {} without Ruby files", ruby.version)), ..library }
             } else {
@@ -251,11 +259,12 @@ impl Provider for Ruby {
         }
         let computer = Computer::look()?;
         for project in projects(&at.tree)? {
-            let Some(gem) = project.lock.gems().find(|gem| gem.name == library.name && version_of(gem) == library.version) else { continue };
+            let gems = Gems::of(at, &project, None, computer)?;
+            let Some(gem) = project.lock.gems().find(|gem| gem.name == library.name && version_of(gem, gems.find(gem).as_ref()) == library.version) else { continue };
             if let Source::Git { address, .. } = &gem.source {
                 return Ok(origin::of(Some(address), [None, None]));
             }
-            if let Some(found) = Gems::of(at, &project, None, computer)?.find(gem) {
+            if let Some(found) = gems.find(gem) {
                 return Ok(found.origin());
             }
         }
@@ -263,8 +272,8 @@ impl Provider for Ruby {
         Ok(anywhere.map(|found| found.origin()).unwrap_or_default())
     }
 
-    /// From a gem folder, else from the gem server. Without a version, the lock file of the project
-    /// gives it.
+    /// A gem of the lock file comes from a gem folder, else from the gem server. For another one,
+    /// the server comes first, as nothing says where an installed gem is from.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = super::at_version(name);
         let version = version.or(pinned);
@@ -273,9 +282,12 @@ impl Provider for Ruby {
         }
         let computer = Computer::look()?;
         let projects = projects(&at.tree)?;
+        let choice = choose(computer, &at.tree, &projects);
         for project in &projects {
-            let Some(gem) = project.lock.gems().find(|gem| gem.name == name && version.is_none_or(|v| v == gem.version || v == version_of(gem))) else { continue };
-            let library = Gems::of(at, project, choose(computer, &at.tree, &projects).ruby(), computer)?.library(gem);
+            let gems = Gems::of(at, project, choice.ruby(), computer)?;
+            let is_wanted = |gem: &&Gem| gem.name == name && version.is_none_or(|v| v == gem.version || v == version_of(gem, gems.find(gem).as_ref()));
+            let Some(gem) = project.lock.gems().find(is_wanted) else { continue };
+            let library = gems.library(gem);
             if library.source.is_some() {
                 return Ok(Some(library));
             }
@@ -285,12 +297,14 @@ impl Provider for Ruby {
             }
             return from_server(at, name, Some(&gem.version)).map(Some);
         }
-        if let Some(version) = version
+        let served = from_server(at, name, version);
+        if served.is_err()
+            && let Some(version) = version
             && let Some(found) = gem::find(&computer.gem_folders()?, name, version, &gem::for_all_platforms())
         {
-            return Ok(Some(found.sources(gem_library(name, version))));
+            return Ok(Some(found.sources(gem_library(name, &format!("{version}-private-{}", found.mark())))));
         }
-        from_server(at, name, version).map(Some)
+        served.map(Some)
     }
 
     /// A gem of a Git repository has a version that rubygems.org never has.

@@ -901,3 +901,29 @@ fn ruby_names_only_the_folders_of_gems_and_no_gem_folder_itself() {
     // `~/.gem/credentials` holds the key for the gem server.
     assert!(named.iter().all(|folder| !gem_home.starts_with(folder)), "{folders}");
 }
+
+/// The index keeps one copy of each version for all repositories, so the version must name one content.
+#[test]
+fn a_gem_of_another_source_than_rubygems_org_names_its_content() {
+    let version = |remote: &str, code: Option<&str>| {
+        let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+        let ruby = ruby_with(&home, "3.4.1");
+        project.file("Gemfile.lock", &format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0.0)\n\nDEPENDENCIES\n  own\n"));
+        if let Some(code) = code {
+            installed_gem(&home, "gems", "own-1.0.0", &[], "");
+            home.file("gems/gems/own-1.0.0/lib/own.rb", code);
+        }
+        let nowhere = Path::new("");
+        let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", nowhere), ("GEM_PATH", nowhere)];
+        one(&provider("ruby", &project, &environment), "own")["version"].as_str().unwrap().to_string()
+    };
+    for public in ["https://rubygems.org/", "http://rubygems.org/"] {
+        assert_eq!([version(public, Some("first")), version(public, None)], ["1.0.0", "1.0.0"], "{public}");
+    }
+    for remote in ["http://localhost:9292/", "https://gems.example.org/", "https://rubygems.org/\n  remote: https://gems.example.org/"] {
+        let first = version(remote, Some("first"));
+        assert!(first.starts_with("1.0.0-private-") && first != version(remote, Some("second")), "{remote}: {first}");
+        assert_eq!(first, version(remote, Some("first")), "one content has one copy");
+        assert_eq!(version(remote, None), "1.0.0-private");
+    }
+}

@@ -54,7 +54,19 @@ impl Bed {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.args(["provider", "c"]).args(arguments).env("SCRATCHCREW_STATE", self.at("state")).env("SCRATCHCREW_CACHE", self.at("cache"));
         command.env("PATH", format!("{}:/usr/bin:/bin", self.at("bin").display()));
-        for variable in ["SCRATCHCREW_BUILD_IN", "SCRATCHCREW_WEB_CLOSED", "CC", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "CPM_SOURCE_CACHE", "MESON_PACKAGE_CACHE_DIR"] {
+        for variable in [
+            "SCRATCHCREW_BUILD_IN",
+            "SCRATCHCREW_WEB_CLOSED",
+            "CC",
+            "PKG_CONFIG_PATH",
+            "PKG_CONFIG_LIBDIR",
+            "CPM_SOURCE_CACHE",
+            "MESON_PACKAGE_CACHE_DIR",
+            "CONAN_HOME",
+            "VCPKG_ROOT",
+            "VCPKG_INSTALLATION_ROOT",
+            "VCPKG_DOWNLOADS",
+        ] {
             command.env_remove(variable);
         }
         std::fs::create_dir_all(self.at("state")).unwrap();
@@ -143,6 +155,78 @@ ENTRY
 END
 "#;
         self.root.program("bin/cmake", &script.replace("AT/", &format!("{}/", self.root.0.display())).replace("ENTRY", &entry.to_string()));
+    }
+}
+
+/// A package manager on the computer of the test.
+impl Bed {
+    fn script(&self, name: &str, text: &str) {
+        self.root.program(name, &text.replace("AT/", &format!("{}/", self.root.0.display())));
+    }
+
+    /// Conan with the package `fmt`. The file `recipe` beside the conanfile holds the revision of its recipe,
+    /// and the file `built` says that the package is built.
+    fn conan(&self) {
+        self.root.file("conan/profiles/default", "");
+        self.script(
+            "bin/conan",
+            r#"#!/bin/sh
+echo "$0 $1 $2 ${CONAN_HOME##*/}" >> AT/calls
+home="${CONAN_HOME:-AT/conan}"
+case "$1 $2" in
+"config home") echo "$home" ;;
+"profile detect") mkdir -p "$home/profiles" ;;
+"cache path") exit 1 ;;
+"graph info")
+    revision=$(cat "${3%/*}/recipe")
+    source="$home/p/$revision/s"
+    mkdir -p "$source" && echo "// $revision" > "$source/fmt.h"
+    lost=
+    if grep -q nowhere "$3"; then echo "ERROR: Package 'nowhere/1' not resolved" >&2; lost=1; fi
+    cat <<END
+{"graph": {"nodes": {
+    "0": {"ref": "conanfile", "recipe": "Consumer", "dependencies": {"1": {"direct": true}}},
+    "1": {"ref": "fmt/11.0#$revision", "name": "fmt", "version": "11.0", "rrev": "$revision", "package_id": "1", "recipe": "Cache",
+          "recipe_folder": "/", "source_folder": "$source", "homepage": "https://github.com/shop/fmt", "context": "host", "dependencies": {}},
+    "2": {"ref": "tool/1#1", "name": "tool", "version": "1", "rrev": "1", "recipe": "Cache", "source_folder": "$source", "context": "build"}
+}}}
+END
+    [ -z "$lost" ] ;;
+"install "*)
+    [ -e AT/built ] || { echo "ERROR: Missing prebuilt package for 'fmt/11.0'" >&2; exit 1; }
+    mkdir -p "$4" && touch "$4/conan_toolchain.cmake" ;;
+esac
+"#,
+        );
+    }
+
+    /// vcpkg with the port `fmt`, whose header is the file `ports/fmt/fmt.h` of the project.
+    fn vcpkg(&self) {
+        self.root.file("vcpkg/.vcpkg-root", "");
+        self.script(
+            "vcpkg/vcpkg",
+            r#"#!/bin/sh
+echo "x/bin/vcpkg $(echo "$*" | tr ' ' '\n' | grep -v = | tr '\n' ' ')" >> AT/calls
+for argument; do
+    case "$argument" in
+    --x-manifest-root=*) project=${argument#*=} ;;
+    --x-buildtrees-root=*) trees=${argument#*=} ;;
+    --only-binarycaching) exit 1 ;;
+    esac
+done
+mkdir -p "$trees/fmt/src/11.clean" && cp "$project/ports/fmt/fmt.h" "$trees/fmt/src/11.clean"
+echo "    fmt[core]:x64-linux@11.0#3 -- $project/ports/fmt"
+echo "  * vcpkg-cmake:x64-linux@2024-04-23"
+"#,
+        );
+    }
+
+    fn build_with(&self, tree: &str, environment: &[(&str, &Path)]) -> Vec<Value> {
+        let tree = self.at(tree);
+        let environment = [&[("SCRATCHCREW_BUILD_IN", tree.as_path())], environment].concat();
+        let (works, text) = self.call(&["list", tree.to_str().unwrap()], &environment);
+        assert!(works, "{text}");
+        text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 }
 
@@ -584,4 +668,135 @@ fn the_code_names_the_headers_that_it_takes_from_outside() {
     assert!(uses().is_empty(), "no build file of C or C++");
     bed.root.file("project/CMakeLists.txt", "");
     assert_eq!(uses(), ["curl/curl.h", "glib.h", "nobody.h", "zlib.h"], "without the standard headers and those of the project");
+}
+
+#[test]
+fn a_package_of_conan_has_the_sources_of_the_recipe_of_its_work_tree() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.conan();
+    bed.root.file("built", "");
+    for tree in ["one", "two"] {
+        bed.root.file(&format!("{tree}/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/CMakeLists.txt"), "find_package(fmt)\n");
+        bed.root.file(&format!("{tree}/conanfile.txt"), "[requires]\nfmt/11.0\n");
+        bed.root.file(&format!("{tree}/recipe"), &format!("of-{tree}"));
+    }
+    assert!(one(&bed.of_tree("one", false), "dependencies")["missing"].as_str().unwrap().contains("not configured"));
+    for tree in ["one", "two"] {
+        assert_eq!(bed.header(tree, "shop/fmt", true).1, format!("// of-{tree}\n"));
+    }
+    let calls = bed.calls();
+    assert!(calls.iter().any(|call| call.starts_with("cmake") && call.contains("-DCMAKE_TOOLCHAIN_FILE=")), "{calls:?}");
+    for tree in ["one", "two"] {
+        let lines = bed.of_tree(tree, false);
+        assert_eq!(bed.header(tree, "shop/fmt", false).1, format!("// of-{tree}\n"));
+        assert!(!names(&lines).iter().any(|name| name.starts_with("tool") || name.starts_with("dependencies")), "{lines:?}");
+        assert_eq!(one(&lines, "shop/fmt")["of_tree"], true);
+    }
+    // The lock file names the revision, so each work tree with it has the same content.
+    bed.root.file("three/conanfile.txt", "[requires]\nfmt/11.0\n");
+    bed.root.file("three/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("three/recipe", "of-one");
+    bed.root.file("three/conan.lock", r#"{"requires": ["fmt/11.0#of-one%17.2"]}"#);
+    let locked = bed.of_tree("three", false);
+    assert_eq!((names(&locked).contains(&"fmt 11.0".to_string()), one(&locked, "fmt")["missing"].is_string()), (true, true));
+    assert_ne!(one(&bed.of_tree("three", true), "shop/fmt")["of_tree"], true);
+}
+
+#[test]
+fn a_package_that_is_not_built_or_not_found_leaves_the_others_in_the_list() {
+    let bed = Bed::new();
+    bed.conan();
+    bed.root.file("one/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("one/recipe", "first");
+    let conanfile = |text: &str| bed.root.file("one/conanfile.txt", text);
+    // Without a build tool, the packages are all that the project has.
+    conanfile("[requires]\nfmt/11.0\n");
+    let lines = bed.of_tree("one", true);
+    assert_eq!((names(&lines).contains(&"shop/fmt 11.0".to_string()), names(&lines).iter().any(|name| name.starts_with("dependencies"))), (true, false), "{lines:?}");
+    // The build tool needs the package to come to the download.
+    bed.cmake();
+    bed.root.file("broken", "");
+    bed.root.file("one/CMakeLists.txt", "FetchContent_Declare(json URL https://example.org/json-9.1.0.zip)\n");
+    let lines = bed.of_tree("one", true);
+    assert_eq!(one(&lines, "shop/fmt")["version"].as_str().unwrap().split('#').next(), Some("11.0"));
+    assert!(one(&lines, "dependencies")["download"].as_str().unwrap().contains("conan install conanfile.txt --build=missing"), "{lines:?}");
+    // A package that no server has.
+    conanfile("[requires]\nfmt/11.0\nnowhere/1\n");
+    let lines = bed.of_tree("one", true);
+    assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("nowhere/1"), "{lines:?}");
+    assert!(one(&lines, "shop/fmt")["source"].is_string());
+}
+
+#[test]
+fn conan_without_a_profile_of_the_user_gets_a_folder_for_each_work_tree() {
+    let bed = Bed::new();
+    bed.conan();
+    std::fs::remove_dir_all(bed.at("conan")).unwrap();
+    bed.root.file("one/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("one/recipe", "first");
+    bed.root.file("one/conanfile.py", "requires = 'fmt/11.0'\n");
+    assert_eq!(bed.header("one", "shop/fmt", true).1, "// first\n");
+    let calls = bed.calls();
+    assert!(calls.contains(&"conan graph info conan".to_string()), "{calls:?}");
+    assert!(!bed.at("conan").exists());
+}
+
+#[test]
+fn a_port_of_the_project_has_the_content_of_its_work_tree_and_is_old_after_a_change() {
+    let bed = Bed::new();
+    bed.vcpkg();
+    let root = bed.at("vcpkg");
+    let environment = [("VCPKG_ROOT", root.as_path())];
+    let header = |lines: &[Value]| std::fs::read_to_string(Path::new(one(lines, "fmt")["source"].as_str().unwrap()).join("fmt.h")).unwrap();
+    for tree in ["one", "two"] {
+        bed.root.file(&format!("{tree}/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/vcpkg.json"), r#"{"dependencies": ["fmt"], "builtin-baseline": "1"}"#);
+        bed.root.file(&format!("{tree}/ports/fmt/portfile.cmake"), "");
+        bed.root.file(&format!("{tree}/ports/fmt/fmt.h"), &format!("// {tree}\n"));
+    }
+    for tree in ["one", "two"] {
+        let lines = bed.build_with(tree, &environment);
+        assert_eq!(header(&lines), format!("// {tree}\n"));
+        assert_eq!((&one(&lines, "fmt")["of_tree"], &one(&lines, "fmt")["inputs"]), (&json!(true), &json!(["ports/fmt"])));
+        assert!(!names(&lines).iter().any(|name| name.starts_with("vcpkg-cmake")));
+    }
+    bed.root.file("one/ports/fmt/fmt.h", "// changed\n");
+    assert!(one(&bed.of_tree("one", false), "fmt")["missing"].is_string());
+    assert_eq!(header(&bed.of_tree("two", false)), "// two\n");
+    assert_eq!(header(&bed.build_with("one", &environment)), "// changed\n");
+    // Without vcpkg, the entry says so.
+    bed.root.file("one/vcpkg.json", r#"{"dependencies": ["fmt", "zlib"]}"#);
+    assert!(one(&bed.of_tree("one", true), "dependencies")["missing"].as_str().unwrap().contains("VCPKG_ROOT"));
+}
+
+#[test]
+fn the_packages_of_a_build_of_the_user_are_headers() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "find_package(fmt)\n");
+    bed.root.file("project/conanfile.txt", "[requires]\nfmt/11.0\n");
+    bed.root.file("conan/p/b/1/p/include/fmt.h", "// built\n");
+    let folder = bed.at("conan/p/b/1/p");
+    bed.root.file("project/build/fmt-release-x86_64-data.cmake", &format!("set(fmt_PACKAGE_FOLDER_RELEASE \"{}\")\n", folder.display()));
+    bed.root.file("project/build/fmt-config-version.cmake", "set(PACKAGE_VERSION \"11.0\")\n");
+    let toolchain = bed.at("project/build/conan_toolchain.cmake");
+    bed.root.file("project/build/CMakeCache.txt", &format!("CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_TOOLCHAIN_FILE:FILEPATH={}\n", toolchain.display()));
+    let installed = "other/vcpkg_installed";
+    let paragraph = |name: &str, status: &str| format!("Package: {name}\nVersion: 2.0\nPort-Version: 1\nArchitecture: x64-linux\nStatus: {status}\n");
+    bed.root.file(&format!("{installed}/vcpkg/status"), &[paragraph("shop", "install ok installed"), paragraph("gone", "purge ok not-installed")].join("\n"));
+    bed.root.file(&format!("{installed}/vcpkg/info/shop_2.0_x64-linux.list"), "x64-linux/\nx64-linux/include/\nx64-linux/include/shop.h\n");
+    bed.root.file(&format!("{installed}/x64-linux/include/shop.h"), "");
+    bed.root.file(&format!("{installed}/x64-linux/include/gone.h"), "");
+    let compile = format!("g++ -I{}", folder.join("include").display());
+    bed.database("project/build", &compile);
+    let lines = bed.list();
+    let fmt = one(&lines, "fmt");
+    assert_eq!((&fmt["signatures"], names(&lines).contains(&"fmt 11.0-signatures".to_string())), (&json!(true), true), "{lines:?}");
+    // Without a build folder, the folder of vcpkg in the project says what is installed.
+    bed.root.file("other/main.cpp", "#include <shop.h>\n");
+    bed.root.file("other/vcpkg.json", r#"{"dependencies": ["shop"]}"#);
+    let lines = bed.of_tree("other", false);
+    assert_eq!(one(&lines, "shop")["parts"], json!(["shop.h"]));
+    assert!(!names(&lines).iter().any(|name| name.starts_with("gone")));
 }

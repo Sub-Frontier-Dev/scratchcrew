@@ -14,6 +14,7 @@ use super::compiler::{Invocation, Search};
 use super::database::{self, Database};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
+use super::packages::{self, Packages};
 use super::wraps;
 use crate::content;
 use crate::{Place, build_failure, files, set, tool};
@@ -54,6 +55,9 @@ pub(super) struct Facts {
     /// The folders of headers, in the order of the compiler calls.
     pub(super) includes: Vec<PathBuf>,
     pub(super) fetched: Vec<Fetched>,
+    /// Why libraries can be missing, and what the user can run for them. The next build tries again.
+    #[serde(default)]
+    pub(super) gap: Option<(String, Option<String>)>,
 }
 
 impl Facts {
@@ -74,7 +78,7 @@ impl Facts {
         let mut fetched = cmake::of_cmake(build, &project.cmake_texts()?)?;
         // Meson downloads a wrap only if the system does not have the library.
         fetched.extend(wraps::of_meson(&project.wraps, &project.tree)?.into_iter().filter(|library| library.source.is_dir()));
-        Ok(fetched)
+        Ok(packages::joined(fetched, packages::installed(project, &cmake::settings(build))))
     }
 
     /// From the newest build folder of the project itself, and whether it tells what a new build would.
@@ -96,7 +100,19 @@ impl Facts {
     /// True if a new build would tell the same. An archive in the project, for one, can change while its
     /// build files stay.
     fn is_current(&self, stamp: &str, closed: bool) -> bool {
-        self.stamp == stamp && (closed || !self.offline) && self.fetched.iter().all(|library| library.is_named() && !library.is_stale && library.source.is_dir())
+        self.stamp == stamp
+            && self.gap.is_none()
+            && (closed || !self.offline)
+            && self.fetched.iter().all(|library| library.is_named() && !library.is_stale && library.source.is_dir())
+    }
+
+    /// These facts with the libraries of the package managers.
+    fn with(mut self, packages: Packages) -> Facts {
+        self.fetched = packages::joined(self.fetched, packages.fetched);
+        if !packages.gaps.is_empty() {
+            self.gap = Some((packages.gaps.join(". "), None));
+        }
+        self
     }
 
     /// The names of the libraries whose files in the project changed after this answer.
@@ -163,75 +179,158 @@ fn folder_of(tree: &Path, state: &Path) -> Result<PathBuf> {
     Ok(state.join(TREES).join(files::digest(&[&tree.to_string_lossy()], &[])?))
 }
 
+fn lock(at: &Place) -> Result<Held> {
+    Held::wait(flock::open(&at.state.join(LOCK))?).context("cannot lock the build folder")
+}
+
 /// What is known of the build, and why the last build gave nothing. A file of the state folder that
 /// cannot be read counts as no answer, and the next build writes it again.
 pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Option<Facts>, Option<String>)> {
     // A call that waited here finds the answer of another call for the same work tree.
-    let _held = match &at.build_in {
-        Some(_) => Some(Held::wait(flock::open(&at.state.join(LOCK))?).context("cannot lock the build folder")?),
-        None => None,
-    };
+    let _held = at.build_in.as_ref().map(|_| lock(at)).transpose()?;
     let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
     // The tree is a part of it, as the memory of a failed build has only this mark.
     let stamp = files::digest(&[FORMAT, &at.tree.to_string_lossy(), &content::digest(&project.tree, &project.build_files)?], &[])?;
     let saved = answers.of(&at.tree, &stamp);
     let own = Facts::of_tree(project);
-    let Some(folder) = &at.build_in else {
-        let fits = saved.as_ref().is_some_and(|facts| facts.stamp == stamp);
-        let Some((mut own, is_current)) = own.filter(|(_, is_current)| *is_current || !fits) else { return Ok((saved, None)) };
-        own.search = saved.filter(|facts| facts.compiler == own.compiler).and_then(|facts| facts.search);
-        if own.fetched.iter().any(|library| is_outside(library, &at.tree, &at.state)) {
-            // The build put them into a folder that a worker cannot read.
-            let _held = Held::wait(flock::open(&at.state.join(LOCK))?).context("cannot lock the build folder")?;
-            own.stamp = if is_current { stamp } else { format!("old {stamp}") };
-            let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
-            own = answers.keep(own, &at.state)?;
+    match &at.build_in {
+        Some(folder) => {
+            let build = Build { at, project, tool: Tool::of(project, folder), folder, closed, stamp };
+            build.facts(answers, own, saved)
         }
-        return Ok((Some(own), None));
-    };
-    let keep = |mut facts: Facts| -> Result<Facts> {
-        facts.search = facts.compiler.clone().or_else(|| project.usual_compiler()).and_then(|call| call.search(&at.tree, true).inspect_err(|e| eprintln!("{e:#}")).ok());
-        facts.stamp.clone_from(&stamp);
-        answers.keep(facts, &at.state)
-    };
-    if let Some((facts, true)) = own {
-        return keep(facts).map(|facts| (Some(facts), None));
+        None => Ok((without_build(at, own, saved, stamp)?, None)),
     }
-    if saved.as_ref().is_some_and(|facts| facts.is_current(&stamp, closed)) {
-        return Ok((saved, None));
+}
+
+/// The answer of a call that starts no program of the project.
+fn without_build(at: &Place, own: Option<(Facts, bool)>, saved: Option<Facts>, stamp: String) -> Result<Option<Facts>> {
+    let fits = saved.as_ref().is_some_and(|facts| facts.stamp == stamp);
+    let Some((mut own, is_current)) = own.filter(|(_, is_current)| *is_current || !fits) else { return Ok(saved) };
+    if let Some(saved) = saved {
+        own.search = saved.search.filter(|_| saved.compiler == own.compiler);
+        // A build of the user has only the headers of a package.
+        let packages = saved.fetched.into_iter().filter(|library| fits && library.is_package).collect();
+        own.fetched = packages::joined(own.fetched, packages);
     }
-    let stale = saved.as_ref().map(Facts::stale).unwrap_or_default();
-    // A build also fails because of a patch, which is no build file.
-    let build = folder_of(&at.tree, &at.state)?.join(BUILD);
-    let known_inputs: Vec<Inputs> = saved.iter().flat_map(|facts| &facts.fetched).map(|library| library.inputs.clone()).collect();
-    let of_wraps: Vec<Inputs> = wraps::of_meson(&project.wraps, &at.tree)?.into_iter().map(|library| library.inputs).collect();
-    let of_failure = || {
-        let all: Vec<Inputs> = [cmake::inputs(&build, &at.tree), known_inputs.clone(), of_wraps.clone()].concat();
-        files::digest(&[&stamp, &Inputs::of(&at.tree, all.iter().flat_map(|inputs| &inputs.paths).map(|path| at.tree.join(path)).collect()).digest], &[])
-    };
-    let known = own.map(|(facts, _)| facts).or(saved);
-    let Some(tool) = Tool::of(project, folder) else { return known.map_or_else(|| Ok((None, None)), |facts| keep(facts).map(|facts| (Some(facts), None))) };
-    let why = match build_failure::held(&at.state, &of_failure()?, closed) {
-        Some(kept) => kept,
-        None => match tool.run(at, closed, &stale) {
-            Ok(facts) => {
-                build_failure::clear(&at.state)?;
-                return keep(Facts { offline: closed, ..facts }).map(|facts| (Some(facts), None));
+    if own.fetched.iter().any(|library| is_outside(library, &at.tree, &at.state)) {
+        // The build put them into a folder that a worker cannot read.
+        let _held = lock(at)?;
+        own.stamp = if is_current { stamp } else { format!("old {stamp}") };
+        let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
+        own = answers.keep(own, &at.state)?;
+    }
+    Ok(Some(own))
+}
+
+/// A call that may build. It holds the lock of the build.
+struct Build<'a> {
+    at: &'a Place,
+    project: &'a Project,
+    tool: Option<Tool>,
+    /// The folder of the project in which the build may run.
+    folder: &'a Path,
+    closed: bool,
+    stamp: String,
+}
+
+impl Build<'_> {
+    fn facts(&self, answers: Answers, own: Option<(Facts, bool)>, saved: Option<Facts>) -> Result<(Option<Facts>, Option<String>)> {
+        if let Some((facts, true)) = own {
+            let facts = facts.with(self.packages()?);
+            return self.keep(answers, facts).map(|facts| (Some(facts), None));
+        }
+        if saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {
+            return Ok((saved, None));
+        }
+        let inputs: Vec<Inputs> = saved.iter().flat_map(|facts| &facts.fetched).map(|library| library.inputs.clone()).collect();
+        let stale = saved.as_ref().map(Facts::stale).unwrap_or_default();
+        let known = saved.clone().filter(|facts| facts.stamp == self.stamp).or(own.map(|(facts, _)| facts)).or(saved);
+        if self.tool.is_none() && !packages::has_manager(self.project) {
+            return known.map_or_else(|| Ok((None, None)), |facts| self.keep(answers, facts).map(|facts| (Some(facts), None)));
+        }
+        if let Some(why) = build_failure::held(&self.at.state, &self.of_failure(&inputs)?, self.closed) {
+            return Ok((known, Some(why)));
+        }
+        let (facts, why) = self.run(&stale, known.as_ref())?;
+        match &why {
+            Some(why) => {
+                build_failure::keep(&self.at.state, self.of_failure(&inputs)?, why, self.closed);
+                eprintln!("{why}");
             }
+            None => build_failure::clear(&self.at.state)?,
+        }
+        let facts = facts.map(|facts| self.keep(answers, Facts { offline: self.closed, ..facts })).transpose()?;
+        Ok((facts.or(known), why))
+    }
+
+    /// Runs the package managers and the build tool, and says why the answer lacks something.
+    fn run(&self, stale: &[String], known: Option<&Facts>) -> Result<(Option<Facts>, Option<String>)> {
+        let packages = self.packages()?;
+        let built = match &self.tool {
+            Some(tool) => tool.run(self.at, self.closed, stale, &packages.arguments),
+            None => Ok(Facts { tree: self.at.tree.clone(), ..Facts::default() }),
+        };
+        let facts = match built {
+            Ok(facts) => facts.with(packages),
             Err(problem) => {
-                let text = build_failure::told(&problem, folder);
-                build_failure::keep(&at.state, of_failure()?, &text, closed);
-                text
+                let why = format!("the build failed: {}", build_failure::told(&problem, self.folder));
+                if !packages::has_manager(self.project) {
+                    return Ok((None, Some(why)));
+                }
+                self.without_tool(why, known, packages)?
             }
-        },
-    };
-    let why = format!("the build failed: {why}");
-    eprintln!("{why}");
-    Ok((known, Some(why)))
+        };
+        let why = facts.gap.as_ref().map(|(why, _)| why.clone());
+        Ok((Some(facts), why))
+    }
+
+    /// What is known although the build tool failed with `why`: the packages, and the downloads up to the failure.
+    fn without_tool(&self, why: String, known: Option<&Facts>, packages: Packages) -> Result<Facts> {
+        let build = self.place()?.join(BUILD);
+        let before = known.iter().flat_map(|facts| &facts.fetched).filter(|library| !library.is_package).cloned().collect::<Vec<_>>();
+        let now = Facts::fetched_by(&build, self.project)?;
+        let is_new = |library: &Fetched| !now.iter().any(|other| other.name == library.name);
+        let before: Vec<Fetched> = before.into_iter().filter(is_new).collect();
+        let can_download = !cmake::declared(&self.project.cmake_texts()?.cmake).is_empty() || !self.project.wraps.is_empty();
+        let gap = match &packages.unbuilt {
+            // The packages have their sources, and only the build tool needs more.
+            Some(_) if !can_download => None,
+            Some(command) => Some(("the build needs packages that are not built on this computer".to_string(), Some(format!("run once in the repository: {command}")))),
+            None => Some((why, None)),
+        };
+        let facts = Facts { tree: self.at.tree.clone(), fetched: [now, before].concat(), gap, ..Facts::default() };
+        Ok(facts.with(packages))
+    }
+
+    fn place(&self) -> Result<PathBuf> {
+        folder_of(&self.at.tree, &self.at.state)
+    }
+
+    fn packages(&self) -> Result<Packages> {
+        let own = self.place()?;
+        Ok(packages::of(self.project, &packages::Run { folder: self.folder, own: &own, tool: self.tool.as_ref().map(|tool| tool.kind), closed: self.closed }))
+    }
+
+    /// The mark of a failure. A build also fails because of a patch, which is no build file, and because of a
+    /// package that is not built yet.
+    fn of_failure(&self, known: &[Inputs]) -> Result<String> {
+        let tree = &self.at.tree;
+        let of_wraps = wraps::of_meson(&self.project.wraps, tree)?.into_iter().map(|library| library.inputs);
+        let all: Vec<Inputs> = cmake::inputs(&self.place()?.join(BUILD), tree).into_iter().chain(known.iter().cloned()).chain(of_wraps).collect();
+        let paths = all.iter().flat_map(|inputs| &inputs.paths).map(|path| tree.join(path)).collect();
+        files::digest(&[&self.stamp, &Inputs::of(tree, paths).digest, &packages::built(self.project)], &[])
+    }
+
+    fn keep(&self, answers: Answers, mut facts: Facts) -> Result<Facts> {
+        let call = facts.compiler.clone().or_else(|| self.project.usual_compiler());
+        facts.search = call.and_then(|call| call.search(&self.at.tree, true).inspect_err(|e| eprintln!("{e:#}")).ok());
+        facts.stamp.clone_from(&self.stamp);
+        answers.keep(facts, &self.at.state)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     CMake,
     Meson,
 }
@@ -256,7 +355,7 @@ impl Tool {
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, closed: bool, stale: &[String]) -> Result<Facts> {
+    fn run(&self, at: &Place, closed: bool, stale: &[String], packages: &[String]) -> Result<Facts> {
         let own = folder_of(&at.tree, &at.state)?;
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
@@ -264,12 +363,18 @@ impl Tool {
             Kind::CMake => (self.folder.clone(), self.cmake(&build, closed, stale)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, closed)?,
         };
-        let done = tool::run(&mut { command })?;
+        let done = tool::run({ command }.args(packages))?;
         if !done.status.success() {
             let lines = tool::lines(&done);
             bail!(
                 "{}",
-                lines.iter().skip(lines.iter().position(|line| line.contains("rror")).unwrap_or(lines.len().saturating_sub(4))).take(8).cloned().collect::<Vec<_>>().join("\n")
+                lines
+                    .iter()
+                    .skip(lines.iter().position(|line| line.to_lowercase().contains("error")).unwrap_or(lines.len().saturating_sub(4)))
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
             );
         }
         let mut project = Project::of(&folder)?.unwrap_or_default();
@@ -312,7 +417,7 @@ impl Tool {
             for package in files::entries(&cache, |_| true).iter().filter(|package| package.is_dir()) {
                 let own = own.join(files::name(package));
                 std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
-                add_links(package, &own)?;
+                add_links(package, &own, |_| true)?;
             }
             command.env(CPM_CACHE, own);
         }
@@ -322,8 +427,8 @@ impl Tool {
 
 /// Links to the entries of `from` that `to` does not have. A build then has the downloads of the user, and it
 /// writes only into its own folder.
-fn add_links(from: &Path, to: &Path) -> Result<()> {
-    for path in files::entries(from, |_| true).iter().filter(|path| path.is_dir() || path.is_file()) {
+pub(super) fn add_links(from: &Path, to: &Path, wanted: impl Fn(&Path) -> bool) -> Result<()> {
+    for path in files::entries(from, |_| true).iter().filter(|path| path.exists() && wanted(path)) {
         let link = to.join(files::name(path));
         if !link.exists() {
             scratchcrew_base::shared_files::remove_mark(&link)?;
@@ -333,7 +438,7 @@ fn add_links(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn program(name: &str) -> Result<Command> {
+pub(super) fn program(name: &str) -> Result<Command> {
     let mut command = Command::new(tool::which(name).with_context(|| format!("there is no {name} on PATH"))?);
     command.stdin(Stdio::null());
     Ok(command)
@@ -362,7 +467,7 @@ fn meson(folder: &Path, source: &Path, build: &Path, closed: bool) -> Result<(Pa
     if let Some(cache) = set(MESON_CACHE).map(PathBuf::from) {
         let own = subprojects.join(ARCHIVES);
         std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
-        add_links(&cache, &own)?;
+        add_links(&cache, &own, |_| true)?;
     }
     let mut command = program("meson")?;
     command.env_remove(MESON_CACHE);

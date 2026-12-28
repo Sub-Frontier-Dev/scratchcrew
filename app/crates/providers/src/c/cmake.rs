@@ -23,7 +23,7 @@ const SOURCE: &str = "-src";
 const OLD_BUILD: &str = "-subbuild";
 
 /// The entries of the settings of a build folder, each with its value.
-fn settings(build: &Path) -> Vec<(String, String)> {
+pub(super) fn settings(build: &Path) -> Vec<(String, String)> {
     let text = files::text(&build.join(CACHE)).unwrap_or_default();
     let entry = |line: &str| line.split_once('=').and_then(|(key, value)| Some((key.split_once(':')?.0.to_string(), value.trim().to_string())));
     text.lines().filter(|line| !line.starts_with(['#', '/'])).filter_map(entry).collect()

@@ -39,6 +39,21 @@ pub(super) struct Fetched {
     /// The files of the project that it is made from, such as a patch.
     #[serde(default)]
     pub(super) inputs: Inputs,
+    /// A package manager has it, and no download of the build tool.
+    #[serde(default)]
+    pub(super) is_package: bool,
+    /// What names the content besides the version, such as the revision of a recipe.
+    #[serde(default)]
+    pub(super) revision: Option<String>,
+    /// Only the headers of an installed package.
+    #[serde(default)]
+    pub(super) headers: bool,
+    /// Its files below `source`, if that folder has those of other libraries too.
+    #[serde(default)]
+    pub(super) parts: Vec<PathBuf>,
+    /// Why there are no sources, if it is another reason than that no build ran.
+    #[serde(default)]
+    pub(super) missing: Option<String>,
     /// One of `inputs` changed after the build, so the sources are old.
     #[serde(skip)]
     pub(super) is_stale: bool,
@@ -57,7 +72,10 @@ impl Fetched {
     }
 
     /// The files that the index takes.
-    fn files(&self) -> Result<Vec<PathBuf>> {
+    pub(super) fn files(&self) -> Result<Vec<PathBuf>> {
+        if !self.parts.is_empty() {
+            return Ok(self.parts.iter().map(|part| self.source.join(part)).collect());
+        }
         let mut found = files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| wanted().any(|end| name.ends_with(end)))?;
         found.extend(self.headers_without_ending()?);
         found.sort();
@@ -65,6 +83,9 @@ impl Fetched {
     }
 
     fn headers_without_ending(&self) -> Result<Vec<PathBuf>> {
+        if !self.parts.is_empty() {
+            return Ok(sources::without_ending(self.parts.iter().map(|part| self.source.join(part)).filter(|part| !files::name(part).contains('.'))));
+        }
         Ok(sources::without_ending(files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| !name.contains('.'))?))
     }
 
@@ -74,7 +95,9 @@ impl Fetched {
     }
 
     fn digest(&self) -> Result<String> {
-        self.digest.clone().map_or_else(|| content::digest(&self.source, &self.files()?), Ok)
+        let digest = self.digest.clone().map_or_else(|| content::digest(&self.source, &self.files()?), Ok)?;
+        // A recipe can change what it does with the same sources, such as a patch in the compile.
+        self.revision.as_ref().map_or_else(|| Ok(digest.clone()), |revision| files::digest(&[&digest, revision], &[]))
     }
 
     pub(super) fn library(&self) -> Library {
@@ -89,6 +112,9 @@ impl Fetched {
             name,
             ..Default::default()
         };
+        if let Some(why) = &self.missing {
+            return Library { missing: Some(why.clone()), ..library };
+        }
         if self.is_stale || !self.source.is_dir() {
             let why = if self.is_stale { "a file of the project that it is made from changed after the build" } else { "the build did not download it yet" };
             let download = "run once in the repository: scratchcrew index --build".to_string();
@@ -98,7 +124,10 @@ impl Fetched {
             Ok((digest, languages)) => (Exact::of_files(&self.version, &digest, library.of_tree), languages),
             Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
         };
-        Library { version, of_tree, languages, source: Some(self.source.clone()), include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library }
+        let version = if self.headers { format!("{version}-signatures") } else { version };
+        let library = Library { version, of_tree, languages, source: Some(self.source.clone()), signatures: self.headers, parts: self.parts.clone(), ..library };
+        // The files of the parts are named one by one.
+        if self.parts.is_empty() { Library { include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library } } else { library }
     }
 
     /// Copy the sources into a folder below `kept` that has its name from their content. The next build
@@ -112,6 +141,7 @@ impl Fetched {
             std::fs::rename(&new, &place).with_context(|| format!("cannot keep {}", place.display()))?;
         }
         (self.source, self.digest) = (place, Some(digest));
+        self.parts.clear();
         Ok(())
     }
 }

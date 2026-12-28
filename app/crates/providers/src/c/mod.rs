@@ -6,14 +6,17 @@
 mod build;
 mod cmake;
 mod compiler;
+mod conan;
 mod database;
 mod distribution;
 mod fetched;
 mod inputs;
+mod packages;
 mod pkgconfig;
 mod sources;
 mod standard;
 mod system;
+mod vcpkg;
 mod versions;
 mod wraps;
 
@@ -36,12 +39,24 @@ pub(crate) struct C;
 const ECOSYSTEM: &str = "c";
 
 /// Folders without build files or code of the project itself.
-const SKIP: [&str; 4] = ["node_modules", "target", "CMakeFiles", cmake::DEPS];
+const SKIP: [&str; 5] = ["node_modules", "target", "CMakeFiles", cmake::DEPS, vcpkg::INSTALLED];
 /// Sources lie deeper than the build files that name them.
 const SOURCE_DEPTH: usize = 8;
 
-const BUILD_FILES: [&str; 10] =
-    ["CMakeLists.txt", "*.cmake", "meson.build", "meson.options", "meson_options.txt", "*.wrap", "conanfile.*", "conan.lock", "vcpkg.json", database::NAME];
+const BUILD_FILES: [&str; 12] = [
+    "CMakeLists.txt",
+    "*.cmake",
+    "meson.build",
+    "meson.options",
+    "meson_options.txt",
+    "*.wrap",
+    "conanfile.*",
+    "conandata.yml",
+    "conan.lock",
+    "vcpkg.json",
+    "vcpkg-configuration.json",
+    database::NAME,
+];
 
 fn is_build_file(name: &str) -> bool {
     BUILD_FILES.iter().any(|pattern| match pattern.split_once('*') {
@@ -140,7 +155,8 @@ impl Seen {
     /// The libraries of the system, for the folders that the compiler searches.
     fn packages(&self) -> Vec<pkgconfig::Package> {
         let Ok((_, search)) = &self.search else { return Vec::new() };
-        let folders: Vec<PathBuf> = search.shared().chain(self.facts.iter().flat_map(|facts| &facts.includes)).cloned().collect();
+        let of_build = self.facts.iter().flat_map(|facts| &facts.includes).filter(|folder| !packages::is_of_manager(folder));
+        let folders: Vec<PathBuf> = search.shared().chain(of_build).cloned().collect();
         pkgconfig::packages(&folders, &search.target)
     }
 
@@ -148,7 +164,13 @@ impl Seen {
         let Ok((_, search)) = &self.search else { return Ok(Vec::new()) };
         let shared: Vec<PathBuf> = search.shared().cloned().collect();
         let includes = self.facts.as_ref().filter(|facts| facts.compiler.is_some()).map(|facts| facts.includes.as_slice());
-        let mut found = System::of(&self.packages(), &shared).used(&self.project.includes(), includes, &Distribution::of(Path::new("/")));
+        let mut wanted = self.project.includes();
+        if includes.is_none() {
+            // Without the folders of the build, a header of the system hides the same one of a package.
+            let held: Vec<PathBuf> = self.fetched()?.iter().filter_map(|library| library.files().ok()).flatten().collect();
+            wanted.retain(|include| !held.iter().any(|file| file.ends_with(&include.path)));
+        }
+        let mut found = System::of(&self.packages(), &shared).used(&wanted, includes, &Distribution::of(Path::new("/")));
         if self.facts.is_none() {
             // The build downloads its own version of such a library.
             let calls = cmake::declared(&self.project.cmake_texts()?.cmake);
@@ -157,9 +179,11 @@ impl Seen {
         Ok(found)
     }
 
-    /// The libraries that the build downloads. Without a build, the wrap files of the project name theirs.
+    /// The libraries that the build downloads. Without a build, the wrap files and the lock file of the project
+    /// name theirs.
     fn fetched(&self) -> Result<Vec<fetched::Fetched>> {
-        let mut found = self.facts.as_ref().map(|facts| facts.fetched.clone()).unwrap_or_default();
+        let without_build = || Ok::<_, anyhow::Error>(packages::joined(conan::locked(&self.project)?, vcpkg::installed(&self.project.tree.join(vcpkg::INSTALLED), &self.project)));
+        let mut found = self.facts.as_ref().map_or_else(without_build, |facts| Ok(facts.fetched.clone()))?;
         for library in wraps::of_meson(&self.project.wraps, &self.project.tree)? {
             if !found.iter().any(|known| known.name == library.name) && (self.facts.is_none() || library.source.is_dir()) {
                 found.push(library);
@@ -178,7 +202,8 @@ impl Seen {
         let entry = Library { inputs, ..entry };
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
-            (None, None) if !calls.is_empty() => {
+            (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
+            (None, None) if !calls.is_empty() || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() => {
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
                 Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
             }
@@ -207,9 +232,10 @@ impl Provider for C {
         Ok(paths.into_iter().collect())
     }
 
-    /// The folders of downloads that the builds of the user share.
+    /// The folders of downloads that the builds of the user share, and the folder of vcpkg. The one of Conan is
+    /// none of them: it also holds the packages that a build of the user or of a worker made.
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok([build::CPM_CACHE, build::MESON_CACHE].iter().filter_map(|name| set(name)).map(PathBuf::from).collect())
+        Ok([build::CPM_CACHE, build::MESON_CACHE, vcpkg::ROOT, vcpkg::DOWNLOADS].iter().filter_map(|name| set(name)).map(PathBuf::from).collect())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

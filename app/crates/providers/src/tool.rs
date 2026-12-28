@@ -73,11 +73,15 @@ pub(crate) fn lines(output: &Output) -> Vec<String> {
     [&output.stderr, &output.stdout].iter().flat_map(|text| String::from_utf8_lossy(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
 }
 
-/// The words of a line as a shell splits them, with quotes.
+/// The words of a line as a shell splits them, with quotes and backslashes.
 pub(crate) fn words(line: &str) -> Vec<String> {
     let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
-    for c in line.chars() {
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        // In double quotes, a backslash before another character stands for itself.
+        let escapes = c == '\\' && quote != Some('\'') && (quote.is_none() || chars.peek().is_some_and(|next| "\"\\$`".contains(*next)));
         match quote {
+            _ if escapes => word.get_or_insert_default().extend(chars.next()),
             Some(q) if c == q => quote = None,
             None if c == '"' || c == '\'' => {
                 quote = Some(c);
@@ -98,5 +102,6 @@ mod tests {
     #[test]
     fn quotes_keep_a_word_together() {
         assert_eq!(words("-B '-Dmaven.repo.local=/a b' -q"), ["-B", "-Dmaven.repo.local=/a b", "-q"]);
+        assert_eq!(words(r#"-DA=\"x\" "-DB=\"y z\"" a\ b '\n' "\n" '' c\"#), [r#"-DA="x""#, r#"-DB="y z""#, "a b", r"\n", r"\n", "", "c"]);
     }
 }

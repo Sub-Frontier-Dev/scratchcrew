@@ -48,6 +48,10 @@ pub struct Library {
     pub download: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signatures: bool,
+    /// Another work tree with the same build files can have other content for this library, because
+    /// nothing in the build files names the content.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub of_tree: bool,
     /// Other names that mean this library, such as the import names of a package.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,

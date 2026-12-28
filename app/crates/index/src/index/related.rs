@@ -37,12 +37,15 @@ pub fn running(file: &Path) -> bool {
 }
 
 /// The name of what a background job finds for a catalog. The same direct libraries in the same
-/// repository share it, so a new work tree of a worker finds it ready.
+/// repository share it, so a new work tree of a worker finds it ready. A library whose content
+/// belongs to one work tree counts too, also an indirect one, which can have no project.
 pub fn key(catalog: &Catalog) -> String {
     let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
-    let mut direct: Vec<&str> = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.as_deref()).collect();
-    direct.sort_unstable();
-    format!("{:016x}", hash(format!("{}\n{}", home.display(), direct.join("\n")).as_bytes()))
+    let direct = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.clone());
+    let of_tree = catalog.libraries.iter().filter(|e| e.of_tree).map(|e| format!("{} {} {}", e.ecosystem, e.name, e.version));
+    let mut parts: Vec<String> = direct.chain(of_tree).collect();
+    parts.sort_unstable();
+    format!("{:016x}", hash(format!("{}\n{}", home.display(), parts.join("\n")).as_bytes()))
 }
 
 /// Take one library of each direct library in turn, so that a limit does not leave out
@@ -212,6 +215,16 @@ mod tests {
         let found = vec![library("a1", "a"), library("a2", "a"), library("a3", "a"), library("b1", "b"), library("a1", "b")];
         let names: Vec<String> = in_turn(found).into_iter().map(|l| l.name).collect();
         assert_eq!(names, ["a1", "b1", "a2", "a3"]);
+    }
+
+    #[test]
+    fn work_trees_share_a_key_only_if_each_library_is_the_same_in_both() {
+        let direct = Entry { ecosystem: "x".into(), name: "a".into(), version: "1".into(), direct: true, project: Some("lib-x-a-1".into()), ..Default::default() };
+        let indirect = |version: &str, of_tree: bool| Entry { ecosystem: "x".into(), name: "b".into(), version: version.into(), of_tree, ..Default::default() };
+        let key_of = |library: Entry| key(&Catalog { root: "/no/repository".into(), libraries: vec![direct.clone(), library], ..Default::default() });
+        assert_eq!(key_of(indirect("1", false)), key_of(indirect("2", false)), "an indirect library that the build files name");
+        assert_ne!(key_of(indirect("1#one", true)), key_of(indirect("1#two", true)), "a library of one work tree");
+        assert_eq!(key_of(indirect("1#one", true)), key_of(indirect("1#one", true)));
     }
 
     #[test]

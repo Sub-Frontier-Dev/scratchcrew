@@ -161,6 +161,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `manages` | No | Names of libraries that a build can add, such as those of a platform, each as `group:artifact:version`. `scratchcrew artifacts` searches them. An entry with this list is no library itself. |
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |
 | `import_skip` | No | How many folders at the start of a file path are not part of the import path, such as 1 for `src` of a Rust crate |
+| `of_tree` | No | `true`: another work tree of the repository with the same build files can have other content for this library, because the build files name no checksum or commit of it. Then no other work tree takes over a list with this library. Give the library another `version` in each work tree, because the index keeps one copy of each version. |
 | `near` | No | Only for `related`: the name of the direct library that this one belongs to |
 
 The marks of `import` come from the path of the file that defines the name. The path starts below the sources of the library:

@@ -198,7 +198,7 @@ These are the rules for `resolve`. The last three hold for `related` too:
 - If `NAME` does not have the form of your registry, print nothing and exit with status zero. Then `scratchcrew` asks the other providers.
 - If the registry does not have the library, exit with a status other than zero and say what you tried, with the address.
 - Do not run the build tool. Read the files of the repository, and download only from the registry.
-- Never run code of the downloaded package. Unpack only plain files, and no path that leaves the target folder.
+- Never run code of the downloaded package. Unpack only plain files, and no path that leaves the target folder. Such a path is no error. The build tool of the project can install the other files of that archive, so they belong into the index.
 - Keep downloads in `SCRATCHCREW_CACHE`. If the registry gives a checksum, compare the download with it.
 
 #### Private Composer servers

@@ -78,8 +78,8 @@ pub(super) fn asks_for_login(url: &str) -> String {
 
 /// How many folders at the start of each path hold nothing but one folder. Most archives have one.
 pub(super) fn tops(archive: &Path) -> Result<usize> {
-    let names = registry::names(archive)?;
-    let tops: BTreeSet<Option<&str>> = names.iter().map(|name| name.split_once('/').map(|(top, _)| top)).collect();
+    let paths = registry::paths(archive)?;
+    let tops: BTreeSet<Option<&String>> = paths.iter().map(|path| path.first().filter(|_| path.len() > 1)).collect();
     Ok(usize::from(tops.len() == 1 && !tops.contains(&None)))
 }
 
@@ -96,4 +96,46 @@ pub(super) fn folders() -> Result<Vec<PathBuf>> {
 pub(super) fn kept(package: &str, kind: &str, url: &str) -> Result<Option<PathBuf>> {
     let file = Path::new(package).join(format!("{}.{kind}", hash(url)));
     Ok(folders()?.into_iter().map(|cache| cache.join(&file)).find(|archive| archive.is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scratchcrew_testing::Folder;
+
+    #[test]
+    fn only_one_folder_that_holds_all_files_is_left_out_of_the_paths() {
+        for (names, first) in [
+            (vec!["top/", "top/src/", "top/src/A.php", "top/composer.json"], "src/A.php"),
+            (vec!["src/A.php", "composer.json"], "src/A.php"),
+            (vec!["./", "./src/", "./src/A.php", "./composer.json"], "src/A.php"),
+            (vec!["./top/src/A.php", "./top/composer.json"], "src/A.php"),
+            (vec!["top\\src\\A.php", "top\\composer.json"], "src/A.php"),
+            (vec!["src/A.php", "other/"], "src/A.php"),
+        ] {
+            for kind in KINDS {
+                let at = Folder::new("scratchcrew-tops");
+                let archive = at.join("archive");
+                let mut tar = tar::Builder::new(Vec::new());
+                let mut zip = zip::ZipWriter::new(std::fs::File::create(at.join("zip")).unwrap());
+                for name in &names {
+                    let mut header = tar::Header::new_gnu();
+                    header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+                    header.set_entry_type(if name.ends_with('/') { tar::EntryType::Directory } else { tar::EntryType::Regular });
+                    header.set_size(0);
+                    header.set_mode(0o644);
+                    header.set_cksum();
+                    tar.append(&header, std::io::empty()).unwrap();
+                    zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                }
+                zip.finish().unwrap();
+                match kind {
+                    "zip" => std::fs::rename(at.join("zip"), &archive).unwrap(),
+                    _ => std::fs::write(&archive, tar.into_inner().unwrap()).unwrap(),
+                }
+                let folder = registry::unpack(&archive, &at.join("out"), tops(&archive).unwrap(), 100).unwrap();
+                assert!(folder.join(first).is_file(), "{kind} {names:?}");
+            }
+        }
+    }
 }

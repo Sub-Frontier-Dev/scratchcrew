@@ -167,15 +167,26 @@ pub(crate) fn zip_names(archive: &Path) -> Result<Vec<String>> {
     Ok(zip.file_names().flatten().map(|n| n.into_owned()).collect())
 }
 
-/// The names of the files and folders in a zip or tar archive.
-pub(crate) fn names(archive: &Path) -> Result<Vec<String>> {
-    match opened(archive)? {
-        Opened::Zip(_) => zip_names(archive),
+/// The path of an entry of an archive, part by part. Archives also have paths such as `./a` or `a\\b`.
+fn parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".")
+}
+
+/// The paths in a zip or tar archive, each as its parts. The path of a folder ends with an empty part.
+pub(crate) fn paths(archive: &Path) -> Result<Vec<Vec<String>>> {
+    let names = match opened(archive)? {
+        Opened::Zip(_) => zip_names(archive)?,
         Opened::Tar(reader) => {
-            let name = |entry: std::io::Result<tar::Entry<'_, _>>| Ok(String::from_utf8_lossy(&entry?.path_bytes()).into_owned());
-            tar::Archive::new(reader).entries()?.map(name).collect::<std::io::Result<_>>().with_context(|| format!("cannot read {}", archive.display()))
+            let name = |entry: std::io::Result<tar::Entry<'_, _>>| {
+                let entry = entry?;
+                let end = if entry.header().entry_type().is_dir() { "/" } else { "" };
+                Ok(format!("{}{end}", String::from_utf8_lossy(&entry.path_bytes())))
+            };
+            tar::Archive::new(reader).entries()?.map(name).collect::<std::io::Result<_>>().with_context(|| format!("cannot read {}", archive.display()))?
         }
-    }
+    };
+    let path = |name: &String| parts(name).chain(name.ends_with(['/', '\\']).then_some("")).map(String::from).collect();
+    Ok(names.iter().map(path).filter(|path: &Vec<String>| path.iter().any(|part| !part.is_empty())).collect())
 }
 
 /// Unpack the plain files of a zip or tar archive into the folder `target`, which is there and which no
@@ -225,44 +236,58 @@ fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()>
         Opened::Zip(zip) => zip,
         Opened::Tar(reader) => return unpack_tar(reader, folder, strip, largest),
     };
+    let mut left_out = 0;
     for at in 0..zip.len() {
         let mut entry = zip.by_index(at)?;
         if entry.is_file() {
             let (name, size) = (entry.name()?.into_owned(), entry.size());
-            place(folder, &name, strip, size, largest, &mut entry)?;
+            left_out += usize::from(!place(folder, &name, strip, size, largest, &mut entry)?);
         }
     }
+    tell_left_out(left_out);
     Ok(())
 }
 
 /// Write the plain files of a tar stream below `folder`, without the first `strip` parts of each
 /// path. Links, special files and files over `largest` bytes stay out.
 pub(super) fn unpack_tar(reader: impl Read, folder: &Path, strip: usize, largest: u64) -> Result<()> {
+    let mut left_out = 0;
     for entry in tar::Archive::new(reader).entries()? {
         let mut entry = entry?;
         if entry.header().entry_type().is_file() {
             let (name, size) = (String::from_utf8_lossy(&entry.path_bytes()).into_owned(), entry.size());
-            place(folder, &name, strip, size, largest, &mut entry)?;
+            left_out += usize::from(!place(folder, &name, strip, size, largest, &mut entry)?);
         }
     }
+    tell_left_out(left_out);
     Ok(())
 }
 
-fn place(folder: &Path, name: &str, strip: usize, size: u64, largest: u64, content: &mut dyn Read) -> Result<()> {
-    let name = name.replace('\\', "/");
-    let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty() && *p != ".").skip(strip).collect();
-    if parts.is_empty() || parts.contains(&"..") || size > largest {
-        return Ok(());
+/// False for a path that leads out of the folder. Such a file is not written.
+fn place(folder: &Path, name: &str, strip: usize, size: u64, largest: u64, content: &mut dyn Read) -> Result<bool> {
+    if parts(name).any(|part| part == "..") {
+        return Ok(false);
+    }
+    let parts: Vec<&str> = parts(name).skip(strip).collect();
+    if parts.is_empty() || size > largest {
+        return Ok(true);
     }
     let path = parts.iter().fold(folder.to_path_buf(), |path, part| path.join(part));
     let above = path.parent().unwrap_or(folder);
     // An archive can hold a file and a folder with one name. The first one counts.
     if path.exists() || std::fs::create_dir_all(above).is_err() {
-        return Ok(());
+        return Ok(true);
     }
     let mut sink = std::fs::File::create(&path)?;
     std::io::copy(&mut content.take(largest), &mut sink)?;
-    Ok(())
+    Ok(true)
+}
+
+/// The other files stay in the index: Composer installs them from such an archive, so a project uses them.
+fn tell_left_out(files: usize) {
+    if files > 0 {
+        eprintln!("{files} files are left out, because their paths lead out of their archive");
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +325,24 @@ mod tests {
         assert!(!at.0.join("bad").exists() && !at.0.parent().unwrap().join("bad").exists());
         let left: Vec<_> = std::fs::read_dir(&at.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Composer keeps the other files of such an archive too, and a project then uses them.
+    #[test]
+    fn a_path_that_leaves_its_folder_does_not_hide_the_other_files() {
+        let at = Folder::new("scratchcrew-unpack");
+        for (n, name) in ["../../bad", "/../bad", "top/../../bad", "..\\..\\bad", "a/../../../bad"].into_iter().enumerate() {
+            let archive = at.0.join(format!("{n}.zip"));
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+            for name in ["src/a.txt", name, "b.txt"] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, b"ok").unwrap();
+            }
+            zip.finish().unwrap();
+            let target = unpack(&archive, &at.0.join(format!("deep/er/{n}")), 0, 100).unwrap();
+            assert!(target.join("src/a.txt").is_file() && target.join("b.txt").is_file(), "{name}");
+            assert!(super::super::files::find(&at, &[], 9, &|name| name == "bad").unwrap().is_empty(), "{name}");
+        }
     }
 
     #[test]

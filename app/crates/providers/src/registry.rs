@@ -23,7 +23,7 @@ pub(crate) enum Checksum {
 }
 
 impl Checksum {
-    fn fits(&self, body: &[u8]) -> bool {
+    pub(crate) fn fits(&self, body: &[u8]) -> bool {
         use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, SHA512, digest};
         match self {
             Checksum::Sha1(digits) => hex(digest(&SHA1_FOR_LEGACY_USE_ONLY, body).as_ref()).eq_ignore_ascii_case(digits),

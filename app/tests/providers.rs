@@ -48,7 +48,7 @@ fn rust_uses_the_lock_file_and_the_pinned_toolchain() {
     project.file("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nalias = { package = \"real\", version = \"1\" }\ngone = \"2\"\n");
     project.file(
         "Cargo.lock",
-        "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n[[package]]\nname = \"real\"\nversion = \"1.2.3\"\nsource = \"registry+x\"\ndependencies = [\"deep 0.4.0\", \"gone\"]\n[[package]]\nname = \"deep\"\nversion = \"0.4.0\"\nsource = \"registry+x\"\n[[package]]\nname = \"gone\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n",
+        "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n[[package]]\nname = \"real\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\ndependencies = [\"deep 0.4.0\", \"gone\"]\n[[package]]\nname = \"deep\"\nversion = \"0.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n[[package]]\nname = \"gone\"\nversion = \"2.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
     );
     cargo.file("registry/src/index/real-1.2.3/src/lib.rs", "");
     cargo.file("registry/src/index/deep-0.4.0/src/lib.rs", "");

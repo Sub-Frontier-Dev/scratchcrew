@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::content;
+use crate::content;
 use super::distribution::{Distribution, Installed};
 use super::pkgconfig::Package;
 use super::sources::{self, Include};

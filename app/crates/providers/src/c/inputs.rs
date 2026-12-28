@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::content;
+use crate::content;
 use crate::files;
 
 /// Files that name no other file. Any other one can be a script.

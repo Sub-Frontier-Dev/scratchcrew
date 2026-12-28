@@ -14,7 +14,7 @@ use scratchcrew_config::config::RoleSandbox;
 pub const HIDDEN: i32 = scratchcrew_base::exit::NO;
 
 /// Programs of the common toolchains in the home folder. A folder that does not exist is skipped.
-const TOOLCHAINS: [&str; 32] = [
+const TOOLCHAINS: [&str; 36] = [
     ".sdkman",
     ".rustup",
     ".cargo/bin",
@@ -22,6 +22,11 @@ const TOOLCHAINS: [&str; 32] = [
     ".cargo/config.toml",
     ".local/bin",
     ".local/lib",
+    // The programs of pipx and uv, each with a Python environment of its own. Not the whole folder: uv keeps keys in it.
+    ".local/share/pipx/venvs",
+    ".local/pipx/venvs",
+    ".local/share/uv/tools",
+    ".local/share/uv/python",
     ".local/share/pnpm",
     ".local/share/fnm",
     ".local/share/mise",
@@ -48,6 +53,11 @@ const TOOLCHAINS: [&str; 32] = [
     "anaconda3",
     "mambaforge",
 ];
+
+/// The file that marks a Python environment, and what its programs read beside their folder `bin`. The rest of the
+/// folder stays hidden, as it can be a project with files of its own.
+const PYTHON_MARK: &str = "pyvenv.cfg";
+const PYTHON_ENVIRONMENT: [&str; 3] = [PYTHON_MARK, "lib", "lib64"];
 
 /// The variables that name the certificate bundle of the web cache. The bundle comes back, not
 /// its key.
@@ -388,7 +398,10 @@ impl View {
         self.readable.extend(reads.iter().map(PathBuf::from));
         self.writable.extend(writes.iter().map(|w| writable(w)));
         let mut defaults: Vec<PathBuf> = TOOLCHAINS.iter().map(|t| home.join(t)).chain(crate::luarocks::of_user(home)).collect();
-        defaults.extend(split(&inputs.path).map(PathBuf::from).filter(|p| p.starts_with(home) && p != home));
+        let programs: Vec<PathBuf> = split(&inputs.path).map(PathBuf::from).filter(|p| p.starts_with(home) && p != home).collect();
+        let environments = programs.iter().filter_map(|p| p.parent()).filter(|p| *p != home && p.join(PYTHON_MARK).is_file());
+        defaults.extend(environments.flat_map(|p| PYTHON_ENVIRONMENT.iter().map(|part| p.join(part))));
+        defaults.extend(programs);
         defaults.extend(split(&inputs.own).map(PathBuf::from));
         // "scratchcrew artifacts" and "scratchcrew index" read the lists of the code index and the settings.
         defaults.extend([inputs.cache.join("repos"), inputs.settings.join("scratchcrew.toml"), inputs.settings.join("providers")]);
@@ -587,6 +600,24 @@ pub(crate) mod tests {
             settings: home.join(".config/scratchcrew"),
             path: format!("{}/.local/bin:/usr/bin", home.display()),
             ..Inputs::default()
+        }
+    }
+
+    #[test]
+    fn a_program_in_a_python_environment_finds_its_modules() {
+        let home = scratch("python");
+        for folder in [".local/share/pipx/venvs/a/lib", ".local/share/uv/tools/b/lib", ".local/share/uv/credentials", "env/bin", "env/lib/python3", "plain/bin", "plain/lib"] {
+            fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        fs::write(home.join("env/pyvenv.cfg"), "").unwrap();
+        fs::write(home.join("env/.env"), "").unwrap();
+        fs::write(home.join("pyvenv.cfg"), "").unwrap();
+        let view = View::new(&Inputs { path: ["env/bin", "plain/bin", "bin"].map(|p| home.join(p).display().to_string()).join(":"), ..inputs(&home) });
+        for shown in [".local/share/pipx/venvs/a/lib/x.py", ".local/share/uv/tools/b/lib/x.py", "env/bin/x", "env/lib/python3/x.py", "env/pyvenv.cfg", "plain/bin/x"] {
+            assert!(view.visible(&home.join(shown)), "{shown}");
+        }
+        for hidden in [".local/share/uv/credentials/x", "env/.env", "plain/lib/x", "pyvenv.cfg"] {
+            assert!(!view.visible(&home.join(hidden)), "{hidden}");
         }
     }
 

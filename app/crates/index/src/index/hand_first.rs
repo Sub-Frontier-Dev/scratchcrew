@@ -11,7 +11,8 @@
 use anyhow::Result;
 
 use super::bring;
-use super::notes::{self, Input, Setup};
+use super::commands;
+use super::notes::{Input, Setup, Texts};
 use scratchcrew_base::before_tool::Decision;
 
 /// The decision for one tool call of a worker.
@@ -19,11 +20,11 @@ pub fn before_tool(setup: &Setup, input: &Input) -> Result<Decision> {
     if input.tool != "bash" {
         return Ok(scratchcrew_base::before_tool::allow());
     }
-    let command = notes::command_of(&input.arguments);
-    if !notes::reads_by_hand(&command) {
+    let command = commands::command_of(&input.arguments);
+    if !commands::reads_by_hand(&command) {
         return Ok(scratchcrew_base::before_tool::allow());
     }
-    let libraries = notes::archives(&command);
+    let libraries = commands::archives(&command);
     let named: Vec<String> = libraries.iter().map(|(_, name)| name.clone()).collect();
     if !bring::index_answers(setup, &named)? {
         return Ok(scratchcrew_base::before_tool::allow());
@@ -31,7 +32,7 @@ pub fn before_tool(setup: &Setup, input: &Input) -> Result<Decision> {
     let Some(fresh) = bring::first_hand_read(setup, &input.session_id, libraries)? else {
         return Ok(scratchcrew_base::before_tool::allow());
     };
-    let texts = notes::Texts::load(&setup.worker_dir)?;
+    let texts = Texts::load(&setup.worker_dir)?;
     let found = bring::bring_libraries(&fresh, &input.session_id, setup, &texts)?;
     // The way of this call into the index can have shown that the index cannot hold them.
     if !bring::index_answers(setup, &named)? {

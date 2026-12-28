@@ -5,7 +5,6 @@
 
 mod build;
 mod compiler;
-mod content;
 mod database;
 mod fetched;
 mod pkgconfig;

@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Project;
 use super::compiler::{Invocation, Search};
-use super::content;
 use super::database::{self, Database};
 use super::fetched::{self, Fetched};
+use crate::content;
 use crate::{Place, build_failure, files, tool};
 use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};

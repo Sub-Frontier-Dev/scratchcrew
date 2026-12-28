@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{content, sources};
+use super::sources;
+use crate::content;
 use crate::exact::Exact;
 use crate::{files, is_word, origin};
 use scratchcrew_index::index::copy::{self, Reach};

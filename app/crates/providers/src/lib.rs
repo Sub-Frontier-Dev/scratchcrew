@@ -14,6 +14,7 @@
 mod build_failure;
 mod build_image;
 mod c;
+mod content;
 mod dotnet;
 mod exact;
 mod files;

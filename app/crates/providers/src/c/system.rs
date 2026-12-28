@@ -6,10 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::content;
 use super::pkgconfig::Package;
 use super::sources::{self, Include};
 use super::standard;
+use crate::content;
 use crate::exact::Exact;
 use crate::{files, strings};
 use scratchcrew_index::index::provider::Library;

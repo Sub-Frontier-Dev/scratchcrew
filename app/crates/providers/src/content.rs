@@ -1,6 +1,6 @@
-//! The digest of files. A version of C or C++ does not name one content: a build can patch a library, and a
-//! prefix, a compiler or a folder of a project can hold its own state of it. So the version of each library
-//! here gets its mark from such a digest, in the form of [`crate::exact`].
+//! The digest of files, for a library whose version does not name one content: a build can patch it, and a
+//! prefix, a compiler or a folder of a project can hold its own state of it. The version of such a library
+//! gets its mark from this digest, in the form of [`crate::exact`].
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use anyhow::Result;
 use crate::files;
 
 /// A digest of `files` below `root`: their paths, their sizes and their content.
-pub(super) fn digest(root: &Path, files: &[PathBuf]) -> Result<String> {
+pub(crate) fn digest(root: &Path, files: &[PathBuf]) -> Result<String> {
     let mut names = Vec::new();
     for file in files {
         names.push(format!("{} {}\n", file.strip_prefix(root).unwrap_or(file).display(), file.metadata().map_or(0, |about| about.len())));
@@ -24,7 +24,7 @@ mod tests {
     #[test]
     fn a_digest_tells_names_places_and_borders_of_files_apart() {
         let of = |files: &[(&str, &str)]| {
-            let root = scratchcrew_testing::Folder::new("c-content");
+            let root = scratchcrew_testing::Folder::new("scratchcrew-content");
             let paths: Vec<PathBuf> = files.iter().map(|(name, text)| root.file(name, text)).collect();
             digest(&root.0, &paths).unwrap()
         };

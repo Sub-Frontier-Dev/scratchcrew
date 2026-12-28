@@ -1,6 +1,8 @@
 //! Go: the standard library of the Go version of the project, and the modules of `go.mod` in the
 //! module cache. With a build folder it runs `go mod download`.
 
+mod manifest;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
+use self::manifest::{Manifest, manifests, parse};
 use super::registry::Address;
 use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -54,44 +57,6 @@ fn root() -> PathBuf {
 /// The module cache writes a capital letter as "!" and the small letter.
 fn escape(path: &str) -> String {
     path.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['!', c.to_ascii_lowercase()] } else { vec![c] }).collect()
-}
-
-/// What one `go.mod` names.
-#[derive(Default)]
-struct Manifest {
-    language: Option<String>,
-    toolchain: Option<String>,
-    modules: Vec<Required>,
-}
-
-struct Required {
-    path: String,
-    version: String,
-    direct: bool,
-}
-
-fn parse(text: &str) -> Manifest {
-    let (mut manifest, mut block) = (Manifest::default(), false);
-    for line in text.lines() {
-        let (code, comment) = line.split_once("//").unwrap_or((line, ""));
-        let words: Vec<&str> = code.split_whitespace().collect();
-        let mut add = |path: &str, version: &str| manifest.modules.push(Required { path: path.into(), version: version.into(), direct: !comment.contains("indirect") });
-        match words[..] {
-            [")"] if block => block = false,
-            [path, version, ..] if block => add(path, version),
-            _ if block => {}
-            ["require", "("] => block = true,
-            ["require", path, version, ..] => add(path, version),
-            ["go", version, ..] => manifest.language = Some(version.into()),
-            ["toolchain", name, ..] => manifest.toolchain = Some(name.into()),
-            _ => {}
-        }
-    }
-    manifest
-}
-
-fn manifests(tree: &Path) -> Result<Vec<Manifest>> {
-    files::find(tree, &SKIP, files::DEPTH, &|n| n == "go.mod")?.iter().map(|m| Ok(parse(&files::text(m)?))).collect()
 }
 
 /// The modules of all manifests by path and version, and whether the project names them itself.
@@ -392,14 +357,6 @@ impl Provider for Go {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_manifest_names_its_modules() {
-        let manifest = parse("module x\ngo 1.22\ntoolchain go1.22.3\nrequire a.org/one v1.0.0\nrequire (\n  b.org/two v2.0.0 // indirect\n\n)\n");
-        assert_eq!((manifest.language.as_deref(), manifest.toolchain.as_deref()), (Some("1.22"), Some("go1.22.3")));
-        let modules: Vec<_> = manifest.modules.iter().map(|m| (m.path.as_str(), m.version.as_str(), m.direct)).collect();
-        assert_eq!(modules, [("a.org/one", "v1.0.0", true), ("b.org/two", "v2.0.0", false)]);
-    }
 
     #[test]
     fn a_module_path_names_its_repository() {

@@ -1,9 +1,12 @@
 //! The provider `ruby` with projects, gem folders and a made-up Ruby in folders, so that these tests
-//! need no Ruby and no network.
+//! need no Ruby and no network. The made-up graph program needs python3.
 
 use std::path::Path;
 use std::process::Command;
 
+use scratchcrew_index::index::Indexer;
+use scratchcrew_index::index::provider::Providers;
+use scratchcrew_index::index::takeover::Origin;
 use scratchcrew_testing::Folder;
 use serde_json::Value;
 
@@ -241,6 +244,67 @@ fn only_the_usual_ruby_gives_the_standard_library() {
         let (found, missing) = std(".ruby-version", text);
         assert!(found == version && missing.contains("this computer has 3.4.1"), "{text}: {found}, {missing}");
     }
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let done = Command::new("git").arg("-C").arg(folder).args(["-c", "user.name=test", "-c", "user.email=test@localhost"]).args(arguments).output().unwrap();
+    assert!(done.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// The versions of the gem `own` in the lists of two new work trees with the lock file `lock`, and
+/// what the start of the second one did. Each work tree has a build of the gem of its own.
+async fn two_work_trees(lock: &str) -> ([String; 2], Origin) {
+    // The made-up graph program needs no memory limit.
+    // SAFETY: every test sets the same value, and no test reads it in another thread before.
+    unsafe { std::env::set_var("SCRATCHCREW_INDEX_MEMORY_MB", "0") };
+    let [root, graph, programs, cache, home] = std::array::from_fn(|_| Folder::new("scratchcrew-providers"));
+    let own = home.0.display();
+    let call = format!(
+        "#!/bin/sh\nexport HOME={own} SCRATCHCREW_RUBY=/nonexistent SCRATCHCREW_RUBYGEMS_URL=file://{own} GEM_HOME= GEM_PATH=\nexec {} provider ruby \"$@\"\n",
+        env!("CARGO_BIN_EXE_scratchcrew")
+    );
+    programs.program("ruby", &call);
+    root.file("repo/Gemfile.lock", lock);
+    root.file("repo/.gitignore", "vendor/\n");
+    let repo = root.join("repo");
+    git(&repo, &["init", "--quiet", "--initial-branch", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    let indexer = std::sync::Arc::new(Indexer {
+        providers: Providers { built_in: Vec::new(), folders: vec![programs.0.clone()] },
+        ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())
+    });
+    let mut versions = Vec::new();
+    let mut last = Origin::Built;
+    for name in ["first", "second"] {
+        let tree = root.join(name);
+        git(&repo, &["worktree", "add", "--quiet", "--detach", tree.to_str().unwrap()]);
+        root.file(&format!("{name}/vendor/bundle/ruby/3.4.0/gems/own-1.0/lib/own.rb"), name);
+        root.file(&format!("{name}/vendor/bundle/ruby/3.4.0/specifications/own-1.0.gemspec"), "");
+        let (catalog, start) = indexer.start(&tree, Some(&tree)).await.unwrap();
+        versions.push(catalog.libraries.iter().find(|l| l.name == "own").unwrap().version.clone());
+        last = start.libraries;
+    }
+    (versions.try_into().unwrap(), last)
+}
+
+#[tokio::test]
+async fn a_work_tree_takes_over_no_list_with_a_gem_that_the_lock_file_does_not_pin() {
+    let server = |remote: &str| format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own\n");
+    for remote in ["http://localhost:9292/", "https://gems.example.org/"] {
+        let ([first, second], start) = two_work_trees(&server(remote)).await;
+        assert!(first.starts_with("1.0-private-") && second.starts_with("1.0-private-") && first != second, "{remote}: {first}, {second}");
+        assert_eq!(start, Origin::Built, "{remote}");
+    }
+    // The gem server has no such gem, so the build of each work tree is the only one.
+    let ([first, second], start) = two_work_trees(&server("https://rubygems.org/")).await;
+    assert!(first.starts_with("1.0-local-") && second.starts_with("1.0-local-") && first != second && start == Origin::Built, "{first}, {second}");
+    let ([first, second], start) = two_work_trees("PATH\n  remote: /opt/elsewhere/own\n  specs:\n    own (1.0)\n").await;
+    assert!(first == "1.0-private" && second == first && start == Origin::Built, "{first}, {second}");
+    // The lock file names the revision of a clone.
+    let clone = "GIT\n  remote: https://git.example.org/own\n  revision: 0123456789abcdef\n  specs:\n    own (1.0)\n\nDEPENDENCIES\n  own!\n";
+    let ([first, second], start) = two_work_trees(clone).await;
+    assert!(first == "1.0-git-0123456" && second == first && start == Origin::Borrowed, "{first}, {second}");
 }
 
 /// Needs a program `ruby` or `SCRATCHCREW_RUBY`. Run with: cargo test --test provider_ruby -- --ignored

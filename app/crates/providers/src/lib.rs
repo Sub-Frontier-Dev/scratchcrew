@@ -220,9 +220,9 @@ mod tests {
             let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
             assert!(found.build_files.contains(&pattern), "{name}: {:?}", found.build_files);
         }
-        // Composer installs packages into this folder, and a Java project can have a module there.
+        // Composer and Bundler install packages into this folder, and a Java project can have a module there.
         let of_vendor: Vec<&str> = given.iter().filter(|b| b.not_in.contains(&"vendor")).map(|b| b.name).collect();
-        assert_eq!(of_vendor, ["php"]);
+        assert_eq!(of_vendor, ["php", "ruby"]);
         let programs = Providers { built_in: given, folders: Vec::new() }.find();
         assert_eq!(programs.len(), ALL.len(), "the index finds each one as a program");
     }

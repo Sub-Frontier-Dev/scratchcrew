@@ -116,25 +116,30 @@ impl Origin {
 }
 
 impl Origin {
-    /// True for a package of a public site, which is the same for each worker. A package of a
-    /// folder can be a build of the work tree. So can one of a feed on this computer or in a
-    /// container, because each worker has a loopback and containers of its own. A name or an
-    /// address that is not public counts as such a feed, and so does an address that does not
-    /// parse. A package that stays with its work tree costs a download for each work tree, and
-    /// the code index reads it again for each of them.
+    /// True for a package of a public site, which is the same for each worker. A package that
+    /// stays with its work tree costs a download for each work tree, and the code index reads it
+    /// again for each of them.
     fn is_shared(&self) -> bool {
-        let Ok(address) = url::Url::parse(&self.source) else { return false };
-        let public = match address.host() {
-            Some(url::Host::Domain(name)) => is_public_name(name),
-            Some(url::Host::Ipv4(ip)) => is_public(ip),
-            Some(url::Host::Ipv6(ip)) => match ip.to_ipv4_mapped() {
-                Some(mapped) => is_public(mapped),
-                None => !(ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()),
-            },
-            None => false,
-        };
-        matches!(address.scheme(), "http" | "https") && public
+        is_public_site(&self.source)
     }
+}
+
+/// True for the address of a public site, whose files are the same for each worker. A folder can
+/// hold a build of the work tree. So can a server on this computer or in a container, because each
+/// worker has a loopback and containers of its own. A name or an address that is not public counts
+/// as such a server, and so does an address that does not parse.
+pub fn is_public_site(address: &str) -> bool {
+    let Ok(address) = url::Url::parse(address) else { return false };
+    let public = match address.host() {
+        Some(url::Host::Domain(name)) => is_public_name(name),
+        Some(url::Host::Ipv4(ip)) => is_public(ip),
+        Some(url::Host::Ipv6(ip)) => match ip.to_ipv4_mapped() {
+            Some(mapped) => is_public(mapped),
+            None => !(ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()),
+        },
+        None => false,
+    };
+    matches!(address.scheme(), "http" | "https") && public
 }
 
 fn is_public(ip: std::net::Ipv4Addr) -> bool {

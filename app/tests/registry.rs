@@ -570,6 +570,8 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
     let bare = resolve(&["zz-bare"]);
     assert_eq!(bare.one()["missing"], "luarocks.org has only its rockspec");
     assert_eq!(bare.one()["download"], "whose code is at git+https://github.com/somebody/zz-bare at v1");
+    server.zip("zz-bare-1.0-1.src.rock", &[("zz-bare/bare.lua", "-- bare")]);
+    assert_eq!(resolve(&["zz-bare"]).read("zz-bare/bare.lua"), "-- bare", "the code came to the server later");
     for (name, part) in [
         ("zz-none", "has no zz-none for Lua 5.4"),
         ("zz-plain@9", "the newest one is 2.0-1"),

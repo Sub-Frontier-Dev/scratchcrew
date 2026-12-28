@@ -230,8 +230,8 @@ impl Provider for Lua {
         for project in project::all(&at.tree)? {
             installed.extend(Trees::of(&project)?.find(&library.name, |v| v == library.version).map(|rock| rock.rockspec()));
         }
-        let kept = site::rockspec(at, &library.name, &library.version);
-        let Some(path) = installed.into_iter().chain([kept]).find(|path| path.is_file()) else { return Ok(Origin::default()) };
+        let kept = site::rockspecs(at, &library.name, &library.version);
+        let Some(path) = installed.into_iter().chain(kept).find(|path| path.is_file()) else { return Ok(Origin::default()) };
         let spec = Rockspec::read(&path)?;
         Ok(origin::of(spec.code.as_deref(), [spec.homepage.as_deref(), None]))
     }

@@ -13,11 +13,13 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
+use super::exact::{Exact, is_digest};
 use super::{Place, Provider, files, is_word, origin, registry, strings};
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
 use scratchcrew_index::index::provider::{Library, Origin};
+use scratchcrew_sandbox::nuget::is_public_site;
 use signatures::Signatures;
 
 pub(crate) struct Ruby;
@@ -73,8 +75,19 @@ fn is_unlocked_project(tree: &Path) -> Result<bool> {
     Ok(found.iter().any(|file| !files::name(file).ends_with(".gemspec") || has_code(file)))
 }
 
-fn gem_library(name: &str, version: &str) -> Library {
-    Library { ecosystem: GEMS.into(), name: name.into(), version: version.into(), ..Default::default() }
+fn gem_library(name: &str, exact: Exact) -> Library {
+    Library { ecosystem: GEMS.into(), name: name.into(), version: exact.version, of_tree: exact.of_tree, ..Default::default() }
+}
+
+/// The address for a gem that can come from each of the servers. One that is no public site decides.
+fn place_of(servers: &[String]) -> String {
+    servers.iter().find(|server| !is_public_site(server)).cloned().unwrap_or_else(|| servers.join(" "))
+}
+
+/// The version of a gem in a gem folder of which nothing says that rubygems.org has the same one. The
+/// folder is its address, and each work tree can have another content there.
+fn of_folder(version: &str, folder: &Path, tree: &Path) -> Exact {
+    Exact::marked(version, None, &folder.to_string_lossy(), tree)
 }
 
 fn part_of_ruby(name: &str, version: &str) -> Library {
@@ -109,29 +122,33 @@ impl<'a> Gems<'a> {
         }
     }
 
-    /// The gem for the index, which keeps one copy of each version for all repositories. So a
-    /// plain version stands only for the content that rubygems.org has under it. Any other gem names
-    /// its content in its version: the revision of a Git repository, else the mark of its files. The
-    /// lock file names no such mark, so another work tree with the same file can have other content.
+    fn is_written(&self, found: &Installed) -> bool {
+        self.written.iter().any(|home| found.folder.starts_with(home))
+    }
+
+    /// The gem for the index. Only the content that rubygems.org has is a release. A gem in a folder that
+    /// commands of the project write can be a build of the project, so it is one of that folder,
+    /// whatever source the lock file names.
     fn library(&self, gem: &Gem) -> Library {
         if let Some(public) = self.public_copy(gem) {
             return public;
         }
-        let named = |mark: &str| Library { direct: self.is_direct(gem), ..gem_library(&gem.name, &format!("{}{mark}", gem.version)) };
-        let missing = |mark: &str| Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..named(mark) };
-        let of_tree = |mark: &str| Library { of_tree: true, ..named(mark) };
-        let found = self.find(gem);
-        match &gem.source {
-            Source::Git { revision, .. } => {
-                let mark = format!("-git-{}", revision.get(..7).unwrap_or(revision));
-                found.map_or_else(|| missing(&mark), |found| found.sources(named(&mark)))
-            }
-            Source::Server { .. } if gem.source.is_public() => found.map_or_else(|| missing(""), |found| found.sources(of_tree(&local(&found)))),
-            Source::Server { .. } => found.map_or_else(
-                || self.part_of_ruby(gem).unwrap_or_else(|| Library { of_tree: true, ..missing(PRIVATE) }),
-                |found| found.sources(of_tree(&format!("{PRIVATE}-{}", found.mark()))),
-            ),
-            Source::Folder { .. } => Library { missing: Some("its folder is outside of the repository".into()), ..of_tree(PRIVATE) },
+        let installed = self.find(gem);
+        let exact = match (&gem.source, &installed) {
+            (Source::Git { address, revision }, _) => Exact::marked(&gem.version, Some(revision.as_str()).filter(|text| is_digest(text)), address, &self.at.tree),
+            (_, Some(found)) if self.is_written(found) => of_folder(&gem.version, &found.folder, &self.at.tree),
+            (source, _) if source.is_public() => Exact::release(&gem.version),
+            (Source::Server { addresses }, found) => match self.part_of_ruby(gem) {
+                Some(part) if found.is_none() => return part,
+                _ => Exact::marked(&gem.version, None, &place_of(addresses), &self.at.tree),
+            },
+            (Source::Folder { address }, _) => Exact::marked(&gem.version, None, address, &self.at.tree),
+        };
+        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, exact) };
+        match (installed, &gem.source) {
+            (Some(found), _) => found.sources(library),
+            (None, Source::Folder { .. }) => Library { missing: Some("its folder is outside of the repository".into()), ..library },
+            (None, _) => Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..library },
         }
     }
 
@@ -146,7 +163,7 @@ impl<'a> Gems<'a> {
         if !gem.source.is_public() {
             return None;
         }
-        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, &gem.version) };
+        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, Exact::release(&gem.version)) };
         if let Some(folder) = remote::held(self.at, &gem.name, &gem.version) {
             return Some(gem::sources_of_server(&folder, library));
         }
@@ -160,7 +177,7 @@ impl<'a> Gems<'a> {
     fn part_of_ruby(&self, gem: &Gem) -> Option<Library> {
         let ruby = self.ruby?;
         let parts = gem::default_files(&ruby.default_gems, &ruby.library, &gem.name, &gem.version)?;
-        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, &gem.version) };
+        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, Exact::release(&gem.version)) };
         Some(if parts.is_empty() {
             Library { missing: Some(format!("a part of Ruby {} without Ruby files", ruby.version)), ..library }
         } else {
@@ -169,33 +186,27 @@ impl<'a> Gems<'a> {
     }
 }
 
-/// What the version of a gem gets that does not come from rubygems.org.
-const PRIVATE: &str = "-private";
-
-/// What the version of an installed gem gets if nothing says that rubygems.org has the same content.
-fn local(found: &Installed) -> String {
-    format!("-local-{}", found.mark())
-}
-
 /// One gem from the gem server, or the newest version of it.
 fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library> {
     let Some((version, folder)) = remote::fetch(at, name, version)? else {
         bail!("{}", format!("{} has no gem {name} {}", remote::server(), version.unwrap_or_default()).trim());
     };
-    Ok(gem::sources_of_server(&folder, gem_library(name, &version)))
+    Ok(gem::sources_of_server(&folder, gem_library(name, Exact::release(&version))))
 }
 
-/// Gets the direct gems of rubygems.org that this computer does not have with a known content, such as
-/// in a new work tree, so that the index has them from the start. This runs no code of the project, as
-/// `bundle install` would do. A gem that the server does not have stays missing. One gem that
-/// fails does not stop the others, but a server without an answer has none for them either.
+/// Gets gems of rubygems.org that this computer does not have with a known content. These are the
+/// direct ones, such as in a new work tree, so that the index has them from the start. They are also
+/// those that a command of the project installed, because without a public copy each work tree has
+/// its own copy in the index. This runs no code of the project, as `bundle install` would do. A gem
+/// that the server does not have stays missing. One gem that fails does not stop the others, but a
+/// server without an answer has none for them either.
 fn bring(at: &Place, all: &[Gems]) -> Result<()> {
     if remote::server().is_closed() {
         return Ok(());
     }
     let mut failed = Vec::new();
     for gems in all {
-        for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.is_direct(gem) && gems.public_copy(gem).is_none()) {
+        for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
             if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
                 failed.push(format!("{} {}: {e:#}", gem.name, gem.version));
                 if e.is::<registry::NoAnswer>() {
@@ -283,7 +294,7 @@ impl Provider for Ruby {
         let mut found = from_ruby(&choice)?;
         if is_unlocked {
             let why = "the project has no Gemfile.lock, so the versions of its gems are not known".to_string();
-            found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", "unknown") });
+            found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", Exact::release("unknown")) });
         }
         let gems: Vec<Gems> = projects.iter().map(|project| Gems::of(at, project, choice.ruby(), computer)).collect::<Result<_>>()?;
         if at.build_in.is_some() {
@@ -348,7 +359,8 @@ impl Provider for Ruby {
     /// where it is from.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let (name, pinned) = super::at_version(name);
-        let version = version.or(pinned);
+        // The mark says which copy the index has. The gem is asked by the version of its author.
+        let version = version.or(pinned).and_then(|version| version.split('#').next());
         if !is_part(name) || version.is_some_and(|v| !is_part(v)) {
             return Ok(None);
         }
@@ -361,7 +373,7 @@ impl Provider for Ruby {
             for gem in project.gems().filter(|gem| gem.name == name) {
                 is_private |= !gem.source.is_public();
                 let library = gems.library(gem);
-                if version.is_some_and(|v| v != gem.version && v != library.version) {
+                if version.is_some_and(|v| v != gem.version) {
                     continue;
                 }
                 let has_sources = library.source.is_some();
@@ -381,14 +393,14 @@ impl Provider for Ruby {
             && let Some(version) = wanted
             && let Some(found) = gem::find(&computer.gem_folders()?, name, &version, &gem::for_all_platforms())
         {
-            return Ok(Some(found.sources(gem_library(name, &format!("{version}{}", local(&found))))));
+            return Ok(Some(found.sources(gem_library(name, of_folder(&version, &found.folder, &at.tree)))));
         }
         served.map(Some)
     }
 
-    /// A gem of a Git repository has a version that rubygems.org never has.
+    /// A version with a mark is no release of rubygems.org.
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        if ecosystem != GEMS || !is_part(name) || !is_part(version) || version.contains('-') {
+        if ecosystem != GEMS || !is_part(name) || !is_part(version) {
             return Ok(false);
         }
         remote::is_public(name, version)

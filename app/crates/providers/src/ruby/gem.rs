@@ -14,9 +14,6 @@ use super::lock;
 /// further down are code, such as `lib/rack/test`.
 const LEFT_OUT: [&str; 8] = ["test", "tests", "spec", "specs", "features", "ext", "benchmark", "benchmarks"];
 
-/// The ends of the names of the files that the index takes from a gem.
-const INDEXED: [&str; 2] = [".rb", ".md"];
-
 #[derive(Debug)]
 pub(super) struct Installed {
     pub folder: PathBuf,
@@ -88,22 +85,6 @@ impl Installed {
         origin::of(code.as_deref(), [documentation.as_deref(), home.as_deref()])
     }
 
-    /// A number of the files that the index takes. Two gems of one name and version have the same
-    /// one only if these files are the same.
-    pub(super) fn mark(&self) -> String {
-        let content = || -> anyhow::Result<Vec<u8>> {
-            let mut content = Vec::new();
-            for file in files::find(&self.folder, &[], usize::MAX, &|name| INDEXED.iter().any(|end| name.ends_with(end)))? {
-                content.extend(file.strip_prefix(&self.folder)?.as_os_str().as_encoded_bytes());
-                content.extend(std::fs::read(&file)?);
-            }
-            Ok(content)
-        };
-        // A gem that cannot be read whole gets the number of its folder, which no other gem has.
-        let content = content().unwrap_or_else(|_| self.folder.as_os_str().as_encoded_bytes().to_vec());
-        format!("{:08x}", scratchcrew_base::paths::hash(&content) & 0xffff_ffff)
-    }
-
     /// The library with the Ruby files of this gem.
     pub(super) fn sources(&self, library: Library) -> Library {
         let path = values(&self.gemspec, "require_paths").into_iter().next().unwrap_or("lib".into());
@@ -131,7 +112,7 @@ fn sources(folder: &Path, require_path: &str, library: Library) -> Library {
     Library {
         source: Some(folder.to_path_buf()),
         parts,
-        include: strings(&INDEXED),
+        include: strings(&[".rb", ".md"]),
         names: other_names(&required, &library.name),
         import,
         import_skip: Path::new(require_path).components().filter(|part| matches!(part, std::path::Component::Normal(_))).count(),

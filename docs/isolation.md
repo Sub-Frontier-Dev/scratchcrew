@@ -1,8 +1,10 @@
 # Isolation
 
-Workers are language models that run commands on your computer. A model makes mistakes, and a web page or a file can contain text that tries to steer it. So scratchcrew treats each command of a worker as a program that you do not trust.
+Workers are language models that run commands on your computer, and several of them work at the same time. The sandbox keeps them apart. Each worker that writes has its own copy of the repository, and each worker has its own `/tmp`, its own network and its own containers. This prevents most conflicts between workers, and between a worker and your own files. The lists below name the rest.
 
-This page says what a worker can reach, how that works, and what it does not protect you from.
+The sandbox is not a wall against a model that attacks on purpose. A model makes mistakes, and a web page or a file can contain text that tries to steer it. The sandbox closes the ways that a model takes by accident, and it makes an attack harder. It does not close every way for a model that looks for one, and this page names the ways that we know. If you do not trust a model or the text that it reads, run everything in [a container](container.md) or a virtual machine that holds only the project.
+
+This page says what a worker can reach, how that works, and what the sandbox does not protect you from.
 
 ## The short version
 
@@ -38,7 +40,7 @@ your computer
 
 A worker that writes never works in your checkout. It gets a [git work tree](https://git-scm.com/docs/git-worktree): a second folder of the same repository, on a branch of its own. Two workers cannot overwrite each other's files. A reviewer reads the work tree of the worker, or it works in a copy of its own that holds the change. scratchcrew removes the copy at the end. A worker that only reads and has no work tree, such as the planner or a researcher, reads your checkout in place and cannot write there. Such a worker can also read the files that git ignores, such as `.env`.
 
-The git data of the repository is read-only for the worker, so it cannot commit, change branches or install a git hook. A reviewer still reads the code from before the change: its task names that commit, and `git show` and `git archive` only read the git data. scratchcrew does all git steps itself, outside the sandbox. It never trusts git settings from the folder of a worker. The code index can answer a worker from the graph of your checkout. Such an answer names only files of the work tree of that worker.
+The git data of the repository is read-only for the worker, so it cannot commit, change branches or install a git hook. A reviewer still reads the code from before the change: its task names that commit, and `git show` and `git archive` only read the git data. scratchcrew does all git steps itself, outside the sandbox. In these steps it runs no hook, so a hook that your project keeps in the repository does not run at a merge. It also does not run when scratchcrew makes a work tree. For the steps that take the change of a worker, it reads no git settings from the folder of that worker. The code index can answer a worker from the graph of your checkout. Such an answer names only files of the work tree of that worker.
 
 ### 2. A file system without your home folder
 
@@ -50,12 +52,12 @@ A command also has its own list of processes. It cannot see or stop yours.
 
 ### 3. A network for each worker
 
-Each worker gets its own network, connected to the outside by [pasta](https://passt.top), which rootless Podman uses too. `localhost` is then private to that worker. Two workers can both start a server on port 8080, and neither can reach a database that you run on your computer, unless one of the ports below leads to it.
+Each worker gets its own network, connected to the outside by [pasta](https://passt.top), which rootless Podman uses too. `localhost` is then private to that worker. Two workers can both start a server on port 8080, and neither can reach a database that you run on the `localhost` of your computer, unless one of the ports below leads to it.
 
 scratchcrew connects only these ports of your `localhost` to that network:
 
 - Each port of the setting `host_ports`.
-- The port of a proxy that your proxy variables name on `localhost`.
+- The port of a proxy that your proxy variables name on `localhost`. A worker can reach through such a proxy what the proxy can reach. The [web cache](web-tools.md#the-web-cache) of scratchcrew is such a proxy, and it refuses a request to an address of your computer.
 - Port 53, if the name server of your computer listens on `localhost`.
 - For a role with the container service, the range of ports that your system gives out by itself. The container service publishes the ports of containers there, so such a role can also reach each other program that listens on a port of that range.
 
@@ -69,6 +71,11 @@ crewhand runs tools such as `read` and `grep` in its own process, outside bubble
 
 Workers do not use your own caches, such as `~/.m2` or `~/.npm`. They share a separate set in `~/.cache/scratchcrew`, so they download each library only once. A worker that misbehaves can put a bad file into that shared set, and another worker can then use it. Your own builds cannot use it.
 
+The shared set has limits that you can meet without any bad intent:
+
+- A command that installs the project itself into such a cache, such as `mvn install`, puts its own build there. Another worker that builds one part of the project can then take that build in place of the code of its work tree.
+- A command that cleans a cache, such as `npm cache clean --force` or `go clean -modcache`, removes files that a build of another worker reads at that moment.
+
 ## What it does not protect you from
 
 Read this list before you point workers at anything sensitive.
@@ -76,14 +83,20 @@ Read this list before you point workers at anything sensitive.
 - The web is open. If a text steers a worker, the worker can send out everything that it can read: the repository, files outside your home folder, and the toolchain folders.
 - Workers can read data outside your home folder. Examples are `/srv`, `/mnt` and mounted drives. Hide them with the setting `hide`.
 - Your local network is open. A worker can reach your router or a NAS as any program of yours can.
+- A service that listens on all addresses of your computer is open to a worker through a second address of the computer, such as the one of a VPN or of the Docker bridge. A service that listens only on `localhost` is not.
 - scratchcrew passes your environment variables on. It keeps every key that `scratchcrew.toml` names, and a few well-known ones, from the commands of a worker. Other secrets that you exported in your shell reach them. Start scratchcrew from a shell without them.
-- Containers open the sandbox. A role that can use Docker or Podman can mount any folder of yours into a container. scratchcrew lets a worker change only the containers that the workers of its own work tree made, but it does not check what they mount. A worker can use and remove each image of the container service.
+- Containers open the sandbox. A role that can use Docker or Podman can mount any folder of yours into a container. scratchcrew lets a worker change only the containers that the workers of its own work tree made, but it does not check what they mount. A worker can use and remove each image of the container service. scratchcrew refuses only a prune of images that names no label, and a prune of the build cache.
+- Names in the container service are shared. Two workers that give a container, a volume or an image the same fixed name get the same thing, or an error. A volume with a fixed name is one volume for all workers and for you. Let a test choose its names itself, as Testcontainers does.
+- The container service must have its socket on this computer. scratchcrew takes the socket that `DOCKER_HOST` names, or without that variable the usual socket of Docker or Podman, and puts a socket of its own in front of it for each worker. If `DOCKER_HOST` names a service on another computer, the workers get no container service. A `CONTAINER_HOST` of your own stays as it is, so the `podman` program of a worker then goes to the service that it names, without that socket in front.
 - Containers of a worker have no host network. The commands of each worker have a network of their own, so that two workers can use the same port. A container with `--network=host` is on the network of the computer, where the worker's commands cannot reach it. scratchcrew refuses it and says what works: publish a port with `-p` and use `127.0.0.1`, or put the containers on one network of their own.
 - Containers on Podman without root map your user to itself. Podman without root makes your user the root of a container, and each other user of the container a stranger to your files. A test that mounts a folder then fails where it passes with Docker: the user of the image cannot write the folder. So scratchcrew gives each container that a worker makes the user namespace `keep-id`: your user id is the same id inside. The container still starts as the user of its image, or as root if the image names none. This covers an image that starts as root and changes to a user id from a variable, and a container that is started with a user id. A pod gets the same user namespace, and the containers in it start the same way. A call that names a user namespace of its own stays as it is. The setting `containers_keep_user = false` of `[sandbox]` turns this off.
   - An image can then show a size that is too large. For a container with this user namespace, Podman can store a second copy of the top layer of the image, with other owners of the files. `podman images` and `podman image inspect` count that copy. So an image can show about its real size plus the size of its top layer, also after the container is gone. `podman save IMAGE | wc -c` gives about the size without the copy. A worker whose containers get this user namespace hears this in a note at its start.
 - Your own hooks run outside the sandbox. A program of `[hooks]` in `scratchcrew.toml` runs as your user. Keep it where no worker can write, and do not let it run code of the repository. See [hooks of your own for workers](configuration.md#hooks-of-your-own-for-workers).
 - Build files run on your side in one case. If you run `scratchcrew index --build` yourself, the build tool of the repository runs as your user, like any build that you start by hand.
 - The build tool of the code index uses the network of your computer. When a worker starts, scratchcrew can run the build tool of the repository to find its libraries. That run has the file system of the sandbox, but not the network of a worker. So a build file can then reach the services on your `localhost`, also one that an earlier worker changed, for example when its reviewer starts. `SCRATCHCREW_BUILD=0` turns the build tool off.
+- A worker can read the git data of the whole repository. That holds the branches with the work of the other workers, also work that is not finished. A worker cannot change them.
+- scratchcrew runs git on your side for the code index, and it asks the work tree where its git folder is. A command can make a git folder of its own, name it in its work tree, and give it settings by which git starts a program. That program then runs outside the sandbox. The steps that take the change of a worker do not go by the work tree: they take the git folder from your repository.
+- git runs the filters and the merge drivers of your own git settings on the files of a worker, when scratchcrew stages or merges a change or makes a work tree. An example is the filter of git-lfs. A filter that loads code from its current folder loads it from the work tree.
 - It is a sandbox, not a virtual machine. All workers share the kernel of your computer. A hole in the kernel is a hole in the sandbox.
 - You still merge the result. Read the change before you run it outside the sandbox.
 

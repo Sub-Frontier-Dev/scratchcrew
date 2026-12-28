@@ -43,6 +43,7 @@ impl Source {
     }
 
     fn of(address: &str, content: Option<String>) -> Source {
+        let content = content.filter(|content| !content.is_empty());
         if is_public_registry(address) { Source::Release } else { Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) } }
     }
 
@@ -321,8 +322,8 @@ fn yarn_1(root: &Path) -> Option<Vec<Known>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BunLock {
-    /// For each package its `name@version`, and for one of a registry then the address of the archive,
-    /// which is empty for the public registry.
+    /// For each package its `name@version`. For one of a registry then the address of the archive, which
+    /// is empty for the public registry, a table and the checksum.
     packages: BTreeMap<String, Vec<serde_json::Value>>,
     #[serde(default)]
     patched_dependencies: BTreeMap<String, String>,
@@ -334,8 +335,15 @@ fn bun(root: &Path) -> Option<Vec<Known>> {
         let id = package.first()?.as_str()?;
         let (name, version) = split(id)?;
         let archive = package.get(1).and_then(serde_json::Value::as_str);
-        let is_release = archive.is_some_and(|archive| archive.is_empty() || is_public_registry(archive)) && !lock.patched_dependencies.contains_key(id);
-        let source = if is_release { Source::Release } else { Source::Other { address: version.into(), content: None } };
+        let checksum = package.get(3).and_then(serde_json::Value::as_str).map(String::from);
+        let source = match archive {
+            _ if lock.patched_dependencies.contains_key(id) => Source::Other { address: version.into(), content: None },
+            Some("") => Source::Release,
+            // A registry keeps the archive of a version, so the installed one has this checksum.
+            Some(archive) => Source::of(archive, checksum),
+            // The lock file can name a newer archive or commit than the installed one, under the same version.
+            None => Source::Other { address: version.into(), content: None },
+        };
         Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source })
     };
     Some(lock.packages.values().filter_map(known).collect())

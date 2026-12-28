@@ -265,6 +265,53 @@ fn a_package_that_the_developer_changed_belongs_to_its_work_tree() {
     assert_eq!(kind(&trees), Kind::OfTree, "a link to a folder of the developer");
 }
 
+/// The folder `node_modules` has only a link to the package. It can lead to a store that all projects of the
+/// computer share.
+#[test]
+fn a_package_in_a_store_has_the_source_that_the_install_of_its_link_names() {
+    let store = Folder::new("scratchcrew-node");
+    let pnpm = |tree: &Folder, resolution: &str| {
+        let lock = format!("lockfileVersion: '9.0'\npackages:\n  lib@x:\n    resolution: {{{resolution}}}\n    version: 1.0.0\n");
+        tree.file("pnpm-lock.yaml", &lock);
+        tree.file("node_modules/.pnpm/lock.yaml", &lock);
+        tree.file("node_modules/.modules.yaml", &json!({"virtualStoreDir": store.0.join("links")}).to_string());
+        store.0.join("links/@/lib/1.0.0/aae79d50/node_modules/lib")
+    };
+    let npm = |tree: &Folder, package: &Value| {
+        let packages = json!({"packages": {"node_modules/lib": package}}).to_string();
+        tree.file("package-lock.json", &packages);
+        tree.file("node_modules/.package-lock.json", &packages);
+        tree.0.join("node_modules/.store/lib@1.0.0-TjV3/node_modules/lib")
+    };
+    type Put<'a> = Box<dyn Fn(&Folder) -> std::path::PathBuf + 'a>;
+    let cases: Vec<(&str, Put, Kind)> = vec![
+        ("pnpm: a release", Box::new(|tree| pnpm(tree, &format!("integrity: {SUM}"))), Kind::Release),
+        ("pnpm: a local archive", Box::new(|tree| pnpm(tree, &format!("integrity: {SUM}, tarball: file:lib.tgz"))), Kind::Content),
+        ("pnpm: an archive without a checksum", Box::new(|tree| pnpm(tree, "tarball: https://site.example/latest.tgz")), Kind::OfTree),
+        ("npm: a release", Box::new(|tree| npm(tree, &json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM}))), Kind::Release),
+        ("npm: a local archive", Box::new(|tree| npm(tree, &json!({"version": "1.0.0", "resolved": "file:dist/lib.tgz", "integrity": SUM}))), Kind::Content),
+        (
+            "a link of the developer",
+            Box::new(|tree| {
+                pnpm(tree, &format!("integrity: {SUM}"));
+                store.0.join("own/lib")
+            }),
+            Kind::OfTree,
+        ),
+    ];
+    for (why, put, expected) in cases {
+        let trees = [Folder::new("scratchcrew-node"), Folder::new("scratchcrew-node")];
+        for tree in &trees {
+            tree.file("package.json", r#"{"dependencies":{"lib":"*"}}"#);
+            let real = put(tree);
+            std::fs::create_dir_all(&real).unwrap();
+            std::fs::write(real.join("package.json"), r#"{"name":"lib","version":"1.0.0"}"#).unwrap();
+            std::os::unix::fs::symlink(&real, tree.0.join("node_modules/lib")).unwrap();
+        }
+        assert_eq!(kind(&trees), expected, "{why}");
+    }
+}
+
 /// The state of a workspace lies in its root, also for a package in a folder of the workspace.
 #[test]
 fn a_package_of_a_workspace_and_an_indirect_one_follow_the_same_rule() {

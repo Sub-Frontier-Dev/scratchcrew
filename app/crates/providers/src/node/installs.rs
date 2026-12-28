@@ -25,13 +25,16 @@ struct Install {
     known: Vec<Vec<Known>>,
     /// The names of the patch files of the project.
     patches: Vec<String>,
+    /// The folders that hold the packages: its `node_modules`, and that of a store that several
+    /// projects share.
+    stores: Vec<PathBuf>,
 }
 
 impl Installs {
-    /// The version of the package `name` in `folder`, whose links are followed. `version` is the one of
-    /// its `package.json`.
-    pub(super) fn exact(&mut self, folder: &Path, name: &str, version: &str, tree: &Path) -> Exact {
-        match self.source(folder, name, version, tree) {
+    /// The version of the package `name` at `place`, which leads to `folder` if it is a link. `version`
+    /// is the one of its `package.json`.
+    pub(super) fn exact(&mut self, place: &Path, folder: &Path, name: &str, version: &str, tree: &Path) -> Exact {
+        match self.source([place, folder], name, version, tree) {
             Some(Source::Release) => Exact::release(version),
             Some(Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
             None => Exact::marked(version, None, &folder.to_string_lossy(), tree),
@@ -39,25 +42,34 @@ impl Installs {
     }
 
     /// None for a package that no install names, such as one behind a link of the developer.
-    fn source(&mut self, folder: &Path, name: &str, version: &str, tree: &Path) -> Option<Source> {
-        let root = above_modules(folder)?;
-        // The packages of a workspace belong to the install above it, but not above the work tree.
-        let above = |above: &&Path| above.starts_with(tree) || !folder.starts_with(tree);
-        let root = root.ancestors().take_while(above).find(|above| records::is_install(above)).unwrap_or(root);
-        let install = self.read.entry(root.to_path_buf()).or_insert_with(|| Install::read(root));
-        if install.patches.iter().any(|patch| is_patch_of(patch, name)) {
-            return None;
-        }
-        let place = folder.strip_prefix(root).ok()?.to_str()?;
-        install.source(place, name, version).cloned()
+    fn source(&mut self, [place, folder]: [&Path; 2], name: &str, version: &str, tree: &Path) -> Option<Source> {
+        [place, folder].into_iter().find_map(|at| {
+            let root = root_of(at, tree)?;
+            let install = self.read.entry(root.to_path_buf()).or_insert_with(|| Install::read(root));
+            // A link of the developer leads out of the install that it lies in.
+            let holds = at == folder || install.stores.iter().any(|store| folder.starts_with(store));
+            if !holds || install.patches.iter().any(|patch| is_patch_of(patch, name)) {
+                return None;
+            }
+            install.source(at.strip_prefix(root).ok()?.to_str()?, name, version).cloned()
+        })
     }
+}
+
+/// The folder whose install put a package into the `node_modules` folder that `at` lies in. The packages
+/// of a workspace belong to the install above it, but not above the work tree.
+fn root_of<'a>(at: &'a Path, tree: &Path) -> Option<&'a Path> {
+    let root = above_modules(at)?;
+    let above = |above: &&Path| above.starts_with(tree) || !at.starts_with(tree);
+    Some(root.ancestors().take_while(above).find(|above| records::is_install(above)).unwrap_or(root))
 }
 
 impl Install {
     fn read(root: &Path) -> Install {
         // A folder that cannot be read has no patches to name either.
         let patches = files::find(root, &SKIP, files::DEPTH, &|n| n.ends_with(".patch")).unwrap_or_default();
-        Install { known: records::read(root), patches: patches.iter().map(|p| files::name(p)).collect() }
+        let stores = [Some(root.join("node_modules")), records::shared_store(root)].into_iter().flatten().filter_map(|store| store.canonicalize().ok()).collect();
+        Install { known: records::read(root), patches: patches.iter().map(|p| files::name(p)).collect(), stores }
     }
 
     /// The source of the package at `place`. If two installs can be the last one, both must name one content.

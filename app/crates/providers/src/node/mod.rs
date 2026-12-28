@@ -77,10 +77,12 @@ fn place(folder: &Path, name: &str, tree: &Path) -> Option<PathBuf> {
     folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(|p| p.is_dir())
 }
 
-/// As [`place`], but only a folder that holds the package of this name, with its links followed.
-fn installed(folder: &Path, name: &str, tree: &Path) -> Option<PathBuf> {
+/// As [`place`], but only a folder that holds the package of this name, and that folder with its links followed.
+fn installed(folder: &Path, name: &str, tree: &Path) -> Option<(PathBuf, PathBuf)> {
     let fits = |p: &PathBuf| Manifest::read(p).name.as_deref() == Some(name);
-    folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(fits)?.canonicalize().ok()
+    let place = folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(fits)?;
+    let real = place.canonicalize().ok()?;
+    Some((place, real))
 }
 
 /// What a package holds: whether it has type files, and whether it has the same code twice.
@@ -195,7 +197,7 @@ impl Provider for Node {
                 if real.starts_with(&at.tree) && !real.components().any(|c| c.as_os_str() == "node_modules") {
                     continue;
                 }
-                let version = installs.exact(&real, name, own.version.as_deref().unwrap_or("0"), &at.tree);
+                let version = installs.exact(&place, &real, name, own.version.as_deref().unwrap_or("0"), &at.tree);
                 if name == "typescript" {
                     let parts =
                         files::entries(&real.join("lib"), |n| n.starts_with("lib.") && n.ends_with(".d.ts")).iter().map(|p| Path::new("lib").join(files::name(p))).collect();
@@ -226,8 +228,8 @@ impl Provider for Node {
         let mut direct = BTreeMap::new();
         for folder in packages(&at.tree)? {
             for name in Manifest::read(&folder).named().filter(|n| is_name(n)) {
-                if let Some(place) = installed(&folder, name, &at.tree) {
-                    direct.insert(name.clone(), place);
+                if let Some((_, real)) = installed(&folder, name, &at.tree) {
+                    direct.insert(name.clone(), real);
                 }
             }
         }
@@ -242,11 +244,11 @@ impl Provider for Node {
                 if told.contains(&other) || !is_name(&other) || other.starts_with("@types/") {
                     continue;
                 }
-                if let Some(place) = installed(folder, &other, &at.tree)
-                    && let Some(version) = Manifest::read(&place).version.filter(|v| safe(v))
+                if let Some((place, real)) = installed(folder, &other, &at.tree)
+                    && let Some(version) = Manifest::read(&real).version.filter(|v| safe(v))
                 {
-                    let version = installs.exact(&place, &other, &version, &at.tree);
-                    libraries.push(Library { near: Some(name.clone()), ..library(&other, version, &place) });
+                    let version = installs.exact(&place, &real, &other, &version, &at.tree);
+                    libraries.push(Library { near: Some(name.clone()), ..library(&other, version, &real) });
                     told.insert(other);
                 }
             }
@@ -282,7 +284,7 @@ impl Provider for Node {
             let own = Manifest::read(&folder);
             if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v)) {
                 let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
-                let exact = installs.exact(&real, name, &have, &at.tree);
+                let exact = installs.exact(&folder, &real, name, &have, &at.tree);
                 if version.is_none_or(|wanted| wanted == have || wanted == exact.version) {
                     return Ok(Some(library(name, exact, &real)));
                 }

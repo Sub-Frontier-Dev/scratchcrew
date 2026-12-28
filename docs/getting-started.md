@@ -53,7 +53,7 @@ If you take the container, do the steps of [that page](container.md) now. Then c
    cargo install --locked --path crewhand
    cargo build --release --locked --manifest-path scratchcrew/app/Cargo.toml
    mkdir -p ~/.local/bin
-   ln -s "$PWD/scratchcrew/app/target/release/scratchcrew" ~/.local/bin/scratchcrew
+   ln -sfn "$PWD/scratchcrew/app/target/release/scratchcrew" ~/.local/bin/scratchcrew
    ```
 
    Do not move or delete the folder `scratchcrew`. The program reads its prompts and scripts from there.
@@ -96,13 +96,13 @@ Each release has built programs for Linux on x86-64. They need glibc 2.39 or new
 
 In the rest of this guide, the folder of scratchcrew is `~/.local/share/scratchcrew-VERSION-x86_64-unknown-linux-gnu`. It holds the folders `examples` and `skills` that later steps name.
 
-To update, do the same steps with the files of the new release. The commands set both links anew. Then run `scratchcrew up` again, set the link to the skill `orchestrate` anew if you made one, and delete the folder of the old release.
+To update, stop `scratchcrew serve` first. Then do the same steps with the files of the new release. The commands set both links anew. After that, run `scratchcrew up` again and start `scratchcrew serve` again. If you made the link to the skill `orchestrate`, run its `ln -sfn` command from [Connect your lead agent](#connect-your-lead-agent) again with the new folder. Then delete the folder of the old release.
 
 ## Settings
 
 The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.toml`.
 
-1. Copy one of the example files to that place. In the container, the examples are in `/opt/scratchcrew/examples`. With the programs of a release, they are in the folder `examples` of the unpacked folder.
+1. Copy one of the example files to that place. In the container, the examples are in `/opt/scratchcrew/examples`. With the programs of a release, they are in the folder `examples` of the unpacked folder, so write that folder in place of `scratchcrew/examples` in the command.
 
    ```bash
    mkdir -p ~/.config/scratchcrew
@@ -195,7 +195,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 claude mcp add --scope user --transport http scratchcrew http://127.0.0.1:8890/mcp \
   --header "Authorization: Bearer $(scratchcrew token)" --header "X-Scratchcrew-Agent: claude-code"
 mkdir -p ~/.claude/skills
-ln -s /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
+ln -sfn /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
 ```
 
 In the container, the folder is `/opt/scratchcrew`. With the programs of a release, it is the unpacked folder.

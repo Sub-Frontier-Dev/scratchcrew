@@ -73,8 +73,9 @@ fn metadata(gemspec: &str, name: &str) -> Option<String> {
 /// The Ruby files of a gem of the standard library, from the folder of that library.
 pub(super) fn default_files(gemspecs: &Path, library: &Path, name: &str, version: &str) -> Option<Vec<PathBuf>> {
     let gemspec = files::text(&gemspecs.join(format!("{name}-{version}.gemspec"))).ok()?;
-    let listed = values(&gemspec, "files");
-    let inside = listed.iter().map(|file| file.strip_prefix("lib/").unwrap_or(file)).filter(|file| file.ends_with(".rb")).map(PathBuf::from);
+    let (listed, paths) = (values(&gemspec, "files"), values(&gemspec, "require_paths"));
+    let path = format!("{}/", paths.first().map_or("lib", String::as_str));
+    let inside = listed.iter().map(|file| file.strip_prefix(&path).unwrap_or(file)).filter(|file| file.ends_with(".rb")).map(PathBuf::from);
     Some(inside.filter(|file| library.join(file).is_file()).collect())
 }
 

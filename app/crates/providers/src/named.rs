@@ -70,23 +70,13 @@ async fn ask(guard: &Arc<Guard>, url: &str, shown: &Address) -> Result<Answer> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
 
     /// A server that gives each path its answer: the status, and the body or the target of a redirect.
     fn server(answers: &'static [(&'static str, &'static str, &'static str)]) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                let path = line.split(' ').nth(1).unwrap_or_default();
-                let (_, status, text) = answers.iter().find(|(known, ..)| *known == path).unwrap_or(&("", "404 Not Found", ""));
-                let location = if status.starts_with('3') { format!("Location: {text}\r\n") } else { String::new() };
-                write!(&stream, "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
-            }
-        });
-        address
+        scratchcrew_testing::http_server(|path| {
+            let (_, status, text) = answers.iter().find(|(known, ..)| *known == path).unwrap_or(&("", "404 Not Found", ""));
+            (status, text.as_bytes().to_vec())
+        })
     }
 
     #[test]

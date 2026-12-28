@@ -30,7 +30,7 @@ fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
 /// A home folder with a Ruby of this version. Its program answers the question of the provider.
 fn ruby_with(home: &Folder, version: &str) -> std::path::PathBuf {
     let at = |path: &str| home.0.join(path).display().to_string();
-    let answer = serde_json::json!({"version": version, "engine": "ruby", "library": at("lib"), "compiled": at("lib/x86_64-linux"), "gems": [at("user"), at("gems")], "own_gems": [at("gems")], "default_gems": at("gems/specifications/default")});
+    let answer = serde_json::json!({"version": version, "engine": "ruby", "engine_version": version, "library": at("lib"), "compiled": at("lib/x86_64-linux"), "gems": [at("user"), at("gems")], "own_gems": [at("gems")], "default_gems": at("gems/specifications/default")});
     home.file("answer.json", &answer.to_string());
     home.program("ruby", &format!("#!/bin/sh\n[ -z \"$RUBYOPT$RUBYLIB\" ] && [ \"$PWD\" = / ] && cat '{}'\n", at("answer.json")))
 }
@@ -127,7 +127,7 @@ fn ruby_answers_for_each_state_of_a_project_and_its_ruby() {
     // The versions of the gems are not known, and the standard library still is.
     for files in [&[("Gemfile", "")][..], &[("gems.rb", "")], &[("own.gemspec", ""), ("lib/own.rb", "")]] {
         let lines = list(files, &home, &ruby);
-        assert_eq!((lines.len(), &one(&lines, "std")["version"]), (2, &"3.4.1".into()), "{lines:?}");
+        assert_eq!((lines.len(), &one(&lines, "std")["version"]), (3, &"3.4.1".into()), "{lines:?}");
         assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("no Gemfile.lock"));
     }
     let std = |files: &[(&str, &str)], home: &Folder, ruby: &Path| one(&list(files, home, ruby), "std").clone();
@@ -215,33 +215,93 @@ fn a_gem_in_a_folder_outside_of_the_repository_is_in_the_list_with_its_reason() 
     let sections: String = folders.iter().map(|(name, folder)| format!("PATH\n  remote: {folder}\n  specs:\n    {name} (1.0)\n\n")).collect();
     project.file("shop/Gemfile.lock", &sections);
     let lines = provider(&project, &[("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path())]);
-    let names: Vec<&str> = lines.iter().map(|l| l["name"].as_str().unwrap()).filter(|name| *name != "std").collect();
+    let names: Vec<&str> = lines.iter().map(|l| l["name"].as_str().unwrap()).filter(|name| !matches!(*name, "std" | "core")).collect();
     assert_eq!(names, ["above", "elsewhere"], "the index has the code of the repository already");
     assert!(one(&lines, "above")["missing"].as_str().unwrap().contains("outside of the repository"));
     assert!(one(&lines, "above")["version"].as_str().unwrap().starts_with("1.0#") && one(&lines, "above")["of_tree"] == true);
 }
 
 #[test]
-fn only_the_usual_ruby_gives_the_standard_library() {
-    let std = |file: &str, text: &str| {
+fn a_project_gets_the_standard_library_of_its_own_program() {
+    let std = |lock: &str, file: &str, text: &str| {
         let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
-        project.file("Gemfile.lock", "");
+        project.file("Gemfile.lock", lock);
         project.file(file, text);
-        for (name, version, engine) in [("3.4.1", "3.4.1", "ruby"), ("jruby-9.4.8.0", "3.1.4", "jruby")] {
-            let answer = serde_json::json!({"version": version, "engine": engine, "library": "/x", "compiled": "/x", "gems": [], "own_gems": [], "default_gems": "/x"});
+        for (name, version, engine, own) in [("3.4.1", "3.4.1", "ruby", "3.4.1"), ("jruby-9.4.8.0", "3.1.4", "jruby", "9.4.8.0")] {
+            // JRuby has no folder of compiled files.
+            let answer = serde_json::json!({"version": version, "engine": engine, "engine_version": own, "library": "/x", "compiled": (engine == "ruby").then_some("/x"),
+                "gems": [], "own_gems": [], "default_gems": "/x"});
             home.program(&format!(".rbenv/versions/{name}/bin/ruby"), &format!("#!/bin/sh\necho '{answer}'\n"));
         }
         let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", Path::new("/nonexistent")), ("RBENV_ROOT", Path::new(""))];
         let std = one(&provider(&project, &environment), "std").clone();
         (std["version"].as_str().unwrap().to_string(), std["missing"].as_str().unwrap_or_default().to_string())
     };
-    // The number of JRuby is higher, and its library is another one.
-    assert_eq!(std("README.md", ""), ("3.4.1".into(), String::new()));
-    assert_eq!(std(".ruby-version", "ruby-3.4.1@shop\n"), ("3.4.1".into(), String::new()));
-    for (text, version) in [("jruby-9.4.8.0\n", "jruby-9.4.8.0"), ("3.3.1@shop\n", "3.3.1"), ("../3.4 or so\n", "unknown")] {
-        let (found, missing) = std(".ruby-version", text);
+    const JRUBY: &str = "3.1.4-jruby-9.4.8.0";
+    for (lock, file, text, version) in [
+        // The number of JRuby is higher, and its library is another one.
+        ("", "README.md", "", "3.4.1"),
+        ("", ".ruby-version", "ruby-3.4.1@shop\n", "3.4.1"),
+        ("", ".ruby-version", "jruby-9.4.8.0\n", JRUBY),
+        ("", ".ruby-version", "jruby-9.4\n", JRUBY),
+        ("", ".tool-versions", "ruby jruby-9.4.8.0\n", JRUBY),
+        ("RUBY VERSION\n   ruby 3.1.4p0 (jruby 9.4.8.0)\n", "README.md", "", JRUBY),
+        ("PLATFORMS\n  universal-java-21\n", "README.md", "", JRUBY),
+        ("PLATFORMS\n  java\n  ruby\n", "README.md", "", "3.4.1"),
+    ] {
+        assert_eq!(std(lock, file, text), (version.into(), String::new()), "{file}: {text}{lock}");
+    }
+    for (text, version) in [("jruby-10.0.0.0\n", "jruby-10.0.0.0"), ("3.3.1@shop\n", "3.3.1"), ("9.4.8.0\n", "9.4.8.0"), ("../3.4 or so\n", "unknown")] {
+        let (found, missing) = std("", ".ruby-version", text);
         assert!(found == version && missing.contains("this computer has 3.4.1"), "{text}: {found}, {missing}");
     }
+}
+
+/// A gem server that no one knows. It gives the gem `open` to all, and `closed` only with a login.
+#[test]
+fn a_gem_of_another_server_comes_in_if_the_server_asks_for_no_login() {
+    let (project, home, files) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    let sum = scratchcrew_testing::gem(&files.join("open"), &[("lib/open.rb", "module Open; end")]).unwrap();
+    let body = std::fs::read(files.join("open")).unwrap();
+    let server = scratchcrew_testing::http_server(move |path| match path {
+        "/private/gems/open-1.0.gem" => ("200 OK", body.clone()),
+        "/private/gems/closed-1.0.gem" => ("401 Unauthorized", Vec::new()),
+        _ => ("404 Not Found", Vec::new()),
+    });
+    let (state, cache, allowed) = (home.join("state"), home.join("cache"), format!("[\"{server}\"]"));
+    std::fs::create_dir_all(&state).unwrap();
+    let list = |checksums: &str, allowed: &str| {
+        let gems = "    absent (1.0)\n    closed (1.0)\n    open (1.0)\n";
+        project.file("Gemfile.lock", &format!("GEM\n  remote: http://{server}/private/\n  specs:\n{gems}\nDEPENDENCIES\n  absent!\n  closed!\n  open!\n\nCHECKSUMS\n{checksums}"));
+        let environment = [
+            ("HOME", home.0.as_path()),
+            ("SCRATCHCREW_RUBY", Path::new("/nonexistent")),
+            ("SCRATCHCREW_STATE", &state),
+            ("SCRATCHCREW_CACHE", &cache),
+            ("SCRATCHCREW_BUILD_IN", &project.0),
+            ("SCRATCHCREW_ALLOW_HOSTS", Path::new(allowed)),
+        ];
+        provider(&project, &environment)
+    };
+    let refused = |lines: &[Value], name: &str, why: &str| {
+        let gem = one(lines, name);
+        assert!(gem["missing"].as_str().unwrap().contains(why) && gem["download"] == "run: bundle install", "{gem}");
+    };
+
+    // A worker can write the address into the lock file, so a private one needs the permission of the user.
+    refused(&list("", "[]"), "open", "private or local address");
+    let lines = list("", &allowed);
+    refused(&lines, "closed", "asks for a login");
+    refused(&lines, "absent", "does not have it");
+    let open = one(&lines, "open");
+    assert_eq!(std::fs::read_to_string(Path::new(open["source"].as_str().unwrap()).join("lib/open.rb")).unwrap(), "module Open; end");
+    // Nothing says what the server gives another work tree, except a checksum.
+    assert_eq!(open["of_tree"], true);
+    let pinned = list(&format!("  open (1.0) sha256={sum}\n"), &allowed);
+    let open = one(&pinned, "open");
+    assert_eq!((&open["version"], &open["of_tree"]), (&format!("1.0#{}", sum.chars().take(12).collect::<String>()).into(), &Value::Null));
+    let other = list(&format!("  open (1.0) sha256={}\n", "0".repeat(64)), &allowed);
+    refused(&other, "open", "does not have the checksum of the lock file");
 }
 
 fn git(folder: &Path, arguments: &[&str]) {

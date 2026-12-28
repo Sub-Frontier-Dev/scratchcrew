@@ -5,6 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::exact::is_digest;
+use super::engine::Engine;
+
 /// Where a gem of a lock file comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
@@ -19,11 +22,15 @@ pub(super) enum Source {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Gem {
     pub name: String,
+    /// The version, and for a build for Java its platform too, as in `1.16.0-java`: see [`Lock::take_builds`].
     pub version: String,
     pub source: Source,
     /// The platforms of its builds that the file names, such as `x86_64-linux-gnu`. An empty text is
     /// the gem for all platforms.
     pub platforms: BTreeSet<String>,
+    /// The SHA-256 of its builds, for the platforms of which the file has one. Newer versions of Bundler
+    /// write it.
+    pub checksums: BTreeMap<String, String>,
     /// The names of the gems that it uses.
     pub uses: BTreeSet<String>,
 }
@@ -33,8 +40,10 @@ pub(super) struct Lock {
     gems: BTreeMap<(String, String), Gem>,
     /// The names of the section `DEPENDENCIES`, which the project wrote itself.
     named: BTreeSet<String>,
-    /// The version of Ruby, such as `3.4.1`.
-    pub ruby: Option<String>,
+    /// The platforms of the section `PLATFORMS`.
+    platforms: BTreeSet<String>,
+    /// The Ruby that made the file, if the project names one.
+    pub ruby: Option<Engine>,
 }
 
 /// `name (version)` or `name (version-platform)`. A version has no hyphen.
@@ -44,6 +53,11 @@ fn name_and_version(line: &str) -> Option<(&str, &str, &str)> {
     let (version, platform) = full.split_once('-').unwrap_or((full, ""));
     let safe = |text: &str| super::is_part(text);
     (safe(name) && safe(version) && (platform.is_empty() || safe(platform))).then_some((name, version, platform))
+}
+
+/// True for `java` and for `universal-java-21`.
+fn is_java(platform: &str) -> bool {
+    platform.split('-').any(|part| part == "java")
 }
 
 impl Lock {
@@ -60,11 +74,13 @@ impl Lock {
                     (addresses, revision, last) = (Vec::new(), String::new(), None);
                 }
                 // The version of Ruby has three spaces, and two in the files of newer versions of Bundler.
-                2 | 3 if section == "RUBY VERSION" => lock.ruby = ruby_version(content),
+                2 | 3 if section == "RUBY VERSION" => lock.ruby = Engine::of_lock(content),
                 2 if section == "DEPENDENCIES" => {
                     let name = content.split_whitespace().next().unwrap_or_default().trim_end_matches('!');
                     lock.named.insert(name.to_string());
                 }
+                2 if section == "PLATFORMS" => _ = lock.platforms.insert(content.into()),
+                2 if section == "CHECKSUMS" => lock.add_checksum(content),
                 2 => match content.split_once(": ") {
                     Some(("remote", value)) => addresses.push(value.to_string()),
                     Some(("revision", value)) => revision = value.to_string(),
@@ -93,9 +109,53 @@ impl Lock {
 
     fn add(&mut self, name: &str, version: &str, platform: &str, source: Source) -> (String, String) {
         let key = (name.to_string(), version.to_string());
-        let gem = self.gems.entry(key.clone()).or_insert_with(|| Gem { name: name.into(), version: version.into(), source, platforms: BTreeSet::new(), uses: BTreeSet::new() });
+        let gem = self.gems.entry(key.clone()).or_insert_with(|| Gem {
+            name: name.into(),
+            version: version.into(),
+            source,
+            platforms: BTreeSet::new(),
+            checksums: BTreeMap::new(),
+            uses: BTreeSet::new(),
+        });
         gem.platforms.insert(platform.into());
         key
+    }
+
+    /// The checksum in a line such as `rack (3.1.8) sha256=0123...`. The section follows those of the gems.
+    fn add_checksum(&mut self, line: &str) {
+        let Some((gem, sums)) = line.split_once(") ") else { return };
+        let gem = format!("{gem})");
+        let Some((name, version, platform)) = name_and_version(&gem) else { return };
+        let sha = sums.split(',').find_map(|sum| sum.trim().strip_prefix("sha256=")).filter(|sha| sha.len() == 64 && is_digest(sha));
+        if let (Some(sha), Some(gem)) = (sha, self.gems.get_mut(&(name.to_string(), version.to_string()))) {
+            gem.checksums.insert(platform.into(), sha.into());
+        }
+    }
+
+    /// True for a project whose gems are only for the platform of JRuby.
+    pub(super) fn is_for_java(&self) -> bool {
+        !self.platforms.is_empty() && self.platforms.iter().all(|platform| is_java(platform))
+    }
+
+    /// Leaves each gem the builds that a program of the language takes. The build for Java has other Ruby
+    /// files than the gem for all platforms, so it counts as a version of its own. The builds for the
+    /// other platforms have the same Ruby files.
+    pub(super) fn take_builds(&mut self, for_java: bool) {
+        for gem in self.gems.values_mut() {
+            let java = gem.platforms.iter().find(|platform| is_java(platform)).cloned();
+            match java {
+                Some(java) if for_java => {
+                    gem.version = format!("{}-{java}", gem.version);
+                    gem.platforms = BTreeSet::from([String::new()]);
+                    gem.checksums = gem.checksums.remove(&java).map(|sum| (String::new(), sum)).into_iter().collect();
+                }
+                _ if gem.platforms.iter().any(|platform| !is_java(platform)) => {
+                    gem.platforms.retain(|platform| !is_java(platform));
+                    gem.checksums.retain(|platform, _| !is_java(platform));
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn gems(&self) -> impl Iterator<Item = &Gem> {
@@ -118,14 +178,6 @@ impl Source {
             |address: &String| url::Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.port().is_none() && url.host_str() == Some("rubygems.org"));
         matches!(self, Source::Server { addresses } if !addresses.is_empty() && addresses.iter().all(is_rubygems))
     }
-}
-
-/// The number of a line such as `ruby 3.4.1p0`. Another Ruby, such as `ruby 3.1.4 (jruby 9.4.8.0)`,
-/// has libraries of its own, so it gives none.
-fn ruby_version(line: &str) -> Option<String> {
-    let version = line.strip_prefix("ruby ").filter(|v| !v.contains(' '))?;
-    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(version.len());
-    version.get(..end).map(|v| v.trim_end_matches('.').to_string()).filter(|v| super::is_part(v))
 }
 
 #[cfg(test)]
@@ -171,7 +223,10 @@ DEPENDENCIES
   shop!
 
 CHECKSUMS
-  rack (3.1.8) sha256=00
+  nokogiri (1.16.0-arm64-darwin) sha256=1111111111111111111111111111111111111111111111111111111111111111
+  rack (3.1.8) sha256=2222222222222222222222222222222222222222222222222222222222222222
+  tilt (2.6.0) sha256=../../x
+  racc (1.8.1)
 
 RUBY VERSION
    ruby 3.4.1p0
@@ -186,12 +241,14 @@ BUNDLED WITH
         let gems: Vec<String> = lock.gems().map(|g| format!("{} {}", g.name, g.version)).collect();
         assert_eq!(gems, ["nokogiri 1.16.0", "pay 1.2.0", "racc 1.8.1", "rack 3.1.8", "shop 0.1.0", "tilt 2.6.0"]);
         assert_eq!(lock.direct().into_iter().collect::<Vec<_>>(), ["nokogiri", "pay", "rack", "shop", "tilt"]);
-        assert_eq!(lock.ruby.as_deref(), Some("3.4.1"));
+        assert_eq!((lock.ruby.clone(), lock.is_for_java()), (Engine::parse("3.4.1"), false));
         let gem = |name: &str| lock.gems().find(|g| g.name == name).unwrap();
         assert_eq!(gem("nokogiri").platforms.iter().collect::<Vec<_>>(), ["arm64-darwin", "x86_64-linux-gnu"]);
         assert_eq!(gem("nokogiri").uses.iter().collect::<Vec<_>>(), ["racc"]);
         assert_eq!(gem("rack").platforms.iter().collect::<Vec<_>>(), [""]);
         assert_eq!(gem("pay").source, Source::Git { address: "https://github.com/shop/pay.git".into(), revision: "0123456789abcdef0123456789abcdef01234567".into() });
+        let sums = |name: &str| gem(name).checksums.iter().map(|(platform, sha)| format!("{platform} {}", sha.chars().next().unwrap())).collect::<Vec<_>>();
+        assert_eq!([sums("nokogiri"), sums("rack"), sums("tilt"), sums("racc")], [vec!["arm64-darwin 1".to_string()], vec![" 2".into()], vec![], vec![]]);
         assert!(gem("rack").source.is_public() && !gem("pay").source.is_public());
         for remotes in [
             "http://rubygems.org:9292/",
@@ -212,9 +269,32 @@ BUNDLED WITH
     }
 
     #[test]
-    fn only_the_ruby_of_the_ruby_project_gives_a_version() {
-        for (line, version) in [("ruby 3.4.1p0", Some("3.4.1")), ("ruby 3.3.0.rc1", Some("3.3.0")), ("ruby 3.1.4p0 (jruby 9.4.8.0)", None), ("ruby ", None), ("", None)] {
-            assert_eq!(ruby_version(line).as_deref(), version, "{line}");
+    fn each_program_gets_its_builds_of_a_gem() {
+        let sum = |digit: &str| digit.repeat(64);
+        let text = format!(
+            "GEM\n  remote: https://rubygems.org/\n  specs:\n    json (2.9.1)\n    json (2.9.1-java)\n    launcher (1.0-java)\n    rack (3.1.8)\n\nCHECKSUMS\n  json (2.9.1) sha256={}\n  json (2.9.1-java) sha256={}\n",
+            sum("1"),
+            sum("2")
+        );
+        let taken = |for_java: bool| {
+            let mut lock = Lock::parse(&text);
+            lock.take_builds(for_java);
+            lock.gems()
+                .map(|gem| (gem.version.clone(), gem.platforms.iter().cloned().collect::<Vec<_>>().join(" "), gem.checksums.values().cloned().collect::<String>()))
+                .collect::<Vec<_>>()
+        };
+        let gem = |version: &str, platforms: &str, sum: String| (version.to_string(), platforms.to_string(), sum);
+        assert_eq!(taken(true), [gem("2.9.1-java", "", sum("2")), gem("1.0-java", "", String::new()), gem("3.1.8", "", String::new())]);
+        assert_eq!(taken(false), [gem("2.9.1", "", sum("1")), gem("1.0", "java", String::new()), gem("3.1.8", "", String::new())]);
+    }
+
+    #[test]
+    fn the_platforms_tell_a_project_of_jruby() {
+        let is_for_java = |platforms: &str| Lock::parse(&format!("PLATFORMS\n{platforms}\nDEPENDENCIES\n  rack\n")).is_for_java();
+        for (platforms, java) in
+            [("  java\n", true), ("  universal-java-25\n", true), ("  universal-java\n  java\n", true), ("  java\n  ruby\n", false), ("  x86_64-linux\n", false), ("", false)]
+        {
+            assert_eq!(is_for_java(platforms), java, "{platforms}");
         }
     }
 }

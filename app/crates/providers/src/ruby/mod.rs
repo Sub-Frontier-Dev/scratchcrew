@@ -2,9 +2,11 @@
 //! `Gemfile.lock` in the gem folders of RubyGems and Bundler. A `Gemfile` and a gemspec are programs,
 //! so this provider runs neither of them, and it installs nothing.
 
+mod engine;
 mod gem;
 mod installed;
 mod lock;
+mod private;
 mod remote;
 mod signatures;
 
@@ -13,8 +15,9 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
-use super::exact::{Exact, is_digest, is_meant, only_release, released};
+use super::exact::{Exact, has_content, is_digest, only_release, released};
 use super::{Place, Provider, files, is_word, origin, registry, strings};
+use engine::Engine;
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
@@ -101,6 +104,8 @@ struct Gems<'a> {
     /// The other gem folders of the computer.
     others: Vec<PathBuf>,
     ruby: Option<&'a installed::Ruby>,
+    /// Why a gem did not come from a server of the project, by its name and version.
+    refused: BTreeMap<(String, String), String>,
 }
 
 impl<'a> Gems<'a> {
@@ -108,7 +113,7 @@ impl<'a> Gems<'a> {
         let written = installed::written_folders(&project.root);
         let mut others: Vec<PathBuf> = ruby.into_iter().flat_map(|ruby| ruby.gems.clone()).chain(computer.gem_folders()?).collect();
         others.retain(|folder| !written.contains(folder));
-        Ok(Gems { at, project, written, others, ruby })
+        Ok(Gems { at, project, written, others, ruby, refused: BTreeMap::new() })
     }
 
     fn find(&self, gem: &Gem) -> Option<Installed> {
@@ -136,18 +141,42 @@ impl<'a> Gems<'a> {
             (Source::Git { address, revision }, _) => Exact::marked(&gem.version, Some(revision.as_str()).filter(|text| is_digest(text)), address, &self.at.tree),
             (_, Some(found)) if self.is_written(found) => of_folder(&gem.version, &found.folder, &self.at.tree),
             (source, _) if source.is_public() => Exact::release(&gem.version),
-            (Source::Server { addresses }, found) => match self.part_of_ruby(gem) {
-                Some(part) if found.is_none() => return part,
-                _ => Exact::marked(&gem.version, None, &addresses.join(" "), &self.at.tree),
+            (Source::Server { addresses }, None) => match (private::held(self.at, gem, addresses), self.part_of_ruby(gem)) {
+                (Some(folder), _) => {
+                    let exact = private::exact(gem, addresses, &self.at.tree);
+                    return gem::sources_of_server(&folder, Library { direct: self.is_direct(gem), ..gem_library(&gem.name, exact) });
+                }
+                (None, Some(part)) => return part,
+                (None, None) => private::exact(gem, addresses, &self.at.tree),
             },
+            // Nothing says that the installed files are still those of the checksum in the lock file.
+            (Source::Server { addresses }, Some(_)) => Exact::marked(&gem.version, None, &addresses.join(" "), &self.at.tree),
             (Source::Folder { address }, _) => Exact::marked(&gem.version, None, address, &self.at.tree),
         };
         let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, exact) };
         match (installed, &gem.source) {
             (Some(found), _) => found.sources(library),
             (None, Source::Folder { .. }) => Library { missing: Some("its folder is outside of the repository".into()), ..library },
-            (None, _) => Library { missing: Some("not installed".into()), download: Some("run: bundle install".into()), ..library },
+            (None, _) => Library { missing: Some(self.why_missing(gem)), download: Some("run: bundle install".into()), ..library },
         }
+    }
+
+    fn why_missing(&self, gem: &Gem) -> String {
+        let refused = self.refused.get(&(gem.name.clone(), gem.version.clone()));
+        refused.map_or_else(|| "not installed".into(), |why| why_not(why))
+    }
+
+    /// A gem of another source than rubygems.org, from its server if this computer does not have it.
+    fn private_library(&self, gem: &Gem) -> Result<Library> {
+        let library = self.library(gem);
+        let Source::Server { addresses } = &gem.source else { return Ok(library) };
+        if library.source.is_some() {
+            return Ok(library);
+        }
+        Ok(match private::fetch(self.at, gem, addresses)? {
+            private::Got::Held => self.library(gem),
+            private::Got::Nothing(why) => Library { missing: Some(why_not(&why)), ..library },
+        })
     }
 
     fn is_direct(&self, gem: &Gem) -> bool {
@@ -198,12 +227,13 @@ fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library>
 /// its own copy in the index. This runs no code of the project, as `bundle install` would do. A gem
 /// that the server does not have stays missing. One gem that fails does not stop the others, but a
 /// server without an answer has none for them either.
-fn bring(at: &Place, all: &[Gems]) -> Result<()> {
+fn bring(at: &Place, all: &mut [Gems]) -> Result<()> {
     if remote::server().is_closed() {
         return Ok(());
     }
     let mut failed = Vec::new();
-    for gems in all {
+    for gems in all.iter_mut() {
+        bring_private(at, gems)?;
         for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
             if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
                 failed.push(format!("{} {}: {e:#}", gem.name, gem.version));
@@ -216,49 +246,125 @@ fn bring(at: &Place, all: &[Gems]) -> Result<()> {
     if failed.is_empty() { Ok(()) } else { bail!("gems did not come from the gem server: {}", failed.join("\n")) }
 }
 
+fn why_not(why: &str) -> String {
+    format!("not installed, and {why}")
+}
+
+/// Gets the direct gems of other servers. One that a server does not give stays in the list with the reason.
+fn bring_private(at: &Place, gems: &mut Gems) -> Result<()> {
+    let project = gems.project;
+    for gem in project.gems().filter(|gem| !gem.source.is_public()) {
+        let Source::Server { addresses } = &gem.source else { continue };
+        if !gems.is_direct(gem) || gems.library(gem).source.is_some() {
+            continue;
+        }
+        let why = match private::fetch(at, gem, addresses) {
+            Ok(private::Got::Held) => continue,
+            Ok(private::Got::Nothing(why)) => why,
+            Err(e) if e.is::<registry::NoAnswer>() => return Err(e),
+            Err(e) => format!("{e:#}"),
+        };
+        gems.refused.insert((gem.name.clone(), gem.version.clone()), why);
+    }
+    Ok(())
+}
+
 const REQUIRE: &str = "require \"{module/}\"";
 
 /// The parts of RubyGems and Bundler in the standard library, which no project calls.
 const TOOLS_OF_RUBY: [&str; 2] = ["bundler", "rubygems"];
 
 /// The standard library, and the classes that Ruby has built in.
-fn from_ruby(choice: &Choice) -> Result<Vec<Library>> {
+fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
     let missing = |version: &str, why: String| Ok(vec![Library { missing: Some(why), ..part_of_ruby("std", version) }]);
     match choice {
         Choice::None => missing("unknown", "no Ruby installation found".into()),
         Choice::Other { wanted, have } => {
             let (version, asked) = match wanted {
-                Wanted::Version(version) => (version.as_str(), format!("the project asks for Ruby {version}")),
-                Wanted::Unreadable => ("unknown", "the project asks for a Ruby with a text that names no version".to_string()),
+                Wanted::Version(engine) => (engine.to_string(), format!("the project asks for Ruby {engine}")),
+                Wanted::Unreadable => ("unknown".into(), "the project asks for a Ruby with a text that names no version".to_string()),
             };
-            missing(version, have.as_ref().map_or_else(|| format!("{asked}, and no Ruby installation was found"), |have| format!("{asked}, this computer has {have}")))
+            missing(&version, have.as_ref().map_or_else(|| format!("{asked}, and no Ruby installation was found"), |have| format!("{asked}, this computer has {have}")))
         }
         Choice::Found(ruby) => {
-            let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.version) };
-            let mut found = vec![standard];
-            if let Some(signatures) = signatures_of(ruby) {
-                found.push(Library { fetch: Some(signatures.key()?), ..part_of_ruby("core", &ruby.version) });
-            }
-            Ok(found)
+            let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
+            let core = part_of_ruby("core", &ruby.label());
+            let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
+                (Some(signatures), _) => Library { fetch: Some(signatures.key()?), ..core },
+                (None, Some(_)) => {
+                    let download = "run once in the repository: scratchcrew index --build, which gets them from rubygems.org";
+                    Library { missing: Some("this Ruby came without its signatures, the gem rbs".into()), download: Some(download.into()), ..core }
+                }
+                (None, None) => Library { missing: Some(format!("no signatures are known for Ruby {}", ruby.version)), ..core },
+            };
+            Ok(vec![standard, core])
         }
     }
 }
 
 /// The signatures that came with this Ruby: those of the oldest `rbs` in the gem folders of the
 /// installation. A newer one that someone installed there can name methods that this Ruby does not
-/// have. The folders of a user and of a work tree can hold an older one, so they do not count.
-fn signatures_of(ruby: &installed::Ruby) -> Option<Signatures> {
+/// have. The folders of a user and of a work tree can hold an older one, so they do not count. JRuby and
+/// the packages of some distributions come without the gem, so the copy of rubygems.org counts next.
+fn signatures_of(at: &Place, ruby: &installed::Ruby) -> Option<Signatures> {
     let is_rbs = |name: &str| name.strip_prefix("rbs-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
     let mut found: Vec<PathBuf> = ruby.own_gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
     found.sort_by_key(|folder| super::numbers(&files::name(folder)));
-    found.iter().find_map(|rbs| Signatures::of(rbs, &ruby.compiled))
+    let held = public_signatures(ruby).and_then(|version| remote::held(at, "rbs", version));
+    found.iter().chain(&held).find_map(|rbs| Signatures::of(rbs, ruby))
+}
+
+/// The version of the gem `rbs` that the Ruby project ships with each series of the language.
+const SHIPPED_SIGNATURES: [(&str, &str); 6] = [("3.0", "1.4.0"), ("3.1", "2.7.0"), ("3.2", "2.8.2"), ("3.3", "3.4.0"), ("3.4", "3.8.0"), ("4.0", "4.0.3")];
+
+fn public_signatures(ruby: &installed::Ruby) -> Option<&'static str> {
+    SHIPPED_SIGNATURES.iter().find(|(series, _)| ruby.version.starts_with(&format!("{series}."))).map(|(_, version)| *version)
+}
+
+/// Gets the signatures for a Ruby that came without them. A server without an answer fails the list, as
+/// for the gems.
+fn bring_signatures(at: &Place, ruby: &installed::Ruby) -> Result<()> {
+    let Some(version) = public_signatures(ruby).filter(|_| signatures_of(at, ruby).is_none() && !remote::server().is_closed()) else { return Ok(()) };
+    match remote::fetch(at, "rbs", Some(version)) {
+        Err(e) if e.is::<registry::NoAnswer>() => Err(e),
+        Err(e) => {
+            eprintln!("cannot get the signatures of Ruby {}: {e:#}", ruby.version);
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+    }
+}
+
+/// What a call about a repository starts from. The projects have the builds of gems for their Ruby.
+struct Look<'a> {
+    at: &'a Place,
+    projects: Vec<Project>,
+    computer: &'static Computer,
+    choice: Choice,
+}
+
+impl<'a> Look<'a> {
+    fn at(at: &'a Place, mut projects: Vec<Project>) -> Result<Look<'a>> {
+        let computer = Computer::look()?;
+        let choice = choose(computer, &at.tree, &projects);
+        for lock in projects.iter_mut().map(|project| &mut project.lock) {
+            let for_java = choice.ruby().map_or_else(|| lock.is_for_java(), installed::Ruby::is_java);
+            lock.take_builds(for_java);
+        }
+        Ok(Look { at, projects, computer, choice })
+    }
+
+    fn gems(&self) -> Result<Vec<Gems<'_>>> {
+        self.projects.iter().map(|project| Gems::of(self.at, project, self.choice.ruby(), self.computer)).collect()
+    }
 }
 
 /// The one Ruby for a repository. The file of a version manager lies at its top or beside a lock file.
 fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
-    let locked = projects.iter().find_map(|project| project.lock.ruby.as_deref());
+    let locked = projects.iter().find_map(|project| project.lock.ruby.as_ref());
+    let usual = Engine::new(if !projects.is_empty() && projects.iter().all(|project| project.lock.is_for_java()) { installed::JAVA } else { "ruby" }, "");
     let folders: Vec<&Path> = std::iter::once(tree).chain(projects.iter().map(|project| project.root.as_path())).collect();
-    computer.choose(&folders, locked)
+    computer.choose(&folders, locked, &usual)
 }
 
 impl Provider for Ruby {
@@ -287,16 +393,18 @@ impl Provider for Ruby {
         if projects.is_empty() && !is_unlocked {
             return Ok(Vec::new());
         }
-        let computer = Computer::look()?;
-        let choice = choose(computer, &at.tree, &projects);
-        let mut found = from_ruby(&choice)?;
+        let look = Look::at(at, projects)?;
+        if let (Some(ruby), true) = (look.choice.ruby(), at.build_in.is_some()) {
+            bring_signatures(at, ruby)?;
+        }
+        let mut found = from_ruby(at, &look.choice)?;
         if is_unlocked {
             let why = "the project has no Gemfile.lock, so the versions of its gems are not known".to_string();
             found.push(Library { direct: true, missing: Some(why), download: Some("run: bundle install".into()), ..gem_library("dependencies", Exact::plain("unknown")) });
         }
-        let gems: Vec<Gems> = projects.iter().map(|project| Gems::of(at, project, choice.ruby(), computer)).collect::<Result<_>>()?;
+        let mut gems = look.gems()?;
         if at.build_in.is_some() {
-            bring(at, &gems)?;
+            bring(at, &mut gems)?;
         }
         found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))));
         Ok(found)
@@ -308,11 +416,10 @@ impl Provider for Ruby {
         if projects.is_empty() {
             return Ok(Vec::new());
         }
-        let computer = Computer::look()?;
-        let choice = choose(computer, &at.tree, &projects);
+        let look = Look::at(at, projects)?;
         let mut found = Vec::new();
-        for project in &projects {
-            let gems = Gems::of(at, project, choice.ruby(), computer)?;
+        for gems in look.gems()? {
+            let project = gems.project;
             let by_name: BTreeMap<&str, &Gem> = project.gems().map(|gem| (gem.name.as_str(), gem)).collect();
             let direct = project.lock.direct();
             let mut told: BTreeSet<&str> = direct.clone();
@@ -331,15 +438,15 @@ impl Provider for Ruby {
         if library.standard {
             let series: Vec<&str> = library.version.split('.').take(2).collect();
             let pages = (series.len() == 2).then(|| format!("https://docs.ruby-lang.org/en/{}/", series.join(".")));
-            return Ok(origin::of(Some("https://github.com/ruby/ruby"), [pages.as_deref(), None]));
+            let code = if library.version.contains(installed::JAVA) { "https://github.com/jruby/jruby" } else { "https://github.com/ruby/ruby" };
+            return Ok(origin::of(Some(code), [pages.as_deref(), None]));
         }
         if let Some(told) = remote::origin(at, &library.name, &library.version) {
             return Ok(told);
         }
-        let computer = Computer::look()?;
-        for project in projects(&at.tree)? {
-            let gems = Gems::of(at, &project, None, computer)?;
-            let Some(gem) = project.gems().find(|gem| gem.name == library.name && gems.library(gem).version == library.version) else { continue };
+        let look = Look::at(at, projects(&at.tree)?)?;
+        for gems in look.gems()? {
+            let Some(gem) = gems.project.gems().find(|gem| gem.name == library.name && gems.library(gem).version == library.version) else { continue };
             if let Source::Git { address, .. } = &gem.source {
                 return Ok(origin::of(Some(address), [None, None]));
             }
@@ -347,7 +454,7 @@ impl Provider for Ruby {
                 return Ok(found.origin());
             }
         }
-        let anywhere = gem::find(&computer.gem_folders()?, &library.name, &library.version, &gem::for_all_platforms());
+        let anywhere = gem::find(&look.computer.gem_folders()?, &library.name, &library.version, &gem::for_all_platforms());
         Ok(anywhere.map(|found| found.origin()).unwrap_or_default())
     }
 
@@ -359,23 +466,23 @@ impl Provider for Ruby {
         if !is_part(name) || version.is_some_and(|v| !is_part(released(v))) {
             return Ok(None);
         }
-        let computer = Computer::look()?;
-        let projects = projects(&at.tree)?;
-        let choice = choose(computer, &at.tree, &projects);
+        let look = Look::at(at, projects(&at.tree)?)?;
         let (mut refusal, mut locked, mut installed) = (None, None, None);
-        for project in &projects {
-            let gems = Gems::of(at, project, choice.ruby(), computer)?;
+        for gems in look.gems()? {
+            let project = gems.project;
             for gem in project.lock.gems().filter(|gem| gem.name == name) {
                 if project.is_own(gem) {
                     refusal = Some(anyhow!("the gem {name} is code of the repository, which the index has already"));
                     continue;
                 }
                 let is_public = gem.source.is_public();
+                let is_wanted = version.map(released).is_none_or(|v| v == gem.version || Some(v) == gem.version.split('-').next());
+                let library = if is_wanted && !is_public { gems.private_library(gem)? } else { gems.library(gem) };
                 if !is_public {
-                    refusal = Some(anyhow!("the project does not get the gem {name} from rubygems.org, and it is not installed"));
+                    let why = library.missing.as_deref().unwrap_or("not installed");
+                    refusal = Some(anyhow!("the project does not get the gem {name} from rubygems.org, and it is {why}"));
                 }
-                let library = gems.library(gem);
-                if version.is_some_and(|v| !is_meant(v, &library.version, |one, other| one == other)) {
+                if !is_wanted || version.is_some_and(|v| !has_content(v, &library.version)) {
                     continue;
                 }
                 let has_sources = library.source.is_some();
@@ -399,7 +506,7 @@ impl Provider for Ruby {
         }
         if served.is_err()
             && let Some(version) = wanted
-            && let Some(found) = gem::find(&computer.gem_folders()?, name, &version, &gem::for_all_platforms())
+            && let Some(found) = gem::find(&look.computer.gem_folders()?, name, &version, &gem::for_all_platforms())
         {
             return Ok(Some(found.sources(gem_library(name, of_folder(&version, &found.folder, &at.tree)))));
         }

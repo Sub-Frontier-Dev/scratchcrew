@@ -1,7 +1,7 @@
 //! Gems from a gem server: what it says about one version, and the files of the gem. A gem is a tar
 //! file with the archive `data.tar.gz` of its files, so it unpacks in two steps.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -28,16 +28,17 @@ struct Release {
     homepage_uri: Option<String>,
 }
 
-/// The answer about `version`, or about the newest one. None if the server has no such gem.
+/// The answer about `version`, or about the newest one. None if the server has no such gem. A version can
+/// name a platform, as in `1.16.0-java`, and then only the build for it counts.
 fn ask(server: &Address, name: &str, version: Option<&str>) -> Result<Option<Release>> {
-    registry::json(&server.at(match version {
-        Some(version) => format!("api/v2/rubygems/{name}/versions/{version}.json"),
-        None => format!("api/v1/gems/{name}.json"),
-    }))
+    let Some(version) = version else { return registry::json(&server.at(format!("api/v1/gems/{name}.json"))) };
+    let Some((number, platform)) = version.split_once('-') else { return registry::json(&server.at(format!("api/v2/rubygems/{name}/versions/{version}.json"))) };
+    let release: Option<Release> = registry::json(&server.at(format!("api/v2/rubygems/{name}/versions/{number}.json?platform={platform}")))?;
+    Ok(release.filter(|release| release.platform == platform).map(|release| Release { version: version.into(), ..release }))
 }
 
 /// Where the files of a gem lie that a server gave, and beside them what the server said about it.
-fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf) {
+pub(super) fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf) {
     let folder = at.cache.join("gems").join(name);
     (folder.join(version), folder.join(format!("{version}.json")))
 }
@@ -64,26 +65,33 @@ pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Opt
         bail!("{server} gives {name} a version that is no version");
     }
     let sha = release.sha.clone().with_context(|| format!("{server} gives no checksum for {name} {}", release.version))?;
-    let full = if release.platform == "ruby" { format!("{name}-{}", release.version) } else { format!("{name}-{}-{}", release.version, release.platform) };
+    let is_named = release.platform == "ruby" || release.version.contains('-');
+    let full = if is_named { format!("{name}-{}", release.version) } else { format!("{name}-{}-{}", release.version, release.platform) };
     let (target, about) = place(at, name, &release.version);
     let gem = target.with_file_name(format!("{full}.gem"));
     if !registry::download(&server.at(format!("gems/{full}.gem")), &gem, Some(&Checksum::Sha256(sha)))? {
         bail!("{server} has no file of {name} {}", release.version);
     }
-    let outer = target.with_file_name(format!("{full}.parts"));
-    registry::unpack(&gem, &outer, 0, registry::LARGEST)?;
-    let files = registry::unpack(&outer.join("data.tar.gz"), &target, 0, registry::LARGEST_SOURCE)?;
+    let files = unpack_gem(&gem, &target)?;
     let text = serde_json::to_string(&release).context("cannot write what the gem server said")?;
     std::fs::write(&about, text).with_context(|| format!("cannot write {}", about.display()))?;
-    for leftover in [std::fs::remove_dir_all(&outer), std::fs::remove_file(&gem)] {
+    Ok(Some((release.version, files)))
+}
+
+/// Unpacks the files of a downloaded gem into `target`, and removes the download.
+pub(super) fn unpack_gem(gem: &Path, target: &Path) -> Result<PathBuf> {
+    let outer = gem.with_extension("parts");
+    registry::unpack(gem, &outer, 0, registry::LARGEST)?;
+    let files = registry::unpack(&outer.join("data.tar.gz"), target, 0, registry::LARGEST_SOURCE)?;
+    for leftover in [std::fs::remove_dir_all(&outer), std::fs::remove_file(gem)] {
         // Another call for the same gem can have removed it.
         if let Err(e) = leftover
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            eprintln!("cannot remove the download of {full}: {e}");
+            eprintln!("cannot remove the download {}: {e}", gem.display());
         }
     }
-    Ok(Some((release.version, files)))
+    Ok(files)
 }
 
 /// The origin of a gem that [`fetch`] got.

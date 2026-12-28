@@ -11,18 +11,21 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::super::{files, numbers, set, tool};
+use super::engine::Engine;
 use super::is_part;
 
 /// What an installed Ruby says about itself.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct Ruby {
+    /// The version of the language.
     pub version: String,
-    /// The program, such as `ruby` or `jruby`.
-    engine: String,
+    /// The program, such as `ruby` or `jruby`, and its own version.
+    pub engine: String,
+    pub engine_version: String,
     /// The folder of the standard library.
     pub library: PathBuf,
-    /// The folder of the compiled part of the standard library.
-    pub compiled: PathBuf,
+    /// The folder of the compiled part of the standard library, if this program has one.
+    pub compiled: Option<PathBuf>,
     /// The gem folders, those of the user first.
     pub gems: Vec<PathBuf>,
     /// The gem folders without those of the user.
@@ -34,24 +37,33 @@ pub(super) struct Ruby {
 /// Ruby starts without RubyGems, which would load the newest gem of a name from any gem folder, also for
 /// a file of the standard library. So the question loads its files first. Then it asks RubyGems
 /// without the variables, as they can name the gem folder of a work tree.
-const QUESTION: &str = r#"require "json"; %w[GEM_HOME GEM_PATH].each { |name| ENV.delete(name) }; require "rubygems"; c = RbConfig::CONFIG; puts JSON.generate(version: RUBY_VERSION, engine: RUBY_ENGINE, library: c["rubylibdir"], compiled: c["rubyarchdir"], gems: Gem.path, own_gems: Gem.path - [Gem.user_dir], default_gems: Gem.default_specifications_dir)"#;
+const QUESTION: &str = r#"require "json"; %w[GEM_HOME GEM_PATH].each { |name| ENV.delete(name) }; require "rubygems"; c = RbConfig::CONFIG; puts JSON.generate(version: RUBY_VERSION, engine: RUBY_ENGINE, engine_version: RUBY_ENGINE_VERSION, library: c["rubylibdir"], compiled: c["rubyarchdir"], gems: Gem.path, own_gems: Gem.path - [Gem.user_dir], default_gems: Gem.default_specifications_dir)"#;
+
+/// The program that takes the builds of gems for Java.
+pub(super) const JAVA: &str = "jruby";
 
 impl Ruby {
-    /// Without the options of the caller, which can load code of a project.
+    /// Without the options of the caller, which can load code of a project. JRuby starts faster with the
+    /// option for short programs.
     fn ask(program: &Path) -> Option<Ruby> {
-        let ruby: Ruby = serde_json::from_str(&tool::ask(program, &["--disable-gems", "-e", QUESTION], &[("RUBYOPT", ""), ("RUBYLIB", "")])).ok()?;
-        is_part(&ruby.version).then_some(ruby)
+        let ruby: Ruby = serde_json::from_str(&tool::ask(program, &["--disable-gems", "-e", QUESTION], &[("RUBYOPT", ""), ("RUBYLIB", ""), ("JRUBY_OPTS", "--dev")])).ok()?;
+        let named = [&ruby.version, &ruby.engine, &ruby.engine_version].into_iter().all(|text| is_part(text));
+        named.then_some(ruby)
     }
 
-    /// True for the Ruby of the Ruby project. Another one, such as JRuby, has a library of its own and
-    /// gives the version of the language as its version.
-    fn is_usual(&self) -> bool {
-        self.engine == "ruby"
+    pub(super) fn is_java(&self) -> bool {
+        self.engine == JAVA
     }
 
-    fn is(&self, wanted: &str) -> bool {
-        let wanted = plain(wanted);
-        self.is_usual() && (self.version == wanted || self.version.starts_with(&format!("{wanted}.")))
+    fn engine(&self) -> Engine {
+        Engine::new(&self.engine, &self.engine_version)
+    }
+
+    /// The version of the standard library: that of the language, and the program if it is not the usual
+    /// one, as each program has other files.
+    pub(super) fn label(&self) -> String {
+        let engine = self.engine();
+        if engine.is_usual() { self.version.clone() } else { format!("{}-{engine}", self.version) }
     }
 }
 
@@ -76,7 +88,7 @@ impl Choice {
 /// What the files of version managers ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Wanted {
-    Version(String),
+    Version(Engine),
     /// A text that names no version, which no Ruby can be right for.
     Unreadable,
 }
@@ -101,15 +113,12 @@ fn managers() -> Result<Vec<PathBuf>> {
     ])
 }
 
-/// A version without the name of the program that some tools put before it.
-fn plain(version: &str) -> &str {
-    version.strip_prefix("ruby-").unwrap_or(version)
-}
-
-fn newest(folders: impl Iterator<Item = PathBuf>) -> Option<Ruby> {
-    let mut folders: Vec<PathBuf> = folders.collect();
-    folders.sort_by_key(|folder| numbers(&files::name(folder)));
-    folders.iter().rev().find_map(|folder| Ruby::ask(&folder.join("bin/ruby")).filter(Ruby::is_usual))
+/// The newest one of the `folders` of version managers that fits. The name of a folder tells its program,
+/// so that no other one starts.
+fn newest(folders: &[PathBuf], wanted: &Engine) -> Option<Ruby> {
+    let mut fitting: Vec<&PathBuf> = folders.iter().filter(|folder| Engine::parse(&files::name(folder)).is_some_and(|engine| engine.is(wanted))).collect();
+    fitting.sort_by_key(|folder| numbers(&files::name(folder)));
+    fitting.iter().rev().find_map(|folder| Ruby::ask(&folder.join("bin/ruby")).filter(|ruby| ruby.engine().is(wanted)))
 }
 
 /// The version that the files of version managers ask for in the folder `root`.
@@ -123,8 +132,7 @@ fn wanted(root: &Path) -> Option<Wanted> {
     match version {
         // The Ruby of the computer.
         "system" => None,
-        _ if is_part(version) => Some(Wanted::Version(plain(version).to_string())),
-        _ => Some(Wanted::Unreadable),
+        _ => Some(Engine::parse(version).map_or(Wanted::Unreadable, Wanted::Version)),
     }
 }
 
@@ -147,25 +155,24 @@ impl Computer {
         Ok(FOUND.get_or_init(|| Computer { on_path: program.and_then(|program| Ruby::ask(&program)), installed }))
     }
 
-    /// The Ruby for a repository whose lock file names the version `locked`. A file of a version
+    /// The Ruby for a repository whose lock file names the program `locked`. A file of a version
     /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
-    /// version. The lock file only says which Ruby made it, so that one comes first if it is there.
-    pub(super) fn choose(&self, folders: &[&Path], locked: Option<&str>) -> Choice {
-        let of_version = |version: &str| {
-            let fits = |folder: &&PathBuf| {
-                let name = files::name(folder);
-                plain(&name) == plain(version) || plain(&name).starts_with(&format!("{}.", plain(version)))
-            };
-            let on_path = self.on_path.clone().filter(|ruby| ruby.is(version));
-            on_path.or_else(|| newest(self.installed.iter().filter(fits).cloned()))
+    /// version. The lock file only says which Ruby made it, so that one comes first if it is there. Without
+    /// a name, the platforms of the lock file say whether the gems are for `usual` or for another program.
+    pub(super) fn choose(&self, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
+        let of = |engine: &Engine| {
+            let on_path = self.on_path.clone().filter(|ruby| ruby.engine().is(engine));
+            // A package of a distribution can have JRuby only under its own name.
+            let by_name = || tool::which(&engine.name).filter(|_| !engine.is_usual()).and_then(|program| Ruby::ask(&program)).filter(|ruby| ruby.engine().is(engine));
+            on_path.or_else(|| newest(&self.installed, engine)).or_else(by_name)
         };
-        let any = || self.on_path.clone().filter(Ruby::is_usual).or_else(|| newest(self.installed.iter().cloned()));
+        let any = || of(usual).or_else(|| self.on_path.clone());
         match folders.iter().find_map(|folder| wanted(folder)) {
             Some(wanted) => {
-                let found = if let Wanted::Version(version) = &wanted { of_version(version) } else { None };
-                found.map_or_else(|| Choice::Other { wanted, have: any().map(|ruby| ruby.version) }, Choice::Found)
+                let found = if let Wanted::Version(engine) = &wanted { of(engine) } else { None };
+                found.map_or_else(|| Choice::Other { wanted, have: any().map(|ruby| ruby.engine().to_string()) }, Choice::Found)
             }
-            None => locked.and_then(of_version).or_else(any).map_or(Choice::None, Choice::Found),
+            None => locked.and_then(of).or_else(any).map_or(Choice::None, Choice::Found),
         }
     }
 
@@ -185,7 +192,7 @@ impl Computer {
 
     /// The folders of the standard library, for the list of folders that this provider reads.
     pub(super) fn libraries(&self) -> Vec<PathBuf> {
-        self.on_path.iter().flat_map(|ruby| [ruby.library.clone(), ruby.compiled.clone(), ruby.default_gems.clone()]).collect()
+        self.on_path.iter().flat_map(|ruby| [Some(ruby.library.clone()), ruby.compiled.clone(), Some(ruby.default_gems.clone())]).flatten().collect()
     }
 }
 
@@ -209,6 +216,9 @@ fn setting(file: &Path, name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// The folders that Bundler makes below a path that is set, one for each program of the language.
+const PROGRAMS: [&str; 3] = ["ruby", "jruby", "truffleruby"];
+
 /// The gem folders of Bundler for the project in `root`: that of its settings, and the two that are usual.
 /// Without a project, that of the settings of the user.
 pub(super) fn bundle_folders(root: Option<&Path>) -> Vec<PathBuf> {
@@ -222,8 +232,9 @@ pub(super) fn bundle_folders(root: Option<&Path>) -> Vec<PathBuf> {
     let base = root.unwrap_or(Path::new("/"));
     let mut paths: Vec<PathBuf> = named.iter().map(|path| base.join(path)).collect();
     paths.extend(root.into_iter().flat_map(|root| [root.join("vendor/bundle"), root.join(".bundle")]));
-    // Bundler puts the program and the version of its interface below a path that is set.
-    paths.iter().flat_map(|path| files::entries(&path.join("ruby"), |_| true).into_iter().chain([path.clone()])).collect()
+    // Each folder of a program has one for each version of its interface.
+    let below = |path: &PathBuf| PROGRAMS.iter().flat_map(|program| files::entries(&path.join(program), |_| true)).collect::<Vec<_>>();
+    paths.iter().flat_map(|path| below(path).into_iter().chain([path.clone()])).collect()
 }
 
 #[cfg(test)]
@@ -240,19 +251,19 @@ mod tests {
             (".ruby-version", "ruby-3.3.1@shop\n", Some("3.3.1")),
             (".tool-versions", "nodejs 22.1.0\nruby 3.4.1 3.3.0\n", Some("3.4.1")),
             (".tool-versions", "nodejs 22.1.0\n", None),
+            (".tool-versions", "ruby jruby-9.4.8.0\n", Some("jruby-9.4.8.0")),
         ] {
             let at = Folder::new("scratchcrew-ruby-version");
             at.file(file, text);
-            assert_eq!(wanted(&at.0), version.map(|version| Wanted::Version(version.into())), "{file}: {text}");
+            assert_eq!(wanted(&at.0), version.map(|version| Wanted::Version(Engine::parse(version).unwrap())), "{file}: {text}");
         }
         for text in ["../../evil\n", "3.4 or later\n", "@shop\n"] {
             let at = Folder::new("scratchcrew-ruby-version");
             at.file(".ruby-version", text);
             assert_eq!(wanted(&at.0), Some(Wanted::Unreadable), "{text}");
         }
-        let ruby = Ruby { version: "3.4.13".into(), engine: "ruby".into(), ..Default::default() };
-        assert!(ruby.is("3.4.13") && ruby.is("3.4") && ruby.is("ruby-3.4") && !ruby.is("3.4.1") && !ruby.is("3.3"));
-        assert!(!Ruby { engine: "jruby".into(), ..ruby }.is("3.4"));
+        let ruby = |version: &str, engine: &str, own: &str| Ruby { version: version.into(), engine: engine.into(), engine_version: own.into(), ..Default::default() }.label();
+        assert_eq!([ruby("3.4.13", "ruby", "3.4.13"), ruby("3.1.7", "jruby", "9.4.14.0")], ["3.4.13", "3.1.7-jruby-9.4.14.0"]);
     }
 
     #[test]
@@ -261,8 +272,9 @@ mod tests {
         at.file(".bundle/config", "---\nBUNDLE_WITHOUT: \"production\"\nBUNDLE_PATH__SYSTEM: \"false\"\nBUNDLE_PATH: \"deps\"\n");
         std::fs::create_dir_all(at.join("deps/ruby/3.4.0")).unwrap();
         std::fs::create_dir_all(at.join("vendor/bundle/ruby/3.3.0")).unwrap();
+        std::fs::create_dir_all(at.join("vendor/bundle/jruby/3.1.0")).unwrap();
         let found = bundle_folders(Some(&at.0));
-        for folder in ["deps/ruby/3.4.0", "vendor/bundle/ruby/3.3.0"] {
+        for folder in ["deps/ruby/3.4.0", "vendor/bundle/ruby/3.3.0", "vendor/bundle/jruby/3.1.0"] {
             assert!(found.contains(&at.join(folder)), "{folder}: {found:?}");
         }
         assert_eq!(setting(&at.join(".bundle/config"), "BUNDLE_WITHOUT").as_deref(), Some("production"));

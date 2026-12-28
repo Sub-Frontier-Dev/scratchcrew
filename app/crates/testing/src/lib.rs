@@ -1,10 +1,11 @@
 //! Helpers that the tests of the crate and of `app/tests` share. It owns the rule for a script
-//! that a test writes and then runs, the folder of a test, and the port that a test needs closed.
+//! that a test writes and then runs, the folder of a test, and the servers and the
+//! closed port of a test.
 
 // The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -89,6 +90,52 @@ pub fn closed_port() -> (tokio::net::TcpSocket, u16) {
     socket.bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0))).expect("a port of a test");
     let port = socket.local_addr().expect("the address of a bound socket").port();
     (socket, port)
+}
+
+/// A server on 127.0.0.1 that lives as long as the test program: its host and port. `answer` gives the
+/// status and the body for the path of a request. The body of a redirect is its target.
+pub fn http_server(answer: impl Fn(&str) -> (&'static str, Vec<u8>) + Send + 'static) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port of a test");
+    let address = listener.local_addr().expect("the address of a bound socket").to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            let (status, body) = answer(line.split(' ').nth(1).unwrap_or_default());
+            let location = if status.starts_with('3') { format!("Location: {}\r\n", String::from_utf8_lossy(&body)) } else { String::new() };
+            let head = format!("HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            if let Err(e) = stream.write_all(&[head.as_bytes(), &body].concat()) {
+                eprintln!("the server of a test did not answer: {e}");
+            }
+        }
+    });
+    address
+}
+
+/// Writes a gem in the form of a gem server to `path`, a tar file with the archive of its files, and
+/// gives its SHA-256. The names in a gem have no folder above them.
+pub fn gem(path: &Path, entries: &[(&str, &str)]) -> Result<String> {
+    let work = Folder::new("scratchcrew-gem");
+    for (entry, text) in entries {
+        work.file(&format!("files/{entry}"), text);
+    }
+    work.file("metadata.gz", "");
+    std::fs::create_dir_all(path.parent().context("a gem without a folder")?)?;
+    let run = |program: &str, arguments: Vec<&std::ffi::OsStr>| -> Result<String> {
+        let output = Command::new(program).args(arguments).output().with_context(|| format!("cannot run {program}"))?;
+        if !output.status.success() {
+            bail!("{program} failed: {}", String::from_utf8_lossy(&output.stderr));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    };
+    let (files, inner) = (work.join("files"), work.join("data.tar.gz"));
+    let names = entries.iter().map(|(name, _)| name.as_ref());
+    run("tar", ["czf".as_ref(), inner.as_os_str(), "-C".as_ref(), files.as_os_str()].into_iter().chain(names).collect())?;
+    run("tar", vec!["cf".as_ref(), path.as_os_str(), "-C".as_ref(), work.0.as_os_str(), "metadata.gz".as_ref(), "data.tar.gz".as_ref()])?;
+    let sum = run("sha256sum", vec![path.as_os_str()])?;
+    sum.split_whitespace().next().map(String::from).context("no checksum")
 }
 
 /// Runs git in `folder` with a fixed author and gives what it printed. A test of a crate above the

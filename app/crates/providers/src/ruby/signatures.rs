@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::super::files;
+use super::installed::Ruby;
 
 /// What the call `fetch` turns into Ruby code. The key of the library holds it as JSON.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -21,15 +22,21 @@ pub(super) struct Signatures {
 const NOT_CORE: [&str; 2] = ["rubygems", "rbs"];
 
 impl Signatures {
-    /// The signatures in the folder of the gem `rbs`: those of the language, and those of the libraries
-    /// whose compiled files are in `compiled`. The other libraries are Ruby code, which the
-    /// standard library shows itself.
-    pub(super) fn of(rbs: &Path, compiled: &Path) -> Option<Signatures> {
+    /// The signatures in the folder of the gem `rbs`: those of the language, and those of the libraries that
+    /// this Ruby has as compiled code. The other libraries are Ruby code, which the standard library shows
+    /// itself.
+    pub(super) fn of(rbs: &Path, ruby: &Ruby) -> Option<Signatures> {
         let core = rbs.join("core");
         if !core.is_dir() {
             return None;
         }
-        let is_compiled = |library: &str| [library.replace('-', "/"), format!("{library}_core")].iter().any(|file| compiled.join(format!("{file}.so")).is_file());
+        let is_native = |file: String| ruby.compiled.as_ref().is_some_and(|folder| folder.join(file).is_file());
+        // A file of JRuby that starts the Java code of a library does it with this call.
+        let is_java = |file: String| files::text(&ruby.library.join(file)).is_ok_and(|text| text.contains("load_ext("));
+        let is_compiled = |library: &str| {
+            let path = library.replace('-', "/");
+            is_native(format!("{path}.so")) || is_native(format!("{library}_core.so")) || is_java(format!("{path}.rb")) || is_java(format!("{path}/loader.rb"))
+        };
         let libraries = files::entries(&rbs.join("stdlib"), is_compiled).into_iter().map(|folder| (format!("stdlib/{}", files::name(&folder)), folder));
         Some(Signatures { folders: std::iter::once(("core".to_string(), core)).chain(libraries).collect() })
     }
@@ -285,13 +292,18 @@ Mutex = Thread::Mutex
         for file in ["date_core.so", "io/console.so"] {
             at.file(&format!("compiled/{file}"), "");
         }
-        let signatures = Signatures::of(&at.join("rbs"), &at.join("compiled")).unwrap();
+        // Another program of the language starts the compiled part from a file of its library.
+        at.file("rbs/stdlib/strscan/0/strscan.rbs", "class A\nend\n");
+        at.file("library/strscan.rb", "require 'strscan.jar'\nJRuby::Util.load_ext('x')\n");
+        at.file("library/optparse.rb", "class OptionParser\nend\n");
+        let ruby = Ruby { library: at.join("library"), compiled: Some(at.join("compiled")), ..Default::default() };
+        let signatures = Signatures::of(&at.join("rbs"), &ruby).unwrap();
         Signatures::write(&signatures.key().unwrap(), &at.join("out")).unwrap();
         let mut found: Vec<String> =
             files::find(&at.join("out"), &[], 6, &|_| true).unwrap().iter().map(|f| f.strip_prefix(at.join("out")).unwrap().display().to_string()).collect();
         found.sort();
-        assert_eq!(found, ["core/array.rb", "core/io/wait.rb", "stdlib/date/0/date.rb", "stdlib/io-console/0/console.rb"]);
-        assert_eq!(Signatures::of(&at.join("none"), &at.join("compiled")), None);
+        assert_eq!(found, ["core/array.rb", "core/io/wait.rb", "stdlib/date/0/date.rb", "stdlib/io-console/0/console.rb", "stdlib/strscan/0/strscan.rb"]);
+        assert_eq!(Signatures::of(&at.join("none"), &ruby), None);
         assert!(Signatures::write("no key", &at.join("out")).is_err());
     }
 }

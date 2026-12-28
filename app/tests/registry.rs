@@ -652,21 +652,9 @@ fn lua_names_the_content_of_a_version_in_development() {
     }
 }
 
-/// A gem in the form of a gem server, a tar file with the archive of its files, and the answer about it.
+/// Puts a gem on the server, and gives what the server says about it.
 fn gem(registry: &Folder, full: &str, version: &str, platform: &str, entries: &[(&str, &str)]) -> Value {
-    let work = Folder::new("scratchcrew-registry");
-    for (entry, text) in entries {
-        work.file(&format!("files/{entry}"), text);
-    }
-    work.file("metadata.gz", "");
-    let gem = registry.0.join(format!("gems/{full}.gem"));
-    std::fs::create_dir_all(gem.parent().unwrap()).unwrap();
-    // The names in a gem have no folder above them.
-    let names: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
-    assert!(Command::new("tar").arg("czf").arg(work.0.join("data.tar.gz")).arg("-C").arg(work.0.join("files")).args(names).status().unwrap().success());
-    assert!(Command::new("tar").arg("cf").arg(&gem).arg("-C").arg(&work.0).args(["metadata.gz", "data.tar.gz"]).status().unwrap().success());
-    let sum = Command::new("sha256sum").arg(&gem).output().unwrap().stdout;
-    let sha = String::from_utf8(sum).unwrap().split_whitespace().next().unwrap().to_string();
+    let sha = scratchcrew_testing::gem(&registry.0.join(format!("gems/{full}.gem")), entries).unwrap();
     serde_json::json!({"version": version, "platform": platform, "sha": sha, "gem_uri": "https://elsewhere.example/x.gem", "source_code_uri": "https://github.com/shop/demo/tree/v2", "homepage_uri": null})
 }
 
@@ -725,6 +713,21 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     for name in ["io.demo:core", "@scope/x", "../x", "example.org/lib"] {
         assert!(resolve("ruby", &tree, &cache, &[name], &environment).lines.is_empty(), "{name}");
     }
+}
+
+#[test]
+fn ruby_gets_the_build_of_a_gem_for_java() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    let (address, own) = (registry.url(), home.0.to_str().unwrap().to_string());
+    let environment = [("SCRATCHCREW_RUBYGEMS_URL", address.as_str()), ("HOME", own.as_str()), ("SCRATCHCREW_RUBY", "/nonexistent/ruby")];
+    let files = [("lib/demo.rb", "module Demo; end")];
+    // The build for Java is another version than the gem for all platforms, and a server that does not know
+    // the platform gives the other one.
+    registry.file("api/v2/rubygems/both/versions/1.0.json", &gem(&registry, "both-1.0-java", "1.0", "java", &files).to_string());
+    let java = resolve("ruby", &tree, &cache, &["both@1.0-java"], &environment);
+    assert_eq!((&java.one()["version"], java.read("lib/demo.rb")), (&"1.0-java".into(), "module Demo; end".into()));
+    let other = resolve("ruby", &tree, &cache, &["both@1.0-jruby"], &environment);
+    assert!(!other.ok && other.errors.contains("has no gem both 1.0-jruby"), "{}", other.errors);
 }
 
 #[test]

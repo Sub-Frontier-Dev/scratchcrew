@@ -567,6 +567,10 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
     rock.finish().unwrap();
     assert_eq!(resolve(&["zz-nested@1.0-1"]).read("nested-1.0/nested.lua"), "-- nested");
 
+    // Another project of the repository needs a version that this one excludes.
+    tree.file("other/other-1.0-1.rockspec", "dependencies = { \"zz-plain >= 2\" }");
+    assert_eq!(resolve(&["zz-plain"]).one()["version"], "1.10-1", "the first project counts");
+
     // An archive of a kind that `registry::unpack` does not read, and a rock without any code.
     for (name, held) in [("zz-bz", "v1.tar.bz2"), ("zz-xz", "v1.tar.xz"), ("zz-seven", "v1.7z"), ("zz-data", "data.bin")] {
         server.zip(&format!("{name}-1.0-1.src.rock"), &[(&format!("{name}-1.0-1.rockspec"), &spec(name)), (held, "x")]);

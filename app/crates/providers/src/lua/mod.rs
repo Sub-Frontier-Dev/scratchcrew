@@ -277,7 +277,9 @@ impl Provider for Lua {
         let projects = project::all(&at.tree)?;
         let locked = projects.iter().find_map(|p| p.lock.as_ref()?.as_ref().ok()?.get(short(&name)).cloned());
         let wanted = version.map(String::from).or(locked);
-        let needed: Vec<Dependency> = projects.iter().flat_map(|p| p.dependencies().unwrap_or_default()).filter(|d| short(&d.name) == short(&name)).cloned().collect();
+        let of = |project: &Project| -> Vec<Dependency> { project.dependencies().into_iter().flatten().filter(|d| short(&d.name) == short(&name)).cloned().collect() };
+        // Two projects of a repository can need versions that exclude each other.
+        let needed = projects.iter().map(of).find(|needed| !needed.is_empty()).unwrap_or_default();
         let fits = |have: &str| match &wanted {
             Some(wanted) => have == wanted || version::split_revision(have).0 == wanted,
             None => needed.iter().all(|d| d.allows(have)),

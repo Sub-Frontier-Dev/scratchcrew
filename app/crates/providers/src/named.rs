@@ -102,14 +102,14 @@ mod tests {
         // The host that a redirect names needs the permission too.
         let target: &'static str = Box::leak(format!("http://{private}/a.gem").into_boxed_str());
         let public = server(Box::leak(Box::new([("/a.gem", "302 Found", target)])));
-        assert!(refused(Guard::new(&[public.clone()]), &format!("http://{public}/a.gem")).contains("private or local address"));
+        assert!(refused(Guard::new(std::slice::from_ref(&public)), &format!("http://{public}/a.gem")).contains("private or local address"));
         assert_eq!(get_with(Guard::new(&[public.clone(), private]), &format!("http://{public}/a.gem")).unwrap(), Answer::Body(b"secret".to_vec()));
     }
 
     #[test]
     fn a_server_that_wants_a_login_is_not_one_without_the_file() {
         let server = server(&[("/login", "401 Unauthorized", ""), ("/closed", "403 Forbidden", ""), ("/down", "503 Service Unavailable", ""), ("/odd", "418 Teapot", "")]);
-        let ask = |path: &str| get_with(Guard::new(&[server.clone()]), &format!("http://{server}{path}"));
+        let ask = |path: &str| get_with(Guard::new(std::slice::from_ref(&server)), &format!("http://{server}{path}"));
         assert_eq!((ask("/login").unwrap(), ask("/closed").unwrap(), ask("/none").unwrap()), (Answer::Login, Answer::Login, Answer::Absent));
         assert!(ask("/down").unwrap_err().is::<NoAnswer>() && !ask("/odd").unwrap_err().is::<NoAnswer>());
         // No request goes out with the login of an address.

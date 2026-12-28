@@ -229,12 +229,13 @@ fn only_the_installed_package_that_the_lock_file_pins_gives_its_sources() {
 /// Two repositories can get two packages of one name and version. The index keeps one copy of each version.
 #[test]
 fn only_a_release_of_packagist_has_a_version_without_a_mark() {
-    let version = |package: &Value| {
+    let version_in = |call: &str, package: &Value| {
         let bed = Bed::new();
         bed.json("composer.json", &json!({"require": {"acme/lib": "*"}}));
         bed.json("composer.lock", &json!({"packages": [package]}));
-        bed.call("list", &[]).one("acme/lib")["version"].as_str().unwrap().to_string()
+        bed.call(call, &[]).one("acme/lib")["version"].as_str().unwrap().to_string()
     };
+    let version = |package: &Value| version_in("list", package);
     let with = |dist: Value| json!({"name": "acme/lib", "version": "v1.0.0", "dist": dist});
     let release = listed("acme/lib", "v1.0.0", &site("acme/lib", "aa"));
     assert_eq!(version(&release), "v1.0.0");
@@ -246,6 +247,9 @@ fn only_a_release_of_packagist_has_a_version_without_a_mark() {
         assert_eq!(version(package), "v1.0.0#aaaaaaaaaaaa", "{package}");
     }
     assert_eq!(version(&with(site("fork/lib", "bb"))), "v1.0.0#bbbbbbbbbbbb");
+    let mut fork = with(site("fork/lib", "bb"));
+    fork["source"] = json!({"type": "git", "url": "https://github.com/fork/lib.git", "reference": commit("bb")});
+    assert_eq!(version_in("origins", &fork), "v1.0.0", "the documentation has a tag of the release");
     // A word in place of a commit names no content, so the address does, and for a folder the work tree.
     let archive = |url: &str| with(json!({"type": "zip", "url": url, "reference": "stable"}));
     let folder = with(json!({"type": "path", "url": "../lib", "reference": commit("ab")}));
@@ -404,6 +408,7 @@ fn origin_and_public_read_the_lock_file_and_packagist() {
     bed.publish("acme/logger", &json!([{"name": "acme/logger", "version": "v2.1.0", "version_normalized": "2.1.0.0"}]));
     let origins = bed.call("origins", &[]);
     assert_eq!(origins.one("acme/logger")["repository"], "https://github.com/acme/logger", "{}", origins.errors);
+    assert_eq!(origins.one("acme/tester")["version"], "dev-main#c3c3c3c3c3c3", "a branch has other documentation at each commit");
     for (arguments, public) in [
         (["composer", "acme/logger", "2.1.0"], "true"),
         (["composer", "acme/logger", "9.0.0"], "false"),

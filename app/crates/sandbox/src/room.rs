@@ -165,7 +165,7 @@ impl Room {
         let room = Room::bare(folders, work)?;
         // Only a command of NuGet or Bundler needs these folders, and each tool says what it misses.
         let (workers, owner) = (folders.workers(), room.owner());
-        for made in [crate::nuget::prepare(&workers, &owner, work), crate::rubygems::prepare(&workers, &owner, work, &room.home)] {
+        for made in [crate::nuget::prepare(&workers, &owner, work), crate::rubygems::prepare(&workers, &owner, work)] {
             if let Err(e) = made {
                 eprintln!("scratchcrew: {e:#}");
             }

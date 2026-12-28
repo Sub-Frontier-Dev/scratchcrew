@@ -15,7 +15,7 @@ use anyhow::{Result, bail};
 
 use super::{Place, Provider, files, is_word, origin, set, strings};
 use gem::Installed;
-use installed::{Choice, Computer};
+use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
 use scratchcrew_index::index::provider::{Library, Origin};
 use signatures::Signatures;
@@ -155,8 +155,13 @@ fn from_ruby(choice: &Choice) -> Result<Vec<Library>> {
     let missing = |version: &str, why: String| Ok(vec![Library { missing: Some(why), ..part_of_ruby("std", version) }]);
     match choice {
         Choice::None => missing("unknown", "no Ruby installation found".into()),
-        Choice::Other { wanted, have: Some(have) } => missing(wanted, format!("the project asks for Ruby {wanted}, this computer has {have}")),
-        Choice::Other { wanted, have: None } => missing(wanted, format!("the project asks for Ruby {wanted}, and no Ruby installation was found")),
+        Choice::Other { wanted, have } => {
+            let (version, asked) = match wanted {
+                Wanted::Version(version) => (version.as_str(), format!("the project asks for Ruby {version}")),
+                Wanted::Unreadable => ("unknown", "the project asks for a Ruby with a text that names no version".to_string()),
+            };
+            missing(version, have.as_ref().map_or_else(|| format!("{asked}, and no Ruby installation was found"), |have| format!("{asked}, this computer has {have}")))
+        }
         Choice::Found(ruby) => {
             let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.version) };
             let mut found = vec![standard];
@@ -168,11 +173,12 @@ fn from_ruby(choice: &Choice) -> Result<Vec<Library>> {
     }
 }
 
-/// The signatures that came with this Ruby: those of the oldest `rbs` in its own gem folders. A
-/// newer one that a user installed can name methods that this Ruby does not have.
+/// The signatures that came with this Ruby: those of the oldest `rbs` in the gem folders of the
+/// installation. A newer one that someone installed there can name methods that this Ruby does not
+/// have. The folders of a user and of a work tree can hold an older one, so they do not count.
 fn signatures_of(ruby: &installed::Ruby) -> Option<Signatures> {
     let is_rbs = |name: &str| name.strip_prefix("rbs-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
-    let mut found: Vec<PathBuf> = ruby.gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
+    let mut found: Vec<PathBuf> = ruby.own_gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
     found.sort_by_key(|folder| super::numbers(&files::name(folder)));
     found.iter().find_map(|rbs| Signatures::of(rbs, &ruby.compiled))
 }

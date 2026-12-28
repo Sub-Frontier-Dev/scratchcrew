@@ -25,22 +25,33 @@ pub(super) struct Ruby {
     pub compiled: PathBuf,
     /// The gem folders, those of the user first.
     pub gems: Vec<PathBuf>,
+    /// The gem folders without those of the user.
+    pub own_gems: Vec<PathBuf>,
     /// The folder with a gemspec for each gem of the standard library.
     pub default_gems: PathBuf,
 }
 
-const QUESTION: &str = r#"require "json"; c = RbConfig::CONFIG; puts JSON.generate(version: RUBY_VERSION, engine: RUBY_ENGINE, library: c["rubylibdir"], compiled: c["rubyarchdir"], gems: Gem.path, default_gems: Gem.default_specifications_dir)"#;
+/// Ruby starts without RubyGems, which would load the newest gem of a name from any gem folder, also for
+/// a file of the standard library. So the question loads its files first. Then it asks RubyGems
+/// without the variables, as they can name the gem folder of a work tree.
+const QUESTION: &str = r#"require "json"; %w[GEM_HOME GEM_PATH].each { |name| ENV.delete(name) }; require "rubygems"; c = RbConfig::CONFIG; puts JSON.generate(version: RUBY_VERSION, engine: RUBY_ENGINE, library: c["rubylibdir"], compiled: c["rubyarchdir"], gems: Gem.path, own_gems: Gem.path - [Gem.user_dir], default_gems: Gem.default_specifications_dir)"#;
 
 impl Ruby {
     /// Without the options of the caller, which can load code of a project.
     fn ask(program: &Path) -> Option<Ruby> {
-        let ruby: Ruby = serde_json::from_str(&tool::ask(program, &["-e", QUESTION], &[("RUBYOPT", ""), ("RUBYLIB", "")])).ok()?;
+        let ruby: Ruby = serde_json::from_str(&tool::ask(program, &["--disable-gems", "-e", QUESTION], &[("RUBYOPT", ""), ("RUBYLIB", "")])).ok()?;
         is_part(&ruby.version).then_some(ruby)
+    }
+
+    /// True for the Ruby of the Ruby project. Another one, such as JRuby, has a library of its own and
+    /// gives the version of the language as its version.
+    fn is_usual(&self) -> bool {
+        self.engine == "ruby"
     }
 
     fn is(&self, wanted: &str) -> bool {
         let wanted = plain(wanted);
-        self.engine == "ruby" && (self.version == wanted || self.version.starts_with(&format!("{wanted}.")))
+        self.is_usual() && (self.version == wanted || self.version.starts_with(&format!("{wanted}.")))
     }
 }
 
@@ -50,7 +61,7 @@ pub(super) enum Choice {
     Found(Ruby),
     /// The project asks for a version, and this computer has another one or none.
     Other {
-        wanted: String,
+        wanted: Wanted,
         have: Option<String>,
     },
     None,
@@ -60,6 +71,14 @@ impl Choice {
     pub(super) fn ruby(&self) -> Option<&Ruby> {
         if let Choice::Found(ruby) = self { Some(ruby) } else { None }
     }
+}
+
+/// What the files of version managers ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Wanted {
+    Version(String),
+    /// A text that names no version, which no Ruby can be right for.
+    Unreadable,
 }
 
 fn home_or(variable: &str, below_home: &str) -> Result<PathBuf> {
@@ -90,16 +109,23 @@ fn plain(version: &str) -> &str {
 fn newest(folders: impl Iterator<Item = PathBuf>) -> Option<Ruby> {
     let mut folders: Vec<PathBuf> = folders.collect();
     folders.sort_by_key(|folder| numbers(&files::name(folder)));
-    folders.iter().rev().find_map(|folder| Ruby::ask(&folder.join("bin/ruby")))
+    folders.iter().rev().find_map(|folder| Ruby::ask(&folder.join("bin/ruby")).filter(Ruby::is_usual))
 }
 
 /// The version that the files of version managers ask for in the folder `root`.
-fn wanted(root: &Path) -> Option<String> {
+fn wanted(root: &Path) -> Option<Wanted> {
     let line = |text: String| text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from);
     let of_tools = |text: String| text.lines().find_map(|l| l.trim().strip_prefix("ruby ").and_then(|v| v.split_whitespace().next()).map(String::from));
     let named = files::text(&root.join(".ruby-version")).ok().and_then(line).or_else(|| files::text(&root.join(".tool-versions")).ok().and_then(of_tools));
-    // `system` stands for the Ruby of the computer.
-    named.filter(|version| is_part(version) && version != "system")
+    let named = named?;
+    // rvm puts the name of a set of gems after the version.
+    let version = named.split('@').next().unwrap_or_default();
+    match version {
+        // The Ruby of the computer.
+        "system" => None,
+        _ if is_part(version) => Some(Wanted::Version(plain(version).to_string())),
+        _ => Some(Wanted::Unreadable),
+    }
 }
 
 /// The Rubies of this computer. Each question to a Ruby starts a program, and each call of a provider
@@ -133,12 +159,12 @@ impl Computer {
             let on_path = self.on_path.clone().filter(|ruby| ruby.is(version));
             on_path.or_else(|| newest(self.installed.iter().filter(fits).cloned()))
         };
-        let any = || self.on_path.clone().or_else(|| newest(self.installed.iter().cloned()));
+        let any = || self.on_path.clone().filter(Ruby::is_usual).or_else(|| newest(self.installed.iter().cloned()));
         match folders.iter().find_map(|folder| wanted(folder)) {
-            Some(version) => match of_version(&version) {
-                Some(ruby) => Choice::Found(ruby),
-                None => Choice::Other { wanted: plain(&version).into(), have: any().map(|ruby| ruby.version) },
-            },
+            Some(wanted) => {
+                let found = if let Wanted::Version(version) = &wanted { of_version(version) } else { None };
+                found.map_or_else(|| Choice::Other { wanted, have: any().map(|ruby| ruby.version) }, Choice::Found)
+            }
             None => locked.and_then(of_version).or_else(any).map_or(Choice::None, Choice::Found),
         }
     }
@@ -146,8 +172,8 @@ impl Computer {
     /// The gem folders of this computer that no project names: those of the variables, of the Ruby
     /// on `PATH` and of each Ruby of a version manager.
     pub(super) fn gem_folders(&self) -> Result<Vec<PathBuf>> {
-        let of_variables = ["GEM_HOME", "GEM_PATH"].into_iter().filter_map(set);
-        let mut folders: Vec<PathBuf> = of_variables.flat_map(|value| value.split(':').map(PathBuf::from).collect::<Vec<_>>()).collect();
+        let mut folders = of_variable("GEM_HOME");
+        folders.extend(of_variable("GEM_PATH"));
         folders.extend(bundle_folders(None));
         folders.extend(self.on_path.iter().flat_map(|ruby| ruby.gems.clone()));
         folders.extend(self.installed.iter().flat_map(|installed| files::entries(&installed.join("lib/ruby/gems"), |_| true)));
@@ -161,6 +187,10 @@ impl Computer {
     pub(super) fn libraries(&self) -> Vec<PathBuf> {
         self.on_path.iter().flat_map(|ruby| [ruby.library.clone(), ruby.compiled.clone(), ruby.default_gems.clone()]).collect()
     }
+}
+
+fn of_variable(name: &str) -> Vec<PathBuf> {
+    set(name).iter().flat_map(|value| value.split(':')).map(PathBuf::from).collect()
 }
 
 /// The value of one setting in a file of Bundler, such as `BUNDLE_PATH: "vendor/bundle"`. Bundler
@@ -197,15 +227,20 @@ mod tests {
     fn the_files_of_version_managers_name_the_ruby_of_a_project() {
         for (file, text, version) in [
             (".ruby-version", "3.4.1\n", Some("3.4.1")),
-            (".ruby-version", "\n# ours\nruby-3.3\n", Some("ruby-3.3")),
+            (".ruby-version", "\n# ours\nruby-3.3\n", Some("3.3")),
             (".ruby-version", "system\n", None),
-            (".ruby-version", "../../evil\n", None),
+            (".ruby-version", "ruby-3.3.1@shop\n", Some("3.3.1")),
             (".tool-versions", "nodejs 22.1.0\nruby 3.4.1 3.3.0\n", Some("3.4.1")),
             (".tool-versions", "nodejs 22.1.0\n", None),
         ] {
             let at = Folder::new("scratchcrew-ruby-version");
             at.file(file, text);
-            assert_eq!(wanted(&at.0).as_deref(), version, "{file}: {text}");
+            assert_eq!(wanted(&at.0), version.map(|version| Wanted::Version(version.into())), "{file}: {text}");
+        }
+        for text in ["../../evil\n", "3.4 or later\n", "@shop\n"] {
+            let at = Folder::new("scratchcrew-ruby-version");
+            at.file(".ruby-version", text);
+            assert_eq!(wanted(&at.0), Some(Wanted::Unreadable), "{text}");
         }
         let ruby = Ruby { version: "3.4.13".into(), engine: "ruby".into(), ..Default::default() };
         assert!(ruby.is("3.4.13") && ruby.is("3.4") && ruby.is("ruby-3.4") && !ruby.is("3.4.1") && !ruby.is("3.3"));

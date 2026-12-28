@@ -620,7 +620,9 @@ fn sandbox(s: &Setup, worker_dir: &Path) -> Result<Sandbox> {
     } else {
         Runner::Named(RunnerName::Auto)
     };
-    let hidden = s.view.map(|view| view.hidden.clone()).unwrap_or_default();
+    // The places of the main checkout that git ignores are hidden like the folders of the view.
+    // crewhand reads the skills and the instruction files by this list, without the fence.
+    let hidden = s.view.map(|view| view.hidden.iter().cloned().chain(view.masks.iter().map(|mask| mask.path.clone())).collect()).unwrap_or_default();
     // The copies of the code index grow during a run, so the file tools get the folders that hold
     // them, and the before_tool hook decides each copy with the view of that call.
     let shown = s

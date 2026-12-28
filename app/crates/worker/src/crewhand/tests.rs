@@ -448,6 +448,10 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
         hidden: vec!["/home/u".into()],
         readable: vec!["/home/u/.cargo/bin".into()],
         writable: vec![scratchcrew_sandbox::sandbox::Writable { folder: "/home/u/.cache/scratchcrew/cargo/registry".into(), place: Some("/home/u/.cargo/registry".into()) }],
+        masks: vec![
+            scratchcrew_sandbox::sandbox::Mask { path: "/home/u/repo/.env".into(), folder: false },
+            scratchcrew_sandbox::sandbox::Mask { path: "/home/u/repo/build".into(), folder: true },
+        ],
         var_tmp: Some(run.join("tmp/.var-tmp")),
         ..Default::default()
     };
@@ -474,7 +478,7 @@ fn the_worker_part_holds_the_hooks_and_the_command_tool() {
     assert_eq!(part["sessions"]["dir"], "/h/.scratchcrew/sessions/--w--");
     assert_eq!(part["sessions"]["labels"], json!({"role": "coder"}), "the session of a worker carries its role");
     assert_eq!(part["sandbox"]["failure_signatures"], json!(["bwrap: ", "scratchcrew-sandbox: "]), "a failure of the runner is one of the sandbox");
-    assert_eq!(part["sandbox"]["hidden"], json!(["/home/u"]));
+    assert_eq!(part["sandbox"]["hidden"], json!(["/home/u", "/home/u/repo/.env", "/home/u/repo/build"]), "also what git ignores in the main checkout");
     assert_eq!(part["sandbox"]["shown"], json!(["/home/u/.cargo/bin", "/home/u/.cache/scratchcrew/cargo/registry"]));
     let hooks = part["hooks"].as_array().unwrap();
     assert_eq!(hooks[0]["command"], json!(["/bin/scratchcrew", "sandbox", "call", "--worker-dir", shipped().display().to_string()]), "the hook finds its texts");

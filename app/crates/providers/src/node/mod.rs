@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, at_version, files, is_word, origin, set, strings};
+use crate::registry::{self, Address, Checksum};
+use crate::{Place, Provider, at_version, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Node;

@@ -620,3 +620,55 @@ async fn a_list_that_older_rules_made_is_built_again_and_not_taken_over() {
         assert_eq!(held_file(&bed, &indexer, &bed.repo, "lib", "lib.js").as_deref(), Some("// made by the checkout\n"), "{case}");
     }
 }
+
+/// Many starts at the same time after an update of scratchcrew, with a list of the checkout that older rules
+/// made. A start in the checkout itself and a build of its index hold the lock that the step for the old list
+/// needs, so they can meet it in each order. Each start has an indexer of its own, as each worker is a process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn starts_at_once_build_an_old_list_of_the_checkout_once_and_none_hangs() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Also {
+        Nothing,
+        StartInCheckout,
+        BuildOfCheckout,
+    }
+    for also in [Also::Nothing, Also::StartInCheckout, Also::BuildOfCheckout].repeat(3) {
+        let bed = Bed::new();
+        let first = bed.indexer(None);
+        first.build(&bed.repo, &[], None).await.unwrap();
+        make_old(&first, &bed.repo, |key| json!(key));
+        // The provider takes a while, so that all starts wait at the same place.
+        let program = std::fs::read_to_string(bed.providers.0.join("x")).unwrap();
+        bed.providers.program("x", &program.replace("list) echo", "list) sleep 0.3; echo"));
+        let lists = bed.provider_calls("list");
+        let mut starts = Vec::new();
+        for tree in (1..=6).map(|n| bed.tree(&format!("coder-{n}"), "HEAD")).chain((also == Also::StartInCheckout).then(|| bed.repo.clone())) {
+            let indexer = bed.indexer(None);
+            starts.push(tokio::spawn(async move { indexer.start(&tree, None).await.map(|(catalog, start)| (catalog.libraries.len(), start.libraries)) }));
+        }
+        let build = (also == Also::BuildOfCheckout).then(|| {
+            let (indexer, repo) = (bed.indexer(None), bed.repo.clone());
+            tokio::spawn(async move { indexer.build(&repo, &[], None).await.map(drop) })
+        });
+        let all = async {
+            let mut found = Vec::new();
+            for start in starts {
+                found.push(start.await.unwrap().unwrap());
+            }
+            if let Some(build) = build {
+                build.await.unwrap().unwrap();
+            }
+            found
+        };
+        let found = tokio::time::timeout(Duration::from_secs(60), all).await.unwrap_or_else(|_| panic!("a start hangs, {also:?}"));
+        assert!(found.iter().all(|(libraries, _)| *libraries == 2), "{also:?}: {found:?}");
+        let made = bed.provider_calls("list") - lists;
+        match also {
+            Also::Nothing => assert_eq!((made, found.iter().filter(|(_, from)| *from == Origin::Borrowed).count()), (1, 6), "{found:?}"),
+            Also::StartInCheckout => assert_eq!(made, 1, "{found:?}"),
+            // The build that the user asked for makes a list in any case.
+            Also::BuildOfCheckout => assert!((1..=2).contains(&made), "{made}: {found:?}"),
+        }
+        assert_eq!(first.start(&bed.repo, None).await.unwrap().1.libraries, Origin::Kept, "{also:?}: the checkout has a list of now: {found:?}");
+    }
+}

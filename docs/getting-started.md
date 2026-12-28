@@ -1,24 +1,24 @@
 # Getting started
 
-This guide takes you from nothing to a first worker, and then to work that you start by talking to a lead agent. Each step says how to see that it worked.
+This guide installs scratchcrew and starts a first worker. A worker is an AI agent that does one task in a sandbox. After that, the guide shows how to start larger work by talking to a lead agent, which is a coding agent that starts and leads the workers for you.
 
 You need:
 
 - A computer with Linux. Windows is not supported. macOS does not work, because the sandbox of the workers uses features of the Linux kernel.
-- Models that can call tools, behind an address that speaks the OpenAI chat completions API. That can be a local server such as vLLM, llama.cpp or Ollama, or a service such as OpenRouter.
-- For real work with plans: a lead agent that takes the role of the orchestrator. This guide uses [Claude Code](https://code.claude.com/docs), which led our runs. Any strong agent that can load a skill can lead. You can try a single worker without one.
+- Models that can call tools, behind an address that speaks the OpenAI chat completions API. The address can belong to a local server such as vLLM, llama.cpp or Ollama, or a service such as OpenRouter.
+- For work that is larger than one small task, a lead agent. The other pages call it the orchestrator. This guide uses [Claude Code](https://code.claude.com/docs), which led our runs. Any strong agent that can load a skill can lead. You can start a single worker without a lead agent.
 
 ## Choose a way to install
 
 | | [In a container](container.md) | [Directly on your system](#install-without-a-container) |
 |---|---|---|
 | We recommend it | yes | if you use scratchcrew every day and know your system |
-| You install | Podman and git | a handful of packages and Rust |
+| You install | Podman and git | the packages in the table below and Rust |
 | Works with SELinux (Fedora, RHEL) | yes | only with a weaker network setup |
-| Workers could reach, if they broke out of their sandbox | the container | your user account |
+| What a worker reaches if it breaks out of its sandbox | the container | your user account |
 | Real browsers for web pages | yes, with an AMD or Intel graphics card and [one more option](container.md#real-browsers) | yes, with an AMD or Intel graphics card |
 
-If you take the container, do the steps of [that page](container.md) now. Then go on with [Settings](#settings), and type all commands in the shell of the container.
+If you take the container, do the steps of [that page](container.md) now. Then continue with [Settings](#settings), and type all commands in the shell of the container.
 
 ## Install without a container
 
@@ -26,22 +26,23 @@ If you take the container, do the steps of [that page](container.md) now. Then g
 
    | System | Command |
    |---|---|
-   | Fedora | `sudo dnf install git gcc zstd python3 bubblewrap passt podman podman-compose` |
-   | Debian, Ubuntu | `sudo apt install git build-essential zstd python3 bubblewrap passt podman podman-compose` |
-   | Arch | `sudo pacman -S git base-devel zstd python bubblewrap passt podman podman-compose` |
+   | Fedora | `sudo dnf install git gcc jq zstd python3 bubblewrap passt podman podman-compose` |
+   | Debian, Ubuntu | `sudo apt install git build-essential jq zstd python3 bubblewrap passt podman podman-compose` |
+   | Arch | `sudo pacman -S git base-devel jq zstd python bubblewrap passt podman podman-compose` |
 
-   What they are for:
+   This is what the packages are for:
 
    | Package | Needed for |
    |---|---|
    | bubblewrap | The sandbox of each command. Without it, no command runs. |
-   | passt | The own network of each worker. Without it, no worker starts. |
-   | git, zstd, Python 3.11 or newer | Work trees, session files and helper scripts |
+   | passt | The separate network of each worker. Without it, no worker starts. |
+   | git, zstd, Python 3.11 or newer | The copies of your repository for the workers, the session files and the helper scripts |
+   | gcc, build-essential or base-devel, and jq | The build in step 3 |
    | Podman with podman-compose | The search service and the browsers. Without them, workers have no web search. |
 
-2. Install [Rust](https://rustup.rs), if `cargo --version` does not answer. The build needs Rust 1.100.1 or newer, so an older package of your system is not enough.
+2. If `cargo --version` gives no answer or a version before 1.100.1, install [Rust](https://rustup.rs). The build needs Rust 1.100.1 or newer, so an older package of your system is not enough.
 
-3. Get and build both programs:
+3. Get and build scratchcrew and [crewhand](https://github.com/Sub-Frontier-Dev/crewhand), the program that the workers run in:
 
    ```bash
    git clone https://github.com/Sub-Frontier-Dev/scratchcrew
@@ -53,9 +54,9 @@ If you take the container, do the steps of [that page](container.md) now. Then g
    ln -s "$PWD/scratchcrew/app/target/release/scratchcrew" ~/.local/bin/scratchcrew
    ```
 
-   Keep the folder `scratchcrew` where it is. `scratchcrew` reads its prompts and scripts from there.
+   Do not move or delete the folder `scratchcrew`. The program reads its prompts and scripts from there.
 
-4. Check that both answer:
+4. Make sure that both programs answer:
 
    ```bash
    scratchcrew --version
@@ -64,57 +65,63 @@ If you take the container, do the steps of [that page](container.md) now. Then g
 
    If the shell does not find them, add `~/.local/bin` and `~/.cargo/bin` to your `PATH`.
 
-On Ubuntu 24.04 and newer, the system can block the sandbox with the message `Operation not permitted`. On Fedora and other systems with SELinux, the network of the workers does not start. [Troubleshooting](troubleshooting.md) has the fix for both.
+On Ubuntu 24.04 and newer, the system can block the sandbox with the message `Operation not permitted`. On Fedora and other systems with SELinux, the network of the workers does not start. For both problems, [Troubleshooting](troubleshooting.md) has a solution.
 
 ## Settings
 
-1. Copy one of the example files. In the container, the examples are in `/opt/scratchcrew/examples`.
+The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.toml`.
+
+1. Copy one of the example files to that place. In the container, the examples are in `/opt/scratchcrew/examples`.
 
    ```bash
    mkdir -p ~/.config/scratchcrew
    cp scratchcrew/examples/scratchcrew-local.toml ~/.config/scratchcrew/scratchcrew.toml
    ```
 
-   | File | For |
+   | Example file | For |
    |---|---|
-   | `scratchcrew-local.toml` | One server and one model for all roles |
-   | `scratchcrew-openrouter.toml` | OpenRouter, with a model for each role |
+   | `scratchcrew-local.toml` | One server and one model for all workers |
+   | `scratchcrew-openrouter.toml` | OpenRouter, with a model for each role, such as planner, coder or reviewer |
    | `scratchcrew-litellm.toml` | A LiteLLM router in front of several servers |
    | `scratchcrew-recommended.toml` | Hosted models with the settings that we recommend for whole runs |
 
-2. Open `~/.config/scratchcrew/scratchcrew.toml` in an editor. Set `base_url` to the address of your models and `model` to the name of a model. Set `context_window` to the size that your server really gives to one request. Ollama, for example, uses a small size unless you raise it, and a worker quickly fills that up. We recommend 128,000 tokens or more.
+2. Open `~/.config/scratchcrew/scratchcrew.toml` in an editor. Set `base_url` to the address of your models. Replace each placeholder for a model, such as `your-model` or `vendor/model-name`, with the name of a model that your server lists.
 
-3. Put the key of your model service into the variable that `api_key_env` names. A local server without a key accepts any text.
+3. Make sure that `context_window` is right for each role. This setting is the number of tokens that your server really gives to one request. It belongs to the table of a role, such as `[roles.coder]`, and a role without it uses 131,072 tokens. Ollama, for example, gives a small size unless you raise it, and a worker quickly fills that size. We recommend 128,000 tokens or more.
+
+4. Decide if you want real browsers. The web tools can use them to read pages, and they need an AMD or Intel graphics card. In the container, they also need [one more option](container.md#real-browsers). If you do not want them or do not have such a card, make sure that the line `browsers = []` is at the top of the file. Of the example files, only `scratchcrew-local.toml` has this line. Without the line, `scratchcrew up` starts two browsers, and it stops with an error if it finds no such card.
+
+5. Put the key of your model service into the variable that `api_key_env` names. In `scratchcrew-local.toml`, that is `LLM_API_KEY`. If your local server needs no key, any text works.
 
    ```bash
    export LLM_API_KEY=your-key
    ```
 
-   Put this line into `~/.bashrc` to keep it.
+   Put this line into `~/.bashrc` too, so that each new shell has the key.
 
-[Configuration](configuration.md) explains every setting. You do not need it yet.
+[Configuration](configuration.md) explains every setting. You do not need that page yet.
 
 ## Start the services
 
 ```bash
 scratchcrew graph install   # once: installs the program that indexes code
-scratchcrew up              # starts the search service
-scratchcrew serve           # keeps running, so leave this shell open
+scratchcrew up              # starts the search service, and the browsers if you use them
+scratchcrew serve           # serves the tools of the workers and keeps running, so leave this shell open
 ```
 
-Open a second shell for everything else. In the container, that is `podman exec -it scratchcrew bash --login`.
+Open a second shell for all other commands. For the container, `podman exec -it scratchcrew bash --login` opens one.
 
-Now let scratchcrew check the whole setup:
+Then make sure that the whole setup is ready:
 
 ```bash
 scratchcrew doctor
 ```
 
-Each line says `ok`, `warn` or `FAIL`, and a problem comes with its fix. The search service needs some seconds after its first start. Go on when nothing says `FAIL`.
+The command prints one line for each part of the setup. The line says `ok`, `warn` or `FAIL`, and for a problem it also says how to fix it. The search service needs some seconds after its first start. When no line says `FAIL`, continue with the next section.
 
 ## Your first worker
 
-Go to a git repository with at least one commit. Write a small task into a file, and give it to a worker that only reads:
+Go to a git repository with at least one commit. Write a small task into a file, and give it to a worker. `code-researcher` is the role of the worker. A worker of this role only reads:
 
 ```bash
 cd ~/projects/my-app
@@ -123,9 +130,9 @@ echo "What does this project do, and how do I run its tests? Name the files that
 scratchcrew delegate code-researcher ~/scratchcrew-run/question.md
 ```
 
-The first start builds an index of your code and takes longer. Then you get a report that begins with `Status: done`.
+The first start takes longer, because scratchcrew builds an index of your code. When the worker ends, scratchcrew prints its report. If the worker finished the task, the report begins with `Status: done`.
 
-Now a worker that writes:
+Then start a worker that writes, with the role `coder`:
 
 ```bash
 echo "Add a short section 'Development' to the README that says how to run the tests." > ~/scratchcrew-run/task.md
@@ -138,7 +145,7 @@ The first line of the output names the folder where the worker made its change:
 worktree: /home/you/.cache/scratchcrew-worktrees/coder-44f04f
 ```
 
-Your own checkout has not changed. Look at the result, and take it if you like it:
+The files of your own repository did not change. Look at the change, and take it if you like it. Use the folder that your worker printed:
 
 ```bash
 git -C /home/you/.cache/scratchcrew-worktrees/coder-44f04f diff
@@ -146,11 +153,11 @@ scratchcrew take /home/you/.cache/scratchcrew-worktrees/coder-44f04f
 git diff --staged
 ```
 
-`scratchcrew take` stages the change. You commit it yourself. The folder of the worker is then no longer needed: `git worktree remove --force FOLDER` deletes it.
+`scratchcrew take` stages the change in your repository, and you commit it yourself. After that, you do not need the folder of the worker any more. `git worktree remove --force FOLDER` deletes it.
 
 ## Connect your lead agent
 
-For more than one small task, let Claude Code lead. You do this setup once. Install Claude Code, and connect it to scratchcrew:
+If your work is larger than one small task, let Claude Code lead. You do this setup once. The commands install Claude Code, connect it to the server that `scratchcrew serve` runs, and add the skill `orchestrate`. A skill is a folder with instructions for an agent, and this one tells the agent how to lead the workers. In the last line, replace `/path/to/scratchcrew` with the folder of scratchcrew:
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
@@ -160,9 +167,9 @@ mkdir -p ~/.claude/skills
 ln -s /path/to/scratchcrew/skills/orchestrate ~/.claude/skills/orchestrate
 ```
 
-In the container, the path in the last line is `/opt/scratchcrew/skills/orchestrate`.
+In the container, the folder is `/opt/scratchcrew`.
 
-The skill has the open [Agent Skills](https://agentskills.io) format, so another agent can load it too. Link it into the skill folder of that agent, or into `~/.agents/skills`, the folder that agents share.
+The skill has the open [Agent Skills](https://agentskills.io) format, so other agents can load it too. To use another agent, link the skill into the skill folder of that agent, or into `~/.agents/skills`, the folder that agents share.
 
 ## Start work by talking
 
@@ -173,23 +180,25 @@ Start `claude` in your repository, type `/orchestrate`, and say what you want:
 > Add an export of the order list as a CSV file, with the same columns as the page.
 ```
 
-You write no file for this. `/orchestrate` switches the orchestration mode on for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
+You write no file for this. `/orchestrate` turns on the orchestration mode for the rest of the session, and Claude Code becomes the orchestrator. Then it does these steps:
 
-1. It asks you about the decisions that are yours. It writes what you want into a file `spec.md` and shows it to you, so that you can correct it before the work starts.
+1. It asks you about the decisions that are yours. It writes what you want into the file `spec.md` and shows you the text, so that you can correct it before the work starts.
 2. It collects facts with research workers.
-3. It writes the goal file and the checklist, and has a planner write the plan.
-4. It has the plan reviewed, and starts `scratchcrew run`.
-5. It decides what the run asks, and tells you at the end what changed and what is still open.
+3. It writes a goal file and a checklist of the requirements. A worker with the role planner then writes the plan, which cuts the work into tasks.
+4. It gives the plan to a reviewer, and then starts `scratchcrew run`, which starts a worker for each task.
+5. It decides what the run asks. At the end, it tells you what changed and what is still open.
 
-If you already have a specification, name its path in your message, such as `Build what docs/export.md describes`. You do not need one.
+For a small goal, such as one fix, it skips steps 3 and 4 and gives the task to one worker.
 
-You can go on talking to Claude Code while the workers work. Ask how far the run is, or why a task failed.
+If you already have a specification, name its path in your message, such as `Build what docs/export.md describes`. You do not need a specification to start.
 
-Start small: a feature that you could describe in half a page. A full run can take hours and starts many workers. [Running a plan](running-a-plan.md) explains each step and shows how to do the same by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).
+You can continue to talk to Claude Code while the workers work. For example, ask how far the run is, or why a task failed.
+
+Start with a small feature that you can describe in half a page, because a full run can take hours and starts many workers. [Running a plan](running-a-plan.md) explains each step and shows how to do the steps by hand. While it runs, `scratchcrew workers` and `scratchcrew dash` show [what the workers do](monitoring.md).
 
 ## Where to go next
 
 - [Concepts](concepts.md): the roles and the idea behind them
 - [Configuration](configuration.md): more models, limits, and which reviews run
 - [Isolation](isolation.md): what workers can reach on your computer
-- [Troubleshooting](troubleshooting.md)
+- [Troubleshooting](troubleshooting.md): what to do when a part does not work

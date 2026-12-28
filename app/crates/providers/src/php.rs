@@ -694,7 +694,7 @@ mod tests {
             (r#""type":"library""#, true),
             (r#""dist":{"type":"zip","url":"dist/b.zip","shasum":"SHA"}"#, false),
             (r#""source":{"type":"git","url":"../b","reference":"SHA"}"#, false),
-            (r#""dist":{"type":"zip","url":"https://packages.example/b.zip"}"#, false),
+            (r#""dist":{"type":"zip","url":"https://packages.example/latest.zip"}"#, true),
         ] {
             let package = package(&format!(r#"{{"name":"a/b","version":"1.0.0",{}}}"#, code.replace("SHA", sha)));
             let (one, two) = (package.exact(Path::new("/w/one")), package.exact(Path::new("/w/two")));

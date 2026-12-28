@@ -6,7 +6,6 @@
 use std::path::Path;
 
 use scratchcrew_index::index::provider::without_mark;
-use scratchcrew_sandbox::nuget::is_public_site;
 
 /// The digits of a SHA-1, which Git uses. A commit or a checksum in hexadecimal digits has at least as many.
 const DIGITS: usize = 40;
@@ -28,14 +27,14 @@ impl Exact {
     }
 
     /// The version of any other package, such as a fork, a branch that moves on or a build of one work
-    /// tree. It gets a mark: of its `content`, which is a commit or a checksum in the build files, else
-    /// of its address. An address that is not the one of a public site means another package in each
-    /// work tree, so the work tree counts too. The caller gives no word in place of a commit, such as
-    /// the name of a branch: see [`is_digest`].
+    /// tree. It gets a mark of its `content`, which is a commit or a checksum in the build files. Without
+    /// one, no work tree can know what another one got from the same address: a server can serve a new
+    /// archive under it, and a folder is another one in each work tree. So the mark is one of the address
+    /// and the work tree. The caller gives no word in place of a commit, such as the name of a branch:
+    /// see [`is_digest`].
     pub(crate) fn marked(version: &str, content: Option<&str>, address: &str, tree: &Path) -> Exact {
         let (mark, of_tree) = match content {
             Some(content) => (mark(content), false),
-            None if is_public_site(address) => (mark(&hash(address)), false),
             None => (mark(&hash(&format!("{} {address}", tree.display()))), true),
         };
         Exact { version: format!("{version}#{mark}"), of_tree }
@@ -82,7 +81,7 @@ mod tests {
         for (content, address, of_tree) in [
             (Some(sha), "../b", false),
             (Some("sha512-Zm9vYmFyYmF6"), "dist/b.tgz", false),
-            (None, "https://packages.example/b.zip", false),
+            (None, "https://packages.example/latest.zip", true),
             (None, "../b", true),
             (None, "http://localhost:8000/b.zip", true),
             (None, "", true),

@@ -497,7 +497,17 @@ impl Indexer {
         let repository = format!("{:016x}", hash(shared_git_folder(tree).as_os_str().as_encoded_bytes()));
         let (state, cache) = (self.layout().state().join(&name).join(repository), self.layout().shared().join(&name));
         let for_workers = self.providers_for_workers.then_some(tree);
-        Call { state, cache, build_in, for_workers, root: self.cache.clone(), caches: Vec::new(), own_caches: false, secrets: self.secrets.clone() }
+        Call {
+            state,
+            cache,
+            build_in,
+            for_workers,
+            root: self.cache.clone(),
+            caches: Vec::new(),
+            own_caches: false,
+            secrets: self.secrets.clone(),
+            allow_hosts: self.online.allow_hosts.clone(),
+        }
     }
 
     /// The folders of packages that each provider names, asked once. For workers the call runs in their

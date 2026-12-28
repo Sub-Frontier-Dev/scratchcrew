@@ -2902,6 +2902,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tar",
+ "tokio",
  "toml",
  "url",
  "zip",

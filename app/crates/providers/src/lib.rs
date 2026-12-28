@@ -22,6 +22,7 @@ mod go;
 mod image;
 mod jvm;
 mod lua;
+mod named;
 mod node;
 mod origin;
 mod php;

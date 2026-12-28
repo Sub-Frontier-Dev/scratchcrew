@@ -76,6 +76,12 @@ impl std::fmt::Display for Address {
 #[derive(Debug)]
 pub(crate) struct NoAnswer(String);
 
+impl NoAnswer {
+    pub(crate) fn from(url: &Address, why: &str) -> anyhow::Error {
+        anyhow::Error::msg(NoAnswer(format!("{url}: {why}")))
+    }
+}
+
 impl std::fmt::Display for NoAnswer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -104,7 +110,7 @@ pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
             return Ok(None);
         }
         if answer.status().is_server_error() || answer.status().as_u16() == 429 {
-            return Err(anyhow::Error::msg(NoAnswer(format!("{url}: HTTP {}", answer.status().as_u16()))));
+            return Err(NoAnswer::from(url, &format!("HTTP {}", answer.status().as_u16())));
         }
         if !answer.status().is_success() {
             bail!("{url}: HTTP {}", answer.status().as_u16());

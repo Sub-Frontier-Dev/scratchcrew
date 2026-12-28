@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use url::{Host, Url};
 
+/// The variable that a provider of the code index gets: the hosts of the setting `allow_hosts`, as a JSON list.
+pub const ALLOWED_VAR: &str = "SCRATCHCREW_ALLOW_HOSTS";
+
 #[derive(Debug, Default)]
 pub struct Guard {
     allow: Vec<String>,
@@ -13,6 +16,13 @@ pub struct Guard {
 impl Guard {
     pub fn new(allow_hosts: &[String]) -> Guard {
         Guard { allow: allow_hosts.iter().map(|h| h.trim().to_ascii_lowercase()).collect() }
+    }
+
+    /// The guard of a program that scratchcrew started with [`ALLOWED_VAR`]. A value that is missing or no
+    /// list allows no private host.
+    pub fn of_caller() -> Guard {
+        let hosts: Option<Vec<String>> = std::env::var(ALLOWED_VAR).ok().and_then(|value| serde_json::from_str(&value).ok());
+        Guard::new(&hosts.unwrap_or_default())
     }
 
     fn allowed(&self, host: &str, port: u16) -> bool {

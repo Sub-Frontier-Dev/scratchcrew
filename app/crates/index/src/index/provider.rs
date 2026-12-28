@@ -147,6 +147,8 @@ pub struct Call<'a> {
     pub own_caches: bool,
     /// The variables that a run for workers does not get.
     pub secrets: Vec<String>,
+    /// The private hosts that the user allows, for an address that a file of the repository names.
+    pub allow_hosts: Vec<String>,
 }
 
 /// The output of a provider, with the view of the sandbox that it ran in, if it ran in one. The
@@ -293,6 +295,7 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
         .current_dir("/")
         .env("SCRATCHCREW_STATE", &call.state)
         .env("SCRATCHCREW_CACHE", &call.cache)
+        .env(scratchcrew_base::guard::ALLOWED_VAR, serde_json::to_string(&call.allow_hosts).context("cannot write the allowed hosts")?)
         .env_remove("SCRATCHCREW_BUILD_IN")
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -526,6 +529,7 @@ mod tests {
             caches: Vec::new(),
             own_caches: false,
             secrets: Vec::new(),
+            allow_hosts: Vec::new(),
         };
         let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"] };
         assert_eq!(

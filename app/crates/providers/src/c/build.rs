@@ -9,9 +9,11 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::Project;
+use super::cmake;
 use super::compiler::{Invocation, Search};
 use super::database::{self, Database};
-use super::fetched::{self, Fetched};
+use super::fetched::Fetched;
+use super::wraps;
 use crate::content;
 use crate::{Place, build_failure, files, tool};
 use scratchcrew_base::flock::{self, Held};
@@ -50,11 +52,11 @@ impl Facts {
     fn read(database: &Path, builds: &[PathBuf], project: &Project) -> Result<Facts> {
         let calls = database::calls(database)?;
         let build = calls.build(builds).context("a compile database without a folder")?;
-        let mut fetched = fetched::of_cmake(&build, &project.cmake_texts()?)?;
+        let mut fetched = cmake::of_cmake(&build, &project.cmake_texts()?)?;
         // Meson downloads a wrap only if the system does not have the library.
-        fetched.extend(fetched::of_meson(&project.wraps)?.into_iter().filter(|library| library.source.is_dir()));
+        fetched.extend(wraps::of_meson(&project.wraps)?.into_iter().filter(|library| library.source.is_dir()));
         let mut foreign: Vec<PathBuf> = fetched.iter().map(|library| library.source.clone()).collect();
-        foreign.push(build.join(fetched::DEPS));
+        foreign.push(build.join(cmake::DEPS));
         let Database { compiler, includes } = database::of_project(calls, &foreign)?;
         let includes = includes.into_iter().filter_map(|folder| folder.canonicalize().ok()).collect();
         Ok(Facts { tree: project.tree.clone(), compiler, includes, fetched, ..Facts::default() })
@@ -238,12 +240,12 @@ impl Tool {
 
     fn cmake(&self, build: &Path, closed: bool) -> Result<Command> {
         // They also name the libraries of earlier runs. The downloads beside them stay.
-        for file in [fetched::CACHE, database::NAME] {
+        for file in [cmake::CACHE, database::NAME] {
             scratchcrew_base::shared_files::remove_mark(build.join(file))?;
         }
         // While the web is closed, CMake takes only what is there.
         if !closed {
-            fetched::forget_unnamed(build)?;
+            cmake::forget_unnamed(build)?;
         }
         let mut command = program("cmake")?;
         command.arg("-S").arg(&self.folder).arg("-B").arg(build).arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON").current_dir(build);

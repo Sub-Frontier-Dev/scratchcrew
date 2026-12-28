@@ -59,6 +59,23 @@ Watch out for:
 - As reviewer it passed three tasks with a fault that a later review of the whole found: a build command in the CI that cannot work, an error on a very large page number, and a wrong API document. It had said of the document that it did not read it. So keep the review of the whole change.
 - It sent one result back only because a test for one more input was missing.
 
+## Kimi K3.2 Flash
+
+Kimi K3.2 Flash is good as reviewer of single tasks, and this is the role that we suggest for it. It also solves our fixed tickets as a coder, but Qwen3.8-Flash does so too, and an exact ticket needs no stronger model. We tested it in these two roles through OpenCode Go, in small tests outside a full run. We did not test it in another role.
+
+It does well:
+
+- As a coder it solved all nine of our fixed tickets alone, without a review, with the effort `low` and again with `high`. Each ticket had one try at each level.
+- The effort `low` is enough for exact tickets. With `high` it wrote about twice as much and solved no more.
+- As reviewer of single tasks we gave it ten changes of a finished run. It found a crash on a unique index, a missing test and a container in the wrong network. Its demands for a fix name the case that fails and a small fix.
+- It also demanded a fix for an API document that lists wrong addresses. The reviewer of that run had only noted it.
+- It uses the tools well. One or two in a hundred of its calls failed.
+
+Watch out for:
+
+- As reviewer it passed database credentials that did not match the configuration template of the plan, in two of two tries. In two reviews of a CI workflow it did not report a build command that cannot work.
+- Two reviews of the same change can differ. In one of the two reviews of the CI workflow it found a fault at the start of the database, and in the other one it found nothing. So keep the review of the whole change.
+
 ## Mistral 5 Flash
 
 Mistral 5 Flash is usable as planner with a review, and good as reviewer of plans and of a whole change. We used it through the API of Mistral in two runs: one small change to an existing project, and one full run that built a small service.
@@ -95,7 +112,7 @@ Watch out for:
 
 ## Qwen3.8-Flash
 
-Qwen3.8-Flash is the best researcher that we tested, and the best coder on our fixed tickets. It is usable as senior and good as reviewer of single tasks.
+Qwen3.8-Flash is the best researcher that we tested, and one of the two best coders on our fixed tickets, next to Kimi K3.2 Flash. It is usable as senior and good as reviewer of single tasks.
 
 It does well:
 

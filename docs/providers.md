@@ -31,7 +31,7 @@ If a project asks for a version that this computer does not have, the provider s
 
 A rockspec, a lock file and the manifest of an installed rock are Lua code. The provider never runs them. It reads the fields that hold plain values, and it skips functions between the fields. A value that the code computes counts as unknown.
 
-The provider looks for a rockspec or a `luarocks.lock` in the repository. In the top folder, it also knows a project by the folder of installed rocks, by the settings folder `.luarocks` or by the file `.luarc.json` of the Lua language server. A repository that only has Lua files gets no entry, because nothing in it says where its modules come from.
+The provider looks for a rockspec or a `luarocks.lock` in the repository. In the top folder, it also knows a project by the folder of installed rocks, by the settings folder `.luarocks` or by the file `.luarc.json` of the Lua language server. A rockspec in a subfolder also uses the installed rocks and the settings of the folders above it in the repository, and the nearest ones count first. A repository that only has Lua files gets no entry, because nothing in it says where its modules come from.
 
 With a lock file, the list has exactly the rocks of that file. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks` or `/usr/local`. It does not list other rocks from there, because they can belong to another project.
 

@@ -1,6 +1,6 @@
 //! The room of a worker that writes: a folder of its own in the cache of scratchcrew, with the /tmp of its
 //! commands, their home folder, their /var/tmp, a folder for podman and the own caches of the tools
-//! of `OWN_CACHES` (`own_cache`), the packages folders of NuGet (`nuget`), and the folders of the cache that the commands of all workers
+//! of `OWN_CACHES` (`own_cache`), the packages folders of NuGet (`nuget`), the gem folders of Ruby (`rubygems`), and the folders of the cache that the commands of all workers
 //! write. This module owns their layout, the lists of the caches and the variables that the
 //! commands get.
 
@@ -163,9 +163,12 @@ impl Room {
             std::fs::create_dir_all(&folder).with_context(|| format!("cannot make {}", folder.display()))?;
         }
         let room = Room::bare(folders, work)?;
-        // Only a restore of NuGet needs these folders, and NuGet says what it misses.
-        if let Err(e) = crate::nuget::prepare(&folders.workers(), &room.owner(), work) {
-            eprintln!("scratchcrew: {e:#}");
+        // Only a command of NuGet or Bundler needs these folders, and each tool says what it misses.
+        let (workers, owner) = (folders.workers(), room.owner());
+        for made in [crate::nuget::prepare(&workers, &owner, work), crate::rubygems::prepare(&workers, &owner, work, &room.home)] {
+            if let Err(e) = made {
+                eprintln!("scratchcrew: {e:#}");
+            }
         }
         Ok(room)
     }
@@ -281,6 +284,7 @@ impl Room {
         vars.extend(CACHES.iter().map(|(name, folder)| (name.to_string(), workers.join(folder).display().to_string())));
         let with = |name: &str, option: String| (name.to_string(), format!("{} {option}", inherited(name).unwrap_or_default()));
         vars.extend(crate::nuget::variables(&workers, &self.owner()));
+        vars.extend(crate::rubygems::variables(&workers, &self.owner(), &inherited));
         vars.push(with("MAVEN_ARGS", self.maven_options(&folders.maven())));
         // The daemons of Gradle belong to each worker too: "gradle --stop" of one worker stops only
         // the daemons of that worker. The commands see the room only at /tmp.

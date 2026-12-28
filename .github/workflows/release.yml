@@ -17,6 +17,11 @@ env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-unknown-linux-gnu
 
+# With a named shell, a step fails when a command in a pipe fails.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   checks:
     uses: ./.github/workflows/ci.yml
@@ -40,7 +45,7 @@ jobs:
         run: |
           ref=$(deploy/crewhand-ref.sh)
           echo "app/Cargo.toml names crewhand at $ref"
-          if [ "$GITHUB_REF_TYPE" = tag ] && ! printf '%s\n' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+          if [ "$GITHUB_REF_TYPE" = tag ] && ! printf '%s\n' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
             echo "::error::app/Cargo.toml names crewhand at the commit $ref. A release needs a tag of crewhand there, such as v1.2.3."
             exit 1
           fi
@@ -74,6 +79,8 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
           podman build --file deploy/box/Containerfile --build-context crewhand=crewhand --tag "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" .
           [ "$(podman run --rm "$image" scratchcrew --version)" = "scratchcrew $VERSION" ]
+          # The program in the image finds the files that it ships with.
+          podman run --rm "$image" scratchcrew gitignore Rust | grep "^# --- Rust ---" >/dev/null
           podman run --rm "$image" crewhand --version
           mkdir out
           podman save --output out/image.tar "$image"
@@ -84,17 +91,20 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           CREWHAND_REF: ${{ steps.crewhand.outputs.ref }}
-        # The program reads its prompts, scripts and container files from folders beside it, so they go into the same file.
+        # The program reads its prompts, scripts and container files from the folders beside its folder bin, so they go into the same file.
         run: |
           name="scratchcrew-$VERSION-$TARGET"
-          mkdir -p "dist/$name"
-          cp "app/target/$TARGET/release/scratchcrew" LICENSE README.md "dist/$name/"
+          mkdir -p "dist/$name/bin"
+          cp "app/target/$TARGET/release/scratchcrew" "dist/$name/bin/"
+          cp LICENSE README.md "dist/$name/"
           echo "$CREWHAND_REF" >"dist/$name/crewhand.ref"
           git archive --format=tar HEAD worker skills deploy examples | tar -x -C "dist/$name"
-          [ "$("dist/$name/scratchcrew" --version)" = "scratchcrew $VERSION" ]
-          # The packed program takes its files from the folders beside it, also without the checkout.
+          [ "$("dist/$name/bin/scratchcrew" --version)" = "scratchcrew $VERSION" ]
+          # The packed program takes its files from its own folders, also through a link and without the checkout.
+          mkdir linked
+          ln -s "$PWD/dist/$name/bin/scratchcrew" linked/scratchcrew
           mv worker worker.checkout
-          "dist/$name/scratchcrew" gitignore Rust | grep -q "^# --- Rust ---"
+          linked/scratchcrew gitignore Rust | grep "^# --- Rust ---" >/dev/null
           mv worker.checkout worker
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")

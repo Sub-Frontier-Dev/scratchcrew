@@ -66,7 +66,7 @@ The workflow refuses a tag that differs from the version in `app/Cargo.toml`, an
 
 A version before 1.0.0 becomes a prerelease on GitHub. A version with a suffix, such as `1.2.0-rc.1`, becomes one too.
 
-The release file holds the program together with the folders `worker`, `skills`, `deploy` and `examples`. The program takes `worker` and `deploy` from the folder that it lies in. A program that you build yourself has no such folders beside it and takes them from the source tree. The settings `worker_dir` and `deploy_dir` name other places.
+The release file holds the program in a folder `bin`, together with the folders `worker`, `skills`, `deploy` and `examples`. The container image has the same layout. The program takes `worker` and `deploy` from the folder above its folder `bin`. A program that you build yourself has no such folders there and takes them from the source tree. The settings `worker_dir` and `deploy_dir` name other places. `scratchcrew doctor` says if a folder is missing.
 
 ## Add a language
 

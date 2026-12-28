@@ -572,19 +572,24 @@ impl Config {
     const DEFAULT_SEARCH_MIN_INTERVAL_MS: u64 = 1500;
 }
 
+/// A file that the folder of the workers always holds, below `worker_dir`.
+pub const WORKER_FILE: &str = "prompts/roles.toml";
+/// A file that the folder of the containers always holds, below `deploy_dir`.
+pub const DEPLOY_FILE: &str = "compose.yml";
+
 /// The folder with the folders `worker` and `deploy` that the program ships with.
 fn shipped() -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    // The real place of the program, as a user can link it into a folder of the PATH.
-    let program = scratchcrew_base::procs::own_program().ok().and_then(|program| program.canonicalize().ok());
-    shipped_for(program.as_deref(), &source)
+    shipped_for(scratchcrew_base::procs::own_program().ok().as_deref(), &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
 }
 
-/// A release file holds the two folders beside the program. A build from the source has them in
-/// the source tree, where no folder beside the program has both.
+/// A release file and the container image hold the program in a folder `bin`, with the two
+/// folders beside that folder. A build from the source has them in the source tree, where the
+/// folder above the folder of the program has neither. The real place of the program counts, as a
+/// user can link it into a folder of the PATH.
 fn shipped_for(program: Option<&Path>, source: &Path) -> PathBuf {
-    let beside = program.and_then(Path::parent).filter(|folder| folder.join("worker/prompts/roles.toml").is_file() && folder.join("deploy/compose.yml").is_file());
-    beside.unwrap_or(source).to_path_buf()
+    let real = program.and_then(|program| program.canonicalize().ok());
+    let above = real.as_deref().and_then(Path::parent).and_then(Path::parent);
+    above.filter(|folder| folder.join("worker").join(WORKER_FILE).is_file() && folder.join("deploy").join(DEPLOY_FILE).is_file()).unwrap_or(source).to_path_buf()
 }
 
 impl Default for Config {
@@ -689,22 +694,33 @@ mod tests {
     use scratchcrew_testing::Folder;
 
     #[test]
-    fn the_folders_of_a_release_file_lie_beside_the_program_and_those_of_a_build_in_the_source() {
+    fn the_folders_of_a_release_file_lie_beside_the_folder_of_the_program_and_those_of_a_build_in_the_source() {
         let root = Folder::new("scratchcrew-config");
         let source = root.0.join("source");
+        let release = root.0.canonicalize().unwrap().join("release");
         root.file("release/worker/prompts/roles.toml", "");
         root.file("release/deploy/compose.yml", "");
-        assert_eq!(shipped_for(Some(&root.file("release/scratchcrew", "")), &source), root.0.join("release"));
+        let program = root.file("release/bin/scratchcrew", "");
+        assert_eq!(shipped_for(Some(&program), &source), release);
+        // A link in a folder of the PATH leads to the same folders.
+        std::fs::create_dir_all(root.0.join("path")).unwrap();
+        std::os::unix::fs::symlink(&program, root.0.join("path/scratchcrew")).unwrap();
+        assert_eq!(shipped_for(Some(&root.0.join("path/scratchcrew")), &source), release);
         // The folder of a build holds no such folders, and half a set does not count.
         assert_eq!(shipped_for(Some(&root.file("build/target/release/scratchcrew", "")), &source), source);
         root.file("half/worker/prompts/roles.toml", "");
-        assert_eq!(shipped_for(Some(&root.file("half/scratchcrew", "")), &source), source);
+        assert_eq!(shipped_for(Some(&root.file("half/bin/scratchcrew", "")), &source), source);
         root.file("other/deploy/compose.yml", "");
-        assert_eq!(shipped_for(Some(&root.file("other/scratchcrew", "")), &source), source);
+        assert_eq!(shipped_for(Some(&root.file("other/bin/scratchcrew", "")), &source), source);
+        // A program that lies beside the folders and not in `bin`, a copy of the program alone,
+        // a program that is gone, and none.
+        assert_eq!(shipped_for(Some(&root.file("release/scratchcrew", "")), &source), source);
+        assert_eq!(shipped_for(Some(&root.file("alone/bin/scratchcrew", "")), &source), source);
+        assert_eq!(shipped_for(Some(&root.0.join("gone/bin/scratchcrew")), &source), source);
         assert_eq!(shipped_for(None, &source), source);
         // The program of this test is a build, so its folders are those of the source.
         let config = Config::default();
-        assert!(config.worker_dir.join("prompts/roles.toml").is_file() && config.deploy_dir.join("compose.yml").is_file());
+        assert!(config.worker_dir.join(WORKER_FILE).is_file() && config.deploy_dir.join(DEPLOY_FILE).is_file());
     }
 
     #[test]

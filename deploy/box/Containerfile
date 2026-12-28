@@ -2,8 +2,6 @@
 # build and start it.
 FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc git-core && dnf clean all
-# scratchcrew finds its prompts and scripts beside the folder where it was built, so both stages
-# use the same path.
 COPY app /opt/scratchcrew/app
 COPY worker /opt/scratchcrew/worker
 COPY --from=crewhand Cargo.toml Cargo.lock /opt/crewhand/
@@ -20,7 +18,8 @@ RUN dnf -y install bubblewrap passt podman podman-compose fuse-overlayfs git-cor
 RUN useradd --create-home --uid 1000 dev && \
     printf 'dev:1:999\ndev:1001:64535\n' | tee /etc/subuid >/etc/subgid && \
     install -d -o dev -g dev -m 700 /run/user/1000
-COPY --from=build --chown=dev:dev /opt/scratchcrew/app/target/release/scratchcrew /opt/scratchcrew/app/target/release/scratchcrew
+# scratchcrew takes its prompts, scripts and container files from the folders beside its folder `bin`.
+COPY --from=build --chown=dev:dev /opt/scratchcrew/app/target/release/scratchcrew /opt/scratchcrew/bin/scratchcrew
 COPY --from=build /opt/crewhand/out/bin/crewhand /usr/local/bin/crewhand
 COPY --chown=dev:dev worker /opt/scratchcrew/worker
 COPY --chown=dev:dev skills /opt/scratchcrew/skills
@@ -28,7 +27,7 @@ COPY --chown=dev:dev examples /opt/scratchcrew/examples
 # "scratchcrew up" writes a file into this folder.
 COPY --chown=dev:dev deploy /opt/scratchcrew/deploy
 # An image layer can lose the file capabilities that rootless podman needs.
-RUN ln -s /opt/scratchcrew/app/target/release/scratchcrew /usr/local/bin/scratchcrew && \
+RUN ln -s /opt/scratchcrew/bin/scratchcrew /usr/local/bin/scratchcrew && \
     setcap cap_setuid=ep /usr/bin/newuidmap && setcap cap_setgid=ep /usr/bin/newgidmap
 USER dev
 ENV XDG_RUNTIME_DIR=/run/user/1000

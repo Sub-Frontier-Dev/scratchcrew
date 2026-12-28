@@ -129,6 +129,20 @@ fn settings_check(path: &Path, exists: bool, loaded: &Result<(), String>) -> Che
     }
 }
 
+/// The folders that scratchcrew ships with. Without the files of the workers no worker starts.
+/// Without the files of the containers `scratchcrew up` starts nothing.
+fn shipped_folders(config: &Config) -> Vec<Check> {
+    use scratchcrew_config::config::{DEPLOY_FILE, WORKER_FILE};
+    let check = |level: Level, name: &str, setting: &str, folder: &Path, file: &str| match folder.join(file).is_file() {
+        true => Check::ok(name, folder.display().to_string()),
+        false => {
+            let fix = format!("Keep the program in the folder that it came in, or set {setting} in the settings file.");
+            Check::new(level, name, format!("{} has no file {file}. {fix}", folder.display()))
+        }
+    };
+    vec![check(Level::Fail, "worker files", "worker_dir", &config.worker_dir, WORKER_FILE), check(Level::Warn, "container files", "deploy_dir", &config.deploy_dir, DEPLOY_FILE)]
+}
+
 /// A program that must exist, with the line of its `--version`. `level` is what a missing program
 /// counts as.
 fn program_check(level: Level, name: &str, run: &Run, fix: &str) -> Check {
@@ -423,6 +437,7 @@ async fn programs(report: &mut Report, config: Option<&Config>) {
 }
 
 async fn with_settings(report: &mut Report, config: &Config) {
+    report.add_all(shipped_folders(config));
     match scratchcrew_setup::index(config) {
         Ok(indexer) => {
             let found = tokio::task::block_in_place(|| program::check(&indexer.tool));
@@ -493,6 +508,19 @@ mod tests {
         assert_eq!(line(&Check::ok("git", "git version 2.43.0")), "ok   git                 git version 2.43.0");
         assert!(line(&Check::warn("podman", "x")).starts_with("warn podman"));
         assert!(line(&Check::fail("crewhand", "x")).starts_with("FAIL crewhand"));
+    }
+
+    #[test]
+    fn a_folder_without_its_files_is_named_with_its_setting() {
+        let root = scratchcrew_testing::Folder::new("scratchcrew-doctor");
+        root.file("worker/prompts/roles.toml", "");
+        let config = Config { worker_dir: root.0.join("worker"), deploy_dir: root.0.join("no-deploy"), ..Config::default() };
+        let checks = shipped_folders(&config);
+        assert_eq!(line(&checks[0]), format!("ok   worker files        {}", root.0.join("worker").display()));
+        let fix = "Keep the program in the folder that it came in, or set deploy_dir in the settings file.";
+        assert_eq!(line(&checks[1]), format!("warn container files     {} has no file compose.yml. {fix}", root.0.join("no-deploy").display()));
+        let none = Config { worker_dir: root.0.join("no-worker"), ..config };
+        assert!(line(&shipped_folders(&none)[0]).starts_with("FAIL worker files "), "{}", line(&shipped_folders(&none)[0]));
     }
 
     #[test]

@@ -208,7 +208,7 @@ In `[sandbox]` and `[hooks]`, a path that starts with `~/` starts in your home f
 | `challenge_settle_secs` | `8` | How long scratchcrew waits before it reads a page with a challenge again |
 | `search_min_interval_ms` | `1500` | The shortest time between two searches |
 | `notify` | `true` | Show a desktop notice when a person must solve a challenge |
-| `deploy_dir`, `worker_dir` | the folders `deploy` and `worker` beside the program of a release file, else those of the source tree that the program was built in | Where the files of the containers and the files of the workers are. If you move these folders, set them. |
+| `deploy_dir`, `worker_dir` | the folders `deploy` and `worker` of a release file or of the container image, else those of the source tree that the program was built in | Where the files of the containers and the files of the workers are. If you move these folders, set them. |
 
 After you change `gpu`, `spoof_webgl`, `browser_sandbox` or `site_isolation`, run `scratchcrew up` again. After you change another setting of this table, restart `scratchcrew serve`.
 

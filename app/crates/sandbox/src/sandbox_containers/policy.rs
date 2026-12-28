@@ -94,11 +94,28 @@ pub fn route(method: &str, target: &str) -> Route {
         ["play" | "kube", ..] if changes => Route::Refuse("pods from kube files have no owner"),
         ["system", "prune"] => Route::Refuse("a prune of all kinds removes the things of other workers too. Prune containers, volumes or networks one kind at a time"),
         ["pods", "prune"] => Route::Refuse("a prune of pods takes no filter, so it removes the pods of other workers too. Remove your pods by name"),
+        ["images", "prune"] if !names_a_label(target) => {
+            Route::Refuse("a prune of images without a label removes the images of other workers and of the user too. Remove your images by name, or prune the images of one label")
+        }
+        ["build", "prune"] => Route::Refuse("a prune of the build cache removes the cache of other workers and of the user too"),
         [kind, "prune"] => Kind::of(kind).map_or(Route::Pass, Route::Prune),
         [kind, "create"] if changes => Kind::of(kind).map_or(Route::Pass, |kind| Route::Create { kind, libpod }),
         [kind @ ("containers" | "pods"), id, "start" | "restart"] if method == "POST" => Kind::of(kind).map_or(Route::Pass, |kind| Route::Start { kind, id: id.to_string() }),
         [kind, id, ..] if changes => Kind::of(kind).map_or(Route::Pass, |kind| Route::Owned { kind, id: id.to_string() }),
         _ => Route::Pass,
+    }
+}
+
+/// True if the filters of the prune in `target` hold a label, so that it removes only the things
+/// with that label. The cleanup of a test library works this way.
+fn names_a_label(target: &str) -> bool {
+    let query = target.split_once('?').map_or("", |(_, query)| query);
+    let given = url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "filters").map(|(_, value)| value.into_owned());
+    let Some(Ok(Value::Object(filters))) = given.as_deref().map(serde_json::from_str::<Value>) else { return false };
+    match filters.get("label") {
+        Some(Value::Array(labels)) => !labels.is_empty(),
+        Some(Value::Object(labels)) => !labels.is_empty(),
+        _ => false,
     }
 }
 
@@ -357,8 +374,26 @@ mod tests {
         assert_eq!(route("POST", "/v1.41/containers/prune?filters=x"), Route::Prune(Kind::Container));
         assert_eq!(route("POST", "/v5.0.0/libpod/volumes/prune"), Route::Prune(Kind::Volume));
         assert_eq!(route("POST", "/networks/prune"), Route::Prune(Kind::Network));
-        for refused in [("POST", "/libpod/system/prune"), ("POST", "/system/prune"), ("POST", "/libpod/pods/prune"), ("DELETE", "/libpod/play/kube")] {
+        let refused_calls = [
+            ("POST", "/libpod/system/prune"),
+            ("POST", "/system/prune"),
+            ("POST", "/libpod/pods/prune"),
+            ("DELETE", "/libpod/play/kube"),
+            ("POST", "/v1.41/images/prune?filters=x"),
+            ("POST", "/v1.41/images/prune?filters=%7B%22dangling%22%3A%5B%22false%22%5D%7D"),
+            ("POST", "/v1.41/images/prune?filters=%7B%22label%22%3A%5B%5D%7D"),
+            ("POST", "/v5.0.0/libpod/images/prune"),
+            ("POST", "/build/prune"),
+            ("POST", "/v1.41/build/prune?filters=%7B%22label%22%3A%5B%22a%3Db%22%5D%7D"),
+        ];
+        for refused in refused_calls {
             assert!(matches!(route(refused.0, refused.1), Route::Refuse(_)), "{refused:?}");
+        }
+        // A prune of the images of one label passes, in both forms of the filters: the cleanup of a
+        // test library removes its own images this way.
+        for labels in ["%7B%22label%22%3A%5B%22org.example.session%3Dabc%22%5D%7D", "%7B%22label%22%3A%7B%22org.example.session%3Dabc%22%3Atrue%7D%7D"] {
+            assert_eq!(route("POST", &format!("/v1.41/images/prune?filters={labels}")), Route::Pass, "{labels}");
+            assert_eq!(route("POST", &format!("/v5.0.0/libpod/images/prune?filters={labels}")), Route::Pass, "{labels}");
         }
         for passed in [
             ("GET", "/v1.41/containers/json?all=1"),

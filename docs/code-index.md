@@ -47,7 +47,7 @@ A worker works in a new work tree. Its files are the files of your checkout, whi
 
 The worker reads the graph of your checkout while both folders hold the same files. scratchcrew compares the two folders with git before and after each answer. An answer names the files of the work tree, never those of your checkout. After the worker changes a file, or after your checkout changes, the next lookup builds the graph of the work tree and answers from it. If that build takes longer than a lookup can wait, the answer says that the index is still being built. That is another answer than "nothing found".
 
-The list of libraries comes from an earlier index of the repository, which scratchcrew made for the same build files with the same providers. If a build file in the work tree changes, scratchcrew builds the list again.
+The list of libraries comes from an earlier index of the repository, which scratchcrew made for the same build files with the same providers. If a build file in the work tree changes, scratchcrew builds the list again. It also builds the list for each work tree if `composer.lock` does not say which content a PHP package has, such as a package from a folder outside of the repository. Another work tree can then have other code of that package.
 
 If the graph of your checkout is older than its files, the first start builds it again, and the starts beside it wait for that one build. If a whole build of the index of your checkout runs, such as `scratchcrew index`, a start does not wait for it. It builds its own graph.
 
@@ -242,7 +242,6 @@ A worker cannot read the code index of another repository. It sees the index of 
 - In TypeScript type files, the methods of an interface are not separate entries. To see them, find the interface, then search its text.
 - Decompiled files and the signature files of Java and Kotlin show no comments.
 - The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.
-- A worker can take over the list of libraries of another work tree with the same build files. A PHP package from a folder outside of the repository, or from a server on your computer, can have no checksum in `composer.lock`. Two work trees with the same lock file can then hold different code of it, and the worker sees the code of the other work tree. A new build of the index in the work tree of the worker corrects this.
 - If the vendor folder of a PHP project has another name than `vendor`, each `composer install` looks like a change of the build files. The index is then built again, and a work tree without the installed packages builds its own list.
 - A PHP package that Composer installs from a folder of the repository is not in the list of libraries, because the index has its code from the repository.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.

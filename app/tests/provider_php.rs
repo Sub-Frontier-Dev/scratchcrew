@@ -282,19 +282,22 @@ fn a_project_whose_vendor_folder_is_its_own_or_one_above_it_stays_a_project() {
 #[test]
 fn installed_signature_files_of_a_branch_or_a_fork_name_their_commit() {
     let stubs = "jetbrains/phpstorm-stubs";
-    let version = |mut package: Value| {
+    let standard = |mut package: Value| {
         let bed = Bed::new();
         bed.json("composer.json", &json!({"require": {"php": "^8.1"}, "require-dev": {stubs: "*"}}));
         bed.json("composer.lock", &json!({"packages-dev": [package.clone()]}));
         package["install-path"] = "../jetbrains/phpstorm-stubs".into();
         bed.json("vendor/composer/installed.json", &json!({"packages": [package]}));
         bed.tree.file("vendor/jetbrains/phpstorm-stubs/Core/Core.php", "<?php");
-        bed.call("list", &[]).one("std")["version"].as_str().unwrap().to_string()
+        bed.call("list", &[]).one("std").clone()
     };
+    let version = |package: Value| standard(package)["version"].as_str().unwrap().to_string();
     assert_eq!(version(listed(stubs, "v2025.3", &site(stubs, "aa"))), "8.1-stubs-2025.3");
     assert_eq!(version(listed(stubs, "dev-master", &site(stubs, "aa"))), "8.1-stubs-dev-master#aaaaaaaaaaaa");
     assert_eq!(version(listed(stubs, "dev-master", &site(stubs, "bb"))), "8.1-stubs-dev-master#bbbbbbbbbbbb");
     assert_eq!(version(json!({"name": stubs, "version": "v2025.3", "dist": site("fork/stubs", "cc")})), "8.1-stubs-2025.3#cccccccccccc");
+    let local = standard(json!({"name": stubs, "version": "v2025.3", "dist": {"type": "path", "url": "../stubs"}}));
+    assert_eq!((&local["of_tree"], standard(listed(stubs, "v2025.3", &site(stubs, "aa"))).get("of_tree")), (&json!(true), None));
 }
 
 #[test]

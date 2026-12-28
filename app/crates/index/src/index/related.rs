@@ -38,14 +38,15 @@ pub fn running(file: &Path) -> bool {
 
 /// The name of what a background job finds for a catalog. The same direct libraries in the same
 /// repository share it, so a new work tree of a worker finds it ready. A library whose content
-/// belongs to one work tree counts too, also an indirect one, which can have no project.
+/// belongs to one work tree counts too, also an indirect one, which can have no project. So do the
+/// rules of the providers, which also decide the versions of the related libraries.
 pub fn key(catalog: &Catalog) -> String {
     let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
     let direct = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.clone());
     let of_tree = catalog.libraries.iter().filter(|e| e.of_tree).map(|e| format!("{} {} {}", e.ecosystem, e.name, e.version));
     let mut parts: Vec<String> = direct.chain(of_tree).collect();
     parts.sort_unstable();
-    format!("{:016x}", hash(format!("{}\n{}", home.display(), parts.join("\n")).as_bytes()))
+    format!("{:016x}", hash(format!("{}\n{}\n{}", home.display(), provider::RULES, parts.join("\n")).as_bytes()))
 }
 
 /// Take one library of each direct library in turn, so that a limit does not leave out

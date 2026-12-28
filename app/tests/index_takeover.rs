@@ -559,3 +559,35 @@ async fn a_local_npm_package_of_one_work_tree_does_not_reach_another_one() {
         }
     }
 }
+
+/// The file with the list of libraries of a work tree.
+fn list_of(indexer: &Indexer, tree: &Path) -> PathBuf {
+    let files = std::fs::read_dir(indexer.layout().repos()).unwrap().map(|entry| entry.unwrap().path());
+    let of = |file: &PathBuf| serde_json::from_str::<Value>(&std::fs::read_to_string(file).unwrap()).unwrap()["root"] == tree.to_str().unwrap();
+    files.into_iter().find(of).unwrap()
+}
+
+/// A list of an older scratchcrew gives a local package the plain version and does not say that it belongs
+/// to its work tree. Its key names no rules of the providers.
+#[tokio::test]
+async fn a_list_that_older_rules_made_is_taken_over_by_no_work_tree() {
+    let bed = npm("file:dist/lib.tgz");
+    let indexer = bed.indexer(None);
+    npm_install(&bed.repo, "the checkout");
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let file = list_of(&indexer, &bed.repo);
+    let mut list: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let key: Vec<String> = list["build_files"].as_str().unwrap().split('-').map(String::from).collect();
+    list["build_files"] = format!("{}-{}", key[0], key[key.len() - 1]).into();
+    for library in list["libraries"].as_array_mut().unwrap() {
+        library.as_object_mut().unwrap().remove("of_tree");
+    }
+
+    let tree = bed.tree("coder-1", "HEAD");
+    for (folder, code) in [(&tree, None), (&bed.repo, Some("// made by the checkout\n"))] {
+        std::fs::write(&file, list.to_string()).unwrap();
+        assert_eq!(indexer.start(folder, None).await.unwrap().1.libraries, Origin::Built, "{}", folder.display());
+        assert_eq!(held_file(&bed, &indexer, folder, "lib", "lib.js").as_deref(), code);
+        std::fs::remove_file(list_of(&indexer, folder)).unwrap();
+    }
+}

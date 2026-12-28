@@ -108,12 +108,15 @@ pub fn import_line(entry: &Entry, file: &str, name: &str) -> Option<String> {
     let folders: Vec<&str> = parts.into_iter().skip(entry.import_skip).collect();
     let stem = leaf.split('.').next().unwrap_or(leaf);
     let mut module = folders.clone();
-    // Lua finds a folder only through its file `init.lua`.
-    let of_folder: &[&str] = if leaf.ends_with(".lua") { &["init"] } else { &["mod", "lib", "__init__", "index"] };
-    if !of_folder.contains(&stem) {
+    // The form can name the only file that stands for its folder, as in `{module=init}`.
+    let own = form.split_once("{module=").and_then(|(before, rest)| Some((before, rest.split_once('}')?)));
+    let (mut line, is_of_folder) = match own {
+        Some((before, (file, after))) => (format!("{before}{{module}}{after}"), stem == file),
+        None => (form.to_string(), ["mod", "lib", "__init__", "index"].contains(&stem)),
+    };
+    if !is_of_folder {
         module.push(stem);
     }
-    let mut line = form.to_string();
     for (mark, list) in [("folder", &folders), ("module", &module)] {
         for (end, separator) in [("::", "::"), ("/", "/"), ("\\", "\\"), ("", ".")] {
             line = line.replace(&format!("{{{mark}{end}}}"), &list.join(separator));
@@ -637,12 +640,13 @@ mod tests {
         let php = entry(r"use Acme\{folder\}\{name};", 1);
         assert_eq!(import_line(&php, "src/Log/Handler/Stream.php", "Stream").unwrap(), r"use Acme\Log\Handler\Stream;");
         assert_eq!(import_line(&php, "src/Logger.php", "Logger").unwrap(), r"use Acme\Logger;");
-        let lua = entry("require(\"{module}\")", 0);
+        let lua = entry("require(\"{module=init}\")", 0);
         for (file, line) in
             [("pl/init.lua", "require(\"pl\")"), ("socket/http.lua", "require(\"socket.http\")"), ("app/lib.lua", "require(\"app.lib\")"), ("index.lua", "require(\"index\")")]
         {
             assert_eq!(import_line(&lua, file, "X").unwrap(), line);
         }
+        assert_eq!(import_line(&entry("use {module=init", 0), "a/init.lua", "X").unwrap(), "use {module=init", "a mark without its end stays");
         assert!(import_line(&Entry::default(), "a/B.java", "B").is_none());
     }
 

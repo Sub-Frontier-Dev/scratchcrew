@@ -261,7 +261,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - Copies of source repositories stay until you run `scratchcrew clean`.
 - For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
-- The `go`, `dotnet`, `php`, `lua`, `ruby` and `c` providers ran only on small sample projects.
+- The `go`, `dotnet`, `php`, `lua` and `c` providers ran only on small sample projects.
 - Ruby code can define methods while it runs. Rails does this for the columns and relations of a model. The graph holds only what the code writes down, so such a method is in no graph.
 
 ## Turn it off

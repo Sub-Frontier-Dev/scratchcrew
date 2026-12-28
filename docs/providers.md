@@ -48,32 +48,34 @@ A rockspec, a lock file and the manifest of an installed rock are Lua code. The 
 
 The provider looks for a rockspec or a `luarocks.lock` in the repository. In the top folder, it also knows a project by the folder of installed rocks, by the settings folder `.luarocks` or by the file `.luarc.json` of the Lua language server. A rockspec in a subfolder also uses the installed rocks and the settings of the folders above it in the repository, and the nearest ones count first. A repository that only has Lua files gets no entry, because nothing in it says where its modules come from.
 
-With a lock file, the list has the rocks of that file, and those that only the rockspec names, such as rocks for tests. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks` or `/usr/local`. It does not list other rocks from there, because they can belong to another project.
+With a lock file, the list has the rocks of that file, and those that only the rockspec names, such as rocks for tests. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks`, `/usr/local` or `/usr`. It does not list other rocks from there, because they can belong to another project.
+
+Many distributions install Lua modules without the files of LuaRocks, so nothing says which rock a module belongs to. If a rock of the project is not installed as a rock, the list has all these modules as one library, `modules-of-usr` for the folder `/usr/share/lua` and `modules-of-usr-local` for `/usr/local/share/lua`.
 
 `luarocks make` installs the code of a folder under the version of its rockspec, so two work trees can have different code of `helper 1.0-1`. The list adds a mark of the installed Lua files to the version of each installed rock, and the index then keeps both. The same holds for a version in development from luarocks.org, such as `scm-1`, whose author can upload new code under the same version.
 
-A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org, or their code in an archive that scratchcrew cannot read. The answer then names the repository that has the code, and you can index that one as a source.
+A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org. Their code then comes from the address in the rockspec, which is a Git repository or a file. The provider does not run the rockspec, which is a Lua program. It works out an address that depends only on constant values of the file. If it cannot get the code, the answer gives the reason and the address.
 
 Luau, the language of Roblox, has another package system. The provider does not cover it.
 
 ## Ruby
 
-A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library. The provider asks the installed Ruby where its library and its gems are. For this question, Ruby loads no gem.
+A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library. The provider asks the installed Ruby where its library and its gems are. For this question, Ruby loads no gem. JRuby works in the same way, and a gem that has a build for Java comes in that build.
 
 The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps.
 
 A build of the index gets each direct gem of rubygems.org from there into the cache of `scratchcrew`, unless it is in a gem folder that no command of the project writes. So a new work tree has its gems in the index before `bundle install`. This installs nothing, and your project does not see these files. An indirect gem comes only if a command of the project installed it, or on request.
 
-A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. A gem in a folder outside of the repository is in the list without sources. If a gem is a part of the repository, it is no library, because the index has its code already.
+A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. A direct gem of another server comes from the server that the lock file names. If the lock file names several servers for it, it needs the checksum of the gem too. If the server does not give the gem, the list has the reason, and the gem has no sources until `bundle install` brings it. This also holds for each gem of a Git repository. A gem in a folder outside of the repository is in the list without sources. If a gem is a part of the repository, it is no library, because the index has its code already.
 
-A plain version, such as `1.2.0`, stands for the content that rubygems.org has. Each other gem has a mark after its version, such as `1.2.0#0a1b2c3d4e5f`, so two projects with other code under one name and version do not read the code of each other. The mark is the start of the revision for a gem of a Git repository, else a number of the place that the gem comes from. The mark also stands for the work tree if nothing says which content a gem has. This holds for a gem in a folder, a gem of another gem server, and a gem in a folder that commands of the project write, if the provider did not get it from rubygems.org.
+A plain version, such as `1.2.0`, stands for the content that rubygems.org has. Each other gem has a mark after its version, such as `1.2.0#0a1b2c3d4e5f`, so two projects with other code under one name and version do not read the code of each other. The mark is the start of the revision for a gem of a Git repository, else the start of its checksum in the lock file, else a number of the place that the gem comes from. The mark also stands for the work tree if nothing says which content a gem has. This holds for a gem in a folder, a gem of another gem server without a checksum in the lock file, and a gem in a folder that commands of the project write, if the provider did not get it from rubygems.org.
 
 The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
 
 The standard library of Ruby comes in two parts:
 
 - `ruby-std` has the Ruby files that come with Ruby.
-- `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own. Without the gem, there is no `ruby-core`.
+- `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own, and JRuby does not have it. A build of the index then gets the gem from rubygems.org.
 
 ## C and C++
 
@@ -225,6 +227,8 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `SCRATCHCREW_PACKAGIST_URL` | `https://repo.packagist.org` |
 | `SCRATCHCREW_LUAROCKS_URL` | `https://luarocks.org` |
 | `SCRATCHCREW_RUBYGEMS_URL` | `https://rubygems.org` |
+
+Some addresses come from a file of a project or of a package, such as a gem server in `Gemfile.lock` or the repository in a rockspec. The built-in providers follow such an address only if it leads to a public host, also after a redirect. `scratchcrew` gives each provider the variable `SCRATCHCREW_ALLOW_HOSTS`, a JSON list of the hosts of the setting [`allow_hosts`](configuration.md), and these hosts count as well. So a server in your own network needs an entry there.
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 

@@ -200,7 +200,7 @@ In `[sandbox]` and `[hooks]`, a path that starts with `~/` starts in your home f
 | `spoof_webgl` | `false` | Report a fixed Intel graphics card to web pages |
 | `browser_sandbox` | `true` | Keep the sandbox of Chromium. `false` removes a safety wall. |
 | `site_isolation` | `true` | Keep each site in its own browser process. `false` removes a safety wall. |
-| `allow_hosts` | `[]` | Private or local hosts that agents can open, as `"host"` or `"host:port"`. The code index can then get packages from [a private Composer server](providers.md#private-composer-servers) there. |
+| `allow_hosts` | `[]` | Private or local hosts that agents can open, as `"host"` or `"host:port"`. The code index can then also get packages from them if a build file names them. |
 | `browsers` | two browsers | The list of browsers, each with the addresses `mcp` and `viewer`. Your list replaces the default, so name all browsers. `[]` starts none. |
 | `lease_idle_secs` | `300` | An idle browser goes to the next agent after this time |
 | `lease_wait_secs` | `90` | How long an agent waits for a free browser |

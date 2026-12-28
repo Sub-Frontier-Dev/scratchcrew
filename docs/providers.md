@@ -45,9 +45,11 @@ Luau, the language of Roblox, has another package system. The provider does not 
 
 ## Ruby
 
-A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also installs nothing. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library.
+A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library.
 
-The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps. A gem that is not there is in the list without sources. `bundle install` brings it. If a gem is a part of the repository, it is no library, because the index has its code already.
+The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps. If a direct gem is not there, a build of the index gets its files from rubygems.org into the cache of `scratchcrew`. This installs nothing, and your project does not see these files. An indirect gem comes only on request.
+
+A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. It stays in the list without sources until `bundle install` brings it. If a gem is a part of the repository, it is no library, because the index has its code already.
 
 The index gets the Ruby files of a gem and no C code, also for a gem with a compiled extension. It leaves out the tests of a gem.
 

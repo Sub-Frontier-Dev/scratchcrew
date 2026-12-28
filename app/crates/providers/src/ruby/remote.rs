@@ -42,18 +42,24 @@ fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf) {
     (folder.join(version), folder.join(format!("{version}.json")))
 }
 
-/// The version and the folder of a gem from the gem server.
-pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<(String, PathBuf)> {
-    if let Some(version) = version {
-        let (files, about) = place(at, name, version);
-        if files.is_dir() && about.is_file() {
-            return Ok((version.to_string(), files));
-        }
+/// The gem server of the calls that download.
+pub(super) fn server() -> Address {
+    Address::new(&set("SCRATCHCREW_RUBYGEMS_URL").unwrap_or(PUBLIC.into()))
+}
+
+/// The folder of a gem that an earlier call got.
+pub(super) fn held(at: &Place, name: &str, version: &str) -> Option<PathBuf> {
+    let (files, about) = place(at, name, version);
+    (files.is_dir() && about.is_file()).then_some(files)
+}
+
+/// The version and the folder of a gem from the gem server. None if the server has no such gem.
+pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Option<(String, PathBuf)>> {
+    if let Some((version, files)) = version.and_then(|version| Some((version, held(at, name, version)?))) {
+        return Ok(Some((version.to_string(), files)));
     }
-    let server = Address::new(&set("SCRATCHCREW_RUBYGEMS_URL").unwrap_or(PUBLIC.into()));
-    let Some(release) = ask(&server, name, version)? else {
-        bail!("{}", format!("{server} has no gem {name} {}", version.unwrap_or_default()).trim());
-    };
+    let server = server();
+    let Some(release) = ask(&server, name, version)? else { return Ok(None) };
     if !is_part(&release.version) || !is_part(&release.platform) {
         bail!("{server} gives {name} a version that is no version");
     }
@@ -77,7 +83,7 @@ pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<(St
             eprintln!("cannot remove the download of {full}: {e}");
         }
     }
-    Ok((release.version, files))
+    Ok(Some((release.version, files)))
 }
 
 /// The origin of a gem that [`fetch`] got.

@@ -254,6 +254,12 @@ struct YarnScope {
     npm_registry_server: Option<String>,
 }
 
+/// The reference of a package in the state of Yarn as the lock file has it. Yarn puts `virtual:HASH#`
+/// before that of a package with peers, one for each set of peers.
+fn without_peers(reference: &str) -> &str {
+    reference.strip_prefix("virtual:").and_then(|rest| rest.split_once('#')).map_or(reference, |(_, own)| own)
+}
+
 fn yarn(root: &Path) -> Option<Vec<Known>> {
     let state: BTreeMap<String, YarnPackage> = yaml(&root.join("node_modules").join(YARN_STATE))?;
     let lock: BTreeMap<String, YarnPackage> = yaml(&root.join("yarn.lock")).unwrap_or_default();
@@ -262,11 +268,11 @@ fn yarn(root: &Path) -> Option<Vec<Known>> {
     let scopes = settings.npm_scopes.into_iter().filter_map(|(scope, of)| Some((format!("@{scope}"), of.npm_registry_server?)));
     let registries = Registries { default: settings.npm_registry_server, scopes: scopes.collect() };
     let known = |(resolution, package): (&String, &YarnPackage)| {
-        let (name, reference) = split(resolution)?;
+        let (name, reference) = split(resolution).map(|(name, reference)| (name, without_peers(reference)))?;
         let release = reference.strip_prefix("npm:").filter(|version| !version.contains("::"));
         let source = match release {
             Some(_) if is_public_registry(registries.of(name)) => Source::Release,
-            Some(_) | None => Source::Other { address: reference.into(), content: checksums.get(resolution).cloned() },
+            Some(_) | None => Source::Other { address: reference.into(), content: checksums.get(&format!("{name}@{reference}")).cloned() },
         };
         let known = Known { place: None, name: name.into(), version: None, source };
         Some(package.locations.iter().map(move |place| Known { place: Some(place.clone()), ..known.clone() }).collect::<Vec<_>>())

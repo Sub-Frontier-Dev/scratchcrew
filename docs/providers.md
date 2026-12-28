@@ -35,7 +35,7 @@ The provider looks for a rockspec or a `luarocks.lock` in the repository. In the
 
 With a lock file, the list has exactly the rocks of that file. Without one, it has the rocks that LuaRocks installed into a folder of the project, such as `lua_modules`, and those that the rockspec names. The provider also finds a rock that the rockspec or the lock file names in `~/.luarocks` or `/usr/local`. It does not list other rocks from there, because they can belong to another project.
 
-`luarocks make` installs the code of a folder under the version of its rockspec, so two work trees can have different code of `helper 1.0-1`. The list adds a mark of the installed Lua files to the version of each installed rock, and the index then keeps both.
+`luarocks make` installs the code of a folder under the version of its rockspec, so two work trees can have different code of `helper 1.0-1`. The list adds a mark of the installed Lua files to the version of each installed rock, and the index then keeps both. The same holds for a version in development from luarocks.org, such as `scm-1`, whose author can upload new code under the same version.
 
 A rock with only compiled modules has no Lua code in the list. `scratchcrew index --library NAME` gets its C code from its source rock. Some rocks have only a rockspec on luarocks.org. The answer then names the repository that has the code, and you can index that one as a source.
 

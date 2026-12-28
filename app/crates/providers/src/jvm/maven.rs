@@ -18,28 +18,23 @@ const CENTRAL: &str = "https://repo1.maven.org/maven2";
 const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";
 const PLUGINS: &str = "https://plugins.gradle.org/m2";
 
-/// The place of a file of a library below the root of a repository.
+/// The place of a file of a library below the root of a repository. A snapshot with a time stamp
+/// as its version, such as `1.0-20240101.120000-1`, lies in the folder of `1.0-SNAPSHOT`.
 pub(crate) fn path(root: &Path, at: &Coordinate, end: &str) -> PathBuf {
-    root.join(at.group.replace('.', "/")).join(&at.artifact).join(&at.version).join(format!("{}-{}{end}", at.artifact, at.version))
+    static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d{8}\.\d{6}-\d+$").expect("the pattern is valid"));
+    let folder = STAMP.replace(&at.version, "-SNAPSHOT");
+    root.join(at.group.replace('.', "/")).join(&at.artifact).join(folder.as_ref()).join(format!("{}-{}{end}", at.artifact, at.version))
 }
 
 /// The local repository of Maven: `SCRATCHCREW_M2`, else the last `-Dmaven.repo.local` in `MAVEN_ARGS`,
 /// which Maven reads and scratchcrew adds for the build tools of workers, else `~/.m2/repository`.
 pub(crate) fn store() -> Result<PathBuf> {
-    match named_store() {
-        Some(folder) => Ok(folder),
-        None => Ok(scratchcrew_base::paths::home()?.join(".m2/repository")),
-    }
-}
-
-/// The local repository that `SCRATCHCREW_M2` or `MAVEN_ARGS` names. None leaves the choice to
-/// Maven and its settings.
-pub(crate) fn named_store() -> Option<PathBuf> {
     if let Some(folder) = set("SCRATCHCREW_M2") {
-        return Some(folder.into());
+        return Ok(folder.into());
     }
     let arguments = words(&set("MAVEN_ARGS").unwrap_or_default());
-    arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local=")).map(PathBuf::from)
+    let named = arguments.iter().rev().find_map(|a| a.strip_prefix("-Dmaven.repo.local="));
+    Ok(named.map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".m2/repository")))
 }
 
 /// The words of a line as a shell splits them, with quotes.
@@ -318,6 +313,16 @@ pub(crate) fn plugin(places: &mut Repositories, id: &str, version: Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_with_a_time_stamp_lies_in_the_folder_of_its_snapshot_version() {
+        let at = |version: &str| Coordinate::new("io.demo", "core", version).unwrap();
+        let file = |version: &str, end: &str| path(Path::new("/r"), &at(version), end).display().to_string();
+        assert_eq!(file("1.2", ".jar"), "/r/io/demo/core/1.2/core-1.2.jar");
+        assert_eq!(file("1.0-SNAPSHOT", "-sources.jar"), "/r/io/demo/core/1.0-SNAPSHOT/core-1.0-SNAPSHOT-sources.jar");
+        assert_eq!(file("1.0-20240101.120000-1", ".jar"), "/r/io/demo/core/1.0-SNAPSHOT/core-1.0-20240101.120000-1.jar");
+        assert_eq!(file("2.0-20240101", ".pom"), "/r/io/demo/core/2.0-20240101/core-2.0-20240101.pom", "a date alone is a release");
+    }
 
     #[test]
     fn a_release_candidate_is_no_stable_version() {

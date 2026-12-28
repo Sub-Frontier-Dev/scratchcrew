@@ -13,6 +13,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
+use super::exact::{Exact, hash, is_digest, mark};
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, at_version, files, is_word, numbers, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -24,10 +25,6 @@ const SKIP: [&str; 3] = ["vendor", "node_modules", "target"];
 const STUBS: &str = "jetbrains/phpstorm-stubs";
 /// The folder of [`STUBS`] with hints that only an editor uses.
 const HINTS: &str = "meta";
-/// The most characters of a commit or a checksum in a version or in the name of a folder.
-const MARK: usize = 12;
-/// The digits of a SHA-1, which Git and Composer use. A commit or a checksum has at least as many.
-const DIGITS: usize = 40;
 /// Composer writes this address into its files for each package that Packagist gave.
 const PACKAGIST: &str = "https://packagist.org/downloads/";
 
@@ -42,10 +39,6 @@ fn is_name(name: &str) -> bool {
 
 fn same_version(one: &str, other: &str) -> bool {
     one.trim_start_matches('v') == other.trim_start_matches('v')
-}
-
-fn mark(text: &str) -> String {
-    text.chars().filter(char::is_ascii_alphanumeric).take(MARK).collect()
 }
 
 /// Names with their version constraints.
@@ -139,23 +132,8 @@ impl Code {
     /// The checksum or the commit, which names the content. The reference can also be any word that a
     /// `composer.json` gives, and for a folder it is only a hash of the `composer.json` in it.
     fn content(&self) -> Option<&str> {
-        let names_content = |text: &&String| self.kind != "path" && text.len() >= DIGITS && text.chars().all(|c| c.is_ascii_hexdigit());
+        let names_content = |text: &&String| self.kind != "path" && is_digest(text);
         self.shasum.iter().chain(&self.reference).find(names_content).map(String::as_str)
-    }
-}
-
-/// A version that names one content.
-#[derive(PartialEq)]
-struct Exact {
-    version: String,
-    /// Only the work tree tells this content from another one.
-    of_tree: bool,
-}
-
-impl Exact {
-    /// The version of a release of Packagist, which is the same package everywhere.
-    fn release(version: &str) -> Exact {
-        Exact { version: version.into(), of_tree: false }
     }
 }
 
@@ -173,23 +151,14 @@ impl Package {
         self.version.starts_with("dev-") || self.version.ends_with("-dev")
     }
 
-    /// The version as the index names it. The index keeps one copy of each version for all
-    /// repositories, and only a release of Packagist is the same package in each of them. Any other
-    /// package can be a fork, a branch that moves on or a build of one work tree. It gets a mark, in the
-    /// form in which Composer writes a commit: its checksum or commit, else a hash of its address. An
-    /// address that is not the one of a public site means another package in each work tree, so the
-    /// work tree counts too.
+    /// The version as the index names it. Only a release of Packagist is the same package in each
+    /// repository.
     fn exact(&self, tree: &Path) -> Exact {
-        let is_public = |code: &Code| is_public_site(&code.url);
-        if self.notification_url.as_deref() == Some(PACKAGIST) && !self.is_branch() && self.code().is_none_or(is_public) {
+        let code = self.code();
+        if self.notification_url.as_deref() == Some(PACKAGIST) && !self.is_branch() && code.is_none_or(|code| is_public_site(&code.url)) {
             return Exact::release(&self.version);
         }
-        let (content, of_tree) = match (self.code().and_then(Code::content), self.code()) {
-            (Some(content), _) => (content.to_string(), false),
-            (None, Some(code)) if is_public(code) => (hash(&code.url), false),
-            (None, code) => (hash(&format!("{} {}", tree.display(), code.map_or("", |code| &code.url))), true),
-        };
-        Exact { version: format!("{}#{}", self.version, mark(&content)), of_tree }
+        Exact::marked(&self.version, code.and_then(Code::content), code.map_or("", |code| &code.url), tree)
     }
 
     /// True for the same package with the same commit. A commit that only one of them names is a
@@ -335,10 +304,6 @@ fn archives() -> Result<Vec<PathBuf>> {
     let named = set("COMPOSER_CACHE_DIR").map(PathBuf::from).into_iter().chain(set("COMPOSER_HOME").map(|folder| Path::new(&folder).join("cache")));
     let usual = [set("XDG_CACHE_HOME").map_or(home.join(".cache"), PathBuf::from).join("composer"), home.join(".composer/cache")];
     Ok(named.chain(usual).map(|cache| cache.join("files")).collect())
-}
-
-fn hash(text: &str) -> String {
-    registry::hex(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, text.as_bytes()).as_ref())
 }
 
 /// The place of the unpacked archive of a package. The address of an archive names its commit, so two

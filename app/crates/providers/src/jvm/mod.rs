@@ -6,6 +6,7 @@
 
 mod build;
 mod catalog;
+mod content;
 mod maven;
 mod signatures;
 mod toolchain;
@@ -72,23 +73,23 @@ fn signed(library: Library, archive: &Path) -> Library {
     Library { version: format!("{}-signatures", library.version), fetch: Some(archive.display().to_string()), signatures: true, ..library }
 }
 
-/// One library of the last build.
-fn built(artifact: &Artifact, direct: bool, near: Option<&str>) -> Library {
+/// One library of the last build, for the work tree `tree`.
+fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> Result<Library> {
     let library = Library { direct, near: near.map(String::from), ..entry(&artifact.at) };
-    let file = |p: &Option<PathBuf>| p.clone().filter(|p| p.is_file());
+    let file = |p: &Option<PathBuf>| p.as_ref().map(|p| tree.join(p)).filter(|p| p.is_file());
     if let Some(source) = file(&artifact.sources) {
-        return Library { source: Some(source), ..library };
+        return Ok(Library { source: Some(source.clone()), ..content::versioned(library, &artifact.at, &source, tree)? });
     }
-    if let Some(binary) = file(&artifact.binary)
-        && signatures::possible()
-    {
-        return signed(library, &binary);
+    let binary = file(&artifact.binary);
+    let library = binary.iter().try_fold(library, |library, binary| content::versioned(library, &artifact.at, binary, tree))?;
+    if let Some(binary) = binary.filter(|_| signatures::possible()) {
+        return Ok(signed(library, &binary));
     }
     let (missing, download) = match artifact.binary {
         None => ("it has no archive, such as a platform or a library under a new name", None),
         Some(_) => ("no sources archive", Some("run: scratchcrew index --build".to_string())),
     };
-    Library { missing: Some(missing.into()), download, ..library }
+    Ok(Library { missing: Some(missing.into()), download, ..library })
 }
 
 /// The usual names of the other modules of a library, such as the parts of a framework extension. The
@@ -103,24 +104,27 @@ fn base(artifact: &str) -> &str {
 
 /// A module of the same group and version from the registry: its sources, else the signatures of its
 /// compiled archive.
-fn sibling(places: &mut Repositories, at: &Coordinate, near: &str) -> Option<Library> {
-    places.file(at, ".pom")?;
+fn sibling(tree: &Path, places: &mut Repositories, at: &Coordinate, near: &str) -> Result<Option<Library>> {
+    if places.file(at, ".pom").is_none() {
+        return Ok(None);
+    }
     let library = Library { near: Some(near.into()), ..entry(at) };
     if let Some(source) = places.file(at, "-sources.jar") {
-        return Some(Library { source: Some(source), ..library });
+        return Ok(Some(Library { source: Some(source.clone()), ..content::downloaded(library, at, &source, tree)? }));
     }
-    places.file(at, ".jar").filter(|_| signatures::possible()).map(|jar| signed(library, &jar))
+    let jar = places.file(at, ".jar").filter(|_| signatures::possible());
+    jar.map(|jar| Ok(signed(content::downloaded(library, at, &jar, tree)?, &jar))).transpose()
 }
 
 /// A library from the first repository that has it. `hits` are the libraries of the last build with its name.
-fn published(places: &mut Repositories, wanted: &Coordinate, hits: &[Artifact]) -> Result<Library> {
+fn published(tree: &Path, places: &mut Repositories, wanted: &Coordinate, hits: &[Artifact]) -> Result<Library> {
     // A Kotlin multiplatform library can keep its Java code in a second artifact.
     let second = (!wanted.artifact.ends_with("-jvm")).then(|| Coordinate { artifact: format!("{}-jvm", wanted.artifact), ..wanted.clone() });
     if let Some(source) = places.file(wanted, "-sources.jar").or_else(|| second.as_ref().and_then(|s| places.file(s, "-sources.jar"))) {
-        return Ok(Library { source: Some(source), ..entry(wanted) });
+        return Ok(Library { source: Some(source.clone()), ..content::downloaded(entry(wanted), wanted, &source, tree)? });
     }
     // No sources archive: signatures of the compiled archive, as for `list`.
-    let of_build = hits.iter().filter(|h| h.at == *wanted).find_map(|h| h.binary.clone()).filter(|b| b.is_file());
+    let of_build = hits.iter().filter(|h| h.at == *wanted).find_map(|h| h.binary.as_ref()).map(|b| tree.join(b)).filter(|b| b.is_file());
     let jar = match of_build {
         Some(jar) => Some(jar),
         None => match second.as_ref().map(|s| places.compiled(s)).transpose()?.flatten() {
@@ -129,7 +133,7 @@ fn published(places: &mut Repositories, wanted: &Coordinate, hits: &[Artifact]) 
         },
     };
     let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
-    let library = signed(entry(wanted), &jar);
+    let library = signed(content::downloaded(entry(wanted), wanted, &jar, tree)?, &jar);
     if !signatures::possible() {
         let (missing, download) = (Some("no sources archive, and no javap to write signatures".into()), Some("install a JDK".into()));
         return Ok(Library { missing, download, fetch: None, signatures: false, ..library });
@@ -234,7 +238,9 @@ impl Provider for Jvm {
         }
         // A multiplatform library keeps its Java code in a second artifact with "-jvm".
         let named: BTreeSet<Coordinate> = build.libraries.iter().filter(|l| l.direct).map(|l| Coordinate { artifact: format!("{}-jvm", l.at.artifact), ..l.at.clone() }).collect();
-        found.extend(build.libraries.iter().map(|l| built(l, l.direct || named.contains(&l.at), None)));
+        for library in &build.libraries {
+            found.push(built(&at.tree, library, library.direct || named.contains(&library.at), None)?);
+        }
         Ok(found)
     }
 
@@ -243,7 +249,7 @@ impl Provider for Jvm {
     /// runs no build tool.
     fn related(&self, at: &Place) -> Result<Vec<Library>> {
         let Some(build) = Build::saved(at)? else { return Ok(Vec::new()) };
-        let mut places = Repositories::remembering(at)?;
+        let (tree, mut places) = (at.tree.as_path(), Repositories::remembering(at)?);
         let find = |group: &str, artifact: &str| build.libraries.iter().find(|l| l.at.group == group && l.at.artifact == artifact);
         let mut told: BTreeSet<(String, String)> = build.libraries.iter().filter(|l| l.direct).map(|l| l.at.key()).collect();
         let mut found = Vec::new();
@@ -266,8 +272,8 @@ impl Provider for Jvm {
                     continue;
                 }
                 let next = match find(group, &at.artifact) {
-                    Some(known) => Some(built(known, false, Some(&near))),
-                    None => sibling(&mut places, &at, &near),
+                    Some(known) => Some(built(tree, known, false, Some(&near))?),
+                    None => sibling(tree, &mut places, &at, &near)?,
                 };
                 if let Some(next) = next {
                     told.insert(at.key());
@@ -284,7 +290,7 @@ impl Provider for Jvm {
                 if let Some(library) = find(&used.0, &used.1)
                     && told.insert(used)
                 {
-                    found.push(built(library, false, Some(&near)));
+                    found.push(built(tree, library, false, Some(&near))?);
                 }
             }
         }
@@ -293,7 +299,7 @@ impl Provider for Jvm {
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
-        let version = library.version.trim_end_matches("-signatures");
+        let version = content::number(library.version.trim_end_matches("-signatures"));
         // Where the group ends is not part of the name of a library.
         let Some((group, artifact)) = library.names.iter().find_map(|n| n.split_once(':')) else { return Ok(Origin::default()) };
         let wanted = Coordinate { group: group.into(), artifact: artifact.into(), version: version.into() };
@@ -315,8 +321,9 @@ impl Provider for Jvm {
     /// id of a Gradle plugin.
     fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
         let fields: Vec<&str> = name.split('@').next().unwrap_or_default().split(':').collect();
-        let version = version.or(fields.get(2).copied());
-        if !fields.iter().take(3).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
+        let asked = version.or(fields.get(2).copied());
+        let version = asked.map(content::number);
+        if !fields.iter().take(2).all(|f| safe(f)) || version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }
         let build = Build::saved(at)?;
@@ -354,7 +361,17 @@ impl Provider for Jvm {
         }
         let version = version.with_context(|| format!("no repository knows {group}:{artifact}.{}", places.tried()))?;
         let wanted = Coordinate { group, artifact, version };
-        published(&mut places, &wanted, &hits).map(Some)
+        // No repository has an archive of this computer, or it has another one under this name.
+        let own = hits.iter().filter(|h| h.at == wanted).map(|h| built(&at.tree, h, false, None)).collect::<Result<Vec<_>>>()?;
+        let found = match own.into_iter().find(|library| library.of_tree) {
+            Some(own) => own,
+            None => published(&at.tree, &mut places, &wanted, &hits)?,
+        };
+        // The caller can ask for one content with a mark in the version.
+        if let Some(asked) = asked.filter(|asked| asked.contains('#') && *asked != found.version) {
+            bail!("{wanted} has another content here than {asked}");
+        }
+        Ok(Some(found))
     }
 
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {

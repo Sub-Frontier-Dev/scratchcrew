@@ -1,0 +1,280 @@
+//! Lua: the rocks of LuaRocks that a project names or has installed, and the signatures of the
+//! standard library. The files of LuaRocks are Lua code. This provider reads them as data (`data`) and
+//! never runs them, and it does not run LuaRocks.
+
+mod data;
+mod project;
+mod rocks;
+mod signatures;
+mod site;
+mod version;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+use self::project::{LOCK, Project};
+use self::rocks::{Installed, Rockspec, Tree};
+use self::version::Dependency;
+use super::{Place, Provider, at_version, files, is_word, origin, tool};
+use scratchcrew_index::index::provider::{Library, Origin};
+
+pub(crate) struct Lua;
+
+/// The name of a rock, with or without the namespace of a user: `name` or `user/name`.
+fn is_name(name: &str) -> bool {
+    let part = |p: &str| is_word(p, "_", "._-");
+    name.split_once('/').map_or_else(|| part(name), |(user, name)| part(user) && part(name))
+}
+
+fn is_version(version: &str) -> bool {
+    is_word(version, "", "._+-")
+}
+
+fn library(name: &str, version: &str) -> Library {
+    Library { ecosystem: "luarocks".into(), name: name.into(), version: version.into(), import: Some("require(\"{module}\")".into()), ..Default::default() }
+}
+
+fn absent(name: &str, version: &str, why: String) -> Library {
+    Library { missing: Some(why), download: Some("install the dependencies of the project".into()), ..library(name, version) }
+}
+
+/// An entry that says why the rocks of the project are not known.
+fn unread(why: String) -> Library {
+    Library { direct: true, missing: Some(why), ..library("dependencies", "unresolved") }
+}
+
+/// A rock of a tree, with the files that are its own.
+fn of_tree(rock: &Installed) -> Library {
+    let bare = library(&rock.name(), &rock.version);
+    match rock.modules() {
+        Err(e) => Library { missing: Some(format!("{e:#}")), ..bare },
+        Ok(modules) if modules.lua.is_empty() => {
+            let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
+            Library { missing: Some(why.into()), ..bare }
+        }
+        Ok(modules) => Library { source: Some(rock.tree.modules()), parts: modules.lua, ..bare },
+    }
+}
+
+/// The trees that all projects of this computer share: the one of the user, then the one of the system.
+fn shared_roots() -> Result<[PathBuf; 2]> {
+    Ok([scratchcrew_base::paths::home()?.join(".luarocks"), "/usr/local".into()])
+}
+
+/// The trees that Lua looks into for a project, in this order, for its version of Lua.
+struct Trees {
+    own: Vec<Tree>,
+    shared: Vec<Tree>,
+}
+
+impl Trees {
+    fn of(project: &Project) -> Result<Trees> {
+        let lua = project.runtime().map(|runtime| runtime.lua);
+        let fits = |tree: &Tree| lua.as_ref().is_none_or(|lua| *lua == tree.lua);
+        let shared = if lua.is_some() { shared_roots()?.iter().flat_map(|root| Tree::all(root)).filter(fits).collect() } else { Vec::new() };
+        Ok(Trees { own: project.trees.iter().filter(|tree| fits(tree)).cloned().collect(), shared })
+    }
+
+    /// The first tree that has a wanted version of the rock counts, as for Lua.
+    fn find(&self, name: &str, wanted: impl Fn(&str) -> bool) -> Option<Installed> {
+        self.own.iter().chain(&self.shared).find_map(|tree| tree.newest(name, &wanted))
+    }
+}
+
+/// The name of a rock without its namespace.
+fn short(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// Which rocks are direct: those that the rockspecs name. Without a rockspec that says it, those that no
+/// other rock of the trees needs.
+fn is_direct(project: &Project, trees: &Trees) -> impl Fn(&str) -> bool {
+    let named: Option<BTreeSet<String>> = project.dependencies().map(|all| all.iter().map(|d| short(&d.name).to_string()).collect());
+    let needed: BTreeSet<String> = trees.own.iter().flat_map(Tree::uses).flat_map(|(_, _, names)| names).collect();
+    move |name| named.as_ref().map_or_else(|| !needed.contains(short(name)), |named| named.contains(short(name)))
+}
+
+/// The rocks of a project, each with its place in a tree. The lock file has the exact versions. Without
+/// one, the installed rocks are the truth.
+fn listed(project: &Project, own: &BTreeSet<String>) -> Result<Vec<(Library, Option<Installed>)>> {
+    let trees = Trees::of(project)?;
+    let is_direct = is_direct(project, &trees);
+    let present = |rock: Installed| (of_tree(&rock), Some(rock));
+    let mut found: BTreeMap<String, (Library, Option<Installed>)> = BTreeMap::new();
+    if let Some(Ok(lock)) = &project.lock {
+        for (name, version) in lock.iter().filter(|(name, _)| *name != "lua" && !own.contains(short(name))) {
+            let rock = trees.find(name, |v| v == version);
+            found.insert(short(name).into(), rock.map_or_else(|| (absent(name, version, "not installed".into()), None), present));
+        }
+    } else {
+        let dependencies = project.dependencies().unwrap_or_default();
+        for name in dependencies.iter().map(|d| &d.name).filter(|name| !own.contains(short(name))) {
+            let fits = |version: &str| dependencies.iter().filter(|d| d.name == *name).all(|d| d.allows(version));
+            let entry = match (trees.find(name, fits), trees.find(name, |_| true)) {
+                (Some(rock), _) => present(rock),
+                (None, Some(other)) => (absent(name, "missing", format!("the installed version {} does not fit the rockspec", other.version)), None),
+                (None, None) => (absent(name, "missing", "not installed".into()), None),
+            };
+            found.insert(short(name).into(), entry);
+        }
+        for tree in &trees.own {
+            for name in tree.installed().into_iter().map(|rock| rock.short).filter(|name| !own.contains(name)) {
+                if !found.contains_key(&name) {
+                    found.extend(tree.newest(&name, |_| true).map(|rock| (name, present(rock))));
+                }
+            }
+        }
+    }
+    Ok(found.into_iter().map(|(name, (library, rock))| (Library { direct: is_direct(&name), ..library }, rock)).collect())
+}
+
+/// The rocks that the repository makes itself. `luarocks make` puts them into the tree of the project.
+fn own_rocks(projects: &[Project]) -> BTreeSet<String> {
+    projects.iter().flat_map(|p| p.rockspecs.iter().flatten()).filter_map(|spec| spec.package.clone()).collect()
+}
+
+/// Why the rocks of a project are not fully known, if a file cannot be read.
+fn problem(project: &Project, has_rocks: bool) -> Option<String> {
+    let broken = project.lock.as_ref().and_then(|lock| lock.as_ref().err()).or_else(|| project.rockspecs.iter().find_map(|spec| spec.as_ref().err()));
+    match broken {
+        Some(e) => Some(format!("{e:#}")),
+        None if !has_rocks && !project.rockspecs.is_empty() && project.dependencies().is_none() => {
+            Some(format!("the rockspec computes its dependencies, and there is no {LOCK} and no installed rock"))
+        }
+        None => None,
+    }
+}
+
+fn standard(projects: &[Project], at: &Place) -> Result<Library> {
+    let entry = |version: &str| Library { ecosystem: "lua".into(), name: "std".into(), version: version.into(), standard: true, direct: true, ..Default::default() };
+    let Some(runtime) = projects.iter().find_map(Project::runtime) else {
+        return Ok(Library { missing: Some("the project names no version of Lua, and no Lua is installed".into()), ..entry("unknown") });
+    };
+    if signatures::key(&at.cache, &runtime).is_none()
+        && at.build_in.is_some()
+        && let Err(e) = signatures::download(&at.cache)
+    {
+        eprintln!("cannot get the signatures of the standard library: {e:#}");
+    }
+    let bare = entry(&runtime.to_string());
+    let Some(key) = signatures::key(&at.cache, &runtime) else {
+        let download = "run once in the repository: scratchcrew index --build, which gets them from the Lua language server";
+        return Ok(Library { missing: Some("its signatures are not here".into()), download: Some(download.into()), ..bare });
+    };
+    let fetch = serde_json::to_string(&key).context("a path of the cache is not UTF-8")?;
+    Ok(Library { fetch: Some(fetch), ..bare })
+}
+
+impl Provider for Lua {
+    fn name(&self) -> &'static str {
+        "lua"
+    }
+
+    fn build_files(&self) -> &'static [&'static str] {
+        &["*.rockspec", "luarocks.lock", "config-5.*.lua", "default-lua-version.lua", ".luarc.json"]
+    }
+
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(shared_roots()?.iter().flat_map(|root| rocks::folders_of(root)).collect())
+    }
+
+    fn list(&self, at: &Place) -> Result<Vec<Library>> {
+        let projects = project::all(&at.tree)?;
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let own = own_rocks(&projects);
+        let mut found: BTreeMap<(String, String), Library> = BTreeMap::new();
+        let mut unknown = Vec::new();
+        for project in &projects {
+            let rocks = listed(project, &own)?;
+            unknown.extend(problem(project, !rocks.is_empty()).map(unread));
+            for (library, _) in rocks {
+                let known = found.entry((library.name.clone(), library.version.clone())).or_insert(library.clone());
+                known.direct |= library.direct;
+            }
+        }
+        Ok([standard(&projects, at)?].into_iter().chain(unknown).chain(found.into_values()).collect())
+    }
+
+    /// The rocks that the direct rocks need, one level, as far as they are installed too.
+    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+        let projects = project::all(&at.tree)?;
+        let own = own_rocks(&projects);
+        let (mut told, mut found) = (BTreeSet::new(), Vec::new());
+        for project in &projects {
+            let (direct, others): (Vec<_>, Vec<_>) = listed(project, &own)?.into_iter().partition(|(library, _)| library.direct);
+            let named: BTreeSet<String> = direct.iter().map(|(library, _)| short(&library.name).to_string()).collect();
+            for (library, rock) in direct.iter().filter_map(|(library, rock)| Some((library, rock.as_ref()?))) {
+                let needed = rock.tree.uses().into_iter().find(|(name, version, _)| *name == rock.short && *version == rock.version);
+                for name in needed.into_iter().flat_map(|(_, _, names)| names).filter(|name| !named.contains(name)) {
+                    // The version of the project counts. A rock of a shared tree can need one that the project does not list.
+                    let listed = others.iter().find(|(other, _)| short(&other.name) == name).map(|(other, _)| other.clone());
+                    let Some(other) = listed.or_else(|| rock.tree.newest(&name, |_| true).map(|rock| of_tree(&rock))) else { continue };
+                    if told.insert((other.name.clone(), other.version.clone())) {
+                        found.push(Library { direct: false, near: Some(library.name.clone()), ..other });
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
+        if library.standard {
+            return Ok(Origin::default());
+        }
+        let mut installed = Vec::new();
+        for project in project::all(&at.tree)? {
+            installed.extend(Trees::of(&project)?.find(&library.name, |v| v == library.version).map(|rock| rock.rockspec()));
+        }
+        let kept = site::rockspec(at, &library.name, &library.version);
+        let Some(path) = installed.into_iter().chain([kept]).find(|path| path.is_file()) else { return Ok(Origin::default()) };
+        let spec = Rockspec::read(&path)?;
+        Ok(origin::of(spec.code.as_deref(), [spec.homepage.as_deref(), None]))
+    }
+
+    fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
+        Ok(ecosystem == "luarocks" && is_name(name) && is_version(version) && site::has(&name.to_lowercase(), version)?)
+    }
+
+    /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`, with or
+    /// without `@version`. A version without its revision means the newest revision.
+    fn resolve(&self, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+        let (name, pinned) = if version.is_some() { (name, None) } else { at_version(name) };
+        let (name, version) = (name.to_lowercase(), version.or(pinned));
+        if !is_name(&name) {
+            return Ok(None);
+        }
+        if let Some(version) = version.filter(|v| !is_version(v)) {
+            bail!("give a version of {name} such as 3.1.0-1 or 3.1.0, not {version}");
+        }
+        let projects = project::all(&at.tree)?;
+        let locked = projects.iter().find_map(|p| p.lock.as_ref()?.as_ref().ok()?.get(short(&name)).cloned());
+        let wanted = version.map(String::from).or(locked);
+        let needed: Vec<Dependency> = projects.iter().flat_map(|p| p.dependencies().unwrap_or_default()).filter(|d| short(&d.name) == short(&name)).cloned().collect();
+        let fits = |have: &str| match &wanted {
+            Some(wanted) => have == wanted || version::split_revision(have).0 == wanted,
+            None => needed.iter().all(|d| d.allows(have)),
+        };
+        for project in &projects {
+            // A rock with only compiled modules has its code in its source rock.
+            if let Some(library) = Trees::of(project)?.find(&name, fits).map(|rock| of_tree(&rock)).filter(|library| library.missing.is_none()) {
+                return Ok(Some(library));
+            }
+        }
+        let lua = projects.iter().find_map(Project::runtime).map(|runtime| runtime.lua);
+        let version = site::version(&name, wanted.as_deref(), &needed, lua.as_deref())?;
+        site::get(at, &name, &version).map(Some)
+    }
+
+    /// Writes the signatures of the standard library.
+    fn fetch(&self, key: &str, target: &Path) -> Result<()> {
+        signatures::write(&serde_json::from_str(key).context("the key names no version of Lua")?, target)
+    }
+}
+
+#[cfg(test)]
+mod tests;

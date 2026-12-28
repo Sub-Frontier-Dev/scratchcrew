@@ -527,6 +527,61 @@ fn dotnet_gets_the_reference_pack_of_an_older_framework_during_a_build() {
     assert_eq!(std(false)["version"], "1.7.11", "the pack stays for a list without a build");
 }
 
+#[test]
+fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
+    let (tree, cache, server) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    let url = server.url();
+    let resolve = |arguments: &[&str]| resolve("lua", &tree, &cache, arguments, &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap())]);
+    tree.file("app-1.0-1.rockspec", "dependencies = { \"lua == 5.4\", \"zz-plain < 2\" }");
+    server.file(
+        "manifest-5.4.json",
+        r#"{"commands": {}, "modules": {}, "repository": {"zz-plain": {"1.2-1": [{"arch": "src"}], "1.2-3": [{"arch": "src"}], "1.10-1": [], "1.11rc1-1": [], "2.0-1": [], "scm-1": []}, "zz-bare": {"1.0-1": [{"arch": "rockspec"}]}}}"#,
+    );
+    server.file("manifests/somebody/manifest-5.4.json", r#"{"repository": {"zz-plain": {"7.0-1": []}}}"#);
+    let spec = |name: &str| format!("package = \"{name}\"\nsource = {{ url = \"git+https://github.com/somebody/{name}\", tag = \"v1\" }}\n");
+    let plain = spec("zz-plain");
+    // A path that leaves the folder never gets out of it.
+    server.zip("zz-plain-1.10-1.src.rock", &[("zz-plain-1.10-1.rockspec", &plain), ("zz-plain/src/plain.lua", "-- 1.10"), ("../../escaped.lua", "-- out")]);
+    server.zip("zz-plain-1.2-3.src.rock", &[("zz-plain-1.2-3.rockspec", &plain), ("zz-plain/src/plain.lua", "-- 1.2-3")]);
+    server.zip("manifests/somebody/zz-plain-7.0-1.src.rock", &[("zz-plain/plain.lua", "-- somebody")]);
+    server.file("zz-bare-1.0-1.rockspec", &spec("zz-bare"));
+
+    let newest = resolve(&["ZZ-Plain"]);
+    assert_eq!(
+        (&newest.one()["name"], &newest.one()["version"], &newest.one()["ecosystem"]),
+        (&"zz-plain".into(), &"1.10-1".into(), &"luarocks".into()),
+        "the newest release that fits the rockspec"
+    );
+    assert_eq!(newest.read("zz-plain/src/plain.lua"), "-- 1.10");
+    assert!(!cache.0.join("cache/escaped.lua").exists() && !cache.0.join("escaped.lua").exists());
+    let given = resolve(&["zz-plain@1.2"]);
+    assert_eq!((&given.one()["version"], given.read("zz-plain/src/plain.lua")), (&"1.2-3".into(), "-- 1.2-3".into()), "without a revision, the newest one");
+    assert_eq!(resolve(&["zz-plain", "1.2-3"]).one()["version"], "1.2-3");
+    assert_eq!(resolve(&["somebody/zz-plain@7.0"]).read("zz-plain/plain.lua"), "-- somebody");
+
+    // An archive inside of the source rock.
+    let inner = std::fs::read(cache.tgz("inner.tar.gz", "nested-1.0", &[("nested.lua", "-- nested")])).unwrap();
+    let mut rock = zip::ZipWriter::new(std::fs::File::create(server.0.join("zz-nested-1.0-1.src.rock")).unwrap());
+    rock.start_file("v1.0.tar.gz", zip::write::SimpleFileOptions::default()).unwrap();
+    rock.write_all(&inner).unwrap();
+    rock.finish().unwrap();
+    assert_eq!(resolve(&["zz-nested@1.0-1"]).read("nested-1.0/nested.lua"), "-- nested");
+
+    let bare = resolve(&["zz-bare"]);
+    assert_eq!(bare.one()["missing"], "luarocks.org has only its rockspec");
+    assert_eq!(bare.one()["download"], "whose code is at git+https://github.com/somebody/zz-bare at v1");
+    for (name, part) in [
+        ("zz-none", "has no zz-none for Lua 5.4"),
+        ("zz-plain@9", "the newest one is 2.0-1"),
+        ("zz-plain@9.0-1", "has no zz-plain 9.0-1"),
+        ("zz-plain@../x", "give a version of zz-plain"),
+    ] {
+        let answer = resolve(&[name]);
+        assert!(!answer.ok && answer.errors.contains(part), "{name}: {}", answer.errors);
+    }
+    assert!(resolve(&["../zz-plain"]).lines.is_empty(), "no name of a rock");
+}
+
 /// Downloads of small real packages. Run with: cargo test --test registry -- --ignored
 #[test]
 #[ignore = "needs the network"]
@@ -541,6 +596,7 @@ fn real_registries_give_small_packages() {
         ("python", "six==1.16.0", "six.py"),
         ("rust", "cfg-if@1.0.0", "src/lib.rs"),
         ("go", "github.com/google/uuid@v1.6.0", "uuid.go"),
+        ("lua", "inspect@3.1.1-0", "inspect.lua-3.1.1/inspect.lua"),
     ];
     let cache = Folder::new("scratchcrew-registry");
     for (provider, name, file) in cases {

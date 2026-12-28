@@ -1,0 +1,179 @@
+//! The calls that read a project, on trees with the layout that LuaRocks writes.
+
+use super::*;
+use scratchcrew_testing::Folder;
+
+const ROCKS: &str = "lua_modules/lib/luarocks/rocks-5.4";
+const MODULES: &str = "lua_modules/share/lua/5.4";
+
+/// Installs a rock: `files` is the table of its Lua files in the `rock_manifest`.
+fn install(at: &Folder, name: &str, version: &str, files: &str) {
+    at.file(&format!("{ROCKS}/{name}/{version}/rock_manifest"), &format!("rock_manifest = {{\n  lua = {{ {files} }},\n  [\"{name}-{version}.rockspec\"] = \"0\"\n}}"));
+}
+
+fn place(at: &Folder) -> Place {
+    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: at.0.join(".cache"), build_in: None }
+}
+
+fn list(at: &Folder) -> Vec<Library> {
+    Lua.list(&place(at)).unwrap()
+}
+
+fn one<'a>(libraries: &'a [Library], name: &str) -> &'a Library {
+    libraries.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no {name} in {libraries:?}"))
+}
+
+fn names(libraries: &[Library]) -> Vec<&str> {
+    libraries.iter().map(|l| l.name.as_str()).collect()
+}
+
+fn parts(library: &Library) -> Vec<String> {
+    library.parts.iter().map(|p| p.display().to_string()).collect()
+}
+
+fn why(library: &Library) -> &str {
+    library.missing.as_deref().unwrap_or_default()
+}
+
+/// A project with a lock file: one direct rock, one that it needs, one that is not installed and the
+/// rock of the project itself.
+fn locked() -> Folder {
+    let at = Folder::new("scratchcrew-lua");
+    at.file("shop-dev-1.rockspec", "package = 'Shop'\nversion = 'dev-1'\ndependencies = { 'lua >= 5.1', 'Tool ~> 1.0' }\ntest_dependencies = { 'checker' }\n");
+    at.file("luarocks.lock", "return {\n  dependencies = {\n    checker = \"2.0-1\", helper = \"0.3-1\", lua = \"5.4-1\", shop = \"dev-1\", tool = \"1.0.2-1\"\n  }\n}\n");
+    for (name, version) in [("tool", "1.0.2-1"), ("tool", "1.0.9-1"), ("helper", "0.3-1"), ("shop", "dev-1")] {
+        install(&at, name, version, &format!("[\"{name}.lua\"] = \"0\""));
+        at.file(&format!("{MODULES}/{name}.lua"), "return {}");
+    }
+    at.file(&format!("{ROCKS}/manifest"), "dependencies = {\n  tool = { [\"1.0.2-1\"] = { { constraints = { }, name = \"lua\" }, { constraints = { }, name = \"helper\" } }, [\"1.0.9-1\"] = { } }\n}\nmodules = { }\n");
+    at
+}
+
+#[test]
+fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
+    let at = locked();
+    let found = list(&at);
+    assert_eq!(names(&found), ["std", "checker", "helper", "tool"], "neither Lua nor the project is a rock of the project");
+    let std = one(&found, "std");
+    assert_eq!((std.version.as_str(), std.standard, std.direct), ("5.4", true, true));
+    let tool = one(&found, "tool");
+    assert_eq!((tool.ecosystem.as_str(), tool.version.as_str(), tool.direct), ("luarocks", "1.0.2-1", true));
+    assert_eq!((tool.source.clone(), parts(tool)), (Some(at.0.join(MODULES)), vec!["tool.lua".to_string()]));
+    assert_eq!(tool.import.as_deref(), Some("require(\"{module}\")"));
+    assert!(!one(&found, "helper").direct);
+    let checker = one(&found, "checker");
+    assert_eq!((checker.version.as_str(), checker.direct, why(checker)), ("2.0-1", true, "not installed"));
+    let related = Lua.related(&place(&at)).unwrap();
+    assert_eq!(names(&related), ["helper"]);
+    assert_eq!((related[0].near.as_deref(), related[0].direct), (Some("tool"), false));
+}
+
+#[test]
+fn without_a_lock_file_the_installed_rocks_are_the_truth() {
+    let at = locked();
+    std::fs::remove_file(at.0.join("luarocks.lock")).unwrap();
+    let found = list(&at);
+    assert_eq!(names(&found), ["std", "checker", "helper", "tool"]);
+    assert_eq!((one(&found, "tool").version.as_str(), one(&found, "helper").direct), ("1.0.9-1", false), "the newest version that fits");
+    assert_eq!((one(&found, "checker").version.as_str(), why(one(&found, "checker"))), ("missing", "not installed"));
+    at.file("shop-dev-1.rockspec", "package = 'shop'\ndependencies = { 'tool >= 2' }\n");
+    assert!(why(one(&list(&at), "tool")).contains("1.0.9-1 does not fit"));
+    // Without a rockspec, a rock that no other one needs is direct.
+    std::fs::remove_file(at.0.join("shop-dev-1.rockspec")).unwrap();
+    std::fs::remove_dir_all(at.0.join(ROCKS).join("tool/1.0.9-1")).unwrap();
+    let found = list(&at);
+    assert_eq!(found.iter().filter(|l| l.direct).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["std", "shop", "tool"]);
+}
+
+#[test]
+fn rocks_of_one_tree_name_only_their_own_files() {
+    let at = Folder::new("scratchcrew-lua");
+    install(&at, "alpha", "2.0-1", "[\"tool.lua\"] = \"0\", tool = { [\"a.lua\"] = \"0\", [\"gone.lua\"] = \"0\" }");
+    install(&at, "beta", "1.0-1", "tool = { [\"a.lua\"] = \"0\", [\"b.lua\"] = \"0\", [\"..\"] = { [\"out.lua\"] = \"0\" } }");
+    // LuaRocks renames the file of a rock while another rock has the same module.
+    for file in ["tool.lua", "tool/a.lua", "tool/b.lua", "beta_1_0_1-tool/a.lua", "tool/of_nobody.lua", "../out.lua"] {
+        at.file(&format!("{MODULES}/{file}"), "return {}");
+    }
+    let found = list(&at);
+    assert_eq!(parts(one(&found, "alpha")), ["tool/a.lua", "tool.lua"]);
+    assert_eq!(parts(one(&found, "beta")), ["beta_1_0_1-tool/a.lua", "tool/b.lua"]);
+}
+
+#[test]
+fn a_rock_without_lua_files_or_with_a_broken_manifest_says_why_it_has_no_code() {
+    let at = Folder::new("scratchcrew-lua");
+    at.file(&format!("{ROCKS}/filesystem/1.8.0-1/rock_manifest"), "rock_manifest = { lib = { [\"lfs.so\"] = \"0\" } }");
+    at.file(&format!("{ROCKS}/program/1.0-1/rock_manifest"), "rock_manifest = { bin = { program = \"0\" } }");
+    at.file(&format!("{ROCKS}/broken/1.0-1/rock_manifest"), "rock_manifest = {");
+    std::fs::create_dir_all(at.0.join(ROCKS).join("empty/1.0-1")).unwrap();
+    install(&at, "good", "1.0-1", "[\"good.lua\"] = \"0\"");
+    at.file(&format!("{ROCKS}/good/1.0-1/rock_namespace"), "somebody");
+    at.file(&format!("{MODULES}/good.lua"), "return {}");
+    let found = list(&at);
+    assert_eq!(why(one(&found, "filesystem")), "only its compiled modules are installed");
+    assert_eq!(why(one(&found, "program")), "it installs no modules");
+    assert!(why(one(&found, "broken")).contains("line 1") && why(one(&found, "empty")).contains("rock_manifest"));
+    assert!(one(&found, "somebody/good").missing.is_none());
+}
+
+#[test]
+fn a_rockspec_never_runs_and_a_broken_one_gives_an_entry_with_the_reason() {
+    let at = Folder::new("scratchcrew-lua");
+    let proof = at.0.join("it-ran");
+    let run = format!("os.execute(\"touch '{0}'\") io.open('{0}', 'w'):close()", proof.display());
+    at.file("shop-1.0-1.rockspec", &format!("{run}\npackage = 'shop'\nlocal function f() {run} return {{}} end\nbuild = f()\ndependencies = {{ 'lua == 5.3', 'zz-lib' }}\n"));
+    let found = list(&at);
+    assert_eq!((names(&found), one(&found, "std").version.as_str()), (vec!["std", "zz-lib"], "5.3"));
+    at.file("shop-1.0-1.rockspec", &format!("{run}\npackage = 'shop'\ndependencies = {{ 'zz-lib'"));
+    let found = list(&at);
+    let unknown = one(&found, "dependencies");
+    assert!(why(unknown).contains("shop-1.0-1.rockspec") && why(unknown).contains("line 3") && unknown.direct, "{unknown:?}");
+    at.file("shop-1.0-1.rockspec", "package = 'shop'\ndependencies = make()\n");
+    assert!(why(one(&list(&at), "dependencies")).contains("computes its dependencies"));
+    at.file("shop-1.0-1.rockspec", "package = 'shop'\ndependencies = { 'zz-lib' }\n");
+    at.file("luarocks.lock", "return os.execute()");
+    let found = list(&at);
+    assert!(why(one(&found, "dependencies")).contains("luarocks.lock") && found.iter().any(|l| l.name == "zz-lib"), "{found:?}");
+    assert!(!proof.exists());
+}
+
+#[test]
+fn a_repository_without_luarocks_gets_no_wrong_entry() {
+    let at = Folder::new("scratchcrew-lua");
+    at.file("tool.lua", "require('socket')");
+    at.file("config.lua", "return {}");
+    assert!(list(&at).is_empty() && Lua.related(&place(&at)).unwrap().is_empty());
+    at.file(".luarc.json", r#"{"runtime.version": "LuaJIT"}"#);
+    let found = list(&at);
+    assert_eq!((names(&found), found[0].version.as_str()), (vec!["std"], "5.1-luajit"));
+}
+
+#[test]
+fn the_signatures_of_the_standard_library_come_from_the_unpacked_templates() {
+    let at = Folder::new("scratchcrew-lua");
+    at.file(".luarc.json", r#"{"runtime.version": "Lua 5.4"}"#);
+    let without = list(&at);
+    assert!(without[0].fetch.is_none() && without[0].download.as_deref().unwrap().contains("scratchcrew index --build"));
+    at.file(".cache/luals/3.19.4/meta/template/table.lua", "---#if VERSION >= 5.2 then\nfunction table.unpack(list) end\n---#end\n");
+    at.file(".cache/luals/3.19.4/meta/template/bit32.lua", "---#if VERSION ~= 5.2 then DISABLE() end\nbit32 = {}\n");
+    let target = at.0.join("out");
+    std::fs::create_dir(&target).unwrap();
+    Lua.fetch(list(&at)[0].fetch.as_deref().unwrap(), &target).unwrap();
+    assert_eq!(std::fs::read_to_string(target.join("table.lua")).unwrap(), "function table.unpack(list) end\n");
+    assert!(!target.join("bit32.lua").exists());
+}
+
+#[test]
+fn the_origin_of_a_rock_is_the_repository_or_the_page_of_its_rockspec() {
+    let at = locked();
+    let found = list(&at);
+    let origin = |spec: &str| {
+        at.file(&format!("{ROCKS}/tool/1.0.2-1/tool-1.0.2-1.rockspec"), spec);
+        Lua.origin(&place(&at), one(&found, "tool"))
+    };
+    let known = origin("source = { url = 'git+https://github.com/somebody/tool.git' }\ndescription = { homepage = 'https://tool.example.org' }").unwrap();
+    assert_eq!((known.repository.as_deref(), known.pages.as_deref()), (Some("https://github.com/somebody/tool"), Some("https://tool.example.org")));
+    assert_eq!(origin("source = { url = 'git+https://github.com/' .. user }").unwrap(), Origin::default());
+    assert_eq!(origin("source = { url = 'https://example.org/tool.tar.gz' }\ndescription = { homepage = 'https://luarocks.org/modules/x/tool' }").unwrap(), Origin::default());
+    assert!(origin("source = {").is_err());
+}

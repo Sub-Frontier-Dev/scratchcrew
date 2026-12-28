@@ -37,7 +37,7 @@ fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
 fn every_provider_is_silent_about_other_languages() {
     let project = Folder::new("scratchcrew-providers");
     project.file("README.md", "nothing here");
-    for name in ["rust", "node", "python", "go", "jvm", "dotnet", "php"] {
+    for name in ["rust", "node", "python", "go", "jvm", "dotnet", "php", "lua"] {
         assert!(provider(name, &project, &[]).is_empty(), "{name}");
     }
 }
@@ -378,6 +378,25 @@ fn dotnet_keeps_the_standard_library_and_one_framework_in_each_shape_of_a_projec
     let lines = provider("dotnet", &project, &environment[..3]);
     let fetch = one(&lines, "Multi.Lib")["fetch"].as_str().unwrap().to_string();
     assert!(fetch.contains("lib/net9.0/") && !fetch.contains("lib/net8.0/"), "{fetch}");
+}
+
+#[test]
+fn lua_finds_the_rocks_of_the_user_that_the_project_names() {
+    let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+    project.file("app-1.0-1.rockspec", "package = \"app\"\ndependencies = { \"lua == 5.3\", \"zz-named\" }\n");
+    for (name, lua) in [("zz-named", "5.3"), ("zz-other", "5.3"), ("zz-named", "5.1")] {
+        home.file(&format!(".luarocks/lib/luarocks/rocks-{lua}/{name}/{lua}-1/rock_manifest"), &format!("rock_manifest = {{ lua = {{ [\"{name}.lua\"] = \"0\" }} }}"));
+        home.file(&format!(".luarocks/share/lua/{lua}/{name}.lua"), "return {}");
+    }
+    let lines = provider("lua", &project, &[("HOME", &home.0)]);
+    assert_eq!(
+        lines.iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["std", "zz-named"],
+        "a rock of the user that the project does not name can belong to anything"
+    );
+    let named = one(&lines, "zz-named");
+    assert_eq!((&named["version"], &named["parts"]), (&"5.3-1".into(), &serde_json::json!(["zz-named.lua"])));
+    assert!(named["source"].as_str().unwrap().ends_with(".luarocks/share/lua/5.3"));
 }
 
 #[test]

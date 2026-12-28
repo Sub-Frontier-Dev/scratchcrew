@@ -25,6 +25,10 @@ for = ["go:std"]
 devdocs = "go"
 
 [[docs]]
+for = ["lua:std"]
+devdocs = "lua"
+
+[[docs]]
 for = ["jdk:std", "maven:maven-api"]
 none = true
 

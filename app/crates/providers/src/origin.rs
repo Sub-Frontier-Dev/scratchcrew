@@ -16,8 +16,20 @@ pub(crate) fn of(code: Option<&str>, pages: [Option<&str>; 2]) -> Origin {
 
 /// Websites that show the packages of everybody. Their pages hold the comments in the code, which the
 /// code index has already.
-const REGISTRIES: [&str; 11] =
-    ["docs.rs", "crates.io", "pypi.org", "npmjs.com", "pkg.go.dev", "nuget.org", "javadoc.io", "central.sonatype.com", "search.maven.org", "mvnrepository.com", "jsdocs.io"];
+const REGISTRIES: [&str; 12] = [
+    "docs.rs",
+    "crates.io",
+    "pypi.org",
+    "npmjs.com",
+    "pkg.go.dev",
+    "nuget.org",
+    "javadoc.io",
+    "central.sonatype.com",
+    "search.maven.org",
+    "mvnrepository.com",
+    "jsdocs.io",
+    "luarocks.org",
+];
 
 /// The https address of a repository, from forms such as `scm:git:git://github.com/o/r.git`,
 /// `git@github.com:o/r`, `github:o/r` or the address of a folder in it.

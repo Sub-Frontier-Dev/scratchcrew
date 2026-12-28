@@ -17,6 +17,7 @@ mod files;
 mod go;
 mod image;
 mod jvm;
+mod lua;
 mod node;
 mod origin;
 mod php;
@@ -98,7 +99,7 @@ fn named_origin(provider: &dyn Provider, at: &Place, library: &Library) -> Resul
     Ok(Origin { ecosystem: library.ecosystem.clone(), name: library.name.clone(), version, ..provider.origin(at, library)? })
 }
 
-const ALL: [&dyn Provider; 7] = [&rust::Rust, &jvm::Jvm, &node::Node, &python::Python, &go::Go, &dotnet::Dotnet, &php::Php];
+const ALL: [&dyn Provider; 8] = [&rust::Rust, &jvm::Jvm, &node::Node, &python::Python, &go::Go, &dotnet::Dotnet, &php::Php, &lua::Lua];
 
 /// The names of the providers that come with `scratchcrew`.
 pub fn names() -> impl Iterator<Item = &'static str> {

@@ -100,7 +100,7 @@ An agent can also ask for something that your project does not use yet, such as 
 | Name | Meaning |
 |---|---|
 | `zod`, `io.javalin:javalin`, `react 18` | A library, as its package registry writes it, with or without a version. scratchcrew asks the registries of the languages of your project. |
-| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven`, `nuget` or `composer`. |
+| `npm:zod`, `python:redis` | The same in a certain registry: `npm`, `python`, `rust`, `go`, `maven`, `nuget`, `composer` or `luarocks`. |
 | `postgresql`, `docker`, `bash` | A tool or a language that DevDocs has. [DevDocs](https://devdocs.io) is an open collection of documentations. |
 | `https://github.com/OWNER/REPOSITORY@v1.2.3` | Any public repository, for a server or a tool that is no package. |
 
@@ -224,6 +224,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | Go | Modules of `go.mod` in the module cache, the standard library | The module proxy |
 | C#, F# | Packages of `project.assets.json` and the reference libraries of .NET, decompiled | nuget.org, decompiled |
 | PHP | Packages of `composer.lock`, also those for development, and signature files of PHP and its extensions | Packagist |
+| Lua | Rocks of `luarocks.lock`, else the rocks that LuaRocks installed for the project, and signatures of the standard library of Lua or LuaJIT | luarocks.org |
 
 If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 
@@ -244,12 +245,14 @@ A worker cannot read the code index of another repository. It sees the index of 
 - The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.
 - If the vendor folder of a PHP project has another name than `vendor`, each `composer install` looks like a change of the build files. The index is then built again, and a work tree without the installed packages builds its own list.
 - A PHP package that Composer installs from a folder of the repository is not in the list of libraries, because the index has its code from the repository.
+- A rockspec can compute its dependencies with Lua code. scratchcrew does not run that code, so without a lock file and without installed rocks it lists no rocks of such a project. It then says so.
+- The signatures of the standard library of Lua come from the Lua language server. The first `scratchcrew index --build` in a Lua project downloads them from GitHub.
 - Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one.
 - If a repository moved to a new address, the old address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.
 - For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
-- The `go`, `dotnet` and `php` providers ran only on small sample projects.
+- The `go`, `dotnet`, `php` and `lua` providers ran only on small sample projects.
 
 ## Turn it off
 

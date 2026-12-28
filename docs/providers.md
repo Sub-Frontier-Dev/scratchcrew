@@ -130,7 +130,7 @@ The built-in providers also start no program that downloads by itself, because s
 
 | Provider | While the way to the web is closed |
 |---|---|
-| `jvm` | Gradle and Maven run offline and take only what their caches hold. If a wrapper must download its build tool first, it does not run, and SDKMAN installs nothing. If a build fails offline, it does not run again while the way stays closed, unless the build files change. |
+| `jvm` | Gradle and Maven run offline and take only what their caches hold. If a wrapper must download its build tool first, it does not run, and SDKMAN installs nothing. If a build fails offline, it does not run again while the way stays closed, unless the build files change. If the caches hold the description of a library but not its archive, the library is in the list without its code. |
 | `go` | `go mod download` does not run. The modules in the module cache still count. |
 | `dotnet` | `dotnet restore` does not run, because it has no offline mode. The packages of the last restore still count. |
 

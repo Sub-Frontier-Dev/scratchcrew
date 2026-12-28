@@ -204,10 +204,12 @@ fn yarn_names_the_content_of_a_package_or_its_work_tree() {
 }
 
 #[test]
-fn bun_names_only_a_release_and_else_the_work_tree() {
+fn bun_names_the_content_of_a_package_of_a_registry_and_else_the_work_tree() {
     check(vec![
         ("a release", Install::bun(&format!(r#"["lib@1.0.0", "", {{}}, "{SUM}"]"#)), Kind::Release),
-        ("another registry", Install::bun(&format!(r#"["lib@1.0.0", "http://localhost:4873/lib/-/lib-1.0.0.tgz", {{}}, "{SUM}"]"#)), Kind::OfTree),
+        ("another registry", Install::bun(&format!(r#"["lib@1.0.0", "http://localhost:4873/lib/-/lib-1.0.0.tgz", {{}}, "{SUM}"]"#)), Kind::Content),
+        ("another registry without a checksum", Install::bun(r#"["lib@1.0.0", "http://localhost:4873/lib/-/lib-1.0.0.tgz", {}, ""]"#), Kind::OfTree),
+        ("a local archive", Install::bun(&format!(r#"["lib@dist/lib.tgz", {{}}, "{SUM}"]"#)), Kind::OfTree),
         ("a commit", Install::bun(&format!(r#"["lib@github:acme/lib#1c6264b", {{}}, "acme-lib-1c6264b", "{SUM}"]"#)), Kind::OfTree),
         ("a folder", Install::bun(r#"["lib@file:../lib", {}]"#), Kind::OfTree),
         ("a lock file of another version than the install", Install::bun(&format!(r#"["lib@2.0.0", "", {{}}, "{SUM}"]"#)), Kind::OfTree),

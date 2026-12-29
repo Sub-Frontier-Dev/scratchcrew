@@ -49,6 +49,8 @@ The worker reads the graph of your checkout while both folders hold the same fil
 
 The list of libraries comes from an earlier index of the repository, which scratchcrew made for the same build files with the same providers. If a build file in the work tree changes, scratchcrew builds the list again. It also builds the list for each work tree if the lock file of the project does not say which content a package has, such as a package from a folder outside of the repository. Another work tree can then have other code of that package. The same holds for a Lua project with installed rocks, because LuaRocks does not note where a rock came from. The list of a worker then has the rocks of its own work tree and those of `~/.luarocks`. A worker can still ask for another rock by its name.
 
+You or a worker can also edit an installed package of npm, Python or Composer, for example to find a fault. A patch of the project can do the same. scratchcrew sees it by the times of the files, and by the patch files of patch-package. The edited package then gets a version of its own, and no other work tree reads it.
+
 If the new work tree does not have such a package or rock yet, scratchcrew takes over the other libraries of the earlier list, and only that one is missing. An installation in the work tree changes no build file, so the package stays missing until the next build of the index, such as `scratchcrew index`. A worker can ask for the package by its name before that.
 
 If the graph of your checkout is older than its files, the first start builds it again, and the starts beside it wait for that one build. If a whole build of the index of your checkout runs, such as `scratchcrew index`, a start does not wait for it. It builds its own graph.
@@ -309,6 +311,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
 - The `go`, `dotnet`, `php`, `lua` and `c` providers ran only on small sample projects.
 - Ruby code can define methods while it runs. Rails does this for the columns and relations of a model. The graph holds only what the code writes down, so such a method is in no graph.
+- An edit of an installed package changes no build file. So the index has the edited code only after the next build of the index, such as `scratchcrew index`. An edit in the first minute after the installation looks like a part of the installation. If no patch file names the package, it then counts as the release, and other work trees can read the edited code.
 
 ## Turn it off
 

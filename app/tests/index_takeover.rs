@@ -560,6 +560,33 @@ async fn a_local_npm_package_of_one_work_tree_does_not_reach_another_one() {
     }
 }
 
+/// A person edits a release of the registry in `node_modules`, and no file of the project says it.
+#[tokio::test]
+async fn an_edited_package_of_one_work_tree_does_not_reach_another_one() {
+    for edited_first in [false, true] {
+        let bed = npm("file:dist/lib.tgz");
+        let indexer = bed.indexer(None);
+        let tree = bed.tree("coder-1", "HEAD");
+        for folder in [&bed.repo, &tree] {
+            npm_install(folder, "both");
+            let installed = std::time::SystemTime::now() - Duration::from_secs(3600);
+            let manifest = std::fs::File::options().write(true).open(folder.join("node_modules/release/package.json")).unwrap();
+            manifest.set_modified(installed).unwrap();
+            std::fs::File::options().write(true).open(folder.join("node_modules/release/lib.js")).unwrap().set_modified(installed).unwrap();
+        }
+        std::fs::write(tree.join("node_modules/release/lib.js"), "// edited\n").unwrap();
+        let order = if edited_first { [&tree, &bed.repo] } else { [&bed.repo, &tree] };
+        for folder in order {
+            indexer.start(folder, None).await.unwrap();
+        }
+        for folder in order.into_iter().rev() {
+            indexer.build(folder, &[], None).await.unwrap();
+        }
+        assert_eq!(held_file(&bed, &indexer, &tree, "release", "lib.js").as_deref(), Some("// edited\n"), "edited first: {edited_first}");
+        assert_eq!(held_file(&bed, &indexer, &bed.repo, "release", "lib.js").as_deref(), Some("// a release\n"), "edited first: {edited_first}");
+    }
+}
+
 /// The file with the list of libraries of a work tree.
 fn list_of(indexer: &Indexer, tree: &Path) -> PathBuf {
     let files = std::fs::read_dir(indexer.layout().repos()).unwrap().map(|entry| entry.unwrap().path());

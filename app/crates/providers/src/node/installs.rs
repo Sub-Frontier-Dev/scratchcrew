@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::SKIP;
+use crate::edited;
 use crate::exact::Exact;
 use crate::files;
 use records::{Known, Source};
@@ -34,26 +35,54 @@ impl Installs {
     /// The version of the package `name` at `place`, which leads to `folder` if it is a link. `version`
     /// is the one of its `package.json`.
     pub(super) fn exact(&mut self, place: &Path, folder: &Path, name: &str, version: &str, tree: &Path) -> Exact {
-        match self.source([place, folder], name, version, tree) {
+        // The installation of a package does not write the packages inside it.
+        let files = files::find(folder, &["node_modules"], usize::MAX, &|_| true).unwrap_or_default();
+        let found = self.source([place, folder], name, version, tree);
+        if matches!(found, Found::Patched) {
+            return edited::of_content(Exact::release(version), version, folder, &files);
+        }
+        let exact = match found.known() {
             Some(Source::Release) => Exact::release(version),
             Some(Source::Unnamed { content }) => Exact { public: content.is_some_and(|content| records::is_in_metadata(name, &content)), ..Exact::release(version) },
             Some(Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
-            None => Exact::marked(version, None, &folder.to_string_lossy(), tree),
-        }
+            None => return Exact::marked(version, None, &folder.to_string_lossy(), tree),
+        };
+        edited::exact(exact, version, &folder.join("package.json"), folder, &files)
     }
 
-    /// None for a package that no install names, such as one behind a link of the developer.
-    fn source(&mut self, [place, folder]: [&Path; 2], name: &str, version: &str, tree: &Path) -> Option<Source> {
-        [place, folder].into_iter().find_map(|at| {
+    fn source(&mut self, [place, folder]: [&Path; 2], name: &str, version: &str, tree: &Path) -> Found {
+        let found = [place, folder].into_iter().find_map(|at| {
             let root = root_of(at, tree)?;
             let install = self.read.entry(root.to_path_buf()).or_insert_with(|| Install::read(root));
             // A link of the developer leads out of the install that it lies in.
             let holds = at == folder || install.stores.iter().any(|store| folder.starts_with(store));
-            if !holds || install.patches.iter().any(|patch| is_patch_of(patch, name)) {
+            if !holds {
                 return None;
             }
-            install.source(at.strip_prefix(root).ok()?.to_str()?, name, version).cloned()
-        })
+            if install.patches.iter().any(|patch| is_patch_of(patch, name)) {
+                return Some(Found::Patched);
+            }
+            install.source(at.strip_prefix(root).ok()?.to_str()?, name, version).cloned().map(Found::Known)
+        });
+        found.unwrap_or(Found::Unnamed)
+    }
+}
+
+/// What is known of an installed package.
+enum Found {
+    Known(Source),
+    /// The project has a patch for it that changes the installed files.
+    Patched,
+    /// No install names it, such as one behind a link of the developer.
+    Unnamed,
+}
+
+impl Found {
+    fn known(self) -> Option<Source> {
+        match self {
+            Found::Known(source) => Some(source),
+            Found::Patched | Found::Unnamed => None,
+        }
     }
 }
 

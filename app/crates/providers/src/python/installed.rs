@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::locks::Project;
 use super::{plain, required_name};
+use crate::edited;
 use crate::exact::Exact;
 use crate::files;
 
@@ -162,10 +163,12 @@ pub(super) fn with_parts(found: Vec<(Package, Option<Vec<PathBuf>>)>) -> Vec<Pac
         .zip(parts)
         .map(|((package, files), parts)| {
             let (site, here) = (site(&package), package.info.is_dir());
+            let on_disk: Vec<PathBuf> = files.iter().flatten().filter(|_| here).map(|file| site.join(file)).filter(|file| file.is_file()).collect();
+            let exact = edited::exact(package.exact, &package.version, &package.info.join("METADATA"), &site, &on_disk);
             let parts: Option<Vec<PathBuf>> = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
             // Without files, no work tree can read those of another one.
             let is_empty = parts.as_ref().is_some_and(Vec::is_empty);
-            let exact = if is_empty { Exact { public: package.exact.public, ..Exact::plain(&package.version) } } else { package.exact };
+            let exact = if is_empty { Exact { public: exact.public, ..Exact::plain(&package.version) } } else { exact };
             Package { parts, exact, ..package }
         })
         .collect()

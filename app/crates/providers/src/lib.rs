@@ -16,6 +16,7 @@ mod build_image;
 mod c;
 mod content;
 mod dotnet;
+mod edited;
 mod exact;
 mod files;
 mod go;

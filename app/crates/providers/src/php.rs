@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::exact::{Exact, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, add_unlisted, files, is_word, numbers, origin, set, strings};
+use super::{Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -365,8 +365,15 @@ fn library(package: &Package, exact: Exact) -> Library {
 
 /// A package of a lock file, with its sources or the reason why there are none.
 fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
-    let library = library(package, package.exact(&at.tree));
-    let source = match project.folder_of(package, &at.tree) {
+    let installed = project.folder_of(package, &at.tree);
+    let mut exact = package.exact(&at.tree);
+    if let Some(folder) = &installed {
+        // A plugin of Composer can change a package after its installation.
+        let files = files::find(folder, &[], usize::MAX, &|_| true)?;
+        exact = edited::exact(exact, &package.version, &folder.join("composer.json"), folder, &files);
+    }
+    let library = library(package, exact);
+    let source = match installed {
         Some(folder) => Some(folder),
         None if package.is_of_packagist() => downloaded(at, package)?,
         None => None,

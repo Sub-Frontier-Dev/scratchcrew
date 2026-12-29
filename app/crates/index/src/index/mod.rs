@@ -20,6 +20,7 @@ pub mod failed;
 pub mod gaps;
 pub mod hand_first;
 mod later;
+mod linked_folders;
 pub mod links;
 pub mod lookup;
 pub mod made_from;

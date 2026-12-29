@@ -257,7 +257,7 @@ impl Place {
         let meant = meant(libraries, name);
         let private = match meant.iter().find(|library| !library.public) {
             Some(_) => Some(unproven(name)),
-            None if meant.is_empty() => Texts::of(&self.tree, &built_in_of(provider).patterns()).holding(name).reason(name),
+            None if meant.is_empty() => texts_of(provider, &self.tree).holding(name).reason(name),
             None => None,
         };
         Place { private, ..self.clone() }
@@ -333,12 +333,25 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     print(json(&libraries)?.into_iter())
 }
 
+/// The files besides the build files that decide the list, as paths below the work tree.
+fn reads_below(provider: &dyn Provider, tree: &Path) -> Result<BTreeSet<PathBuf>> {
+    Ok(provider.reads(tree)?.iter().filter_map(|path| path.strip_prefix(tree).ok()).map(Path::to_path_buf).collect())
+}
+
+/// The files of a project that can hold a name of this provider.
+fn texts_of(provider: &dyn Provider, tree: &Path) -> Texts {
+    let reads = reads_below(provider, tree);
+    let mut texts = Texts::of(tree, &built_in_of(provider).patterns(), reads.as_ref().unwrap_or(&BTreeSet::new()));
+    if let Err(e) = reads {
+        texts.lack(format!("a build file of the provider {}", provider.name()), format!("{e:#}"));
+    }
+    texts
+}
+
 /// The list of a provider, and the files that decide it, in an entry that is no library.
 fn with_reads(provider: &dyn Provider, at: &Place) -> Result<Vec<Library>> {
     let mut libraries = last_build::told(provider.list(at)?, provider, at)?;
-    let mut reads: Vec<PathBuf> = provider.reads(&at.tree)?.iter().filter_map(|path| path.strip_prefix(&at.tree).ok()).map(Path::to_path_buf).collect();
-    reads.sort();
-    reads.dedup();
+    let reads: Vec<PathBuf> = reads_below(provider, &at.tree)?.into_iter().collect();
     if !reads.is_empty() {
         libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), reads, ..Library::default() });
     }

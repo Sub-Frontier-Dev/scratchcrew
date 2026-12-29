@@ -3,7 +3,7 @@
 //! owns the rule which names of libraries may leave the computer.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
@@ -71,11 +71,14 @@ impl Indexer {
     async fn allowed(&self, (tree, texts): (&Path, &ProjectTexts), libraries: &[Library], name: &str, mut programs: Vec<Program>) -> Result<Allowed> {
         let meant = provider::meant(libraries, name);
         let why = if meant.is_empty() {
-            let (patterns, texts) = texts.0.get_or_init(|| self.texts(tree)).await;
+            let (of_providers, texts) = texts.0.get_or_init(|| self.texts(tree, reads_of(libraries, |_| true))).await;
             let stands = texts.holding(name);
             let Some(why) = stands.reason(name) else { return Ok(Allowed { programs, is_kept: false }) };
-            let holds = |patterns: &[BuildFiles]| stands.holders.iter().any(|holder| is_named(patterns, &holder.of));
-            programs.retain(|program| patterns.iter().any(|(known, patterns)| known == program && patterns.as_ref().is_ok_and(|patterns| holds(patterns))));
+            let holds = |program: &Program, patterns: &[BuildFiles]| {
+                let reads = reads_of(libraries, |provider| provider == program);
+                stands.holders.iter().any(|holder| is_named(patterns, &holder.of) || reads.iter().any(|read| Path::new(&holder.of).starts_with(read)))
+            };
+            programs.retain(|program| of_providers.iter().any(|(known, patterns)| known == program && patterns.as_ref().is_ok_and(|patterns| holds(program, patterns))));
             why
         } else {
             let is_public = meant.iter().all(|library| library.public);
@@ -92,9 +95,9 @@ impl Indexer {
         Ok(Allowed { programs, is_kept: true })
     }
 
-    async fn texts(&self, tree: &Path) -> (OfProviders, Texts) {
+    async fn texts(&self, tree: &Path, reads: BTreeSet<PathBuf>) -> (OfProviders, Texts) {
         let patterns = self.patterns_of_providers(tree).await;
-        let mut texts = Texts::of(tree, &patterns.iter().flat_map(|(_, patterns)| patterns.iter().flatten().cloned()).collect::<Vec<_>>());
+        let mut texts = Texts::of(tree, &patterns.iter().flat_map(|(_, patterns)| patterns.iter().flatten().cloned()).collect::<Vec<_>>(), &reads);
         for (program, patterns) in &patterns {
             if let Err(why) = patterns {
                 texts.lack(format!("a build file of the provider {}", program.name()), why.clone());
@@ -202,6 +205,11 @@ pub struct ProjectTexts(tokio::sync::OnceCell<(OfProviders, Texts)>);
 /// The patterns of the build files of each provider, or why it did not give them.
 type OfProviders = Vec<(Program, Result<Vec<BuildFiles>, String>)>;
 
+/// The files and folders of the work tree that the wanted providers read besides its build files: see `Library::reads`.
+fn reads_of(libraries: &[Library], is_wanted: impl Fn(&Program) -> bool) -> BTreeSet<PathBuf> {
+    libraries.iter().filter(|library| library.provider.as_ref().is_some_and(&is_wanted)).flat_map(|library| &library.reads).cloned().collect()
+}
+
 /// The providers that may get a name.
 struct Allowed {
     programs: Vec<Program>,
@@ -215,11 +223,11 @@ impl Indexer {
     /// learn the name of an internal package. The caller names any other library itself, so a registry
     /// may learn it.
     pub async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
-        let Some((entries, names)) = self.entries_now(tree).await else { return false };
+        let Some((entries, names, reads)) = self.entries_now(tree).await else { return false };
         if let Some(is_public) = used_from_public(&entries, &names, library) {
             return is_public;
         }
-        if !self.texts(tree).await.1.holding(&library.name).holders.is_empty() {
+        if !self.texts(tree, reads).await.1.holding(&library.name).holders.is_empty() {
             return false;
         }
         for program in self.providers.find() {
@@ -231,15 +239,15 @@ impl Indexer {
         false
     }
 
-    /// The libraries of the project as its build files are now, and the unlisted names. None if a provider
-    /// fails, as its libraries are not known then.
-    async fn entries_now(&self, tree: &Path) -> Option<(Vec<Entry>, BTreeMap<String, bool>)> {
+    /// The libraries of the project as its build files are now, the unlisted names, and the files besides the build
+    /// files. None if a provider fails, as its libraries are not known then.
+    async fn entries_now(&self, tree: &Path) -> Option<(Vec<Entry>, BTreeMap<String, bool>, BTreeSet<PathBuf>)> {
         let key = self.list_key(tree).await;
         if let Some(catalog) = self.catalog(tree).filter(|catalog| key.is_some() && catalog.build_files == key && catalog.problems.is_empty()) {
-            return Some((catalog.libraries, catalog.names));
+            return Some((catalog.libraries, catalog.names, catalog.made_from.reads));
         }
         let (libraries, problems) = self.libraries(tree, None).await;
-        problems.is_empty().then(|| (libraries.iter().map(entry_of).collect(), unlisted(&libraries)))
+        problems.is_empty().then(|| (libraries.iter().map(entry_of).collect(), unlisted(&libraries), reads_of(&libraries, |_| true)))
     }
 }
 

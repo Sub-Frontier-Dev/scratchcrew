@@ -326,10 +326,45 @@ pub fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
     }
 }
 
-/// The files below a folder of a work tree that git tracks, as paths below the folder.
-pub fn tracked(folder: &Path) -> Result<Vec<String>> {
-    let found = output(At::Repo(folder), &["ls-files", "--cached", "-z"], None)?;
-    Ok(String::from_utf8_lossy(&found).split('\0').filter(|file| !file.is_empty()).map(String::from).collect())
+/// What git lists for a folder of a work tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// The path below the folder.
+    pub path: String,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    /// A link to a file or to a folder.
+    Link,
+    /// The folder of another repository, which git does not enter.
+    Repository,
+}
+
+/// The files below a folder of a work tree that git tracks or that nothing tells it to ignore.
+pub fn listed(folder: &Path) -> Result<Vec<Listed>> {
+    let found = output(At::Repo(folder), &["ls-files", "--cached", "--others", "--exclude-standard", "--stage", "-z"], None)?;
+    let of = |entry: &str| {
+        // Only a tracked file has its mode, its content and its stage before the name.
+        let (mode, path) = match entry.split_once('\t').and_then(|(about, path)| Some((about.split_once(' ').filter(|(mode, _)| mode.len() == 6)?.0, path))) {
+            Some((mode, path)) => (Some(mode), path),
+            None => (None, entry),
+        };
+        let kind = match mode {
+            Some("120000") => Kind::Link,
+            Some("160000") => Kind::Repository,
+            None if path.ends_with('/') => Kind::Repository,
+            None if folder.join(path).is_symlink() => Kind::Link,
+            _ => Kind::File,
+        };
+        Listed { path: path.trim_end_matches('/').into(), kind }
+    };
+    let mut listed: Vec<Listed> = String::from_utf8_lossy(&found).split('\0').filter(|entry| !entry.is_empty()).map(of).collect();
+    // A file with a conflict has an entry for each side.
+    listed.dedup();
+    Ok(listed)
 }
 
 /// The folders of the submodules of a work tree, as its index names them.
@@ -447,6 +482,32 @@ mod tests {
         ] {
             assert_eq!(only_staged(status), staged, "{why}");
         }
+    }
+
+    #[test]
+    fn git_lists_the_files_links_and_repositories_that_it_does_not_ignore() {
+        let root = Folder::new("scratchcrew-listed");
+        for file in [".ci/new", "build/a\tb", "kept", "ignored/x", "inner/x"] {
+            root.file(file, "");
+        }
+        root.file(".gitignore", "ignored\n");
+        std::os::unix::fs::symlink("build", root.join("known")).unwrap();
+        std::os::unix::fs::symlink("absent", root.join("new")).unwrap();
+        sh(&root.0, &["init", "-q"]);
+        sh(&root.join("inner"), &["init", "-q"]);
+        sh(&root.0, &["add", "known", "kept"]);
+        let mut found: Vec<(String, Kind)> = listed(&root.0).unwrap().into_iter().map(|file| (file.path, file.kind)).collect();
+        found.sort_by(|one, other| one.0.cmp(&other.0));
+        let wanted = [
+            (".ci/new", Kind::File),
+            (".gitignore", Kind::File),
+            ("build/a\tb", Kind::File),
+            ("inner", Kind::Repository),
+            ("kept", Kind::File),
+            ("known", Kind::Link),
+            ("new", Kind::Link),
+        ];
+        assert_eq!(found, wanted.map(|(path, kind)| (path.to_string(), kind)));
     }
 
     #[test]

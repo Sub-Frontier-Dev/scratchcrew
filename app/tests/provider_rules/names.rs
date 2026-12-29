@@ -158,7 +158,7 @@ fn no_public_registry_learns_a_name_that_is_not_known_to_be_public() {
 }
 
 /// For each provider a private name in each kind of file that can hold one, also in forms that no provider reads.
-const FILES: [(&str, &str, &str, &str); 92] = [
+const FILES: [(&str, &str, &str, &str); 94] = [
     ("node", "package.json", r#"{"name": "top", "overrides": {"corp-override": "1"}, "dependencies": {"ui": "npm:@acme/alias@1.0.0"}}"#, "@acme/alias"),
     ("node", "web/package.json", r#"{"dependencies": {"corp-comma": "1",}}"#, "corp-comma"),
     ("node", "merge/package.json", "<<<<<<< ours\n{\"dependencies\": {\"corp-marks\": \"1\"}}\n=======\n", "corp-marks"),
@@ -226,6 +226,8 @@ const FILES: [(&str, &str, &str, &str); 92] = [
     ("dotnet", "Directory.Build.targets", "<Project><PackageReference Include=\"Corp.Targets\" /></Project>", "Corp.Targets"),
     ("dotnet", "eng/Shared.props", "<Project><PackageReference Include=\"Corp.Shared\" /></Project>", "Corp.Shared"),
     ("dotnet", "app/packages.lock.json", r#"{"version": 1, "dependencies": {"net9.0": {"Corp.Netlock": {"type": "Transitive", "resolved": "1.0.0"}}}}"#, "Corp.Netlock"),
+    ("dotnet", "inc/Corp.Importer.csproj", "<Project><Import Project=\"own.inc\" /></Project>", "Corp.Importer"),
+    ("dotnet", "inc/own.inc", "<Project><ItemGroup><PackageReference Include=\"Corp.Imported\" Version=\"1\" /></ItemGroup></Project>", "Corp.Imported"),
     ("dotnet", "Corp.Stem/Corp.Filename.csproj", "<Project />", "Corp.Filename"),
     ("jvm", "build.gradle.kts", "dependencies { implementation(\"corp.acme\", \"threeparts\", \"1.0\") }\n", "corp.acme:threeparts"),
     ("jvm", "build.gradle", "dependencies { api group: 'corp.acme', name: 'mapform', version: '1' }\n", "corp.acme:mapform"),

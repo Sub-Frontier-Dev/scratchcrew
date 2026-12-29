@@ -56,7 +56,7 @@ pub struct MadeFrom {
     stamp: String,
     /// Files and folders below the work tree. See `Library::reads`.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    reads: BTreeSet<PathBuf>,
+    pub(super) reads: BTreeSet<PathBuf>,
     /// Their content when the list was made.
     #[serde(skip_serializing_if = "String::is_empty")]
     content: String,
@@ -98,7 +98,8 @@ impl MadeFrom {
     }
 }
 
-fn all(tree: &Path, paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+/// The files at `paths` and below them, in the work tree.
+pub(super) fn all(tree: &Path, paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
     let mut files = Vec::new();
     paths.iter().for_each(|path| walk(&tree.join(path), &mut files));
     files

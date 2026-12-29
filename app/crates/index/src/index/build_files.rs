@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use scratchcrew_base::git;
+use scratchcrew_base::git::{self, Kind, Listed};
 use scratchcrew_sandbox::sandbox::absolute;
 use serde_json::Value;
 
@@ -27,7 +27,11 @@ pub fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
 }
 
 fn counted(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
-    let mut found = walked(folder, patterns);
+    without_copies(folder, patterns, walked(folder, patterns).files)
+}
+
+/// The files without those of installed packages and of the output of a build.
+fn without_copies(folder: &Path, patterns: &[BuildFiles], mut found: Vec<Found>) -> Vec<Found> {
     let installed = installed(&found, patterns);
     found.retain(|file| file.of_build || counts(patterns, &installed, &file.path, &file.below));
     let asks = |file: &Found| !file.of_build && !patterns.iter().any(|pattern| !pattern.not_ignored && pattern.holds(&file.below));
@@ -59,11 +63,22 @@ pub fn in_ignored_folders<'a>(tree: &Path, files: impl IntoIterator<Item = &'a P
     files.into_iter().filter(|(file, folder)| ignored.contains(folder) && ignored.contains(&below(file))).map(|(file, _)| file.to_path_buf()).collect()
 }
 
-/// The build files of the project in each depth, and those of `tracked`, which are paths of git, in any folder: a
-/// folder with the name of a build output can hold some too. A file about a build tells of more than the project.
-pub(super) fn all_build_files(folder: &Path, patterns: &[BuildFiles], tracked: &[String]) -> BTreeSet<PathBuf> {
+/// The build files of a folder in each depth, and the links in it. The files that git lists count in any folder:
+/// one with the name of a build output can hold some of the project too. A file about a build tells of more than the
+/// project.
+pub(super) fn all_build_files(folder: &Path, patterns: &[BuildFiles], of_git: &[Listed]) -> (BTreeSet<PathBuf>, Vec<PathBuf>) {
     let deep: Vec<BuildFiles> = patterns.iter().filter(|pattern| !pattern.of_build).map(|pattern| BuildFiles { depth: usize::MAX, ..pattern.clone() }).collect();
-    build_files(folder, &deep).into_iter().chain(tracked.iter().filter(|file| is_named(&deep, file)).map(|file| folder.join(file))).collect()
+    let Walked { files, mut links } = walked(folder, &deep);
+    let mut files: BTreeSet<PathBuf> = without_copies(folder, &deep, files).into_iter().map(|file| file.path).collect();
+    files.extend(of_git.iter().filter(|file| is_named(&deep, &file.path)).map(|file| folder.join(&file.path)));
+    links.extend(of_git.iter().filter(|file| file.kind == Kind::Link).map(|link| folder.join(&link.path)));
+    (files, links)
+}
+
+/// The build files of a folder outside of the project, not deeper than the patterns say, and the links in it.
+pub(super) fn linked_build_files(folder: &Path, patterns: &[BuildFiles]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Walked { files, links } = walked(folder, patterns);
+    (without_copies(folder, patterns, files).into_iter().filter(|file| !file.of_build).map(|file| file.path).collect(), links)
 }
 
 /// True if a pattern names the file, which is a path below the folder of the repository, in whatever folder it lies.
@@ -78,7 +93,7 @@ pub(super) fn any_build_file<'a>(folder: &Path, patterns: &[BuildFiles], files: 
     if named.peek().is_none() {
         return false;
     }
-    let installed = installed(&walked(folder, patterns), patterns);
+    let installed = installed(&walked(folder, patterns).files, patterns);
     let groups = by_marks(patterns);
     named.any(|file| {
         groups.iter().any(|(marks, patterns)| match build_above(folder, file, marks) {
@@ -127,10 +142,10 @@ fn counts<'a>(patterns: impl IntoIterator<Item = &'a BuildFiles>, installed: &In
 
 /// Reads the folders level by level, and a level with many folders in more than one thread, because a hook
 /// waits for this after each command. The files are sorted by path, as a folder gives its entries in any order.
-fn walked(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
+fn walked(folder: &Path, patterns: &[BuildFiles]) -> Walked {
     let names = Names::of(patterns);
     let mut level = vec![Entered { path: folder.to_path_buf(), below: String::new(), depth: Some(0), groups: by_marks(patterns).into_iter().collect() }];
-    let mut found = Vec::new();
+    let mut found = Walked::default();
     while !level.is_empty() {
         let threads = level.len().div_ceil(FOR_ONE_THREAD).min(MOST_THREADS);
         let mut parts = level.chunks(level.len().div_ceil(threads));
@@ -142,17 +157,27 @@ fn walked(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
             [first].into_iter().chain(others).collect()
         });
         level = Vec::new();
-        for (files, inside) in read {
-            found.extend(files);
+        for (inside, of_level) in read {
+            found.files.extend(of_level.files);
+            found.links.extend(of_level.links);
             level.extend(inside);
         }
     }
-    found.sort();
+    found.files.sort();
     found
 }
 
-/// The files that a pattern names in some folders, and the folders to read next.
-type Read<'a> = (Vec<Found>, Vec<Entered<'a>>);
+/// What some folders hold.
+#[derive(Default)]
+struct Walked {
+    /// The files that a pattern names.
+    files: Vec<Found>,
+    /// The links to files and folders.
+    links: Vec<PathBuf>,
+}
+
+/// The folders to read next, and what the folders above them hold.
+type Read<'a> = (Vec<Entered<'a>>, Walked);
 
 fn read_all<'a>(folders: &[Entered<'a>], names: &Names<'_>) -> Read<'a> {
     let mut read = Read::default();
@@ -194,7 +219,7 @@ struct Entered<'a> {
 }
 
 impl<'a> Entered<'a> {
-    fn read(&self, names: &Names<'_>, (found, inside): &mut Read<'a>) {
+    fn read(&self, names: &Names<'_>, (inside, found): &mut Read<'a>) {
         let entries: Vec<_> = std::fs::read_dir(&self.path).into_iter().flatten().flatten().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
         let entry_names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
         let is_root = self.below.is_empty();
@@ -202,6 +227,9 @@ impl<'a> Entered<'a> {
         let folders: Vec<&str> = self.below.split_terminator('/').collect();
         for (name, entry) in &entries {
             // A link to a folder is not entered: it can lead out of the work tree.
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                found.links.push(entry.path());
+            }
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 let Some(depth) = self.depth.map(|depth| depth + 1) else { continue };
                 // Only the patterns that count in the folder go on, so that a folder without one is not read.
@@ -218,7 +246,7 @@ impl<'a> Entered<'a> {
                     groups.iter().any(|(made, (_, patterns))| *made == is_made && patterns.iter().any(|pattern| pattern.of_build == is_made && pattern.names(&folders, name)))
                 };
                 if let Some(of_build) = [false, true].into_iter().find(|is_made| named(*is_made)) {
-                    found.push(Found { path: entry.path(), below: format!("{}{name}", self.below), of_build });
+                    found.files.push(Found { path: entry.path(), below: format!("{}{name}", self.below), of_build });
                 }
             }
         }

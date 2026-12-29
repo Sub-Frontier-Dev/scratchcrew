@@ -2,13 +2,15 @@
 //! name of the project. It reads these files as text and knows no format, so a name counts also in a form that no
 //! provider reads, in a broken file and in one of another language. A file that cannot be read can hold each name.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use scratchcrew_base::git;
+use scratchcrew_base::git::{self, Kind};
 use scratchcrew_sandbox::sandbox::absolute;
 
-use super::build_files::all_build_files;
+use super::build_files::{all_build_files, linked_build_files};
+use super::linked_folders::Links;
+use super::made_from::all;
 use super::provider::BuildFiles;
 use super::written_names::{bare, ends_before, fold, joined, starts_after, unescaped};
 
@@ -47,28 +49,16 @@ struct Read {
 }
 
 impl Texts {
-    pub fn of(tree: &Path, patterns: &[BuildFiles]) -> Texts {
-        let endings: BTreeSet<String> = patterns.iter().filter_map(|pattern| ending(&pattern.name)).filter(|ending| !ending.contains('*')).collect();
-        let (known, unknown) = files(tree, patterns);
-        let mut read: Vec<Read> = unknown.into_iter().collect();
-        let mut seen: BTreeSet<PathBuf> = known.keys().cloned().collect();
-        let mut todo: Vec<(PathBuf, String)> = known.into_iter().rev().collect();
-        while let Some((path, of)) = todo.pop() {
-            let file = path.strip_prefix(tree).unwrap_or(&path).display().to_string();
-            // The index of git can name a file that is not there.
-            let Some(text) = Text::read(&path).transpose() else { continue };
-            for next in text.iter().flat_map(|text| text.names_files(&path, tree, &endings)) {
-                if !seen.insert(next.clone()) {
-                    continue;
-                }
-                match next.starts_with(tree) {
-                    true => todo.push((next, of.clone())),
-                    false => read.push(Read { file: next.display().to_string(), of: of.clone(), text: Err("it is outside of the repository".into()) }),
-                }
-            }
-            read.push(Read { file, of, text });
+    /// `reads` are the other files and folders of the work tree that decide a list: see `Library::reads`.
+    pub fn of(tree: &Path, patterns: &[BuildFiles], reads: &BTreeSet<PathBuf>) -> Texts {
+        let mut project = Project { tree, patterns, links: Links::default(), todo: Vec::new(), seen: BTreeSet::new(), read: Vec::new() };
+        project.add(all(tree, reads));
+        project.enter(tree);
+        while !project.todo.is_empty() {
+            project.read_all();
+            project.follow_links();
         }
-        Texts(read)
+        Texts(project.read)
     }
 
     /// Notes a file that can hold any name, as nobody can read it.
@@ -100,13 +90,76 @@ impl Stands {
     }
 }
 
-/// The build files of a work tree with the paths below it. The second part is the index of git, if git fails: then
-/// nobody knows its files.
-fn files(tree: &Path, patterns: &[BuildFiles]) -> (BTreeMap<PathBuf, String>, Option<Read>) {
-    let of_git = if tree.join(GIT).exists() { git::tracked(tree) } else { Ok(Vec::new()) };
-    let unknown = of_git.as_ref().err().map(|e| Read { file: GIT.into(), of: GIT.into(), text: Err(format!("{e:#}")) });
-    let below = |path: PathBuf| (path.clone(), path.strip_prefix(tree).unwrap_or(&path).to_string_lossy().into_owned());
-    (all_build_files(tree, patterns, &of_git.unwrap_or_default()).into_iter().map(below).collect(), unknown)
+/// The search for the files of a project.
+struct Project<'a> {
+    tree: &'a Path,
+    patterns: &'a [BuildFiles],
+    links: Links,
+    /// The files to read, each with the build file that leads to it.
+    todo: Vec<(PathBuf, String)>,
+    seen: BTreeSet<PathBuf>,
+    read: Vec<Read>,
+}
+
+impl Project<'_> {
+    fn below(&self, path: &Path) -> String {
+        path.strip_prefix(self.tree).unwrap_or(path).display().to_string()
+    }
+
+    fn add(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        let new: Vec<PathBuf> = files.into_iter().filter(|file| self.seen.insert(file.clone())).collect();
+        // The last one is read first.
+        for file in new.into_iter().rev() {
+            let of = self.below(&file);
+            self.todo.push((file, of));
+        }
+    }
+
+    /// Adds the build files of a repository, and of those in it. If git fails, nobody knows its files.
+    fn enter(&mut self, repository: &Path) {
+        let of_git = if repository.join(GIT).exists() { git::listed(repository) } else { Ok(Vec::new()) };
+        let of_git = of_git.unwrap_or_else(|e| {
+            let file = self.below(&repository.join(GIT));
+            self.read.push(Read { of: file.clone(), file, text: Err(format!("{e:#}")) });
+            Vec::new()
+        });
+        let (files, links) = all_build_files(repository, self.patterns, &of_git);
+        self.links.add(links);
+        self.add(files);
+        for inside in of_git.iter().filter(|file| file.kind == Kind::Repository) {
+            self.enter(&repository.join(&inside.path));
+        }
+    }
+
+    /// Reads the files, and those that they name.
+    fn read_all(&mut self) {
+        let endings: BTreeSet<String> = self.patterns.iter().filter_map(|pattern| ending(&pattern.name)).filter(|ending| !ending.contains('*')).collect();
+        while let Some((path, of)) = self.todo.pop() {
+            let file = self.below(&path);
+            // The index of git can name a file that is not there.
+            let Some(text) = Text::read(&path).transpose() else { continue };
+            for next in text.iter().flat_map(|text| text.names_files(&path, self.tree, &endings)) {
+                if !self.seen.insert(next.clone()) {
+                    continue;
+                }
+                match next.starts_with(self.tree) {
+                    true => self.todo.push((next, of.clone())),
+                    false => self.read.push(Read { file: next.display().to_string(), of: of.clone(), text: Err("it is outside of the repository".into()) }),
+                }
+            }
+            self.read.push(Read { file, of, text });
+        }
+    }
+
+    fn follow_links(&mut self) {
+        let folder = |read: &Read| self.tree.join(&read.file).parent().map(Path::to_path_buf).unwrap_or_default();
+        let texts: Vec<(PathBuf, &str)> = self.read.iter().filter_map(|read| Some((folder(read), read.text.as_ref().ok()?.plain.first()?.as_str()))).collect();
+        for link in self.links.named(self.tree, texts.iter().map(|(folder, text)| (folder.as_path(), *text))) {
+            let (files, links) = linked_build_files(&link, self.patterns);
+            self.links.add(links);
+            self.add(files);
+        }
+    }
 }
 
 /// The names of the folders and of the file without its ending, each on a line of its own. A module of a project and
@@ -362,7 +415,7 @@ mod tests {
             root.file(file, text);
         }
         let patterns = [BuildFiles::named("requirements*.txt"), BuildFiles::named("*.lock")];
-        let stands = |name: &str| Texts::of(&tree, &patterns).holding(name).holders;
+        let stands = |name: &str| Texts::of(&tree, &patterns, &BTreeSet::new()).holding(name).holders;
         let outside = |found: &Holder| found.unread.as_deref() == Some("it is outside of the repository");
         assert!(stands("acme-secret").iter().any(|found| found.file == "deps/more.txt" && found.of == "requirements.txt" && found.unread.is_none()));
         assert!(stands("acme-other").iter().all(outside), "no build file names the notes");
@@ -376,13 +429,51 @@ mod tests {
         assert_eq!(["com.acme:acme.folder", "acme-file", "other"].map(|name| stands(name).len()), [1, 1, 0], "the name of a folder and of a file");
     }
 
+    /// Each folder that a build file can lie in, whatever Git and the walk through the folders think of it.
+    #[test]
+    fn a_build_file_counts_in_each_folder_that_belongs_to_the_project() {
+        let root = Folder::new("scratchcrew-names");
+        let tree = root.join("tree");
+        for (file, name) in [
+            ("tree/build/new/requirements.txt", "acme-new"),
+            ("tree/.ci/requirements.txt", "acme-hidden"),
+            ("tree/dist/requirements.txt", "acme-tracked"),
+            ("tree/ignored/requirements.txt", "acme-kept"),
+            ("tree/.tools/inner/bin/requirements.txt", "acme-inner"),
+            ("shared/one/requirements.txt", "acme-linked"),
+            ("shared/one/more/requirements.txt", "acme-below"),
+            ("other/requirements.txt", "acme-unnamed"),
+            ("tree/build/data/list.txt", "acme-read"),
+            ("tree/build/old/requirements.txt", "acme-output"),
+        ] {
+            root.file(file, &format!("{name}==1\n"));
+        }
+        root.file("tree/all.lock", "members = ['packages/*']\n");
+        root.file("tree/.gitignore", "/build/old\n");
+        for (to, link) in [("shared", "tree/packages"), ("other", "tree/data"), ("shared", "shared/one/again")] {
+            std::os::unix::fs::symlink(root.join(to), root.join(link)).unwrap();
+        }
+        let patterns = [BuildFiles::named("requirements*.txt"), BuildFiles::named("*.lock")];
+        let missing = |reads: &[&str]| {
+            let texts = Texts::of(&tree, &patterns, &reads.iter().map(PathBuf::from).collect());
+            let names = ["new", "hidden", "tracked", "kept", "inner", "linked", "below", "unnamed", "read", "output"];
+            names.into_iter().filter(|name| texts.holding(&format!("acme-{name}")).holders.is_empty()).collect::<Vec<_>>()
+        };
+        for repository in [&tree, &tree.join(".tools/inner")] {
+            scratchcrew_testing::git(repository, &["init", "-q"]).unwrap();
+        }
+        assert_eq!(missing(&[]), ["unnamed", "read", "output"]);
+        scratchcrew_testing::git(&tree, &["add", "dist"]).unwrap();
+        assert_eq!(missing(&["build/data", "build/absent.txt"]), ["unnamed", "output"]);
+    }
+
     #[test]
     fn a_file_that_nobody_can_read_can_hold_each_name() {
         let root = Folder::new("scratchcrew-names");
         root.file("other.txt", "x");
         std::os::unix::fs::symlink("/dev/null", root.join("a.lock")).unwrap();
         std::os::unix::fs::symlink(root.join("absent"), root.join("b.lock")).unwrap();
-        let stands = Texts::of(&root.0, &[BuildFiles::named("*.lock")]).holding("acme-secret");
+        let stands = Texts::of(&root.0, &[BuildFiles::named("*.lock")], &BTreeSet::new()).holding("acme-secret");
         assert_eq!(stands.holders.iter().map(|holder| (holder.file.as_str(), holder.unread.is_some())).collect::<Vec<_>>(), [("a.lock", true), ("b.lock", true)]);
         assert!(stands.reason("acme-secret").unwrap().starts_with("a.lock can name acme-secret"));
     }

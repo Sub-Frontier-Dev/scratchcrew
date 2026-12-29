@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::guard::Guard;
-use scratchcrew_index::index::source::{files_of, has_login};
+use scratchcrew_index::index::source::{files_of, has_login, without_logins};
 use scratchcrew_web::fetch::{Failure, client, follow};
 
 use super::registry::{Address, LARGEST, NoAnswer};
@@ -50,6 +50,23 @@ pub(crate) fn repository(address: &str, reference: Option<&str>, target: &Path) 
     run(files_of(&named, target))
 }
 
+/// The file behind an address of a build file, or None if the server has no such file. The address is used with the
+/// login that it can hold.
+pub(crate) fn of_project(url: &Address) -> Result<Option<Vec<u8>>> {
+    of_project_with(Guard::of_caller(), url)
+}
+
+fn of_project_with(guard: Guard, url: &Address) -> Result<Option<Vec<u8>>> {
+    if url.is_closed() {
+        bail!("{url} was not asked, as the way to the web is closed");
+    }
+    match run(ask(&Arc::new(guard), url.whole(), url))? {
+        Answer::Body(body) => Ok(Some(body)),
+        Answer::Absent => Ok(None),
+        Answer::Login => bail!("{url}: the server asks for a login"),
+    }
+}
+
 fn run<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().context("cannot start a download")?.block_on(work)
 }
@@ -58,8 +75,9 @@ async fn ask(guard: &Arc<Guard>, url: &str, shown: &Address) -> Result<Answer> {
     let client = client(guard, "scratchcrew-provider").context("cannot make a client for downloads")?;
     let mut answer = match follow(&client, guard, url, |request| request.timeout(LONGEST)).await {
         Ok((_, answer)) => answer,
-        Err(Failure::Refused(why) | Failure::Unreachable(why, _)) => bail!("{shown}: {why}"),
-        Err(Failure::NoAnswer(why, _)) => return Err(NoAnswer::from(shown, &why)),
+        // The reason can name the address itself, or the target of a redirect.
+        Err(Failure::Refused(why) | Failure::Unreachable(why, _)) => bail!("{shown}: {}", without_logins(&why)),
+        Err(Failure::NoAnswer(why, _)) => return Err(NoAnswer::from(shown, &without_logins(&why))),
     };
     match answer.status().as_u16() {
         200 => {}

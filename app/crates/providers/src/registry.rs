@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use super::named;
+
 /// A server that sends nothing for this long counts as away. A large archive can still take its time.
 const LONGEST_SILENCE: Duration = Duration::from_secs(30);
 /// The largest download, and the largest file of an archive that holds compiled libraries.
@@ -40,34 +42,51 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// The address of a registry or of a file in it. It can hold a user, a password or a query with a key. Its
 /// text leaves them out, because an error reaches the log and the workers. Only a download uses the whole address.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Address(String);
+pub struct Address {
+    url: String,
+    /// The address stands in a file of the project: see [`super::named`].
+    is_of_project: bool,
+}
 
 impl Address {
     pub fn new(url: &str) -> Address {
-        Address(url.trim_end_matches('/').to_string())
+        Address { url: url.trim_end_matches('/').to_string(), is_of_project: false }
+    }
+
+    pub(crate) fn of_project(url: &str) -> Address {
+        Address { is_of_project: true, ..Address::new(url) }
+    }
+
+    pub(crate) fn is_same(&self, other: &Address) -> bool {
+        self.url == other.url
     }
 
     /// The address of a file below this one.
     pub fn at(&self, path: impl std::fmt::Display) -> Address {
-        Address(format!("{}/{path}", self.0))
+        Address { url: format!("{}/{path}", self.url), ..*self }
     }
 
     /// What a rule says about the whole address.
     pub(crate) fn is(&self, rule: impl Fn(&str) -> bool) -> bool {
-        rule(&self.0)
+        rule(&self.url)
+    }
+
+    /// The address with all that it holds. Only a download needs it.
+    pub(super) fn whole(&self) -> &str {
+        &self.url
     }
 
     /// True if a request to this address does not go out, because the way to the web is closed.
     pub(crate) fn is_closed(&self) -> bool {
-        scratchcrew_web::reach::refusal_for(&self.0).is_some()
+        scratchcrew_web::reach::refusal_for(&self.url).is_some()
     }
 }
 
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Ok(mut url) = url::Url::parse(&self.0) else { return f.write_str("(a text that is no address)") };
+        let Ok(mut url) = url::Url::parse(&self.url) else { return f.write_str("(a text that is no address)") };
         if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
-            return f.write_str(&self.0);
+            return f.write_str(&self.url);
         }
         url.set_query(None);
         match url.set_username("").and_then(|()| url.set_password(None)) {
@@ -97,9 +116,12 @@ impl std::fmt::Display for NoAnswer {
 /// The body behind an address, also a `file://` address. None if the registry has no such file. An
 /// error is a [`NoAnswer`] if the registry said nothing about the file.
 pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
+    if url.is_of_project {
+        return named::of_project(url);
+    }
     let mut body = Vec::new();
-    if url.0.starts_with("file://") {
-        let path = url::Url::parse(&url.0).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
+    if url.url.starts_with("file://") {
+        let path = url::Url::parse(&url.url).ok().and_then(|u| u.to_file_path().ok()).with_context(|| format!("{url} names no file"))?;
         match std::fs::File::open(path) {
             Ok(file) => file.take(LARGEST + 1).read_to_end(&mut body).with_context(|| url.to_string())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -111,7 +133,7 @@ pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
         }
         let client = reqwest::blocking::Client::builder().user_agent("scratchcrew-provider").timeout(LONGEST_SILENCE).build().context("cannot make a client for downloads")?;
         // The error of the client can name the target of a redirect, which can hold a key.
-        let answer = client.get(&url.0).send().map_err(reqwest::Error::without_url).with_context(|| NoAnswer(format!("cannot get {url}")))?;
+        let answer = client.get(&url.url).send().map_err(reqwest::Error::without_url).with_context(|| NoAnswer(format!("cannot get {url}")))?;
         if matches!(answer.status().as_u16(), 404 | 410) {
             return Ok(None);
         }

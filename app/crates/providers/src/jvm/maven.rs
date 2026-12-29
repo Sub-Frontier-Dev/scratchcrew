@@ -140,9 +140,9 @@ impl Repositories {
                 let files = if Tool::of(&at.tree).is_some() { build_files(&at.tree)? } else { Vec::new() };
                 let texts = files.iter().map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
                 let mut urls: Vec<Address> = Vec::new();
-                for url in std::iter::once(CENTRAL.to_string()).chain(texts.iter().flat_map(|t| named(t))).chain([GOOGLE.into(), PLUGINS.into()]) {
-                    let url = Address::new(&url);
-                    if !urls.contains(&url) {
+                let of_project = texts.iter().flat_map(|text| named(text)).map(|url| Address::of_project(&url));
+                for url in std::iter::once(Address::new(CENTRAL)).chain(of_project).chain([GOOGLE, PLUGINS].map(Address::new)) {
+                    if !urls.iter().any(|known| known.is_same(&url)) {
                         urls.push(url);
                     }
                 }

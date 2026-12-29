@@ -19,7 +19,7 @@ impl Bed {
         Bed { home: Folder::new("scratchcrew-jvm") }
     }
 
-    fn call(&self, tree: &Folder, call: &[&str], build: Option<&Folder>) -> Result<Vec<Value>, String> {
+    fn command(&self, tree: &Folder, call: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         std::fs::create_dir_all(self.home.0.join("state")).unwrap();
         command
@@ -31,6 +31,12 @@ impl Bed {
             .env("JAVA_HOME", &self.home.0);
         command.env("SCRATCHCREW_STATE", self.home.0.join("state")).env("SCRATCHCREW_CACHE", self.home.0.join("cache"));
         command.env("SCRATCHCREW_GRADLE", self.home.0.join("gradle-with-libraries")).env("SCRATCHCREW_MAVEN_REPOSITORIES", "file:///no/such/repository");
+        command.env_remove("SCRATCHCREW_BUILD_IN").env_remove("SCRATCHCREW_ALLOW_HOSTS");
+        command
+    }
+
+    fn call(&self, tree: &Folder, call: &[&str], build: Option<&Folder>) -> Result<Vec<Value>, String> {
+        let mut command = self.command(tree, call);
         match build {
             Some(build) => command.env("SCRATCHCREW_BUILD_IN", &build.0),
             None => command.env_remove("SCRATCHCREW_BUILD_IN"),
@@ -184,6 +190,40 @@ fn an_archive_beside_a_work_tree_is_not_the_one_of_the_others() {
             let runs = std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count();
             assert_eq!(runs, if is_beside { 2 } else { 1 }, "{place}, {kind}: the build runs again only if it can tell more");
             assert_eq!(archive(&second).unwrap() != archive(&first).unwrap(), is_beside, "{place}, {kind}: {second:?}");
+        }
+    }
+}
+
+/// A worker can change the build files, and the provider runs outside of its network.
+#[test]
+fn a_repository_of_a_build_file_leads_to_a_private_host_only_with_a_permission() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    std::thread::spawn(move || {
+        for _ in listener.incoming() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let gradle = |url: &str| ("build.gradle", format!("repositories {{ maven {{ url '{url}' }} }}\ndependencies {{ api 'io.demo:lib:1.0' }}\n"));
+    let maven = |url: &str| ("pom.xml", format!("<project><repositories><repository><url>{url}</url></repository></repositories><artifactId>lib</artifactId></project>"));
+    for ((file, text), url) in
+        ["", "somebody:ZZZ@"].into_iter().map(|login| format!("https://{login}{host}/repo")).flat_map(|url| [(gradle(&url), url.clone()), (maven(&url), url)])
+    {
+        let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+        tree.file(file, &text);
+        for (call, allowed) in [(&["resolve", "io.demo:lib"][..], false), (&["resolve", "io.demo:lib", "1.0"], false), (&["resolve", "io.demo:lib", "1.0"], true)] {
+            let mut command = bed.command(&tree, call);
+            command.env_remove("SCRATCHCREW_MAVEN_REPOSITORIES");
+            if allowed {
+                command.env("SCRATCHCREW_ALLOW_HOSTS", json!([host]).to_string());
+            }
+            let output = command.output().unwrap();
+            let errors = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(calls.swap(0, std::sync::atomic::Ordering::SeqCst) > 0, allowed, "{file} {url} {call:?}: {errors}");
+            assert_eq!(errors.contains("127.0.0.1 is a private or local address"), !allowed, "{file} {url} {call:?}: {errors}");
+            assert!(!errors.contains("ZZZ"), "{errors}");
         }
     }
 }

@@ -4,16 +4,18 @@ This guide installs scratchcrew and starts a first worker. A worker is an AI age
 
 You need:
 
-- A computer with Linux. Windows is not supported. macOS does not work, because the sandbox of the workers uses features of the Linux kernel.
+- A computer with Linux, in any distribution. Windows is not supported. macOS does not work, because the sandbox of the workers uses features of the Linux kernel.
 - Models that can call tools, behind an address that speaks the OpenAI chat completions API. The address can belong to a local server such as vLLM, llama.cpp or Ollama, or to a service such as OpenRouter.
 - For work that is larger than one small task, a lead agent. The other pages call it the orchestrator. This guide uses [Claude Code](https://code.claude.com/docs), which led our runs. Any strong agent that can load a skill can lead. You can start a single worker without a lead agent.
 
 ## Choose a way to install
 
+Both ways work on any Linux distribution. We recommend our container. It has a Fedora base with Podman inside it. It is easy to use, and we tested this setup extensively. You can start it with Docker or Podman, so your computer needs neither Fedora nor Podman.
+
 | | [In a container](container.md) | [Directly on your system](#install-without-a-container) |
 |---|---|---|
 | We recommend it | yes | if you use scratchcrew every day and know your system |
-| You install | Podman and git | the packages in the table below, and Rust or the built programs of a release |
+| You install | Docker or Podman, and git | the packages in the table below, and Rust or the built programs of a release |
 | Works with SELinux (Fedora, RHEL) | yes | only with a weaker network setup |
 | What a worker can reach if it breaks out of its sandbox | the container | your user account |
 | Real browsers for web pages | yes, with an AMD or Intel graphics card and [one more option](container.md#real-browsers) | yes, with an AMD or Intel graphics card |
@@ -22,7 +24,7 @@ If you take the container, do the steps of [that page](container.md) now. Then c
 
 ## Install without a container
 
-1. Install the packages.
+1. Install the packages. The table gives commands for some distributions as examples. On another system, install the same programs with its package manager.
 
    | System | Command |
    |---|---|
@@ -38,7 +40,9 @@ If you take the container, do the steps of [that page](container.md) now. Then c
    | passt | The separate network of each worker. Without it, no worker starts. |
    | git, zstd, Python 3.11 or newer | The copies of your repository for the workers, the session files and the helper scripts |
    | gcc, build-essential or base-devel, and jq | The build in step 3 |
-   | Podman with podman-compose | The search service and the browsers. Without them, workers have no web search. |
+   | Podman with podman-compose | `scratchcrew up`, which starts the search service and the browsers. Without a search service, workers have no web search. |
+
+   You can leave Podman out. If the tests of your project start containers, Docker works for them too. For the web search, see [Web search without Podman](web-tools.md#web-search-without-podman).
 
    The steps 2 and 3 build both programs. In their place, you can take the built programs of a release. See [Install the programs of a release](#install-the-programs-of-a-release).
 
@@ -134,13 +138,15 @@ The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.
 
 ## Start the services
 
+The command `scratchcrew up` needs Podman, which our container has inside. In an installation without Podman, leave this command out and see [Web search without Podman](web-tools.md#web-search-without-podman).
+
 ```bash
 scratchcrew graph install   # once: installs the program that indexes code
 scratchcrew up              # starts the search service, and the browsers if you use them
 scratchcrew serve           # serves the tools of the workers and keeps running, so leave this shell open
 ```
 
-Open a second shell for all other commands. For the container, `podman exec -it scratchcrew bash --login` opens one.
+Open a second shell for all other commands. For the container, `podman exec -it scratchcrew bash --login` opens one. With Docker, write `docker` in place of `podman`.
 
 Then make sure that the whole setup is ready:
 

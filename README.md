@@ -71,8 +71,9 @@ The project is young. This is what we know so far:
 
 ## Requirements
 
-- Linux. Windows is not supported. macOS does not work.
-- Podman. We recommend that you run everything in [the Fedora container](docs/container.md) that comes with the project. You can also [install scratchcrew directly](docs/getting-started.md#install-without-a-container). A direct installation needs Podman for the web search and the browsers.
+- Linux, in any distribution. Windows is not supported. macOS does not work.
+- Docker or Podman, to run [our container](docs/container.md). We recommend this way. The container has a Fedora base with Podman inside it. It is easy to use, and we tested this setup extensively. Your computer needs neither Fedora nor Podman. Our tests used Podman to start the container, so the Docker commands are less proven.
+- You can also [install scratchcrew directly](docs/getting-started.md#install-without-a-container), without a container. Workers then need no container program, unless the tests of your project start containers. Docker or Podman works for that. Only `scratchcrew up`, which starts the web search and the browsers, needs Podman. [Web search without Podman](docs/web-tools.md#web-search-without-podman) shows the other way.
 - Models that can call tools and have room for long conversations, behind an address that speaks the OpenAI chat completions API.
 - An agent that can load a skill, if you do not want to lead yourself.
 

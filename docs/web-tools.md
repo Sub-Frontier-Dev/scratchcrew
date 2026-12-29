@@ -12,7 +12,7 @@ Workers use these tools for research. The same server also gives the [code index
 
 ## Start
 
-1. Install Podman with `podman compose`.
+1. Install Podman with `podman compose`. Our [container](container.md) has both.
 2. Run `scratchcrew up`. It picks the graphics card, writes `deploy/.env` and starts the containers: SearXNG and two browsers.
 3. Run `scratchcrew serve`, and keep it running.
 4. Run `scratchcrew doctor`. It tests the setup and says how to fix a problem. `scratchcrew status` shows which parts answer.
@@ -33,12 +33,20 @@ claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__
   --disallowedTools "WebSearch,WebFetch,mcp__scratchcrew__web_search,mcp__scratchcrew__web_fetch" ...
 ```
 
+### Web search without Podman
+
+`scratchcrew up` and `scratchcrew down` run `podman compose`, also if you have Docker. An installation without Podman can still search the web:
+
+1. Start a SearXNG server yourself, for example with Docker. Enable its JSON format, as `deploy/searxng/settings.yml` does.
+2. In `scratchcrew.toml`, set `searxng_url` to the address of the server, and set `browsers = []`.
+3. Run `scratchcrew serve`. Leave out `scratchcrew up`.
+
 ## Browsers
 
 Each browser is one container with its own profile. It shows a real window on a screen that exists only in memory, and it uses your graphics card. Scripts hide the usual signs of an automated browser. No setup passes every bot check.
 
 - The browsers need an AMD or Intel graphics card. scratchcrew does not support NVIDIA cards. With `gpu = "auto"`, scratchcrew takes an AMD card first, then an Intel card.
-- If scratchcrew runs [in a container](container.md#real-browsers), give that container the card with an option of `podman run`.
+- If scratchcrew runs [in a container](container.md#real-browsers), give that container the card with an option of `podman run` or `docker run`.
 - With `browsers = []` in `scratchcrew.toml`, `scratchcrew up` starts only the search container. The web tools then read pages without a browser, and you need no graphics card.
 - The `X-Scratchcrew-Agent` header names the agent. An agent gets one browser at a time, so two agents never share a page. An idle browser goes to the next agent after a few minutes.
 - If `spoof_webgl` is on, a script of a page can still see the real card, and a site can find this difference.

@@ -1,5 +1,5 @@
-# A Fedora container with everything that scratchcrew and its workers need. docs/container.md shows how to
-# build and start it.
+# A Fedora container with everything that scratchcrew and its workers need, and Podman inside it. The computer
+# that runs it can use Docker or Podman, on any Linux distribution. docs/container.md shows how to build and start it.
 FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc git-core && dnf clean all
 COPY app /opt/scratchcrew/app

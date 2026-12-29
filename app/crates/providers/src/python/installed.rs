@@ -157,30 +157,60 @@ pub(super) fn installed(site: &Path, project: &Project) -> Vec<Package> {
         let record = files::text(&info.join("RECORD")).unwrap_or_default();
         // A file that cannot be read still says that the package came from no index.
         let direct = files::text(&info.join("direct_url.json")).ok().map(|t| serde_json::from_str::<Direct>(&t).unwrap_or_default());
-        let (mut package, files) = (Package::new(project, version, info.clone(), about, name, direct.as_ref()).by_record(Some(&record)), owned(&record));
-        if !package.own && !is_as_recorded(site, &record) {
+        Some((Package::new(project, version, info.clone(), about, name, direct.as_ref()).by_record(Some(&record)), record))
+    };
+    let found: Vec<(Package, String)> = files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect();
+    let changed = changed(site, &found.iter().map(|(_, record)| record.as_str()).collect::<Vec<_>>());
+    let with_files = |(mut package, record): (Package, String)| {
+        let files = owned(&record);
+        if !package.own && files.iter().any(|file| changed.contains(file)) {
             let on_disk: Vec<PathBuf> = files.iter().map(|file| site.join(file)).filter(|file| file.is_file()).collect();
             // The package index knows the name all the same.
-            package.exact = Exact { public: package.exact.public, ..edited::exact(version, site, &on_disk) };
+            package.exact = Exact { public: package.exact.public, ..edited::exact(&package.version, site, &on_disk) };
         }
-        Some((package, Some(files)))
+        (package, Some(files))
     };
-    with_parts(files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect())
+    with_parts(found.into_iter().map(with_files).collect())
 }
 
-/// False if a source file of a package is not the one that its RECORD names, which has the checksum of each file:
-/// somebody edited it or removed it after the installation.
-fn is_as_recorded(site: &Path, record: &str) -> bool {
-    let is_same = |line: &str| {
+/// The size and the checksum that a RECORD gives a file. None without them.
+type Recorded<'a> = Option<(u64, &'a str)>;
+
+/// The source files that are not as an installer wrote them: somebody edited or removed them after the
+/// installation. Two packages can bring the same file, and the last one wins, so such a file can be that of any
+/// RECORD that names it.
+fn changed(site: &Path, records: &[&str]) -> BTreeSet<PathBuf> {
+    let mut files: BTreeMap<PathBuf, Vec<Recorded>> = BTreeMap::new();
+    for line in records.iter().flat_map(|record| record.lines()) {
         let mut fields = line.rsplitn(3, ',');
-        let (size, sum, path) = (fields.next()?, fields.next()?.strip_prefix("sha256=")?, fields.next()?);
-        let [path] = &owned(path)[..] else { return None };
-        let file = site.join(path);
-        let has_size = file.metadata().is_ok_and(|about| size.parse().is_ok_and(|size: u64| about.len() == size));
-        let digest = || std::fs::read(&file).map(|bytes| URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &bytes)));
-        Some(has_size && digest().is_ok_and(|digest| digest == sum.trim_end_matches('=')))
+        let (Some(size), Some(sum), Some(path)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let recorded = size.parse().ok().zip(sum.strip_prefix("sha256=")).map(|(size, sum)| (size, sum.trim_end_matches('=')));
+        owned(path).into_iter().for_each(|file| files.entry(file).or_default().push(recorded));
+    }
+    let files: Vec<(PathBuf, Vec<Recorded>)> = files.into_iter().collect();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS);
+    let changed = |part: &[(PathBuf, Vec<Recorded>)]| -> Vec<PathBuf> {
+        part.iter().filter(|(file, recorded)| !is_as_recorded(&site.join(file), recorded)).map(|(file, _)| file.clone()).collect()
     };
-    record.lines().filter_map(is_same).all(|same| same)
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = files.chunks(files.len().div_ceil(threads).max(1)).map(|part| scope.spawn(|| changed(part))).collect();
+        parts.into_iter().flat_map(|part| part.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    })
+}
+
+/// The checksums of large packages take most of the time of a list.
+const MOST_THREADS: usize = 8;
+
+fn is_as_recorded(file: &Path, recorded: &[Recorded]) -> bool {
+    if recorded.contains(&None) {
+        return true;
+    }
+    let size = file.metadata().map(|about| about.len()).ok();
+    if !recorded.iter().flatten().any(|(wanted, _)| size == Some(*wanted)) {
+        return false;
+    }
+    let sum = std::fs::read(file).map(|bytes| URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &bytes)));
+    sum.is_ok_and(|sum| recorded.iter().flatten().any(|(_, wanted)| *wanted == sum))
 }
 
 /// The source files that a RECORD names: the paths of `.py` and `.pyi` files inside the folder of the
@@ -264,6 +294,25 @@ mod tests {
         let record = "six.py,sha256=x,34703\n__pycache__/six.cpython-313.pyc,,\nsix-1.17.0.dist-info/METADATA,sha256=y,1658\n../../../bin/tool.py,sha256=z,10\n/usr/lib/abs.py,,\nns/a/__init__.pyi,,\n\"odd,name.py\",,\n";
         assert_eq!(owned(record), paths(&["six.py", "ns/a/__init__.pyi"]));
         assert!(owned("").is_empty());
+    }
+
+    /// The installer of the second package writes over the file of the first one.
+    #[test]
+    fn a_file_that_two_packages_bring_is_changed_only_if_it_is_that_of_neither() {
+        let sum = |text: &str| URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()));
+        let line = |file: &str, text: &str| format!("{file},sha256={},{}\n", sum(text), text.len());
+        let of = |shared: &str, own: Option<&str>| {
+            let site = Folder::new("scratchcrew-record");
+            site.file("both/a.py", shared);
+            own.into_iter().for_each(|text| drop(site.file("left/a.py", text)));
+            let left = line("both/a.py", "one") + &line("left/a.py", "own") + "left/made.py,,\n";
+            changed(&site.0, &[&left, &line("both/a.py", "two")])
+        };
+        let none = BTreeSet::new();
+        assert_eq!((of("one", Some("own")), of("two", Some("own"))), (none.clone(), none));
+        assert_eq!(of("six", Some("own")), BTreeSet::from(["both/a.py".into()]), "an edit of the same size");
+        assert_eq!(of("two", Some("own and more")), BTreeSet::from(["left/a.py".into()]));
+        assert_eq!(of("two", None), BTreeSet::from(["left/a.py".into()]), "a file that is gone");
     }
 
     #[test]

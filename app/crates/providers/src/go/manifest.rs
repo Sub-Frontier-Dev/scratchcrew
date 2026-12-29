@@ -55,6 +55,20 @@ impl Manifest {
         file.is_file().then(|| Manifest::read(&file)).transpose()
     }
 
+    /// The oldest Go that can build the project, as the name of its release, such as `go1.25.0`.
+    pub(super) fn release(&self) -> Option<String> {
+        let of_language = self.language.as_ref().map(|language| match super::numbers(language).as_slice() {
+            // The first release of a language has a zero at its end since Go 1.21.
+            [1, minor] if *minor >= 21 && language.ends_with(&minor.to_string()) => format!("go{language}.0"),
+            _ => format!("go{language}"),
+        });
+        [self.toolchain.clone(), of_language].into_iter().flatten().filter(|release| super::safe(release)).max_by_key(|release| super::numbers(release))
+    }
+
+    pub(super) fn is_newer_than(&self, version: &str) -> bool {
+        [&self.toolchain, &self.language].into_iter().flatten().any(|asked| super::numbers(asked) > super::numbers(version))
+    }
+
     /// The files with this name in a repository.
     pub(super) fn all(tree: &Path, name: &str) -> Result<Vec<Manifest>> {
         files::of_project(tree, &super::SKIP, files::DEPTH, &|n| n == name)?.iter().map(|file| Manifest::read(file)).collect()

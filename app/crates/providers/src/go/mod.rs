@@ -112,20 +112,26 @@ fn newest(manifests: &[Manifest]) -> Option<&Manifest> {
     manifests.iter().max_by_key(|m| numbers(m.toolchain.as_deref().or(m.language.as_deref()).unwrap_or("0")))
 }
 
-/// The standard library of the Go that a version manager chooses. None if Go takes a newer one, because the manifest
-/// asks for it.
+/// The standard library of the Go that a version manager chooses. None if this Go starts a newer one, because the
+/// manifest asks for it.
 fn of_manager(choice: &Choice, manifest: &Manifest) -> Option<Library> {
     let program = choice.program("go");
     let missing = |version: &str| Library { version: version.into(), missing: Some(choice.missing("Go")), ..standard() };
     match (choice, program) {
         (Choice::Open, _) => None,
         (Choice::Version(version, _), Some(program)) => {
-            let wanted = [&manifest.toolchain, &manifest.language].into_iter().flatten().map(|wanted| numbers(wanted)).max();
             let source = program.parent()?.parent()?.join("src");
-            wanted.is_none_or(|wanted| numbers(version) >= wanted).then(|| Library { version: version.clone(), source: Some(source), ..standard() })
+            (!manifest.is_newer_than(version)).then(|| Library { version: version.clone(), source: Some(source), ..standard() })
         }
         (_, _) => Some(missing(choice.version().unwrap_or("unknown"))),
     }
+}
+
+/// The code of a Go that another Go downloaded into the module cache.
+fn downloaded_go(cache: &Path, version: &str) -> Option<PathBuf> {
+    // After the version comes the system, as in `go1.25.0.linux-amd64`.
+    let is_it = |name: &str| name.strip_prefix(&format!("toolchain@v0.0.1-{version}.")).is_some_and(|system| system.starts_with(|c: char| c.is_ascii_alphabetic()));
+    Some(files::entries(&cache.join("golang.org"), is_it).first()?.join("src"))
 }
 
 fn standard_library(tree: &Path, cache: &Path, manifest: &Manifest) -> Library {
@@ -137,21 +143,22 @@ fn standard_library(tree: &Path, cache: &Path, manifest: &Manifest) -> Library {
     let installed = root();
     let found = |version: &str, source: PathBuf| Library { version: version.trim_start_matches("go").into(), source: Some(source), ..standard() };
     let missing = |version: &str, why: String| Library { version: version.trim_start_matches("go").into(), missing: Some(why), ..standard() };
-    // A pinned toolchain that Go downloaded lies in the module cache.
-    if let Some(toolchain) = toolchain.filter(|t| safe(t))
-        && let Some(folder) = files::entries(&cache.join("golang.org"), |n| n.starts_with(&format!("toolchain@v0.0.1-{toolchain}."))).first()
-    {
-        return found(toolchain, folder.join("src"));
-    }
-    let wanted = toolchain.map(String::from).or_else(|| language.map(|l| format!("go{l}")));
     // Some distributions leave the file out. A build of theirs adds its settings to the version, as in go1.27.5-X:nodwarf5.
     let stated = files::text(&installed.join("VERSION")).ok().or_else(|| setting("GOVERSION").filter(|_| installed.join("src").is_dir()));
     let have = stated.and_then(|t| t.split_whitespace().next().and_then(|v| v.split("-X:").next()).map(String::from));
+    let of_manager = choice.as_ref().and_then(Choice::version);
+    // A Go starts one that the manifest asks for from the module cache, if it is newer than itself.
+    let is_older = |have: &str| manifest.is_newer_than(have);
+    if let Some((version, source)) = manifest.release().and_then(|release| Some((release.clone(), downloaded_go(cache, &release)?)))
+        && of_manager.or(have.as_deref()).is_none_or(is_older)
+    {
+        return found(&version, source);
+    }
+    let wanted = toolchain.map(String::from).or_else(|| language.map(|l| format!("go{l}")));
     match (have, wanted) {
+        (None, Some(wanted)) if of_manager.is_some() => missing(&wanted, format!("the project asks for {wanted}, the version manager has {}", of_manager.unwrap_or_default())),
         (None, wanted) => missing(wanted.as_deref().unwrap_or("unknown"), "no Go installation found".into()),
-        (Some(have), Some(wanted)) if toolchain.is_some_and(|t| t != have) || language.is_some_and(|l| numbers(&have) < numbers(l)) => {
-            missing(&wanted, format!("the project asks for {wanted}, this computer has {have}"))
-        }
+        (Some(have), Some(wanted)) if is_older(&have) => missing(&wanted, format!("the project asks for {wanted}, this computer has {have}")),
         (Some(have), _) => found(&have, installed.join("src")),
     }
 }

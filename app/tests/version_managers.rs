@@ -31,6 +31,9 @@ impl Bed {
         for toolchain in ["rustup/toolchains/1.85.0", "asdf/installs/rust/1.84.0/toolchains/1.84.0", "rustup/toolchains/1.90.0"] {
             home.file(&format!("{toolchain}-{HOST}/lib/rustlib/src/rust/library/core.rs"), "");
         }
+        for toolchain in ["go1.27.0", "go1.27.10"] {
+            home.file(&format!("own/go/pkg/mod/golang.org/toolchain@v0.0.1-{toolchain}.linux-amd64/src/fmt/print.go"), "package fmt\n");
+        }
         home.file("asdf/installs/rust/1.84.0/bin/rustc", "");
         for (folder, version) in [("mise/installs/java/temurin-21.0.5+11.0.LTS", "21.0.5"), ("mise/installs/java/temurin-21.0.9+10.0.LTS", "21.0.9"), ("usual/java", "25.0.1")] {
             home.file(&format!("{folder}/release"), &format!("JAVA_VERSION=\"{version}\"\n"));
@@ -84,6 +87,13 @@ const CASES: &[Case] = &[
     ("go", &[GO, ("mise.toml", "[tools]\ngo = '{{ vars.go }}'\n")], "unknown", "only the version manager of the project can tell"),
     // Go itself takes a newer one that the module asks for.
     ("go", &[("go.mod", "module shop\ngo 1.26\n"), ("mise.toml", "[tools]\ngo = '1.25.5'\n")], "1.26.0", "usual/go/src"),
+    ("go", &[("go.mod", "module shop\ngo 1.27\n"), ("mise.toml", "[tools]\ngo = '1.25.5'\n")], "1.27.0", "toolchain@v0.0.1-go1.27.0.linux-amd64/src"),
+    ("go", &[("go.mod", "module shop\ngo 1.27.10\n"), ("mise.toml", "[tools]\ngo = '1.25.5'\n")], "1.27.10", "toolchain@v0.0.1-go1.27.10.linux-amd64/src"),
+    ("go", &[("go.mod", "module shop\ngo 1.24\ntoolchain go1.27.0\n")], "1.27.0", "toolchain@v0.0.1-go1.27.0.linux-amd64/src"),
+    ("go", &[("go.mod", "module shop\ngo 1.27.1\n"), ("mise.toml", "[tools]\ngo = '1.25.5'\n")], "1.27.1", "asks for go1.27.1"),
+    // A toolchain that is older than the installed Go has no effect.
+    ("go", &[("go.mod", "module shop\ngo 1.24\ntoolchain go1.24.1\n")], "1.26.0", "usual/go/src"),
+    ("go", &[GO, ("mise.toml", "[tools]\ngo = '../../../project/go'\n")], "unknown", "only the version manager of the project can tell"),
     ("go", &[("app/go.mod", "module shop\ngo 1.24\n"), ("app/mise.toml", "[tools]\ngo = '1.25.5'\n")], "1.25.5", "mise/installs/go/1.25.5/src"),
     ("rust", &[RUST], "unknown", "rustup/toolchains/1.90.0"),
     ("rust", &[RUST, ("mise.toml", "[tools]\nrust = { version = '1.85.0', profile = 'minimal' }\n")], "1.85.0", "rustup/toolchains/1.85.0"),

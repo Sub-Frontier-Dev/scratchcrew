@@ -160,6 +160,10 @@ fn ruby_answers_for_each_state_of_a_project_and_its_ruby() {
     let near = list(&[("Gemfile.lock", "RUBY VERSION\n   ruby 3.4.9p1\n")], &home, &ruby);
     assert_eq!((&one(&near, "std")["version"], &one(&near, "ruby")["version"]), (&"3.4.1".into(), &"3.4.9".into()));
     assert!(one(&near, "std")["source"].is_string() && one(&near, "ruby")["missing"].as_str().unwrap().contains("std is that of Ruby 3.4.1"), "{near:?}");
+    // Bundler runs with each version that the Gemfile allows, whatever made the lock file.
+    let allowed = list(&[lock, ("Gemfile", "ruby '>= 3.2'\n")], &home, &ruby);
+    assert!(one(&allowed, "std")["source"].is_string() && one(&allowed, "ruby")["version"] == "3.3.5", "{allowed:?}");
+    assert!(std(&[lock, ("Gemfile", "ruby '~> 3.3.0'\n")], &home, &ruby)["source"].is_null());
     let demanded = std(&[("Gemfile.lock", ""), (".ruby-version", "3.4.9\n")], &home, &ruby);
     assert!(demanded["source"].is_null(), "a version manager takes no other version");
     assert_eq!(std(&[lock, (".ruby-version", "ruby-3.4\n")], &home, &ruby)["version"], "3.4.1");

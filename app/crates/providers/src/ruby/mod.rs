@@ -4,6 +4,7 @@
 
 mod engine;
 mod gem;
+mod gemfile;
 mod installed;
 mod lock;
 mod private;
@@ -23,6 +24,7 @@ use super::exact::{Exact, has_content, is_digest, mark_of, may_ask_registry, rel
 use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, reads, registry, strings, version_managers};
 use engine::Engine;
 use gem::Installed;
+use gemfile::Allowed;
 use installed::{Choice, Computer, Wanted};
 use lock::{Gem, Lock, Source};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -457,7 +459,7 @@ impl<'a> Look<'a> {
 
 /// The one Ruby for a repository. The file of a version manager lies at its top or beside a lock file.
 fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
-    let locked = projects.iter().find_map(|project| project.lock.ruby.as_ref());
+    let locked = projects.iter().find_map(|project| Some((project.lock.ruby.as_ref()?, Allowed::of(&project.root))));
     let usual = Engine::new(if !projects.is_empty() && projects.iter().all(|project| project.lock.is_for_java()) { installed::JAVA } else { "ruby" }, "");
     computer.choose(tree, &folders_of(tree, projects), locked, &usual)
 }

@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::super::{files, home_or, numbers, set, tool, version_managers};
 use super::engine::Engine;
+use super::gemfile::Allowed;
 use super::is_part;
 
 /// What an installed Ruby says about itself.
@@ -71,7 +72,7 @@ impl Ruby {
 #[derive(Debug)]
 pub(super) enum Choice {
     Found(Ruby),
-    /// The lock file names a version that is not here, and this one is of the same series.
+    /// The lock file names a version that is not here. This one is of the same series, or the `Gemfile` allows it.
     Near {
         ruby: Ruby,
         locked: Engine,
@@ -162,10 +163,10 @@ impl Computer {
 
     /// The Ruby for a repository whose lock file names the program `locked`. A file of a version
     /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
-    /// version. Bundler can allow a range of versions and then notes the one that made the lock file, so another
-    /// one of the same series can stand for it. Without a name, the platforms of the lock file say whether the
+    /// version. The lock file only notes the version that made it, so another one of the same series or one that
+    /// the `Gemfile` allows can stand for it. Without a name, the platforms of the lock file say whether the
     /// gems are for `usual` or for another program.
-    pub(super) fn choose(&self, tree: &Path, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
+    pub(super) fn choose(&self, tree: &Path, folders: &[&Path], locked: Option<(&Engine, Allowed)>, usual: &Engine) -> Choice {
         let of = |engine: &Engine| {
             let on_path = self.on_path.clone().filter(|ruby| ruby.engine().is(engine));
             // A package of a distribution can have JRuby only under its own name.
@@ -179,11 +180,13 @@ impl Computer {
                 let found = if let Wanted::Version(engine) = &wanted { of(engine) } else { None };
                 found.map_or_else(|| other(wanted), Choice::Found)
             }
-            (None, Some(locked)) => match (of(locked), of(&locked.series())) {
-                (Some(ruby), _) => Choice::Found(ruby),
-                (None, Some(ruby)) => Choice::Near { ruby, locked: locked.clone() },
-                (None, None) => other(Wanted::Version(locked.clone())),
-            },
+            (None, Some((locked, allowed))) => {
+                let near = || of(&locked.series()).or_else(|| of(&Engine::new(&locked.name, "")).filter(|ruby| locked.is_usual() && allowed.has(&ruby.engine())));
+                match of(locked) {
+                    Some(ruby) => Choice::Found(ruby),
+                    None => near().map_or_else(|| other(Wanted::Version(locked.clone())), |ruby| Choice::Near { ruby, locked: locked.clone() }),
+                }
+            }
             (None, None) => any().map_or(Choice::None, Choice::Found),
         }
     }

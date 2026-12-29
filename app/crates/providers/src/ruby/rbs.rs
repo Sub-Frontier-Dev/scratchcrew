@@ -7,27 +7,57 @@ use std::sync::LazyLock;
 use anyhow::{Result, bail};
 use regex::Regex;
 
-/// The first form that fits counts. The names are those of the groups that `lines` asks for.
+/// The first form that fits counts.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r##"(?xs)
-        (?P<annotation> %a (?: \{ [^}]* \} | \( [^)]* \) | \[ [^\]]* \] | \| [^|]* \| | < [^>]* > ) )
+        %a (?: \{ [^}]* \} | \( [^)]* \) | \[ [^\]]* \] | \| [^|]* \| | < [^>]* > )
         | :? " (?: \\. | [^"\\] )* "
         | :? ' (?: \\['\\] | [^'] )* '
         | ` [^\ :`] [^`]* `
         | :? \$ (?: [0-9]+ | - \w | [~*$?!@\\/;,.=:<>"&'`+] | \w+ )
         | :\[\]=?
-        | (?P<unended> ["'] | %a [{(\[|<] )
-        | (?P<comment> \# [^\n]* )
-        | (?P<opens> [(\[{] )
-        | (?P<closes> [)\]}] )
-        | (?P<end> \n )
+        | %a [{(\[|<]
+        | \# [^\n]*
+        | [\ \t]+
         | [\w]+
         | .
         "##,
     )
     .expect("a valid pattern")
 });
+
+enum Kind {
+    End,
+    Annotation,
+    /// The start of an annotation or a text without its end.
+    Unended,
+    Comment,
+    Opens,
+    Closes,
+    Other,
+}
+
+impl Kind {
+    /// The kind of a token of [`TOKEN`]. Groups of the pattern can tell it too, but a search with groups is much slower.
+    fn of(token: &str) -> Kind {
+        match token {
+            "\n" => Kind::End,
+            "(" | "[" | "{" => Kind::Opens,
+            ")" | "]" | "}" => Kind::Closes,
+            "\"" | "'" => Kind::Unended,
+            _ if token.starts_with('#') => Kind::Comment,
+            _ if token.starts_with("%a") => {
+                if token.len() == "%a{".len() {
+                    Kind::Unended
+                } else {
+                    Kind::Annotation
+                }
+            }
+            _ => Kind::Other,
+        }
+    }
+}
 
 /// One line. A text or an annotation can go over several lines of the file, which are one line here.
 #[derive(Debug, Default, PartialEq)]
@@ -54,32 +84,33 @@ impl Line {
 pub(super) fn lines(rbs: &str) -> Result<Vec<Line>> {
     let start = |number: usize| Line { number, ..Default::default() };
     let (mut found, mut line, mut number) = (Vec::new(), start(1), 1);
-    for token in TOKEN.captures_iter(rbs) {
-        let Some(text) = token.get(0).map(|whole| whole.as_str()) else { continue };
-        let is = |kind: &str| token.name(kind).is_some();
-        if is("end") {
-            number += 1;
-            found.push(std::mem::replace(&mut line, start(number)));
-            continue;
-        }
-        if is("unended") {
-            bail!("line {number}: {text} has no end");
-        }
-        number += text.matches('\n').count();
-        if line.text.is_empty() {
-            if is("annotation") {
+    for token in TOKEN.find_iter(rbs) {
+        let text = token.as_str();
+        let kind = Kind::of(text);
+        match kind {
+            Kind::End => {
+                number += 1;
+                found.push(std::mem::replace(&mut line, start(number)));
+                continue;
+            }
+            Kind::Unended => bail!("line {number}: {text} has no end"),
+            Kind::Annotation if line.text.is_empty() => {
+                number += text.matches('\n').count();
                 line.is_annotation = true;
                 continue;
             }
-            if text.trim().is_empty() {
+            Kind::Other if line.text.is_empty() && text.trim().is_empty() => {
                 line.indent += if line.is_annotation { "" } else { text };
                 continue;
             }
+            Kind::Opens => line.depth += 1,
+            Kind::Closes => line.depth -= 1,
+            Kind::Annotation | Kind::Comment | Kind::Other => {}
         }
+        number += text.matches('\n').count();
         line.is_annotation = false;
-        line.depth += i32::from(is("opens")) - i32::from(is("closes"));
         line.text += &text.replace('\n', " ");
-        if !is("comment") {
+        if !matches!(kind, Kind::Comment) {
             line.code = line.text.len();
         }
     }

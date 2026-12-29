@@ -5,9 +5,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use ring::digest::{SHA256, digest};
 use scratchcrew_index::index::provider::{Library, Origin};
 
-use super::super::{files, origin, strings};
+use super::super::{files, origin, registry, strings};
 use super::lock;
 
 /// The folders at the top of a gem that hold no code that a project calls. Folders with these names
@@ -18,6 +19,8 @@ const LEFT_OUT: [&str; 8] = ["test", "tests", "spec", "specs", "features", "ext"
 pub(super) struct Installed {
     pub folder: PathBuf,
     gemspec: String,
+    /// The gem file of which RubyGems made the folder.
+    file: Option<PathBuf>,
 }
 
 /// The gem in the gem folders `homes`. A gem of one version is the same in each of them. It counts
@@ -28,7 +31,7 @@ pub(super) fn find(homes: &[PathBuf], name: &str, version: &str, platforms: &BTr
     homes.iter().flat_map(|home| platforms.iter().map(move |platform| (home, full(platform)))).find_map(|(home, full)| {
         let folder = home.join("gems").join(&full);
         let gemspec = files::text(&home.join("specifications").join(format!("{full}.gemspec"))).ok()?;
-        folder.is_dir().then_some(Installed { folder, gemspec })
+        folder.is_dir().then(|| Installed { folder, gemspec, file: Some(home.join("cache").join(format!("{full}.gem"))) })
     })
 }
 
@@ -44,7 +47,7 @@ pub(super) fn find_clone(homes: &[PathBuf], gem: &lock::Gem) -> Option<Installed
     homes.iter().map(|home| home.join("bundler/gems").join(&folder)).filter(|clone| clone.is_dir()).find_map(|clone| {
         let gemspecs = files::find(&clone, &["vendor", "node_modules"], files::DEPTH, &|name| name == file).ok()?;
         let nearest = gemspecs.into_iter().min_by_key(|path| path.components().count())?;
-        Some(Installed { folder: nearest.parent()?.to_path_buf(), gemspec: String::new() })
+        Some(Installed { folder: nearest.parent()?.to_path_buf(), gemspec: String::new(), file: None })
     })
 }
 
@@ -80,6 +83,12 @@ pub(super) fn default_files(gemspecs: &Path, library: &Path, name: &str, version
 }
 
 impl Installed {
+    /// The SHA-256 of the gem file. None if it is no longer there.
+    pub(super) fn checksum(&self) -> Option<String> {
+        let bytes = std::fs::read(self.file.as_ref()?).ok()?;
+        Some(registry::hex(digest(&SHA256, &bytes).as_ref()))
+    }
+
     pub(super) fn origin(&self) -> Origin {
         let (code, documentation) = (metadata(&self.gemspec, "source_code_uri"), metadata(&self.gemspec, "documentation_uri"));
         let home = values(&self.gemspec, "homepage").into_iter().next();
@@ -158,7 +167,7 @@ end
         assert_eq!(values(GEMSPEC, "files"), ["lib/optparse.rb", "optparse/ac.rb"]);
         assert_eq!(metadata(GEMSPEC, "source_code_uri").as_deref(), Some("https://github.com/rack/rack"));
         assert!(values(GEMSPEC, "licenses").is_empty() && metadata(GEMSPEC, "wiki_uri").is_none() && metadata("", "x").is_none());
-        let origin = Installed { folder: PathBuf::new(), gemspec: GEMSPEC.into() }.origin();
+        let origin = Installed { folder: PathBuf::new(), gemspec: GEMSPEC.into(), file: None }.origin();
         assert_eq!((origin.repository.as_deref(), origin.pages.as_deref()), (Some("https://github.com/rack/rack"), Some("https://rack.example.org/")));
     }
 

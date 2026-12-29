@@ -12,6 +12,12 @@ fn without_ruby<'a>(address: &'a str, home: &'a Folder, tree: &'a Folder) -> [(&
     [("SCRATCHCREW_RUBYGEMS_URL", address), ("HOME", home), ruby, ("GEM_HOME", ""), ("GEM_PATH", ""), ("SCRATCHCREW_BUILD_IN", build_in)]
 }
 
+/// True if a server gave the files of version 1.0 of this gem.
+fn has_download(cache: &Folder, name: &str) -> bool {
+    let servers = std::fs::read_dir(cache.join("cache/servers")).unwrap();
+    servers.into_iter().any(|server| server.unwrap().path().join(format!("{name}@1.0")).is_dir())
+}
+
 /// Puts a gem on the server and its name into the list of all gems, and gives what the server says about it.
 fn gem(registry: &Folder, full: &str, version: &str, platform: &str, entries: &[(&str, &str)]) -> Value {
     let sha = scratchcrew_testing::gem(&registry.0.join(format!("gems/{full}.gem")), entries).unwrap();
@@ -170,6 +176,41 @@ fn a_build_of_the_index_brings_the_public_gems_that_are_not_installed() {
         let answer = resolve("ruby", &tree, &cache, &["private", version], &environment);
         assert!(!answer.ok && answer.errors.contains("not get the gem private from rubygems.org"), "{}", answer.errors);
     }
+}
+
+/// The user can have a mirror of rubygems.org with a gem of its own under a public name. The lock file and the
+/// folder of the gem do not show it.
+#[test]
+fn a_build_brings_the_public_gem_if_the_installed_one_has_another_content() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    let names = ["same", "changed", "without", "indirect"];
+    for name in names {
+        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), "def public; end")]);
+        registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
+        home.file(&format!("shared/gems/{name}-1.0/lib/{name}.rb"), "def installed; end");
+        home.file(&format!("shared/specifications/{name}-1.0.gemspec"), "");
+    }
+    std::fs::create_dir_all(home.join("shared/cache")).unwrap();
+    std::fs::copy(registry.join("gems/same-1.0.gem"), home.join("shared/cache/same-1.0.gem")).unwrap();
+    home.file("shared/cache/changed-1.0.gem", "another gem");
+    let specs: String = names.iter().map(|name| format!("    {name} (1.0)\n")).collect();
+    tree.file("Gemfile.lock", &format!("GEM\n  remote: https://rubygems.org/\n  specs:\n{specs}\nDEPENDENCIES\n  changed\n  same\n  without\n"));
+    let (address, shared) = (registry.url(), home.join("shared"));
+    let mut environment = without_ruby(&address, &home, &tree);
+    environment[4].1 = shared.to_str().unwrap();
+    let list = |environment: &[(&str, &str)]| {
+        let answer = call("ruby", "list", &tree, &cache, &[], environment);
+        assert!(answer.ok, "{}", answer.errors);
+        let gems = answer.lines.iter().filter(|line| line["ecosystem"] == "rubygems");
+        gems.map(|line| (line["name"].as_str().unwrap().to_string(), line["version"] == "1.0", line["source"].as_str().unwrap().starts_with(environment[4].1))).collect::<Vec<_>>()
+    };
+    let one = |name: &str, is_public: bool, is_installed: bool| (name.to_string(), is_public, is_installed);
+    let sorted = ["changed", "indirect", "same", "without"];
+    assert_eq!(list(&environment[..5]), sorted.map(|name| one(name, false, true)), "no server told a checksum yet");
+    let known = [one("changed", true, false), one("indirect", false, true), one("same", true, true), one("without", true, false)];
+    assert_eq!(list(&environment), known);
+    assert_eq!(list(&environment[..5]), known, "the answers stay");
+    assert_eq!((has_download(&cache, "same"), has_download(&cache, "changed")), (false, true), "the installed gem is the public one");
 }
 
 #[test]

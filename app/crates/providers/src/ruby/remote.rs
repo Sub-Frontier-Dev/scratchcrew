@@ -81,7 +81,7 @@ fn shelf(at: &Place) -> Shelf {
 /// What the server said about a gem whose files an earlier call got, with the version and the folder of the files.
 fn known(at: &Place, name: &str, version: &str) -> Option<(Release, Exact, PathBuf)> {
     let shelf = shelf(at);
-    let release: Release = serde_json::from_str(&files::text(&shelf.file(&about(name, released(version)))).ok()?).ok()?;
+    let release = told(at, name, version)?;
     let exact = shelf.exact(released(version), release.sha.as_deref()?);
     let files = shelf.place(name, &exact.version);
     (has_content(version, &exact.version) && files.is_dir()).then_some((release, exact, files))
@@ -101,13 +101,40 @@ pub(super) fn held(at: &Place, name: &str, version: &str) -> Option<(Exact, Path
     known(at, name, version).map(|(_, exact, files)| (exact, files))
 }
 
+/// What the gem server said about this version in an earlier call.
+fn told(at: &Place, name: &str, version: &str) -> Option<Release> {
+    serde_json::from_str(&files::text(&shelf(at).file(&about(name, released(version)))).ok()?).ok()
+}
+
+/// Asks the gem server about this version once, and keeps the answer. False if it has no such gem.
+pub(super) fn learn(at: &Place, name: &str, version: &str) -> Result<bool> {
+    if told(at, name, version).is_some() {
+        return Ok(true);
+    }
+    let Some(release) = ask(&server(), name, Some(version))? else { return Ok(false) };
+    note(at, name, version, &release)?;
+    Ok(true)
+}
+
+fn note(at: &Place, name: &str, version: &str, release: &Release) -> Result<()> {
+    let text = serde_json::to_vec(release).context("cannot write what the gem server said")?;
+    registry::keep(&text, &shelf(at).file(&about(name, released(version))))
+}
+
+/// True if the public gem server gave this checksum for the version. The settings of the user can name a mirror for
+/// rubygems.org, and the lock file then has the checksum of the mirror. So only the server itself can tell.
+pub(super) fn is_release(at: &Place, name: &str, version: &str, checksum: &str) -> bool {
+    server().is_public() && told(at, name, version).and_then(|release| release.sha).is_some_and(|sha| sha.eq_ignore_ascii_case(checksum))
+}
+
 /// The version and the folder of a gem from the gem server. None if the server has no such gem.
 pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Option<(Exact, PathBuf)>> {
     if let Some(held) = version.and_then(|version| held(at, name, version)) {
         return Ok(Some(held));
     }
     let server = server();
-    let Some(release) = ask(&server, name, version)? else { return Ok(None) };
+    let known = version.and_then(|version| told(at, name, version));
+    let Some(release) = known.map_or_else(|| ask(&server, name, version), |release| Ok(Some(release)))? else { return Ok(None) };
     if !is_part(&release.version) || !is_part(&release.platform) {
         bail!("{server} gives {name} a version that is no version");
     }
@@ -119,8 +146,7 @@ pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Opt
     let gem = shelf.get(&server.at(format!("gems/{full}.gem")), &format!("{full}.gem"), Some(&Checksum::Sha256(sha)))?;
     let gem = gem.with_context(|| format!("{server} has no file of {name} {}", release.version))?;
     let files = unpack_gem(&gem.file, &shelf.place(name, &exact.version))?;
-    let text = serde_json::to_string(&release).context("cannot write what the gem server said")?;
-    registry::keep(text.as_bytes(), &shelf.file(&about(name, &release.version)))?;
+    note(at, name, &release.version, &release)?;
     Ok(Some((exact, files)))
 }
 
@@ -142,7 +168,7 @@ pub(super) fn unpack_gem(gem: &Path, target: &Path) -> Result<PathBuf> {
 
 /// The origin of a gem that [`fetch`] got.
 pub(super) fn origin(at: &Place, name: &str, version: &str) -> Option<Origin> {
-    let (release, ..) = known(at, name, version)?;
+    let release = told(at, name, version)?;
     Some(origin::of(release.source_code_uri.as_deref(), [release.documentation_uri.as_deref(), release.homepage_uri.as_deref()]))
 }
 

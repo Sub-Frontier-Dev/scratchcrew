@@ -163,7 +163,8 @@ impl Computer {
     /// The Ruby for a repository whose lock file names the program `locked`. A file of a version
     /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
     /// version. Bundler can allow a range of versions and then notes the one that made the lock file, so another
-    /// one of the same series can stand for it. Without a name, the platforms of the lock file say whether the gems are for `usual` or for another program.
+    /// one of the same series can stand for it. Without a name, the platforms of the lock file say whether the
+    /// gems are for `usual` or for another program.
     pub(super) fn choose(&self, tree: &Path, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
         let of = |engine: &Engine| {
             let on_path = self.on_path.clone().filter(|ruby| ruby.engine().is(engine));

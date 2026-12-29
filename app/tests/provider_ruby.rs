@@ -43,6 +43,19 @@ fn installed_gem(home: &Folder, gems: &str, full: &str, files: &[&str], gemspec:
     home.file(&format!("{gems}/specifications/{full}.gemspec"), gemspec);
 }
 
+/// The folder of the downloads from rubygems.org, whose name ends with the hash of its address.
+const RUBYGEMS: &str = ".cache/servers/rubygems-d55535665b61";
+
+/// The answer that a gem server gave in an earlier call about this version, with the checksum of a file with `content`.
+fn told_by_server(project: &Folder, name: &str, version: &str, content: &str) {
+    use ring::digest::{SHA256, digest};
+    let sha: String = digest(&SHA256, content.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    project.file(
+        &format!("{RUBYGEMS}/{name}@{version}.json"),
+        &serde_json::json!({"version": version, "platform": "ruby", "sha": sha, "source_code_uri": format!("https://github.com/{name}/{name}")}).to_string(),
+    );
+}
+
 const GEMFILE_LOCK: &str = "GIT\n  remote: https://github.com/shop/pay.git\n  revision: 0123456789abcdef0123456789abcdef01234567\n  specs:\n    pay (1.2.0)\n\nPATH\n  remote: .\n  specs:\n    shop (0.1.0)\n      rack\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n    active-tool (2.0.0)\n    gone (1.0.0)\n    native (1.16.0-x86_64-linux-gnu)\n      active-tool (~> 2.0)\n    optparse (0.6.0)\n    rack (3.1.8)\n    stringio (3.1.2)\n\nDEPENDENCIES\n  gone\n  native\n  optparse\n  pay!\n  shop!\n  stringio\n";
 
 #[test]
@@ -58,6 +71,8 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
         &["lib/rack.rb", "test/spec.rb", "ext/extconf.rb", "README.md"],
         "  s.metadata = { \"source_code_uri\" => \"https://github.com/rack/rack\" }\n",
     );
+    home.file("gems/cache/rack-3.1.8.gem", "rack");
+    told_by_server(&project, "rack", "3.1.8", "rack");
     installed_gem(&home, "gems", "native-1.16.0-x86_64-linux-gnu", &["lib/native.rb"], "  s.require_paths = [\"lib\".freeze]\n");
     home.file("gems/gems/native-1.16.0-x86_64-linux-gnu/lib/native.rb", "def call; end");
     // Without its gemspec, an installation did not end.
@@ -88,7 +103,8 @@ fn ruby_uses_the_lock_file_and_the_gem_folders() {
     assert_eq!((&rack["version"], &rack["direct"], &rack["import"], &rack["import_skip"]), (&"3.1.8".into(), &true.into(), &"require \"{module/}\"".into(), &1.into()));
     assert_eq!(rack["source"].as_str(), home.0.join("gems/gems/rack-3.1.8").to_str());
     assert_eq!(rack["parts"], serde_json::json!(["README.md", "lib"]));
-    assert_eq!((&one(&lines, "native")["version"], &one(&lines, "native")["missing"]), (&"1.16.0".into(), &Value::Null));
+    let native = one(&lines, "native");
+    assert!(native["version"].as_str().unwrap().starts_with("1.16.0#") && native["missing"].is_null(), "no server told its checksum: {native}");
     assert_eq!((&one(&lines, "active-tool")["names"], &one(&lines, "active-tool")["direct"]), (&serde_json::json!(["active_tool", "active/tool"]), &false.into()));
     assert_eq!(one(&lines, "pay")["version"], "1.2.0#0123456789ab");
     assert!(one(&lines, "pay")["source"].as_str().unwrap().ends_with("pay-0123456789ab/engines/pay"));
@@ -188,7 +204,7 @@ fn ruby_names_only_the_folders_of_gems_and_no_gem_folder_itself() {
 #[test]
 fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
     // The gem in the folder `gems` of the installation, in one that commands write, or nowhere.
-    let entry = |remote: &str, installed: &str| {
+    let entry_of = |remote: &str, installed: &str, file: &str| {
         let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
         let ruby = ruby_with(&home, "3.4.1");
         project.file("Gemfile.lock", &format!("GEM\n  remote: {remote}\n  specs:\n    own (1.0.0)\n\nDEPENDENCIES\n  own\n"));
@@ -196,17 +212,28 @@ fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
             let (folder, at) = if installed == "vendor" { (&project, "vendor/bundle/ruby/3.4.0") } else { (&home, installed) };
             folder.file(&format!("{at}/gems/own-1.0.0/lib/own.rb"), "");
             folder.file(&format!("{at}/specifications/own-1.0.0.gemspec"), "");
+            if !file.is_empty() {
+                folder.file(&format!("{at}/cache/own-1.0.0.gem"), file);
+            }
+            told_by_server(&project, "own", "1.0.0", "public");
         }
         let gem_home = home.join("tree");
         let environment = [("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", &gem_home), ("GEM_PATH", Path::new(""))];
         let own = one(&provider(&project, &environment), "own").clone();
         (own["version"].as_str().unwrap().to_string(), own["of_tree"] == true)
     };
+    let entry = |remote: &str, installed: &str| entry_of(remote, installed, "public");
     let (public, local, other) = ("https://rubygems.org/", "http://localhost:9292/", "https://gems.example.org/");
     let (two, with_local) = ("https://rubygems.org/\n  remote: https://gems.example.org/", "https://rubygems.org/\n  remote: http://localhost:9292/");
     for (remote, installed) in [(public, "gems"), (public, ""), ("http://rubygems.org/", "gems")] {
         assert_eq!(entry(remote, installed), ("1.0.0".into(), false), "{remote} {installed}");
     }
+    // With a mirror in the settings, the lock file names rubygems.org for a gem that came from elsewhere.
+    let of_mirror = entry_of(public, "gems", "changed");
+    assert!(of_mirror.0.starts_with("1.0.0#") && !of_mirror.1 && of_mirror == entry_of(public, "gems", "changed"), "one content has one version: {of_mirror:?}");
+    assert_ne!(of_mirror, entry_of(public, "gems", "changed again"));
+    let without_file = entry_of(public, "gems", "");
+    assert!(without_file.0.starts_with("1.0.0#") && without_file.1, "nothing tells the content: {without_file:?}");
     // Each of these can have another content in each work tree. The provider reads no checksum of a gem
     // of another server, also of a public one. A command of the project can also build a gem under the
     // name of a public one, or change an installed one.

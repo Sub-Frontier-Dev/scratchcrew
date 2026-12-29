@@ -159,7 +159,9 @@ impl<'a> Gems<'a> {
         let exact = match (&gem.source, &installed) {
             (Source::Git { address, revision }, _) => Exact::marked(&gem.version, Some(revision.as_str()).filter(|text| is_digest(text)), address, &self.at.tree),
             (_, Some(found)) if self.is_written(found) => of_folder(&gem.version, &found.folder, &self.at.tree),
-            (source, _) if source.is_public() => Exact::release(&gem.version),
+            // Without the public checksum, the file of the gem tells it from others.
+            (source, Some(found)) if source.is_public() => Exact::marked(&gem.version, found.checksum().as_deref(), &found.folder.to_string_lossy(), &self.at.tree),
+            (source, None) if source.is_public() => Exact::release(&gem.version),
             (Source::Server { addresses }, None) => match (private::held(self.at, gem, addresses), self.part_of_ruby(gem)) {
                 (Some(folder), _) => {
                     let exact = private::exact(gem, addresses, &self.at.tree);
@@ -214,7 +216,7 @@ impl<'a> Gems<'a> {
 
     /// A gem of rubygems.org with the content that this server has: the copy that an earlier call got,
     /// which has one path for all work trees, or the installed one in a folder that no command of the
-    /// project writes.
+    /// project writes, if its gem file has the public checksum.
     fn public_copy(&self, gem: &Gem) -> Option<Library> {
         if !gem.source.is_public() {
             return None;
@@ -225,7 +227,8 @@ impl<'a> Gems<'a> {
         }
         let library = library(Exact::release(&gem.version));
         if let Some(found) = gem::find(&self.others, &gem.name, &gem.version, &gem.platforms) {
-            return Some(found.sources(library));
+            let is_release = found.checksum().is_some_and(|sum| remote::is_release(self.at, &gem.name, &gem.version, &sum));
+            return is_release.then(|| found.sources(library));
         }
         self.part_of_ruby(gem)
     }
@@ -251,6 +254,15 @@ fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library>
     Ok(gem::sources_of_server(&folder, gem_library(name, exact)))
 }
 
+/// Gets what the public gem server says about a gem, and the gem itself if the installed one has another
+/// checksum or is not there.
+fn bring_public(at: &Place, gems: &Gems, gem: &Gem) -> Result<()> {
+    if remote::learn(at, &gem.name, &gem.version)? && gems.public_copy(gem).is_none() {
+        remote::fetch(at, &gem.name, Some(&gem.version))?;
+    }
+    Ok(())
+}
+
 /// Gets gems of rubygems.org that this computer does not have with a known content. These are the
 /// wanted ones, such as the direct ones in a new work tree, so that the index has them from the start. They
 /// are also those that a command of the project installed, because without a public copy each work tree has
@@ -265,7 +277,11 @@ fn bring(at: &Place, all: &mut [Gems], wanted: impl Fn(&Gems, &Gem) -> bool) -> 
     let published = if all.iter().any(|gems| gems.project.gems().any(|gem| gem.source.is_public())) { Published::now(at) } else { Ok(Published::kept(at)) };
     for gems in all.iter_mut() {
         bring_private(at, gems, &wanted)?;
-        for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (wanted(gems, gem) || gems.find(gem).is_some())) {
+        for gem in gems
+            .project
+            .gems()
+            .filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (wanted(gems, gem) || gems.find(gem).is_some_and(|found| gems.is_written(&found))))
+        {
             let name = format!("{} {}", gem.name, gem.version);
             match &published {
                 Ok(published) if !published.has(&gem.name) || failed.contains_key(&name) => continue,
@@ -275,7 +291,7 @@ fn bring(at: &Place, all: &mut [Gems], wanted: impl Fn(&Gems, &Gem) -> bool) -> 
                     return not_brought(&failed);
                 }
             }
-            if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
+            if let Err(e) = bring_public(at, gems, gem) {
                 failed.insert(name, format!("{e:#}"));
                 if e.is::<registry::NoAnswer>() {
                     return not_brought(&failed);

@@ -140,6 +140,7 @@ impl Indexer {
         }
         let Some(name) = callers_of else { return decide(&found, answer) };
         let name = lookup::plain_name(name)?;
+        let name = names::stem(&name);
         let (mut files, mut is_cut) = (Vec::new(), false);
         for (project, _) in &found {
             let input = json!({"project": project, "pattern": name, "limit": MOST_TEXT_HITS, "mode": "files"});

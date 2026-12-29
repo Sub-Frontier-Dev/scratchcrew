@@ -240,7 +240,7 @@ impl App {
         }
         // A plain name finds itself inside longer names, in any case. A regular expression
         // stays as it is.
-        let plain = index::lookup::plain_name(&wanted).filter(|_| !wanted.contains(['^', '$', '|', '(', '[', '*', '+', '?', '{', '\\']));
+        let plain = index::lookup::plain_name(&wanted).filter(|_| !index::spelled::is_pattern(&wanted));
         let (tool, input) = match name {
             "code_find" => ("search_graph", json!({"project": project, "name_pattern": wanted, "limit": MOST_NAMES, "fields": ["signature", "return_type"]})),
             "code_show" => ("get_code_snippet", json!({"project": project, "qualified_name": wanted})),

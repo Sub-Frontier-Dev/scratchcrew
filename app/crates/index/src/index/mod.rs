@@ -36,6 +36,7 @@ pub mod registry;
 pub mod related;
 pub mod session;
 pub mod source;
+pub mod spelled;
 pub mod takeover;
 mod written_names;
 

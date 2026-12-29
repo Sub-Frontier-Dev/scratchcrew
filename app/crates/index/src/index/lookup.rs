@@ -26,8 +26,7 @@ pub fn is_type(kind: &str) -> bool {
 /// A name without the parts that languages add around it: `@Name`, `pkg.Name`,
 /// `Type::name`, `name()`, `Name<T>`, `Name[]`. Gives None if no name is left.
 pub fn plain_name(raw: &str) -> Option<String> {
-    let name: String = names::parts(raw).last()?.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
-    (!name.is_empty()).then_some(name)
+    names::parts(raw).pop()
 }
 
 pub fn any_case(name: &str) -> String {
@@ -36,10 +35,11 @@ pub fn any_case(name: &str) -> String {
             let (lower, upper) = (c.to_lowercase().collect::<String>(), c.to_uppercase().collect::<String>());
             if lower != upper && lower.chars().count() == 1 && upper.chars().count() == 1 {
                 format!("[{lower}{upper}]")
-            } else if c.is_alphanumeric() || c == '_' {
-                c.to_string()
-            } else {
+            } else if ".^$|()[]{}*+?\\".contains(c) {
                 format!("\\{c}")
+            } else {
+                // The graph program reads `\<` as the start of a word, and the same holds for other signs.
+                c.to_string()
             }
         })
         .collect()
@@ -99,6 +99,8 @@ pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
             }
             let qualified = if prefix.is_empty() { name.to_string() } else { format!("{prefix}.{name}") };
             // The program marks a definition with the name of another one, as in `Matrix#macro`.
+            // Rust writes a name that is a word of the language with `r#` in front.
+            let name = name.strip_prefix("r#").unwrap_or(name);
             let name = name.split_once('#').map(|(plain, _)| plain).filter(|plain| !plain.is_empty()).unwrap_or(name);
             let row = Row { qualified, name: name.to_string(), kind: kind.to_string(), file: group.file.clone() };
             if !out.contains(&row) {
@@ -235,13 +237,13 @@ impl Indexer {
     /// more than a type, and a type more than the qualified name that was asked for. The smallest is the best.
     /// Also whether there are more of them.
     async fn definitions(self: &Arc<Self>, scopes: &[Scope], name: &str, wanted: &str) -> (Vec<(u8, usize, Row)>, bool) {
-        let lower = name.to_lowercase();
+        let lower = names::stem(name).to_lowercase();
         let qualified = names::parts(wanted).join(".").to_lowercase();
         let (mut hits, mut is_cut) = (Vec::new(), false);
         for (at, found) in self.named(scopes, name, wanted, true).await {
             is_cut |= found.is_cut;
             for row in found.rows.into_iter().filter(|r| r.name.to_lowercase().contains(&lower)) {
-                let exact = !row.name.eq_ignore_ascii_case(name);
+                let exact = !names::is_same(&row.name, name);
                 let quality = u8::from(exact) * 4 + u8::from(!is_type(&row.kind)) * 2 + u8::from(!is_qualified(&row, &qualified));
                 hits.push((quality, at, row));
             }
@@ -269,15 +271,16 @@ impl Indexer {
         }
         let notes: String = notes.iter().map(|n| format!("Note: {n}\n")).collect();
         let wanted = raw.trim().trim_start_matches('@');
+        let plain = names::stem(&name);
         let (mut found, mut is_cut) = self.definitions(&scopes, &name, wanted).await;
         // The name can be in a library of the build that is not in the index yet, also if other names contain it
         // or differ in capital letters, as a type and a method that gives one. A lookup from one work tree
         // indexes that library first, as code_find does.
         let mut indexed_note = None;
-        if found.iter().all(|(_, _, row)| row.name != name)
+        if found.iter().all(|(_, _, row)| row.name != name && row.name != plain)
             && let [catalog] = catalogs
         {
-            let (new, note) = self.index_holders(&catalog.root, &scopes, &name, &mut None).await;
+            let (new, note) = self.index_holders(&catalog.root, &scopes, plain, &mut None).await;
             indexed_note = note;
             if !new.is_empty() {
                 let first = scopes.len();
@@ -292,14 +295,14 @@ impl Indexer {
         if !hits.is_empty() {
             return Ok(definitions_found(&name, &hits, is_cut, scopes.len(), indexed_note.as_deref()));
         }
-        let filled = match self.from_a_filled_source(&name, &sources, indexed_note).await {
+        let filled = match self.from_a_filled_source(plain, &sources, indexed_note).await {
             Filled::Answer(answer) => return Ok(answer),
             Filled::Note(note, scope) => {
                 scopes.extend(scope.map(|scope| *scope));
                 note
             }
         };
-        let text = self.text_search(&scopes, &name).await;
+        let text = self.text_search(&scopes, plain).await;
         if text.is_empty() {
             return Ok(format!(
                 "Code lookup \"{name}\": no definition and no text in the {} projects of this repository. The name is wrong, or its library is not indexed. Index it with code_index and the library name.\n{notes}",
@@ -497,7 +500,7 @@ impl Indexer {
 /// serde::Deserialize, as a compiler or an agent writes it, and only names of types.
 pub(super) fn type_names(names: &[String]) -> Vec<String> {
     let valid = |n: &String| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(char::is_lowercase);
-    names.iter().filter_map(|n| plain_name(n)).filter(valid).collect()
+    names.iter().filter_map(|n| plain_name(n)).map(|n| names::stem(&n).to_string()).filter(valid).collect()
 }
 
 const MOST_HELD: u64 = 64 * 1024 * 1024;
@@ -601,6 +604,7 @@ mod tests {
     fn the_pattern_finds_a_name_in_any_case() {
         assert_eq!(any_case("aB_1"), "[aA][bB]_1");
         assert_eq!(any_case("a$"), "[aA]\\$");
+        assert_eq!(any_case("a<<`[]= -\"'"), "[aA]<<`\\[\\]= -\"'");
     }
 
     #[test]

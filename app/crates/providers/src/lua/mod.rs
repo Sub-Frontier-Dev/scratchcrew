@@ -2,6 +2,7 @@
 //! standard library. The files of LuaRocks are Lua code. This provider reads them as data (`data`) and
 //! never runs them, and it does not run LuaRocks.
 
+mod budget;
 mod code;
 mod data;
 mod pattern;
@@ -179,15 +180,16 @@ fn own_rocks(projects: &[Project]) -> BTreeSet<String> {
     projects.iter().flat_map(|p| p.rockspecs.iter().flatten()).filter_map(|spec| spec.package.clone()).collect()
 }
 
-/// Why the rocks of a project are not fully known, if a file cannot be read.
+/// Why the rocks of a project are not fully known, if files cannot be read.
 fn problem(project: &Project, has_rocks: bool) -> Option<String> {
-    let broken = project.lock.as_ref().and_then(|lock| lock.as_ref().err()).or_else(|| project.rockspecs.iter().find_map(|spec| spec.as_ref().err()));
-    match broken {
-        Some(e) => Some(format!("{e:#}")),
-        None if !has_rocks && !project.rockspecs.is_empty() && project.dependencies().is_none() => {
+    let manifests: Vec<_> = project.trees.iter().filter_map(|tree| tree.manifest().err()).collect();
+    let broken = project.lock.iter().filter_map(|lock| lock.as_ref().err()).chain(project.rockspecs.iter().filter_map(|spec| spec.as_ref().err())).chain(&manifests);
+    match broken.map(|e| format!("{e:#}")).collect::<Vec<_>>().join(", and ") {
+        all if !all.is_empty() => Some(all),
+        _ if !has_rocks && !project.rockspecs.is_empty() && project.dependencies().is_none() => {
             Some(format!("the rockspec does not list its dependencies as plain values, and there is no {LOCK} and no installed rock"))
         }
-        None => None,
+        _ => None,
     }
 }
 

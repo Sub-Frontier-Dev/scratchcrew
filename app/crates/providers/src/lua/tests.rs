@@ -219,6 +219,38 @@ fn a_rockspec_never_runs_and_a_broken_one_gives_an_entry_with_the_reason() {
     assert!(!proof.exists());
 }
 
+/// A file of a stranger can double a text again and again, or lie deeper than the stack is long.
+#[test]
+fn a_file_that_costs_too_much_is_named_and_the_rest_of_the_list_stays() {
+    let doubled = |last: &str| format!("local a = 'xxxxxxxx'{} {last}", " a = a .. a".repeat(20));
+    let long = "a".repeat(20_000);
+    for (cost, why_not) in [
+        (doubled("package = a"), "too many steps"),
+        (format!("local a = 'xx'{} package = a", " a = a:gsub('x', 'xx')".repeat(25)), "too many steps"),
+        (format!("package = ('{long}'):match('{}b')", ".-".repeat(100)), "too many steps"),
+        (format!("package = {}'x'{}", "(".repeat(200), ")".repeat(200)), "in one another"),
+        (format!("package = {}{}", "{".repeat(200), "}".repeat(200)), "in one another"),
+        (format!("package = {}'x'{}", "('x'):match(".repeat(200), ")".repeat(200)), "in one another"),
+    ] {
+        let at = Folder::new("scratchcrew-lua");
+        install(&at, "good", "1.0-1", "[\"good.lua\"] = \"0\"");
+        at.file(&format!("{MODULES}/good.lua"), "return {}");
+        at.file("shop-1.0-1.rockspec", &cost);
+        at.file("tools-1.0-1.rockspec", "package = {");
+        at.file(&format!("{ROCKS}/manifest"), &cost);
+        at.file(&format!("{ROCKS}/bad/1.0-1/rock_manifest"), &cost);
+        at.file(".luarc.json", r#"{"runtime.version": "Lua 5.4"}"#);
+        let found = list(&at);
+        assert_eq!(names(&found), ["std", "dependencies", "bad", "good"], "{cost:.80}");
+        assert!(one(&found, "good").missing.is_none(), "{cost:.80}");
+        let unknown = why(one(&found, "dependencies"));
+        for file in ["shop-1.0-1.rockspec", "tools-1.0-1.rockspec", "rocks-5.4/manifest", why_not] {
+            assert!(unknown.contains(file), "{cost:.80}: no {file} in {unknown}");
+        }
+        assert!(why(one(&found, "bad")).contains(why_not), "{cost:.80}");
+    }
+}
+
 #[test]
 fn a_repository_without_luarocks_gets_no_wrong_entry() {
     let at = Folder::new("scratchcrew-lua");

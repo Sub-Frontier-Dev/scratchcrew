@@ -4,15 +4,14 @@
 //! value, and a name that a function or a loop of the file can change, is [`Value::Computed`], so that no
 //! wrong value looks like a real one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Result, bail};
 
+use super::budget::Budget;
 use super::pattern;
 use super::tokens::{Token, tokens};
 
-/// Tables that lie deeper than this in one another are refused.
-const DEEPEST: usize = 100;
 /// The most branches of `if` that the reader follows in a file. Each one reads the file again.
 const MOST_BRANCHES: usize = 50;
 
@@ -49,6 +48,15 @@ impl Value {
     pub(super) fn table(&self) -> Option<&Table> {
         if let Value::Table(table) = self { Some(table) } else { None }
     }
+
+    /// How much a copy of it costs.
+    pub(super) fn weight(&self) -> usize {
+        match self {
+            Value::Text(text) | Value::Number(text) => 1 + text.len(),
+            Value::Table(table) => 1 + table.list.iter().map(Value::weight).sum::<usize>() + table.named.iter().map(|(name, value)| name.len() + value.weight()).sum::<usize>(),
+            Value::Flag(_) | Value::Nil | Value::Computed => 1,
+        }
+    }
 }
 
 impl Table {
@@ -77,14 +85,14 @@ impl File {
 
 /// Reads a file. An error names the line that is no Lua.
 pub(super) fn read(text: &str) -> Result<File> {
-    let mut tokens = tokens(text)?;
+    let (mut tokens, mut budget) = (tokens(text)?, Budget::of(text));
     for _ in 0..MOST_BRANCHES {
-        match pass(&tokens, true)? {
+        match pass(&tokens, true, &mut budget)? {
             Pass::Done(file) => return Ok(file),
             Pass::Shorter(rest) => tokens = rest,
         }
     }
-    match pass(&tokens, false)? {
+    match pass(&tokens, false, &mut budget)? {
         Pass::Done(file) => Ok(file),
         Pass::Shorter(_) => bail!("the file has too many branches"),
     }
@@ -96,8 +104,9 @@ enum Pass {
     Shorter(Vec<(Token, usize)>),
 }
 
-fn pass(tokens: &[(Token, usize)], follow_branches: bool) -> Result<Pass> {
-    let mut parser = Parser { tokens, around: surroundings(tokens), at: 0, open: Vec::new(), known: BTreeMap::new(), has_more: false };
+fn pass(tokens: &[(Token, usize)], follow_branches: bool, budget: &mut Budget) -> Result<Pass> {
+    budget.spend(tokens.len())?;
+    let mut parser = Parser { tokens, around: surroundings(tokens), places: places(tokens), at: 0, open: Vec::new(), known: BTreeMap::new(), has_more: false, budget };
     let (mut returned, mut globals, mut locals) = (None, BTreeSet::new(), BTreeSet::new());
     while let Some(token) = parser.peek(0) {
         match token {
@@ -108,7 +117,7 @@ fn pass(tokens: &[(Token, usize)], follow_branches: bool) -> Result<Pass> {
             }
             Token::Name(word) if parser.open.is_empty() && word == "return" => {
                 parser.at += 1;
-                returned = Some(parser.value(0)?);
+                returned = Some(parser.value()?);
             }
             Token::Name(word) if parser.open.is_empty() && word == "if" && follow_branches => match parser.taken_branch()? {
                 Some(rest) => return Ok(Pass::Shorter(rest)),
@@ -117,7 +126,7 @@ fn pass(tokens: &[(Token, usize)], follow_branches: bool) -> Result<Pass> {
             Token::Name(name) if parser.open.is_empty() && parser.starts_assignment() => {
                 let at = parser.at;
                 parser.at += 2;
-                let value = parser.value(0)?;
+                let value = parser.value()?;
                 parser.known.insert(name, Known { value, at, seen: 0 });
                 if !locals.contains(name) {
                     globals.insert(name);
@@ -133,9 +142,12 @@ fn pass(tokens: &[(Token, usize)], follow_branches: bool) -> Result<Pass> {
         bail!("line {line}: `{mark}` has no end");
     }
     // A local name of the same text hides the global one, and `known` has only one of them.
-    let mut value = |name: &String| parser.now(name).filter(|_| !locals.contains(name)).unwrap_or(Value::Computed);
-    let globals = globals.into_iter().map(|name| (name.clone(), value(name))).collect();
-    Ok(Pass::Done(File { globals, returned }))
+    let mut found = BTreeMap::new();
+    for name in globals {
+        let value = if locals.contains(name) { None } else { parser.now(name)? };
+        found.insert(name.clone(), value.unwrap_or(Value::Computed));
+    }
+    Ok(Pass::Done(File { globals: found, returned }))
 }
 
 /// What is around a token.
@@ -168,12 +180,25 @@ fn surroundings(tokens: &[(Token, usize)]) -> Vec<Around> {
     found
 }
 
+/// Where each name stands.
+fn places(tokens: &[(Token, usize)]) -> HashMap<&str, Vec<usize>> {
+    let mut found: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, (token, _)) in tokens.iter().enumerate() {
+        if let Token::Name(name) = token {
+            found.entry(name).or_default().push(at);
+        }
+    }
+    found
+}
+
 /// The words that open a block. `while` and `for` open theirs with `do`.
 const BLOCKS: [&str; 4] = ["function", "if", "do", "repeat"];
 
-struct Parser<'a> {
+struct Parser<'a, 'b> {
     tokens: &'a [(Token, usize)],
     around: Vec<Around>,
+    places: HashMap<&'a str, Vec<usize>>,
+    budget: &'b mut Budget,
     at: usize,
     /// The brackets and blocks around the current token, each with its line.
     open: Vec<(&'a str, usize)>,
@@ -198,7 +223,7 @@ enum Changes {
     Fields(BTreeSet<String>),
 }
 
-impl<'a> Parser<'a> {
+impl<'a> Parser<'a, '_> {
     fn peek(&self, ahead: usize) -> Option<&'a Token> {
         self.tokens.get(self.at + ahead).map(|(token, _)| token)
     }
@@ -260,7 +285,7 @@ impl<'a> Parser<'a> {
     fn assign_locals(&mut self, names: &[(&'a String, usize)]) -> Result<()> {
         let mut values = Vec::new();
         while self.open.is_empty() && self.before(self.at) == Some(&Token::Mark(if values.is_empty() { "=" } else { "," })) {
-            values.push(self.value(0)?);
+            values.push(self.value()?);
             if self.is(0, ",") {
                 self.at += 1;
             }
@@ -276,9 +301,9 @@ impl<'a> Parser<'a> {
 
     /// Reads `name.field = value`.
     fn assign_field(&mut self, name: &'a str) -> Result<()> {
-        let (at, field, table) = (self.at, self.peek(2), self.now(name));
+        let (at, field, table) = (self.at, self.peek(2), self.now(name)?);
         self.at += 4;
-        let value = match self.value(0)? {
+        let value = match self.value()? {
             // The table could change later through its other name.
             Value::Table(_) => Value::Computed,
             value @ (Value::Text(_) | Value::Number(_) | Value::Flag(_) | Value::Nil | Value::Computed) => value,
@@ -295,7 +320,7 @@ impl<'a> Parser<'a> {
     fn taken_branch(&mut self) -> Result<Option<Vec<(Token, usize)>>> {
         let start = self.at;
         self.at += 1;
-        let condition = self.either(0)?;
+        let condition = self.either()?;
         let (body, then) = (self.at + 1, matches!(self.peek(0), Some(Token::Name(word)) if word == "then"));
         self.at = start;
         self.open.clear();
@@ -350,17 +375,29 @@ impl<'a> Parser<'a> {
         names
     }
 
-    /// The value that starts here. After a computed value at the top of the file, the caller passes
-    /// the rest of its tokens. In a table, the value ends before the next `,`, `;` or `}`.
-    fn value(&mut self, depth: usize) -> Result<Value> {
+    /// The value that starts here. After a computed value, the caller passes the rest of its tokens.
+    fn value(&mut self) -> Result<Value> {
+        Ok(self.either()?.filter(|_| !self.goes_on()).unwrap_or(Value::Computed))
+    }
+
+    /// The value of a table that starts here. It ends before the next `,`, `;` or `}`.
+    fn table_value(&mut self) -> Result<Value> {
         let around = self.open.len();
-        let value = self.either(depth)?.filter(|_| !self.goes_on()).unwrap_or(Value::Computed);
-        if depth > 0 {
-            while self.open.len() > around || !(self.is(0, ",") || self.is(0, ";") || self.is(0, "}")) {
-                self.step()?;
-            }
+        let value = self.value()?;
+        while self.open.len() > around || !(self.is(0, ",") || self.is(0, ";") || self.is(0, "}")) {
+            self.step()?;
         }
         Ok(value)
+    }
+
+    /// Reads what lies in a table, in brackets or in a call.
+    fn inside<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if let Err(e) = self.budget.enter() {
+            bail!("line {}: {e}", self.line());
+        }
+        let found = read(self);
+        self.budget.leave();
+        found
     }
 
     fn is_word(&self, wanted: &str) -> bool {
@@ -369,35 +406,35 @@ impl<'a> Parser<'a> {
 
     /// Values with `or` between them. This and the functions below give None if only running the file
     /// would give the value, and then stop somewhere in it.
-    fn either(&mut self, depth: usize) -> Result<Option<Value>> {
-        let mut left = self.both(depth)?;
+    fn either(&mut self) -> Result<Option<Value>> {
+        let mut left = self.both()?;
         while self.is_word("or") {
             self.at += 1;
-            let right = self.both(depth)?;
+            let right = self.both()?;
             left = left.zip(right).map(|(left, right)| if is_true(&left) { left } else { right });
         }
         Ok(left)
     }
 
     /// Values with `and` between them.
-    fn both(&mut self, depth: usize) -> Result<Option<Value>> {
-        let mut left = self.compared(depth)?;
+    fn both(&mut self) -> Result<Option<Value>> {
+        let mut left = self.compared()?;
         while self.is_word("and") {
             self.at += 1;
-            let right = self.compared(depth)?;
+            let right = self.compared()?;
             left = left.zip(right).map(|(left, right)| if is_true(&left) { right } else { left });
         }
         Ok(left)
     }
 
-    fn compared(&mut self, depth: usize) -> Result<Option<Value>> {
-        let left = self.joined(depth)?;
+    fn compared(&mut self) -> Result<Option<Value>> {
+        let left = self.joined()?;
         let is_equal = self.is(0, "==");
         if !is_equal && !self.is(0, "~=") {
             return Ok(left);
         }
         self.at += 1;
-        let right = self.joined(depth)?;
+        let right = self.joined()?;
         Ok(match left.zip(right) {
             // `1` and `1.0` are equal, and each table is equal only to itself.
             Some((Value::Number(left), Value::Number(right))) if left != right => None,
@@ -407,8 +444,8 @@ impl<'a> Parser<'a> {
     }
 
     /// Texts with `..` between them. A whole number becomes the text that the file has for it.
-    fn joined(&mut self, depth: usize) -> Result<Option<Value>> {
-        let first = self.part(depth)?;
+    fn joined(&mut self) -> Result<Option<Value>> {
+        let first = self.part()?;
         if !self.is(0, "..") {
             return Ok(first);
         }
@@ -420,26 +457,27 @@ impl<'a> Parser<'a> {
         let mut joined = as_text(first);
         while self.is(0, "..") {
             self.at += 1;
-            let next = as_text(self.part(depth)?);
+            let next = as_text(self.part()?);
             joined = joined.zip(next).map(|(joined, next)| joined + &next);
         }
         Ok(joined.map(Value::Text))
     }
 
     /// One value without an operator, with the fields and the methods that follow it.
-    fn part(&mut self, depth: usize) -> Result<Option<Value>> {
+    fn part(&mut self) -> Result<Option<Value>> {
         self.has_more = false;
+        self.budget.spend(1)?;
         let mut value = match self.peek(0) {
             None => bail!("line {}: the file ends too early", self.line()),
-            Some(Token::Text(text)) => Value::Text(text.clone()),
+            Some(Token::Text(text)) => {
+                self.budget.spend(text.len())?;
+                Value::Text(text.clone())
+            }
             Some(Token::Number(number)) => Value::Number(number.clone()),
-            Some(Token::Mark("{")) => return self.fields(depth).map(|table| Some(table).filter(|table| *table != Value::Computed)),
+            Some(Token::Mark("{")) => return self.inside(Self::fields).map(|table| Some(table).filter(|table| *table != Value::Computed)),
             Some(Token::Mark("(")) => {
-                if depth > DEEPEST {
-                    bail!("line {}: more than {DEEPEST} brackets in one another", self.line());
-                }
                 self.step()?;
-                let inner = self.either(depth + 1)?;
+                let inner = self.inside(Self::either)?;
                 let (Some(inner), true) = (inner, self.is(0, ")")) else { return Ok(None) };
                 self.open.pop();
                 self.has_more = false;
@@ -450,7 +488,7 @@ impl<'a> Parser<'a> {
                 "true" => Value::Flag(true),
                 "false" => Value::Flag(false),
                 "nil" => Value::Nil,
-                name => match self.now(name) {
+                name => match self.now(name)? {
                     Some(value) => value,
                     None => return Ok(None),
                 },
@@ -461,9 +499,9 @@ impl<'a> Parser<'a> {
             let next = match (&value, self.peek(0), self.peek(1)) {
                 (Value::Table(table), Some(Token::Mark(".")), Some(Token::Name(field))) => {
                     self.at += 2;
-                    table.named.get(field).cloned().unwrap_or(Value::Nil)
+                    table.named.get(field).map_or(Ok(Value::Nil), |value| self.budget.copy(value))?
                 }
-                (Value::Text(text), Some(Token::Mark(":")), Some(Token::Name(method))) => match self.method(text, method, depth)? {
+                (Value::Text(text), Some(Token::Mark(":")), Some(Token::Name(method))) => match self.inside(|me| me.method(text, method))? {
                     Some(value) => value,
                     None => return Ok(None),
                 },
@@ -475,15 +513,15 @@ impl<'a> Parser<'a> {
     }
 
     /// The first result of a method of a text, such as `version:gsub("%-1$", "")`.
-    fn method(&mut self, text: &str, name: &str, depth: usize) -> Result<Option<Value>> {
+    fn method(&mut self, text: &str, name: &str) -> Result<Option<Value>> {
         self.at += 2;
-        if !self.is(0, "(") || depth > DEEPEST {
+        if !self.is(0, "(") {
             return Ok(None);
         }
         self.step()?;
         let mut given = Vec::new();
         while !self.is(0, ")") {
-            let Some(Value::Text(value)) = self.either(depth + 1)?.filter(|_| !self.has_more) else { return Ok(None) };
+            let Some(Value::Text(value)) = self.either()?.filter(|_| !self.has_more) else { return Ok(None) };
             given.push(value);
             if self.is(0, ",") {
                 self.at += 1;
@@ -494,8 +532,8 @@ impl<'a> Parser<'a> {
         self.step()?;
         self.has_more = true;
         Ok(match (name, given.as_slice()) {
-            ("gsub", [pattern, with]) => pattern::replace(text, pattern, with).map(Value::Text),
-            ("match", [pattern]) => pattern::first(text, pattern).map(|found| found.map_or(Value::Nil, Value::Text)),
+            ("gsub", [pattern, with]) => pattern::replace(text, pattern, with, self.budget)?.map(Value::Text),
+            ("match", [pattern]) => pattern::first(text, pattern, self.budget)?.map(|found| found.map_or(Value::Nil, Value::Text)),
             _ => None,
         })
     }
@@ -512,10 +550,7 @@ impl<'a> Parser<'a> {
 
     /// The fields of the table that starts here. A computed key can name any field, so it makes the
     /// whole table a computed one.
-    fn fields(&mut self, depth: usize) -> Result<Value> {
-        if depth > DEEPEST {
-            bail!("line {}: more than {DEEPEST} tables in one another", self.line());
-        }
+    fn fields(&mut self) -> Result<Value> {
         self.step()?;
         let (mut table, mut is_known) = (Table::default(), true);
         while !self.is(0, "}") {
@@ -535,7 +570,7 @@ impl<'a> Parser<'a> {
                 _ => None,
             };
             self.has_more = false;
-            let value = self.value(depth + 1)?;
+            let value = self.table_value()?;
             match key {
                 Some(name) => {
                     table.named.insert(name, value);
@@ -554,30 +589,39 @@ impl<'a> Parser<'a> {
 
     /// The value that `name` has at this place, without what code before this place can change. Code
     /// after it did not run yet.
-    fn now(&mut self, name: &str) -> Option<Value> {
-        let known = self.known.get(name)?;
-        let changes = self.changes(name, known);
+    fn now(&mut self, name: &str) -> Result<Option<Value>> {
+        let Some(known) = self.known.get(name) else { return Ok(None) };
+        let steps = self.uses(name, known.seen).len();
+        let changes = self.changes(self.uses(name, known.seen), known);
+        self.budget.spend(steps)?;
         let at = self.at;
-        let known = self.known.get_mut(name)?;
+        let Some(known) = self.known.get_mut(name) else { return Ok(None) };
         known.seen = at;
         match (changes, &mut known.value) {
             (Changes::Everything, value) => *value = Value::Computed,
             (Changes::Fields(fields), Value::Table(table)) => table.named.extend(fields.into_iter().map(|field| (field, Value::Computed))),
             (Changes::Fields(_), _) => {}
         }
-        Some(known.value.clone())
+        self.budget.copy(&known.value).map(Some)
     }
 
-    /// What other code before this place can change of `name`. The reader follows the assignments at the
+    /// Where `name` stands between the token `from` and this place.
+    fn uses(&self, name: &str, from: usize) -> &[usize] {
+        let all = self.places.get(name).map(Vec::as_slice).unwrap_or_default();
+        let place = |limit: usize| all.partition_point(|at| *at < limit);
+        all.get(place(from)..place(self.at)).unwrap_or_default()
+    }
+
+    /// What other code before this place can change of a name with these `uses`. The reader follows the assignments at the
     /// top of the file, so what ran there before the last one counts no more. The other assignments
     /// count, and for a table each use that could give it another name.
-    fn changes(&self, name: &str, known: &Known) -> Changes {
+    fn changes(&self, uses: &[usize], known: &Known) -> Changes {
         let table = known.value.table();
         let mut fields = BTreeSet::new();
-        for (other, ((token, _), around)) in self.tokens.iter().zip(&self.around).enumerate().take(self.at).skip(known.seen) {
+        for (other, around) in uses.iter().filter_map(|at| Some((*at, self.around.get(*at)?))) {
             let before = self.before(other);
             let has_run = *around == Around::Top && other <= known.at;
-            if !matches!(token, Token::Name(n) if n == name) || has_run || matches!(before, Some(Token::Mark("." | ":"))) {
+            if has_run || matches!(before, Some(Token::Mark("." | ":"))) {
                 continue;
             }
             let next = |ahead: usize| self.tokens.get(other + ahead).map(|(token, _)| token);
@@ -785,5 +829,13 @@ mod tests {
             assert!(error.contains(part), "{code}: {error}");
         }
         assert!(read(&"x = {".repeat(500)).unwrap_err().to_string().contains("in one another"));
+    }
+
+    /// The steps grow with the file, and not with the square of its names.
+    #[test]
+    fn a_file_with_very_many_names_is_read_within_its_budget() {
+        let text: String = (0..20_000).map(|at| format!("a{at} = 'x'\nb{at} = a{at} .. 'y'\n")).collect();
+        let file = read(&text).unwrap();
+        assert_eq!((file.globals.len(), file.text("b19999")), (40_000, Some("xy")));
     }
 }

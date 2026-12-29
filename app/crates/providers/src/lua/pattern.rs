@@ -1,36 +1,41 @@
 //! The patterns of Lua for texts, such as `^(.-)%-%d+$`. A pattern with a part that this module does not
-//! know, one that needs too many steps, and one whose result differs between the versions of Lua give None.
+//! know, and one whose result differs between the versions of Lua give None. A search that the [`Budget`] of
+//! the file does not cover is an error.
 
-/// The most tries for one text. A pattern of someone else can need any number.
-const MOST_STEPS: usize = 100_000;
+use std::ops::RangeInclusive;
+
+use anyhow::Result;
+
+use super::budget::Budget;
 
 /// The first result of `text:match(pattern)`. The inner None says that nothing matches.
-pub(super) fn first(text: &str, pattern: &str) -> Option<Option<String>> {
-    let pattern = Pattern::new(pattern)?;
-    let mut search = Search { text: text.as_bytes(), parts: &pattern.parts, steps: MOST_STEPS };
+pub(super) fn first(text: &str, pattern: &str, budget: &mut Budget) -> Result<Option<Option<String>>> {
+    let Some(pattern) = Pattern::new(pattern) else { return Ok(None) };
+    let mut search = Search { text: text.as_bytes(), parts: &pattern.parts, budget };
     let last = if pattern.at_start { 0 } else { text.len() };
     for start in 0..=last {
-        if let Some(found) = search.at(start)? {
-            return Some(Some(String::from_utf8(found.group(1)?.to_vec()).ok()?));
+        match search.at(start)? {
+            Some(None) => {}
+            Some(Some(found)) => return Ok(found.group(1).and_then(|group| String::from_utf8(group.to_vec()).ok()).map(Some)),
+            None => return Ok(None),
         }
     }
-    Some(None)
+    Ok(Some(None))
 }
 
 /// The first result of `text:gsub(pattern, with)`.
-pub(super) fn replace(text: &str, pattern: &str, with: &str) -> Option<String> {
-    let pattern = Pattern::new(pattern)?;
+pub(super) fn replace(text: &str, pattern: &str, with: &str, budget: &mut Budget) -> Result<Option<String>> {
+    let Some(pattern) = Pattern::new(pattern) else { return Ok(None) };
     let bytes = text.as_bytes();
-    let mut search = Search { text: bytes, parts: &pattern.parts, steps: MOST_STEPS };
+    let mut search = Search { text: bytes, parts: &pattern.parts, budget };
     let (mut done, mut at, mut last) = (Vec::new(), 0, None);
     loop {
-        let found = search.at(at)?;
+        let Some(found) = search.at(at)? else { return Ok(None) };
         if let Some(found) = &found {
             // Lua 5.1 replaces an empty text right after a match, and later versions do not.
-            if found.end == at && last == Some(at) {
-                return None;
+            if found.end == at && last == Some(at) || !found.fill(with, &mut done, search.budget)? {
+                return Ok(None);
             }
-            found.fill(with, &mut done)?;
             last = Some(found.end);
         }
         match found {
@@ -42,11 +47,11 @@ pub(super) fn replace(text: &str, pattern: &str, with: &str) -> Option<String> {
             }
         }
         if pattern.at_start {
-            done.extend_from_slice(bytes.get(at..)?);
+            done.extend_from_slice(bytes.get(at..).unwrap_or_default());
             break;
         }
     }
-    String::from_utf8(done).ok()
+    Ok(String::from_utf8(done).ok())
 }
 
 enum Class {
@@ -62,6 +67,14 @@ enum Class {
 }
 
 impl Class {
+    /// How many steps `holds` takes.
+    fn weight(&self) -> usize {
+        match self {
+            Class::Set { classes, .. } => 1 + classes.len(),
+            Class::Any | Class::Byte(_) | Class::Named(_) | Class::Range(..) => 1,
+        }
+    }
+
     fn holds(&self, byte: u8) -> bool {
         match self {
             Class::Any => true,
@@ -210,85 +223,129 @@ impl Found {
         self.text.get(start - self.start..end - self.start)
     }
 
-    /// Adds `with` to `done`, with the texts of the groups for `%1` and its like.
-    fn fill(&self, with: &str, done: &mut Vec<u8>) -> Option<()> {
+    /// Adds `with` to `done`, with the texts of the groups for `%1` and its like. False if `with` has another
+    /// form.
+    fn fill(&self, with: &str, done: &mut Vec<u8>, budget: &mut Budget) -> Result<bool> {
         let mut rest = with.chars();
         while let Some(next) = rest.next() {
-            if next != '%' {
-                done.extend_from_slice(next.encode_utf8(&mut [0; 4]).as_bytes());
-                continue;
-            }
-            match rest.next()? {
-                '%' => done.push(b'%'),
-                number => done.extend_from_slice(self.group(usize::try_from(number.to_digit(10)?).ok()?)?),
-            }
+            let mut own = [0; 4];
+            let added = match next {
+                '%' => match rest.next() {
+                    Some('%') => Some(b"%".as_slice()),
+                    number => number.and_then(|n| n.to_digit(10)).and_then(|n| self.group(usize::try_from(n).ok()?)),
+                },
+                _ => Some(next.encode_utf8(&mut own).as_bytes()),
+            };
+            let Some(added) = added else { return Ok(false) };
+            budget.spend(added.len())?;
+            done.extend_from_slice(added);
         }
-        Some(())
+        Ok(true)
     }
 }
 
 struct Search<'a> {
     text: &'a [u8],
     parts: &'a [Part],
-    steps: usize,
+    budget: &'a mut Budget,
+}
+
+/// A part of the pattern that can take several numbers of bytes, with the numbers that were not tried yet.
+struct Choice {
+    part: usize,
+    at: usize,
+    counts: RangeInclusive<usize>,
+    fewest_first: bool,
+    groups: Groups,
 }
 
 impl Search<'_> {
-    /// The match that starts at `start`. None if the search gave up.
-    fn at(&mut self, start: usize) -> Option<Option<Found>> {
-        let found = self.go(0, start, Vec::new());
-        if self.steps == 0 {
-            return None;
+    /// The match that starts at `start`. None if Lua stops with an error there, or if a group has no end.
+    fn at(&mut self, start: usize) -> Result<Option<Option<Found>>> {
+        let (mut part, mut at, mut groups) = (0, start, Groups::new());
+        // The choices are on the heap, because a pattern can have more parts than the stack has room for.
+        let mut choices: Vec<Choice> = Vec::new();
+        loop {
+            self.budget.spend(1 + groups.len())?;
+            let fits = match self.parts.get(part) {
+                None => break,
+                Some(Part::End) if at == self.text.len() => break,
+                Some(Part::End) => false,
+                Some(Part::Open) => {
+                    groups.push((at, None));
+                    true
+                }
+                Some(Part::Close) => {
+                    let Some(open) = groups.iter_mut().rev().find(|(_, end)| end.is_none()) else { return Ok(None) };
+                    open.1 = Some(at);
+                    true
+                }
+                Some(Part::Bytes(class, times)) => {
+                    choices.push(Choice { part, at, counts: self.counts(class, *times, at)?, fewest_first: matches!(times, Times::Fewest), groups: std::mem::take(&mut groups) });
+                    false
+                }
+            };
+            if fits {
+                part += 1;
+                continue;
+            }
+            let Some((choice, count)) = next_try(&mut choices) else { return Ok(Some(None)) };
+            self.budget.spend(choice.groups.len())?;
+            (part, at, groups) = (choice.part + 1, choice.at + count, choice.groups.clone());
         }
-        let Some((end, groups)) = found else { return Some(None) };
         if groups.iter().any(|(_, end)| end.is_none()) {
-            return None;
+            return Ok(None);
         }
-        Some(Some(Found { start, end, groups, text: self.text.get(start..end)?.to_vec() }))
+        let text = self.text.get(start..at).unwrap_or_default();
+        self.budget.spend(text.len())?;
+        Ok(Some(Some(Found { start, end: at, groups, text: text.to_vec() })))
     }
 
-    /// Follows the parts from `part` on at the place `at` of the text. One call for each part is open at
-    /// most, so the depth has the length of the pattern as its limit.
-    fn go(&mut self, part: usize, at: usize, mut groups: Groups) -> Option<(usize, Groups)> {
-        self.steps = self.steps.checked_sub(1)?;
-        let parts = self.parts;
-        let (class, times) = match parts.get(part) {
-            None => return Some((at, groups)),
-            Some(Part::End) => return (at == self.text.len()).then_some((at, groups)),
-            Some(Part::Open) => {
-                groups.push((at, None));
-                return self.go(part + 1, at, groups);
-            }
-            Some(Part::Close) => {
-                // Without an open group, Lua stops with an error.
-                let Some(open) = groups.iter_mut().rev().find(|(_, end)| end.is_none()) else {
-                    self.steps = 0;
-                    return None;
-                };
-                open.1 = Some(at);
-                return self.go(part + 1, at, groups);
-            }
-            Some(Part::Bytes(class, times)) => (class, times),
-        };
+    /// How many bytes of the class a part can take at this place.
+    fn counts(&mut self, class: &Class, times: Times, at: usize) -> Result<RangeInclusive<usize>> {
         let (least, most) = match times {
             Times::One => (1, 1),
             Times::Maybe => (0, 1),
-            Times::Most(least) => (*least, usize::MAX),
+            Times::Most(least) => (least, usize::MAX),
             Times::Fewest => (0, usize::MAX),
         };
-        let fitting = self.text.iter().skip(at).take(most).take_while(|byte| class.holds(**byte)).count();
-        self.steps = self.steps.saturating_sub(fitting);
-        let mut counts: Box<dyn Iterator<Item = usize>> = match times {
-            Times::Fewest => Box::new(least..=fitting),
-            Times::One | Times::Maybe | Times::Most(_) => Box::new((least..=fitting).rev()),
-        };
-        counts.find_map(|count| self.go(part + 1, at + count, groups.clone()))
+        let mut fitting = 0;
+        while fitting < most
+            && let Some(byte) = self.text.get(at + fitting)
+        {
+            self.budget.spend(class.weight())?;
+            if !class.holds(*byte) {
+                break;
+            }
+            fitting += 1;
+        }
+        Ok(least..=fitting)
+    }
+}
+
+/// The last choice that has a number left, and this number. The choices without one are dropped.
+fn next_try(choices: &mut Vec<Choice>) -> Option<(&Choice, usize)> {
+    loop {
+        let choice = choices.last_mut()?;
+        let count = if choice.fewest_first { choice.counts.next() } else { choice.counts.next_back() };
+        match count {
+            Some(count) => return choices.last().map(|choice| (choice, count)),
+            None => drop(choices.pop()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn first(text: &str, pattern: &str) -> Option<Option<String>> {
+        super::first(text, pattern, &mut Budget::of("")).unwrap()
+    }
+
+    fn replace(text: &str, pattern: &str, with: &str) -> Option<String> {
+        super::replace(text, pattern, with, &mut Budget::of("")).unwrap()
+    }
 
     /// The results are those of Lua 5.4.
     #[test]
@@ -324,9 +381,20 @@ mod tests {
         assert_eq!(first("a", "%b()"), None);
     }
 
+    /// A pattern with a frame of the stack for each part would end the process here.
     #[test]
-    fn a_pattern_that_needs_too_many_steps_is_given_up() {
-        assert_eq!(first(&"a".repeat(200), &format!("{}b", "a*".repeat(30))), None);
-        assert_eq!(replace(&"a".repeat(10_000), &format!("{}b", ".-".repeat(200)), ""), None);
+    fn a_long_pattern_needs_no_stack() {
+        assert_eq!(first("ab", &format!("{}b", "a?".repeat(50_000))), Some(Some("ab".into())));
+        assert_eq!(first("ab", &format!("^{}$", "x-".repeat(50_000))), Some(None));
+    }
+
+    #[test]
+    fn a_search_without_end_is_an_error() {
+        for (text, pattern) in
+            [("a".repeat(200), format!("{}b", "a*".repeat(30))), ("a".repeat(10_000), format!("{}b", ".-".repeat(200))), ("a".repeat(20_000), format!("[{}]*b", "x-z".repeat(500)))]
+        {
+            assert!(super::first(&text, &pattern, &mut Budget::of("")).is_err(), "{pattern:.20}");
+            assert!(super::replace(&text, &pattern, "", &mut Budget::of("")).is_err(), "{pattern:.20}");
+        }
     }
 }

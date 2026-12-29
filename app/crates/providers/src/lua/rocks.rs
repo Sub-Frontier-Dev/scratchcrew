@@ -175,11 +175,20 @@ impl Tree {
         versions.into_iter().find(|rock| rock.version == best)
     }
 
-    /// What the rocks of this tree use, from the manifest that LuaRocks writes for the whole tree:
-    /// the name of a rock, its version and the names that it needs.
+    /// The manifest that LuaRocks writes for the whole tree. Without one, LuaRocks itself does not know the
+    /// rocks of the tree.
+    pub(super) fn manifest(&self) -> Result<data::File> {
+        let path = self.rocks().join("manifest");
+        if !path.exists() {
+            return Ok(data::File::default());
+        }
+        data::read(&files::text(&path)?).with_context(|| format!("cannot read {}", path.display()))
+    }
+
+    /// What the rocks of this tree use: the name of a rock, its version and the names that it needs. A
+    /// manifest that cannot be read says nothing, and the list names it.
     pub(super) fn uses(&self) -> Vec<(String, String, Vec<String>)> {
-        // Without the manifest, LuaRocks itself does not know the rocks of the tree.
-        let file = files::text(&self.rocks().join("manifest")).ok().and_then(|text| data::read(&text).ok()).unwrap_or_default();
+        let file = self.manifest().unwrap_or_default();
         let names = |needed: &Table| needed.list.iter().filter_map(|one| one.table()?.text("name").map(str::to_lowercase)).filter(|name| name != "lua").collect();
         let rocks = file.table("dependencies").map(|rocks| &rocks.named).into_iter().flatten();
         rocks

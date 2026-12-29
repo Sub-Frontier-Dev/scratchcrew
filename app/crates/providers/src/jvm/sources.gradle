@@ -28,15 +28,53 @@ def serverOf = { url -> url?.host == null ? null : "${url.host}:${url.port < 0 ?
 def leave = { repositories ->
     repositories.all { if (it.hasProperty("url") && silent.contains(serverOf(it.url))) it.content { content -> content.excludeGroupByRegex(".*") } }
 }
+// The settings can have plugins of their own. A Gradle before 6 has no such plugins and no call before the settings.
+def early = { action -> if (gradle.metaClass.respondsTo(gradle, "beforeSettings", Closure)) gradle.beforeSettings(action) else gradle.settingsEvaluated(action) }
 if (silent) {
-    settingsEvaluated { settings ->
+    early { settings ->
         leave(settings.pluginManagement.repositories)
         leave(settings.buildscript.repositories)
+    }
+    settingsEvaluated { settings ->
         if (settings.hasProperty("dependencyResolutionManagement")) leave(settings.dependencyResolutionManagement.repositories)
     }
     allprojects {
         leave(it.repositories)
         leave(it.buildscript.repositories)
+    }
+}
+
+// The deepest cause of a failure, and the address that gave no file if there is one.
+def causeOf = { failure ->
+    def (cause, address) = [failure, null]
+    while (true) {
+        def file = (cause.message ?: "") =~ /Could not (?:get resource|GET|HEAD) '(https?:[^']+)'/
+        if (file.find()) address = file.group(1)
+        if (cause.cause == null || cause.cause == cause) break
+        cause = cause.cause
+    }
+    if (address != null) println(["SCRATCHCREW-SILENT", address, (cause.message ?: "it gave no answer").replaceAll("\\s+", " ")].join("\t"))
+    [cause, address]
+}
+
+// Gradle does not say why it did not get a plugin. So a build that failed asks for its plugins once more.
+def plugins = []
+def remember = { settings -> settings.pluginManagement.resolutionStrategy.eachPlugin { plugins.add([settings, it]) } }
+early(remember)
+gradle.buildFinished { result ->
+    if (result.failure == null) return
+    plugins.each { settings, plugin ->
+        def id = plugin.requested.id.id
+        def wanted = plugin.target.module ?: (plugin.target.version ? "${id}:${id}.gradle.plugin:${plugin.target.version}" : null)
+        if (wanted == null) return
+        try {
+            def script = settings.buildscript
+            settings.pluginManagement.repositories.each { script.repositories.add(it) }
+            def conf = script.configurations.detachedConfiguration(script.dependencies.create(wanted.toString()))
+            conf.incoming.resolutionResult.allDependencies.each { if (it instanceof UnresolvedDependencyResult) causeOf(it.failure) }
+        } catch (Exception e) {
+            System.err.println("scratchcrew: cannot tell why the plugin ${id} is missing: ${e.message}")
+        }
     }
 }
 
@@ -89,15 +127,7 @@ allprojects { project ->
                     }
                     result.allDependencies.each {
                         if (!(it instanceof UnresolvedDependencyResult) || !(it.attempted instanceof ModuleComponentSelector)) return
-                        def cause = it.failure
-                        def server = null
-                        while (true) {
-                            def file = (cause.message ?: "") =~ /Could not (?:get resource|GET|HEAD) '(https?:[^']+)'/
-                            if (file.find()) server = file.group(1)
-                            if (cause.cause == null || cause.cause == cause) break
-                            cause = cause.cause
-                        }
-                        if (server != null) println(["SCRATCHCREW-SILENT", server, (cause.message ?: "it gave no answer").replaceAll("\\s+", " ")].join("\t"))
+                        def (cause, server) = causeOf(it.failure)
                         def at = it.attempted
                         // The server that is the reason, or that each server that was asked does not have it.
                         def reason = server ?: cause.class.name.contains("NotFound") ? "absent" : "other"

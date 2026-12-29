@@ -10,8 +10,6 @@ use regex::Regex;
 use scratchcrew_index::index::source::servers_only;
 use url::Url;
 
-use super::maven::is_public_repository;
-
 /// How `sources.gradle` starts a line about such a server: its address and the reason follow.
 const SILENT: &str = "SCRATCHCREW-SILENT\t";
 
@@ -48,7 +46,6 @@ impl Silent {
         if !done.status.success() {
             text.lines().flat_map(told_by_maven).for_each(|(server, address, cause)| self.add(server, address, cause));
             self.told_by_gradle(&text);
-            self.searched_by_gradle(&text);
         }
         self.0.len() > before
     }
@@ -68,18 +65,6 @@ impl Silent {
             if let Some((_, [address, rest])) = FILE.captures(line).map(|found| found.extract()) {
                 let below = lines.clone().map_while(|line| line.trim_start().strip_prefix("> ")).last();
                 self.add(address, address, below.unwrap_or(rest));
-            }
-        }
-    }
-
-    /// Gradle does not say that a server of plugins gave no answer. It only lists the servers that it asked in
-    /// vain, as `name(https://host/path)`. If the build works without the private ones, they were the cause.
-    fn searched_by_gradle(&mut self, text: &str) {
-        static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+[^(]+\((https?://\S+)\)$").expect("the pattern is valid"));
-        let asked = text.lines().skip_while(|line| !line.contains("Searched in the following repositories:")).skip(1);
-        for line in asked.take_while(|line| line.starts_with("    ")) {
-            if let Some((_, [address])) = SERVER.captures(line).map(|found| found.extract()).filter(|(_, [address])| !is_public_repository(address)) {
-                self.add(address, address, "the build finds its plugins only without this server");
             }
         }
     }

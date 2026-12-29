@@ -415,13 +415,13 @@ fn a_server_without_an_answer_takes_only_its_own_libraries() {
     };
     let lost = "SCRATCHCREW-SILENT\\thttps://corp.example/token/two.pom\\trefused\\nSCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\thttps://corp.example/token/two.pom\\trefused\\n";
     let of_file = "FAILURE: Build failed\\n> Could not resolve io.demo:p:1.\\n   > Could not get resource '\\''https://corp.example/token/p.pom'\\''.\\n      > refused\\n* Try:\\n> Run with --info\\n";
-    let of_plugin = "FAILURE: Plugin [id: '\\''p'\\''] was not found\\n  Searched in the following repositories:\\n    maven(https://corp.example/token/m2)\\n    maven2(https://plugins.gradle.org/m2/)\\n    Gradle Central Plugin Repository\\n";
+    let of_plugin = "SCRATCHCREW-SILENT\\thttps://corp.example/token/p.pom\\trefused\\nFAILURE: Plugin [id: '\\''p'\\''] was not found\\n  Searched in the following repositories:\\n    maven(https://corp.example/token/m2)\\n    maven2(https://plugins.gradle.org/m2/)\\n    Gradle Central Plugin Repository\\n";
     let build = "dependencies {\n  implementation 'io.demo:one:1.0'\n  implementation 'io.demo:two:1.0'\n}\n";
     for (tool, file, text, program, why) in [
         ("SCRATCHCREW_MVN", "pom.xml", PROJECT, maven(&node), "no file from beta (https://beta.example): no address, no file from corp (https://corp.example): refused (no route)"),
         ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(lost, 0), "no file from https://corp.example: refused"),
         ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(of_file, 1), "no file from https://corp.example: refused"),
-        ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(of_plugin, 1), "no file from https://corp.example: the build finds its plugins only without this server"),
+        ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(of_plugin, 1), "no file from https://corp.example: refused"),
     ] {
         let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
         tree.file(file, text);
@@ -477,4 +477,19 @@ fn a_run_without_a_silent_server_only_adds_to_the_first_one_and_each_library_kee
         assert_eq!(of(name), [(format!("io.demo.{name} 1.0"), why.to_string())], "{found:?}");
     }
     assert!(missing(&lines).iter().any(|(name, why)| name.starts_with("dependencies") && why.contains("no file from https://corp.example: refused")), "{lines:?}");
+}
+
+/// Without a server that gave no answer, a second run can tell nothing more.
+#[test]
+fn a_build_runs_only_once_if_each_server_answered() {
+    let searched = "FAILURE: Plugin [id: '\\''p'\\''] was not found\\n  Searched in the following repositories:\\n    maven(https://corp.example/token/m2)\\n";
+    let absent = "SCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\tabsent\\tCould not find it\\n";
+    let unfit = "SCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\tother\\tonly for version 17\\n";
+    for (what, text, status) in [("a plugin that nobody has", searched, 1), ("a library that nobody has", absent, 0), ("a library that does not fit", unfit, 0)] {
+        let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+        tree.file("build.gradle", "");
+        bed.home.program("tool", &format!("#!/bin/sh\necho run >> {}/runs\nprintf '{text}'\nexit {status}\n", bed.home.0.display()));
+        bed.command(&tree, &["list"]).env("SCRATCHCREW_GRADLE", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+        assert_eq!(std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count(), 1, "{what}");
+    }
 }

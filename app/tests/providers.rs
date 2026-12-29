@@ -19,7 +19,8 @@ fn provider_call(name: &str, call: &str, project: &Folder, environment: &[(&str,
         .arg(&project.0)
         .env("SCRATCHCREW_STATE", project.0.join(".state"))
         .env("SCRATCHCREW_CACHE", project.0.join(".cache"))
-        .env_remove("SCRATCHCREW_BUILD_IN");
+        .env_remove("SCRATCHCREW_BUILD_IN")
+        .env_remove("JAVA_HOME");
     std::fs::create_dir_all(project.0.join(".state")).unwrap();
     for (key, value) in environment {
         command.env(key, value);

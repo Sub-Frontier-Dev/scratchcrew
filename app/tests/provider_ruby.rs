@@ -245,6 +245,23 @@ fn only_a_gem_with_the_content_of_rubygems_org_has_a_plain_version() {
     }
 }
 
+/// `bundle install --standalone` and the setting `path` put the gems into the project.
+#[test]
+fn the_gems_that_bundler_puts_into_the_project_are_no_code_of_the_project() {
+    for (folder, setting) in [("bundle", ""), ("deps", "BUNDLE_PATH: \"deps\"\n"), ("vendor/bundle", "")] {
+        let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
+        let ruby = ruby_with(&home, "4.1.0");
+        project.file("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.1.8)\n\nDEPENDENCIES\n  rack\n");
+        project.file(".bundle/config", &format!("---\n{setting}"));
+        let gems = format!("{folder}/ruby/4.1.0");
+        installed_gem(&project, &gems, "rack-3.1.8", &["lib/rack.rb"], "  s.add_dependency(%q<needed>.freeze)\n");
+        std::fs::create_dir_all(project.join(&gems).join("build_info")).unwrap();
+        let lines = provider(&project, &[("HOME", home.0.as_path()), ("SCRATCHCREW_RUBY", ruby.as_path()), ("GEM_HOME", Path::new("")), ("GEM_PATH", Path::new(""))]);
+        assert!(one(&lines, "rack")["source"].as_str().unwrap().ends_with(&format!("{gems}/gems/rack-3.1.8")), "{folder}: {lines:?}");
+        assert!(!lines.iter().any(|line| line["name"] == "needed"), "{folder}: {lines:?}");
+    }
+}
+
 #[test]
 fn a_gem_in_a_folder_outside_of_the_repository_is_in_the_list_with_its_reason() {
     let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));

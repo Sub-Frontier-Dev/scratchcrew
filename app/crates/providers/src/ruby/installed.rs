@@ -231,7 +231,10 @@ fn setting(file: &Path, name: &str) -> Option<String> {
 /// The folders that Bundler makes below a path that is set, one for each program of the language.
 const PROGRAMS: [&str; 3] = ["ruby", "jruby", "truffleruby"];
 
-/// The gem folders of Bundler for the project in `root`: that of its settings, and the two that are usual.
+/// Where Bundler puts the gems of a standalone bundle. It writes no setting for this folder.
+const STANDALONE: &str = "bundle";
+
+/// The gem folders of Bundler for the project in `root`: that of its settings, and those that are usual.
 /// Without a project, that of the settings of the user.
 pub(super) fn bundle_folders(root: Option<&Path>) -> Vec<PathBuf> {
     let of_project = root.map(|root| set("BUNDLE_APP_CONFIG").map_or_else(|| root.join(".bundle"), |folder| root.join(folder)).join("config"));
@@ -243,7 +246,7 @@ pub(super) fn bundle_folders(root: Option<&Path>) -> Vec<PathBuf> {
     let named = of_project.and_then(|file| setting(&file, PATH)).or_else(|| set(PATH)).or_else(|| setting(&of_user()?, PATH));
     let base = root.unwrap_or(Path::new("/"));
     let mut paths: Vec<PathBuf> = named.iter().map(|path| base.join(path)).collect();
-    paths.extend(root.into_iter().flat_map(|root| [root.join("vendor/bundle"), root.join(".bundle")]));
+    paths.extend(root.into_iter().flat_map(|root| [root.join("vendor/bundle"), root.join(".bundle"), root.join(STANDALONE)]));
     // Each folder of a program has one for each version of its interface.
     let below = |path: &PathBuf| PROGRAMS.iter().flat_map(|program| files::entries(&path.join(program), |_| true)).collect::<Vec<_>>();
     paths.iter().flat_map(|path| below(path).into_iter().chain([path.clone()])).collect()
@@ -293,8 +296,9 @@ mod tests {
         std::fs::create_dir_all(at.join("deps/ruby/3.4.0")).unwrap();
         std::fs::create_dir_all(at.join("vendor/bundle/ruby/3.3.0")).unwrap();
         std::fs::create_dir_all(at.join("vendor/bundle/jruby/3.1.0")).unwrap();
+        std::fs::create_dir_all(at.join("bundle/ruby/4.1.0")).unwrap();
         let found = bundle_folders(Some(&at.0));
-        for folder in ["deps/ruby/3.4.0", "vendor/bundle/ruby/3.3.0", "vendor/bundle/jruby/3.1.0"] {
+        for folder in ["deps/ruby/3.4.0", "vendor/bundle/ruby/3.3.0", "vendor/bundle/jruby/3.1.0", "bundle/ruby/4.1.0"] {
             assert!(found.contains(&at.join(folder)), "{folder}: {found:?}");
         }
         assert_eq!(setting(&at.join(".bundle/config"), "BUNDLE_WITHOUT").as_deref(), Some("production"));

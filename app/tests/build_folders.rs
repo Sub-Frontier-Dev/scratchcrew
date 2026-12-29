@@ -93,31 +93,34 @@ fn a_provider_lists_a_project_only_where_its_build_files_count() {
 /// The files that the build tools left in a folder with a free name.
 #[test]
 fn no_provider_reads_a_project_in_a_folder_that_a_build_made() {
-    let made = [
-        "CMakeCache.txt",
-        "meson-private/coredata.dat",
-        "config.status",
-        "CACHEDIR.TAG",
-        "pyvenv.cfg",
-        "tmp/compileJava/previous-compilation-data.bin",
-        "tmp/jar/MANIFEST.MF",
-        "maven-status/x",
-        "maven-archiver/pom.properties",
-        "shop.deps.json",
-        ".nupkg.metadata",
-        ".signature.p7s",
-        "cdk.out",
+    let made: [&[&str]; 14] = [
+        &["CMakeCache.txt"],
+        &["meson-private/coredata.dat"],
+        &["config.status"],
+        &["CACHEDIR.TAG"],
+        &["pyvenv.cfg"],
+        &["tmp/compileJava/previous-compilation-data.bin"],
+        &["tmp/jar/MANIFEST.MF"],
+        &["maven-status/x"],
+        &["maven-archiver/pom.properties"],
+        &["shop.deps.json"],
+        &[".nupkg.metadata"],
+        &[".signature.p7s"],
+        &["cdk.out"],
+        &["gems/shop-1.0/lib/shop.rb", "build_info/shop-1.0.info", "specifications/shop-1.0"],
     ];
     for project in PROJECTS {
         for mark in made {
-            let made = format!("free-name/{mark}");
-            assert!(!is_listed(project, "free-name/x", &[&made]), "{}: {mark}", project.0);
-            assert!(is_listed(project, "app", &[mark, &made]), "{}: {mark} in the folder of the repository hides nothing", project.0);
+            let made: Vec<String> = mark.iter().map(|file| format!("free-name/{file}")).collect();
+            let made: Vec<&str> = made.iter().map(String::as_str).collect();
+            assert!(!is_listed(project, "free-name/x", &made), "{}: {mark:?}", project.0);
+            assert!(is_listed(project, "app", &[mark, &made].concat()), "{}: {mark:?} in the folder of the repository hides nothing", project.0);
         }
     }
     let inside = |name: &str, beside: &[&str]| is_listed(PROJECTS.into_iter().find(|project| project.0 == name).unwrap(), "app", beside);
     assert!(inside("node", &["app/CMakeCache.txt", "app/CMakeLists.txt"]) && inside("rust", &["app/config.status", "app/configure"]));
     assert!(inside("dotnet", &["app/own.deps.json"]));
+    assert!(inside("node", &["app/specifications/x.md", "app/gems/x.md"]), "names that people use too");
     for project in PROJECTS {
         assert!(is_listed(project, "app", &["app/pyvenv.cfg", "app/CACHEDIR.TAG"]), "{}: an environment of Python in the folder of the project", project.0);
     }

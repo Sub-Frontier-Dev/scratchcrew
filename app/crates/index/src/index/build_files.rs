@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn only_the_state_of_a_build_counts_in_a_folder_that_the_build_made() {
-        let marks = vec![BuildMark { path: "State.txt".into(), unless: vec!["own.json".into()].into() }];
+        let marks = vec![BuildMark { path: "State.txt".into(), unless: vec!["own.json".into()].into(), ..BuildMark::default() }];
         let pattern = |name: &str, of_build: bool| BuildFiles { marks: marks.clone(), of_build, not_in: Vec::new(), ..BuildFiles::named(name) };
         let patterns = [pattern("own.json", false), pattern("*.list", false), pattern("State.txt", true), BuildFiles::named("other.json")];
         let root = Folder::new("scratchcrew-made");

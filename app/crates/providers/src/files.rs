@@ -16,7 +16,7 @@ pub(crate) const DEPTH: usize = 4;
 pub(crate) const DEPS_OF_CMAKE: &str = "_deps";
 
 const fn mark(path: &'static str, unless: &'static [Cow<'static, str>]) -> BuildMark {
-    BuildMark { path: Cow::Borrowed(path), unless: Cow::Borrowed(unless) }
+    BuildMark { path: Cow::Borrowed(path), with: Cow::Borrowed(&[]), unless: Cow::Borrowed(unless) }
 }
 
 /// Files that each tell a project of a language. An environment of Python can lie in the folder of any project.
@@ -50,7 +50,7 @@ const OF_PROJECTS: [Cow<'static, str>; 25] = [
 
 /// What the build tools leave in the folders that they make. It holds for all providers, as a build can
 /// copy or download files of each language.
-pub(crate) static MADE: [BuildMark; 13] = [
+pub(crate) static MADE: [BuildMark; 14] = [
     mark("CMakeCache.txt", &[Cow::Borrowed("CMakeLists.txt")]),
     mark("meson-private", &[]),
     // The script that `configure` of Autoconf writes.
@@ -71,6 +71,8 @@ pub(crate) static MADE: [BuildMark; 13] = [
     mark(".signature.p7s", &[]),
     // The AWS CDK copies the code of each function into a folder here, with its build files.
     mark("cdk.out", &[]),
+    // A folder of installed gems. Bundler can put one into the project under any name.
+    BuildMark { path: Cow::Borrowed("specifications"), with: Cow::Borrowed(&[Cow::Borrowed("gems"), Cow::Borrowed("build_info")]), unless: Cow::Borrowed(&[]) },
 ];
 
 /// The files below `root` whose name is wanted, sorted by path. Links, folders that start with a dot

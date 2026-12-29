@@ -14,6 +14,8 @@ use super::provider::glob;
 pub struct BuildMark {
     /// Its path in the folder. The first name can have a `*`, if it is the only one.
     pub path: Cow<'static, str>,
+    /// Other names that must all be next to it, if its own name is one that people use too.
+    pub with: Cow<'static, [Cow<'static, str>]>,
     /// Files of a project. Next to one, the mark tells of a build in the folder of the project itself, which
     /// does not hide the project. A `*` stands for any text.
     pub unless: Cow<'static, [Cow<'static, str>]>,
@@ -30,7 +32,7 @@ impl BuildMark {
             Some((first, _)) => has(first) && folder.join(&*self.path).exists(),
             None => has(&self.path),
         };
-        is_there && !self.unless.iter().any(|file| has(file))
+        is_there && self.with.iter().all(|name| has(name)) && !self.unless.iter().any(|file| has(file))
     }
 }
 
@@ -51,7 +53,7 @@ mod tests {
 
     #[test]
     fn a_mark_tells_a_folder_of_a_build_from_a_project_that_was_built_in_its_own_folder() {
-        let mark = |path: &'static str, unless: &'static [Cow<'static, str>]| BuildMark { path: path.into(), unless: unless.into() };
+        let mark = |path: &'static str, unless: &'static [Cow<'static, str>]| BuildMark { path: path.into(), unless: unless.into(), ..BuildMark::default() };
         let marks = [mark("State.txt", &[Cow::Borrowed("Lists.txt"), Cow::Borrowed("*.project")]), mark("*.made.json", &[]), mark("tmp/jar/LIST", &[])];
         let folder = scratchcrew_testing::Folder::new("scratchcrew-marks");
         folder.file("tmp/jar/LIST", "x");
@@ -61,6 +63,8 @@ mod tests {
         assert!(made(&["own.made.json"]) && !made(&["made.json"]));
         assert!(made(&["tmp"]) && !made(&["a"]));
         assert!(!is_made(&marks, &folder.0.join("other"), &["tmp"]), "the folder tmp alone says nothing");
+        let packages = [BuildMark { path: "packages".into(), with: vec!["info".into(), "cache".into()].into(), ..BuildMark::default() }];
+        assert!(is_made(&packages, &folder.0, &["cache", "info", "packages"]) && !is_made(&packages, &folder.0, &["cache", "packages"]));
         assert!(!made(&[]) && !is_made(&[], &folder.0, &["State.txt"]));
     }
 }

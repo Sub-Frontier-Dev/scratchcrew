@@ -36,6 +36,7 @@ pub mod registry;
 mod ruby;
 mod rust;
 mod tool;
+mod version_managers;
 mod xml;
 
 use last_build::Named;
@@ -403,9 +404,21 @@ mod tests {
     fn the_index_gets_each_provider_of_scratchcrew_with_its_build_files() {
         let given = built_in();
         assert_eq!(given.iter().map(|b| b.name).collect::<Vec<_>>(), names().collect::<Vec<_>>());
-        for (name, pattern) in
-            [("jvm", "*.gradle.kts"), ("rust", "Cargo.toml"), ("node", "package.json"), ("dotnet", "nuget.config"), ("dotnet", "NuGet.config"), ("dotnet", "NuGet.Config")]
-        {
+        for (name, pattern) in [
+            ("jvm", "*.gradle.kts"),
+            ("rust", "Cargo.toml"),
+            ("node", "package.json"),
+            ("dotnet", "nuget.config"),
+            ("jvm", ".sdkmanrc"),
+            ("jvm", ".java-version"),
+            ("jvm", "mise.toml"),
+            ("lua", ".tool-versions"),
+            ("php", ".mise.toml"),
+            ("ruby", "mise.toml"),
+            ("ruby", ".ruby-version"),
+            ("dotnet", "NuGet.config"),
+            ("dotnet", "NuGet.Config"),
+        ] {
             let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
             assert!(found.build_files.contains(&pattern), "{name}: {:?}", found.build_files);
         }

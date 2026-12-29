@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use anyhow::Result;
 use serde::Deserialize;
 
-use super::super::{files, numbers, set, tool};
+use super::super::{files, numbers, set, tool, version_managers};
 use super::engine::Engine;
 use super::is_part;
 
@@ -124,8 +124,7 @@ fn newest(folders: &[PathBuf], wanted: &Engine) -> Option<Ruby> {
 /// The version that the files of version managers ask for in the folder `root`.
 fn wanted(root: &Path) -> Option<Wanted> {
     let line = |text: String| text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from);
-    let of_tools = |text: String| text.lines().find_map(|l| l.trim().strip_prefix("ruby ").and_then(|v| v.split_whitespace().next()).map(String::from));
-    let named = files::text(&root.join(".ruby-version")).ok().and_then(line).or_else(|| files::text(&root.join(".tool-versions")).ok().and_then(of_tools));
+    let named = files::text(&root.join(".ruby-version")).ok().and_then(line).or_else(|| version_managers::chosen(root, "ruby"));
     let named = named?;
     // rvm puts the name of a set of gems after the version.
     let version = named.split('@').next().unwrap_or_default();
@@ -251,6 +250,7 @@ mod tests {
             (".ruby-version", "ruby-3.3.1@shop\n", Some("3.3.1")),
             (".tool-versions", "nodejs 22.1.0\nruby 3.4.1 3.3.0\n", Some("3.4.1")),
             (".tool-versions", "nodejs 22.1.0\n", None),
+            ("mise.toml", "[tools]\nruby = \"3.4.8\"\n", Some("3.4.8")),
             (".tool-versions", "ruby jruby-9.4.8.0\n", Some("jruby-9.4.8.0")),
         ] {
             let at = Folder::new("scratchcrew-ruby-version");

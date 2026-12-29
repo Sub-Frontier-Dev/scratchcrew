@@ -16,7 +16,7 @@ use super::downloads::Shelf;
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, files, is_word, numbers, origin, reads, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, numbers, origin, reads, strings, version_managers};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -570,7 +570,9 @@ impl Provider for Php {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["composer*.json", "composer*.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]
+        static FILES: [&str; 7 + version_managers::FILES.len()] =
+            version_managers::and_files(["composer*.json", "composer*.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]);
+        &FILES
     }
 
     /// The patches that a plugin of Composer applies to the packages, and its further lists of them.

@@ -10,7 +10,7 @@ use regex::Regex;
 use super::build::Build;
 use super::{Tool, build_files, safe, sources};
 use crate::exact::of_signatures;
-use crate::{files, numbers, registry, set, strings, tool};
+use crate::{files, numbers, registry, set, strings, tool, version_managers};
 use scratchcrew_index::index::provider::Library;
 
 fn sdkman() -> Option<PathBuf> {
@@ -75,6 +75,14 @@ fn major(version: &str) -> Option<u64> {
     }
 }
 
+/// The version in the choice of a version manager. The name of the maker can stand before it, as in
+/// `openjdk64-17.0.1` or `temurin-21.0.5+11.0.LTS`.
+fn major_of_choice(choice: &str) -> Option<u64> {
+    let is_digit = |c: char| c.is_ascii_digit();
+    let version = if choice.starts_with(is_digit) { choice } else { choice.split('-').skip(1).find(|part| part.starts_with(is_digit))? };
+    major(version)
+}
+
 /// The Java version that the files of the project name.
 fn pinned_java(tree: &Path) -> Result<Option<u64>> {
     static BUILD: LazyLock<Regex> = LazyLock::new(|| {
@@ -86,7 +94,10 @@ fn pinned_java(tree: &Path) -> Result<Option<u64>> {
         return Ok(major(version));
     }
     if let Some(version) = text(".java-version")?.filter(|t| t.contains(|c: char| c.is_ascii_digit())) {
-        return Ok(major(&version));
+        return Ok(major_of_choice(version.trim()));
+    }
+    if let Some(version) = version_managers::chosen(tree, "java").as_deref().and_then(major_of_choice) {
+        return Ok(Some(version));
     }
     for path in build_files(tree)? {
         if let Some(found) = BUILD.captures(&files::text(&path)?) {
@@ -228,6 +239,7 @@ pub(crate) fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn java_8_has_two_names() {
@@ -239,5 +251,24 @@ mod tests {
         let list = " Temurin | | 21.0.9 | tem | | 21.0.9-tem \n | 21.0.10 | tem | installed | 21.0.10-tem\n | 17.0.2-tem | 21.0.99-graal | 21.0.11-x-tem";
         assert_eq!(newest_temurin(list, 21), Some("21.0.10-tem"));
         assert_eq!(newest_temurin(list, 11), None);
+    }
+
+    #[test]
+    fn the_files_of_version_managers_name_the_java_of_a_project() {
+        for (file, text, java) in [
+            (".sdkmanrc", "java=21.0.5-tem\n", 21),
+            (".java-version", "17.0\n", 17),
+            (".java-version", "openjdk64-11.0.2\n", 11),
+            (".java-version", "1.8\n", 8),
+            (".tool-versions", "java temurin-21.0.5+11.0.LTS\n", 21),
+            ("mise.toml", "[tools]\njava = 'graalvm-community-23'\n", 23),
+            ("mise.toml", "[tools]\njava = '25'\n", 25),
+        ] {
+            let at = Folder::new("scratchcrew-java");
+            at.file("pom.xml", "<project><properties><java.version>24</java.version></properties></project>");
+            assert_eq!(pinned_java(&at.0).unwrap(), Some(24));
+            at.file(file, text);
+            assert_eq!(pinned_java(&at.0).unwrap(), Some(java), "{file}: {text}");
+        }
     }
 }

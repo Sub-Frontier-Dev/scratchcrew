@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::Project;
-use crate::{files, numbers, tool};
+use crate::{files, numbers, tool, version_managers};
 
 /// The files that choose a PHP for a folder and all below it. phpenv and other tools read the first two,
 /// which hold a version. phpbrew runs the last one, which holds its commands.
@@ -25,8 +25,9 @@ fn lowest(constraint: &str) -> Option<String> {
 /// repository. A choice without a number, such as `system`, names no version.
 fn chosen(folder: &Path, tree: &Path) -> Option<String> {
     static CHOICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(?:phpbrew\s+(?:use|switch)\s+)?(?:php-)?v?(\d+(?:\.\d+)*)").expect("the pattern is valid"));
-    let inside = folder.ancestors().take_while(|above| above.starts_with(tree));
-    let text = inside.flat_map(|above| FILES.map(|name| above.join(name))).find_map(|file| files::text(&file).ok().filter(|text| !text.trim().is_empty()))?;
+    let mut inside = folder.ancestors().take_while(|above| above.starts_with(tree));
+    let own = |folder: &Path| FILES.iter().find_map(|name| files::text(&folder.join(name)).ok().filter(|text| !text.trim().is_empty()));
+    let text = inside.find_map(|above| own(above).or_else(|| version_managers::chosen(above, "php")))?;
     lowest(&CHOICE.captures(&text)?[1])
 }
 
@@ -55,6 +56,8 @@ mod tests {
             (".php-version", "system\n", None),
             (".php-version", "\n", Some("7.4")),
             (".phpenv-version", "8.1.2:8.0.1", Some("8.1")),
+            ("mise.toml", "[tools]\nphp = '8.3.14'\n", Some("8.3")),
+            (".tool-versions", "php 8.2.1\n", Some("8.2")),
             (".phpbrewrc", "# 8.0 is too old\nexport A=5\nphpbrew use php-8.2.37\n", Some("8.2")),
         ] {
             let tree = Folder::new("scratchcrew-php-version");

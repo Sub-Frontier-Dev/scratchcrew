@@ -23,7 +23,7 @@ use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::site::Published;
 use self::version::Dependency;
 use super::exact::{Exact, has_content, released};
-use super::{Owners, Place, Provider, files, is_word, origin, tool};
+use super::{Owners, Place, Provider, files, is_word, origin, tool, version_managers};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua {
@@ -221,7 +221,9 @@ impl Provider for Lua {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]
+        static FILES: [&str; 5 + version_managers::FILES.len()] =
+            version_managers::and_files(["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]);
+        &FILES
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

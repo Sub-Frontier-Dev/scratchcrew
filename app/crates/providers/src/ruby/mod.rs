@@ -19,7 +19,7 @@ use regex::Regex;
 
 use self::remote::Published;
 use super::exact::{Exact, has_content, is_digest, mark_of, may_ask_registry, released};
-use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, reads, registry, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, reads, registry, strings, version_managers};
 use engine::Engine;
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
@@ -440,7 +440,9 @@ impl Provider for Ruby {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["Gemfile*", "*.gemfile", "*.gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
+        static FILES: [&str; 7 + version_managers::FILES.len()] =
+            version_managers::and_files(["Gemfile*", "*.gemfile", "*.gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version"]);
+        &FILES
     }
 
     /// The parts of a Gemfile in files of their own.

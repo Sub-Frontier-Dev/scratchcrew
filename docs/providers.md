@@ -7,17 +7,21 @@ Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | Provider | Languages | Standard library version | Libraries |
 |---|---|---|---|
 | `rust` | Rust | `rust-toolchain.toml`, else the default toolchain | `Cargo.lock` |
-| `jvm` | Java, Kotlin | `.sdkmanrc`, `.java-version`, the Gradle toolchain or `pom.xml`, in this order, else the Java of the build | Gradle or Maven, their plugins and their own API |
+| `jvm` | Java, Kotlin | `.sdkmanrc`, `.java-version`, a [version manager](#version-managers), the Gradle toolchain or `pom.xml`, in this order, else the Java of the build | Gradle or Maven, their plugins and their own API |
 | `node` | JavaScript, TypeScript | The packages `typescript`, `@types/node` and `@types/bun` of the project | `node_modules`, and what npm, pnpm, Yarn or Bun wrote about the origin of each package |
 | `python` | Python | The Python of `.venv` | `.venv`, else `pip inspect` of the build. The lock files name the package index of each package |
 | `go` | Go | `toolchain` and `go` lines of `go.mod` and `go.work` | `go.mod`, `go.work`, the module cache and the vendor folder |
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org | `project.assets.json`, decompiled with `ilspycmd` |
-| `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the version in `.php-version`, `.phpenv-version` or `.phpbrewrc`, else the installed PHP | `composer.lock` and the vendor folder |
-| `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
-| `ruby` | Ruby | `.ruby-version` or `.tool-versions`, else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
+| `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else the version in `.php-version`, `.phpenv-version` or `.phpbrewrc`, else that of a [version manager](#version-managers), else the installed PHP | `composer.lock` and the vendor folder |
+| `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else a [version manager](#version-managers), else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
+| `ruby` | Ruby | `.ruby-version`, else a [version manager](#version-managers), else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
 | `c` | C, C++ | The headers of GCC or Clang, as the build calls it | FetchContent and CPM of CMake, the wraps of Meson, the packages of Conan 2 and vcpkg, and the headers of system libraries |
 
 If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
+
+## Version managers
+
+[mise](https://mise.jdx.dev) and asdf install and choose the versions of many languages. If a project uses one of them, the providers for Java, PHP, Lua and Ruby read the version from its files: `mise.toml` or `.tool-versions`. For mise, they also read the local file `mise.local.toml`, each of these names with a dot before it, `.mise/config.toml` and `.config/mise.toml`. The other languages name their version in files of their own. A choice such as `latest` names no version, so the next place in the table counts.
 
 ## What the providers need
 

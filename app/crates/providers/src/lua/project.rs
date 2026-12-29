@@ -11,6 +11,7 @@ use super::data;
 use super::rocks::{Rockspec, Tree, named};
 use super::version::{Dependency, Version, split_revision};
 use super::{files, is_name, is_version, tool};
+use crate::version_managers;
 
 /// Code of others, installed rocks, and rockspecs that only a test reads.
 pub(super) const SKIP: [&str; 13] =
@@ -32,6 +33,13 @@ pub(super) struct Runtime {
 }
 
 impl Runtime {
+    /// From the choice of a version manager, such as `5.4.7` or `luajit-2.1.0-beta3`.
+    fn of_manager(folder: &Path) -> Option<Runtime> {
+        let version = version_managers::chosen(folder, "lua")?;
+        let series = version.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
+        Runtime::new(if version.to_lowercase().starts_with("luajit") { "LuaJIT" } else { &series })
+    }
+
     /// From `5.4`, `Lua 5.4`, `5.4-1` or `LuaJIT`.
     fn new(text: &str) -> Option<Runtime> {
         let text = text.trim();
@@ -118,10 +126,11 @@ impl Project {
         Some(Runtime { jit, ..runtime })
     }
 
-    /// The version of Lua of the project. If it names only a range, the installed Lua counts if it is
+    /// The version of Lua of the project. What version managers run counts after the files of Lua itself. If the
+    /// project names only a range, the installed Lua counts if it is
     /// in the range, else the newest version of the range.
     pub(super) fn runtime(&self) -> Option<Runtime> {
-        self.named_runtime().or_else(|| {
+        self.named_runtime().or_else(|| self.folders.iter().find_map(|folder| Runtime::of_manager(folder))).or_else(|| {
             let ranges: Vec<&Dependency> = self.rockspecs.iter().flatten().filter_map(|spec| spec.lua.as_ref()).filter(|lua| !lua.is_open()).collect();
             choose(&ranges, installed_runtimes())
         })
@@ -229,6 +238,18 @@ mod tests {
         assert_eq!(runtime(&at).as_deref(), Some("5.1-luajit"));
         at.file(".luarocks/default-lua-version.lua", "return \"5.5\"");
         assert_eq!(runtime(&at).as_deref(), Some("5.5"));
+    }
+
+    #[test]
+    fn a_version_manager_names_the_version_before_the_range_of_the_rockspec() {
+        for (version, wanted) in [("5.3.6", "5.3"), ("5.4", "5.4"), ("luajit-2.1.0-beta3", "5.1-luajit")] {
+            let at = Folder::new("scratchcrew-lua");
+            at.file("packages/a/a-1.0-1.rockspec", "dependencies = { 'lua >= 5.1' }");
+            at.file("mise.toml", &format!("[tools]\nlua = '{version}'\n"));
+            assert_eq!(all(&at.0).unwrap()[0].runtime().unwrap().to_string(), wanted);
+            at.file(".luarc.json", r#"{"runtime.version": "Lua 5.2"}"#);
+            assert_eq!(all(&at.0).unwrap()[0].runtime().unwrap().to_string(), "5.2");
+        }
     }
 
     #[test]

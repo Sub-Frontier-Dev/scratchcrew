@@ -23,7 +23,7 @@ use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
 use super::last_build::Named;
-use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, strings, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, strings, version_managers, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -264,7 +264,7 @@ impl Provider for Jvm {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &[
+        static FILES: [&str; 16 + version_managers::FILES.len()] = version_managers::and_files([
             "*.gradle",
             "*.gradle.kts",
             "*.versions.toml",
@@ -280,7 +280,10 @@ impl Provider for Jvm {
             "build-logic/**/*.groovy",
             "pom.xml",
             ".mvn/extensions.xml",
-        ]
+            ".sdkmanrc",
+            ".java-version",
+        ]);
+        &FILES
     }
 
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {

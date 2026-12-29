@@ -2,7 +2,7 @@
 //! library shares its folder with all other libraries of the system, so its headers are those that a
 //! standard names, and what they include.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -46,7 +46,7 @@ const SKIP: [&str; 2] = ["32", "x32"];
 const DEPTH: usize = 8;
 
 /// Raise it when `write` gives more or other files, so that the index takes them anew.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// What names the headers for the call `fetch`.
 #[derive(Serialize, Deserialize)]
@@ -237,32 +237,54 @@ pub(super) fn library(call: &Invocation, search: &Search, tree: &Path) -> Result
     let fetch = serde_json::to_string(&key).context("a folder of the compiler is not UTF-8")?;
     let Exact { version, of_tree, .. } = version(search, call.is_cpp, &fetch, tree)?;
     // The call `fetch` reports a folder that cannot be read.
-    let headers = of_cpp_library(&key.cpp).unwrap_or_default().into_iter().map(|(path, _)| path).filter(|path| sources::has_no_ending(path)).collect();
-    Ok(Library { of_tree, fetch: Some(fetch), include: strings(&sources::HEADERS), languages: sources::cpp(headers), ..entry(&version, call.is_cpp) })
+    let headers = placed(of_cpp_library(&key.cpp).unwrap_or_default()).into_iter().map(|(path, _)| path).filter(|path| sources::has_no_ending(path)).collect();
+    Ok(Library { of_tree, fetch: Some(fetch), signatures: true, include: strings(&sources::HEADERS), languages: sources::cpp(headers), ..entry(&version, call.is_cpp) })
 }
 
-/// Write the headers below `target`, each at the path that a program includes, for the call `fetch`.
+/// Write the headers below `target` for the call `fetch`.
 pub(super) fn write(key: &str, target: &Path) -> Result<()> {
     let key: Key = serde_json::from_str(key).context("cannot read the key of the headers")?;
-    for (path, file) in of_cpp_library(&key.cpp)? {
-        copy(&file, &path, target)?;
-    }
-    for (path, file) in of_c_library(&key.c, key.target.starts_with("arm") || key.target.starts_with("aarch64")) {
-        copy(&file, &path, target)?;
-    }
-    Ok(())
+    let mut found = of_cpp_library(&key.cpp)?;
+    found.extend(of_c_library(&key.c, key.target.starts_with("arm") || key.target.starts_with("aarch64")));
+    placed(found).iter().try_for_each(|(path, file)| copy(file, &target.join(path)))
 }
 
-/// The first folder of the search path wins, as it does for the compiler.
-fn copy(from: &Path, path: &Path, target: &Path) -> Result<()> {
-    let to = target.join(path);
-    if to.exists() {
-        return Ok(());
+/// The headers in the order of the search path, each with its path in the index. The first one with a name has the
+/// path that a program includes. It can be a wrapper that gets the declarations from the next one with
+/// `#include_next`, so each other one is there too, with the end of its folder in front: `usr/include/stdlib.h`.
+fn placed(found: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
+    let mut placed: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+    let mut others = Vec::new();
+    for (path, file) in found {
+        match placed.get(&path) {
+            None => drop(placed.insert(path, file)),
+            Some(first) if is_same(first, &file) => {}
+            Some(_) => others.push((path, file)),
+        }
     }
+    for (path, file) in others {
+        // The graph program leaves out a folder whose name starts with a dot.
+        let folder = file.ancestors().nth(path.components().count()).unwrap_or(&file);
+        let parts: Vec<String> =
+            folder.components().filter(|part| matches!(part, Component::Normal(_))).map(|part| part.as_os_str().to_string_lossy().trim_start_matches('.').to_string()).collect();
+        let longer = (0..=parts.len().saturating_sub(2)).rev().filter_map(|start| parts.get(start..)).map(|end| end.iter().collect::<PathBuf>().join(&path));
+        let free = longer.take_while(|place| placed.get(place).is_none_or(|other| !is_same(other, &file))).find(|place| !placed.contains_key(place));
+        if let Some(place) = free {
+            placed.insert(place, file);
+        }
+    }
+    placed.into_iter().collect()
+}
+
+fn is_same(one: &Path, other: &Path) -> bool {
+    matches!((std::fs::read(one), std::fs::read(other)), (Ok(one), Ok(other)) if one == other)
+}
+
+fn copy(from: &Path, to: &Path) -> Result<()> {
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).with_context(|| format!("cannot make {}", folder.display()))?;
     }
-    std::fs::copy(from, &to).with_context(|| format!("cannot copy {} to {}", from.display(), to.display())).map(drop)
+    std::fs::copy(from, to).with_context(|| format!("cannot copy {} to {}", from.display(), to.display())).map(drop)
 }
 
 /// The headers of the C++ library with the path that includes each, for its folders `folders`.
@@ -276,15 +298,15 @@ fn of_cpp_library(folders: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>> {
 }
 
 /// The headers of the C library and of the compiler with the path that includes each: those that a
-/// program includes, and all that they include.
-fn of_c_library(folders: &[PathBuf], is_arm: bool) -> BTreeSet<(PathBuf, PathBuf)> {
-    let mut found = BTreeSet::new();
+/// program includes, and all that they include. Each is there once for each folder that has it, in their order.
+fn of_c_library(folders: &[PathBuf], is_arm: bool) -> Vec<(PathBuf, PathBuf)> {
+    let mut found = Vec::new();
     let first = NAMES.iter().chain(&OF_COMPILER).chain(OF_ARM.iter().filter(|_| is_arm));
-    let mut open: Vec<Include> = first.map(|name| Include { path: name.to_string(), quoted: false }).collect();
+    let mut open: Vec<Include> = first.map(|name| Include { path: name.to_string(), ..Default::default() }).collect();
     let mut seen: BTreeSet<String> = open.iter().map(|include| include.path.clone()).collect();
     while let Some(include) = open.pop() {
-        let Some(file) = folders.iter().find_map(|folder| resolve(folder, &include.path)).filter(|file| is_inside(file, folders)) else { continue };
-        for mut next in sources::included_by(&file) {
+        let files: Vec<PathBuf> = folders.iter().filter_map(|folder| resolve(folder, &include.path)).filter(|file| is_inside(file, folders)).collect();
+        for mut next in files.iter().flat_map(|file| sources::included_by(file)) {
             // A quoted path counts from the folder of its file first.
             let beside = Path::new(&include.path).with_file_name(&next.path);
             if next.quoted
@@ -297,7 +319,7 @@ fn of_c_library(folders: &[PathBuf], is_arm: bool) -> BTreeSet<(PathBuf, PathBuf
                 open.push(next);
             }
         }
-        found.insert((include.path.into(), file));
+        found.extend(files.into_iter().map(|file| (PathBuf::from(&include.path), file)));
     }
     found
 }
@@ -369,6 +391,47 @@ mod tests {
         let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
         assert_eq!(found, ["bits/base.h", "bits/kind.h", "bits/near.h", "optional", "stdio.h", "x86/vector.h", "x86intrin.h"]);
         assert!(write("no json", &target).is_err());
+    }
+
+    #[test]
+    fn a_header_behind_another_one_with_its_name_is_there_too() {
+        let root = scratchcrew_testing::Folder::new("c-next");
+        for (path, text) in [
+            // A wrapper of the C++ library, one of the compiler, and two folders of the C++ library.
+            ("usr/include/c++/14/stdlib.h", "#include_next <stdlib.h>\nusing std::exit;\n"),
+            ("usr/include/stdlib.h", "#include <bits/kind.h>\nvoid exit(int);\n"),
+            ("usr/lib/gcc/14/include/limits.h", "#include_next <limits.h>\n"),
+            ("usr/lib/gcc/14/include-fixed/limits.h", "#define FIXED 1\n"),
+            ("usr/include/limits.h", "#define INT_MAX 1\n"),
+            ("usr/include/c++/14/vector", "class vector;\n"),
+            ("opt/.sdk/c++/vector", "class vector { int v1; };\n"),
+            // Two folders with one end, and a copy of the same header.
+            ("usr/include/math.h", "double sin(double);\n"),
+            ("opt/root/usr/include/math.h", "float sin(float);\n"),
+            ("opt/more/usr/include/math.h", "long sin(long);\n"),
+            ("usr/local/include/math.h", "double sin(double);\n"),
+            ("usr/include/bits/kind.h", ""),
+        ] {
+            root.file(path, text);
+        }
+        let folders = |paths: &[&str]| paths.iter().map(|p| root.0.join(p)).collect::<Vec<_>>();
+        let c = ["usr/lib/gcc/14/include", "usr/lib/gcc/14/include-fixed", "usr/include", "usr/local/include", "opt/root/usr/include", "opt/more/usr/include"];
+        let key = Key { format: FORMAT, cpp: folders(&["usr/include/c++/14", "opt/.sdk/c++"]), c: folders(&c), target: String::new(), state: String::new() };
+        let target = root.0.join("target");
+        write(&serde_json::to_string(&key).unwrap(), &target).unwrap();
+        let text = |path: &str| std::fs::read_to_string(target.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(text("stdlib.h").contains("using std::exit") && text("usr/include/stdlib.h").contains("void exit(int)"));
+        assert!(text("limits.h").contains("include_next") && text("14/include-fixed/limits.h").contains("FIXED") && text("usr/include/limits.h").contains("INT_MAX"));
+        assert_eq!((text("vector").as_str(), text("sdk/c++/vector").as_str()), ("class vector;\n", "class vector { int v1; };\n"));
+        assert_eq!(
+            (text("math.h").as_str(), text("usr/include/math.h").as_str(), text("more/usr/include/math.h").as_str()),
+            ("double sin(double);\n", "float sin(float);\n", "long sin(long);\n")
+        );
+        let found = files::find(&target, &[], 9, &|_| true).unwrap();
+        assert_eq!(found.len(), 11, "a copy of the same header is there once: {found:?}");
+        let call = Invocation::of(&["g++".to_string()], Path::new("/"), true).unwrap();
+        let of_cpp = Search { folders: key.cpp.clone(), ..search("x86_64-linux-gnu", &[]) };
+        assert_eq!(library(&call, &of_cpp, Path::new("/w")).unwrap().languages["cpp"].len(), 2, "both are C++");
     }
 
     #[test]

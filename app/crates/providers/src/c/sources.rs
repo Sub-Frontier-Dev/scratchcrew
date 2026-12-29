@@ -75,20 +75,23 @@ pub(super) fn is_cpp(name: &str) -> Option<bool> {
 }
 
 /// A line `#include <path>` or `#include "path"`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Include {
     pub(super) path: String,
     pub(super) quoted: bool,
+    /// `#include_next`: the file behind the one with this name that the compiler finds first.
+    pub(super) is_next: bool,
 }
 
 /// What a text includes, also in a branch that the preprocessor would leave out.
 pub(super) fn included(text: &str) -> Vec<Include> {
     let of = |line: &str| {
         let after = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?;
-        let after = after.strip_prefix("_next").unwrap_or(after).trim_start();
+        let (is_next, after) = after.strip_prefix("_next").map_or((false, after), |after| (true, after));
+        let after = after.trim_start();
         let (quoted, rest) = after.strip_prefix('"').map(|rest| (true, rest)).or_else(|| after.strip_prefix('<').map(|rest| (false, rest)))?;
         let (path, _) = rest.split_once(if quoted { '"' } else { '>' })?;
-        (!path.is_empty() && !path.starts_with('/')).then(|| Include { path: path.into(), quoted })
+        (!path.is_empty() && !path.starts_with('/')).then(|| Include { path: path.into(), quoted, is_next })
     };
     text.lines().filter_map(of).collect()
 }
@@ -118,8 +121,8 @@ mod tests {
     #[test]
     fn each_form_of_an_include_line_is_read() {
         let text = "#include <zlib.h>\n  #  include \"own/a.h\" // why\n#include_next <stdlib.h>\n#include MACRO\n// include <no.h>\n#include </abs.h>\n#include <>\n#include <open\n#includes";
-        let found: Vec<_> = included(text).into_iter().map(|i| (i.path, i.quoted)).collect();
-        assert_eq!(found, [("zlib.h".into(), false), ("own/a.h".into(), true), ("stdlib.h".into(), false)]);
+        let found: Vec<_> = included(text).into_iter().map(|i| (i.path, i.quoted, i.is_next)).collect();
+        assert_eq!(found, [("zlib.h".into(), false, false), ("own/a.h".into(), true, false), ("stdlib.h".into(), false, true)]);
     }
 
     #[test]

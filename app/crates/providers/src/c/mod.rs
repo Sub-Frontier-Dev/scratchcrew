@@ -154,7 +154,7 @@ impl Project {
             own.get(&files::name(path)).is_some_and(|files| files.iter().any(|file| file.ends_with(&inside)))
         };
         let all: BTreeSet<Include> = self.sources.iter().flat_map(|path| sources::included_by(path)).collect();
-        all.into_iter().filter(|include| !is_own(include)).collect()
+        all.into_iter().filter(|include| include.is_next || !is_own(include)).collect()
     }
 }
 

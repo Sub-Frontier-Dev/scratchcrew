@@ -297,6 +297,11 @@ impl System {
     /// order. Without them, a header counts only if one library alone has it.
     fn file(&self, include: &Include, includes: Option<&[PathBuf]>, own: &[PathBuf]) -> Option<PathBuf> {
         let first = |folders: &[PathBuf]| folders.iter().find_map(|folder| standard::resolve(folder, &include.path));
+        if let Some(folders) = includes.filter(|_| include.is_next) {
+            // The first one is the wrapper with this line, if the build names its folder.
+            let behind = folders.iter().filter_map(|folder| standard::resolve(folder, &include.path)).nth(1);
+            return behind.or_else(|| first(&self.shared)).or_else(|| first(folders));
+        }
         if let Some(folders) = includes {
             return first(folders).or_else(|| first(&self.shared));
         }
@@ -500,7 +505,7 @@ mod tests {
     fn used(root: &Folder, list: &[(&str, &str, &str, &str)], wanted: &[&str], includes: Option<&[&str]>) -> Vec<String> {
         let base = root.0.canonicalize().unwrap();
         let system = System::of(&packages(&base, list), &[base.join("inc")]);
-        let wanted = wanted.iter().map(|path| Include { path: path.to_string(), quoted: false }).collect();
+        let wanted = wanted.iter().map(|path| Include { path: path.to_string(), ..Default::default() }).collect();
         let includes: Option<Vec<PathBuf>> = includes.map(|folders| folders.iter().map(|folder| base.join(folder)).collect());
         let shown = |library: Library| {
             let source = library.source.unwrap();
@@ -665,7 +670,7 @@ mod tests {
         assert_eq!(used(&root, &list, &wanted, Some(&["inc/python3.13"])), expected, "the C library stays out");
         let base = root.0.canonicalize().unwrap();
         let shop = System::of(&packages(&base, &list), &[base.join("inc")])
-            .used(&BTreeSet::from([Include { path: "shop/Dense".into(), quoted: false }]), None, &Distribution::of(&base))
+            .used(&BTreeSet::from([Include { path: "shop/Dense".into(), ..Default::default() }]), None, &Distribution::of(&base))
             .remove(0);
         assert_eq!(shop.library.languages, BTreeMap::from([("cpp".to_string(), vec![PathBuf::from("Dense")])]));
     }
@@ -676,7 +681,7 @@ mod tests {
         let base = root.0.canonicalize().unwrap();
         let version = |build: &str| {
             installed(&root, &[("libbz2-dev", "bzip2", build, &["inc/bzlib.h"])]);
-            let wanted = BTreeSet::from([Include { path: "bzlib.h".into(), quoted: false }]);
+            let wanted = BTreeSet::from([Include { path: "bzlib.h".into(), ..Default::default() }]);
             System::of(&[], &[base.join("inc")]).used(&wanted, None, &Distribution::of(&base)).remove(0).library.version
         };
         let first = version("1.0.8-6");

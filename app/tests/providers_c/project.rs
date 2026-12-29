@@ -29,6 +29,21 @@ fn a_project_without_a_build_gets_the_usual_compiler_and_the_libraries_that_it_i
     assert_eq!(bed.call(&["public", "c", "zlib", "1.3.1"], &[]), (true, "false\n".into()));
 }
 
+/// Without a build, and with one that names the folder of the wrapper.
+#[test]
+fn a_library_of_the_system_behind_a_header_of_the_project_is_in_the_list() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "project(shop)\n");
+    bed.root.file("project/compat/zlib.h", "#pragma once\n#include_next <zlib.h>\n");
+    assert!(names(&bed.list()).contains(&ZLIB.to_string()));
+    let command = format!("g++ -I{} -c src/main.cpp", bed.at("project/compat").display());
+    let entry = json!([{"directory": bed.at("project"), "file": "src/main.cpp", "command": command}]);
+    bed.root.file("project/compile_commands.json", &entry.to_string());
+    assert!(names(&bed.list()).contains(&ZLIB.to_string()));
+    bed.root.file("project/compat/zlib.h", "int own();\n");
+    assert!(!names(&bed.list()).contains(&ZLIB.to_string()), "the project has its own");
+}
+
 #[test]
 fn headers_alone_are_a_project_and_a_c_file_in_another_language_is_none() {
     let bed = Bed::new();

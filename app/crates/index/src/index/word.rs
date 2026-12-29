@@ -18,6 +18,8 @@ const MOST_NAMED: usize = 5;
 const LONGEST_LINE: usize = 160;
 const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 
+/// Those of the `DEFINERS` that a function has.
+const FUNCTIONS: [&str; 5] = ["def", "fn", "func", "fun", "function"];
 /// Words that languages put in front of a name that is new there.
 const DEFINERS: [&str; 29] = [
     "class",
@@ -50,6 +52,10 @@ const DEFINERS: [&str; 29] = [
     "my",
     "our",
 ];
+/// Those of the `DEFINERS` that also stand in front of the type of another name, as in `struct name other`.
+const TYPE_USERS: [&str; 6] = ["class", "struct", "enum", "union", "const", "typedef"];
+/// Words behind the name of a type that is new there.
+const HEIRS: [&str; 7] = ["extends", "implements", "permits", "final", "where", "with", "derives"];
 /// Parts of the names of functions that make what their first arguments name, such as `attr_reader :name`,
 /// `define('NAME', 1)` and `Object.defineProperty(exports, "name", ...)`.
 const MAKERS: [&str; 7] = ["attr", "define", "def_", "alias", "accessor", "delegate", "property"];
@@ -142,6 +148,33 @@ fn is_made(before: &str) -> bool {
     is_maker && arguments.chars().all(|c| is_part(c) || c.is_whitespace() || ":\"',(?!".contains(c))
 }
 
+/// True for a type in a group, as in `name struct {`, which has the word for its kind behind the name.
+fn is_group(before: &str, after: &str) -> bool {
+    before.is_empty() && after.split_whitespace().next().is_some_and(|word| ["struct", "interface"].contains(&word))
+}
+
+/// True for a constant with its type behind it, as in `Limit int = 3` and `LIMIT: int = 3`. In languages with a `;` at the end, the first of
+/// two words is the type.
+fn is_typed_constant(before: &str, name: &str, after: &str) -> bool {
+    let Some((kind, value)) = after.split_once('=') else { return false };
+    let is_kind = !kind.trim().is_empty()
+        && kind.starts_with(|c: char| c.is_whitespace() || c == ':')
+        && kind.trim_start_matches(':').trim().chars().all(|c| is_letter(c) || ".*[]".contains(c));
+    ["", "const"].contains(&before) && name.starts_with(char::is_uppercase) && is_kind && !value.starts_with(['=', '~', '>']) && !after.trim_end().ends_with([';', ','])
+}
+
+/// True if a word for a function and what the function belongs to stand in front of a name, as in `func (t *Type) name`,
+/// `def self.name` and `fun Type.name`.
+fn is_member(before: &str) -> bool {
+    let mut words = before.char_indices().filter(|(at, c)| c.is_whitespace() && before.get(..*at).is_some_and(|start| FUNCTIONS.iter().any(|word| start.ends_with(word))));
+    let Some((at, _)) = words.next_back() else { return false };
+    let (start, owner) = before.split_at(at);
+    let is_word = start.split(|c| !is_letter(c)).next_back().is_some_and(|word| FUNCTIONS.contains(&word));
+    let owner = owner.trim();
+    let is_receiver = owner.starts_with('(') && owner.find(')') == Some(owner.len() - 1);
+    is_word && (is_receiver || owner.ends_with(['.', ':']) && owner.chars().all(|c| is_letter(c) || ".:<>?, ".contains(c)))
+}
+
 /// What a line of code does with the word. None if it does not hold it as a whole word.
 fn role(line: &str, name: &str) -> Option<Role> {
     let first = line.split(|c: char| !is_letter(c)).find(|word| !word.is_empty()).unwrap_or_default();
@@ -157,12 +190,16 @@ fn role(line: &str, name: &str) -> Option<Role> {
             let (before, next) = (before.trim_end(), after.trim_start().chars().next());
             let word = before.rsplit(|c: char| !is_letter(c)).next().unwrap_or_default();
             // `struct name *other` uses the name.
-            // `struct name;` only says that there is one.
-            let is_empty = next == Some(';') && ["class", "struct", "union", "enum"].contains(&word);
-            let is_definer = !is_empty && DEFINERS.contains(&word) && !next.is_some_and(|c| is_letter(c) || c == '*' || c == '&');
+            // `struct name;` only says that there is one, but a public one is a type without fields.
+            let is_empty = next == Some(';') && first != "pub" && ["class", "struct", "union", "enum"].contains(&word);
+            let behind = after.split(|c| !is_letter(c)).find(|word| !word.is_empty()).filter(|_| next.is_some_and(is_letter)).unwrap_or_default();
+            let is_type_of = matches!(next, Some('*' | '&')) || !behind.is_empty() && TYPE_USERS.contains(&word) && !HEIRS.contains(&behind);
+            let is_definer = !is_empty && DEFINERS.contains(&word) && !is_type_of;
             // `#define one name(1)` uses the name.
-            let has_type = first != "define" && !word.is_empty() && !USERS.contains(&word) || before.len() > 1 && before.ends_with(['*', '&', '>']) && !before.contains('=');
-            Some(if is_definer || is_made(before) {
+            let has_type = first != "define" && !word.is_empty() && !USERS.contains(&word)
+                || before.len() > 1 && before.ends_with(['*', '&', '>']) && !before.ends_with("->") && !before.contains('=');
+            let is_function = after.trim_start().strip_prefix('=').is_some_and(|value| value.trim_start().starts_with("function"));
+            Some(if is_definer || is_function || is_made(before) || is_group(before, after) || is_typed_constant(before, name, after) || is_member(before) {
                 Role::Declared
             } else if has_type && next == Some('(') {
                 Role::Function
@@ -295,7 +332,21 @@ mod tests {
             ("  def find_or_create_by(attributes, &block)", "find_or_create_by", Role::Declared),
             ("export const useQuery = (", "useQuery", Role::Declared),
             ("local function trim(s)", "trim", Role::Declared),
-            ("func (c *Client) Do(req *Request)", "Do", Role::Used),
+            ("func (c *Client) Do(req *Request)", "Do", Role::Declared),
+            ("func (c *Client) Do(req *Request)", "Request", Role::Used),
+            ("func (c *Client) Do(req *Request)", "Client", Role::Used),
+            ("  def self.connect(url)", "connect", Role::Declared),
+            ("fun <T> List<T>.second(): T", "second", Role::Declared),
+            ("function M:close(now)", "close", Role::Declared),
+            ("fun first() = list.second(1)", "second", Role::Used),
+            ("\tBincHandle struct {", "BincHandle", Role::Declared),
+            ("  BincHandle structure", "BincHandle", Role::Used),
+            ("type BincHandle struct {", "BincHandle", Role::Declared),
+            ("var limit int = 3", "limit", Role::Declared),
+            ("export class Pool extends Base {", "Pool", Role::Declared),
+            ("  def draw shape", "draw", Role::Declared),
+            ("struct stat buf;", "stat", Role::Used),
+            ("const color_t red = 1;", "color_t", Role::Used),
             ("struct stat {", "stat", Role::Declared),
             ("    local type_name = x.name", "type_name", Role::Declared),
             ("    attr_reader :host, :verify_mode", "verify_mode", Role::Declared),
@@ -308,8 +359,17 @@ mod tests {
             ("retry: 3", "retry", Role::Set),
             ("struct stat *buf;", "stat", Role::Used),
             ("struct stat;", "stat", Role::Used),
+            ("pub struct Empty;", "Empty", Role::Declared),
+            ("\tCompact   Options = 1 << 3", "Compact", Role::Declared),
+            ("const Size int = 64", "Size", Role::Declared),
+            ("LIMIT: t.Final = 3", "LIMIT", Role::Declared),
+            ("M.load = function(file)", "load", Role::Declared),
+            ("M.load = other", "load", Role::Used),
+            ("  Widget one = make();", "Widget", Role::Used),
             ("#define one malloc(1)", "malloc", Role::Used),
             ("  p = malloc(10);", "malloc", Role::Used),
+            ("  arena->malloc(10);", "malloc", Role::Used),
+            ("static List<String> names(int most)", "names", Role::Function),
             ("  return malloc(10);", "malloc", Role::Used),
             ("  using ::malloc;", "malloc", Role::Told),
             ("import { malloc } from 'c';", "malloc", Role::Told),

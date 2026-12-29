@@ -1,0 +1,115 @@
+//! Lookups of a name in a library of the build that the index does not hold yet, with a made-up provider and
+//! graph program. Needs python3.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use scratchcrew_index::index::provider::Providers;
+use scratchcrew_index::index::{Catalog, Indexer};
+use scratchcrew_testing::Folder;
+use serde_json::{Value, json};
+
+/// The sentences of a catalog, as the project ships them.
+fn texts() -> scratchcrew_base::prompts::Parts {
+    scratchcrew_base::prompts::Parts::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../worker"), Catalog::TEXTS).unwrap()
+}
+
+/// A repository with the indexed library `core`, which has the class `TestDeep` and the method `deep`, and with
+/// libraries that only others use, so the first index leaves them out.
+struct Bed {
+    tree: Folder,
+    home: Folder,
+}
+
+impl Bed {
+    /// Each of `others` is an archive with the class `Deep`. The library `other` has no such file.
+    fn new(others: &[&str]) -> Bed {
+        // SAFETY: every test sets the same value, and no test reads it in another thread before.
+        unsafe { std::env::set_var("SCRATCHCREW_INDEX_MEMORY_MB", "0") };
+        let bed = Bed { tree: Folder::new("scratchcrew-lookup"), home: Folder::new("scratchcrew-lookup") };
+        scratchcrew_testing::git(&bed.tree.0, &["init", "--quiet"]).unwrap();
+        scratchcrew_testing::git(&bed.tree.0, &["commit", "--quiet", "--allow-empty", "-m", "first"]).unwrap();
+        for folder in ["providers", "graph"] {
+            std::fs::create_dir_all(bed.home.join(folder)).unwrap();
+        }
+        bed.home.program("graph/program", include_str!("data/graph.py"));
+        let core = bed.home.file("cache/shared/fixtures/core/Core.x", "class Core").parent().unwrap().to_path_buf();
+        let line = |name: &str, direct: bool, source: &Path| json!({"ecosystem": "x", "name": name, "version": "1", "direct": direct, "source": source});
+        let mut list = vec![line("core", true, &core), line("other", false, &core)];
+        list.extend(others.iter().map(|name| line(name, false, &bed.archive(name))));
+        let list: Vec<String> = list.iter().map(Value::to_string).collect();
+        bed.home.program("providers/x", &format!("#!/bin/sh\n[ $1 = list ] && cat <<'END'\n{}\nEND\nexit 0\n", list.join("\n")));
+        let group = json!({"qn_prefix": "lib-x-core-1.a", "file": "a/TestDeep.x", "rows": [["TestDeep", "Class", "1-2", 0, 0], ["deep", "Method", "2-2", 0, 0]]});
+        let found = json!({"cols": ["name", "label", "lines", "in", "out"], "groups": [group], "total": 2});
+        bed.home.file("graph/answers/search_graph-lib-x-core-1", &found.to_string());
+        bed
+    }
+
+    fn archive(&self, name: &str) -> PathBuf {
+        let path = self.home.join("cache/shared/fixtures").join(format!("{name}.zip"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("pkg/Deep.x", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"class Deep").unwrap();
+        zip.finish().unwrap();
+        path
+    }
+
+    fn indexer(&self, answer_within: Option<Duration>) -> Arc<Indexer> {
+        let providers = Providers { built_in: Vec::new(), folders: vec![self.home.join("providers")] };
+        Arc::new(Indexer { providers, answer_within, ..Indexer::plain(self.home.join("graph/program"), self.home.join("cache")) })
+    }
+
+    async fn lookup(&self, indexer: &Arc<Indexer>, name: &str) -> String {
+        self.lookup_from(&self.tree.0, indexer, name).await
+    }
+
+    async fn lookup_from(&self, tree: &Path, indexer: &Arc<Indexer>, name: &str) -> String {
+        let home = scratchcrew_index::index::git_home(&self.tree.0).unwrap();
+        indexer.lookup_in(Some(tree), &home, name, &texts()).await.unwrap()
+    }
+
+    /// The libraries that the graph program was asked to index, one for each time.
+    fn indexed(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(self.home.join("graph/calls")).unwrap();
+        let calls = calls.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+        calls.filter(|call| call["tool"] == "index_repository").filter_map(|call| call["name"].as_str()?.strip_prefix("lib-x-").map(String::from)).collect()
+    }
+}
+
+/// Names that only contain the wanted one do not stand for it, and an exact one in another place can be the wrong one.
+#[tokio::test]
+async fn a_lookup_finds_a_name_in_a_library_that_is_not_indexed_behind_names_that_contain_it() {
+    for (name, first, is_indexed) in [
+        ("Deep", "pkg.Deep (Class) in lib-x-deep-1", true),
+        ("@pkg.Deep", "pkg.Deep (Class) in lib-x-deep-1", true),
+        ("Deep<T>", "pkg.Deep (Class) in lib-x-deep-1", true),
+        // A part of a name is a good question, and no library has a file of this name.
+        ("Dee", "a.TestDeep (Class) in lib-x-core-1", false),
+        ("testdeep", "a.TestDeep (Class) in lib-x-core-1", false),
+    ] {
+        let bed = Bed::new(&["deep"]);
+        let indexer = bed.indexer(None);
+        indexer.build(&bed.tree.0, &[], None).await.unwrap();
+        let said = bed.lookup(&indexer, name).await;
+        assert!(said.lines().nth(1).unwrap().contains(first), "{name}: {said}");
+        assert!(said.contains("TestDeep"), "{name}: the other names stay in the answer: {said}");
+        let (wanted, left) = if is_indexed { (vec!["core-1", "deep-1"], 1) } else { (vec!["core-1"], 2) };
+        assert_eq!(bed.indexed(), wanted, "{name}: only the library that has the name");
+        assert!(said.lines().last().unwrap().starts_with(&format!("{left} libraries of the build are not in the index yet")), "{name}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_in_many_libraries_indexes_only_two_of_them() {
+    let bed = Bed::new(&["deep-a", "deep-b", "deep-c", "deep-d", "deep-e"]);
+    let indexer = bed.indexer(None);
+    indexer.build(&bed.tree.0, &[], None).await.unwrap();
+    let said = bed.lookup(&indexer, "Deep").await;
+    assert!(said.contains("indexed the library lib-x-deep-a-1, lib-x-deep-b-1 for this name"), "{said}");
+    assert!(said.contains("4 libraries of the build are not in the index yet"), "{said}");
+    // The name is found now, so the next lookup indexes no more.
+    bed.lookup(&indexer, "Deep").await;
+    assert_eq!(bed.indexed().len(), 3);
+}

@@ -118,7 +118,7 @@ A build of the index asks the package manager for the sources of all packages. I
 
 A package can have other content for the same version, because its recipe can patch the sources. So the revision of the recipe in Conan, and the port version in vcpkg, are a part of the mark after the version. All work trees share a package only if the build files fix its content. For Conan, `conan.lock` does that. For vcpkg, a baseline in `vcpkg.json` or `vcpkg-configuration.json` does. An overlay port of the project always belongs to its work tree.
 
-If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages. It takes no login, neither from this folder nor from a variable, from `~/.netrc` or from Git. The project names the packages, and a worker can change the project, so a login would let a worker read each package that you can read. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
+If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages. It takes [no login](code-index.md#logins), neither from this folder nor from a variable, from `~/.netrc` or from Git. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
 
 In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 
@@ -202,7 +202,7 @@ For the call `build-files`, `scratchcrew` starts no process for a provider that 
 
 ### Libraries from a package registry
 
-`scratchcrew index --library NAME` and the tool `code_index` first look for `NAME` in the lists of the providers. If no library of the list has this name, or the library has only signatures, or its sources are missing, `scratchcrew` calls `resolve`. It asks the providers that found libraries in the repository. If none did, it asks all providers. With `--provider PROVIDER`, the command asks only that one.
+`scratchcrew index --library NAME` and the tool `code_index` first look for `NAME` in the lists of the providers. If no library of the list has this name, or the library has only signatures, or its sources are missing, `scratchcrew` calls `resolve`. If a list has the name and does not call it `public`, `scratchcrew` asks only the provider of that list. Else it asks the providers that found libraries in the repository. If none did, it asks all providers. With `--provider PROVIDER`, the command asks only that one.
 
 `NAME` has the form of the registry. A caller can write a version after an `@` or after a space, for each provider. A provider that comes with `scratchcrew` gets such a version apart from the name. A provider that you add gets a version after an `@` as a part of `NAME`, and it gets `VERSION` only for a version after a space.
 
@@ -228,6 +228,7 @@ These are the rules for `resolve`. The last three hold for `related` too:
 - If the caller asks for a version with a mark, and you have another content or none, exit with a status other than zero. Never print another content in its place.
 - If `NAME` does not have the form of your registry, print nothing and exit with status zero. Then `scratchcrew` asks the other providers.
 - If the registry does not have the library, exit with a status other than zero and say what you tried, with the address.
+- If the repository has the library, and nothing on this computer proves that it is public, ask no public registry about it. See [which libraries count as public](code-index.md#which-libraries-count-as-public).
 - Do not run the build tool. Read the files of the repository, and download only from the registry.
 - Never run code of the downloaded package. Unpack only plain files, and no path that leaves the target folder. Such a path is no error. The build tool of the project can install the other files of that archive, so they belong into the index.
 - Keep downloads in `SCRATCHCREW_CACHE`. If the registry gives a checksum, compare the download with it.
@@ -237,7 +238,7 @@ These are the rules for `resolve`. The last three hold for `related` too:
 A `composer.json` can name Composer servers of its own in the field `repositories`, such as one that Satis built. The provider `php` gets a package from such a server if the vendor folder does not have it. The address of the archive comes from `composer.lock`. Without a lock file, the provider asks the servers in the order of `composer.json`.
 
 - If a server is on this computer or in a private network, name its host in [`allow_hosts`](configuration.md). Without that, the provider does not open it, because a worker can change `composer.json` and `composer.lock`. The rule holds for each redirect too.
-- scratchcrew uses no login, also none that Composer has. If a server asks for one, run `composer install`. The provider then reads the package from the vendor folder.
+- scratchcrew uses [no login](code-index.md#logins), also none that Composer has. If a server asks for one, run `composer install`. The provider then reads the package from the vendor folder.
 - An archive without a checksum and without a commit is not downloaded, because nothing says which content is the right one. Run `composer install` for such a package too.
 - Packagist does not learn the name of a package that can be private. It gets no question about a package that the project has from another place, or that no lock file explains. If a server gives no answer, or if `composer.json` turns Packagist off, no question about any other package goes to Packagist either.
 
@@ -277,7 +278,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | Field | Needed | Meaning |
 |---|---|---|
 | `ecosystem` | Yes | Short name, such as `rust` or `nuget` |
-| `name` | Yes | Library name. Use `std` for the standard library. |
+| `name` | Yes, unless the entry has `unlisted` | Library name. Use `std` for the standard library. |
 | `version` | No | Exact version that the project uses. If the same version can have other content in another work tree, add `#` and a mark of the content, such as `1.0-1#3f2a9c`. A request finds the library with and without the mark. |
 | `direct` | No | `true`: the project names the library itself. `scratchcrew` indexes these at once. |
 | `standard` | No | `true` for a library that comes with the language |
@@ -296,7 +297,8 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `import_skip` | No | How many folders at the start of a file path are not part of the import path, such as 1 for `src` of a Rust crate |
 | `of_tree` | No | `true`: another work tree of the repository with the same build files can have other content for this library, because the build files name no checksum or commit of it. Then no other work tree takes over this library, and `scratchcrew` indexes it again when one of its files changes. Give the library a `version` with a mark of its content or of its work tree, because the index keeps one copy of each version. |
 | `inputs` | No | The files and folders of the work tree that this library is made from and that are no build files, such as a patch. Each is a path below the work tree. If one of them changes, `scratchcrew` builds the list again. A library with this field counts as one with `of_tree`. |
-| `public` | No | `true`: the files of the project or of its build tool name the public registry of the language as the source of this library. Without it, `scratchcrew` sends the name of the library to no service such as [context7](code-index.md#context7). |
+| `public` | No | `true`: a file on this computer proves that the library comes from the public registry of the language. If no file names a registry, that is no proof. Without this field, `scratchcrew` sends the name of the library to no other provider and to no service such as [context7](code-index.md#context7). |
+| `unlisted` | No | Names of libraries that the files of the repository have and your list lacks, such as one that is not installed, if nothing proves that they are public. `scratchcrew` treats them like a library without `public`. Put them into an entry without `public`. An entry can have this field and no `name`. Then it is no library itself. |
 | `near` | No | Only for `related`: the name of the direct library that this one belongs to |
 
 The marks of `import` come from the path of the file that defines the name. The path starts below the sources of the library:

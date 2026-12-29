@@ -149,7 +149,7 @@ context7 = "sites"
 
 Before scratchcrew sends a name to context7, it makes sure that the library is a public one. So the name of an internal package never goes there. How it finds this out depends on whether your project has the library:
 
-- For a library that your project has, scratchcrew sends nothing to find it out. It looks at the files of the project and of the build tool. The library is public if they name the public registry as its source, such as the lock files of npm, uv, Cargo or Composer do. If they name another source or none, scratchcrew sends nothing to context7 about this library. Maven, Gradle, Go and LuaRocks do not note such a source, and neither does pip without a lock file.
+- For a library that your project has, scratchcrew sends nothing to find it out. It needs a [proof on this computer](#which-libraries-count-as-public) that the library is public. Without one, scratchcrew sends nothing to context7 about this library.
 - For any other library, which you or an agent named, scratchcrew sends the name to the public registry of its language, such as npm or Maven Central. If the registry has the library, the name can go to context7. For Go, scratchcrew sends nothing if `GOPRIVATE`, `GONOPROXY` or another module proxy is set.
 
 context7 works without a key, but then it allows only a small number of requests. With a key in the variable `CONTEXT7_API_KEY`, it allows more. scratchcrew keeps each answer for 30 days, and an answer that found nothing for 7 days. In that time it does not ask the same question again. Workers never get the key.
@@ -185,9 +185,54 @@ A lookup searches at most one ref of each source, so its answer never comes from
 Source repositories are safe to read:
 
 - Only `https` addresses work, and the host must have public addresses only.
-- Git runs without your Git configuration and your passwords, so a private repository fails.
+- Git runs without your Git configuration and [without your logins](#logins), so a private repository fails.
 - scratchcrew never runs code of the repository. The copy leaves out `.git`, `node_modules`, `vendor`, `third_party`, binary files, large files and links.
 - Each git command has a time limit. The download and the copy have a size limit.
+
+## Private packages
+
+### Logins
+
+What scratchcrew downloads itself, it downloads without any login of yours. This holds for files from package servers and for Git repositories, in all languages. It also holds for the packages of Conan and vcpkg, because scratchcrew starts these downloads for the index. The project names the packages, and a worker can change the project. So a login would let a worker read each package that you can read.
+
+A package behind a login comes into the index after you installed it in the project, for example with `composer install` or `bundle install`. Until then, the list names it as missing and says why.
+
+A build tool of the project, such as Gradle, Maven, `dotnet`, Go, pip, CMake or Meson, uses your own settings and logins, as in a build by hand. In the sandbox of a worker, the files with them are hidden, unless `read` of [`[sandbox]`](configuration.md#sandbox) names them.
+
+An address can hold a login itself, as in `https://user:password@host`. If you write such an address into `GOPROXY`, into a [variable of scratchcrew](providers.md#libraries-from-a-package-registry) or as a Maven repository into a build file, scratchcrew uses it as it is. It leaves the login out of lists, errors and texts for workers, and it does not send it on to another host. In every other place, scratchcrew refuses an address with a login.
+
+### Which libraries count as public
+
+The name of a private package can tell something about your work. So if a library of your project is not known to be public, scratchcrew asks no public registry about it, and no service such as context7. It looks only at the files on this computer and at the package servers that the project itself names.
+
+The proof must be on this computer. An address in your user settings or in a variable can lead the build tool to a server of your company, and many lock files do not show that. So a file that names no server proves nothing.
+
+| Tool | A library counts as public if | Libraries of a usual project without a proof |
+|---|---|---|
+| npm, Yarn 1, Bun | the lock file or the installation names the address of the npm registry | None, unless npm leaves the addresses out of the lock file (`omit-lockfile-registry-resolved`) |
+| pnpm | the installation notes the npm registry, or the cache of pnpm holds an answer of the npm registry with the checksum of the lock file | None, while the cache is there |
+| Yarn 2 and newer | Never, because Yarn does not note the registry | All |
+| uv, Poetry, `pylock.toml` | the lock file names PyPI | None |
+| pip | the cache of pip or uv holds the file from PyPI | Each package that this computer did not download from PyPI, and each one that a requirements file names without an exact version |
+| Cargo | the local index of crates.io has the checksum of `Cargo.lock` | None after a build on this computer, all if you build only in a container |
+| Go | this computer asked the public checksum database about this version | All modules, if you cloned a project with a complete `go.sum`. Go asks the database only when it adds a module to `go.sum`. |
+| NuGet | the installed package names nuget.org as its source | None |
+| Composer | the lock file or the installation has the mark of Packagist, and the package does not come from a server of `composer.json` | None |
+| Bundler | `Gemfile.lock` names rubygems.org, and the public list of all gems has the name | None after a build of the index |
+| LuaRocks | the public list of luarocks.org has the rock | None after a build of the index |
+| Maven, Gradle | the build uses only well-known public repositories, or it notes that the library came from one of them | None after a build of the index |
+| CMake, Meson, Conan, vcpkg | Never, because there is no registry for all libraries | All |
+
+A library without a proof works like any other in the index if its sources are on this computer. It loses only two things: the help of context7, and the download of missing sources from the public registry.
+
+These places learn something about your project:
+
+| Who | What it learns |
+|---|---|
+| The package servers that the project names | The names of the packages that scratchcrew gets from them |
+| The public registry of a language | The names of public libraries, and each name that you or an agent asks for and that the project does not have. So a private name can get there if somebody asks for a package that the project does not use. |
+| The host of a source repository or of a documentation | That scratchcrew reads this repository or website |
+| context7, only if you turn it on | The [names of public libraries, and questions about them](#context7) |
 
 ## Clean up
 
@@ -257,7 +302,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - In C and C++, a header often only declares a function: it gives the name, the parameters and the result, and the code is in another file. The graph has no entry for such a function, so a search for definitions does not find it. This concerns most functions of system libraries, because only their headers are on the computer. A lookup of the name still says which headers contain it. The agent then searches the text of that header for the name, with `search_code` or `grep`, and reads the declaration and its comment there.
 - The index does not find the libraries of a project that uses the build tool Bazel. See [Bazel](providers.md#bazel) for what works in its place.
 - The index keeps one copy of each version of a library. It keeps a package that is no release of the public registry apart, if the package manager writes down where the package came from. For Python, only the files `uv.lock`, `poetry.lock` and `pylock.toml` name the package index of a package. Without one of them, scratchcrew takes a package from another index, or from a folder of archives (`--find-links`), for one of PyPI. pnpm and Yarn do not write down a registry that only your user settings name. Gradle does not write down which repository a release came from, and the index does not look at the note of Maven about it. That includes a Maven repository in a folder of the project, with an address such as `file://${project.basedir}/repo`. Two such packages with the same name and version share one copy.
-- Private package registries do not work, unless [a variable](providers.md#libraries-from-a-package-registry) names one. For PHP, [a server in `composer.json`](providers.md#private-composer-servers) works too, if it needs no login.
+- scratchcrew gets no package from a private registry that only your user settings name, unless [a variable](providers.md#libraries-from-a-package-registry) names it too. Install such a package in the project first. For PHP, [a server in `composer.json`](providers.md#private-composer-servers) works too. scratchcrew uses [no login](#logins).
 - If a repository moved to a new address, the old address fails, because git follows no redirect.
 - Copies of source repositories stay until you run `scratchcrew clean`.
 - For a worker, the build tool runs in the [sandbox](isolation.md) of that worker, with the settings of its role, such as the container service. At the start of a worker, it uses the network of your computer. If you run `scratchcrew index --build` yourself, it runs as your user, like any build that you start by hand.

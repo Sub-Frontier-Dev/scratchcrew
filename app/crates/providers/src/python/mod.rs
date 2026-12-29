@@ -7,6 +7,7 @@ mod caches;
 pub(crate) mod code;
 mod installed;
 mod locks;
+mod refused;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,7 @@ use toml::{Table, Value};
 use self::build::Seen;
 use self::installed::Package;
 use self::locks::{LOCKS, Project};
+use super::asked::Refused;
 use super::downloads::Shelf;
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::last_build::Named;
@@ -382,6 +384,12 @@ impl Provider for Python {
             return Ok(None);
         }
         Ok(Some(pins(&at.tree)?))
+    }
+
+    /// Without an environment the packages are those of the last build, whose mark tells.
+    fn refused(&self, at: &Place) -> Result<Refused> {
+        let Some(Environment { lib: Some(lib), .. }) = Environment::of(&at.tree) else { return Ok(Refused::default()) };
+        refused::refused(&at.tree, &installed::installed(&lib.join("site-packages"), &Project::of(&at.tree)?))
     }
 
     /// The files behind `-r` and `-c` of pip, and those from which a `pyproject.toml` or a `setup.py` takes its requirements.

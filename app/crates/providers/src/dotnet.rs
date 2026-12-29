@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::asked::{self, Form, Refused};
 use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
 use super::last_build::{self, Mark, Named, Watch};
@@ -94,6 +95,27 @@ struct Assets {
     project_file_dependency_groups: BTreeMap<String, Vec<String>>,
     targets: BTreeMap<String, BTreeMap<String, Target>>,
     libraries: BTreeMap<String, Location>,
+    project: Requested,
+}
+
+/// What the project file asked for when the restore ran.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Requested {
+    frameworks: BTreeMap<String, Packages>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Packages {
+    dependencies: BTreeMap<String, Range>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Range {
+    /// Such as `[13.0.1, )`.
+    version: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -166,6 +188,9 @@ struct Lock {
 struct Locked {
     #[serde(rename = "contentHash", default)]
     content: String,
+    /// A project of the repository has none.
+    #[serde(default)]
+    resolved: String,
 }
 
 /// What tells the content of an installed package: its work tree, and the checksums in the lock files there.
@@ -206,6 +231,18 @@ impl Project<'_> {
 }
 
 impl Assets {
+    fn read(path: &Path) -> Result<Option<Assets>> {
+        let assets = serde_json::from_str(&files::text(path)?);
+        Ok(assets.inspect_err(|e| eprintln!("{} is not read: {e}", path.display())).ok())
+    }
+
+    /// True if the restore had `version` as the lowest version of the package. NuGet can then take a higher one, which
+    /// another package needs.
+    fn had(&self, package: &str, version: &str) -> bool {
+        let of_package = self.project.frameworks.values().flat_map(|framework| &framework.dependencies).filter(|(name, _)| name.eq_ignore_ascii_case(package));
+        of_package.map(|(_, range)| range.version.trim_start_matches('[').split(',').next().unwrap_or_default()).any(|lowest| asked::is_same(lowest, version))
+    }
+
     /// The packages that the project names.
     fn direct(&self) -> BTreeSet<String> {
         let first = |line: &String| line.split_whitespace().next().map(str::to_lowercase);
@@ -241,13 +278,7 @@ fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
     let mut packages: BTreeMap<(String, String), Package> = BTreeMap::new();
     for project in projects(root)? {
         let Some(path) = assets_file(root, &project) else { continue };
-        let assets: Assets = match serde_json::from_str(&files::text(&path)?) {
-            Ok(assets) => assets,
-            Err(e) => {
-                eprintln!("{} is not read: {e}", path.display());
-                continue;
-            }
-        };
+        let Some(assets) = Assets::read(&path)? else { continue };
         let direct = assets.direct();
         for (key, target) in assets.newest_target().into_iter().flatten().filter(|(_, t)| t.is_package()) {
             let (name, version) = key.split_once('/').unwrap_or((key, ""));
@@ -270,6 +301,42 @@ fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
         }
     }
     Ok(packages.into_values().collect())
+}
+
+/// The packages of an own restore that no longer fit the project files or the lock file.
+fn refused(tree: &Path) -> Result<Refused> {
+    let (mut refused, shared) = (Refused::default(), files::of_project(tree, &SKIP, DEPTH, &|n| n.ends_with(".props") || n.ends_with(".targets"))?);
+    for project in projects(tree)? {
+        let Some(assets) = assets_file(tree, &project).map(|path| Assets::read(&path)).transpose()?.flatten() else { continue };
+        let is_for_it = |file: &&PathBuf| file.parent().is_some_and(|folder| project.starts_with(folder));
+        let texts = shared.iter().filter(is_for_it).chain([&project]).map(|file| files::text(file)).collect::<Result<Vec<_>>>()?;
+        let documents: Vec<_> = texts.iter().filter_map(|text| xml::parse(text)).collect();
+        let named: Vec<(String, String)> = documents.iter().flat_map(references).map(|(name, version)| (name, with_properties(&version, &documents))).collect();
+        // A file with the versions of a whole solution also names packages that this project only gets with another one.
+        let own = documents.iter().flat_map(|file| xml::named(file.root_element(), &["PackageReference"])).filter_map(|node| node.attribute("Include"));
+        let own: BTreeSet<String> = own.map(|name| name.trim().to_lowercase()).collect();
+        let lock: Option<Lock> = files::text(&project.with_file_name(LOCK)).ok().and_then(|text| serde_json::from_str(&text).ok());
+        for (name, version) in assets.newest_target().into_iter().flatten().filter(|(_, target)| target.is_package()).filter_map(|(key, _)| key.split_once('/')) {
+            let of_it = lock.iter().flat_map(|lock| lock.dependencies.values().flatten()).filter(|(locked, _)| locked.eq_ignore_ascii_case(name));
+            refused.compare_locked(name, version, &of_it.map(|(_, locked)| locked.resolved.as_str()).filter(|version| !version.is_empty()).collect::<Vec<_>>());
+            let ranges: Vec<&String> = named.iter().filter(|(package, version)| package.eq_ignore_ascii_case(name) && !version.is_empty()).map(|(_, version)| version).collect();
+            if own.contains(&name.to_lowercase()) && !ranges.iter().any(|range| assets.had(name, range)) {
+                let ranges: Vec<String> = ranges.into_iter().map(|range| asked::only(range)).collect();
+                refused.compare(Form::NuGet, name, version, ranges.iter().map(String::as_str));
+            }
+        }
+    }
+    Ok(refused)
+}
+
+/// A version with the properties in it, such as `$(JsonVersion)`, as far as the files give each one only one text.
+fn with_properties(version: &str, documents: &[roxmltree::Document]) -> String {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\((\w+)\)").expect("the pattern is valid"));
+    let value = |name: &str| {
+        let values: BTreeSet<&str> = documents.iter().flat_map(|file| xml::named(file.root_element(), &[name])).filter_map(|node| node.text()).map(str::trim).collect();
+        <[&str; 1]>::try_from(values.into_iter().collect::<Vec<_>>()).ok().map(|[value]| value.to_string())
+    };
+    NAME.replace_all(version, |found: &regex::Captures| value(&found[1]).unwrap_or_else(|| found[0].to_string())).into_owned()
 }
 
 /// The form of the mark of the build files.
@@ -656,6 +723,10 @@ impl Provider for Dotnet {
             Saved::Before(_) => false,
         };
         Ok(if fits { None } else { Some(named_versions(&at.tree)?) })
+    }
+
+    fn refused(&self, at: &Place) -> Result<Refused> {
+        refused(&at.tree)
     }
 
     /// The packages that a project gets with these and does not name.

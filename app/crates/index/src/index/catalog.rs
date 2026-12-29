@@ -209,20 +209,25 @@ impl Catalog {
         (!said.is_empty()).then(|| said.concat())
     }
 
-    /// The sentence for the libraries that have the version of another build. `counts` tells which of them the
+    /// The sentences for the libraries that have the version of other build files. `counts` tells which of them the
     /// reader deals with.
     fn other_builds(catalogs: &[Catalog], counts: impl Fn(&Entry) -> bool, texts: &Parts) -> Option<String> {
-        let all = catalogs.iter().flat_map(|catalog| catalog.libraries.iter().chain(&catalog.related)).filter(|entry| counts(entry));
-        let of = |entry: &Entry| {
-            Some(match &entry.other_build.as_ref()?.named {
+        let all: Vec<&Entry> = catalogs.iter().flat_map(|catalog| catalog.libraries.iter().chain(&catalog.related)).filter(|entry| counts(entry)).collect();
+        let of = |entry: &Entry, is_own: bool| {
+            let other = entry.other_build.as_ref().filter(|other| other.is_own == is_own)?;
+            Some(match &other.named {
                 Some(named) => texts.say("catalog-version-and-named", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("NAMED", named)]),
                 None => texts.say("catalog-version-only", &[("ENTRY", &entry.name), ("VERSION", &entry.version)]),
             })
         };
-        let libraries: BTreeSet<String> = all.filter_map(of).collect();
-        let more = if libraries.len() > MOST_OTHER { texts.say("catalog-and-more", &[("MORE", &(libraries.len() - MOST_OTHER))]) } else { String::new() };
-        let shown = libraries.iter().take(MOST_OTHER).cloned().collect::<Vec<_>>().join(", ");
-        (!libraries.is_empty()).then(|| texts.say("catalog-other-build", &[("LIBRARIES", &(shown + &more))]) + "\n")
+        let sentence = |(part, is_own): (&str, bool)| {
+            let libraries: BTreeSet<String> = all.iter().filter_map(|entry| of(entry, is_own)).collect();
+            let more = if libraries.len() > MOST_OTHER { texts.say("catalog-and-more", &[("MORE", &(libraries.len() - MOST_OTHER))]) } else { String::new() };
+            let shown = libraries.iter().take(MOST_OTHER).cloned().collect::<Vec<_>>().join(", ");
+            (!libraries.is_empty()).then(|| texts.say(part, &[("LIBRARIES", &(shown + &more))]) + "\n")
+        };
+        let said: String = [("catalog-other-build", false), ("catalog-other-installed", true)].into_iter().filter_map(sentence).collect();
+        (!said.is_empty()).then_some(said)
     }
 
     /// The same for the libraries whose projects an answer names.
@@ -308,7 +313,7 @@ mod tests {
     fn a_text_names_the_libraries_of_another_build_with_the_version_of_the_project() {
         let texts = Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), Catalog::TEXTS).unwrap();
         let entry = |name: &str, direct: bool, other_build: Option<OtherBuild>| Entry { name: name.into(), version: "1.0".into(), direct, other_build, ..Entry::default() };
-        let other = |named: Option<&str>| Some(OtherBuild { named: named.map(String::from) });
+        let other = |named: Option<&str>| Some(OtherBuild { named: named.map(String::from), is_own: false });
         let mut catalog = Catalog {
             libraries: vec![entry("own", true, None), entry("one", true, other(Some("2.0"))), entry("two", true, other(None)), entry("below", false, other(None))],
             ..Catalog::default()
@@ -316,8 +321,13 @@ mod tests {
         assert!(catalog.text(&texts).contains("project needs: one 1.0 (the project names 2.0), two 1.0. Only a build"), "{}", catalog.text(&texts));
         catalog.libraries = (10..25).map(|at| entry(&format!("lib{at}"), true, other(None))).collect();
         assert!(catalog.text(&texts).contains("lib19 1.0, and 5 more. Only a build"), "{}", catalog.text(&texts));
+        let installed = Some(OtherBuild { named: Some("3.0".into()), is_own: true });
+        catalog.libraries = vec![entry("own", true, None), entry("one", true, other(None)), entry("two", true, installed)];
+        let text = catalog.text(&texts);
+        assert!(text.contains("project needs: one 1.0. Only a build") && text.contains("locked one: two 1.0 (the project names 3.0). If you"), "{text}");
         catalog.libraries = vec![entry("own", true, None)];
-        assert!(!catalog.text(&texts).contains("last build"));
+        let text = catalog.text(&texts);
+        assert!(!text.contains("last build") && !text.contains("locked one"), "{text}");
     }
 
     #[test]

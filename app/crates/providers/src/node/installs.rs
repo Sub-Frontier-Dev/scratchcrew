@@ -3,7 +3,7 @@
 //! lock file of the project. A `package.json` does not say it. A package counts as a release of the
 //! public registry only if the state of its install says so.
 
-mod records;
+pub(super) mod records;
 
 pub(super) use records::asked;
 
@@ -110,7 +110,7 @@ pub(super) fn proofs() -> Vec<PathBuf> {
 
 /// The folder whose install put a package into the `node_modules` folder that `at` lies in. The packages
 /// of a workspace belong to the install above it, but not above the work tree.
-fn root_of<'a>(at: &'a Path, tree: &Path) -> Option<&'a Path> {
+pub(super) fn root_of<'a>(at: &'a Path, tree: &Path) -> Option<&'a Path> {
     let root = above_modules(at)?;
     let above = |above: &&Path| above.starts_with(tree) || !at.starts_with(tree);
     Some(root.ancestors().take_while(above).find(|above| records::is_install(above)).unwrap_or(root))

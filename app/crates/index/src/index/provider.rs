@@ -27,6 +27,9 @@ pub struct OtherBuild {
     /// The version that the build files of this work tree name, if they name one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named: Option<String>,
+    /// The work tree has this version itself, in an installation or a lock file that is older than its build files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -90,8 +93,8 @@ pub struct Library {
     /// a patch. Each is a path below the work tree. A change of one makes the list anew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<PathBuf>,
-    /// The version is that of a build of other build files or patches, as this work tree has no build of its own or
-    /// changed after it.
+    /// The version is that of other build files or patches: of a build of another work tree, or of an older build or
+    /// installation in this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other_build: Option<OtherBuild>,
     /// Files and folders of the work tree that decide the list and that no pattern of a build file names, such as

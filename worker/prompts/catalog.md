@@ -9,6 +9,8 @@ Not indexed: {ENTRY} {VERSION} ({YET})
 Not indexed: {MISSING} more libraries
 <!-- part catalog-other-build -->
 The build files or the patches changed since the last build, so these libraries can have another version or other code than the project needs: {LIBRARIES}. Only a build tells what the project uses. If you can run commands, run scratchcrew index --build in the repository, and then do what its answer says.
+<!-- part catalog-other-installed -->
+The build files of this repository ask for another version of these libraries than the installed or locked one, and the index has the installed or locked one: {LIBRARIES}. If you can run commands, bring the lock file and the installed libraries up to date with the package manager of the project, and then run scratchcrew index in the repository.
 <!-- part catalog-version-only -->
 {ENTRY} {VERSION}
 <!-- part catalog-version-and-named -->

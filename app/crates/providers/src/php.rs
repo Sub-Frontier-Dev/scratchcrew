@@ -12,6 +12,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
+use super::asked::{Form, Refused};
 use super::downloads::Shelf;
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
@@ -629,6 +630,21 @@ impl Provider for Php {
         libraries.extend(direct.difference(&known).map(|name| unlocked(&projects, name)));
         add_unlisted(self, &mut libraries, true, public);
         Ok(libraries)
+    }
+
+    /// The versions of a lock file that is older than its `composer.json`. A package that is installed in another version
+    /// than the lock file has counts as not installed.
+    fn refused(&self, at: &Place) -> Result<Refused> {
+        let mut refused = Refused::default();
+        for project in projects(&at.tree)? {
+            let tables = [&project.manifest.require, &project.manifest.require_dev];
+            for package in &project.locked {
+                let ranges = tables.iter().flat_map(|table| table.iter()).filter(|(name, _)| name.eq_ignore_ascii_case(&package.name)).map(|(_, range)| range.as_str());
+                // `dev-main as 1.0` gives a branch the number of a release.
+                refused.compare(Form::Composer, &package.name, &package.version, ranges.filter(|range| !range.contains(" as ")));
+            }
+        }
+        Ok(refused)
     }
 
     fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {

@@ -222,6 +222,52 @@ fn npm(root: &Path) -> Option<Vec<Known>> {
     Some(checked(state, npm_lock(root)))
 }
 
+/// A package with its version in a lock file or in the state of an install.
+pub(in crate::node) struct Pinned {
+    /// As in [`Known`].
+    pub(in crate::node) place: Option<String>,
+    pub(in crate::node) name: String,
+    pub(in crate::node) version: String,
+}
+
+/// What the lock file of the last install in `root` has now. A project can also keep the lock file of an earlier package
+/// manager, which nobody brings up to date. Bun leaves no state, so its lock file always counts too.
+pub(in crate::node) fn in_lock(root: &Path) -> Vec<Pinned> {
+    let state = newest(root).and_then(|(state, _)| Some(state.strip_prefix(root.join("node_modules")).ok()?.to_string_lossy().into_owned()));
+    let none = Registries::default;
+    let known = match state.as_deref() {
+        Some(NPM_STATE) => npm_lock(root),
+        Some(PNPM_STATE) => pnpm_lock(root, &none()),
+        Some(YARN_STATE | YARN_1_STATE) => return yarn_versions(&files::text(&root.join(YARN_LOCK)).unwrap_or_default()),
+        _ => None,
+    };
+    with_versions(known.into_iter().chain(bun(root)).flatten())
+}
+
+fn with_versions(known: impl Iterator<Item = Known>) -> Vec<Pinned> {
+    known.filter_map(|known| Some(Pinned { place: known.place, name: known.name, version: known.version? })).collect()
+}
+
+/// The packages of the last install, as its state names them.
+pub(in crate::node) fn in_state(root: &Path) -> Vec<Pinned> {
+    with_versions(newest(root).and_then(|(_, reader)| reader(root)).into_iter().flatten())
+}
+
+/// The versions in a `yarn.lock` of each version of Yarn: `version "1.0.0"` and `version: 1.0.0` below the patterns.
+fn yarn_versions(text: &str) -> Vec<Pinned> {
+    let mut names: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    for line in text.lines() {
+        if !line.starts_with([' ', '#']) && line.ends_with(':') {
+            let patterns = line.trim_end_matches(':').trim_matches('"').split(", ");
+            names = patterns.filter_map(|pattern| Some(asked(pattern.trim_matches('"'))?.to_string())).collect::<BTreeSet<_>>().into_iter().collect();
+        } else if let Some(version) = line.strip_prefix("  version").map(|rest| rest.trim_matches([':', ' ', '"'])).filter(|version| !version.is_empty()) {
+            found.extend(names.drain(..).map(|name| Pinned { place: None, name, version: version.into() }));
+        }
+    }
+    found
+}
+
 /// The packages of the lock files. The one of newer versions of Yarn proves nothing.
 pub(super) fn locked(root: &Path) -> Vec<Known> {
     let bun = bun(root).unwrap_or_default().into_iter().chain(pnpm_lock(root, &registries_of(root)).unwrap_or_default());

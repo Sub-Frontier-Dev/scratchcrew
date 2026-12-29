@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use super::asked::{Form, Refused};
 use super::downloads::{Cache, Shelf};
 use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
@@ -132,6 +133,31 @@ fn in_lock(lock: &Path) -> Vec<Package> {
         Package { name: field("name"), version: field("version"), source: field("source"), checksum: field("checksum"), uses }
     };
     files::toml(lock).get("package").and_then(Value::as_array).into_iter().flatten().map(read).filter(|package| safe(&package.name) && safe(&package.version)).collect()
+}
+
+/// The versions of the lock files that no longer fit their manifests. Cargo itself brings a lock file up to date with the
+/// next command, but the list has the versions that are in it now.
+fn refused(tree: &Path) -> Result<Refused> {
+    let (mut refused, manifests) = (Refused::default(), manifests(tree)?);
+    for lock in files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
+        let packages = in_lock(&lock);
+        let (own, others): (Vec<&Package>, Vec<&Package>) = packages.iter().partition(|package| package.source.is_empty());
+        let shared =
+            files::toml(&lock.with_file_name("Cargo.toml")).remove("workspace").and_then(|workspace| workspace.get("dependencies")?.as_table().cloned()).unwrap_or_default();
+        for table in manifests.iter().map(|manifest| files::toml(manifest)) {
+            let name = table.get("package").and_then(|package| package.get("name")?.as_str());
+            if !own.iter().any(|package| Some(package.name.as_str()) == name) {
+                continue;
+            }
+            for (key, value) in dependencies(&table) {
+                let value = if value.get("workspace").is_some() { shared.get(key).unwrap_or(value) } else { value };
+                let (name, range) = (package_of(key, value), value.as_str().or_else(|| value.get("version")?.as_str()));
+                let versions: Vec<&str> = others.iter().filter(|package| package.name == name).map(|package| package.version.as_str()).collect();
+                refused.compare_all(Form::Cargo, name, &versions, range);
+            }
+        }
+    }
+    Ok(refused)
 }
 
 /// The crates that the manifests name, and the crates of the repository itself.
@@ -527,6 +553,10 @@ impl Provider for Rust {
     fn caches(&self) -> Result<Vec<PathBuf>> {
         let home = cargo_home()?;
         Ok([vec![home.join("registry"), home.join("git")], version_managers::installs(NAMES)?].concat())
+    }
+
+    fn refused(&self, at: &Place) -> Result<Refused> {
+        refused(&at.tree)
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

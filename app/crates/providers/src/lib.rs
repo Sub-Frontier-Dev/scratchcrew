@@ -11,6 +11,7 @@
 // The limit of AGENTS.md for a function. clippy.toml holds the number. A test may be longer.
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
+mod asked;
 mod build_failure;
 mod build_image;
 mod c;
@@ -39,6 +40,7 @@ mod tool;
 mod version_managers;
 mod xml;
 
+use asked::Refused;
 use last_build::Named;
 
 use std::borrow::Cow;
@@ -122,6 +124,12 @@ trait Provider: Sync {
     /// from the files and the packages of the work tree has no such build.
     fn other_build(&self, _at: &Place) -> Result<Option<Named>> {
         Ok(None)
+    }
+
+    /// The versions of [`Provider::list`] and [`Provider::related`] that this work tree has itself, in an installation or a
+    /// lock file, and that its build files refuse. A provider whose list says so in another way has none.
+    fn refused(&self, _at: &Place) -> Result<Refused> {
+        Ok(Refused::default())
     }
 
     /// Where a library of [`Provider::list`] comes from, as far as its package says so.

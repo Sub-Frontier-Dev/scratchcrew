@@ -3,6 +3,7 @@
 
 mod installs;
 mod passed_on;
+mod refused;
 mod types;
 mod workspaces;
 
@@ -13,6 +14,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
+use crate::asked::Refused;
 use crate::downloads::Shelf;
 use crate::exact::{Exact, is_meant, may_ask_registry, released};
 use crate::registry::{self, Address, Checksum};
@@ -316,6 +318,10 @@ impl Provider for Node {
         add_unlisted(self, &mut libraries, true, public);
         add_unlisted(self, &mut libraries, false, private);
         Ok(libraries)
+    }
+
+    fn refused(&self, at: &Place) -> Result<Refused> {
+        refused::refused(&at.tree)
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

@@ -17,7 +17,7 @@ use crate::files;
 
 /// The lock files with a list of packages in TOML.
 pub(super) const LOCKS: [&str; 3] = ["uv.lock", "poetry.lock", "pylock.toml"];
-const PIPENV: &str = "Pipfile.lock";
+pub(super) const PIPENV: &str = "Pipfile.lock";
 /// The hosts of PyPI, whose release names one content.
 const PYPI: [&str; 2] = ["pypi.org", "files.pythonhosted.org"];
 

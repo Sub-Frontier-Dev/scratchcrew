@@ -212,12 +212,17 @@ impl<'a> Watch<'a> {
     }
 }
 
-/// The libraries of a call, and of each one the word if another build gave its version.
+/// The libraries of a call, and of each one the word if another build gave its version, or if the build files refuse it.
 pub(crate) fn told(libraries: Vec<Library>, provider: &dyn Provider, at: &Place) -> Result<Vec<Library>> {
-    let Some(named) = provider.other_build(at)? else { return Ok(libraries) };
+    let (named, refused) = (provider.other_build(at)?, provider.refused(at)?);
     // The JDK or an API of the build tool is that of this computer, and not of the build.
     let is_of_build = |library: &Library| library.is_library() && !library.standard && Some(library.ecosystem.as_str()) == provider.registry();
-    Ok(libraries.into_iter().map(|library| if is_of_build(&library) { said(library, &named) } else { library }).collect())
+    let with_word = |library: Library| match &named {
+        _ if !is_of_build(&library) => library,
+        Some(named) => said(library, named),
+        None => refused.said(library),
+    };
+    Ok(libraries.into_iter().map(with_word).collect())
 }
 
 /// The library with the word that another build gave its version, unless `named` has that version.
@@ -227,7 +232,7 @@ pub(crate) fn said(library: Library, named: &Named) -> Library {
     if named.as_deref() == Some(released(&library.version)) {
         return library;
     }
-    Library { other_build: Some(OtherBuild { named }), ..library }
+    Library { other_build: Some(OtherBuild { named, is_own: false }), ..library }
 }
 
 #[cfg(test)]

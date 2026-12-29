@@ -76,7 +76,7 @@ fn rust_uses_the_lock_file_and_the_pinned_toolchain() {
 fn node_uses_the_installed_packages() {
     let project = Folder::new("scratchcrew-providers");
     project.file("package.json", r#"{"dependencies":{"typed":"^1","plain":"1","absent":"1"},"devDependencies":{"typescript":"5"}}"#);
-    project.file("node_modules/typed/package.json", r#"{"name":"typed","version":"1.4.0"}"#);
+    project.file("node_modules/typed/package.json", r#"{"name":"typed","version":"1.4.0","types":"dist/index.d.ts"}"#);
     project.file("node_modules/typed/dist/index.d.ts", "");
     project.file("node_modules/plain/package.json", r#"{"name":"plain","version":"1.0.1"}"#);
     project.file("node_modules/plain/index.js", "");

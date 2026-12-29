@@ -2,6 +2,7 @@
 //! of its TypeScript version.
 
 mod installs;
+mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -124,7 +125,11 @@ fn library(name: &str, version: Exact, folder: &Path) -> Library {
     let (typed, twice) = shape(folder);
     Library {
         source: Some(folder.to_path_buf()),
-        include: if typed { strings(&TYPES) } else { strings(&CODE) },
+        include: match typed {
+            true if types::describe_the_code(folder) => strings(&TYPES),
+            true => strings(&CODE).into_iter().chain(strings(&[".d.mts", ".d.cts"])).collect(),
+            false => strings(&CODE),
+        },
         exclude: if twice { strings(&["cjs"]) } else { Vec::new() },
         of_tree: version.of_tree,
         public: version.public,

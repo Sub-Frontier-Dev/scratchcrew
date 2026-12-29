@@ -75,7 +75,7 @@ impl Indexer {
             let stands = texts.holding(name);
             let Some(why) = stands.reason(name) else { return Ok(Allowed { programs, is_kept: false }) };
             let holds = |patterns: &[BuildFiles]| stands.holders.iter().any(|holder| is_named(patterns, &holder.of));
-            programs.retain(|program| patterns.iter().any(|(known, patterns)| known == program && holds(patterns)));
+            programs.retain(|program| patterns.iter().any(|(known, patterns)| known == program && patterns.as_ref().is_ok_and(|patterns| holds(patterns))));
             why
         } else {
             let is_public = meant.iter().all(|library| library.public);
@@ -94,7 +94,12 @@ impl Indexer {
 
     async fn texts(&self, tree: &Path) -> (OfProviders, Texts) {
         let patterns = self.patterns_of_providers(tree).await;
-        let texts = Texts::of(tree, &patterns.iter().flat_map(|(_, patterns)| patterns.iter().cloned()).collect::<Vec<_>>());
+        let mut texts = Texts::of(tree, &patterns.iter().flat_map(|(_, patterns)| patterns.iter().flatten().cloned()).collect::<Vec<_>>());
+        for (program, patterns) in &patterns {
+            if let Err(why) = patterns {
+                texts.lack(format!("a build file of the provider {}", program.name()), why.clone());
+            }
+        }
         (patterns, texts)
     }
 
@@ -102,17 +107,21 @@ impl Indexer {
         let mut all = Vec::new();
         for program in self.providers.find() {
             // The call prints fixed patterns and opens no folder of packages, so it asks for none.
-            match provider::build_files(&program, &self.plain_call(&program, tree, None)).await {
-                Ok(patterns) => all.push((program, patterns)),
-                Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.name()),
-            }
+            let patterns = provider::build_files(&program, &self.plain_call(&program, tree, None)).await;
+            all.push((program, patterns.map_err(|e| short(&format!("{e:#}")))));
         }
         all
     }
 
     /// The name patterns of the build files of all providers.
     pub async fn build_file_patterns(&self, tree: &Path) -> Vec<BuildFiles> {
-        let mut patterns: Vec<BuildFiles> = self.patterns_of_providers(tree).await.into_iter().flat_map(|(_, patterns)| patterns).collect();
+        let mut patterns = Vec::new();
+        for (program, of_program) in self.patterns_of_providers(tree).await {
+            match of_program {
+                Ok(of_program) => patterns.extend(of_program),
+                Err(why) => tracing::debug!("provider {} names no build files: {why}", program.name()),
+            }
+        }
         patterns.sort();
         patterns.dedup();
         patterns
@@ -190,8 +199,8 @@ fn used_from_public(entries: &[Entry], names: &BTreeMap<String, bool>, library: 
 #[derive(Default)]
 pub struct ProjectTexts(tokio::sync::OnceCell<(OfProviders, Texts)>);
 
-/// The patterns of the build files of each provider.
-type OfProviders = Vec<(Program, Vec<BuildFiles>)>;
+/// The patterns of the build files of each provider, or why it did not give them.
+type OfProviders = Vec<(Program, Result<Vec<BuildFiles>, String>)>;
 
 /// The providers that may get a name.
 struct Allowed {
@@ -322,5 +331,21 @@ mod tests {
         assert_eq!(asked("unused", None).await, "python", "only the provider of a file that nobody can read");
         assert!(asked("unused", Some("npm")).await.contains("broken.lock can name unused, but nobody can read the file"));
         assert_eq!(asked("open", None).await, "node python", "a proof needs no other file");
+    }
+
+    /// The files of a provider that fails can hold any name, and nobody knows which files these are.
+    #[tokio::test]
+    async fn a_provider_that_does_not_name_its_build_files_keeps_each_name_without_a_proof() {
+        for (text, is_known) in [("exit 0", true), ("echo a.lock", true), ("exit 1", false), ("echo a.lock; exit 3", false), ("kill -9 $$", false)] {
+            let programs = Folder::new("scratchcrew-allowed");
+            programs.program("own", &format!("#!/bin/sh\n{text}\n"));
+            let indexer = Indexer { providers: Providers { built_in: Vec::new(), folders: vec![programs.0.clone()] }, ..Indexer::plain("tool".into(), programs.join("cache")) };
+            let tree = Folder::new("scratchcrew-allowed");
+            let found = indexer.providers_for((&tree.0, &ProjectTexts::default()), &[], "secret", None).await;
+            match found {
+                Ok(_) => assert!(is_known, "{text}"),
+                Err(e) => assert!(!is_known && e.to_string().contains("a build file of the provider own can name secret"), "{text}: {e}"),
+            }
+        }
     }
 }

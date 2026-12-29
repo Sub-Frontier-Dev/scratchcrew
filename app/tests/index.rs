@@ -190,7 +190,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
             lines.join("\n")
         ),
     );
-    providers.program("broken", "#!/bin/sh\necho 'it is broken' >&2\nexit 3\n");
+    providers.program("broken", "#!/bin/sh\n[ \"$1\" = build-files ] && exit 0\necho 'it is broken' >&2\nexit 3\n");
     let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
 
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();

@@ -70,6 +70,11 @@ impl Texts {
         Texts(read)
     }
 
+    /// Notes a file that can hold any name, as nobody can read it.
+    pub fn lack(&mut self, file: String, why: String) {
+        self.0.push(Read { file, of: String::new(), text: Err(why) });
+    }
+
     /// The files that hold `name`, and those that nobody can read.
     pub fn holding(&self, name: &str) -> Stands {
         let wanted = Wanted::new(name);

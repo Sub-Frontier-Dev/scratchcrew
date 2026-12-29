@@ -15,7 +15,7 @@ use super::database::{self, Database};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::packages::{self, Packages};
-use super::{external, wraps, xmake};
+use super::{external, first_look, wraps, xmake};
 use crate::content;
 use crate::{Place, build_failure, files, set, tool};
 use scratchcrew_base::flock::{self, Held};
@@ -93,20 +93,22 @@ impl Facts {
         Ok(packages::joined(fetched, packages::installed(project, &cmake::settings(build))))
     }
 
-    /// From the newest build folder of the project itself, and whether it tells what a new build would.
-    fn of_tree(project: &Project) -> Option<(Facts, bool)> {
+    /// From the newest build folder of the project itself, and whether it tells what a new build would. `content` is
+    /// the state of the project, and `state` the folder of the provider.
+    fn of_tree(project: &Project, content: &str, state: &Path) -> Option<(Facts, bool)> {
         let changed = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
-        let (mut facts, ended, is_whole) = match project.databases.iter().max_by_key(|path| changed(path)) {
+        let (mut facts, written, is_whole) = match project.databases.iter().max_by_key(|path| changed(path)) {
             // Another tool can still write the file. The project then counts as one that is not built.
-            Some(database) => (Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?, changed(database), true),
+            Some(database) => (Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?, database.clone(), true),
             // CMake writes a compile database only on request. The build folder has the downloads all the same.
             None => {
                 let build = project.builds.iter().max_by_key(|build| changed(&build.join(cmake::CACHE)))?;
                 let fetched = Facts::fetched_by(build, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
-                (Facts { tree: project.tree.clone(), fetched, ..Facts::default() }, changed(&build.join(cmake::CACHE)), false)
+                (Facts { tree: project.tree.clone(), fetched, ..Facts::default() }, build.join(cmake::CACHE), false)
             }
         };
-        let is_current = ended >= project.build_files.iter().chain(&project.patches).filter_map(changed).max();
+        let is_newest = changed(&written) >= project.build_files.iter().chain(&project.patches).filter_map(changed).max();
+        let is_current = first_look::is_unchanged(state, &written, is_newest, content);
         if !is_current {
             facts.become_stale();
         }
@@ -271,16 +273,17 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
     // A call that waited here finds the answer of another call for the same work tree.
     let _held = at.build_in.as_ref().map(|_| lock(at)).transpose()?;
     let answers: Answers = read_json(&Answers::file(&at.state)).unwrap_or_default();
-    let stamp = stamp_of(project)?;
+    let content = content_of(project)?;
+    let stamp = stamp_of(&content)?;
     let saved = answers.of(project, &stamp);
-    let own = Facts::of_tree(project);
+    let own = Facts::of_tree(project, &content, &at.state);
     let of_user = own.as_ref().map(|(facts, _)| facts.fetched.clone()).unwrap_or_default();
     let (facts, why) = match &at.build_in {
         Some(folder) => {
             let build = Build { at, project, tool: Tool::of(project, folder), folder, closed, stamp: stamp.clone() };
             let (mut facts, why) = build.facts(answers, own, saved)?;
             // Somebody can work on the project while the build runs.
-            if let Some(facts) = facts.as_mut().filter(|_| stamp_of(project).ok() != Some(stamp)) {
+            if let Some(facts) = facts.as_mut().filter(|_| content_of(project).ok() != Some(content)) {
                 facts.become_stale();
             }
             (facts, why)
@@ -291,8 +294,13 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
 }
 
 /// The state of the build files and of the patches of a project.
-fn stamp_of(project: &Project) -> Result<String> {
-    files::digest(&[FORMAT, &content::digest(&project.tree, &[project.build_files.as_slice(), &project.patches].concat())?], &[])
+fn content_of(project: &Project) -> Result<String> {
+    content::digest(&project.tree, &[project.build_files.as_slice(), &project.patches].concat())
+}
+
+/// The mark of an answer for a project with the state `content`.
+fn stamp_of(content: &str) -> Result<String> {
+    files::digest(&[FORMAT, content], &[])
 }
 
 /// The answer of a call that starts no program of the project.

@@ -122,3 +122,38 @@ fn a_further_library_that_comes_after_a_build_never_shows_as_that_of_the_system(
         assert_eq!(bed.list(), (expected.iter().map(|name| name.to_string()).collect(), true), "{case}");
     }
 }
+
+/// The times of files do not show these changes.
+#[test]
+fn a_build_of_the_user_is_old_exactly_while_the_content_of_the_project_differs() {
+    const PATCH: &str = "project/fixes/a.patch";
+    let bed = Bed::new();
+    let is_old = |case: &str, expected: bool| assert_eq!(bed.list().1, expected, "{case}");
+    let patch = |time: u64, text: &str| bed.write(time, &[(PATCH, text)]);
+    let remove = || std::fs::remove_file(bed.root.0.join(PATCH)).unwrap();
+    let build = |time: u64| {
+        bed.write(time, &[("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_ALPHA:PATH=\n"), ("project/build/_deps/alpha-src/alpha.h", "")]);
+        bed.built(time, "-I_deps/alpha-src");
+    };
+    bed.write(5, &[("project/CMakeLists.txt", "FetchContent_Declare(alpha URL https://example.org/alpha-1.0.zip)\n")]);
+    patch(5, "first\n");
+    build(10);
+    is_old("the first look", false);
+    patch(20, "first\n");
+    is_old("a checkout of the same content", false);
+    patch(3, "second\n");
+    is_old("another file with an older time in its place", true);
+    patch(5, "first\n");
+    is_old("the content of before is back", false);
+    remove();
+    is_old("the file is gone", true);
+    build(11);
+    is_old("the user built again", false);
+    build(12);
+    patch(13, "third\n");
+    is_old("a change before the first look", true);
+    remove();
+    is_old("nobody knows what the build had", true);
+    build(14);
+    is_old("the user built again", false);
+}

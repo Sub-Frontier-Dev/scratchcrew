@@ -17,10 +17,6 @@ const MOST_NAMED: usize = 5;
 const MOST_PROJECTS: usize = 8;
 /// The most places with the text of a name whose files are compared with the list. The program gives no more at once.
 const MOST_TEXT_HITS: usize = 500;
-/// The end of the name of a project of signature files. A provider writes them as declarations without
-/// bodies, which no grammar takes as a whole file, so the program lists almost each of them. Their
-/// declarations are in the graph all the same, and a note on each answer would teach a worker to skip it.
-const SIGNATURES: &str = "-signatures";
 /// The most characters of the line ranges of one file in a note.
 const MOST_RANGES: usize = 60;
 
@@ -130,7 +126,7 @@ impl Indexer {
     /// every file that holds this name as text, because a call in lines that did not parse is
     /// in no graph.
     pub async fn gap_note(&self, projects: &[&str], callers_of: Option<&str>, answer: &str) -> Option<Note> {
-        let mut asked: Vec<&str> = projects.iter().copied().filter(|p| !p.is_empty() && !p.ends_with(SIGNATURES) && (projects.len() == 1 || answer.contains(p))).collect();
+        let mut asked: Vec<&str> = projects.iter().copied().filter(|p| !p.is_empty() && (projects.len() == 1 || answer.contains(p))).collect();
         asked.truncate(MOST_PROJECTS);
         let mut found = Vec::new();
         for project in asked {
@@ -219,7 +215,7 @@ for line in sys.stdin:
         assert_eq!(indexer.gap_note(&["clean"], None, "src/bad.rs").await, None);
         assert_eq!(indexer.gap_note(&["broken"], None, "src/bad.rs").await, None, "no list is no reason to fail");
         assert_eq!(indexer.gap_note(&[""], None, "src/bad.rs").await, None);
-        assert_eq!(indexer.gap_note(&["p-signatures"], None, "src/bad.rs").await, None, "signature files never parse whole");
+        assert_eq!(indexer.gap_note(&["p-signatures"], None, "src/bad.rs").await, line, "headers can fail to parse too");
         // Of several projects, only those that the answer names are asked.
         assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in clean: src/bad.rs").await, None);
         assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in p: src/bad.rs").await, line);

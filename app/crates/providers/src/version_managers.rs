@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use toml::{Table, Value};
 
-use crate::{files, home_or, numbers, set};
+use crate::{files, home_or, is_word, numbers, set};
 
 /// The file of asdf, which mise reads too, after its own ones.
 const TOOL_VERSIONS: &str = ".tool-versions";
@@ -257,12 +257,13 @@ fn resolved(value: &str, locked: &[String], installed: &[PathBuf]) -> Choice {
     if wanted == "system" || wanted.is_empty() {
         return Choice::Open;
     }
-    if wanted.contains([':', '{']) {
-        return Choice::Unreadable(value.to_string());
-    }
     let is_newest = ["latest", "lts"].contains(&wanted);
     let locked = if is_newest { locked.iter().max_by_key(|version| numbers(version)) } else { locked.iter().find(|version| fits(version, wanted)) };
     let wanted = locked.map_or(wanted, String::as_str);
+    // The name of one folder below that of the installations. A path could lead to programs of the project.
+    if !is_word(wanted, "", "._+-") {
+        return Choice::Unreadable(wanted.to_string());
+    }
     match installed.iter().find_map(|folder| installation(folder, wanted)) {
         Some((version, home)) => Choice::Version(version, Some(home)),
         None if is_newest && locked.is_none() => Choice::Open,
@@ -412,6 +413,34 @@ mod tests {
             at.file(file, "[tools]\nruby = '3.2'\n");
             assert_eq!(of(&at, "").as_deref(), Some("3.2"), "{file}: the lock file is older");
             assert!(reads(&at.0, [at.0.as_path()]).contains(&at.join(beside)));
+        }
+    }
+
+    /// The project names the version, and the provider starts programs of the installation.
+    #[test]
+    fn a_version_leads_to_no_folder_of_the_project() {
+        let at = Folder::new("scratchcrew-managers");
+        at.file("mise/3.4.8/bin/ruby", "");
+        at.file("project/evil/bin/ruby", "");
+        let absolute = at.join("project/evil").display().to_string();
+        for path in [absolute.as_str(), "../project/evil", "3.4.8/../../project/evil", "..", ".", "./3.4.8"] {
+            for (file, text, lock) in [
+                ("mise.toml", format!("[tools]\nruby = '{path}'\n"), None),
+                ("mise.toml", format!("[tools]\nruby = {{ prefix = '{path}' }}\n"), None),
+                ("mise.toml", format!("[tools]\nruby = 'ours'\n[tool_alias.ruby.versions]\nours = '{path}'\n"), None),
+                ("mise.toml", "[tools]\nruby = 'latest'\n".to_string(), Some(format!("[[tools.ruby]]\nversion = '{path}'\n"))),
+                (".tool-versions", format!("ruby {path}\n"), None),
+            ] {
+                let project = at.join("project");
+                at.file(&format!("project/{file}"), &text);
+                if let Some(lock) = &lock {
+                    at.file("project/mise.lock", lock);
+                }
+                let choice = chosen_of(&project, &project, &["ruby"], &[at.join("mise")]).unwrap();
+                assert!(matches!(choice, Choice::Unreadable(_)) && choice.program("ruby").is_none(), "{file}: {text}{lock:?}: {choice:?}");
+                std::fs::remove_file(project.join(file)).unwrap();
+            }
+            std::fs::remove_file(at.join("project/mise.lock")).unwrap();
         }
     }
 

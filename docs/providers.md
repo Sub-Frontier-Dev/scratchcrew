@@ -33,7 +33,7 @@ The providers read the files of the managers in the order of mise, and start nei
 
 If the code of a language is in a subfolder, the nearest folder with a choice counts. For Java, Rust, .NET and Python, only the folder of the repository counts. If a file names only the start of a version, such as `3.4`, the provider takes the version that is installed. If the version is not installed, the list says so. scratchcrew installs no version for a manager, and trusts no file for you.
 
-Some choices come from outside of these files. The providers do not know the global configuration of mise or asdf, a file above the repository, or the variable `MISE_ENV`. Only mise itself can compute a value with a template, such as `{{ vars.ruby }}`. The list then says that the version is not known. A choice such as `system` names no version, so the next place in the table counts. This also holds for `latest` if no version is installed.
+Some choices come from outside of these files. The providers do not know the global configuration of mise or asdf, a file above the repository, or the variable `MISE_ENV`. Only mise itself can compute a value with a template, such as `{{ vars.ruby }}`. A path or a branch, such as `path:../ruby` or `ref:master`, can lead to any program, and the providers start none of the project. In these cases the list says that the version is not known. A choice such as `system` names no version, so the next place in the table counts. This also holds for `latest` if no version is installed.
 
 ## What the providers need
 

@@ -35,6 +35,7 @@ pub mod related;
 pub mod session;
 pub mod source;
 pub mod takeover;
+mod written_names;
 
 use answer::{Made, Named, ToolAnswer};
 pub use catalog::{Catalog, Entry};

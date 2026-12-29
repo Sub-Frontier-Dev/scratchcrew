@@ -10,6 +10,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 
 use super::build_files::all_build_files;
 use super::provider::BuildFiles;
+use super::written_names::{bare, ends_before, fold, joined, unescaped};
 
 /// The folder or the file by which git knows a work tree.
 const GIT: &str = ".git";
@@ -121,9 +122,10 @@ fn ending(file: &str) -> Option<String> {
 
 /// The text of a file, as far as it holds names.
 struct Text {
-    plain: String,
-    /// See [`fold`].
-    folded: String,
+    /// The file as it is, and its other readings: see [`readings`].
+    plain: Vec<String>,
+    /// The same texts after [`fold`].
+    folded: Vec<String>,
     /// A file that is no text can write its names without a mark between them.
     is_binary: bool,
 }
@@ -151,15 +153,15 @@ impl Text {
         let is_wide = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) || zeros(0).max(zeros(1)) * 3 > bytes.len();
         let is_binary = !is_wide && bytes.contains(&0);
         let bytes: Vec<u8> = bytes.iter().copied().filter(|byte| *byte != 0).collect();
-        let plain = String::from_utf8_lossy(&bytes).into_owned();
-        Text { folded: fold(&plain), plain, is_binary }
+        let plain = readings(String::from_utf8_lossy(&bytes).into_owned());
+        Text { folded: plain.iter().map(|plain| fold(plain)).collect(), plain, is_binary }
     }
 
     /// The files that this one names and that have an ending of build files, such as `-r base.txt`,
     /// `apply from: "$rootDir/shared.gradle"` or `<Import Project="..\shared.props" />`.
     fn names_files(&self, path: &Path, tree: &Path, endings: &BTreeSet<String>) -> BTreeSet<PathBuf> {
         let is_end = |c: char| c.is_whitespace() || "\"'`<>()[]{},;=:|".contains(c);
-        let named = self.plain.split(is_end).filter(|word| word.len() < 256 && ending(word).is_some_and(|ending| endings.contains(&ending)));
+        let named = self.plain.iter().flat_map(|plain| plain.split(is_end)).filter(|word| word.len() < 256 && ending(word).is_some_and(|ending| endings.contains(&ending)));
         let folder = path.parent().unwrap_or(tree);
         let mut found = BTreeSet::new();
         for word in named {
@@ -176,68 +178,63 @@ impl Text {
     }
 }
 
-/// A name or a text in the one form in which registries and build tools compare names: letters of any case, and
-/// each run of `-`, `_` and `.` is one mark.
-pub(super) fn fold(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        // JSON can write `\/`, and an address `%2F` and `%40`.
-        let code = |from: &str| rest.get(..3).is_some_and(|start| start.eq_ignore_ascii_case(from));
-        let (c, length) = match c {
-            '\\' if rest.starts_with("\\/") => ('/', 2),
-            '%' if code("%2f") => ('/', 3),
-            '%' if code("%40") => ('@', 3),
-            '_' | '.' => ('-', 1),
-            c => (c.to_ascii_lowercase(), c.len_utf8()),
-        };
-        if c != '-' || !folded.ends_with('-') {
-            folded.push(c);
-        }
-        rest = rest.get(length..).unwrap_or_default();
-    }
-    folded
+/// A text as it is, after its escapes, and with the words that code puts together. A backslash can also be a part of a
+/// path, and two words in quotes can be two names, so all of them count.
+fn readings(text: String) -> Vec<String> {
+    let plain = unescaped(&text);
+    let whole = joined(plain.as_ref().unwrap_or(&text));
+    [Some(text), plain, whole].into_iter().flatten().collect()
 }
 
 /// The forms in which a file can write a name that a caller wants.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Wanted {
     /// Each list is one way to write the name: the file must hold all its words.
     words: Vec<Vec<String>>,
-    /// The name of a module or of a package with a scope, whose parts stand together in each file.
-    path: Option<String>,
+    /// The names of a module or of a package with a scope, whose parts stand together in each file.
+    paths: Vec<String>,
 }
 
 impl Wanted {
     fn new(name: &str) -> Wanted {
+        let mut wanted = Wanted::default();
+        for name in readings(name.trim().into()) {
+            wanted.add(&name);
+        }
+        wanted.words.retain(|words| words.iter().all(|word| !word.is_empty()));
+        wanted
+    }
+
+    fn add(&mut self, name: &str) {
         let is_end = |(at, c): &(usize, char)| *at > 0 && (c.is_whitespace() || "=<>~!^[#;@".contains(*c));
-        let end = name.trim().char_indices().find(is_end).map_or(name.trim().len(), |(at, _)| at);
-        let name = name.trim().get(..end).unwrap_or_default();
+        let end = name.char_indices().find(is_end).map_or(name.len(), |(at, _)| at);
+        let name = name.get(..end).unwrap_or_default();
         let is_version = |part: &str| part.starts_with(|c: char| c.is_ascii_digit());
         if let Some((group, rest)) = name.split_once(':') {
             // The group can stand in another line, in a variable or in another file.
             let artifact = rest.split(':').next().filter(|artifact| !artifact.is_empty() && !is_version(artifact)).unwrap_or(group);
-            return Wanted { words: vec![vec![mark_free(artifact)]], path: None };
+            self.words.extend(bare(artifact).into_iter().map(|artifact| vec![mark_free(artifact)]));
+            return;
         }
         let name = name.rsplit_once('/').filter(|(_, last)| is_version(last)).map_or(name, |(name, _)| name).trim_matches('/');
-        if name.contains('/') {
-            return Wanted { words: Vec::new(), path: Some(mark_free(name)) };
+        if let Some((folders, last)) = name.rsplit_once('/') {
+            self.paths.extend(bare(last).into_iter().map(|last| mark_free(&format!("{folders}/{last}"))));
+            return;
         }
-        let whole = |name: &str| vec![mark_free(name)];
-        // `name-1.0` is a name with a version too.
-        let short = name.match_indices('-').find(|(at, _)| name.get(at + 1..).is_some_and(is_version)).and_then(|(at, _)| name.get(..at));
-        // `group.artifact`, whose parts can stand apart.
-        let parts = name.match_indices('.').filter_map(|(at, _)| Some(vec![mark_free(name.get(..at)?), mark_free(name.get(at + 1..)?)]));
-        let words = [whole(name)].into_iter().chain(short.map(whole)).chain(parts);
-        Wanted { words: words.filter(|words| words.iter().all(|word| !word.is_empty())).collect(), path: None }
+        for name in bare(name) {
+            // `group.artifact`, whose parts can stand apart.
+            let parts = name.match_indices('.').filter_map(|(at, _)| Some(vec![mark_free(name.get(..at)?), mark_free(name.get(at + 1..)?)]));
+            self.words.extend(std::iter::once(vec![mark_free(name)]).chain(parts));
+        }
     }
 
     fn is_in(&self, text: &Text) -> bool {
-        let has = |word: &String| match text.is_binary {
-            true => text.folded.contains(word.as_str()),
-            false => ends(&text.folded, word).next().is_some(),
-        };
-        self.words.iter().any(|words| words.iter().all(has)) || self.path.as_ref().is_some_and(|path| if text.is_binary { has(path) } else { holds_path(&text.folded, path) })
+        let is_binary = text.is_binary;
+        text.folded.iter().any(|text| {
+            let has = |word: &String| if is_binary { text.contains(word.as_str()) } else { ends(text, word).next().is_some() };
+            let leads_to = |path: &String| if is_binary { has(path) } else { holds_path(text, path) };
+            self.words.iter().any(|words| words.iter().all(has)) || self.paths.iter().any(leads_to)
+        })
     }
 }
 
@@ -257,15 +254,7 @@ fn ends<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> {
             (Some('@'), before) => before.is_some_and(is_part),
             (last, _) => !last.is_some_and(is_part),
         };
-        let stops = match after.strip_prefix('-') {
-            None => !after.starts_with(is_part),
-            // A version, as in the name of an archive, or the end of an address.
-            Some(rest) => {
-                let rest = rest.strip_prefix("git").or(rest.strip_prefix('v').filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))).unwrap_or(rest);
-                !rest.starts_with(|c: char| c.is_ascii_alphabetic())
-            }
-        };
-        (starts && stops).then_some(after)
+        (starts && ends_before(after)).then_some(after)
     })
 }
 
@@ -315,6 +304,21 @@ mod tests {
             ("github.com/acme/secret/part v1.2.3", "github.com/acme/secret"),
             ("<PackageReference Update=\"Acme.Secret\" />", "acme.secret/1.0"),
             ("acme-secret = \"1\"", "acme-secret-1.0"),
+            ("\"requests\\nacme-secret\\n\".split()", "acme-secret"),
+            ("'requests\\tacme_secret'", "acme-secret"),
+            ("{\"acme\\u002dsecret\": \"1\"}", "acme-secret"),
+            ("acme%2Dsecret @ https://host.example", "acme-secret"),
+            ("<a>acme&#45;secret</a>", "acme-secret"),
+            ("acme-\\\n  secret", "acme-secret"),
+            ("C:\\acme-secret\\bin", "acme-secret"),
+            ("acme-secret", "acme\\u002dsecret"),
+            ("<PackageReference Include=\"Acme.Secret\" />", "Acme.Secret.1.0.0"),
+            ("<PackageReference Include=\"Acme.Secret\" />", "acme.secret.1.0.0.nupkg"),
+            ("<PackageReference Include=\"Acme.Secret\" />", "Acme.Secret.dll"),
+            ("api 'com.acme:secret:1.0'", "com.acme:secret-1.0.jar"),
+            ("\"@acme/secret\": \"1\"", "@acme/secret-1.0.0.tgz"),
+            ("https://host.example/acme-secret-latest.tgz", "acme-secret"),
+            ("https://host.example/@acme/secret-next.tgz", "@acme/secret"),
         ] {
             assert!(is_in(text, name), "{name} in {text}");
         }

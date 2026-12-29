@@ -10,7 +10,6 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::project_names::fold;
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::paths::hash;
 use scratchcrew_sandbox::sandbox::absolute;
@@ -20,6 +19,7 @@ use serde_json::Value;
 use super::build_files::{DEPTH, SKIP};
 use super::build_folder::BuildMark;
 use super::source::without_logins;
+use super::written_names::fold;
 
 /// See `Library::other_build`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

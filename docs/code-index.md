@@ -58,6 +58,8 @@ You or a worker can also edit an installed package of npm, Python or Composer, f
 
 Some projects have versions that only a build tool can tell, such as those of Gradle, Maven, .NET and some projects of Python. A work tree without a build of its own takes the libraries of the last build of the repository. If its build files changed since that build, the list and the answers of a lookup say which libraries can have another version. They also name the version that the project wants, if a build file of .NET or a lock file or a requirements file of Python names exactly one.
 
+If Gradle or Maven does not get a library, the list names the library with the reason, for example that no repository has it. A later build of the index tries again. If the build gets no library at all, for example because no server answers, it counts as failed. Other work trees then keep the libraries of the last build that worked.
+
 If the new work tree does not have such a package or rock yet, scratchcrew takes over the other libraries of the earlier list, and only that one is missing. An installation in the work tree changes no build file, so the package stays missing until the next build of the index, such as `scratchcrew index`. A worker can ask for the package by its name before that.
 
 If the graph of your checkout is older than its files, the first start builds it again, and the starts beside it wait for that one build. If a whole build of the index of your checkout runs, such as `scratchcrew index`, a start does not wait for it. It builds its own graph.

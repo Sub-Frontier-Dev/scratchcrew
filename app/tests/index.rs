@@ -381,8 +381,11 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     let found = indexer.lookup(&catalogs, Some(&home), "@a.deploy.coreprocessor").await.unwrap();
     assert!(found.contains("a.deploy.CoreProcessor (Class) in lib-x-core-deployment-1: a/deploy/CoreProcessor.x\n    import a.deploy.CoreProcessor;"), "{found}");
     assert!(found.find("CoreProcessor (Class)") < found.find("coreProcessorHelper"), "the same name first: {found}");
-    let asked = calls(&graph).into_iter().rfind(|c| c["tool"] == "search_graph").unwrap();
-    assert_eq!(asked["name_pattern"], "[cC][oO][rR][eE][pP][rR][oO][cC][eE][sS][sS][oO][rR]");
+    // The two requests run at the same time, so either can come first.
+    let any_case = "[cC][oO][rR][eE][pP][rR][oO][cC][eE][sS][sS][oO][rR]";
+    for pattern in [any_case.to_string(), format!("^{any_case}$")] {
+        assert!(calls(&graph).iter().any(|c| c["tool"] == "search_graph" && c["name_pattern"] == pattern.as_str()), "{pattern}");
+    }
     let found = indexer.lookup(&catalogs, Some(&home), "Absent").await.unwrap();
     assert!(found.contains("These files hold the text") && found.contains("lib-x-core-1: a/Core.x"), "{found}");
 

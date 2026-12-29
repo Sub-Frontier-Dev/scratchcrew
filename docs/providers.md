@@ -118,7 +118,9 @@ A build of the index asks the package manager for the sources of all packages. I
 
 A package can have other content for the same version, because its recipe can patch the sources. So the revision of the recipe in Conan, and the port version in vcpkg, are a part of the mark after the version. All work trees share a package only if the build files fix its content. For Conan, `conan.lock` does that. For vcpkg, a baseline in `vcpkg.json` or `vcpkg-configuration.json` does. An overlay port of the project always belongs to its work tree.
 
-Conan uses your own Conan folder if it has a profile, so it knows your private servers. In the sandbox of a worker that folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
+If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages. It takes no login, neither from this folder nor from a variable, from `~/.netrc` or from Git. The project names the packages, and a worker can change the project, so a login would let a worker read each package that you can read. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
+
+In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 
 If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
 

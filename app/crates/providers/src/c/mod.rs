@@ -7,6 +7,7 @@ mod build;
 mod cmake;
 mod compiler;
 mod conan;
+mod conan_home;
 mod database;
 mod distribution;
 mod fetched;

@@ -70,7 +70,7 @@ impl Bed {
             command.env_remove(variable);
         }
         std::fs::create_dir_all(self.at("state")).unwrap();
-        let output = command.env("CXX", "g++").envs(environment.iter().copied()).output().unwrap();
+        let output = command.env("CXX", "g++").env("CONAN_PASSWORD", "made-up").envs(environment.iter().copied()).output().unwrap();
         let works = output.status.success();
         (works, String::from_utf8(if works { output.stdout } else { output.stderr }).unwrap())
     }
@@ -173,6 +173,7 @@ impl Bed {
     /// and the file `built` says that the package is built.
     fn conan(&self) {
         self.root.file("conan/profiles/default", "");
+        self.root.file("conan/credentials.json", "");
         self.script(
             "bin/conan",
             r#"#!/bin/sh
@@ -183,16 +184,22 @@ case "$1 $2" in
 "profile detect") mkdir -p "$home/profiles" ;;
 "cache path") exit 1 ;;
 "graph info")
-    revision=$(cat "${3%/*}/recipe")
+    if [ -n "$CONAN_PASSWORD" ] || [ -e "$CONAN_HOME/credentials.json" ]; then echo "ERROR: a login of the user" >&2; exit 1; fi
+    recipe="${3%/*}/recipe"
+    [ "$3" = --requires ] && recipe=AT/one/recipe
+    if [ "$3" != --requires ] && [ -e AT/without-sources ] && [ "${*%download_source=True}" != "$*" ]; then echo "ERROR: sources not found" >&2; exit 1; fi
+    revision=$(cat "$recipe")
     source="$home/p/$revision/s"
     mkdir -p "$source" && echo "// $revision" > "$source/fmt.h"
+    folder="\"$source\""
+    [ "$3" != --requires ] && [ -e AT/without-sources ] && folder=null
     lost=
     if grep -q nowhere "$3"; then echo "ERROR: Package 'nowhere/1' not resolved" >&2; lost=1; fi
     cat <<END
 {"graph": {"nodes": {
     "0": {"ref": "conanfile", "recipe": "Consumer", "dependencies": {"1": {"direct": true}}},
     "1": {"ref": "fmt/11.0#$revision", "name": "fmt", "version": "11.0", "rrev": "$revision", "package_id": "1", "recipe": "Cache",
-          "recipe_folder": "/", "source_folder": "$source", "homepage": "https://github.com/shop/fmt", "context": "host", "dependencies": {}},
+          "recipe_folder": "/", "source_folder": $folder, "homepage": "https://github.com/shop/fmt", "context": "host", "dependencies": {}},
     "2": {"ref": "tool/1#1", "name": "tool", "version": "1", "rrev": "1", "recipe": "Cache", "source_folder": "$source", "context": "build"}
 }}}
 END
@@ -760,6 +767,12 @@ fn a_package_that_is_not_built_or_not_found_leaves_the_others_in_the_list() {
     let lines = bed.of_tree("one", true);
     assert_eq!(one(&lines, "shop/fmt")["version"].as_str().unwrap().split('#').next(), Some("11.0"));
     assert!(one(&lines, "dependencies")["download"].as_str().unwrap().contains("conan install conanfile.txt --build=missing"), "{lines:?}");
+    // One package without sources stops Conan, and the others still come.
+    bed.root.file("without-sources", "");
+    bed.calls();
+    conanfile("[requires]\nfmt/11.0\n# more\n");
+    assert!(one(&bed.of_tree("one", true), "shop/fmt")["source"].is_string());
+    assert_eq!(bed.calls().iter().filter(|call| call.starts_with("conan graph info")).count(), 3, "with sources, without them, and for the one package");
     // A package that no server has.
     conanfile("[requires]\nfmt/11.0\nnowhere/1\n");
     let lines = bed.of_tree("one", true);
@@ -804,6 +817,18 @@ fn a_port_of_the_project_has_the_content_of_its_work_tree_and_is_old_after_a_cha
     assert!(one(&bed.of_tree("one", false), "fmt")["missing"].is_string());
     assert_eq!(header(&bed.of_tree("two", false)), "// two\n");
     assert_eq!(header(&bed.build_with("one", &environment)), "// changed\n");
+    // A server that asks for a login gives nothing, and an installation in the project counts instead.
+    bed.script("vcpkg/vcpkg", "#!/bin/sh\necho 'error: fatal: could not read Username: terminal prompts disabled'\nexit 1\n");
+    bed.root.file("three/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("three/vcpkg.json", r#"{"dependencies": ["fmt"]}"#);
+    let lines = bed.build_with("three", &environment);
+    assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("Run vcpkg install in the project first"), "{lines:?}");
+    bed.root.file("three/vcpkg_installed/vcpkg/status", "Package: fmt\nVersion: 11.0\nArchitecture: x64-linux\nStatus: install ok installed\n");
+    bed.root.file("three/vcpkg_installed/vcpkg/info/fmt_11.0_x64-linux.list", "x64-linux/include/fmt.h\n");
+    bed.root.file("three/vcpkg_installed/x64-linux/include/fmt.h", "");
+    bed.root.file("three/more.cmake", "");
+    let lines = bed.build_with("three", &environment);
+    assert_eq!((&one(&lines, "fmt")["parts"], names(&lines).iter().any(|name| name.starts_with("dependencies"))), (&json!(["fmt.h"]), false), "{lines:?}");
     // Without vcpkg, the entry says so.
     bed.root.file("one/vcpkg.json", r#"{"dependencies": ["fmt", "zlib"]}"#);
     assert!(one(&bed.of_tree("one", true), "dependencies")["missing"].as_str().unwrap().contains("VCPKG_ROOT"));

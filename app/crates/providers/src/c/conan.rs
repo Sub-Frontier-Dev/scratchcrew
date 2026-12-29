@@ -10,19 +10,16 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::Project;
 use super::build::{Kind, program};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
-use super::packages::{Packages, Run};
+use super::packages::{Packages, Run, behind_login, without_logins};
+use super::{Project, conan_home};
 use crate::{files, is_word, set, tool};
 
 /// The files that name the packages of a project, the one that Conan takes first at the front.
 const FILES: [&str; 2] = ["conanfile.py", "conanfile.txt"];
 const LOCK: &str = "conan.lock";
-/// The files with the certificates that the programs of the system trust. Conan brings its own ones.
-const CERTIFICATES: [&str; 3] = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"];
-
 /// The answer of `conan graph info -f json`.
 #[derive(Deserialize)]
 struct Answer {
@@ -54,6 +51,16 @@ struct Node {
     /// `host` for a library of the project, and `build` for a tool that runs in the build.
     context: Option<String>,
     dependencies: BTreeMap<String, Dependency>,
+}
+
+impl Node {
+    fn is_editable(&self) -> bool {
+        self.recipe.as_deref() == Some("Editable")
+    }
+
+    fn is_library(&self) -> bool {
+        self.context.as_deref() != Some("build") && !["Consumer", "Platform"].contains(&self.recipe.as_deref().unwrap_or_default())
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -103,7 +110,7 @@ pub(super) fn built() -> Option<PathBuf> {
 /// Conan with the folder of its packages.
 struct Conan {
     file: PathBuf,
-    /// An own folder, if the user has none. None for that of the user, which knows the private servers.
+    /// The folder of the work tree. None only for the question where that of the user is.
     home: Option<PathBuf>,
     closed: bool,
 }
@@ -111,17 +118,18 @@ struct Conan {
 impl Conan {
     fn of(file: PathBuf, run: &Run) -> Result<Conan> {
         let mut conan = Conan { file, home: None, closed: run.closed };
-        let home = PathBuf::from(String::from_utf8_lossy(&conan.run(&["config", "home"])?.stdout).trim());
+        let user = PathBuf::from(String::from_utf8_lossy(&conan.run(&["config", "home"])?.stdout).trim());
+        let own = run.own.join("conan");
+        std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
         // Conan installs nothing without a profile, so a folder without one belongs to nobody.
-        if files::entries(&home.join("profiles"), |_| true).is_empty() {
-            let own = run.own.join("conan");
-            std::fs::create_dir_all(&own).with_context(|| format!("cannot make {}", own.display()))?;
-            let given = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"].iter().filter_map(|name| set(name)).map(PathBuf::from);
-            if let Some(certificates) = given.chain(CERTIFICATES.iter().map(PathBuf::from)).find(|path| path.is_file()) {
-                let settings = own.join("global.conf");
-                std::fs::write(&settings, format!("core.net.http:cacert_path={}\n", certificates.display())).with_context(|| format!("cannot write {}", settings.display()))?;
-            }
-            conan.home = Some(own);
+        let has_user = !files::entries(&user.join(conan_home::PROFILES), |_| true).is_empty();
+        if has_user {
+            conan_home::without_logins(&user, &own)?;
+        } else {
+            conan_home::alone(&own)?;
+        }
+        conan.home = Some(own);
+        if !has_user {
             conan.checked(&["profile", "detect", "--exist-ok"])?;
         }
         Ok(conan)
@@ -132,6 +140,7 @@ impl Conan {
         // The folder can hold a file `.conanrc` with settings of Conan.
         command.args(arguments).current_dir(self.file.parent().context("a file without a folder")?);
         command.envs(self.home.iter().map(|home| ("CONAN_HOME", home)));
+        without_logins(&mut command);
         tool::run(&mut command)
     }
 
@@ -140,18 +149,37 @@ impl Conan {
         if done.status.success() { Ok(done) } else { bail!("{}", problem(&done)) }
     }
 
+    /// The packages of `of`, a file or `--requires` with a package, with their sources if `sources`.
+    fn info(&self, of: &[&str], sources: bool) -> Result<Output> {
+        let mut arguments = [&["graph", "info"], of, &["-f", "json"]].concat();
+        arguments.extend(if sources { &["-c:a", "tools.build:download_source=True"][..] } else { &[] });
+        arguments.extend(self.closed.then_some("--no-remote"));
+        self.run(&arguments)
+    }
+
     /// The packages of the project with their sources, and what Conan could not find.
     fn graph(&self) -> Result<(Graph, Option<String>)> {
         let file = self.file.to_string_lossy();
-        let mut arguments = vec!["graph", "info", &*file, "-f", "json", "-c:a", "tools.build:download_source=True"];
-        arguments.extend(self.closed.then_some("--no-remote"));
-        let done = self.run(&arguments)?;
-        // With a package that is on no server, Conan fails and still names the others.
-        match serde_json::from_slice::<Answer>(&done.stdout) {
-            Ok(answer) => Ok((answer.graph, (!done.status.success()).then(|| problem(&done)))),
-            Err(_) if !done.status.success() => bail!("{}", problem(&done)),
-            Err(e) => Err(e).context("cannot read the answer of conan graph info"),
+        let mut done = self.info(&[&file], true)?;
+        let read = |done: &Output| serde_json::from_slice::<Answer>(&done.stdout).map(|answer| answer.graph).context("cannot read the answer of conan graph info");
+        if !done.status.success() && read(&done).is_err() {
+            // One package whose sources no server gives stops Conan.
+            done = self.info(&[&file], false)?;
         }
+        // With a package that is on no server, Conan fails and still names the others.
+        let mut graph = match read(&done) {
+            Ok(graph) => graph,
+            Err(_) if !done.status.success() => bail!("{}", problem(&done)),
+            Err(e) => return Err(e),
+        };
+        // In both cases, the packages have no sources in the answer. Each of the others still gets its own.
+        for node in graph.nodes.values_mut().filter(|node| node.is_library() && !node.is_editable() && node.source_folder.is_none()) {
+            let Some(reference) = &node.reference else { continue };
+            // A failure says that this one package has no sources, and its headers can still be here.
+            let alone = read(&self.info(&["--requires", reference], true)?).ok();
+            node.source_folder = alone.and_then(|graph| graph.nodes.into_values().find(|other| other.reference == node.reference)?.source_folder);
+        }
+        Ok((graph, (!done.status.success()).then(|| problem(&done))))
     }
 
     /// Writes the files with which the build tool finds the packages, if all are built. `folder` gets them.
@@ -186,31 +214,23 @@ impl Conan {
         Ok(Some(Vec::new()))
     }
 
-    /// A folder of Conan for one package, if it is on this computer.
-    fn path(&self, arguments: &[&str]) -> Option<PathBuf> {
-        let done = self.run(&[&["cache", "path"], arguments].concat()).ok().filter(|done| done.status.success())?;
-        Some(PathBuf::from(String::from_utf8_lossy(&done.stdout).trim())).filter(|folder| folder.is_dir())
-    }
-
     /// The headers of a package that is built.
     fn package(&self, node: &Node) -> Option<PathBuf> {
         let package = format!("{}:{}", node.reference.as_ref()?, node.package_id.as_ref()?);
-        self.path(&[&package]).map(|folder| folder.join("include")).filter(|folder| folder.is_dir())
+        let done = self.run(&["cache", "path", &package]).ok().filter(|done| done.status.success())?;
+        Some(PathBuf::from(String::from_utf8_lossy(&done.stdout).trim()).join("include")).filter(|folder| folder.is_dir())
     }
 
     fn library(&self, node: &Node, direct: bool, lock: &Lock, inputs: &dyn Fn(&Path) -> Inputs) -> Option<Fetched> {
         let (name, version) = (node.name.clone()?, node.version.clone()?);
-        let is_editable = node.recipe.as_deref() == Some("Editable");
         let has_files = |folder: &PathBuf| !files::entries(folder, |_| true).is_empty();
-        // Conan gives no folder of sources if it could not find each package.
-        let source = || node.source_folder.clone().or_else(|| self.path(&["--folder", "source", node.reference.as_ref()?]));
         // A package in development has no copy in the folder of Conan.
-        let source = if is_editable { node.recipe_folder.clone() } else { source().filter(has_files) };
+        let source = if node.is_editable() { node.recipe_folder.clone() } else { node.source_folder.clone().filter(has_files) };
         let headers = source.is_none();
         let source = source.or_else(|| self.package(node));
         Some(Fetched {
             missing: source.is_none().then(|| "Conan has neither its sources nor its package on this computer".into()),
-            inputs: source.as_deref().filter(|_| is_editable).map(inputs).unwrap_or_default(),
+            inputs: source.as_deref().filter(|_| node.is_editable()).map(inputs).unwrap_or_default(),
             source: source.unwrap_or_default(),
             headers,
             direct,
@@ -230,7 +250,9 @@ fn problem(done: &Output) -> String {
     let text = String::from_utf8_lossy(&done.stderr);
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     let at = lines.iter().position(|line| line.starts_with("ERROR")).unwrap_or(lines.len().saturating_sub(4));
-    lines.iter().skip(at).take(4).copied().collect::<Vec<_>>().join("\n").trim_start_matches("ERROR: ").to_string()
+    let why = lines.iter().skip(at).take(4).copied().collect::<Vec<_>>().join("\n").trim_start_matches("ERROR: ").to_string();
+    // Conan asks a person for a login at this point.
+    if why.contains("interactive mode disabled") { behind_login("conan install", &why) } else { why }
 }
 
 pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>> {
@@ -238,7 +260,6 @@ pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>>
     let conan = Conan::of(run.folder.join(path.strip_prefix(&project.tree)?), run)?;
     let (Graph { nodes }, gap) = conan.graph()?;
     let arguments = if gap.is_none() { conan.install(&run.own.join("conan-files"), run.tool)? } else { None };
-    let is_library = |node: &Node| node.context.as_deref() != Some("build") && !["Consumer", "Platform"].contains(&node.recipe.as_deref().unwrap_or_default());
     let direct: Vec<&String> = nodes
         .values()
         .filter(|node| node.recipe.as_deref() == Some("Consumer"))
@@ -246,7 +267,7 @@ pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>>
         .collect();
     let lock = Lock::of(project);
     let inputs = |folder: &Path| Inputs::of(&project.tree, folder.strip_prefix(run.folder).ok().map(|below| project.tree.join(below)).into_iter().collect());
-    let fetched = nodes.iter().filter(|(_, node)| is_library(node)).filter_map(|(number, node)| conan.library(node, direct.contains(&number), &lock, &inputs)).collect();
+    let fetched = nodes.iter().filter(|(_, node)| node.is_library()).filter_map(|(number, node)| conan.library(node, direct.contains(&number), &lock, &inputs)).collect();
     let unbuilt = arguments.is_none().then(|| format!("conan install {} --build=missing", path.strip_prefix(&project.tree).unwrap_or(path).display()));
     Ok(Some(Packages { fetched, gaps: gap.into_iter().collect(), arguments: arguments.unwrap_or_default(), unbuilt }))
 }

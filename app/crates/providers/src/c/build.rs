@@ -236,7 +236,8 @@ struct Build<'a> {
 impl Build<'_> {
     fn facts(&self, answers: Answers, own: Option<(Facts, bool)>, saved: Option<Facts>) -> Result<(Option<Facts>, Option<String>)> {
         if let Some((facts, true)) = own {
-            let facts = facts.with(self.packages()?);
+            // The build of the user has the headers of each package, also of one without sources for scratchcrew.
+            let facts = facts.with(Packages { gaps: Vec::new(), ..self.packages()? });
             return self.keep(answers, facts).map(|facts| (Some(facts), None));
         }
         if saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {

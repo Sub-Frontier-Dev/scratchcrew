@@ -15,7 +15,7 @@ use super::Project;
 use super::build::{Kind, add_links};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
-use super::packages::{Packages, Run};
+use super::packages::{Packages, Run, behind_login, without_logins};
 use super::sources;
 use crate::{files, set, tool};
 
@@ -145,6 +145,7 @@ impl Vcpkg<'_> {
         ] {
             command.arg(format!("{option}={}", folder.display()));
         }
+        without_logins(&mut command);
         if self.run.closed {
             command.arg("--no-downloads");
         }
@@ -169,6 +170,8 @@ impl Vcpkg<'_> {
         let lines = tool::lines(&done);
         let at = lines.iter().position(|line| line.contains("rror:")).unwrap_or(lines.len().saturating_sub(4));
         let problem = (!done.status.success()).then(|| lines.iter().skip(at).take(4).cloned().collect::<Vec<_>>().join("\n"));
+        // Git asks a person for a login at this point.
+        let problem = problem.map(|why| if why.contains("terminal prompts disabled") { behind_login("vcpkg install", &why) } else { why });
         match problem {
             Some(problem) if ports.is_empty() => bail!("{problem}"),
             problem => Ok((ports, problem)),
@@ -178,7 +181,7 @@ impl Vcpkg<'_> {
     /// Installs the ports that are built already, from the cache of the user, and gives the arguments with which
     /// CMake finds them.
     fn install(&self) -> Result<Option<Vec<String>>> {
-        let done = tool::run(self.command().arg("--only-binarycaching"))?;
+        let done = tool::run(self.command().args(["--only-binarycaching", "--binarysource=clear;default,read"]))?;
         let toolchain = self.root.join("scripts/buildsystems/vcpkg.cmake");
         Ok(done.status.success().then(|| {
             vec![
@@ -229,12 +232,25 @@ impl Vcpkg<'_> {
     }
 }
 
+/// The headers of an installation in the project that is not older than its `manifest`.
+fn in_project(project: &Project, manifest: &Path) -> Option<Packages> {
+    let folder = manifest.with_file_name(INSTALLED);
+    let changed = |path: &Path| path.metadata().and_then(|about| about.modified()).ok();
+    let is_current = changed(&folder.join(STATUS)).is_some_and(|installed| Some(installed) >= changed(manifest));
+    is_current
+        .then(|| Packages { fetched: installed(&folder, project), unbuilt: Some("vcpkg install".into()), ..Packages::default() })
+        .filter(|packages| !packages.fetched.is_empty())
+}
+
 pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>> {
     let Some(path) = manifest(project) else { return Ok(None) };
     let root = root(project).context("there is no vcpkg on this computer, set VCPKG_ROOT to its folder")?;
     let below = path.parent().context("a file without a folder")?.strip_prefix(&project.tree)?;
     let vcpkg = Vcpkg { root, folder: run.folder.join(below).components().collect(), own: run.own.join("vcpkg"), run };
-    let (ports, gap) = vcpkg.sources()?;
+    let (ports, gap) = match vcpkg.sources() {
+        Ok(found) => found,
+        Err(e) => return in_project(project, path).ok_or(e).map(Some),
+    };
     let is_pinned = is_pinned(path);
     let fetched = ports.into_iter().filter_map(|port| vcpkg.library(port, is_pinned, &project.tree)).collect();
     let arguments = if gap.is_none() && run.tool == Some(Kind::CMake) { vcpkg.install()? } else { None };

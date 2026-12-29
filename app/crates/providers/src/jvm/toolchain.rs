@@ -93,9 +93,20 @@ pub(super) fn major(version: &str) -> Option<u64> {
     }
 }
 
-/// The version in the choice of a version manager. The name of the maker can stand before it, as in
-/// `openjdk64-17.0.1` or `temurin-21.0.5+11.0.LTS`.
+/// The Java version in the choice of a version manager. The name of the maker can stand before it, as in
+/// `openjdk64-17.0.1` or `temurin-21.0.5+11.0.LTS`. The builds of GraalVM can have a number of their own beside it,
+/// as in `graalvm-22.3.1+java17`, `liberica-nik-openjdk17-21.3.3` or `22.3.1.r17-grl`.
 fn major_of_choice(choice: &str) -> Option<u64> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:java|jdk|\.r)(\d+)").expect("the pattern is valid"));
+    /// The names whose number is not that of Java.
+    static OWN_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:graalvm|mandrel|liberica-nik)-\d|-(?:grl|mandrel|nik)$").expect("the pattern is valid"));
+    // The 64 in `openjdk64-17.0.1` is the size of an address.
+    if let Some(named) = NAMED.captures_iter(choice).filter_map(|found| found.get(1)?.as_str().parse().ok()).find(|version| *version != 64) {
+        return Some(named);
+    }
+    if OWN_NUMBER.is_match(choice) {
+        return None;
+    }
     let is_digit = |c: char| c.is_ascii_digit();
     let version = if choice.starts_with(is_digit) { choice } else { choice.split('-').skip(1).find(|part| part.starts_with(is_digit))? };
     major(version)
@@ -113,11 +124,10 @@ pub(super) fn pinned_java(tree: &Path) -> Result<Option<u64>> {
         return Ok(Some(version));
     }
     let text = |name: &str| Some(tree.join(name)).filter(|p| p.is_file()).map(|p| files::text(&p)).transpose();
-    if let Some(version) = text(".sdkmanrc")?.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("java="))) {
-        return Ok(major(version));
-    }
-    if let Some(version) = text(".java-version")?.filter(|t| t.contains(|c: char| c.is_ascii_digit())) {
-        return Ok(major_of_choice(version.trim()));
+    let of_sdkman = text(".sdkmanrc")?.and_then(|text| text.lines().find_map(|line| line.strip_prefix("java=")).map(String::from));
+    let choices = [of_sdkman, text(".java-version")?];
+    if let Some(version) = choices.iter().flatten().find_map(|choice| major_of_choice(choice.trim())) {
+        return Ok(Some(version));
     }
     for path in build_files(tree)? {
         if let Some(found) = BUILD.captures(&files::text(&path)?) {
@@ -299,6 +309,17 @@ mod tests {
             (".tool-versions", "java temurin-21.0.5+11.0.LTS\n", 21),
             ("mise.toml", "[tools]\njava = 'graalvm-community-23'\n", 23),
             ("mise.toml", "[tools]\njava = '25'\n", 25),
+            // The build has a number of its own beside that of Java.
+            (".tool-versions", "java graalvm-22.3.1+java17\n", 17),
+            (".tool-versions", "java mandrel-23.0.4.1-Final+java17\n", 17),
+            (".tool-versions", "java graalvm-19.3.0.2+java8\n", 8),
+            (".java-version", "liberica-nik-openjdk17-21.3.3+2\n", 17),
+            (".sdkmanrc", "java=22.3.1.r17-grl\n", 17),
+            (".sdkmanrc", "java=17.0.9-graalce\n", 17),
+            // The name does not tell the version of Java, so the build file does.
+            (".sdkmanrc", "java=23.1.0.0-mandrel\n", 24),
+            (".tool-versions", "java liberica-nik-21.1.0\n", 24),
+            (".java-version", "graalvm-22.3.1\n", 24),
         ] {
             let at = Folder::new("scratchcrew-java");
             at.file("pom.xml", "<project><properties><java.version>24</java.version></properties></project>");

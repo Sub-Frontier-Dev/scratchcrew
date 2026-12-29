@@ -19,7 +19,7 @@ use super::sources;
 use super::{Project, logins};
 use crate::{files, set, tool};
 
-const MANIFEST: &str = "vcpkg.json";
+pub(super) const MANIFEST: &str = "vcpkg.json";
 const SETTINGS: &str = "vcpkg-configuration.json";
 /// The script of a port.
 const PORTFILE: &str = "portfile.cmake";
@@ -35,9 +35,25 @@ pub(super) const DOWNLOADS: &str = "VCPKG_DOWNLOADS";
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 struct Manifest {
+    name: Option<String>,
+    dependencies: Vec<Dependency>,
+    features: BTreeMap<String, Feature>,
     homepage: Option<String>,
     builtin_baseline: Option<String>,
     vcpkg_configuration: Option<Settings>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Feature {
+    dependencies: Vec<Dependency>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Dependency {
+    Name(String),
+    Full { name: String },
 }
 
 #[derive(Default, Deserialize)]
@@ -68,6 +84,17 @@ fn json<T: Default + serde::de::DeserializeOwned>(path: &Path) -> T {
 pub(super) fn manifest(project: &Project) -> Option<&PathBuf> {
     let manifests = project.build_files.iter().filter(|path| files::name(path) == MANIFEST && !path.with_file_name(PORTFILE).exists());
     manifests.min_by_key(|path| path.components().count())
+}
+
+/// The name of the project or port of a manifest, and of all that it can need.
+pub(super) fn named(manifest: &Path) -> Vec<String> {
+    let Manifest { name, dependencies, features, .. } = json(manifest);
+    let needed = dependencies.into_iter().chain(features.into_values().flat_map(|feature| feature.dependencies));
+    name.into_iter()
+        .chain(needed.map(|needed| match needed {
+            Dependency::Name(name) | Dependency::Full { name } => name,
+        }))
+        .collect()
 }
 
 /// True if the files of the project say which state of the ports counts, and with it each version.
@@ -249,10 +276,12 @@ pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>>
         Err(e) => return in_project(project, path).ok_or(e).map(Some),
     };
     let is_pinned = is_pinned(path);
+    // This also holds the ports that only help to build others.
+    let unlisted = ports.iter().map(|port| port.name.clone()).collect();
     let fetched = ports.into_iter().filter_map(|port| vcpkg.library(port, is_pinned, &project.tree)).collect();
     let arguments = if gap.is_none() && run.tool == Some(Kind::CMake) { vcpkg.install()? } else { None };
     let unbuilt = arguments.is_none().then(|| "vcpkg install".to_string());
-    Ok(Some(Packages { fetched, gaps: gap.into_iter().collect(), arguments: arguments.unwrap_or_default(), unbuilt }))
+    Ok(Some(Packages { fetched, unlisted, gaps: gap.into_iter().collect(), arguments: arguments.unwrap_or_default(), unbuilt }))
 }
 
 /// The port `name` in the project, in its state of the installation. It is an old one if the port changed after

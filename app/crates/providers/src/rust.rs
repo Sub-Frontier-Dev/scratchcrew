@@ -497,7 +497,8 @@ impl Provider for Rust {
         for package in locked(&at.tree)?.iter().filter(|p| !own.contains(&p.name)) {
             found.push(library_of(&at.tree, package, named.contains(&package.name), None, &seen)?);
         }
-        add_unlisted(self, &mut found, from_elsewhere(&manifests).union(&own).cloned());
+        // A crate that Cargo did not lock yet is in the manifest only.
+        add_unlisted(self, &mut found, from_elsewhere(&manifests).into_iter().chain(own).chain(named));
         Ok(found)
     }
 

@@ -11,6 +11,7 @@ use serde::de::IgnoredAny;
 
 use super::build::{add_links, program};
 use super::fetched::{Fetched, UNKNOWN};
+use super::packages::Packages;
 use super::{Project, packages, vcpkg};
 use crate::{files, tool};
 use scratchcrew_index::index::copy::{self, Reach};
@@ -134,7 +135,7 @@ impl Package {
 }
 
 /// The name in a requirement, without the package manager, the repository, the version and the features.
-fn name_in(require: &str) -> &str {
+pub(super) fn name_in(require: &str) -> &str {
     let name = require.rsplit_once("::").map_or(require, |(_, name)| name);
     let name = name.split([' ', '/', '[']).next().unwrap_or(name);
     name.rsplit('@').next().unwrap_or(name)
@@ -167,7 +168,7 @@ struct Xmake<'a> {
 
 /// The packages of the project in `folder`. `own` is the folder of the provider for the work tree, and `shared`
 /// is the one for all. `below` is the path of the folder in the project.
-pub(super) fn required(folder: &Path, own: &Path, shared: &Path, below: &Path, closed: bool) -> Result<Vec<Fetched>> {
+pub(super) fn required(folder: &Path, own: &Path, shared: &Path, below: &Path, closed: bool) -> Result<Packages> {
     let own = own.join("xmake");
     let xmake = Xmake { folder, source: own.join("source"), global: shared.join("xmake"), of_user: of_user(shared)?, linked: own.join("packages") };
     xmake.prepare(closed)?;
@@ -179,9 +180,12 @@ pub(super) fn required(folder: &Path, own: &Path, shared: &Path, below: &Path, c
         true => (first, None),
         false => xmake.complete().map(|(answer, direct)| (answer, Some(direct))).inspect_err(|e| eprintln!("{e:#}")).unwrap_or((first, None)),
     };
-    let mut all = Vec::new();
-    for package in answer.iter().filter(|package| !package.is_program()) {
-        let Some(library) = xmake.library(package) else { continue };
+    let (mut all, mut unlisted) = (Vec::new(), Vec::new());
+    for package in &answer {
+        let Some(library) = Some(package).filter(|package| !package.is_program()).and_then(|package| xmake.library(package)) else {
+            unlisted.push(package.name().to_string());
+            continue;
+        };
         let is_direct = direct.as_ref().is_none_or(|names| names.contains(&package.require));
         let command = (library.missing.is_some() && package.fetchinfo.is_none()).then(|| command.clone());
         all.push(Fetched { direct: is_direct, is_fixed: package.is_fixed(), command, ..library });
@@ -192,7 +196,7 @@ pub(super) fn required(folder: &Path, own: &Path, shared: &Path, below: &Path, c
     }
     all.sort_by(|one, other| (&one.name, &one.version, !one.direct).cmp(&(&other.name, &other.version, !other.direct)));
     all.dedup_by(|one, other| (&one.name, &one.version) == (&other.name, &other.version));
-    Ok(all)
+    Ok(Packages { fetched: all, unlisted, ..Packages::default() })
 }
 
 /// xmake with an output that a program can read.

@@ -296,6 +296,11 @@ fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
     lines.iter().find(|l| l["name"] == name).unwrap_or_else(|| panic!("no {name} in {lines:?}"))
 }
 
+/// The names that stay on this computer although no library of the list has them.
+fn unlisted(lines: &[Value]) -> Vec<&str> {
+    lines.iter().filter_map(|line| line["unlisted"].as_array()).flatten().map(|name| name.as_str().unwrap()).collect()
+}
+
 const GLIB: &str = "glib-2.0 2.84.0-signatures";
 const CURL: &str = "libcurl 8.9.0-signatures";
 const ZLIB: &str = "zlib 1.3.1-signatures";
@@ -765,7 +770,7 @@ fn a_package_of_conan_has_the_sources_of_the_recipe_of_its_work_tree() {
         let lines = bed.of_tree(tree, false);
         assert_eq!(bed.header(tree, "shop/fmt", false).1, format!("// of-{tree}\n"));
         assert!(!names(&lines).iter().any(|name| name.starts_with("tool") || name.starts_with("dependencies")), "{lines:?}");
-        assert_eq!(one(&lines, "shop/fmt")["of_tree"], true);
+        assert_eq!((&one(&lines, "shop/fmt")["of_tree"], unlisted(&lines).contains(&"tool")), (&json!(true), true));
     }
     // The lock file names the revision, so each work tree with it has the same content.
     bed.root.file("three/conanfile.txt", "[requires]\nfmt/11.0\n");
@@ -948,7 +953,7 @@ fn a_package_of_xmake_is_missing_until_the_user_installs_it() {
     assert!(one(&before, "dependencies")["download"].as_str().unwrap().contains("index --build"));
     let lines = bed.of_tree("one", true);
     // The library `zlib` of the system is not the one of the build.
-    assert_eq!(names(&lines), ["fmt 11.0", GCC, "zlib 1.4"]);
+    assert_eq!((names(&lines), unlisted(&lines)), (vec!["fmt 11.0".into(), GCC.into(), "zlib 1.4".into()], vec!["cmake", "expat"]));
     let fmt = one(&lines, "fmt");
     assert!(fmt["missing"].as_str().unwrap().contains("did not install") && fmt["download"].as_str().unwrap().ends_with("xmake f -y"), "{fmt}");
     assert_eq!((&fmt["direct"], &one(&lines, "zlib")["direct"]), (&json!(true), &json!(false)));

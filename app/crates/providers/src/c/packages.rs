@@ -24,6 +24,8 @@ pub(super) struct Run<'a> {
 #[derive(Default)]
 pub(super) struct Packages {
     pub(super) fetched: Vec<Fetched>,
+    /// The names of what is no library with sources, such as a tool of the build: see [`super::names`].
+    pub(super) unlisted: Vec<String>,
     /// Why libraries are missing in it.
     pub(super) gaps: Vec<String>,
     /// The arguments with which the build tool finds the packages.
@@ -39,6 +41,7 @@ pub(super) fn of(project: &Project, run: &Run) -> Packages {
             Ok(None) => {}
             Ok(Some(found)) => {
                 all.fetched = joined(all.fetched, found.fetched);
+                all.unlisted.extend(found.unlisted);
                 all.gaps.extend(found.gaps);
                 all.arguments.extend(found.arguments);
                 all.unbuilt = all.unbuilt.or(found.unbuilt);

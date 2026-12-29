@@ -55,6 +55,9 @@ pub(super) struct Facts {
     /// The folders of headers, in the order of the compiler calls.
     pub(super) includes: Vec<PathBuf>,
     pub(super) fetched: Vec<Fetched>,
+    /// What else the package managers named, such as a tool of the build.
+    #[serde(default)]
+    pub(super) unlisted: Vec<String>,
     /// Why libraries can be missing, and what the user can run for them. The next build tries again.
     #[serde(default)]
     pub(super) gap: Option<(String, Option<String>)>,
@@ -115,6 +118,7 @@ impl Facts {
     /// These facts with the libraries of the package managers.
     fn with(mut self, packages: Packages) -> Facts {
         self.fetched = packages::joined(self.fetched, packages.fetched);
+        self.unlisted.extend(packages.unlisted);
         if !packages.gaps.is_empty() {
             self.gap = Some((packages.gaps.join(". "), None));
         }
@@ -226,6 +230,7 @@ fn without_build(at: &Place, own: Option<(Facts, bool)>, saved: Option<Facts>, s
         // A build of the user has only the headers of a package.
         let packages = saved.fetched.into_iter().filter(|library| fits && library.is_package).collect();
         own.fetched = packages::joined(own.fetched, packages);
+        own.unlisted = saved.unlisted;
     }
     if own.fetched.iter().any(|library| is_outside(library, &at.tree, &at.state)) {
         // The build put them into a folder that a worker cannot read.
@@ -257,7 +262,8 @@ impl Build<'_> {
             if let Some(tool) = self.tool.as_ref().filter(|tool| tool.kind == Kind::Xmake) {
                 facts.gap = None;
                 match tool.xmake(self.at, self.folder, self.closed) {
-                    Ok(required) => {
+                    Ok(Packages { fetched: required, unlisted, .. }) => {
+                        facts.unlisted = unlisted;
                         // xmake says what is direct, and the build has the headers that xmake calls missing.
                         let (missing, found) = required.into_iter().partition(|library| library.missing.is_some());
                         facts.fetched = packages::joined(packages::joined(found, facts.fetched), missing);
@@ -412,7 +418,7 @@ impl Tool {
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
-            Kind::Xmake => return Ok(Facts { tree: at.tree.clone(), fetched: self.xmake(at, folder, downloads.closed)?, ..Facts::default() }),
+            Kind::Xmake => return Ok(Facts { tree: at.tree.clone(), ..Facts::default() }.with(self.xmake(at, folder, downloads.closed)?)),
             Kind::CMake => (self.folder.clone(), self.cmake(&build, downloads)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, downloads.closed, packages.unbuilt.is_some())?,
         };
@@ -448,7 +454,7 @@ impl Tool {
     }
 
     /// The packages that xmake names for the project in `folder`.
-    fn xmake(&self, at: &Place, folder: &Path, closed: bool) -> Result<Vec<Fetched>> {
+    fn xmake(&self, at: &Place, folder: &Path, closed: bool) -> Result<Packages> {
         let below = self.folder.strip_prefix(folder).unwrap_or(Path::new(""));
         xmake::required(&self.folder, &folder_of(&at.tree, &at.state)?, &at.state, below, closed)
     }

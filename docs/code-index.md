@@ -214,7 +214,7 @@ What scratchcrew downloads itself, it downloads without any login of yours. This
 
 A package behind a login comes into the index after you installed it in the project, for example with `composer install` or `bundle install`. Until then, the list names it as missing and says why.
 
-A build tool of the project, such as Gradle, Maven, `dotnet`, Go, pip, CMake or Meson, uses your own settings and logins, as in a build by hand. In the sandbox of a worker, the files with them are hidden, unless `read` of [`[sandbox]`](configuration.md#sandbox) names them.
+A build tool of the project, such as Gradle, Maven, `dotnet`, Go, pip, CMake, Meson or xmake, uses your own settings and logins, as in a build by hand. In the sandbox of a worker, the files with them are hidden, unless `read` of [`[sandbox]`](configuration.md#sandbox) names them.
 
 An address can hold a login itself, as in `https://user:password@host`. If you write such an address into `GOPROXY`, into a [variable of scratchcrew](providers.md#libraries-from-a-package-registry) or as a Maven repository into a build file, scratchcrew uses it as it is. It leaves the login out of lists, errors and texts for workers, and it does not send it on to another host. In every other place, scratchcrew refuses an address with a login.
 
@@ -238,7 +238,9 @@ The proof must be on this computer. An address in your user settings or in a var
 | Bundler | `Gemfile.lock` names rubygems.org, and the public list of all gems has the name | None after a build of the index |
 | LuaRocks | the public list of luarocks.org has the rock | None after a build of the index |
 | Maven, Gradle | the build uses only well-known public repositories, or it notes that the library came from one of them | None after a build of the index |
-| CMake, Meson, Conan, vcpkg | Never, because there is no registry for all libraries | All |
+| CMake, Meson, xmake, Conan, vcpkg | Never, because there is no registry for all libraries | All |
+
+A name that stands in a build file counts too, also if no build used it yet. But some build files are programs, and they can put a name together or read it from another place. Only a build tells such a name. So run `scratchcrew index --build` in a new project before you or an agent asks for its libraries. Until then, scratchcrew takes such a name for one that the project does not have, and the question can reach a public registry.
 
 A library without a proof works like any other in the index if its sources are on this computer. It loses only two things: the help of context7, and the download of missing sources from the public registry.
 

@@ -19,7 +19,7 @@ use crate::{files, is_word, set, tool};
 
 /// The files that name the packages of a project, the one that Conan takes first at the front.
 const FILES: [&str; 2] = ["conanfile.py", "conanfile.txt"];
-const LOCK: &str = "conan.lock";
+pub(super) const LOCK: &str = "conan.lock";
 /// The answer of `conan graph info -f json`.
 #[derive(Deserialize)]
 struct Answer {
@@ -74,14 +74,19 @@ struct Dependency {
 #[serde(default)]
 struct Lock {
     requires: Vec<String>,
+    build_requires: Vec<String>,
+    python_requires: Vec<String>,
 }
 
 impl Lock {
+    fn read(path: &Path) -> Result<Lock> {
+        serde_json::from_str(&files::text(path)?).with_context(|| format!("cannot read {}", path.display()))
+    }
+
     fn of(project: &Project) -> Lock {
         let beside = file(project).map(|path| path.with_file_name(LOCK)).filter(|path| path.is_file());
-        let read = |path: PathBuf| -> Result<Lock> { serde_json::from_str(&files::text(&path)?).with_context(|| format!("cannot read {}", path.display())) };
         beside
-            .map(read)
+            .map(|path| Lock::read(&path))
             .transpose()
             .unwrap_or_else(|e| {
                 eprintln!("{e:#}");
@@ -99,6 +104,20 @@ impl Lock {
 pub(super) fn file(project: &Project) -> Option<&PathBuf> {
     let place = |path: &&PathBuf| FILES.iter().position(|name| files::name(path) == *name).map(|at| (path.components().count(), at));
     project.build_files.iter().filter(|path| place(path).is_some()).min_by_key(place)
+}
+
+/// Each package that the lock file `path` names, also a tool of the build.
+pub(super) fn named(path: &Path) -> Result<Vec<String>> {
+    let Lock { requires, build_requires, python_requires } = Lock::read(path)?;
+    Ok([requires, build_requires, python_requires].concat())
+}
+
+/// The packages in the text of a file for Conan, such as `fmt/11.0`, and the name of the project itself. Not each
+/// text with a slash is a package.
+pub(super) fn references(text: &str) -> Vec<String> {
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)(?:^[ \t]*|["'])(\w[\w.+-]*)/[^\s"'/]"#).expect("the pattern is valid"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^\s*name\s*=\s*["']([^"']+)["']"#).expect("the pattern is valid"));
+    REFERENCE.captures_iter(text).chain(NAME.captures_iter(text)).map(|found| found[1].to_string()).collect()
 }
 
 /// The folder in which the user has the packages that are built.
@@ -268,8 +287,9 @@ pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>>
     let lock = Lock::of(project);
     let inputs = |folder: &Path| Inputs::of(&project.tree, folder.strip_prefix(run.folder).ok().map(|below| project.tree.join(below)).into_iter().collect());
     let fetched = nodes.iter().filter(|(_, node)| node.is_library()).filter_map(|(number, node)| conan.library(node, direct.contains(&number), &lock, &inputs)).collect();
+    let unlisted = nodes.values().filter(|node| !node.is_library()).filter_map(|node| node.name.clone()).collect();
     let unbuilt = arguments.is_none().then(|| format!("conan install {} --build=missing", path.strip_prefix(&project.tree).unwrap_or(path).display()));
-    Ok(Some(Packages { fetched, gaps: gap.into_iter().collect(), arguments: arguments.unwrap_or_default(), unbuilt }))
+    Ok(Some(Packages { fetched, unlisted, gaps: gap.into_iter().collect(), arguments: arguments.unwrap_or_default(), unbuilt }))
 }
 
 /// The packages that the lock file names, before a build has their sources.

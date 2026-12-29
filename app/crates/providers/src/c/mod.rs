@@ -13,6 +13,7 @@ mod distribution;
 mod fetched;
 mod inputs;
 mod logins;
+mod names;
 mod packages;
 mod pkgconfig;
 mod sources;
@@ -35,7 +36,7 @@ use self::compiler::{Invocation, Search};
 use self::distribution::Distribution;
 use self::sources::Include;
 use self::system::{System, Used};
-use super::{Owners, Place, Provider, files, origin, reads, set};
+use super::{Owners, Place, Provider, add_unlisted, files, origin, reads, set};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct C;
@@ -301,6 +302,8 @@ impl Provider for C {
         for library in &mut found {
             library.of_tree |= library.source.as_ref().is_some_and(|source| source.starts_with(&at.tree));
         }
+        let of_tools = seen.facts.iter().flat_map(|facts| facts.unlisted.iter().cloned());
+        add_unlisted(self, &mut found, of_tools.chain(names::of(&seen.project)?));
         Ok(found)
     }
 
@@ -321,8 +324,11 @@ impl Provider for C {
 
     /// There is no registry that all projects share. A project in C or C++ gets that as the reason, and
     /// for any other project the answer of the other providers counts.
-    fn resolve(&self, at: &Place, _name: &str, _version: Option<&str>) -> Result<Option<Library>> {
+    fn resolve(&self, at: &Place, name: &str, _version: Option<&str>) -> Result<Option<Library>> {
         if Project::of(&at.tree)?.is_some() {
+            if at.is_private {
+                bail!("C and C++ have no package registry. The project has {name}, so no registry of another language was asked for it");
+            }
             bail!("C and C++ have no package registry");
         }
         Ok(None)

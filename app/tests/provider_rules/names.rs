@@ -42,7 +42,8 @@ impl Registry {
 
     /// The calls since the last look that name the library.
     fn learned(&self, name: &str) -> Vec<String> {
-        let last = name.rsplit(['/', ':']).next().unwrap().to_lowercase();
+        let last = name.rsplit(['/', ':', '.']).next().unwrap().to_lowercase();
+        assert!(last.chars().all(|c| c.is_ascii_alphanumeric()), "no word of a path can be {last}");
         let calls = std::mem::take(&mut *self.asked.lock().unwrap());
         calls.into_iter().filter(|path| path.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == last)).collect()
     }
@@ -64,6 +65,72 @@ fn names(provider: &str, bed: &Bed) -> (Vec<&'static str>, Option<&'static str>)
         "c" => (vec!["shop/release"], None),
         other => panic!("the provider {other} needs its names here"),
     }
+}
+
+/// A project with the build files of each language, before any build, and the private names in them.
+fn mixed() -> (Bed, Vec<&'static str>) {
+    let bed = Bed::new("none", str::to_string);
+    let files = [
+        ("package.json", r#"{"name": "ownnode", "dependencies": {"corpnode": "1"}}"#),
+        ("requirements.txt", "corppython\n"),
+        ("Cargo.toml", "[package]\nname = \"ownrust\"\nversion = \"0.1.0\"\n[dependencies]\ncorprust = \"1\"\n"),
+        ("src/main.rs", "fn main() {}\n"),
+        (
+            "app.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Corp.Corpdotnet" Version="1.0.0" /></ItemGroup></Project>"#,
+        ),
+        ("settings.gradle", ""),
+        ("build.gradle", "plugins { id 'java' }\ndependencies { implementation 'corp.jvm:corpjvm:1.0' }\n"),
+        ("composer.json", r#"{"name": "own/ownphp", "require": {"corp/corpphp": "1.0"}}"#),
+        ("app-1.0-1.rockspec", "package = \"ownlua\"\nversion = \"1.0-1\"\ndependencies = { \"corplua\" }\n"),
+        ("Gemfile", "source 'https://rubygems.org'\ngem 'corpruby'\n"),
+        ("go.mod", "module corp.example/owngo\n\ngo 1.23\n\nrequire corp.example/corpgo v1.0.0\n"),
+        ("main.go", "package main\n"),
+        ("src/main.cpp", "int main() {}\n"),
+        ("CMakeLists.txt", "project(owncmake)\nFetchContent_Declare(corpcmake GIT_REPOSITORY https://git.example/team/corpfetch.git)\nfind_package(corpfound)\n"),
+        ("meson.build", "project('ownmeson', 'cpp')\ndependency('corpmeson')\n"),
+        ("subprojects/corpwrap.wrap", "[provide]\n"),
+        ("xmake.lua", "add_requires(\"corpxmake 1.0\")\n"),
+        ("conanfile.txt", "[requires]\ncorpconan/1.0\n[tool_requires]\ncorptool/1.0\n"),
+        ("vcpkg.json", r#"{"name": "ownvcpkg", "dependencies": ["corpvcpkg", {"name": "corpport"}]}"#),
+    ];
+    for (path, text) in files {
+        bed.tree.file(path, text);
+    }
+    let of_c = ["owncmake", "corpcmake", "corpfetch", "corpfound", "ownmeson", "corpmeson", "corpwrap", "corpxmake", "corpconan", "corptool", "ownvcpkg", "corpvcpkg", "corpport"];
+    let of_others = [
+        "ownnode",
+        "corpnode",
+        "corppython",
+        "ownrust",
+        "corprust",
+        "Corp.Corpdotnet",
+        "corp.jvm:corpjvm",
+        "own/ownphp",
+        "corp/corpphp",
+        "ownlua",
+        "corplua",
+        "corpruby",
+        "corp.example/owngo",
+        "corp.example/corpgo",
+    ];
+    (bed, of_c.into_iter().chain(of_others).collect())
+}
+
+#[test]
+fn no_registry_learns_a_name_in_the_build_files_of_another_language() {
+    let registry = Registry::new();
+    let (bed, private) = mixed();
+    let bed = registry.take_the_place_of_all(bed);
+    let mut learned = Vec::new();
+    for name in private {
+        let answer = bed.ask_index(name);
+        assert!(!answer.is_empty(), "{name}");
+        learned.extend(registry.learned(name).into_iter().map(|path| format!("{name}: {path}")));
+    }
+    assert_eq!(learned, Vec::<String>::new());
+    let answer = bed.ask_index("unused");
+    assert!(registry.learned("unused").len() > 1, "the registries hear of a name that no file has: {answer}");
 }
 
 #[test]

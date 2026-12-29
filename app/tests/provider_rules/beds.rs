@@ -51,10 +51,34 @@ impl Bed {
         self
     }
 
-    pub(crate) fn call(&self, provider: &str, call: &[&str]) -> Result<Vec<Value>, String> {
+    fn scratchcrew(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
-        command.args(["provider", provider, call[0]]).arg(&self.tree.0).args(&call[1..]).env_clear().env("PATH", "/nonexistent").envs(self.environment.iter().cloned());
-        let output = command.output().unwrap();
+        command.env_clear().env("PATH", "/nonexistent").envs(self.environment.iter().cloned());
+        command
+    }
+
+    /// What the index says about a library that somebody names in the project.
+    pub(crate) fn ask_index(&self, name: &str) -> String {
+        let mut command = self.scratchcrew();
+        command.env("SCRATCHCREW_GRAPH_BIN", self.home.program("graph", include_str!("../data/graph.py")));
+        // Git, and Python for the graph program of the tests. No other tool of this computer counts.
+        let tools = self.home.join("tools");
+        if !tools.exists() {
+            std::fs::create_dir(&tools).unwrap();
+            let path = std::env::var_os("PATH").unwrap();
+            for name in ["git", "python3"] {
+                let program = std::env::split_paths(&path).map(|folder| folder.join(name)).find(|path| path.is_file()).unwrap();
+                std::os::unix::fs::symlink(program, tools.join(name)).unwrap();
+            }
+            scratchcrew_testing::git(&self.tree.0, &["init", "-q"]).unwrap();
+        }
+        command.env("PATH", &tools).env("SCRATCHCREW_INDEX_RELATED", "0").env("SCRATCHCREW_INDEX_DOCS", "0");
+        let output = command.args(["index", "--library", name]).current_dir(&self.tree.0).output().unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+    }
+
+    pub(crate) fn call(&self, provider: &str, call: &[&str]) -> Result<Vec<Value>, String> {
+        let output = self.scratchcrew().args(["provider", provider, call[0]]).arg(&self.tree.0).args(&call[1..]).output().unwrap();
         match output.status.success() {
             true => Ok(String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()),
             false => Err(String::from_utf8(output.stderr).unwrap()),

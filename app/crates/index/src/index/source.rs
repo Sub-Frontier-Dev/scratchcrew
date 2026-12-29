@@ -236,7 +236,7 @@ pub struct Indexed {
     pub reference: Option<String>,
 }
 
-/// How long a lookup of `scratchcrew serve` waits for the index of a folder. A tool call of a worker ends
+/// How long a lookup of `scratchcrew serve` waits for all indexes that it needs. A tool call of a worker ends
 /// after 180 s.
 pub const FILL_SECONDS: u64 = 100;
 
@@ -464,7 +464,7 @@ impl Indexer {
             // to 180 s. On the command line, the process would end and stop it, so it waits.
             let me = self.clone();
             let indexing = tokio::spawn(async move { me.index_source(&source).await });
-            let waited = match self.answer_within {
+            let waited = match self.time_left() {
                 Some(limit) => tokio::time::timeout(limit, indexing).await,
                 None => Ok(indexing.await),
             };

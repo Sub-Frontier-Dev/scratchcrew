@@ -411,8 +411,8 @@ impl Indexer {
         }
         let asked: Vec<String> = holders.iter().map(Library::project).collect();
         let (me, at, wanted) = (self.clone(), tree.to_path_buf(), asked.clone());
-        let job = tokio::spawn(async move { me.build(&at, &wanted, None).await });
-        let built = match self.answer_within {
+        let job = tokio::spawn(async move { me.build_missing(&at, &wanted).await });
+        let built = match self.time_left() {
             Some(limit) => match tokio::time::timeout(limit, job).await {
                 Ok(done) => done,
                 Err(_) => {

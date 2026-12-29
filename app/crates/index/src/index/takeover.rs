@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::made_from::Uses;
 use super::provider::RULES;
-use super::{Catalog, Entry, Indexer, build_files, cache, read_json, write_json};
+use super::{Catalog, Entry, Extra, Indexer, build_files, cache, read_json, write_json};
 use scratchcrew_base::git;
 use scratchcrew_base::prompts::Parts;
 
@@ -363,7 +363,7 @@ impl Indexer {
             return self.with_list(tree, graph, list, from);
         }
         let lent = self.lent(tree, digest.as_deref());
-        let catalog = self.finish(tree, Taken { graph, lent }, &[], None, build_in).await?;
+        let catalog = self.finish(tree, Taken { graph, lent }, Extra::default(), build_in).await?;
         drop(turn);
         Ok((catalog, Start { graph: from, libraries: Origin::Built }))
     }
@@ -390,7 +390,7 @@ impl Indexer {
         let Some(_alone) = scratchcrew_base::flock::Held::try_take(scratchcrew_base::flock::open(&self.layout().build_lock(&checkout))?)? else { return Ok(()) };
         let Some(list) = self.recorded(&checkout).filter(outdated) else { return Ok(()) };
         let graph = Graph { project: list.project, files: list.files, lender: list.lender };
-        self.finish(&checkout, Taken { graph, lent: Vec::new() }, &[], None, None).await.map(|_| ())
+        self.finish(&checkout, Taken { graph, lent: Vec::new() }, Extra::default(), None).await.map(|_| ())
     }
 
     async fn graph_at_start(self: &Arc<Self>, tree: &Path) -> Result<(Graph, Origin)> {
@@ -429,7 +429,7 @@ impl Indexer {
         }
         let built = match self.recorded(&lender.work) {
             Some(catalog) => self.regraph(&lender.work, catalog).await,
-            None => self.build_held(&lender.work, &[], None, None).await,
+            None => self.build_held(&lender.work, Extra::default(), None).await,
         };
         if let Err(e) = built {
             eprintln!("note: the code index of {} is not built, so this start builds its own: {e:#}", lender.work.display());
@@ -570,7 +570,7 @@ impl Indexer {
     pub(super) async fn own_graph_in_time(self: &Arc<Self>, tree: &Path) -> Result<Catalog> {
         let (me, at) = (self.clone(), tree.to_path_buf());
         let job = tokio::spawn(async move { me.own_graph(&at, false).await });
-        match self.answer_within {
+        match self.time_left() {
             Some(limit) => match tokio::time::timeout(limit, job).await {
                 Ok(done) => done?,
                 Err(_elapsed) => Err(Building { folder: tree.to_path_buf() }.into()),
@@ -625,7 +625,7 @@ impl Indexer {
     /// `lookup` for a caller in the work tree `tree`, by the same rule as `graph_text_in`. The answer says how
     /// many libraries it does not cover.
     pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str, texts: &Parts) -> Result<String> {
-        let answer = self.lookup_from(tree, home, raw).await?;
+        let answer = self.for_one_answer().lookup_from(tree, home, raw).await?;
         Ok(answer + &Catalog::not_searched(&self.lookup_catalogs(tree, home), texts).unwrap_or_default())
     }
 

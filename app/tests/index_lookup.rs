@@ -70,6 +70,14 @@ impl Bed {
         indexer.lookup_in(Some(tree), &home, name, &texts()).await.unwrap()
     }
 
+    /// A work tree of a worker, with the list of the checkout.
+    async fn worker(&self, indexer: &Arc<Indexer>, name: &str) -> PathBuf {
+        let tree = self.home.join("trees").join(name);
+        scratchcrew_testing::git(&self.tree.0, &["worktree", "add", "--quiet", "--detach", &tree.display().to_string()]).unwrap();
+        indexer.start(&tree, None).await.unwrap();
+        tree
+    }
+
     /// The libraries that the graph program was asked to index, one for each time.
     fn indexed(&self) -> Vec<String> {
         let calls = std::fs::read_to_string(self.home.join("graph/calls")).unwrap();
@@ -112,4 +120,54 @@ async fn a_name_in_many_libraries_indexes_only_two_of_them() {
     // The name is found now, so the next lookup indexes no more.
     bed.lookup(&indexer, "Deep").await;
     assert_eq!(bed.indexed().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lookups_of_one_name_at_once_index_its_library_once() {
+    let bed = Bed::new(&["deep"]);
+    // Two servers, as two programs on this computer have them.
+    let indexers = [bed.indexer(None), bed.indexer(None)];
+    indexers[0].build(&bed.tree.0, &[], None).await.unwrap();
+    let workers = [bed.worker(&indexers[0], "one").await, bed.worker(&indexers[0], "two").await];
+    bed.home.file("graph/slow", "");
+    let (one, two, three, four) = tokio::join!(
+        bed.lookup(&indexers[0], "Deep"),
+        bed.lookup(&indexers[1], "pkg.Deep"),
+        bed.lookup_from(&workers[0], &indexers[0], "Deep"),
+        bed.lookup_from(&workers[1], &indexers[1], "Deep")
+    );
+    for said in [one, two, three, four] {
+        assert!(said.contains("pkg.Deep (Class) in lib-x-deep-1"), "{said}");
+    }
+    assert_eq!(bed.indexed(), ["core-1", "deep-1"]);
+}
+
+/// A tool call has a time limit, so the answer comes before the index of a large library is done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_that_waits_too_long_says_so_and_the_next_one_finds_the_name() {
+    let bed = Bed::new(&["deep"]);
+    bed.indexer(None).build(&bed.tree.0, &[], None).await.unwrap();
+    bed.home.file("graph/slow", "");
+    let indexer = bed.indexer(Some(Duration::from_millis(600)));
+    let said = bed.lookup(&indexer, "Deep").await;
+    assert!(said.contains("The library lib-x-deep-1 holds a file named Deep and is being indexed now."), "{said}");
+    assert!(said.contains("TestDeep"), "the names that are there stay in the answer: {said}");
+    std::fs::remove_file(bed.home.join("graph/slow")).unwrap();
+    let said = bed.lookup(&bed.indexer(None), "Deep").await;
+    assert!(said.contains("pkg.Deep (Class) in lib-x-deep-1"), "{said}");
+    assert_eq!(bed.indexed(), ["core-1", "deep-1"]);
+}
+
+/// The graph of a work tree and then the library: together they take longer than the limit, and each alone does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn all_waits_of_a_lookup_share_one_limit() {
+    let bed = Bed::new(&["deep"]);
+    let patient = bed.indexer(None);
+    patient.build(&bed.tree.0, &[], None).await.unwrap();
+    let worker = bed.worker(&patient, "one").await;
+    std::fs::write(worker.join("New.x"), "class New").unwrap();
+    // Each build takes at least 1.5 s now: one of the graph for the lookup, then one of the graph and one of the library.
+    bed.home.file("graph/slow", "");
+    let said = bed.lookup_from(&worker, &bed.indexer(Some(Duration::from_secs(4))), "Deep").await;
+    assert!(said.contains("is being indexed now"), "{said}");
 }

@@ -24,6 +24,8 @@ mod proof;
 mod sources;
 mod standard;
 mod system;
+#[cfg(test)]
+mod tests;
 mod vcpkg;
 mod versions;
 mod wraps;
@@ -224,7 +226,7 @@ impl Seen {
         // The build uses its own version, although nobody downloaded or installed it yet.
         let fetched = self.fetched()?;
         let absent: Vec<&str> = fetched.iter().filter(|library| library.is_package || !library.source.is_dir()).map(|library| library.name.as_str()).collect();
-        let (calls, named) = match self.is_incomplete() || self.is_silent() {
+        let (calls, named) = match self.is_incomplete() || self.is_old() {
             true => (cmake::declared(&self.project.cmake_texts()?.cmake), packages::named(&self.project)?),
             false => Default::default(),
         };
@@ -260,9 +262,9 @@ impl Seen {
         self.facts.is_none() || self.failed()
     }
 
-    /// True if the last build had no library, and the project changed since then.
-    fn is_silent(&self) -> bool {
-        self.facts.as_ref().is_some_and(build::Facts::is_silent)
+    /// True if the project changed since the last build.
+    fn is_old(&self) -> bool {
+        self.facts.as_ref().is_some_and(build::Facts::is_old)
     }
 
     /// Why the list can lack libraries that the build downloads.
@@ -273,24 +275,31 @@ impl Seen {
         // A build that failed because of a patch works again after a change of it.
         let named = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths;
         let entry = Library { inputs: named.into_iter().collect(), ..entry };
-        let is_silent = self.is_silent();
-        Ok(match (&self.failure, self.facts.as_ref().filter(|_| !is_silent)) {
-            (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
-            (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
-            (None, None)
-                if !calls.is_empty()
-                    || external::has_downloads(&cmake)
-                    || build::is_of_xmake(&self.project) && self.project.can_need_of_xmake()?
-                    || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty()
-                    || is_silent && wraps::of_meson(&self.project.wraps, &self.project.tree)?.iter().any(|wrap| !wrap.source.is_dir())
-                    || self.system()?.is_unnamed =>
-            {
-                let state = if is_silent { "the build files changed since the last build" } else { "the project is not configured" };
-                let download = Some("run once in the repository: scratchcrew index --build".to_string());
-                Some(Library { missing: Some(format!("{state}, so the libraries that its build downloads are not known")), download, ..entry })
+        let is_unseen = self.facts.is_none() || self.is_old();
+        let gap = self.facts.as_ref().and_then(|facts| facts.gap.as_ref());
+        let (missing, download) = match (&self.failure, gap) {
+            (Some(why), _) if is_unseen => (why.clone(), None),
+            (None, _) if is_unseen && self.can_download(&calls, &cmake)? => {
+                let state = if self.is_old() { "the build files changed since the last build" } else { "the project is not configured" };
+                let download = "run once in the repository: scratchcrew index --build".to_string();
+                (format!("{state}, so the libraries that its build downloads are not known"), Some(download))
             }
-            (Some(_), Some(_)) | (None, _) => None,
-        })
+            (_, Some((why, download))) => (why.clone(), download.clone()),
+            _ => return Ok(None),
+        };
+        Ok(Some(Library { missing: Some(missing), download, ..entry }))
+    }
+
+    /// True if a build can have a library that the list does not name. `calls` are those of `cmake` that download one.
+    fn can_download(&self, calls: &[String], cmake: &[String]) -> Result<bool> {
+        let is_old = self.is_old();
+        Ok(!calls.is_empty()
+            || external::has_downloads(cmake)
+            || build::is_of_xmake(&self.project) && self.project.can_need_of_xmake()?
+            // The list has the packages of a lock file only while there is no build.
+            || packages::has_manager(&self.project) && (is_old || conan::locked(&self.project)?.is_empty())
+            || is_old && wraps::of_meson(&self.project.wraps, &self.project.tree)?.iter().any(|wrap| !wrap.source.is_dir())
+            || self.system()?.is_unnamed)
     }
 }
 

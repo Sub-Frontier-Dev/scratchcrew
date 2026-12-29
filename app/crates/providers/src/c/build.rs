@@ -120,9 +120,9 @@ impl Facts {
         self.fetched.iter_mut().for_each(|library| library.is_stale = true);
     }
 
-    /// True if no library can say that the project changed since the build.
-    pub(super) fn is_silent(&self) -> bool {
-        self.is_old && self.fetched.is_empty()
+    /// True if the project changed since the build, so it can have a library that the build did not know.
+    pub(super) fn is_old(&self) -> bool {
+        self.is_old
     }
 
     fn has_no_stale(&self) -> bool {

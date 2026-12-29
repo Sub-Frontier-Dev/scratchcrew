@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034 # server and port are for the script that sources this file
-# The fake model server, free ports and the probe of pasta of the tests. A script or a shared
+# The fake model server, free ports, the probe of pasta and the end of the tests. A script or a shared
 # setup sources it. Tests that run at the same time each get their own ports, so they never reach
 # the server of another.
 model_tests=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
@@ -25,4 +25,12 @@ start_model_server() {
 old_pasta() {
   grep -q 'Update the package passt' <<<"$(SCRATCHCREW_SANDBOX_BIN=$1 SCRATCHCREW_SANDBOX_CONTAINERS=1 "$model_tests/../sandbox/bwrap-keep-tmp" \
     --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent --tmpfs /tmp -- true 2>&1)"
+}
+
+# remove_dir DIR: removes the test folder. A job of the index goes on after the command that started it, and it
+# writes there.
+remove_dir() {
+  local dir=$1
+  for _ in $(seq 200); do pgrep -f " index --(related|docs) .*$dir" >/dev/null || break; sleep 0.1; done
+  rm -rf "$dir"
 }

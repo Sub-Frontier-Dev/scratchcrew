@@ -12,12 +12,18 @@ rows = [line.split("\t") for line in open(known).read().splitlines() if line] if
 saved = os.path.join(here, "answers", f"{tool}-{asked.get('project', '')}")
 if tool == "index_repository":
     # A test puts the file "by-folder" beside this program to name the project of a folder by that
-    # folder, as the real program does, and the file "slow" to make each build take a while.
+    # folder, as the real program does, and the file "slow" to make each build take a while. If that file
+    # names projects, only their builds wait, until the file is gone.
     folder = os.path.basename(asked.get("repo_path", "").rstrip("/"))
     name = asked.get("name") or ("repo-" + folder if os.path.exists(os.path.join(here, "by-folder")) else "repo")
-    if os.path.exists(os.path.join(here, "slow")):
+    slow = os.path.join(here, "slow")
+    if os.path.exists(slow):
         import time
-        time.sleep(1.5)
+        held = open(slow).read().split()
+        if not held:
+            time.sleep(1.5)
+        for _ in range(400 if name in held else 0):
+            time.sleep(0.05 if os.path.exists(slow) else 0)
     open(known, "a").write(name + "\t" + asked.get("repo_path", "") + "\n")
     answer = {"project": name}
 elif tool == "list_projects" and asked.get("format") != "json":

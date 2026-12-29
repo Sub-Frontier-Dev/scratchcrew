@@ -1,0 +1,199 @@
+//! Lookups of a name in a library that the job in the background has not indexed yet, with a made-up provider and
+//! graph program. The graph program finds the class `Deep` in each project whose name has the word `deep`. Needs
+//! python3.
+
+#[path = "data/brought.rs"]
+mod data;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use data::{Bed, texts};
+use scratchcrew_index::index::Indexer;
+use serde_json::{Value, json};
+
+type Job = tokio::task::JoinHandle<anyhow::Result<String>>;
+
+impl Bed {
+    /// A project with the library `meta` without code that brings these ones. Only `deep` has the text `Deep`.
+    async fn with(brought: &[&str]) -> Bed {
+        let bed = Bed::new();
+        bed.answer("list", &[bed.library("core", "fn core()", json!({"direct": true})), Bed::meta()]);
+        let of = |name: &&str| bed.library(name, if *name == "deep" { "class Deep" } else { "fn other()" }, json!({"near": "meta"}));
+        bed.answer("used-meta", &brought.iter().map(of).collect::<Vec<_>>());
+        bed.indexer.build(&bed.repo.0, &[], None).await.unwrap();
+        bed
+    }
+
+    fn meta() -> Value {
+        json!({"ecosystem": "x", "name": "meta", "version": "1", "direct": true, "without_code": true, "missing": "it has no files"})
+    }
+
+    /// The graph program waits with the index of these libraries.
+    fn hold(&self, names: &[&str]) {
+        self.home.file("graph/slow", &names.iter().map(|name| format!("lib-x-{name}-1\n")).collect::<String>());
+    }
+
+    fn release(&self) {
+        std::fs::remove_file(self.home.join("graph/slow")).unwrap();
+    }
+
+    /// The job of the background, which waits at the libraries that `hold` names.
+    async fn job(&self, held: &[&str]) -> Job {
+        self.hold(held);
+        let (indexer, tree) = (self.indexer.clone(), self.repo.0.clone());
+        let job = tokio::spawn(async move { indexer.index_related(&tree).await });
+        self.until(|| held.iter().all(|name| self.indexed().iter().any(|project| project == name))).await;
+        job
+    }
+
+    async fn until(&self, is_so: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if is_so() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the job did not come so far: {:?}", self.indexed());
+    }
+
+    /// The libraries that the graph program was asked to index, one for each time.
+    fn indexed(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(self.home.join("graph/calls")).unwrap_or_default();
+        let calls = calls.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let names = calls.filter(|call| call["tool"] == "index_repository").filter_map(|call| Some(call["name"].as_str()?.strip_prefix("lib-x-")?.strip_suffix("-1")?.to_string()));
+        names.collect()
+    }
+
+    fn times(&self, name: &str) -> usize {
+        self.indexed().iter().filter(|project| *project == name).count()
+    }
+
+    /// An indexer as another program has it, whose lookups end after this time.
+    fn other(&self, answer_within: Option<Duration>) -> Arc<Indexer> {
+        Arc::new(Indexer { providers: self.indexer.providers.clone(), answer_within, ..Indexer::plain(self.home.join("graph/program"), self.home.join("cache")) })
+    }
+
+    async fn lookup(&self, indexer: &Arc<Indexer>, name: &str) -> String {
+        look(indexer, &self.repo.0, name).await
+    }
+}
+
+async fn look(indexer: &Arc<Indexer>, tree: &Path, name: &str) -> String {
+    indexer.lookup_in(Some(tree), &tree.join(".git"), name, &texts()).await.unwrap().text
+}
+
+const FOUND: &str = "pkg.Deep (Class) in lib-x-deep-1";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_library_in_the_queue_of_the_job_does_not_wait_for_its_turn() {
+    let bed = Bed::with(&["one", "two", "three", "deep"]).await;
+    let job = bed.job(&["one", "two", "three"]).await;
+    let text = bed.indexer.catalog(&bed.repo.0).unwrap().text(&texts());
+    assert!(text.contains("On their way into the index: deep, one, three, two. A lookup of a name in one") && !text.contains("Not indexed: deep"), "{text}");
+    let said = bed.lookup(&bed.other(None), "Deep").await;
+    assert!(said.contains(FOUND) && said.contains("indexed the library lib-x-deep-1 for this name"), "{said}");
+    assert!(!job.is_finished(), "the job still waits at the other libraries");
+    // The name is found, but another library can have a better one.
+    assert!(said.ends_with("on their way into the index: one, three, two. Look the name up again in a minute to search them too.\n"), "{said}");
+    bed.release();
+    job.await.unwrap().unwrap();
+    assert_eq!(bed.times("deep"), 1);
+    let said = bed.lookup(&bed.other(None), "Deep").await;
+    assert!(said.contains(FOUND) && !said.contains("on their way"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_library_that_the_job_indexes_now_is_not_indexed_twice() {
+    let bed = Bed::with(&["one", "deep"]).await;
+    let job = bed.job(&["deep"]).await;
+    let (indexer, tree) = (bed.other(None), bed.repo.0.clone());
+    let lookup = tokio::spawn(async move { look(&indexer, &tree, "Deep").await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!lookup.is_finished(), "the lookup waits for the job");
+    bed.release();
+    let said = lookup.await.unwrap();
+    assert!(said.contains(FOUND), "{said}");
+    job.await.unwrap().unwrap();
+    assert_eq!(bed.times("deep"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_needs_no_job_that_ran_and_the_next_build_goes_on() {
+    // Nothing ran after the build, and then a job that stopped in the middle.
+    for stops in [false, true] {
+        let bed = Bed::with(&["one", "deep"]).await;
+        if stops {
+            let job = bed.job(&["one", "deep"]).await;
+            job.abort();
+            assert!(job.await.unwrap_err().is_cancelled());
+            bed.release();
+        }
+        let said = bed.lookup(&bed.other(None), "Deep").await;
+        assert!(said.contains(FOUND), "after a job: {stops}: {said}");
+        // The lookup can have started the job again, and then this one ends at once.
+        bed.indexer.index_related(&bed.repo.0).await.unwrap();
+        bed.until(|| !bed.indexer.catalog(&bed.repo.0).unwrap().brought_pending).await;
+        let catalog = bed.indexer.catalog(&bed.repo.0).unwrap();
+        assert!(catalog.libraries.iter().filter(|entry| entry.is_brought()).all(|entry| entry.project.is_some()));
+    }
+}
+
+/// A lock file names the libraries before anything downloads them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_gets_sources_that_are_not_downloaded_and_says_if_it_cannot() {
+    let absent = |name: &str| json!({"ecosystem": "x", "name": name, "version": "1", "missing": "not installed", "near": "meta"});
+    for can_download in [true, false] {
+        let bed = Bed::with(&["deep"]).await;
+        bed.answer("list", &[Bed::meta(), absent("deep")]);
+        if !can_download {
+            bed.answer("used-meta", &[absent("deep")]);
+        }
+        bed.indexer.build(&bed.repo.0, &[], None).await.unwrap();
+        let said = bed.lookup(&bed.other(None), "Deep").await;
+        assert_eq!(said.contains(FOUND), can_download, "{said}");
+        assert_eq!(said.contains("1 libraries of the build are not in the index yet, so this answer does not cover them"), !can_download, "{said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_out_of_time_never_says_that_the_name_is_wrong() {
+    let within = Some(Duration::from_millis(600));
+    let bed = Bed::with(&["deep"]).await;
+    let job = bed.job(&["deep"]).await;
+    let said = bed.lookup(&bed.other(within), "Deep").await;
+    assert!(said.contains("The library lib-x-deep-1 can have the name Deep and is being indexed now"), "{said}");
+    assert!(!said.contains("The name is wrong"), "{said}");
+    let found = bed.other(within).find(&bed.repo.0, &["Deep".into()]).await.unwrap();
+    assert!(found.contains("is being indexed now") && !found.contains("The name is wrong"), "{found}");
+    bed.release();
+    job.await.unwrap().unwrap();
+    assert!(bed.lookup(&bed.other(within), "Deep").await.contains(FOUND));
+
+    // The provider still says what `meta` brings.
+    let bed = Bed::with(&["deep"]).await;
+    bed.home.file("answers/slow", "");
+    let said = bed.lookup(&bed.other(within), "Deep").await;
+    assert!(said.contains("The index still gets libraries that this project uses") && !said.contains("The name is wrong"), "{said}");
+    std::fs::remove_file(bed.home.join("answers/slow")).unwrap();
+}
+
+/// A library that fails has only a note, so the lookup must not call it indexed.
+#[tokio::test]
+async fn a_library_that_fails_is_tried_once() {
+    let bed = Bed::with(&[]).await;
+    let odd = bed.home.join("cache/shared/fixtures/odd.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&odd).unwrap());
+    zip.start_file("pkg/Deep.x", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut zip, b"\0\0 no text").unwrap();
+    zip.finish().unwrap();
+    bed.answer("list", &[json!({"ecosystem": "x", "name": "odd", "version": "1", "source": odd})]);
+    let builds = |bed: &Bed| std::fs::read_to_string(bed.home.join("graph/calls")).unwrap().lines().filter(|line| line.contains("index_repository")).count();
+    let before = builds(&bed);
+    let said = bed.lookup(&bed.indexer, "Deep").await;
+    assert!(said.contains("the library lib-x-odd-1 can have the name Deep, but its index failed: no source files") && !said.contains("indexed the library"), "{said}");
+    let said = bed.lookup(&bed.indexer, "Deep").await;
+    assert!(!said.contains("lib-x-odd-1"), "{said}");
+    assert_eq!(builds(&bed), before, "no lookup builds the graph of the repository again");
+}

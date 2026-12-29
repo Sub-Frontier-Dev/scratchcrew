@@ -308,7 +308,7 @@ fn known_files(tree: &git::Tree, byproducts: bool) -> Option<String> {
 }
 
 impl Indexer {
-    fn recorded(&self, tree: &Path) -> Option<Catalog> {
+    pub(super) fn recorded(&self, tree: &Path) -> Option<Catalog> {
         read_json(&self.list_file(tree))
     }
 
@@ -492,7 +492,7 @@ impl Indexer {
         others.filter(|list| list.made_from.reads_fit(tree)).map(|list| list.libraries.into_iter().filter(|entry| self.in_cache(entry)).collect()).collect()
     }
 
-    fn in_cache(&self, entry: &Entry) -> bool {
+    pub(super) fn in_cache(&self, entry: &Entry) -> bool {
         entry.project.as_ref().is_none_or(|project| self.layout().done(cache::Copy::Library, project).exists())
     }
 
@@ -535,8 +535,7 @@ impl Indexer {
         };
         write_json(&self.list_file(tree), &catalog)?;
         let catalog = self.with_related(catalog);
-        self.start_related(&catalog);
-        self.start_docs(&catalog);
+        self.start_jobs(&catalog);
         Ok((catalog, Start { graph: from, libraries: if own { Origin::Kept } else { Origin::Borrowed } }))
     }
 

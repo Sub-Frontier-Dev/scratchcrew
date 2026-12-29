@@ -1,32 +1,110 @@
-//! Related libraries: the other modules of each direct library, such as the `-deployment`
+//! The job in the background. It indexes the libraries that count as direct ones and that the project does not
+//! name itself (`super::brought`), and after them the related libraries: the other modules of each direct library, such as the `-deployment`
 //! or `-spi` part of a framework extension, and the libraries that the direct ones use.
 //! Workers often need their API, and read them by hand when they are not indexed. The
-//! providers say what is related in their language. A job in the background indexes these
-//! libraries one at a time, so that a worker does not wait for them.
+//! providers say what is related in their language. No build waits for the job. A lookup of a name in a library
+//! that the job has not reached yet indexes that library itself (`super::awaited`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::brought::NoSources;
 use super::known::Known;
 use super::provider::{self, Library};
-use super::{Catalog, Entry, Indexer, git_home, hash, read_json, short, write_json};
+use super::{Catalog, Entry, Indexer, entry_of, git_home, hash, read_json, short, write_json};
 use scratchcrew_base::flock::Held;
 
 /// How many related libraries a repository gets at most. `SCRATCHCREW_INDEX_RELATED` sets
-/// another number, and 0 switches the job off.
+/// another number.
 pub fn most() -> usize {
     std::env::var("SCRATCHCREW_INDEX_RELATED").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(40)
 }
 
+/// How long the libraries that failed wait for the next try.
+const TRY_AGAIN: Duration = Duration::from_secs(15 * 60);
+
+/// What the job found for a list of libraries. The job and each lookup change the file only with `Related::change`.
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Related {
     pub complete: bool,
+    /// The libraries that count as direct ones because one without code brings them.
+    pub brought: Vec<Entry>,
+    /// `brought` names all of them, and the job tried each one.
+    pub brought_complete: bool,
+    /// Those of `brought` that the index does not hold yet, with the place of their code.
+    pub waiting: Vec<Library>,
+    /// The providers that could not say what a library brings.
+    pub problems: Vec<String>,
     pub entries: Vec<Entry>,
+    /// The time of the last library that failed for a reason that can go away.
+    pub failed: Option<SystemTime>,
+    /// What the job could use: the build tool, and the web.
+    pub build_tool: bool,
+    pub web_closed: bool,
+}
+
+impl Related {
+    /// Changes the file, one process after the other, and gives what it holds then.
+    pub(super) fn change(file: &Path, change: impl FnOnce(&mut Related)) -> Result<Related> {
+        let _alone = Held::wait(scratchcrew_base::flock::open(&file.with_extension("change"))?)?;
+        let mut related: Related = read_json(file).unwrap_or_default();
+        change(&mut related);
+        write_json(file, &related)?;
+        Ok(related)
+    }
+
+    /// True if a new job would find the same for this list.
+    fn is_settled(&self, catalog: &Catalog) -> bool {
+        let is_open = scratchcrew_web::reach::for_child().is_none();
+        let rests = self.failed.is_none_or(|time| time.elapsed().is_ok_and(|passed| passed < TRY_AGAIN));
+        self.complete && self.brought_complete && rests && (self.build_tool || !catalog.build_tool) && !(self.web_closed && is_open)
+    }
+
+    /// Keeps what became of one library.
+    pub(super) fn keep(&mut self, library: &Library, indexed: &Result<String>) {
+        let entry = match self.brought.iter_mut().find(|entry| is_of(entry, library)) {
+            Some(entry) => {
+                self.waiting.retain(|other| other.project() != library.project());
+                entry
+            }
+            None => {
+                let at = self.entries.iter().position(|entry| is_of(entry, library)).unwrap_or(self.entries.len());
+                if at == self.entries.len() {
+                    self.entries.push(Entry { direct: false, ..entry_of(library) });
+                }
+                match self.entries.get_mut(at) {
+                    Some(entry) => entry,
+                    None => return,
+                }
+            }
+        };
+        if note_result(entry, indexed) {
+            self.failed = Some(SystemTime::now());
+        }
+    }
+}
+
+pub(super) fn is_of(entry: &Entry, library: &Library) -> bool {
+    (&entry.ecosystem, &entry.name, &entry.version) == (&library.ecosystem, &library.name, &library.version)
+}
+
+/// Writes into the entry what became of its library. True for a failure that can go away.
+pub(super) fn note_result(entry: &mut Entry, indexed: &Result<String>) -> bool {
+    match indexed {
+        Ok(project) => (entry.project, entry.note) = (Some(project.clone()), None),
+        Err(e) => {
+            entry.note = Some(short(&format!("{e:#}")));
+            entry.without_code |= e.is::<NoSources>();
+        }
+    }
+    entry.project.is_none() && !entry.without_code
 }
 
 pub fn running(file: &Path) -> bool {
@@ -37,14 +115,15 @@ pub fn running(file: &Path) -> bool {
     }
 }
 
-/// The name of what a background job finds for a catalog. The same direct libraries in the same
+/// The name of what a background job finds for a catalog without the libraries that the job added. The same direct libraries in the same
 /// repository share it, so a new work tree of a worker finds it ready. A library whose content
 /// belongs to one work tree counts too, also an indirect one, which can have no project. So do the
 /// rules of the providers, which also decide the versions of the related libraries.
 pub fn key(catalog: &Catalog) -> String {
     let home = git_home(&catalog.root).unwrap_or_else(|_| catalog.root.clone());
-    let direct = catalog.libraries.iter().filter(|e| e.direct).filter_map(|e| e.project.clone());
-    let of_tree = catalog.libraries.iter().filter(|e| e.of_tree).map(|e| format!("{} {} {}", e.ecosystem, e.name, e.version));
+    let named = |e: &Entry| format!("{} {} {}", e.ecosystem, e.name, e.version);
+    let direct = catalog.libraries.iter().filter(|e| e.direct).map(|e| e.project.clone().unwrap_or_else(|| named(e)));
+    let of_tree = catalog.libraries.iter().filter(|e| e.of_tree).map(named);
     let mut parts: Vec<String> = direct.chain(of_tree).collect();
     parts.sort_unstable();
     format!("{:016x}", hash(format!("{}\n{}\n{}", home.display(), *provider::RULES, parts.join("\n")).as_bytes()))
@@ -79,36 +158,66 @@ pub(super) fn in_turn(found: Vec<Library>) -> Vec<Library> {
     }
 }
 
-fn library_of(entry: &Entry) -> Library {
+pub(super) fn library_of(entry: &Entry) -> Library {
     Library { ecosystem: entry.ecosystem.clone(), name: entry.name.clone(), version: entry.version.clone(), ..Default::default() }
+}
+
+/// What a caller started for a job. It tells when the job ended.
+pub(super) enum Started {
+    Program(std::process::Child),
+    Task(tokio::task::JoinHandle<Result<String>>),
+}
+
+impl Started {
+    pub(super) fn has_ended(&mut self) -> bool {
+        match self {
+            // A process that cannot be asked counts as ended, so that no caller waits for it.
+            Started::Program(child) => !matches!(child.try_wait(), Ok(None)),
+            Started::Task(task) => task.is_finished(),
+        }
+    }
 }
 
 impl Indexer {
     /// The file of the related libraries of a catalog.
     pub fn related_file(&self, catalog: &Catalog) -> PathBuf {
-        self.cache.join("related").join(format!("{}.json", key(catalog)))
+        let of_key = || self.cache.join("related").join(format!("{}.json", key(catalog)));
+        catalog.related_file.clone().unwrap_or_else(of_key)
     }
 
+    /// The list with what the job found until now. It can have an earlier state of the job already.
     pub fn with_related(&self, mut catalog: Catalog) -> Catalog {
         let file = self.related_file(&catalog);
-        if let Some(related) = read_json::<Related>(&file) {
-            catalog.related = related.entries;
-        }
+        let related: Related = read_json(&file).unwrap_or_default();
         catalog.related_pending = running(&file);
+        catalog.brought_pending = !related.brought_complete && (catalog.related_pending || self.background.is_some());
+        super::brought::add_to(&mut catalog, related.brought);
+        (catalog.related, catalog.job_problems, catalog.related_file) = (related.entries, related.problems, Some(file));
         catalog
     }
 
-    pub fn start_related(&self, catalog: &Catalog) {
-        let Some(program) = self.background.as_ref().filter(|_| most() > 0) else { return };
+    /// Starts the jobs for a new list. The job for the documentation needs all libraries that count as direct ones,
+    /// so the job for the libraries starts it.
+    pub(super) fn start_jobs(self: &Arc<Self>, catalog: &Catalog) {
         let file = self.related_file(catalog);
-        if read_json::<Related>(&file).is_some_and(|r| r.complete) || running(&file) {
-            return;
+        let is_settled = read_json::<Related>(&file).is_some_and(|related| related.is_settled(catalog) && related.brought.iter().all(|entry| self.in_cache(entry)));
+        match &self.background {
+            Some(program) if !is_settled && !running(&file) => drop(self.start_job(program, &["--related"], &catalog.root, "related.log")),
+            Some(_) | None => self.start_docs(catalog),
         }
-        self.start_job(program, &["--related"], &catalog.root, "related.log");
     }
 
-    /// Start `scratchcrew index` with the arguments of a job, in the background. Its errors go to a log.
-    /// Only a caller that waits for the job needs the answer.
+    /// Starts the job for the libraries, for a caller that waits for it.
+    pub(super) fn start_related(self: &Arc<Self>, tree: &Path) -> Option<Started> {
+        match &self.background {
+            Some(program) => self.start_job(program, &["--related"], tree, "related.log").map(Started::Program),
+            None => {
+                let (me, tree) = (self.clone(), tree.to_path_buf());
+                Some(Started::Task(tokio::spawn(async move { me.index_related(&tree).await })))
+            }
+        }
+    }
+
     /// Start the job for the documentation of a repository, if the docs say that it is not
     /// complete for these libraries. An indexer without the docs starts none.
     pub fn start_docs(self: &Arc<Self>, catalog: &Catalog) {
@@ -125,6 +234,8 @@ impl Indexer {
         self.start_job(program, &["--docs", &format!("--library={library}")], tree, "docs.log")
     }
 
+    /// Start `scratchcrew index` with the arguments of a job, in the background. Its errors go to a log.
+    /// Only a caller that waits for the job needs the answer.
     pub(crate) fn start_job(&self, program: &Path, job: &[&str], root: &Path, log: &str) -> Option<std::process::Child> {
         let log = self.layout().state().join(log);
         let errors = std::fs::create_dir_all(self.layout().state())
@@ -171,60 +282,64 @@ impl Indexer {
         (found, problems)
     }
 
-    /// The job: ask the providers for the related libraries and index them one at a time.
-    /// Only one job runs on this computer at a time, and a large library also waits for the
-    /// slot of large index jobs.
+    /// The job. The libraries that count as direct ones come first, several at once as in a build. The related ones
+    /// come one at a time, and only one job on this computer indexes them. A large library also waits for the slot
+    /// of large index jobs.
     pub async fn index_related(self: &Arc<Self>, tree: &Path) -> Result<String> {
-        let catalog = self.catalog(tree).context("this repository has no index yet. Run: scratchcrew index")?;
-        let file = self.related_file(&catalog);
+        let list = self.recorded(tree).context("this repository has no index yet. Run: scratchcrew index")?;
+        let file = self.related_file(&list);
         std::fs::create_dir_all(self.cache.join("related"))?;
         let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock"))?)? else {
-            return Ok("Another job indexes these related libraries now.\n".into());
+            return Ok("Another job indexes these libraries now.\n".into());
         };
+        self.index_brought(tree, &list, &file).await?;
+        self.start_docs(&self.with_related(list.clone()));
         std::fs::create_dir_all(self.layout().state())?;
         let all = scratchcrew_base::flock::open(&self.layout().state().join("related.lock"))?;
         let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
-        let (mut found, problems) = self.ask_related(tree, &catalog).await;
+        let catalog = self.with_related(list);
+        let (mut found, problems) = if most() > 0 { self.ask_related(tree, &catalog).await } else { Default::default() };
         // The build tried each direct library already, so one without a project has nothing to index.
         let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone().or_else(|| e.direct.then(|| library_of(e).project()))).collect();
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());
         let known = Known::default();
-        let mut related = Related { complete: false, entries: found.iter().map(super::entry_of).collect() };
-        for entry in &mut related.entries {
-            entry.direct = false;
-        }
-        write_json(&file, &related)?;
+        Related::change(&file, |related| {
+            // A lookup can have added a library that is not related.
+            let is_new = |library: &&Library| !related.entries.iter().any(|entry| entry.project.is_some() && is_of(entry, library));
+            let new: Vec<Entry> = found.iter().filter(is_new).map(|library| Entry { direct: false, ..entry_of(library) }).collect();
+            related.entries.retain(|entry| entry.project.is_some());
+            related.entries.extend(new);
+        })?;
         let reach = self.reach_for(tree).await?;
-        for (at, library) in found.iter().enumerate() {
-            if related.entries.get(at).is_none_or(|entry| entry.note.is_some()) {
-                continue;
-            }
+        for library in found.iter().filter(|library| entry_of(library).note.is_none()) {
             let indexed = self.index_library(tree, library, &known, false, &reach).await;
-            let Some(entry) = related.entries.get_mut(at) else { continue };
-            match indexed {
-                Ok(project) => entry.project = Some(project),
-                Err(e) => entry.note = Some(short(&format!("{e:#}"))),
-            }
-            write_json(&file, &related)?;
+            Related::change(&file, |related| related.keep(library, &indexed))?;
         }
-        related.complete = true;
-        write_json(&file, &related)?;
-        let ready: Vec<&str> = related.entries.iter().filter_map(|e| e.project.as_deref()).collect();
-        let mut out = format!("Related library projects: {}\n", if ready.is_empty() { "none".to_string() } else { ready.join(", ") });
+        let related = Related::change(&file, |related| related.complete = true)?;
+        Ok(report(&related, &problems))
+    }
+}
+
+/// What the job tells.
+fn report(related: &Related, problems: &[String]) -> String {
+    let mut out = String::new();
+    for (what, entries) in [("Library projects that others bring", &related.brought), ("Related library projects", &related.entries)] {
+        let ready: Vec<&str> = entries.iter().filter_map(|e| e.project.as_deref()).collect();
+        out += &format!("{what}: {}\n", if ready.is_empty() { "none".to_string() } else { ready.join(", ") });
         let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in related.entries.iter().filter(|e| e.project.is_none()) {
+        for entry in entries.iter().filter(|e| e.project.is_none()) {
             *skipped.entry(entry.note.as_deref().unwrap_or("unknown reason")).or_default() += 1;
         }
         for (why, count) in skipped {
-            out += &format!("Not indexed: {count} related libraries ({why})\n");
+            out += &format!("Not indexed: {count} libraries ({why})\n");
         }
-        for problem in problems {
-            out += &format!("Problem: {problem}\n");
-        }
-        Ok(out)
     }
+    for problem in related.problems.iter().chain(problems) {
+        out += &format!("Problem: {problem}\n");
+    }
+    out
 }
 
 #[cfg(test)]

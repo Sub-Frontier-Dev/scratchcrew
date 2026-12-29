@@ -7,6 +7,7 @@
 
 mod answer;
 pub mod asked;
+mod awaited;
 mod bring;
 mod brought;
 pub mod build_files;
@@ -38,6 +39,7 @@ pub mod session;
 pub mod source;
 pub mod spelled;
 pub mod takeover;
+mod types_in;
 mod written_names;
 
 use answer::{Made, Named, ToolAnswer};
@@ -65,6 +67,13 @@ use provider::{Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
+
+/// A library to index: its place in a list, and whether it is built again.
+struct Job {
+    at: usize,
+    library: Library,
+    again: bool,
+}
 /// Projects that one call of `list_projects` asks for: the most that the graph program gives.
 const PROJECT_PAGE: usize = 500;
 
@@ -94,8 +103,6 @@ struct Indexed {
     hits: Vec<Vec<usize>>,
     /// For each entry, whether the sources of its library lie on this computer.
     here: Vec<bool>,
-    /// The providers that failed.
-    problems: Vec<String>,
 }
 
 /// The libraries that a caller names for a build, besides the direct ones.
@@ -104,8 +111,6 @@ struct Extra<'a> {
     names: &'a [String],
     /// The one provider to ask for a library from its registry.
     only: Option<&'a str>,
-    /// Index them again if they are there. A lookup needs them only once, also when many workers ask at a time.
-    again: bool,
 }
 
 /// What a build of the index is asked for besides the direct libraries.
@@ -181,8 +186,8 @@ pub struct Indexer {
     pub cache: PathBuf,
     /// Folders with providers. A later folder wins.
     pub providers: Providers,
-    /// The scratchcrew program that indexes the related libraries in the background. None: no
-    /// job starts.
+    /// The scratchcrew program that indexes the brought and the related libraries in the background. None: no
+    /// job starts, and a lookup indexes the brought libraries itself.
     pub background: Option<PathBuf>,
     /// How long a lookup waits for all indexes that it needs before it answers. None: wait until they are
     /// done. An index goes on after an answer only in a process that keeps running, such as
@@ -300,7 +305,7 @@ impl Indexer {
         let cache = scratchcrew_base::paths::cache_dir()?;
         let tool = program::locate(&home);
         // Only the real program, never a test program that links this library.
-        let background = scratchcrew_base::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew") && (related::most() > 0 || most_docs() > 0));
+        let background = scratchcrew_base::procs::own_program().ok().filter(|p| p.file_name().is_some_and(|n| n == "scratchcrew"));
         // In the sandbox the providers are in it already. The runner says so, not a variable of the
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(scratchcrew_sandbox::sandbox_run::IN_SANDBOX).is_none();
@@ -695,19 +700,7 @@ impl Indexer {
     /// As `build`, with only the provider named `only` asked for a library from its registry.
     pub async fn build_from(self: &Arc<Self>, tree: &Path, wanted: &[String], only: Option<&str>, build_in: Option<&Path>) -> Result<Catalog> {
         let _alone = self.hold_tree(tree).await?;
-        self.build_held(tree, Extra { names: wanted, only, again: true }, build_in).await
-    }
-
-    /// The list of `tree` with the libraries of these projects, which are indexed if they are not there.
-    async fn build_missing(self: &Arc<Self>, tree: &Path, projects: &[String]) -> Result<Catalog> {
-        let _alone = self.hold_tree(tree).await?;
-        // The build that this one waited for can have indexed them.
-        if let Some(catalog) = self.catalog(tree)
-            && projects.iter().all(|project| catalog.libraries.iter().any(|entry| entry.project.as_ref() == Some(project)))
-        {
-            return Ok(catalog);
-        }
-        self.build_held(tree, Extra { names: projects, only: None, again: false }, None).await
+        self.build_held(tree, Extra { names: wanted, only }, build_in).await
     }
 
     /// As `build_from`, for a caller that holds the build lock of the work tree.
@@ -727,19 +720,19 @@ impl Indexer {
         let made_from = MadeFrom::of(tree, &libraries, uses);
         let (managed, names) = (managed(&libraries), unlisted(&libraries));
         let (fetched, registry) = self.fetch_wanted(tree, &mut libraries, wanted.names, wanted.only, &managed).await?;
-        let old = self.catalog(tree);
+        let old = self.recorded(tree);
         let first_project = takeover::first_project(old.as_ref(), &graph);
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
         let known = Known::with(lent.iter().flatten().filter_map(|entry| entry.project.clone()).collect());
         let asks = Asks { wanted, fetched: &fetched, before: &before, known };
-        let Indexed { entries, hits, here, problems: failed } = self.index_libraries(tree, libraries, asks, build_in).await?;
+        let Indexed { entries, hits, here } = self.index_libraries(tree, libraries, asks).await?;
         let asked = asked::outcomes(wanted.names, &hits, &fetched, &entries, &here, registry);
         let mut entries = lent.into_iter().fold(entries, takeover::completed);
         // Libraries from a registry stay in the list until the build uses them.
         let now: BTreeSet<String> = entries.iter().filter_map(|e| e.project.clone()).collect();
         entries.extend(old.into_iter().filter(|e| e.resolved && e.project.as_ref().is_some_and(|p| !now.contains(p))));
-        let fresh = self.fresh(tree, self.catalog(tree).map(|c| c.libraries).as_deref(), &entries);
+        let fresh = self.fresh(tree, self.recorded(tree).map(|c| c.libraries).as_deref(), &entries);
         let catalog = Catalog {
             root: tree.to_path_buf(),
             project: graph.project,
@@ -747,7 +740,7 @@ impl Indexer {
             lender: graph.lender,
             first_project,
             libraries: entries,
-            problems: [problems, failed].concat(),
+            problems,
             managed: managed.into_iter().collect(),
             names,
             build_files,
@@ -761,8 +754,7 @@ impl Indexer {
         };
         write_json(&self.list_file(tree), &catalog)?;
         let catalog = self.with_related(catalog);
-        self.start_related(&catalog);
-        self.start_docs(&catalog);
+        self.start_jobs(&catalog);
         // The job above has the direct libraries only.
         for (name, at) in wanted.names.iter().zip(&hits) {
             if !at.iter().any(|at| catalog.libraries.get(*at).is_some_and(|e| e.direct)) {
@@ -773,8 +765,8 @@ impl Indexer {
     }
 
     /// Index the libraries of a build that count: the direct and the standard ones, those that the last
-    /// index had, those that `wanted` names, and those that a direct one without code brings.
-    async fn index_libraries(self: &Arc<Self>, tree: &Path, libraries: Vec<Library>, asks: Asks<'_>, build_in: Option<&Path>) -> Result<Indexed> {
+    /// index had, and those that `wanted` names. The job in the background adds more.
+    async fn index_libraries(self: &Arc<Self>, tree: &Path, libraries: Vec<Library>, asks: Asks<'_>) -> Result<Indexed> {
         let fetched_any: BTreeSet<&String> = asks.fetched.iter().flatten().collect();
         let libraries: Vec<Library> = libraries.into_iter().filter(Library::is_library).collect();
         let mut hits: Vec<Vec<usize>> = vec![Vec::new(); asks.wanted.names.len()];
@@ -790,16 +782,46 @@ impl Indexer {
             }
             if (asked || library.direct || library.standard || asks.before.contains(&project)) && entry_of(library).note.is_none() {
                 // A library from a registry does not change, so a done copy stays.
-                jobs.push(brought::Job { at, again: asked && asks.wanted.again && !fetched_any.contains(&project) });
+                jobs.push(Job { at, library: library.clone(), again: asked && !fetched_any.contains(&project) });
             }
         }
-        let entries = libraries.iter().map(entry_of).collect();
-        let (known, reach) = (Arc::new(asks.known), Arc::new(self.reach_for(tree).await?));
-        let mut listed = brought::Listed { libraries, entries, known, reach };
-        self.index_each(tree, &mut listed, jobs).await?;
-        let problems = self.bring_used(tree, build_in, &mut listed).await?;
-        let here = listed.libraries.iter().map(|library| library.source.as_ref().is_some_and(|source| source.exists())).collect();
-        Ok(Indexed { entries: listed.entries, hits, here, problems })
+        let mut entries: Vec<Entry> = libraries.iter().map(entry_of).collect();
+        for (at, indexed) in self.index_each(tree, jobs, asks.known, |_, _| Ok(())).await? {
+            if let Some(entry) = entries.get_mut(at) {
+                related::note_result(entry, &indexed);
+            }
+        }
+        let here = libraries.iter().map(|library| library.source.as_ref().is_some_and(|source| source.exists())).collect();
+        Ok(Indexed { entries, hits, here })
+    }
+
+    /// Index these libraries in their order, several at once. `done` gets each result at once.
+    async fn index_each(
+        self: &Arc<Self>,
+        tree: &Path,
+        jobs: Vec<Job>,
+        known: Known,
+        done: impl Fn(&Library, &Result<String>) -> Result<()>,
+    ) -> Result<Vec<(usize, Result<String>)>> {
+        let (known, reach) = (Arc::new(known), Arc::new(self.reach_for(tree).await?));
+        let mut running = tokio::task::JoinSet::new();
+        let mut results = Vec::new();
+        let mut jobs = jobs.into_iter();
+        loop {
+            for Job { at, library, again } in jobs.by_ref().take(AT_ONCE - running.len()) {
+                let (me, known, tree, reach) = (self.clone(), known.clone(), tree.to_path_buf(), reach.clone());
+                running.spawn(async move {
+                    let indexed = me.index_library(&tree, &library, &known, again, &reach).await;
+                    (at, library, indexed)
+                });
+            }
+            let Some(finished) = running.join_next().await else { break };
+            let (at, library, indexed) = finished?;
+            done(&library, &indexed)?;
+            results.push((at, indexed));
+        }
+        results.sort_by_key(|(at, _)| *at);
+        Ok(results)
     }
 
     /// The library projects of `now` that are new. With an earlier list of the same work tree, these

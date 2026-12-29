@@ -19,7 +19,7 @@ use super::provider::Library;
 
 pub(super) const ALWAYS_OUT: [&str; 3] = [".git", "node_modules", "__pycache__"];
 
-fn wanted_name(library: &Library, name: &str) -> bool {
+pub(super) fn wanted_name(library: &Library, name: &str) -> bool {
     library.include.is_empty() || library.include.iter().any(|end| name.ends_with(end.as_str()))
 }
 

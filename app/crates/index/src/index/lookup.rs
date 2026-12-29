@@ -4,7 +4,7 @@
 //! and asks each project.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -12,7 +12,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::provider::Library;
-use super::short;
 
 use super::{AT_ONCE, Catalog, Entry, Indexer, names};
 
@@ -258,6 +257,9 @@ impl Found {
 
 /// The answer of a lookup that found no definition: the files with the text of the name, if there are some.
 fn only_text_found(name: &str, filled: &str, files: &str, projects: usize) -> String {
+    if files.is_empty() && !filled.is_empty() {
+        return format!("Code lookup \"{name}\": {filled}No text in the {projects} projects that are indexed has it either.\n");
+    }
     if files.is_empty() {
         return format!(
             "Code lookup \"{name}\": no definition and no text in the {projects} projects of this repository. The name is wrong, or its library is not indexed. Index it with code_index and the library name.\n"
@@ -337,11 +339,11 @@ impl Indexer {
         if found.iter().all(|(_, _, row)| row.name != name && row.name != plain)
             && let [catalog] = catalogs
         {
-            let (new, note) = self.index_holders(&catalog.root, &scopes, plain, &mut None).await;
-            indexed_note = note;
-            if !new.is_empty() {
+            let gained = self.index_holders(catalog, &scopes, plain, &mut None).await;
+            indexed_note = gained.note();
+            if !gained.scopes.is_empty() {
                 let first = scopes.len();
-                scopes.extend(new);
+                scopes.extend(gained.scopes);
                 let (more, more_cut) = self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await;
                 found.extend(more.into_iter().map(|(q, at, row)| (q, at + first, row)));
                 is_cut |= more_cut;
@@ -455,44 +457,6 @@ pub(super) fn text_files(answer: &Value) -> Vec<String> {
 }
 
 impl Indexer {
-    /// The libraries of the build of `tree` that no project of `scopes` covers and that hold a
-    /// file named `name`, indexed now, as scopes to search. The one rule of `code_find` and
-    /// `code_lookup` for a name in a library that is not in the index yet. `known` keeps the
-    /// libraries of the build for the next name. With `answer_within`, a job that takes longer
-    /// goes on after the answer, and the note says so.
-    pub(crate) async fn index_holders(self: &Arc<Self>, tree: &Path, scopes: &[Scope], name: &str, known: &mut Option<Vec<Library>>) -> (Vec<Scope>, Option<String>) {
-        if known.is_none() {
-            *known = Some(self.libraries(tree, None).await.0);
-        }
-        let holders: Vec<Library> = known.iter().flatten().filter(|l| !scopes.iter().any(|s| s.project == l.project())).filter(|l| holds(l, name)).take(2).cloned().collect();
-        if holders.is_empty() {
-            return (Vec::new(), None);
-        }
-        let asked: Vec<String> = holders.iter().map(Library::project).collect();
-        let (me, at, wanted) = (self.clone(), tree.to_path_buf(), asked.clone());
-        let job = tokio::spawn(async move { me.build_missing(&at, &wanted).await });
-        let built = match self.time_left() {
-            Some(limit) => match tokio::time::timeout(limit, job).await {
-                Ok(done) => done,
-                Err(_) => {
-                    let note = format!("The library {} holds a file named {name} and is being indexed now. Look the name up again in a few minutes.", asked.join(", "));
-                    return (Vec::new(), Some(note));
-                }
-            },
-            None => job.await,
-        };
-        match built {
-            Ok(Ok(catalog)) => {
-                let new = self::scopes(&[catalog]).into_iter().filter(|s| asked.contains(&s.project)).map(|s| Scope { rank: 0, ..s }).collect();
-                (new, Some(format!("indexed the library {} for this name.", asked.join(", "))))
-            }
-            Ok(Err(e)) => (Vec::new(), Some(format!("the library {} holds a file named {name}, but its index failed: {}", asked.join(", "), short(&format!("{e:#}"))))),
-            Err(e) => (Vec::new(), Some(format!("the index of {} stopped: {e}", asked.join(", ")))),
-        }
-    }
-}
-
-impl Indexer {
     /// Where the names are defined, in the repository and in its libraries. Only types and annotations
     /// count, because only they need an import. A name in small letters is a function or a common word
     /// such as "get", and the answer would list many places that do not help.
@@ -501,7 +465,7 @@ impl Indexer {
         if let Some(lender) = &catalog.lender
             && self.reads_lender(&catalog).await
         {
-            let found = self.find_in(tree, &catalog, names).await;
+            let found = self.find_in(&catalog, names).await;
             if let (true, Ok(found)) = (self.borrows(&catalog), super::takeover::mapped(&found, lender, tree)) {
                 return Ok(found);
             }
@@ -515,23 +479,27 @@ impl Indexer {
             }
             Err(e) => return Err(e),
         };
-        Ok(self.find_in(tree, &catalog, names).await)
+        Ok(self.find_in(&catalog, names).await)
     }
 
-    async fn find_in(self: &Arc<Self>, tree: &Path, catalog: &Catalog, names: &[String]) -> String {
+    async fn find_in(self: &Arc<Self>, catalog: &Catalog, names: &[String]) -> String {
         let mut scopes = scopes(std::slice::from_ref(catalog));
         let mut others: Option<Vec<Library>> = None;
         let mut out = String::new();
         for name in &type_names(names) {
+            let mut open_note = None;
             let mut lines = self.search(&scopes, name).await;
             if lines.is_empty() {
-                let (new, _) = self.index_holders(tree, &scopes, name, &mut others).await;
-                lines = self.search(&new, name).await;
-                scopes.extend(new);
+                let gained = self.index_holders(catalog, &scopes, name, &mut others).await;
+                lines = self.search(&gained.scopes, name).await;
+                open_note = gained.note().filter(|_| gained.is_open);
+                scopes.extend(gained.scopes);
             }
             if !lines.is_empty() {
                 out += &format!("Code index: \"{name}\" is defined here, the direct libraries first. Import it as shown.\n");
                 out += &lines.iter().take(4).map(String::as_str).collect::<String>();
+            } else if let Some(note) = open_note {
+                out += &format!("Code index: no project of the index defines a type \"{name}\" yet. {note}\n");
             } else {
                 out += &format!("Code index: no project of the index defines a type \"{name}\". The name is wrong, or the library that has it is not indexed.\n");
             }
@@ -560,44 +528,9 @@ pub(super) fn type_names(names: &[String]) -> Vec<String> {
     names.iter().filter_map(|n| plain_name(n)).map(|n| names::stem(&n).to_string()).filter(valid).collect()
 }
 
-const MOST_HELD: u64 = 64 * 1024 * 1024;
-
-/// True if the sources or the compiled files of a library have a type of this name. A provider
-/// names one file, or a list of files in JSON. In an archive, a type is in a file of its own name
-/// in some languages. Another compiled file, such as a library of .NET, keeps the names of its
-/// types as plain text, so the name must appear there as a whole word.
-fn holds(library: &Library, name: &str) -> bool {
-    let files: Vec<PathBuf> = match (&library.source, &library.fetch) {
-        (Some(source), _) => vec![source.clone()],
-        (None, Some(fetch)) => serde_json::from_str(fetch).unwrap_or_else(|_| vec![PathBuf::from(fetch)]),
-        (None, None) => Vec::new(),
-    };
-    files.iter().filter(|f| f.is_file()).any(|file| in_archive(file, name).unwrap_or_else(|| in_text(file, name)))
-}
-
-/// Whether an archive has a file of this name, or None for a file that is no archive.
-fn in_archive(file: &Path, name: &str) -> Option<bool> {
-    let zip = zip::ZipArchive::new(std::fs::File::open(file).ok()?).ok()?;
-    let mut entries = zip.file_names().filter_map(Result::ok);
-    Some(entries.any(|entry| entry.rsplit('/').next().and_then(|leaf| leaf.split_once('.')).is_some_and(|(stem, _)| stem == name)))
-}
-
-/// Whether a file has the name as a whole word: no letter, digit or `_` right before or after it.
-fn in_text(file: &Path, name: &str) -> bool {
-    let mut bytes = Vec::new();
-    let Ok(read) = std::fs::File::open(file) else { return false };
-    if std::io::Read::read_to_end(&mut std::io::Read::take(read, MOST_HELD), &mut bytes).is_err() || name.is_empty() {
-        return false;
-    }
-    let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
-    let needle = name.as_bytes();
-    bytes.windows(needle.len()).enumerate().any(|(at, window)| window == needle && !word(at.checked_sub(1).and_then(|b| bytes.get(b))) && !word(bytes.get(at + needle.len())))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scratchcrew_testing::Folder;
 
     #[test]
     fn the_version_of_the_build_comes_before_another_version_from_a_registry() {
@@ -617,28 +550,6 @@ mod tests {
         assert!(at("lib-nuget-Newtonsoft.Json-13.0.4") < at("lib-nuget-Newtonsoft.Json-12.0.3"), "{order:?}");
         // A library from a registry that the build has in no version keeps its place with the direct ones.
         assert!(at("lib-nuget-Polly-8.0.0") < at("repo"), "{order:?}");
-    }
-
-    #[test]
-    fn a_library_of_several_compiled_files_holds_the_types_that_they_name() {
-        let dir = Folder::new("scratchcrew-holds");
-        // A compiled library that keeps its names as plain text, as .NET does, and a jar.
-        let dll = dir.join("Polly.Core.dll");
-        std::fs::write(&dll, b"MZ\0\0<Module>\0Polly\0ResiliencePipelineBuilder\0RetryStrategyOptions`1\0").unwrap();
-        let jar = dir.join("lib.jar");
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
-        zip.start_file("io/demo/Widget.class", zip::write::SimpleFileOptions::default()).unwrap();
-        zip.finish().unwrap();
-        let fetch = serde_json::to_string(&[&dll, &jar]).unwrap();
-        let library = Library { fetch: Some(fetch), ..Library::default() };
-        for name in ["ResiliencePipelineBuilder", "RetryStrategyOptions", "Widget"] {
-            assert!(holds(&library, name), "{name}");
-        }
-        for name in ["Resilience", "PipelineBuilder", "Gadget"] {
-            assert!(!holds(&library, name), "{name} is only a part of a name, or no name");
-        }
-        // One archive as the fetch key, as a provider of Java gives it.
-        assert!(holds(&Library { fetch: Some(jar.display().to_string()), ..Library::default() }, "Widget"));
     }
 
     #[test]

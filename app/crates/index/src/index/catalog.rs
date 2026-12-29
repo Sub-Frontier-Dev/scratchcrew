@@ -7,12 +7,15 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::brought::is_beyond;
 use super::made_from::MadeFrom;
 use super::provider::OtherBuild;
 
 const MOST_LISTED: usize = 30;
 /// The most libraries of another build that one text names.
 const MOST_OTHER: usize = 10;
+/// How many libraries a sentence names that the index does not hold yet.
+const MOST_NAMED: usize = 5;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Entry {
@@ -117,8 +120,28 @@ pub struct Catalog {
     /// The job for the related libraries has not finished.
     #[serde(skip)]
     pub related_pending: bool,
+    /// That job has not found all libraries yet that count as direct ones.
+    #[serde(skip)]
+    pub brought_pending: bool,
+    /// The providers that failed in that job.
+    #[serde(skip)]
+    pub job_problems: Vec<String>,
+    /// The file of that job (`related::Related`). None for a list as it is on the disk.
+    #[serde(skip)]
+    pub related_file: Option<PathBuf>,
     #[serde(skip)]
     pub fresh: Vec<String>,
+}
+
+/// What a catalog can tell about the libraries that the job in the background still gets.
+enum Coming {
+    Named {
+        shown: String,
+        more: String,
+    },
+    /// The job does not know them yet.
+    Unnamed,
+    None,
 }
 
 impl Catalog {
@@ -143,14 +166,43 @@ impl Catalog {
             self.libraries.iter().chain(&self.related).any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version))
         };
         // The project does not name a brought library, so nobody looks for one that has no code either.
-        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !(e.without_code && e.is_brought()) && !held(e))
+        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !(e.without_code && e.is_brought()) && !self.is_coming(e) && !held(e))
+    }
+
+    /// The job in the background has not reached this library yet.
+    fn is_coming(&self, entry: &Entry) -> bool {
+        self.brought_pending && entry.is_brought() && entry.project.is_none() && entry.note.is_none()
+    }
+
+    /// The libraries that are still on their way into the index.
+    fn coming(catalogs: &[Catalog]) -> Coming {
+        let pending: Vec<&Catalog> = catalogs.iter().filter(|catalog| catalog.brought_pending).collect();
+        let names: BTreeSet<&str> = pending.iter().flat_map(|c| c.libraries.iter().filter(|e| c.is_coming(e))).map(|e| e.name.as_str()).collect();
+        if names.is_empty() {
+            return if pending.is_empty() { Coming::None } else { Coming::Unnamed };
+        }
+        let more = names.len().saturating_sub(MOST_NAMED);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        Coming::Named { shown: names.into_iter().take(MOST_NAMED).collect::<Vec<_>>().join(", "), more }
     }
 
     /// The sentence for an answer that does not cover all libraries of these catalogs. Another definition of the
     /// name does not tell an agent that the one it looks for is in a library that nobody searched.
     pub(super) fn not_searched(catalogs: &[Catalog], texts: &Parts) -> Option<String> {
         let left: BTreeSet<_> = catalogs.iter().flat_map(Catalog::gaps).filter(|e| !e.without_code).map(|e| (&e.ecosystem, &e.name, &e.version)).collect();
-        (!left.is_empty()).then(|| texts.say("catalog-not-searched", &[("COUNT", &left.len())]) + "\n")
+        let coming = match Catalog::coming(catalogs) {
+            Coming::Named { shown, more } => Some(texts.say("catalog-not-searched-yet", &[("SHOWN", &shown), ("MORE", &more)])),
+            Coming::Unnamed => Some(texts.say("catalog-not-searched-unnamed", &[])),
+            Coming::None => None,
+        };
+        let count = [("COUNT", &left.len() as &dyn std::fmt::Display)];
+        let left = match scratchcrew_web::reach::for_child() {
+            _ if left.is_empty() => None,
+            Some(_) => Some(texts.say("catalog-not-searched-closed", &count)),
+            None => Some(texts.say("catalog-not-searched", &count)),
+        };
+        let said: Vec<String> = [coming, left].into_iter().flatten().map(|sentence| sentence + "\n").collect();
+        (!said.is_empty()).then(|| said.concat())
     }
 
     /// The sentence for the libraries that have the version of another build. `counts` tells which of them the
@@ -178,14 +230,14 @@ impl Catalog {
 
     fn gaps_text(&self, texts: &Parts) -> String {
         let mut out = Catalog::other_builds(std::slice::from_ref(self), |entry| entry.direct, texts).unwrap_or_default();
-        let missing: Vec<&Entry> = self.gaps().filter(|e| e.direct).collect();
+        let missing: Vec<&Entry> = self.gaps().filter(|e| e.direct && !is_beyond(e)).collect();
         for entry in missing.iter().take(15) {
             out += &(texts.say("catalog-not-indexed", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("YET", &entry.note.as_deref().unwrap_or("not built yet"))]) + "\n");
         }
         if missing.len() > 15 {
             out += &(texts.say("catalog-not-indexed-more-libraries", &[("MISSING", &(missing.len() - 15))]) + "\n");
         }
-        for problem in &self.problems {
+        for problem in self.problems.iter().chain(&self.job_problems) {
             out += &format!("Problem: {problem}\n");
         }
         out
@@ -212,8 +264,13 @@ impl Catalog {
         if !ready.is_empty() || !near.is_empty() {
             out += &(texts.say("catalog-if-you-do-not-know", &[]) + "\n");
         }
+        match Catalog::coming(std::slice::from_ref(self)) {
+            Coming::Named { shown, more } => out += &(texts.say("catalog-on-their-way", &[("SHOWN", &shown), ("MORE", &more)]) + "\n"),
+            Coming::Unnamed => out += &(texts.say("catalog-on-their-way-unnamed", &[]) + "\n"),
+            Coming::None => {}
+        }
         out += &self.gaps_text(texts);
-        let other = self.gaps().filter(|e| !e.direct).count();
+        let other = self.gaps().filter(|e| !e.direct || is_beyond(e)).count();
         if other > 0 {
             out += &(texts.say("catalog-libraries-that-other-libraries-use", &[("OTHER", &other)]) + "\n");
         }

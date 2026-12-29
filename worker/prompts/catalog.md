@@ -21,6 +21,16 @@ Look up every name from a library in these projects before you use it. Do not wr
 Projects of related libraries (other modules of your libraries, and the libraries that they use): {SHOWN}{MORE}
 <!-- part catalog-more-related-libraries-are-being -->
 More related libraries are being indexed in the background.
+<!-- part catalog-on-their-way -->
+On their way into the index: {SHOWN}{MORE}. A lookup of a name in one of them waits for that library.
+<!-- part catalog-on-their-way-unnamed -->
+A job in the background still looks for more libraries of this project. A lookup waits for the library that it needs.
+<!-- part catalog-not-searched-yet -->
+This answer does not cover libraries that are still on their way into the index: {SHOWN}{MORE}. Look the name up again in a minute to search them too.
+<!-- part catalog-not-searched-unnamed -->
+A job in the background still looks for more libraries of this project, and this answer does not cover them. Look the name up again in a minute.
+<!-- part catalog-not-searched-closed -->
+{COUNT} libraries of the build are not in the index, so this answer does not cover them. The way to the web is closed now, so nothing can download their sources.
 <!-- part catalog-if-you-do-not-know -->
 If you do not know the project of a name, call code_lookup with the name. It searches all of these projects at once.
 <!-- part catalog-libraries-that-other-libraries-use -->

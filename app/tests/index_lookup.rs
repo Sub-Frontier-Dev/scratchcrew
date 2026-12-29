@@ -150,7 +150,7 @@ async fn a_lookup_that_waits_too_long_says_so_and_the_next_one_finds_the_name() 
     bed.home.file("graph/slow", "");
     let indexer = bed.indexer(Some(Duration::from_millis(600)));
     let said = bed.lookup(&indexer, "Deep").await;
-    assert!(said.contains("The library lib-x-deep-1 holds a file named Deep and is being indexed now."), "{said}");
+    assert!(said.contains("The library lib-x-deep-1 can have the name Deep and is being indexed now"), "{said}");
     assert!(said.contains("TestDeep"), "the names that are there stay in the answer: {said}");
     std::fs::remove_file(bed.home.join("graph/slow")).unwrap();
     let said = bed.lookup(&bed.indexer(None), "Deep").await;
@@ -166,8 +166,8 @@ async fn all_waits_of_a_lookup_share_one_limit() {
     patient.build(&bed.tree.0, &[], None).await.unwrap();
     let worker = bed.worker(&patient, "one").await;
     std::fs::write(worker.join("New.x"), "class New").unwrap();
-    // Each build takes at least 1.5 s now: one of the graph for the lookup, then one of the graph and one of the library.
+    // Each build takes at least 1.5 s now: one of the graph for the lookup, then one of the library.
     bed.home.file("graph/slow", "");
-    let said = bed.lookup_from(&worker, &bed.indexer(Some(Duration::from_secs(4))), "Deep").await;
+    let said = bed.lookup_from(&worker, &bed.indexer(Some(Duration::from_millis(2500))), "Deep").await;
     assert!(said.contains("is being indexed now"), "{said}");
 }

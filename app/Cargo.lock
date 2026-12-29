@@ -2847,6 +2847,7 @@ dependencies = [
  "anyhow",
  "crewhand-protocol",
  "libc",
+ "memchr",
  "regex",
  "reqwest",
  "ring",

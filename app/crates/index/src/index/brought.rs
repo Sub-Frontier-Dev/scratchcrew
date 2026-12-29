@@ -1,8 +1,9 @@
 //! The libraries that a library without code brings, such as the parts of a starter or of a metapackage. This
 //! module owns the rule: if the project names a library that holds no code, it uses the code of the libraries
-//! behind it, so these count as direct ones too. The index sees what holds no code, or the provider says it.
+//! behind it, so these count as direct ones too. The index sees what holds no code, or the provider says it. The
+//! job in the background (`super::related`) indexes them, and the list of a work tree gets them from its file.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,12 +13,13 @@ use serde_json::json;
 
 use super::known::Known;
 use super::provider::{self, Library, Program};
-use super::related::in_turn;
-use super::{AT_ONCE, Entry, Indexer, copy, entry_of, short};
+use super::related::{Related, in_turn, is_of, library_of, note_result};
+use super::{AT_ONCE, Catalog, Entry, Indexer, Job, entry_of, short};
 
-/// How many libraries come into the index at most because of this rule. A build waits for them. The job for
-/// related libraries gets the next ones. Libraries without code cost nothing, so they do not count.
+/// How many libraries come into the index of a project by itself because of this rule.
 const MOST: usize = 120;
+/// The note of a library that is one too many. It waits for a lookup of a name in it.
+const BEYOND: &str = "a lookup of a name in it adds it to the index";
 
 /// The kinds of the graph program that are no code of a library that a project could call. A kind that is not in
 /// this list counts as code.
@@ -41,6 +43,11 @@ impl Schema {
     }
 }
 
+/// True for a library that the index takes only if a lookup needs it.
+pub(super) fn is_beyond(entry: &Entry) -> bool {
+    entry.note.as_deref() == Some(BEYOND)
+}
+
 /// A library had no file that the index takes.
 #[derive(Debug)]
 pub(super) struct NoSources;
@@ -53,107 +60,123 @@ impl std::fmt::Display for NoSources {
 
 impl std::error::Error for NoSources {}
 
-/// A library to index: its place in the list, and whether it is built again.
-pub(super) struct Job {
-    pub(super) at: usize,
-    pub(super) again: bool,
-}
-
 /// The libraries of a work tree, each with its entry.
-pub(super) struct Listed {
-    pub(super) libraries: Vec<Library>,
-    pub(super) entries: Vec<Entry>,
-    pub(super) known: Arc<Known>,
-    pub(super) reach: Arc<copy::Reach>,
+struct Listed {
+    libraries: Vec<Library>,
+    entries: Vec<Entry>,
+    /// The places of those that the job added.
+    added: BTreeSet<usize>,
 }
 
 impl Listed {
-    /// Adds the libraries that `owner` libraries use, and gives the jobs for those that the index lacks.
-    fn add(&mut self, found: Vec<Library>, left: &mut usize) -> Vec<Job> {
-        let mut jobs = Vec::new();
+    /// Adds the libraries that others use as direct ones, and gives the places of those that are new.
+    fn add(&mut self, found: Vec<Library>, left: &mut usize) -> Vec<usize> {
+        let mut new = Vec::new();
         for library in in_turn(found) {
-            if *left == 0 {
-                break;
+            let mut entry = Entry { direct: true, ..entry_of(&library) };
+            // Those that nobody can index take no place.
+            if entry.note.is_none() {
+                match left.checked_sub(1) {
+                    Some(less) => *left = less,
+                    None => entry.note = Some(BEYOND.into()),
+                }
             }
-            let project = library.project();
-            let at = match self.libraries.iter().position(|known| known.project() == project) {
-                Some(at) if self.entries.get(at).is_none_or(|entry| entry.direct) => continue,
-                Some(at) => {
-                    // The provider can have got the sources after it gave the list.
-                    if let (Some(known), Some(entry)) = (self.libraries.get_mut(at), self.entries.get_mut(at))
-                        && entry.note.is_some()
-                    {
-                        (*entry, *known) = (entry_of(&library), library.clone());
-                    }
-                    at
+            let at = match self.entries.iter().position(|known| is_of(known, &library)) {
+                Some(at) if self.entries.get(at).is_none_or(|known| known.direct) => {
+                    *left += usize::from(entry.note.is_none());
+                    continue;
                 }
-                None => {
-                    self.entries.push(entry_of(&library));
-                    self.libraries.push(library.clone());
-                    self.entries.len() - 1
-                }
+                Some(at) => at,
+                None => self.entries.len(),
             };
-            let Some(entry) = self.entries.get_mut(at) else { continue };
-            (entry.direct, entry.near) = (true, library.near);
-            if entry.project.is_none() && entry.note.is_none() {
-                *left -= 1;
-                jobs.push(Job { at, again: false });
+            new.push(at);
+            self.added.insert(at);
+            match (self.entries.get_mut(at), self.libraries.get_mut(at)) {
+                // The provider can have got the sources after it gave the list.
+                (Some(known), Some(of_known)) => (*known, *of_known) = (entry, library),
+                _ => {
+                    self.entries.push(entry);
+                    self.libraries.push(library);
+                }
             }
         }
-        jobs
+        new
     }
 
     fn library(&self, at: usize) -> Option<&Library> {
         self.libraries.get(at)
     }
+
+    fn brought(&self) -> impl Iterator<Item = (&Entry, &Library)> {
+        self.added.iter().filter_map(|at| Some((self.entries.get(*at)?, self.libraries.get(*at)?)))
+    }
+
+    /// Writes the libraries that count as direct ones now. What an earlier job indexed stays until this one is done.
+    fn write(&self, file: &Path, problems: &[String], is_complete: bool) -> Result<()> {
+        Related::change(file, |related| {
+            let done = |entry: &Entry| related.brought.iter().find(|old| is_same(old, entry)).and_then(|old| old.project.clone());
+            let now: Vec<Entry> = self.brought().map(|(entry, _)| Entry { project: entry.project.clone().or_else(|| done(entry)), ..entry.clone() }).collect();
+            let is_named = |entry: &Entry| self.brought().any(|(_, library)| is_of(entry, library));
+            let earlier: Vec<Entry> = related.brought.drain(..).filter(|entry| !is_complete && entry.project.is_some() && !is_named(entry)).collect();
+            related.brought = now.into_iter().chain(earlier).collect();
+            let waits = |entry: &Entry| entry.project.is_none() && (entry.note.is_none() || is_beyond(entry));
+            related.waiting = self.brought().filter(|(entry, _)| waits(entry)).map(|(_, library)| library.clone()).collect();
+            related.problems = problems.to_vec();
+            related.brought_complete = is_complete;
+        })?;
+        Ok(())
+    }
 }
 
 impl Indexer {
-    /// Index these libraries, several at once.
-    pub(super) async fn index_each(self: &Arc<Self>, tree: &Path, listed: &mut Listed, jobs: Vec<Job>) -> Result<()> {
-        let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
-        let mut running = tokio::task::JoinSet::new();
-        for Job { at, again } in jobs {
-            let Some(library) = listed.library(at).cloned() else { continue };
-            let (me, known, limit, tree, reach) = (self.clone(), listed.known.clone(), limit.clone(), tree.to_path_buf(), listed.reach.clone());
-            running.spawn(async move {
-                let _turn = limit.acquire().await;
-                (at, me.index_library(&tree, &library, &known, again, &reach).await)
-            });
-        }
-        while let Some(finished) = running.join_next().await {
-            let (at, result) = finished?;
-            let Some(entry) = listed.entries.get_mut(at) else { continue };
-            match result {
-                Ok(project) => entry.project = Some(project),
-                Err(e) => {
-                    entry.note = Some(short(&format!("{e:#}")));
-                    if let Some(library) = listed.libraries.get_mut(at) {
-                        library.without_code |= e.is::<NoSources>();
-                        entry.without_code = library.without_code;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Index what the direct libraries without code bring, over several levels. Gives the providers that failed.
-    pub(super) async fn bring_used(self: &Arc<Self>, tree: &Path, build_in: Option<&Path>, listed: &mut Listed) -> Result<Vec<String>> {
+    /// Index what the direct libraries of `list` without code bring, over several levels, and keep it in `file`.
+    pub(super) async fn index_brought(self: &Arc<Self>, tree: &Path, list: &Catalog, file: &Path) -> Result<()> {
+        // The job may run the build tool if the list was made with it.
+        let build_in = list.build_tool.then_some(tree).filter(|folder| super::build_allowed() && self.may_build_in(folder));
+        let mut listed = self.with_code_of(tree, list).await;
         let (mut looked, mut left, mut problems) = (HashSet::new(), MOST, Vec::new());
-        while left > 0 {
-            let new: Vec<usize> =
-                (0..listed.entries.len()).filter(|at| listed.entries.get(*at).is_some_and(|e| e.direct && !e.standard && !e.resolved) && looked.insert(*at)).collect();
-            let owners = self.without_code(listed, new).await?;
+        Related::change(file, |related| {
+            (related.build_tool, related.web_closed) = (build_in.is_some(), scratchcrew_web::reach::for_child().is_some());
+            (related.complete, related.brought_complete, related.failed) = (false, false, None);
+        })?;
+        loop {
+            let is_owner = |entry: &Entry| entry.direct && !entry.standard && !entry.resolved;
+            let new: Vec<usize> = (0..listed.entries.len()).filter(|at| listed.entries.get(*at).is_some_and(is_owner) && looked.insert(*at)).collect();
+            let owners = self.without_code(&listed, new).await?;
             if owners.is_empty() {
                 break;
             }
-            let found = self.used_by(tree, build_in, listed, &owners, &mut problems).await;
-            tell(listed, &owners, &found);
-            let jobs = listed.add(found, &mut left);
-            self.index_each(tree, listed, jobs).await?;
+            let found = self.used_by(tree, build_in, &listed, &owners, &mut problems).await;
+            let new = listed.add(found, &mut left);
+            listed.write(file, &problems, false)?;
+            self.index_new(tree, &mut listed, new, file).await?;
         }
-        Ok(problems)
+        listed.write(file, &problems, true)
+    }
+
+    /// The list of a work tree with what the providers know about each library. Another work tree can have lent one
+    /// that the providers do not list here.
+    async fn with_code_of(&self, tree: &Path, list: &Catalog) -> Listed {
+        let (known, _) = self.libraries(tree, None).await;
+        let programs = self.providers.find();
+        let of = |entry: &Entry| {
+            let provider = programs.iter().find(|program| program.name() == entry.provider).cloned();
+            known.iter().find(|library| is_of(entry, library)).cloned().unwrap_or_else(|| Library { provider, ..library_of(entry) })
+        };
+        Listed { libraries: list.libraries.iter().map(of).collect(), entries: list.libraries.clone(), added: BTreeSet::new() }
+    }
+
+    /// Index the libraries at these places, several at once.
+    async fn index_new(self: &Arc<Self>, tree: &Path, listed: &mut Listed, new: Vec<usize>, file: &Path) -> Result<()> {
+        let is_open = |at: &usize| listed.entries.get(*at).is_some_and(|entry| entry.note.is_none());
+        let jobs = new.into_iter().filter(is_open).filter_map(|at| Some(Job { at, library: listed.library(at)?.clone(), again: false })).collect();
+        let keep = |library: &Library, indexed: &Result<String>| Related::change(file, |related| related.keep(library, indexed)).map(drop);
+        for (at, indexed) in self.index_each(tree, jobs, Known::default(), keep).await? {
+            if let Some(entry) = listed.entries.get_mut(at) {
+                note_result(entry, &indexed);
+            }
+        }
+        Ok(())
     }
 
     /// Those of the libraries `at` that hold no code.
@@ -161,8 +184,9 @@ impl Indexer {
         let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
         let mut running = tokio::task::JoinSet::new();
         for at in at {
-            let is_told = listed.library(at).is_some_and(|library| library.without_code);
-            let project = listed.entries.get(at).and_then(|entry| entry.project.clone());
+            let entry = listed.entries.get(at);
+            let is_told = entry.is_some_and(|entry| entry.without_code);
+            let project = entry.and_then(|entry| entry.project.clone());
             let (me, limit) = (self.clone(), limit.clone());
             running.spawn(async move {
                 let _turn = limit.acquire().await;
@@ -204,16 +228,29 @@ impl Indexer {
     }
 }
 
-/// The note of a library without code names those that it brings, as an agent can ask for it by its name.
-fn tell(listed: &mut Listed, owners: &[usize], found: &[Library]) {
-    for at in owners {
-        let Some(entry) = listed.entries.get_mut(*at).filter(|entry| entry.project.is_none()) else { continue };
-        let mut used: Vec<&Library> = found.iter().filter(|library| library.near.as_ref() == Some(&entry.name)).collect();
+fn is_same(one: &Entry, other: &Entry) -> bool {
+    (&one.ecosystem, &one.name, &one.version) == (&other.ecosystem, &other.name, &other.version)
+}
+
+/// Adds the brought libraries to a list. The note of a library without code names those that it brings, as an agent
+/// can ask for one by its name.
+pub(super) fn add_to(catalog: &mut Catalog, brought: Vec<Entry>) {
+    for owner in catalog.libraries.iter_mut().filter(|entry| entry.direct && entry.without_code && entry.project.is_none()) {
+        let mut used: Vec<&Entry> = brought.iter().filter(|entry| entry.near.as_ref() == Some(&owner.name)).collect();
         // The note is short, so the ones with code come first.
-        used.sort_by_key(|library| library.without_code);
-        let used: Vec<&str> = used.into_iter().map(|library| library.name.as_str()).collect();
+        used.sort_by_key(|entry| entry.without_code);
+        let used: Vec<&str> = used.into_iter().map(|entry| entry.name.as_str()).collect();
         if !used.is_empty() {
-            entry.note = Some(short(&format!("it has no code for the index and brings other libraries, such as {}", used.join(", "))));
+            owner.note = Some(short(&format!("it has no code for the index and brings other libraries, such as {}", used.join(", "))));
+        }
+    }
+    for entry in brought {
+        match catalog.libraries.iter().position(|known| is_same(known, &entry)) {
+            Some(at) => match catalog.libraries.get_mut(at) {
+                Some(known) if !known.direct || known.is_brought() => *known = Entry { project: entry.project.clone().or(known.project.take()), ..entry },
+                Some(_) | None => {}
+            },
+            None => catalog.libraries.push(entry),
         }
     }
 }

@@ -7,7 +7,7 @@ dir=$(mktemp -d)
 [ -z "${KEEP:-}" ] || echo "kept: $dir"
 scratchcrew=${SCRATCHCREW_BIN:-$here/../../app/target/debug/scratchcrew}
 server="" runner="" port=""
-trap '[ -z "$runner" ] || kill "$runner" 2>/dev/null || true; [ -z "$server" ] || kill "$server"; [ -n "${KEEP:-}" ] || rm -rf "$dir"' EXIT
+trap '[ -z "$runner" ] || kill "$runner" 2>/dev/null || true; [ -z "$server" ] || kill "$server"; [ -n "${KEEP:-}" ] || remove_dir "$dir"' EXIT
 fail() { echo "FAIL: $1" >&2; exit 1; }
 [ -x "$scratchcrew" ] || fail "missing $scratchcrew. Run: cargo build in app"
 

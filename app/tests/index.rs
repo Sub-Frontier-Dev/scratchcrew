@@ -320,7 +320,7 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
     zip.finish().unwrap();
     // A library that other libraries use, so the first index leaves it out.
     let line = format!(r#"{{"ecosystem":"x","name":"deep","version":"1","direct":false,"source":"{}"}}"#, archive.display());
-    providers.program("x", &format!("#!/bin/sh\ncat <<'END'\n{line}\nEND\n"));
+    providers.program("x", &format!("#!/bin/sh\n[ $1 = list ] || exit 0\ncat <<'END'\n{line}\nEND\n"));
     let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
@@ -366,7 +366,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
 
     // The job indexes the related libraries that are not in the list yet.
     let said = indexer.index_related(&repo.0).await.unwrap();
-    assert_eq!(said, "Related library projects: lib-x-core-deployment-1, lib-x-core-spi-1\n");
+    assert_eq!(said, "Library projects that others bring: none\nRelated library projects: lib-x-core-deployment-1, lib-x-core-spi-1\n");
     let catalog = indexer.catalog(&repo.0).unwrap();
     let text = catalog.text(&texts());
     assert!(text.contains("Projects of related libraries (other modules of your libraries, and the libraries that they use): lib-x-core-deployment-1, lib-x-core-spi-1"), "{text}");

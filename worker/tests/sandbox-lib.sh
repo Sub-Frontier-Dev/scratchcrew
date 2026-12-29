@@ -18,7 +18,7 @@ fi
 dir=$(mktemp -d -p /var/tmp)
 [ -z "${KEEP:-}" ] || echo "kept: $dir"
 server="" port=""
-trap '[ -z "$server" ] || kill "$server"; [ -n "${KEEP:-}" ] || rm -rf "$dir"' EXIT
+trap '[ -z "$server" ] || kill "$server"; [ -n "${KEEP:-}" ] || remove_dir "$dir"' EXIT
 fail() { echo "FAIL: $1" >&2; exit 1; }
 # shellcheck source=model.sh
 . "$here/model.sh"

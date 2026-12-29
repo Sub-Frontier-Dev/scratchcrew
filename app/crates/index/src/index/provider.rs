@@ -171,7 +171,31 @@ impl Library {
     }
 }
 
+/// Each library once, as two parts of a repository can name the same one: the direct one with sources stays. The facts
+/// of all entries stay. Only a library has a project name to compare.
+pub(super) fn each_once(all: Vec<Library>) -> Vec<Library> {
+    let (mut libraries, mut facts): (Vec<Library>, Vec<Library>) = all.into_iter().partition(Library::is_library);
+    libraries.sort_by_key(|l| (l.project(), !l.direct, l.missing.is_some()));
+    let mut found: Vec<Library> = Vec::new();
+    for library in libraries {
+        if found.last().is_some_and(|last| last.project() == library.project()) {
+            facts.push(library.facts());
+        } else {
+            found.push(library);
+        }
+    }
+    facts.retain(|entry| [&entry.manages, &entry.unlisted].iter().any(|names| !names.is_empty()) || [&entry.reads, &entry.inputs].iter().any(|files| !files.is_empty()));
+    found.append(&mut facts);
+    found
+}
+
 impl Library {
+    /// What this entry says about the project, without the library itself.
+    fn facts(self) -> Library {
+        let Library { provider, ecosystem, public, unlisted, reads, inputs, .. } = self;
+        Library { provider, ecosystem, public, unlisted, reads, inputs, ..Library::default() }
+    }
+
     /// True if a caller who writes `wanted` gives the whole name of this library, or another whole name of it.
     pub(super) fn is_named(&self, wanted: &str) -> bool {
         self.names.iter().chain([&self.name]).chain(&self.unlisted).any(|name| is_name_of(wanted, name))

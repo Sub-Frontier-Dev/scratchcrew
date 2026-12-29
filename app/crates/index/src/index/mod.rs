@@ -591,10 +591,7 @@ impl Indexer {
             // The first failure is the cause, so a second one says nothing new.
             all.extend(listed.unwrap_or_default());
         }
-        // Two parts of a repository can name the same library.
-        all.sort_by_key(|l| (l.project(), !l.direct, l.missing.is_some()));
-        all.dedup_by_key(|l| l.project());
-        (all, problems)
+        (provider::each_once(all), problems)
     }
 
     async fn forget_removed(&self) {

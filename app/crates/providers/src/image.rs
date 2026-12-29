@@ -86,7 +86,7 @@ impl Drop for Container<'_> {
         let removed = Command::new(&self.service.program).args(["rm", "--force", &self.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         if let Ok(mut child) = removed {
             #[expect(clippy::let_underscore_must_use, reason = "a drop cannot give an error")]
-            let _ = tool::wait_within(&mut child, "the removal of a container", self.service.call_limit);
+            let _ = scratchcrew_base::procs::wait_within(&mut child, "the removal of a container", self.service.call_limit);
         }
     }
 }
@@ -166,7 +166,7 @@ impl Service {
             (unpacked, stream.limit())
         });
         // After a timeout the thread is not joined: a program that left a helper with the stream would hold the join past the limit.
-        let status = tool::wait_within(&mut child, "the copy out of the image", budget.time())?;
+        let status = scratchcrew_base::procs::wait_within(&mut child, "the copy out of the image", budget.time())?;
         let (unpacked, left) = unpacker.join().map_err(|_panic| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
         budget.bytes = left;
         let image = &container.image;
@@ -210,7 +210,7 @@ impl Service {
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
             content
         });
-        let status = tool::wait_within(&mut child, "the read of a file of an image", until.saturating_duration_since(Instant::now()))?;
+        let status = scratchcrew_base::procs::wait_within(&mut child, "the read of a file of an image", until.saturating_duration_since(Instant::now()))?;
         let content = reader.join().map_err(|_panic| anyhow::anyhow!("the read of a file of an image stopped by a fault"))?;
         Ok(content.filter(|_| status.success()))
     }
@@ -233,7 +233,7 @@ impl Service {
     fn has(&self, image: &str, file: &Path) -> bool {
         let Ok(container) = self.container(image) else { return false };
         let started = Command::new(&self.program).arg("cp").arg(container.path(file)).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        let found = started.map_err(anyhow::Error::from).and_then(|mut child| tool::wait_within(&mut child, "the search in an image", self.call_limit));
+        let found = started.map_err(anyhow::Error::from).and_then(|mut child| scratchcrew_base::procs::wait_within(&mut child, "the search in an image", self.call_limit));
         found.is_ok_and(|s| s.success())
     }
 

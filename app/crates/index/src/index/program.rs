@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -63,19 +63,8 @@ fn check_with(tool: &Path, first: &[&std::ffi::OsStr]) -> Found {
         Ok(child) => child,
         Err(e) => return Found::Broken(format!("it does not start: {e}")),
     };
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < VERSION_LIMIT => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
-                let _ = child.kill();
-                #[expect(clippy::let_underscore_must_use, reason = "the answer is that the program did not end in time, whatever its exit says")]
-                let _ = child.wait();
-                return Found::Broken(format!("its --version did not end within {} s", VERSION_LIMIT.as_secs()));
-            }
-        }
+    if let Err(e) = scratchcrew_base::procs::wait_within(&mut child, "its --version", VERSION_LIMIT) {
+        return Found::Broken(format!("{e:#}"));
     }
     let mut out = String::new();
     // The output of --version is one short line, so it never fills the pipe before the end.

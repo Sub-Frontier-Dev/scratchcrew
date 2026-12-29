@@ -15,15 +15,16 @@ struct Computer {
 }
 
 impl Computer {
-    fn new() -> Computer {
+    fn new(start: &str) -> Computer {
         let home = Folder::new("scratchcrew-graph-daemon");
         let log = home.join("calls");
         for folder in ["bin", "repo"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
-        // The probe for a scope works, and the start of the daemon fails at once, so no test waits for it.
-        let start = format!("case \"$*\" in *' daemon start') echo '{STARTED}' >> '{}'; exit 1 ;; esac", log.display());
+        // The probe for a scope works, and the start of the daemon does what `start` says.
+        let start = format!("case \"$*\" in *' daemon start') echo '{STARTED}' >> '{}'; {start} ;; esac", log.display());
         scratchcrew_testing::script(&home.join("bin/systemd-run"), &format!("#!/bin/sh\n{start}\n")).unwrap();
+        scratchcrew_testing::script(&home.join("bin/systemctl"), "#!/bin/sh\necho inactive\n").unwrap();
         let version = "[ \"$1\" = --version ] && { echo codebase-memory-mcp 99.0.0; exit; }";
         let answer = format!("echo \"graph $*\" >> '{}'\necho '{{}}'", log.display());
         scratchcrew_testing::script(&home.join("bin/graph"), &format!("#!/bin/sh\n{version}\n{answer}\n")).unwrap();
@@ -45,7 +46,7 @@ impl Computer {
 #[test]
 fn a_question_to_the_graph_first_starts_the_daemon_in_its_limit() {
     for command in ["clean", "index"] {
-        let calls = Computer::new().calls(command, "4000");
+        let calls = Computer::new("exit 1").calls(command, "4000");
         assert!(calls.iter().any(|call| call.starts_with("graph")), "{command} asks the graph: {calls:?}");
         assert_eq!(calls[0], STARTED, "{command}: {calls:?}");
     }
@@ -53,6 +54,22 @@ fn a_question_to_the_graph_first_starts_the_daemon_in_its_limit() {
 
 #[test]
 fn without_a_limit_no_daemon_starts_in_a_scope() {
-    let calls = Computer::new().calls("clean", "0");
+    let calls = Computer::new("exit 1").calls("clean", "0");
     assert!(!calls.is_empty() && !calls.iter().any(|call| call == STARTED), "{calls:?}");
+}
+
+#[test]
+fn a_slow_start_of_the_daemon_ends_before_the_question() {
+    // Only the first start is slow, so that the test is short.
+    let start = "calls=${0%/*}/../calls; [ -e \"$calls.slow\" ] || { touch \"$calls.slow\"; sleep 6; echo the start ended >> \"$calls\"; }; exit 1";
+    let calls = Computer::new(start).calls("clean", "4000");
+    assert_eq!(calls[..2], [STARTED, "the start ended"], "{calls:?}");
+}
+
+#[test]
+fn no_question_waits_for_a_daemon_that_is_gone() {
+    let begin = std::time::Instant::now();
+    let calls = Computer::new("exit 0").calls("clean", "4000");
+    assert!(calls.iter().any(|call| call == STARTED) && calls.iter().any(|call| call.starts_with("graph")), "{calls:?}");
+    assert!(begin.elapsed() < std::time::Duration::from_secs(4), "{:?}", begin.elapsed());
 }

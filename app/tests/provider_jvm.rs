@@ -54,13 +54,9 @@ impl Bed {
         }
     }
 
-    /// The last build of the repository, that of `tree`, has the library `io.demo:lib` with these sources.
-    fn built(&self, tree: &Folder, version: &str, sources: &Path) {
-        self.built_from(tree, version, sources, false);
-    }
-
-    /// As `built`, and the build says whether the library came from a public repository.
-    fn built_from(&self, tree: &Folder, version: &str, sources: &Path, public: bool) {
+    /// The last build of the repository, that of `tree`, has the library `io.demo:lib` with these sources, and it says
+    /// whether the library came from a public repository.
+    fn built(&self, tree: &Folder, version: &str, sources: &Path, public: bool) {
         let library = json!({"group": "io.demo", "artifact": "lib", "version": version, "direct": true, "public": public, "sources": sources});
         self.home.file("state/resolved.json", &json!({"tree": tree.0, "libraries": [library]}).to_string());
     }
@@ -118,7 +114,7 @@ fn only_a_release_of_a_public_repository_has_a_version_without_a_mark() {
             Some(list) => std::fs::write(&origins, list).unwrap(),
             None => assert!(!origins.exists()),
         }
-        bed.built_from(&tree, version, &sources, public);
+        bed.built(&tree, version, &sources, public);
         let list = bed.call(&tree, &["list"], None).unwrap();
         let library = lib(&list);
         let named = library["version"].as_str().unwrap();

@@ -296,7 +296,9 @@ fn c() -> Bed {
     bed.tree.file("build/_deps/release-src/release.h", "int release();\n");
     bed.tree.file("build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_RELEASE:PATH=\n");
     bed.tree.file("build/CMakeFiles/fc-stamp/release/release-urlinfo.txt", "url(s)=https://github.com/shop/release/archive/v2.0.0.tar.gz\n");
-    bed.tree.file("build/CMakeFiles/fc-stamp/release/release-patch", "");
+    // The clock of files makes steps, and a header of the same step as the note counts as changed after it.
+    let header = std::fs::metadata(bed.tree.join("build/_deps/release-src/release.h")).unwrap().modified().unwrap();
+    while bed.tree.file("build/CMakeFiles/fc-stamp/release/release-patch", "").metadata().unwrap().modified().unwrap() <= header {}
     let entry = json!([{"directory": bed.tree.join("build"), "file": bed.tree.join("src/main.cpp"), "command": "g++ -I_deps/release-src -c ../src/main.cpp"}]);
     bed.tree.file("build/compile_commands.json", &entry.to_string());
     bed

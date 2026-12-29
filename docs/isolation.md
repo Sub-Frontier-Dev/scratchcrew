@@ -44,9 +44,9 @@ The git data of the repository is read-only for the worker, so it cannot commit,
 
 ### 2. A file system without your home folder
 
-Each command runs in [bubblewrap](https://github.com/containers/bubblewrap), the tool that Flatpak uses too. The command sees the system folders read-only and an empty folder where your home folder is. scratchcrew then puts back what a build needs: the toolchains, the folders of your `PATH`, and the work tree. The toolchains include the programs of pipx and uv. If a Python environment is on your `PATH`, its modules come back too, but not other files in its folder. It also puts back, read-only, what a worker and its tools read: the file `scratchcrew.toml`, the folder `providers` beside it, the lists of the code index and its copies of the libraries of this repository, the folders of the task file, the plan and the checklist, the program scratchcrew and its files for workers, and a certificate file that a variable such as `SSL_CERT_FILE` names. So write no key into `scratchcrew.toml`. Name the environment variable that holds it, as the settings `api_key_env` do.
+Each command runs in [bubblewrap](https://github.com/containers/bubblewrap), the tool that Flatpak uses too. The command sees the system folders read-only and an empty folder where your home folder is. scratchcrew then puts back what a build needs: the toolchains, the folders of your `PATH`, and the work tree. The toolchains include the programs of pipx and uv. If a Python environment is on your `PATH`, its modules come back too: the file `pyvenv.cfg` and the folders `lib` and `lib64` beside `bin`. Other files in its folder stay hidden. It also puts back, read-only, what a worker and its tools read: the file `scratchcrew.toml`, the folder `providers` beside it, the lists of the code index and its copies of the libraries of this repository, the folders of the task file, the plan and the checklist, the program scratchcrew and its files for workers, and a certificate file that a variable such as `SSL_CERT_FILE` names. So write no key into `scratchcrew.toml`. Name the environment variable that holds it, as the settings `api_key_env` do.
 
-These stay hidden: SSH and GPG keys, browser profiles, your other projects, `~/.gitconfig`, and files that often hold passwords, such as `~/.npmrc` and `~/.m2/settings.xml`. The sockets of your desktop session and your SSH agent are hidden too. The commands do not get the API key of the model.
+These stay hidden, unless a setting or [a link on your `PATH`](#what-it-does-not-protect-you-from) shows them: SSH and GPG keys, browser profiles, your other projects, `~/.gitconfig`, and files that often hold passwords, such as `~/.npmrc` and `~/.m2/settings.xml`. The sockets of your desktop session and your SSH agent are hidden too. The commands do not get the API key of the model.
 
 A command also has its own list of processes. It cannot see or stop yours.
 
@@ -65,7 +65,7 @@ A role that the setting `host_network` names has no network of its own and reach
 
 ### 4. The file tools
 
-crewhand runs tools such as `read` and `grep` in its own process, outside bubblewrap. So scratchcrew resolves all links in each path of such a call, and checks the path against the same view. It refuses a link in the work tree that leads to `~/.ssh`.
+crewhand runs tools such as `read` and `grep` in its own process, outside bubblewrap. So scratchcrew resolves all links in each path of such a call, and checks the path against the same view. It refuses a link in the work tree that leads to a hidden folder, such as `~/.ssh`.
 
 ## Download caches
 
@@ -93,6 +93,7 @@ A command that cleans a shared cache removes files that a build of another worke
 
 Read this list before you point workers at anything sensitive.
 
+- The sandbox gives each worker a work environment of its own. It is no defense against a model that places a link on purpose to reach your files. A folder on your `PATH` is readable for workers, also if it is a link to another folder. The same holds for `pyvenv.cfg`, `lib` and `lib64` of a Python environment whose `bin` folder is on your `PATH`. If such a folder is in a project, a change of the project can put a link there. A worker can then read the folder that the link leads to, also one of your home folder that is hidden otherwise, such as `~/.ssh`. To prevent this, keep the program folders of a checkout off your `PATH`. Look at the settings of tools such as direnv too, because they can add such folders.
 - The web is open. If a text steers a worker, the worker can send out everything that it can read: the repository, files outside your home folder, and the toolchain folders.
 - Workers can read data outside your home folder. Examples are `/srv`, `/mnt` and mounted drives. Hide them with the setting `hide`.
 - Your local network is open. A worker can reach your router or a NAS as any program of yours can.

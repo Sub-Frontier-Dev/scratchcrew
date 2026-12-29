@@ -51,7 +51,7 @@ The planner, the coders, the researchers and the reviewers are roles, and each r
 
 - A task counts as done when its own test command passes and a reviewer reads its change. Problems go back to the worker that made them.
 - The expensive model reads short reports and makes decisions. Cheap or local models read and write the code.
-- Each worker runs in a sandbox. It does not see your home folder, your keys or your other projects, and it has its own network. [Isolation](docs/isolation.md) says exactly what is closed and what stays open.
+- Each worker runs in a sandbox. The sandbox hides your home folder with your keys and your other projects, and it has its own network. It keeps workers out of each other's way, but it is no wall against an attack. [Isolation](docs/isolation.md) says what is closed and what stays open.
 - Workers can look things up. They get an index of your code and of the libraries in the versions that you use, so they guess less.
 - You can stop a run, change a decision and continue the run. scratchcrew keeps the work of a failed task.
 - The core knows no programming language, so your project can use any language. The code index covers Rust, Java, Kotlin, JavaScript, TypeScript, Python, Go, C#, PHP, Lua, Ruby, C and C++, and you can add another.

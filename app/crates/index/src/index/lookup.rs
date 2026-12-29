@@ -237,8 +237,8 @@ impl Indexer {
         answers
     }
 
-    /// The definitions of a name in these scopes, as (quality, index of the scope, row), the best
-    /// first: the same name first, then types, then the qualified name that was asked for.
+    /// The definitions of a name in these scopes, as (quality, index of the scope, row): the same name counts
+    /// more than a type, and a type more than the qualified name that was asked for. The smallest is the best.
     async fn definitions(self: &Arc<Self>, scopes: &[Scope], name: &str, wanted: &str) -> Vec<(u8, usize, Row)> {
         let lower = name.to_lowercase();
         let mut hits = Vec::new();
@@ -249,7 +249,6 @@ impl Indexer {
                 hits.push((quality, at, row));
             }
         }
-        hits.sort_by_key(|(quality, at, row)| (*quality, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
         hits
     }
 
@@ -274,10 +273,11 @@ impl Indexer {
         let notes: String = notes.iter().map(|n| format!("Note: {n}\n")).collect();
         let wanted = raw.trim().trim_start_matches('@');
         let mut found = self.definitions(&scopes, &name, wanted).await;
-        // The name can be in a library of the build that is not in the index yet. A lookup
-        // from one work tree indexes that library first, as code_find does.
+        // The name can be in a library of the build that is not in the index yet, also if other names contain it
+        // or differ in capital letters, as a type and a method that gives one. A lookup from one work tree
+        // indexes that library first, as code_find does.
         let mut indexed_note = None;
-        if found.is_empty()
+        if found.iter().all(|(_, _, row)| row.name != name)
             && let [catalog] = catalogs
         {
             let (new, note) = self.index_holders(&catalog.root, &scopes, &name, &mut None).await;
@@ -285,9 +285,10 @@ impl Indexer {
             if !new.is_empty() {
                 let first = scopes.len();
                 scopes.extend(new);
-                found = self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await.into_iter().map(|(q, at, row)| (q, at + first, row)).collect();
+                found.extend(self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await.into_iter().map(|(q, at, row)| (q, at + first, row)));
             }
         }
+        found.sort_by_key(|(quality, at, row)| (*quality, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
         let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().filter_map(|(q, at, row)| Some((q, at, scopes.get(at)?, row))).collect();
         if !hits.is_empty() {
             return Ok(definitions_found(&name, &hits, scopes.len(), indexed_note.as_deref()));

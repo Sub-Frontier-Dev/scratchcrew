@@ -140,7 +140,7 @@ async fn a_new_work_tree_takes_over_the_graph_and_the_list_and_builds_nothing() 
         "repo-repo",
         &json!({"name": "Config", "file_path": bed.repo.join("src/a.x"), "start_line": 2, "end_line": 2, "source": "class Config {}\n"}).to_string(),
     );
-    let looked = indexer.lookup_in(Some(&tree), &bed.home(), "Config").await.unwrap();
+    let looked = indexer.lookup_in(Some(&tree), &bed.home(), "Config", &texts()).await.unwrap();
     assert!(looked.contains("src.Config (Class) in repo-repo: src/a.x"), "{looked}");
     let snippet = indexer.graph_text_in(Some(&tree), "get_code_snippet", json!({"project": "repo-repo", "qualified_name": "Config"})).await.unwrap();
     assert!(snippet.contains(&format!("{}/src/a.x", tree.display())) && !snippet.contains(&format!("{}/src", bed.repo.display())), "{snippet}");
@@ -178,7 +178,7 @@ async fn a_lookup_after_a_change_builds_the_graph_of_the_work_tree() {
 
     // The worker writes a file. Its name is in no graph of the checkout.
     std::fs::write(changed.join("src/new.x"), "class Mine {}\n").unwrap();
-    let looked = indexer.lookup_in(Some(&changed), &bed.home(), "Mine").await.unwrap();
+    let looked = indexer.lookup_in(Some(&changed), &bed.home(), "Mine", &texts()).await.unwrap();
     assert!(looked.contains("src.Mine (Class) in repo-coder-1: src/new.x"), "{looked}");
     assert_eq!(bed.built(), ["repo", "coder-3", "coder-1"]);
     let own = indexer.catalog(&changed).unwrap();
@@ -202,7 +202,7 @@ async fn a_lookup_after_a_change_builds_the_graph_of_the_work_tree() {
     let gone = bed.tree("coder-4", "HEAD");
     assert_eq!(indexer.start(&gone, None).await.unwrap().1, BORROWED);
     std::fs::write(bed.graph.0.join("gone"), "").unwrap();
-    indexer.lookup_in(Some(&gone), &bed.home(), "Old").await.unwrap();
+    indexer.lookup_in(Some(&gone), &bed.home(), "Old", &texts()).await.unwrap();
     assert_eq!(bed.built().last().map(String::as_str), Some("coder-4"));
 }
 
@@ -319,7 +319,7 @@ async fn a_lookup_does_not_wait_longer_than_its_limit_for_the_graph_of_its_work_
     std::fs::write(tree.join("src/new.x"), "class Mine {}\n").unwrap();
     std::fs::write(bed.graph.0.join("slow"), "").unwrap();
     let short = bed.indexer(Some(Duration::from_millis(200)));
-    let error = short.lookup_in(Some(&tree), &bed.home(), "Mine").await.unwrap_err();
+    let error = short.lookup_in(Some(&tree), &bed.home(), "Mine", &texts()).await.unwrap_err();
     let building = error.downcast_ref::<Building>().unwrap_or_else(|| panic!("{error:#}"));
     assert_eq!(building.folder, tree);
     let error = short.graph_text_in(Some(&tree), "search_graph", json!({"project": "repo-repo", "name_pattern": "Mine"})).await.unwrap_err();
@@ -328,7 +328,7 @@ async fn a_lookup_does_not_wait_longer_than_its_limit_for_the_graph_of_its_work_
     let catalog: Catalog = patient.settled(&tree).await.unwrap().unwrap();
     assert_eq!((catalog.project.as_str(), catalog.lender), ("repo-coder-1", None));
     std::fs::remove_file(bed.graph.0.join("slow")).unwrap();
-    let looked = short.lookup_in(Some(&tree), &bed.home(), "Mine").await.unwrap();
+    let looked = short.lookup_in(Some(&tree), &bed.home(), "Mine", &texts()).await.unwrap();
     assert!(looked.contains("no definition"), "an empty result of the own graph: {looked}");
     assert_eq!(bed.built(), ["repo", "coder-1"]);
 }

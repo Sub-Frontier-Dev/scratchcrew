@@ -16,6 +16,7 @@ use super::made_from::Uses;
 use super::provider::RULES;
 use super::{Catalog, Entry, Indexer, build_files, cache, read_json, write_json};
 use scratchcrew_base::git;
+use scratchcrew_base::prompts::Parts;
 
 /// How the start of a worker got a part of its index. The start event carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -621,8 +622,14 @@ impl Indexer {
         self.graph_text(name, input).await
     }
 
-    /// `lookup` for a caller in the work tree `tree`, by the same rule as `graph_text_in`.
-    pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str) -> Result<String> {
+    /// `lookup` for a caller in the work tree `tree`, by the same rule as `graph_text_in`. The answer says how
+    /// many libraries it does not cover.
+    pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str, texts: &Parts) -> Result<String> {
+        let answer = self.lookup_from(tree, home, raw).await?;
+        Ok(answer + &Catalog::not_searched(&self.lookup_catalogs(tree, home), texts).unwrap_or_default())
+    }
+
+    async fn lookup_from(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str) -> Result<String> {
         let Some(tree) = tree else { return self.lookup(&self.lookup_catalogs(None, home), Some(home), raw).await };
         let Some(catalog) = self.settled(tree).await? else { return self.lookup(&self.lookup_catalogs(None, home), Some(home), raw).await };
         let answer = self.lookup(std::slice::from_ref(&catalog), Some(home), raw).await?;

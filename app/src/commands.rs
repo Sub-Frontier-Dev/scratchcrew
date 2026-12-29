@@ -266,7 +266,8 @@ pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Res
     let indexer = self::for_worker(config, for_worker)?;
     let tree = index::work_tree(".".as_ref())?;
     let home = index::git_home(&tree)?;
-    indexer.lookup_in(Some(&tree), &home, name).await
+    let texts = scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?;
+    indexer.lookup_in(Some(&tree), &home, name, &texts).await
 }
 
 pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {

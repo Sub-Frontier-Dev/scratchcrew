@@ -17,6 +17,8 @@ More related libraries are being indexed in the background.
 If you do not know the project of a name, call code_lookup with the name. It searches all of these projects at once.
 <!-- part catalog-libraries-that-other-libraries-use -->
 {OTHER} libraries that other libraries use are not indexed yet.
+<!-- part catalog-not-searched -->
+{COUNT} libraries of the build are not in the index yet, so this answer does not cover them. If you have the tool code_index, it adds a library by its name.
 <!-- part catalog-the-platforms-of-this-build -->
 The platforms of this build manage {MANAGED} libraries. To find the name of a library that the build needs, run: scratchcrew artifacts WORD
 <!-- part catalog-if-you-have-the-code -->

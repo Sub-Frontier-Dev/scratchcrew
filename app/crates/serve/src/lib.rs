@@ -303,7 +303,7 @@ impl App {
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
         let (tree, home) = repository(caller, input.repo, &self.texts)?;
-        let found = self.index.lookup_in(tree.as_deref(), &home, &input.name).await.map_err(|e| self.failed(caller, e))?;
+        let found = self.index.lookup_in(tree.as_deref(), &home, &input.name, &self.catalog_texts).await.map_err(|e| self.failed(caller, e))?;
         let projects = self.index.projects_of(&home);
         let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
         Ok(self.with_gaps(&projects, "search_graph", &input.name, found).await)

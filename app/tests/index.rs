@@ -333,6 +333,44 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
     assert!(said.contains("no definition"), "{said}");
 }
 
+/// Names that only contain the wanted one do not stand for it, and an exact one in another place can be the wrong one.
+#[tokio::test]
+async fn a_lookup_finds_a_name_in_a_library_that_is_not_indexed_behind_names_that_contain_it() {
+    for (name, first, is_indexed) in [
+        ("Deep", "pkg.Deep (Class) in lib-x-deep-1", true),
+        ("@pkg.Deep", "pkg.Deep (Class) in lib-x-deep-1", true),
+        ("Deep<T>", "pkg.Deep (Class) in lib-x-deep-1", true),
+        // A part of a name is a good question, and no library has a file of this name.
+        ("Dee", "a.TestDeep (Class) in lib-x-core-1", false),
+        ("testdeep", "a.TestDeep (Class) in lib-x-core-1", false),
+    ] {
+        let (repo, library, graph, providers, cache) = Folder::with_library();
+        std::fs::create_dir(repo.0.join(".git")).unwrap();
+        library.file("core/Core.x", "class Core");
+        let archive = library.0.join("deep.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("pkg/Deep.x", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"class Deep").unwrap();
+        zip.finish().unwrap();
+        let line = |name: &str, direct: bool, source: &Path| json!({"ecosystem": "x", "name": name, "version": "1", "direct": direct, "source": source});
+        let list = [line("core", true, &library.0.join("core")), line("deep", false, &archive), line("other", false, &library.0.join("core"))];
+        providers.program("x", &format!("#!/bin/sh\n[ $1 = list ] && cat <<'END'\n{}\nEND\nexit 0\n", list.map(|line| line.to_string()).join("\n")));
+        let group = json!({"qn_prefix": "lib-x-core-1.a", "file": "a/TestDeep.x", "rows": [["TestDeep", "Class", "1-2", 0, 0], ["deep", "Method", "2-2", 0, 0]]});
+        graph.file("answers/search_graph-lib-x-core-1", &json!({"cols": ["name", "label", "lines", "in", "out"], "groups": [group], "total": 1}).to_string());
+        let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
+        indexer.build(&repo.0, &[], None).await.unwrap();
+
+        let home = scratchcrew_index::index::git_home(&repo.0).unwrap();
+        let said = indexer.lookup_in(Some(&repo.0), &home, name, &texts()).await.unwrap();
+        assert!(said.lines().nth(1).unwrap().contains(first), "{name}: {said}");
+        assert!(said.contains("TestDeep"), "{name}: the other names stay in the answer: {said}");
+        assert_eq!(indexed(&graph).contains(&"lib-x-deep-1".to_string()), is_indexed, "{name}");
+        assert!(!indexed(&graph).contains(&"lib-x-other-1".to_string()), "{name}: only the library that has the name");
+        let left = if is_indexed { 1 } else { 2 };
+        assert!(said.lines().last().unwrap().starts_with(&format!("{left} libraries of the build are not in the index yet")), "{name}: {said}");
+    }
+}
+
 #[tokio::test]
 async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     let ((repo, library, graph, providers, cache), linked) = (Folder::with_library(), Folder::empty());

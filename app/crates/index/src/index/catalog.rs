@@ -128,10 +128,17 @@ impl Catalog {
     /// library that came from its registry in the same version, and then the list has both.
     fn gaps(&self) -> impl Iterator<Item = &Entry> {
         let held = |gap: &Entry| {
-            self.libraries.iter().any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version))
+            self.libraries.iter().chain(&self.related).any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version))
         };
         // The project does not name a brought library, so nobody looks for one that has no code either.
         self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !(e.without_code && e.is_brought()) && !held(e))
+    }
+
+    /// The sentence for an answer that does not cover all libraries of these catalogs. Another definition of the
+    /// name does not tell an agent that the one it looks for is in a library that nobody searched.
+    pub(super) fn not_searched(catalogs: &[Catalog], texts: &Parts) -> Option<String> {
+        let left: BTreeSet<_> = catalogs.iter().flat_map(Catalog::gaps).filter(|e| !e.without_code).map(|e| (&e.ecosystem, &e.name, &e.version)).collect();
+        (!left.is_empty()).then(|| texts.say("catalog-not-searched", &[("COUNT", &left.len())]) + "\n")
     }
 
     fn gaps_text(&self, texts: &Parts) -> String {

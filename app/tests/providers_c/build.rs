@@ -348,7 +348,7 @@ fn a_build_reads_the_shared_downloads_of_the_user_and_writes_none_there() {
         "bin/cmake",
         &std::fs::read_to_string(bed.at("bin/cmake")).unwrap().replacen(
             "\n",
-            "\ncat \"$CPM_SOURCE_CACHE/fmt/2622/fmt.h\" > /dev/null || exit 1\nmkdir -p \"$CPM_SOURCE_CACHE/other/1\" \"$CPM_SOURCE_CACHE/fmt/1\"\n",
+            "\n[ \"$GIT_OPTIONAL_LOCKS\" = 0 ] || exit 1\ncat \"$CPM_SOURCE_CACHE/fmt/2622/fmt.h\" > /dev/null || exit 1\nmkdir -p \"$CPM_SOURCE_CACHE/other/1\" \"$CPM_SOURCE_CACHE/fmt/1\"\n",
             1,
         ),
     );

@@ -466,6 +466,8 @@ impl Tool {
         }
         cmake::forget(build, downloads.closed, downloads.changed)?;
         let mut command = program("cmake")?;
+        // CPM asks Git for the state of a package, and Git would write into the shared folder of the user.
+        command.env("GIT_OPTIONAL_LOCKS", "0");
         command.arg("-S").arg(&self.folder).arg("-B").arg(build).arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON").current_dir(build);
         // A project can set a folder of its own for the downloads, and nothing goes into the project.
         command.arg(format!("-DFETCHCONTENT_BASE_DIR={}", build.join(cmake::DEPS).display()));

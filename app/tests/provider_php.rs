@@ -55,7 +55,7 @@ impl Bed {
             command.arg(&self.tree.0);
         }
         command.args(arguments).env("SCRATCHCREW_CACHE", self.cache.0.join("cache")).env("SCRATCHCREW_STATE", self.cache.0.join("state"));
-        command.env("COMPOSER_CACHE_DIR", &self.composer.0).env("SCRATCHCREW_PACKAGIST_URL", self.url(""));
+        command.env("COMPOSER_CACHE_DIR", &self.composer.0).env("SCRATCHCREW_PACKAGIST_URL", self.url("")).env("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", "1");
         for name in ["SCRATCHCREW_BUILD_IN", "COMPOSER_VENDOR_DIR", "COMPOSER_HOME"] {
             command.env_remove(name);
         }

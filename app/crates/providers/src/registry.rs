@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use super::named;
+use super::{named, set};
 
 /// A server that sends nothing for this long counts as away. A large archive can still take its time.
 const LONGEST_SILENCE: Duration = Duration::from_secs(30);
@@ -46,15 +46,36 @@ pub struct Address {
     url: String,
     /// The address stands in a file of the project: see [`super::named`].
     is_of_project: bool,
+    /// The registry behind it is known to be public: see [`Address::of_registry`].
+    is_public: bool,
 }
+
+/// The user says with this variable that each server in a variable is a copy of the public registry.
+const ARE_PUBLIC: &str = "SCRATCHCREW_REGISTRIES_ARE_PUBLIC";
 
 impl Address {
     pub fn new(url: &str) -> Address {
-        Address { url: url.trim_end_matches('/').to_string(), is_of_project: false }
+        Address { url: url.trim_end_matches('/').to_string(), is_of_project: false, is_public: false }
     }
 
     pub(crate) fn of_project(url: &str) -> Address {
         Address { is_of_project: true, ..Address::new(url) }
+    }
+
+    /// The package registry `public`, or the server that the user names in its place with `variable`. Such a
+    /// server can hold private packages, so what it has proves nothing as public.
+    pub(crate) fn of_registry(variable: &str, public: &str) -> Address {
+        Address::new(&set(variable).unwrap_or(public.into())).public_if(|url| url == public)
+    }
+
+    /// The address of a server that a variable names, which is public if `is_known` or if the user says so.
+    pub(crate) fn public_if(self, is_known: impl Fn(&str) -> bool) -> Address {
+        Address { is_public: is_known(&self.url) || set(ARE_PUBLIC).is_some_and(|value| value == "1"), ..self }
+    }
+
+    /// True if the server is a public registry, so each package that it has is public.
+    pub(crate) fn is_public(&self) -> bool {
+        self.is_public
     }
 
     pub(crate) fn is_same(&self, other: &Address) -> bool {
@@ -279,6 +300,11 @@ fn opened(archive: &Path) -> Result<Opened> {
         [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(lzma_rust2::XzReader::new_mem_limit(std::io::BufReader::new(file), true, MOST_XZ_MEMORY)),
         _ => Box::new(file),
     }))
+}
+
+/// True if a public registry has a file at this address. Any other server gets no question.
+pub(crate) fn is_public(file: &Address) -> Result<bool> {
+    Ok(file.is_public() && get(file)?.is_some())
 }
 
 /// Calls `take` with the name and the content of each file in an archive.

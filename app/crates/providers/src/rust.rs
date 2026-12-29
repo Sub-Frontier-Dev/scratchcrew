@@ -427,7 +427,7 @@ fn chosen(releases: Vec<Release>, version: Option<&str>) -> Option<Release> {
 
 /// The index of crates.io, the folders of a crate in it, and the address of its releases.
 fn places(name: &str) -> (Address, String, Address) {
-    let index = Address::new(&set("SCRATCHCREW_CRATES_INDEX").unwrap_or("https://index.crates.io".into()));
+    let index = Address::of_registry("SCRATCHCREW_CRATES_INDEX", "https://index.crates.io");
     let lower = name.to_lowercase();
     let prefix = prefix(&lower);
     let address = index.at(format!("{prefix}/{lower}"));
@@ -459,7 +459,7 @@ fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Libr
     if !registry::download(&url, &archive, checksum.as_ref())? {
         bail!("crates.io has no archive of {name} {}: {url}", release.vers);
     }
-    Ok(Library { source: Some(registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?), public: true, ..library(&release.name, &release.vers) })
+    Ok(Library { source: Some(registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?), public: index.is_public(), ..library(&release.name, &release.vers) })
 }
 
 impl Provider for Rust {
@@ -530,7 +530,7 @@ impl Provider for Rust {
     }
 
     fn is_public(&self, ecosystem: &str, name: &str, _version: &str) -> Result<bool> {
-        Ok(ecosystem == "rust" && safe(name) && registry::get(&places(name).2)?.is_some())
+        Ok(ecosystem == "rust" && safe(name) && registry::is_public(&places(name).2)?)
     }
 
     /// From the folders of Cargo, else from crates.io.

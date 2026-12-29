@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::exact::{Exact, is_meant, may_ask_registry, released};
 use crate::registry::{self, Address, Checksum};
-use crate::{Owners, Place, Provider, add_unlisted, files, is_word, origin, set, strings};
+use crate::{Owners, Place, Provider, add_unlisted, files, is_word, origin, strings};
 use installs::Installs;
 use scratchcrew_index::index::build_files::in_ignored_folders;
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -355,7 +355,7 @@ impl Provider for Node {
     }
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        Ok(ecosystem == "npm" && name.split('/').all(|part| safe(part.trim_start_matches('@'))) && safe(version) && registry::get(&address(name, version))?.is_some())
+        Ok(ecosystem == "npm" && name.split('/').all(|part| safe(part.trim_start_matches('@'))) && safe(version) && registry::is_public(&address(name, version))?)
     }
 
     /// The installed copy, else the archive of the npm registry, which holds the code and the type files.
@@ -392,13 +392,13 @@ impl Provider for Node {
         if !registry::download(&tarball, &archive, about.dist.checksum()?.as_ref())? {
             bail!("the npm registry has no archive of {name}: {tarball}");
         }
-        Ok(Some(library(name, Exact::release(&about.version), &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
+        Ok(Some(library(name, Exact::served(&about.version, &url), &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
     }
 }
 
 /// Where the npm registry describes a version of a package.
 fn address(name: &str, version: &str) -> Address {
-    let registry = Address::new(&set("SCRATCHCREW_NPM_REGISTRY").unwrap_or("https://registry.npmjs.org".into()));
+    let registry = Address::of_registry("SCRATCHCREW_NPM_REGISTRY", "https://registry.npmjs.org");
     registry.at(format!("{}/{version}", name.replace('/', "%2f")))
 }
 

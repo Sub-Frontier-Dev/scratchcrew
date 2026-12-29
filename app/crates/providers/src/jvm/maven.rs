@@ -331,15 +331,15 @@ pub(crate) fn modules(places: &mut Repositories, parent: &Coordinate) -> Result<
 /// artifact can have dots too.
 pub(crate) fn is_public(name: &str, version: &str) -> Result<bool> {
     let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
-        Some(list) => list.split_whitespace().map(Address::new).collect(),
-        None => [CENTRAL, GOOGLE, PLUGINS].map(Address::new).to_vec(),
+        Some(list) => list.split_whitespace().map(|url| Address::new(url).public_if(is_public_repository)).collect(),
+        None => [CENTRAL, GOOGLE, PLUGINS].map(|url| Address::new(url).public_if(is_public_repository)).to_vec(),
     };
     for (at, _) in name.rmatch_indices('.').take(3) {
         let (group, artifact) = name.split_at(at);
         let wanted = Coordinate { group: group.into(), artifact: artifact.strip_prefix('.').unwrap_or(artifact).into(), version: version.into() };
         let file = path(Path::new(""), &wanted, ".pom");
         for url in &urls {
-            if registry::get(&url.at(file.display()))?.is_some() {
+            if registry::is_public(&url.at(file.display()))? {
                 return Ok(true);
             }
         }

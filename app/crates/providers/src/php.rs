@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer};
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, files, is_word, numbers, origin, reads, set, strings};
+use super::{Owners, Place, Provider, files, is_word, numbers, origin, reads, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -470,7 +470,7 @@ fn standard(at: &Place, projects: &[Project]) -> Library {
 }
 
 fn release_list(name: &str) -> Address {
-    Address::new(&set("SCRATCHCREW_PACKAGIST_URL").unwrap_or("https://repo.packagist.org".into())).at(format!("p2/{name}.json"))
+    Address::of_registry("SCRATCHCREW_PACKAGIST_URL", "https://repo.packagist.org").at(format!("p2/{name}.json"))
 }
 
 /// All tagged releases of a package. None if Packagist does not have it.
@@ -650,7 +650,7 @@ impl Provider for Php {
         if ecosystem != "composer" || !is_name(name) || !safe(version) {
             return Ok(false);
         }
-        Ok(releases(name)?.is_some_and(|all| all.iter().any(|p| same_version(&p.version, version))))
+        Ok(release_list(name).is_public() && releases(name)?.is_some_and(|all| all.iter().any(|p| same_version(&p.version, version))))
     }
 
     /// Write the archive of a package that Packagist does not have.
@@ -705,7 +705,7 @@ impl Provider for Php {
         if !safe(&release.version) {
             bail!("Packagist gives {name} a strange version: {}", release.version);
         }
-        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, Exact::release(&release.version)) }))
+        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, Exact::served(&release.version, &release_list(&name))) }))
     }
 }
 

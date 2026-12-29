@@ -51,7 +51,7 @@ impl Bed {
         self
     }
 
-    fn scratchcrew(&self) -> Command {
+    pub(crate) fn scratchcrew(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.env_clear().env("PATH", "/nonexistent").envs(self.environment.iter().cloned());
         command

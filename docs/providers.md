@@ -271,6 +271,8 @@ The code of such a package goes only into the index. It does not go into the cac
 
 These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` replaces the whole list. Put spaces between the addresses. A `file://` address works too.
 
+A server that you name here can have private packages. So a package from it does not count as public, and its name does not go to a service such as [context7](code-index.md#context7). If your servers are copies of the public registries, set `SCRATCHCREW_REGISTRIES_ARE_PUBLIC=1`.
+
 | Variable | Default |
 |---|---|
 | `SCRATCHCREW_MAVEN_REPOSITORIES` | Maven Central, the repositories of the build files, Google, the Gradle plugin portal |
@@ -282,6 +284,7 @@ These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` 
 | `SCRATCHCREW_PACKAGIST_URL` | `https://repo.packagist.org` |
 | `SCRATCHCREW_LUAROCKS_URL` | `https://luarocks.org` |
 | `SCRATCHCREW_RUBYGEMS_URL` | `https://rubygems.org` |
+| `SCRATCHCREW_REGISTRIES_ARE_PUBLIC` | Not set. `1`: each server in a variable of this table is a copy of its public registry. This does not hold for `GOPROXY`. |
 
 Some addresses come from a file of a project or of a package, such as a gem server in `Gemfile.lock` or the repository in a rockspec. The built-in providers follow such an address only if it leads to a public host, also after a redirect. `scratchcrew` gives each provider the variable `SCRATCHCREW_ALLOW_HOSTS`, a JSON list of the hosts of the setting [`allow_hosts`](configuration.md), and these hosts count as well. So a server in your own network needs an entry there.
 

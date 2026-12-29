@@ -264,3 +264,32 @@ fn no_public_registry_learns_a_name_that_stands_in_a_file_of_the_project() {
     bed.ask_index("unused");
     assert!(registry.learned("unused").len() > 1, "the registries hear of a name that no file has");
 }
+
+/// The server of a company can have private packages, and a service of others must not get their names.
+#[test]
+fn a_server_that_the_user_names_shows_no_package_to_be_public() {
+    let registry = Registry::new();
+    for (provider, ecosystem, name) in [
+        ("node", "npm", "kiosk"),
+        ("python", "python", "kiosk"),
+        ("rust", "rust", "kiosk"),
+        ("dotnet", "nuget", "kiosk"),
+        ("php", "composer", "corp/kiosk"),
+        ("lua", "luarocks", "kiosk"),
+        ("ruby", "rubygems", "kiosk"),
+        ("jvm", "maven", "corp.kiosk"),
+    ] {
+        let asked = |said: Option<&str>| {
+            let bed = registry.take_the_place_of_all(Bed::new(provider, str::to_string));
+            let bed = said.into_iter().fold(bed, |bed, said| bed.with("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", said));
+            let output = bed.scratchcrew().args(["provider", provider, "public", ecosystem, name, "1.0.0"]).output().unwrap();
+            let answer = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            (answer, std::mem::take(&mut *registry.asked.lock().unwrap()))
+        };
+        for said in [None, Some(""), Some("0"), Some("yes")] {
+            let (answer, calls) = asked(said);
+            assert!(answer == "false" && calls.is_empty(), "{provider} {said:?}: {answer:?} {calls:?}");
+        }
+        assert!(!asked(Some("1")).1.is_empty(), "{provider}: the user says that it is a copy of the public registry");
+    }
+}

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use scratchcrew_index::index::provider::Origin;
 
 use super::super::registry::{self, Address, Checksum};
-use super::super::{Place, files, origin, set};
+use super::super::{Place, files, origin};
 use super::is_part;
 
 const PUBLIC: &str = "https://rubygems.org";
@@ -54,7 +54,12 @@ impl Published {
     }
 
     fn place(at: &Place) -> PathBuf {
-        at.cache.join("rubygems/names")
+        at.cache.join(if server().is_public() { "rubygems/names" } else { "rubygems/names-of-another-server" })
+    }
+
+    /// True if the server is a public registry and has the gem.
+    pub(super) fn proves(&self, name: &str) -> bool {
+        server().is_public() && self.has(name)
     }
 
     /// One name on each line, after a line with `---`.
@@ -75,7 +80,7 @@ pub(super) fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf)
 
 /// The gem server of the calls that download.
 pub(super) fn server() -> Address {
-    Address::new(&set("SCRATCHCREW_RUBYGEMS_URL").unwrap_or(PUBLIC.into()))
+    Address::of_registry("SCRATCHCREW_RUBYGEMS_URL", PUBLIC)
 }
 
 /// The folder of a gem that an earlier call got.
@@ -133,5 +138,6 @@ pub(super) fn origin(at: &Place, name: &str, version: &str) -> Option<Origin> {
 
 /// True if rubygems.org has this version of the gem.
 pub(super) fn is_public(name: &str, version: &str) -> Result<bool> {
-    Ok(ask(&Address::new(PUBLIC), name, Some(version))?.is_some())
+    let server = server();
+    Ok(server.is_public() && ask(&server, name, Some(version))?.is_some())
 }

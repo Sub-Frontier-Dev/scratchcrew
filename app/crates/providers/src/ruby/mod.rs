@@ -96,7 +96,7 @@ fn named(tree: &Path) -> Result<Vec<String>> {
 
 /// The library, which counts as public only if rubygems.org has a gem of its name.
 fn as_published(library: Library, published: &Published) -> Library {
-    Library { public: library.public && published.has(&library.name), ..library }
+    Library { public: library.public && published.proves(&library.name), ..library }
 }
 
 fn gem_library(name: &str, exact: Exact) -> Library {
@@ -246,7 +246,7 @@ fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library>
     let Some((version, folder)) = remote::fetch(at, name, version)? else {
         bail!("{}", format!("{} has no gem {name} {}", remote::server(), version.unwrap_or_default()).trim());
     };
-    Ok(gem::sources_of_server(&folder, gem_library(name, Exact::release(&version))))
+    Ok(gem::sources_of_server(&folder, gem_library(name, Exact::served(&version, &remote::server()))))
 }
 
 /// Gets gems of rubygems.org that this computer does not have with a known content. These are the
@@ -464,7 +464,7 @@ impl Provider for Ruby {
         }
         let published = Published::kept(at);
         found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))).map(|library| as_published(library, &published)));
-        add_unlisted(self, &mut found, true, named(&at.tree)?.into_iter().filter(|name| published.has(name)));
+        add_unlisted(self, &mut found, true, named(&at.tree)?.into_iter().filter(|name| published.proves(name)));
         Ok(found)
     }
 

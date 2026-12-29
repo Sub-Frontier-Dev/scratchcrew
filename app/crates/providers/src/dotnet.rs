@@ -77,7 +77,7 @@ fn place(folders: &[PathBuf], below: &Path) -> Option<PathBuf> {
 }
 
 fn nuget_org() -> Address {
-    Address::new(&set("SCRATCHCREW_NUGET_URL").unwrap_or("https://api.nuget.org/v3-flatcontainer".into()))
+    Address::of_registry("SCRATCHCREW_NUGET_URL", "https://api.nuget.org/v3-flatcontainer")
 }
 
 /// The file that `dotnet restore` writes for a project, `obj/project.assets.json`.
@@ -657,7 +657,7 @@ impl Provider for Dotnet {
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
         let lower = name.to_lowercase();
-        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::get(&nuget_org().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?.is_some())
+        Ok(ecosystem == "nuget" && safe(name) && safe(version) && registry::is_public(&nuget_org().at(format!("{lower}/{}/{lower}.nuspec", version.to_lowercase())))?)
     }
 
     /// NuGet itself writes `Name/version`.
@@ -696,7 +696,7 @@ impl Provider for Dotnet {
             None => {
                 may_ask_registry(at, name, asked)?;
                 let downloaded = package(&lower, &number, &at.cache.join("nuget"))?;
-                (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::release(&version))
+                (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::served(&version, &nuget_org()))
             }
         };
         let entry = entry_of("nuget", name, &exact);

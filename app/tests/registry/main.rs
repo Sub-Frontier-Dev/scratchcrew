@@ -68,7 +68,16 @@ struct Answer {
 
 /// Run "PROVIDER resolve TREE ARGUMENTS" with a cache and a state folder of its own.
 fn resolve(provider: &str, tree: &Folder, cache: &Folder, arguments: &[&str], environment: &[(&str, &str)]) -> Answer {
-    call(provider, "resolve", tree, cache, arguments, environment)
+    let answer = call(provider, "resolve", tree, cache, arguments, environment);
+    // Only for Go, a file of the build tool can prove more than the project.
+    let is_downloaded = |library: &Value| library["source"].as_str().is_some_and(|source| Path::new(source).starts_with(&cache.0));
+    let is_served = |library: &Value| library["public"] == true && is_downloaded(library);
+    if provider != "go" && answer.lines.iter().any(is_served) {
+        let of_a_company: Vec<_> = environment.iter().copied().chain([("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", "yes")]).collect();
+        let other = call(provider, "resolve", &Folder::new("scratchcrew-registry"), cache, arguments, &of_a_company);
+        assert!(!other.lines.iter().any(is_served), "a server that the user names proves nothing: {:?}", other.lines);
+    }
+    answer
 }
 
 /// Run "PROVIDER CALL TREE ARGUMENTS" with a cache and a state folder of its own.
@@ -76,6 +85,7 @@ fn call(provider: &str, call: &str, tree: &Folder, cache: &Folder, arguments: &[
     let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
     command.args(["provider", provider]).arg(call).arg(&tree.0).args(arguments);
     command.env("SCRATCHCREW_CACHE", cache.0.join("cache")).env("SCRATCHCREW_STATE", cache.0.join("state")).env_remove("SCRATCHCREW_BUILD_IN");
+    command.env("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", "1");
     std::fs::create_dir_all(cache.0.join("state")).unwrap();
     for (key, value) in environment {
         command.env(key, value);
@@ -366,7 +376,7 @@ fn real_registries_give_small_packages() {
 #[ignore = "needs the network"]
 async fn a_library_outside_the_build_is_indexed_from_its_registry() {
     let (repo, cache, graph) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     let tool = graph.program(
         "graph",
         "#!/usr/bin/env python3\nimport json, sys\nasked = json.load(sys.stdin)\nanswer = {\"project\": asked.get(\"name\", \"repo\")} if sys.argv[3] == \"index_repository\" else {\"projects\": []}\nprint(json.dumps({\"content\": [{\"type\": \"text\", \"text\": json.dumps(answer)}], \"structuredContent\": answer}))\n",

@@ -255,7 +255,7 @@ impl Provider for Lua {
             eprintln!("cannot tell which rocks are public: {e:#}");
         }
         let published = Published::kept(at);
-        let rocks = found.into_values().map(|library| Library { public: published.has(&library.name, Some(plain(&library.version))), ..library });
+        let rocks = found.into_values().map(|library| Library { public: published.proves(&library.name, Some(plain(&library.version))), ..library });
         let found: Vec<Library> = [standard(&projects, at)?].into_iter().chain(unknown).chain(rocks).collect();
         Ok(found)
     }
@@ -301,7 +301,8 @@ impl Provider for Lua {
 
     /// The whole list of the server answers, so that it learns no name.
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        Ok(ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && Published::once()?.has(&name.to_lowercase(), Some(plain(version))))
+        let is_asked = ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && site::is_public();
+        Ok(is_asked && Published::once()?.has(&name.to_lowercase(), Some(plain(version))))
     }
 
     /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`.

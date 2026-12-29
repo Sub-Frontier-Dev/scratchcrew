@@ -13,7 +13,7 @@ use super::rocks::Rockspec;
 use super::version::{Dependency, moves_on, newest, split_revision};
 use super::{code, files, is_version, library, marked, plain};
 use crate::registry::{self, Address};
-use crate::{Place, set, strings};
+use crate::{Place, strings};
 use scratchcrew_index::index::provider::Library;
 
 /// Lua and C, and the documents beside them.
@@ -29,9 +29,14 @@ struct Manifest {
     repository: BTreeMap<String, BTreeMap<String, IgnoredAny>>,
 }
 
+/// True if the server is a public registry, so each rock that it has is public.
+pub(super) fn is_public() -> bool {
+    folder("").0.is_public()
+}
+
 /// The folder of the server with a rock: a user of luarocks.org has an own one.
 fn folder(name: &str) -> (Address, &str) {
-    let site = Address::new(&set("SCRATCHCREW_LUAROCKS_URL").unwrap_or("https://luarocks.org".into()));
+    let site = Address::of_registry("SCRATCHCREW_LUAROCKS_URL", "https://luarocks.org");
     match name.split_once('/') {
         Some((user, short)) => (site.at(format!("manifests/{user}")), short),
         None => (site, name),
@@ -66,12 +71,17 @@ impl Published {
     }
 
     fn place(at: &Place) -> PathBuf {
-        at.cache.join("luarocks/manifest.json")
+        at.cache.join(if is_public() { "luarocks/manifest.json" } else { "luarocks/manifest-of-another-server.json" })
     }
 
     /// A list that cannot be read has no rock.
     fn read(list: &[u8]) -> Published {
         Published(serde_json::from_slice::<Manifest>(list).map(|manifest| manifest.repository).unwrap_or_default())
+    }
+
+    /// True if the server is a public registry and has the rock.
+    pub(super) fn proves(&self, name: &str, version: Option<&str>) -> bool {
+        is_public() && self.has(name, version)
     }
 
     /// True if the server has a rock, in the version if one is given. The rock of a user has a list of its own, and to ask for that

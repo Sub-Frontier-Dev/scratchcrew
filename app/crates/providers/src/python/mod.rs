@@ -21,7 +21,7 @@ use self::locks::{LOCKS, Project};
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::last_build::{self, Named};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, set, strings, unproven};
+use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, strings, unproven};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -232,10 +232,14 @@ struct Info {
 
 /// What PyPI says about a package, in one version or in the newest one. The address comes with it.
 fn about(package: &str, version: Option<&str>) -> Result<(Address, Option<About>)> {
-    let index = Address::new(&set("SCRATCHCREW_PYPI_URL").unwrap_or("https://pypi.org".into()));
-    let url = index.at(format!("pypi/{package}/{}json", version.map(|v| format!("{v}/")).unwrap_or_default()));
+    let url = page(package, version);
     let about = registry::json(&url)?;
     Ok((url, about))
+}
+
+fn page(package: &str, version: Option<&str>) -> Address {
+    let index = Address::of_registry("SCRATCHCREW_PYPI_URL", "https://pypi.org");
+    index.at(format!("pypi/{package}/{}json", version.map(|v| format!("{v}/")).unwrap_or_default()))
 }
 
 impl Info {
@@ -417,7 +421,7 @@ impl Provider for Python {
     }
 
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        Ok(ecosystem == "python" && safe(name) && safe(version) && about(name, Some(version))?.1.is_some())
+        Ok(ecosystem == "python" && safe(name) && safe(version) && registry::is_public(&page(name, Some(version)))?)
     }
 
     /// Copy the entries of a package out of the image of the build, if it is the package that the key names.
@@ -471,7 +475,7 @@ impl Provider for Python {
             bail!("PyPI has no archive of {package} {version}: {url}");
         }
         let name = plain(package);
-        let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &Exact::release(&version)) };
+        let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &Exact::served(&version, &page(package, None))) };
         if offered.filename.ends_with(".whl") {
             return Ok(Some(Library { names: wheel_modules(&archive)?, source: Some(archive), ..library }));
         }

@@ -1,18 +1,22 @@
 //! The files that the graph program could parse only in part. The program owns the list, which its
 //! tool `index_status` gives. This module owns the question which answer of a graph tool needs a
-//! note about such a file. `server.rs` asks it for each answer that lists definitions, text or callers.
+//! note about such a file, and writes it. The server and the command line ask it for each answer that lists
+//! definitions, text or callers.
 
+use std::path::Path;
+
+use scratchcrew_base::prompts;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Indexer, lookup};
+use super::{Indexer, lookup, names};
 
 /// The most files that one note names.
 const MOST_NAMED: usize = 5;
 /// The most projects of one answer that are asked for their list.
 const MOST_PROJECTS: usize = 8;
-/// The most files with the text of a name that are compared with the list.
-const MOST_TEXT_FILES: usize = 50;
+/// The most places with the text of a name whose files are compared with the list. The program gives no more at once.
+const MOST_TEXT_HITS: usize = 500;
 /// The end of the name of a project of signature files. A provider writes them as declarations without
 /// bodies, which no grammar takes as a whole file, so the program lists almost each of them. Their
 /// declarations are in the graph all the same, and a note on each answer would teach a worker to skip it.
@@ -24,6 +28,18 @@ const MOST_RANGES: usize = 60;
 struct Status {
     #[serde(default)]
     parse_partial: Gaps,
+    /// The files that gave nothing at all.
+    #[serde(default)]
+    parse_unusable: Gaps,
+}
+
+impl Status {
+    fn gaps(self) -> Gaps {
+        let mut all = self.parse_partial;
+        all.count += self.parse_unusable.count;
+        all.files.extend(self.parse_unusable.files.into_iter().map(|gap| Gap { error_ranges: format!("1-{}", gap.range_end), ..gap }));
+        all
+    }
 }
 
 /// The partly parsed files of one project. The program lists at most some hundred of them, and
@@ -42,6 +58,9 @@ struct Gap {
     /// The lines that did not parse, such as `3-3,10-14`.
     #[serde(default)]
     error_ranges: String,
+    /// The last line of a file that did not parse at all.
+    #[serde(default)]
+    range_end: usize,
 }
 
 /// What an answer needs to say about partly parsed files.
@@ -79,15 +98,17 @@ fn decide(projects: &[(String, Gaps)], text: &str) -> Option<Note> {
             lines.push(format!("  {}{of}, lines {ranges}{more}", gap.path));
         }
     }
+    let unlisted: Vec<&(String, Gaps)> = projects.iter().filter(|(_, gaps)| gaps.count > gaps.files.len()).collect();
     if lines.is_empty() {
-        let unlisted: usize = projects.iter().filter(|(_, g)| g.count > g.files.len()).map(|(_, g)| g.count).sum();
-        return (unlisted > 0).then_some(Note::Unlisted(unlisted));
+        return (!unlisted.is_empty()).then(|| Note::Unlisted(unlisted.iter().map(|(_, gaps)| gaps.count).sum()));
     }
     let more = lines.len().saturating_sub(MOST_NAMED);
     lines.truncate(MOST_NAMED);
     if more > 0 {
         lines.push(format!("  and {more} more files"));
     }
+    // The program lists only a part of a long list, and the answer can also name files of the rest.
+    lines.extend(unlisted.iter().map(|(project, gaps)| format!("  and maybe others of {project}: the list has {} of its {} files", gaps.files.len(), gaps.count)));
     Some(Note::Files(lines.join("\n")))
 }
 
@@ -96,7 +117,7 @@ impl Indexer {
     /// gives an empty one.
     async fn gaps(&self, project: &str) -> Gaps {
         match self.graph("index_status", json!({"project": project, "diagnostics": "full"})).await {
-            Ok(status) => Status::deserialize(&status).map(|s| s.parse_partial).unwrap_or_default(),
+            Ok(status) => Status::deserialize(&status).unwrap_or_default().gaps(),
             Err(e) => {
                 eprintln!("scratchcrew: no list of the partly read files of {project}: {e:#}");
                 Gaps::default()
@@ -123,12 +144,31 @@ impl Indexer {
         }
         let Some(name) = callers_of else { return decide(&found, answer) };
         let name = lookup::plain_name(name)?;
-        let mut files = Vec::new();
+        let (mut files, mut is_cut) = (Vec::new(), false);
         for (project, _) in &found {
-            let input = json!({"project": project, "pattern": name, "limit": MOST_TEXT_FILES, "mode": "files"});
-            files.extend(lookup::text_files(&self.graph("search_code", input).await.unwrap_or_default()));
+            let input = json!({"project": project, "pattern": name, "limit": MOST_TEXT_HITS, "mode": "files"});
+            let answer = self.graph("search_code", input).await.unwrap_or_default();
+            is_cut |= names::is_cut(&answer);
+            files.extend(lookup::text_files(&answer));
         }
-        decide(&found, &files.join("\n"))
+        let note = decide(&found, &files.join("\n"));
+        note.or_else(|| is_cut.then(|| Note::Unlisted(found.iter().map(|(_, gaps)| gaps.count).sum())))
+    }
+
+    /// The answer `text`, with the note of [`Indexer::gap_note`] if it needs one. `worker_dir` has the text of the notes.
+    pub async fn with_gaps(&self, worker_dir: &Path, projects: &[&str], callers_of: Option<&str>, text: String) -> String {
+        let note = match self.gap_note(projects, callers_of, &text).await {
+            Some(Note::Files(lines)) => prompts::note(worker_dir, "graph-gaps", &lines),
+            Some(Note::Unlisted(count)) => prompts::note(worker_dir, "graph-gaps-unlisted", &count.to_string()),
+            None => return text,
+        };
+        match note {
+            Ok(note) => format!("{}\n\n{note}", text.trim_end()),
+            Err(e) => {
+                eprintln!("scratchcrew: {e:#}");
+                text
+            }
+        }
     }
 }
 
@@ -159,7 +199,8 @@ for line in sys.stdin:
             result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
         else:
             files = ["src/bad.rs", "src/fine.rs"] if asked["pattern"] == "hidden" else ["src/fine.rs"]
-            result = {"content": [{"type": "text", "text": json.dumps({"files": files})}]}
+            answer = {"files": files, "has_more": asked["pattern"] == "common"}
+            result = {"content": [{"type": "text", "text": json.dumps(answer)}]}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 "#;
 
@@ -174,6 +215,7 @@ for line in sys.stdin:
         assert_eq!(indexer.gap_note(&["p"], None, "  p.src.fine.fine Function src/fine.rs 1-1").await, None);
         assert_eq!(indexer.gap_note(&["p"], Some("p.src.fine.hidden"), "callers: 0").await, line, "a call in the lines that did not parse");
         assert_eq!(indexer.gap_note(&["p"], Some("other"), "callers: 2").await, None);
+        assert_eq!(indexer.gap_note(&["p"], Some("common"), "callers: 2").await, Some(Note::Unlisted(1)), "not all files with the text are known");
         assert_eq!(indexer.gap_note(&["clean"], None, "src/bad.rs").await, None);
         assert_eq!(indexer.gap_note(&["broken"], None, "src/bad.rs").await, None, "no list is no reason to fail");
         assert_eq!(indexer.gap_note(&[""], None, "src/bad.rs").await, None);
@@ -184,7 +226,7 @@ for line in sys.stdin:
     }
 
     fn gaps(files: &[(&str, &str)], count: usize) -> Gaps {
-        Gaps { files: files.iter().map(|(path, ranges)| Gap { path: path.to_string(), error_ranges: ranges.to_string() }).collect(), count }
+        Gaps { files: files.iter().map(|(path, ranges)| Gap { path: path.to_string(), error_ranges: ranges.to_string(), range_end: 0 }).collect(), count }
     }
 
     #[test]
@@ -202,9 +244,10 @@ for line in sys.stdin:
 
     #[test]
     fn the_program_gives_its_list_in_the_status_of_a_project() {
-        let status = json!({"project": "p", "parse_partial": {"files": [{"path": "src/bad.rs", "error_ranges": "3-3"}], "count": 1, "truncated": false}, "parse_unusable": {"files": [], "count": 0}});
-        assert_eq!(Status::deserialize(&status).unwrap().parse_partial, gaps(&[("src/bad.rs", "3-3")], 1));
-        assert_eq!(Status::deserialize(&json!({"project": "p", "nodes": 3})).unwrap().parse_partial, Gaps::default());
+        let status = json!({"project": "p", "parse_partial": {"files": [{"path": "src/bad.rs", "error_ranges": "3-3"}], "count": 1, "truncated": false}, "parse_unusable": {"files": [{"path": "a/data.h", "whole_file": true, "range_end": 87}], "count": 1}});
+        let known = Status::deserialize(&status).unwrap().gaps();
+        assert_eq!(decide(&[("p".into(), known)], "src/bad.rs a/data.h"), Some(Note::Files("  src/bad.rs, lines 3-3\n  a/data.h, lines 1-87".into())));
+        assert_eq!(Status::deserialize(&json!({"project": "p", "nodes": 3})).unwrap().gaps(), Gaps::default());
     }
 
     #[test]
@@ -234,6 +277,6 @@ for line in sys.stdin:
     fn a_project_whose_list_is_not_whole_gets_the_number_of_its_files() {
         let cut = [("lib".to_string(), gaps(&[("a/B.java", "1-1")], 7674))];
         assert_eq!(decide(&cut, "c/D.java"), Some(Note::Unlisted(7674)));
-        assert_eq!(decide(&cut, "a/B.java"), Some(Note::Files("  a/B.java, lines 1-1".into())));
+        assert_eq!(decide(&cut, "a/B.java"), Some(Note::Files("  a/B.java, lines 1-1\n  and maybe others of lib: the list has 1 of its 7674 files".into())));
     }
 }

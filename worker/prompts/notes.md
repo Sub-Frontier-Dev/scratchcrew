@@ -104,7 +104,7 @@ The argument repo is the full path of the folder of a git repository, such as th
 Code index: nothing in this project. All projects of this repository:
 {TEXT}
 <!-- part graph-gaps -->
-Code index: it read these files only in part. Definitions and calls in the lines below can be missing from the graph, and so from this answer. Read those lines before you rely on it.
+Code index: it read these files only in part. Definitions and calls in the lines below, and the class or function around them, can be missing from the graph, and so from this answer. Read those lines before you rely on it.
 {TEXT}
 <!-- part graph-gaps-unlisted -->
 Code index: it read {TEXT} files of this project only in part, so this answer can lack definitions and calls. Before you say that something does not exist, search the text of the project too.

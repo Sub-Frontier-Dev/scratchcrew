@@ -318,18 +318,7 @@ impl App {
             "trace_path" => Some(name),
             _ => return text,
         };
-        let note = match self.index.gap_note(projects, callers_of, &text).await {
-            Some(index::gaps::Note::Files(lines)) => scratchcrew_base::prompts::note(&self.worker_dir, "graph-gaps", &lines),
-            Some(index::gaps::Note::Unlisted(count)) => scratchcrew_base::prompts::note(&self.worker_dir, "graph-gaps-unlisted", &count.to_string()),
-            None => return text,
-        };
-        match note {
-            Ok(note) => format!("{text}\n\n{note}"),
-            Err(e) => {
-                eprintln!("scratchcrew: {e:#}");
-                text
-            }
-        }
+        self.index.with_gaps(&self.worker_dir, projects, callers_of, text).await
     }
 
     async fn docs_search(&self, caller: &Caller, code: Option<&str>, arguments: JsonObject) -> Result<String, String> {

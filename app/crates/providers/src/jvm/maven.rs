@@ -44,6 +44,11 @@ impl Sources {
         Sources(text.lines().filter_map(of).collect())
     }
 
+    /// Each repository by its name, with its address.
+    pub(super) fn named(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(name, address)| (name.as_str(), address.as_str()))
+    }
+
     pub(super) fn addresses(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|(_, address)| address.as_str())
     }

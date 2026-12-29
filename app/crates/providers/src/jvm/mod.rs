@@ -4,6 +4,7 @@
 //! tool with SDKMAN. While the way to the web is closed, the build runs offline and SDKMAN installs
 //! nothing. A library without sources gets signature files from its compiled archive.
 
+mod archives;
 mod build;
 mod catalog;
 mod content;

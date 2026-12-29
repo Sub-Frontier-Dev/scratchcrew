@@ -550,3 +550,45 @@ fn a_java_that_nothing_names_before_the_build_is_a_guess() {
         assert!(built.is_none_or(|version| std["version"] == version), "{std}");
     }
 }
+
+/// Maven stops at the one file that a server refuses, before it gets any archive.
+#[test]
+fn a_server_that_refuses_one_library_still_gives_the_others_with_one_more_call() {
+    let node = |name: &str| json!({"groupId": "io.demo", "artifactId": name, "version": "1.0", "type": "jar", "scope": "compile", "classifier": "", "optional": "false"});
+    let of_tree =
+        json!({"groupId": "own", "artifactId": "app", "version": "1", "type": "jar", "scope": "", "classifier": "", "optional": "false", "children": [node("one"), node("two")]});
+    let program = format!(
+        "case \"$*\" in\n\
+        *list-repositories*) echo ' * corp (https://corp.example/m2?a&b, default, releases)';;\n\
+        *:tree*) case x in *) [ -f \"$HOME/refuses\" ] && case \"$*\" in '-o '*) ;; *) echo '[ERROR] X: Could not transfer artifact io.demo:two:pom:1.0 from/to corp (https://corp.example/m2): HTTP Status: 401'; exit 1;; esac;\n\
+          for word; do case \"$word\" in -DoutputFile=*) echo '{of_tree}' > \"${{word#*=}}\";; esac; done;; esac;;\n\
+        *:resolve*' -f '*) cat \"$(dirname \"${{@: -1}}\")\"/*.xml > \"$HOME/poms\"; touch \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\";; esac\n"
+    );
+    // The first tree, the servers of the settings and of the project, the second tree, the servers once more, the
+    // sources, the archives and the servers that count as public.
+    for (refuses, is_cached, calls) in [(true, false, 9), (true, true, 8), (false, true, 4)] {
+        let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+        tree.file("pom.xml", PROJECT);
+        let store = ".m2/repository/io/demo";
+        bed.home.file(&format!("{store}/one/1.0/one-1.0.pom"), "x");
+        for (file, is_there) in [("one/1.0/one-1.0.jar", is_cached), ("two/1.0/two-1.0.pom", !refuses), ("two/1.0/two-1.0.jar", !refuses)] {
+            is_there.then(|| bed.home.file(&format!("{store}/{file}"), "x"));
+        }
+        if refuses {
+            bed.home.file("refuses", "");
+        }
+        bed.home.program("tool", &format!("#!/bin/bash\necho \"$*\" >> {}/runs\n{program}", bed.home.0.display()));
+        let output = bed.command(&tree, &["list"]).env("SCRATCHCREW_MVN", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+        let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let runs = std::fs::read_to_string(bed.home.join("runs")).unwrap();
+        let lost: Vec<_> = missing(&lines).into_iter().filter(|(_, why)| why.contains("did not get")).collect();
+        let refused = ("io.demo.two 1.0".to_string(), "the build did not get it: no file from corp (https://corp.example): HTTP Status: 401".to_string());
+        assert_eq!(lost, if refuses { vec![refused] } else { Vec::new() }, "{runs}");
+        assert_eq!(runs.lines().count(), calls, "{runs}");
+        if let Ok(poms) = std::fs::read_to_string(bed.home.join("poms")) {
+            assert!(poms.contains("<artifactId>one</artifactId>") && !poms.contains("<artifactId>two</artifactId>") && poms.contains("m2?a&amp;b"), "{poms}");
+            let again = runs.lines().find(|call| call.contains(" -f ") && call.contains(":resolve")).unwrap();
+            assert!(!again.contains("-o ") && !Path::new(again.rsplit(' ').next().unwrap()).exists(), "{again}");
+        }
+    }
+}

@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::filled::filled;
 use super::java::{self, Java};
 use super::silent::{self, Silent};
-use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
+use super::{Tool, archives, build_files, catalog, content, maven, safe, toolchain};
 use crate::last_build::{Mark, Watch};
 use crate::{Place, build_failure, files, set, tool, xml};
 use scratchcrew_index::index::source::servers_only;
@@ -504,7 +504,7 @@ fn said_by_maven(lines: &[String], at: &Coordinate) -> String {
 
 const NO_PROJECT: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>none</artifactId><version>1</version></project>";
 
-fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
+pub(super) fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
     repositories.addresses().filter_map(silent::server_of).collect()
 }
 
@@ -570,30 +570,32 @@ fn maven(runner: &Runner, place: &Place, offline: bool) -> Result<Build> {
         let loud: Vec<String> = call(web, &["--fail-never"], "list-repositories", options).into_iter().filter(|argument| argument != "-q").collect();
         Ok(maven::Sources::told(&String::from_utf8_lossy(&runner.run(&loud)?.stdout)))
     };
-    let file = format!("-DoutputFile={}", tree.display());
     let write_tree = |web: &[String]| {
         if tree.exists() {
             std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
         }
-        runner.run(&call(web, &[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))
+        runner.run(&call(web, &[], "tree", &["-DoutputType=json", "-DappendOutput=true", &format!("-DoutputFile={}", tree.display())]))
     };
     // Maven gets the parts of its plugin only after the libraries of the project. A project without any brings them.
     let no_project = place.state.join("empty.pom.xml");
     std::fs::write(&no_project, NO_PROJECT).with_context(|| format!("cannot write {}", no_project.display()))?;
     let outside = ["-f", &no_project.display().to_string()];
     let (web, silent) = without_silent(runner, offline, write_tree, || repositories(&[], &outside), |web| repositories(web, &[]))?;
-    // Each module writes its tree, also one without libraries.
-    let text = files::text(&tree).context("Maven wrote no file with the trees of its modules")?;
-    let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;
+    let trees = Trees::of(&tree)?;
     runner.tell(&call(&web, &[], "collect", &["-Dclassifier=sources"]))?;
     // Maven resolves the compiled archives of a module only together with the modules that it
     // needs, and it has those only after a build of the project. It downloads the other archives
     // before it fails for such a module. So its status says nothing, and the archives do.
     let done = runner.run(&call(&web, &["--fail-never"], "resolve", &[]))?;
     let file = |at: &Coordinate, end: &str| Some(maven::path(&store, at, end)).filter(|p| p.is_file());
-    let lost: BTreeSet<Coordinate> = trees.lost(|at, end| file(at, end).is_some()).into_iter().cloned().collect();
+    let lost = || -> BTreeSet<Coordinate> { trees.lost(|at, end| file(at, end).is_some()).into_iter().cloned().collect() };
     let lines = tool::lines(&done);
     let repositories = repositories(&web, &[])?;
+    let again = |web: &[String], pom: &str| runner.run(&call(web, &["--fail-never"], "resolve", &["-f", pom])).map(drop);
+    // A library whose pom file is missing is one that the server refused.
+    let wanted = lost().into_iter().filter(|at| file(at, ".pom").is_some()).collect();
+    archives::get(&place.state, &silent, &repositories, wanted, again)?;
+    let lost = lost();
     let of = |(at, told): (&Coordinate, &Told)| Artifact {
         direct: told.direct,
         public: repositories.gave(&store, at),
@@ -664,6 +666,12 @@ struct Trees {
 }
 
 impl Trees {
+    /// Each module writes its tree into the file, also one without libraries.
+    fn of(file: &Path) -> Result<Trees> {
+        let text = files::text(file).context("Maven wrote no file with the trees of its modules")?;
+        Trees::read(&text).with_context(|| format!("cannot read {}", file.display()))
+    }
+
     /// From the file of the dependency plugin: one tree for each module, one after the other.
     fn read(text: &str) -> Result<Trees> {
         let roots = serde_json::Deserializer::from_str(text).into_iter::<Node>().collect::<Result<Vec<_>, _>>()?;

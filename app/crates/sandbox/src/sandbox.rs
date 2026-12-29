@@ -54,11 +54,6 @@ const TOOLCHAINS: [&str; 36] = [
     "mambaforge",
 ];
 
-/// The file that marks a Python environment, and what its programs read beside their folder `bin`. The rest of the
-/// folder stays hidden, as it can be a project with files of its own.
-const PYTHON_MARK: &str = "pyvenv.cfg";
-const PYTHON_ENVIRONMENT: [&str; 3] = [PYTHON_MARK, "lib", "lib64"];
-
 /// The variables that name the certificate bundle of the web cache. The bundle comes back, not
 /// its key.
 const CERTIFICATES: [&str; 7] = ["SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "NODE_EXTRA_CA_CERTS", "CARGO_HTTP_CAINFO", "GIT_SSL_CAINFO"];
@@ -399,8 +394,7 @@ impl View {
         self.writable.extend(writes.iter().map(|w| writable(w)));
         let mut defaults: Vec<PathBuf> = TOOLCHAINS.iter().map(|t| home.join(t)).chain(crate::luarocks::of_user(home)).collect();
         let programs: Vec<PathBuf> = split(&inputs.path).map(PathBuf::from).filter(|p| p.starts_with(home) && p != home).collect();
-        let environments = programs.iter().filter_map(|p| p.parent()).filter(|p| *p != home && p.join(PYTHON_MARK).is_file());
-        defaults.extend(environments.flat_map(|p| PYTHON_ENVIRONMENT.iter().map(|part| p.join(part))));
+        defaults.extend(crate::python::read_by(home, &programs));
         defaults.extend(programs);
         defaults.extend(split(&inputs.own).map(PathBuf::from));
         // "scratchcrew artifacts" and "scratchcrew index" read the lists of the code index and the settings.

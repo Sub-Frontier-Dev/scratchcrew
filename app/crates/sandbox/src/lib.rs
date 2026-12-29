@@ -21,6 +21,7 @@ mod luarocks;
 pub mod named;
 pub mod nuget;
 pub mod own_cache;
+mod python;
 pub mod room;
 mod rubygems;
 pub mod sandbox;

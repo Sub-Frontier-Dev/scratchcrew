@@ -151,7 +151,9 @@ impl Plan {
         // certificate bundle of the system that links to its file.
         let var_tmp = mode == Mode::Write && view.var_tmp.is_some() && host.room.is_some();
         let covered = |f: &&PathBuf| view.hidden.iter().any(|h| f.starts_with(h)) || f.starts_with("/tmp") || (var_tmp && f.starts_with("/var/tmp"));
-        for folder in view.readable.iter().filter(covered) {
+        // The same holds for a link in a folder that came back before, such as `lib64` of a Python environment.
+        let is_link_in_view = |at: usize, path: &Path| path.is_symlink() && view.readable.iter().take(at).any(|before| before != path && path.starts_with(before));
+        for (_, folder) in view.readable.iter().enumerate().filter(|(at, folder)| covered(folder) && !is_link_in_view(*at, folder)) {
             self.path("--ro-bind-try", folder, folder);
         }
         // After the folders that they lie in: an empty folder that no command can write, or an
@@ -854,6 +856,20 @@ mod tests {
         for place in ["/h/.cargo/bin", "/tmp/run/task.md", "/var/tmp/x"] {
             assert!(text.contains(&format!("--ro-bind-try {place} {place}")), "{place}: {text}");
         }
+    }
+
+    #[test]
+    fn a_link_in_a_folder_that_is_in_view_is_not_mounted_and_another_one_is() {
+        let home = scratchcrew_testing::Folder::new("scratchcrew-links");
+        for tool in ["tools/a", "env"] {
+            home.file(&format!("{tool}/lib/x.py"), "");
+            std::os::unix::fs::symlink("lib", home.join(tool).join("lib64")).unwrap();
+        }
+        let readable = ["tools", "tools/a/lib", "tools/a/lib64", "env/lib64"].map(|path| home.join(path)).to_vec();
+        let view = View { hidden: vec![home.0.clone()], readable, ..View::default() };
+        let args = plan(&view, &host(), &args("--ro-bind / / --tmpfs /tmp --bind /h/w /h/w -- ls")).args;
+        let has = |path: &str| args.contains(&home.join(path).display().to_string());
+        assert_eq!(["tools", "tools/a/lib", "tools/a/lib64", "env/lib64"].map(has), [true, true, false, true], "{args:?}");
     }
 
     #[test]

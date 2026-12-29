@@ -3,6 +3,7 @@
 
 mod installs;
 mod types;
+mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use crate::exact::{Exact, is_meant, may_ask_registry, released};
 use crate::registry::{self, Address, Checksum};
 use crate::{Owners, Place, Provider, add_unlisted, files, is_word, origin, set, strings};
 use installs::Installs;
+use scratchcrew_index::index::build_files::in_ignored_folders;
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Node;
@@ -69,8 +71,24 @@ impl Manifest {
 
 /// The folders of the repository with a `package.json`.
 fn packages(tree: &Path) -> Result<Vec<PathBuf>> {
-    let manifests = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "package.json")?;
-    Ok(manifests.iter().filter_map(|m| m.parent()).map(Path::to_path_buf).collect())
+    let (known, ignored) = manifests(tree)?;
+    let mut folders: Vec<PathBuf> = known.iter().chain(&ignored).filter_map(|m| m.parent()).map(Path::to_path_buf).collect();
+    folders.sort();
+    Ok(folders)
+}
+
+/// Each `package.json` of the project, and apart from them those in a folder that Git ignores, if a workspace names
+/// that folder. Any other one there is a copy in the output of a build.
+fn manifests(tree: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let all = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "package.json")?;
+    let ignored = in_ignored_folders(tree, all.iter().map(PathBuf::as_path));
+    let known: Vec<PathBuf> = all.into_iter().filter(|file| !ignored.contains(file)).collect();
+    if ignored.is_empty() {
+        return Ok((known, Vec::new()));
+    }
+    let members: Vec<workspaces::Members> = known.iter().filter_map(|file| file.parent()).map(workspaces::Members::of).collect();
+    let is_named = |file: &PathBuf| file.parent().is_some_and(|folder| members.iter().any(|members| members.hold(folder)));
+    Ok((known, ignored.into_iter().filter(is_named).collect()))
 }
 
 /// The folder of a package that code in `folder` uses, as Node finds it: in its own `node_modules`
@@ -200,6 +218,15 @@ impl Provider for Node {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", installs::PATCHES]
+    }
+
+    fn skips_ignored(&self) -> bool {
+        true
+    }
+
+    /// The packages of a workspace in folders that Git ignores, such as a generated client.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        Ok(manifests(tree)?.1)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

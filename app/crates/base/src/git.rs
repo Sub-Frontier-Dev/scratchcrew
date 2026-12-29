@@ -2,6 +2,7 @@
 //! to be clean, the cleanup of a work tree, the change of a work tree, and the questions to git of
 //! the sandbox.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -116,6 +117,11 @@ fn git(at: At, arguments: &[&str]) -> Result<String> {
 }
 
 pub fn output(at: At, arguments: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    output_with(at, arguments, input, &[0])
+}
+
+/// `good`: the exit codes that say no failure.
+fn output_with(at: At, arguments: &[&str], input: Option<&[u8]>, good: &[i32]) -> Result<Vec<u8>> {
     let mut child = at
         .command()
         .args(arguments)
@@ -129,7 +135,7 @@ pub fn output(at: At, arguments: &[&str], input: Option<&[u8]>) -> Result<Vec<u8
         stdin.write_all(bytes)?;
     }
     let done = child.wait_with_output()?;
-    if !done.status.success() {
+    if !done.status.code().is_some_and(|code| good.contains(&code)) {
         bail!("git {} failed:\n{}", arguments.join(" "), plain(&done.stderr).trim());
     }
     Ok(done.stdout)
@@ -511,6 +517,16 @@ pub fn changed_in(repo: &Path, commit: &str) -> Result<String> {
 /// True if git ignores this path of the checkout, as it ignores a file with secrets such as .env.
 pub fn ignored(repo: &Path, relative: &Path) -> bool {
     run(At::Repo(repo), &["check-ignore", "-q", "--", &relative.to_string_lossy()], None).is_ok_and(|(code, _, _)| code == 0)
+}
+
+/// Those of `paths`, which are paths below the checkout and in no other repository, that git ignores. A file in a
+/// commit is none of them.
+pub fn all_ignored(repo: &Path, paths: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
+    let asked: Vec<u8> = paths.iter().flat_map(|path| [path.as_os_str().as_encoded_bytes(), b"\0"].concat()).collect();
+    // Git ends with 1 if it ignores none of them.
+    let answer = output_with(At::Repo(repo), &["check-ignore", "-z", "--stdin"], Some(&asked), &[0, 1])?;
+    let ignored = String::from_utf8_lossy(&answer);
+    Ok(ignored.split('\0').filter(|path| !path.is_empty()).map(PathBuf::from).collect())
 }
 
 pub fn top(folder: &Path) -> Result<PathBuf> {

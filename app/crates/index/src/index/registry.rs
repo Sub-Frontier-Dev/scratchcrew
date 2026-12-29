@@ -192,8 +192,18 @@ mod tests {
     /// provider of another one.
     #[test]
     fn a_library_that_is_not_known_to_be_public_goes_only_to_its_own_provider() {
-        let built_in =
-            |name, registry| BuiltIn { name, build_files: &[], not_in: &[], depth: 4, marks: &[], states: &[], installs: None, names_uses: false, registry: Some(registry) };
+        let built_in = |name, registry| BuiltIn {
+            name,
+            build_files: &[],
+            not_in: &[],
+            depth: 4,
+            marks: &[],
+            states: &[],
+            not_ignored: false,
+            installs: None,
+            names_uses: false,
+            registry: Some(registry),
+        };
         let (node, python) = (built_in("node", "npm"), built_in("python", "python"));
         let providers = Providers { built_in: vec![node, python], folders: Vec::new() };
         let indexer = Indexer { providers, ..Indexer::plain("tool".into(), "cache".into()) };

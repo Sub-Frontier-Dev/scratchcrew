@@ -71,6 +71,11 @@ trait Provider: Sync {
         &[]
     }
 
+    /// True if the provider reads no project in a folder that Git ignores.
+    fn skips_ignored(&self) -> bool {
+        false
+    }
+
     /// How many folders deep the provider looks for build files.
     fn build_files_depth(&self) -> usize {
         files::DEPTH
@@ -188,6 +193,7 @@ pub fn built_in() -> Vec<BuiltIn> {
         depth: p.build_files_depth(),
         marks: &files::MADE,
         states: p.build_states(),
+        not_ignored: p.skips_ignored(),
         installs: p.install_note(),
         names_uses: p.names_uses(),
         registry: p.registry(),

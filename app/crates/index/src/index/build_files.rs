@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+use scratchcrew_base::git;
 use scratchcrew_sandbox::sandbox::absolute;
 use serde_json::Value;
 
@@ -29,7 +30,33 @@ fn counted(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
     let mut found = walked(folder, patterns);
     let installed = installed(&found, patterns);
     found.retain(|file| file.of_build || counts(patterns, &installed, &file.path, &file.below));
+    let asks = |file: &Found| !file.of_build && !patterns.iter().any(|pattern| !pattern.not_ignored && pattern.holds(&file.below));
+    let ignored = in_ignored_folders(folder, found.iter().filter(|file| asks(file)).map(|file| file.path.as_path()));
+    found.retain(|file| !ignored.contains(&file.path));
     found
+}
+
+/// Those of `files` that lie in a folder of `tree` that Git ignores, such as the output of a build with copies of
+/// build files. A file that Git ignores by its own name is none of them, as many projects leave a lock file out of
+/// their commits. Another repository in such a folder is no output either. Without an answer of Git there is none.
+pub fn in_ignored_folders<'a>(tree: &Path, files: impl IntoIterator<Item = &'a Path>) -> BTreeSet<PathBuf> {
+    let is_repository = |folder: &Path| folder.join(".git").exists();
+    let folder_of = |file: &Path| {
+        let folder = file.parent().filter(|folder| *folder != tree)?;
+        let mut between = folder.ancestors().take_while(|above| *above != tree);
+        (!between.any(is_repository)).then(|| folder.strip_prefix(tree).ok().map(Path::to_path_buf))?
+    };
+    let files: Vec<(&Path, PathBuf)> = files.into_iter().filter_map(|file| Some((file, folder_of(file)?))).collect();
+    if files.is_empty() || !is_repository(tree) {
+        return BTreeSet::new();
+    }
+    let below = |file: &Path| file.strip_prefix(tree).unwrap_or(file).to_path_buf();
+    let asked = files.iter().flat_map(|(file, folder)| [folder.clone(), below(file)]).collect();
+    let ignored = git::all_ignored(tree, &asked).unwrap_or_else(|e| {
+        tracing::debug!("{e:#}");
+        BTreeSet::new()
+    });
+    files.into_iter().filter(|(file, folder)| ignored.contains(folder) && ignored.contains(&below(file))).map(|(file, _)| file.to_path_buf()).collect()
 }
 
 /// True if one of `files`, which are paths below `folder`, is a build file of it.

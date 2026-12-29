@@ -248,6 +248,8 @@ pub struct BuiltIn {
     pub marks: &'static [BuildMark],
     /// The files directly in such a folder that the provider reads to know what the build took.
     pub states: &'static [&'static str],
+    /// See `BuildFiles::not_ignored`.
+    pub not_ignored: bool,
     pub installs: Option<&'static InstallNote>,
     /// It answers the call `uses`.
     pub names_uses: bool,
@@ -265,6 +267,7 @@ impl BuiltIn {
             depth: self.depth,
             marks: self.marks.to_vec(),
             of_build,
+            not_ignored: self.not_ignored && !of_build,
             installs: self.installs.filter(|_| !of_build).cloned(),
         };
         self.build_files.iter().map(|name| of(name, false)).chain(self.states.iter().map(|name| of(name, true))).collect()
@@ -324,6 +327,9 @@ pub struct BuildFiles {
     /// each other pattern only outside of such folders.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub of_build: bool,
+    /// The file counts only outside of the folders that Git ignores: see `build_files::in_ignored_folders`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_ignored: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installs: Option<InstallNote>,
 }
@@ -331,7 +337,7 @@ pub struct BuildFiles {
 impl BuildFiles {
     /// The pattern of a provider that does not say which folders it reads.
     pub fn named(name: impl Into<String>) -> BuildFiles {
-        BuildFiles { name: name.into(), not_in: SKIP.map(String::from).to_vec(), depth: DEPTH, marks: Vec::new(), of_build: false, installs: None }
+        BuildFiles { name: name.into(), not_in: SKIP.map(String::from).to_vec(), depth: DEPTH, marks: Vec::new(), of_build: false, not_ignored: false, installs: None }
     }
 
     /// The folder of the file, if the pattern names it, and the pattern of the file name.
@@ -628,7 +634,8 @@ pub fn is_build_file(patterns: &[BuildFiles], path: &str) -> bool {
     patterns.iter().any(|pattern| !pattern.of_build && pattern.holds(path))
 }
 
-pub(super) fn glob(pattern: &[u8], name: &[u8]) -> bool {
+/// True if `name` fits a pattern in which a `*` stands for any text.
+pub fn glob(pattern: &[u8], name: &[u8]) -> bool {
     match pattern.split_first() {
         None => name.is_empty(),
         Some((b'*', rest)) => (0..=name.len()).any(|at| name.get(at..).is_some_and(|tail| glob(rest, tail))),
@@ -684,6 +691,7 @@ mod tests {
                 depth: 4,
                 marks: &[],
                 states: &[],
+                not_ignored: false,
                 installs: None,
                 names_uses: false,
                 registry: None,
@@ -787,6 +795,7 @@ mod tests {
             depth: 7,
             marks: &[],
             states: &[],
+            not_ignored: false,
             installs: None,
             names_uses: false,
             registry: None,
@@ -795,7 +804,18 @@ mod tests {
             super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
             ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], depth: 7, ..super::BuildFiles::named("") })
         );
-        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], depth: 4, marks: &[], states: &[], installs: None, names_uses: false, registry: None };
+        let none = super::BuiltIn {
+            name: "none",
+            build_files: &[],
+            not_in: &[],
+            depth: 4,
+            marks: &[],
+            states: &[],
+            not_ignored: false,
+            installs: None,
+            names_uses: false,
+            registry: None,
+        };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

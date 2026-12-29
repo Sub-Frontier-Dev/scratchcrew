@@ -18,17 +18,46 @@ const fn mark(path: &'static str, unless: &'static [Cow<'static, str>]) -> Build
     BuildMark { path: Cow::Borrowed(path), unless: Cow::Borrowed(unless) }
 }
 
+/// Files that each tell a project of a language. An environment of Python can lie in the folder of any project.
+const OF_PROJECTS: [Cow<'static, str>; 25] = [
+    Cow::Borrowed("pyproject.toml"),
+    Cow::Borrowed("setup.py"),
+    Cow::Borrowed("setup.cfg"),
+    Cow::Borrowed("requirements*.txt"),
+    Cow::Borrowed("Pipfile"),
+    Cow::Borrowed("package.json"),
+    Cow::Borrowed("Cargo.toml"),
+    Cow::Borrowed("go.mod"),
+    Cow::Borrowed("go.work"),
+    Cow::Borrowed("pom.xml"),
+    Cow::Borrowed("build.gradle*"),
+    Cow::Borrowed("settings.gradle*"),
+    Cow::Borrowed("*proj"),
+    Cow::Borrowed("composer.json"),
+    Cow::Borrowed("Gemfile"),
+    Cow::Borrowed("gems.rb"),
+    Cow::Borrowed("*.gemspec"),
+    Cow::Borrowed("*.rockspec"),
+    Cow::Borrowed("CMakeLists.txt"),
+    Cow::Borrowed("meson.build"),
+    Cow::Borrowed("configure.ac"),
+    Cow::Borrowed("conanfile.*"),
+    Cow::Borrowed("vcpkg.json"),
+    Cow::Borrowed("xmake.lua"),
+    Cow::Borrowed("premake5.lua"),
+];
+
 /// What the build tools leave in the folders that they make. It holds for all providers, as a build can
 /// copy or download files of each language.
-pub(crate) static MADE: [BuildMark; 10] = [
+pub(crate) static MADE: [BuildMark; 13] = [
     mark("CMakeCache.txt", &[Cow::Borrowed("CMakeLists.txt")]),
     mark("meson-private", &[]),
     // The script that `configure` of Autoconf writes.
     mark("config.status", &[Cow::Borrowed("configure")]),
     // Cargo writes it into its folder for builds. It is a convention for all folders that a program can make again.
-    mark("CACHEDIR.TAG", &[]),
+    mark("CACHEDIR.TAG", &OF_PROJECTS),
     // A Python environment. People also make one in the folder of the project itself.
-    mark("pyvenv.cfg", &[Cow::Borrowed("pyproject.toml"), Cow::Borrowed("setup.py"), Cow::Borrowed("setup.cfg"), Cow::Borrowed("requirements*.txt"), Cow::Borrowed("Pipfile")]),
+    mark("pyvenv.cfg", &OF_PROJECTS),
     // Gradle has no file of its own there, but these tasks are in nearly each build.
     mark("tmp/compileJava/previous-compilation-data.bin", &[]),
     mark("tmp/jar/MANIFEST.MF", &[]),
@@ -36,6 +65,11 @@ pub(crate) static MADE: [BuildMark; 10] = [
     mark("maven-archiver", &[]),
     // The output of a .NET build or publication.
     mark("*.deps.json", &[Cow::Borrowed("*proj")]),
+    // NuGet writes the first one into each unpacked package. The second one is the signature in it.
+    mark(".nupkg.metadata", &[]),
+    mark(".signature.p7s", &[]),
+    // The AWS CDK copies the code of each function into a folder here, with its build files.
+    mark("cdk.out", &[]),
 ];
 
 /// The files below `root` whose name is wanted, sorted by path. Links, folders that start with a dot
@@ -141,6 +175,11 @@ pub(crate) fn digest(first: &[&str], paths: &[PathBuf]) -> Result<String> {
         digest.update(&std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?);
     }
     Ok(crate::registry::hex(digest.finish().as_ref()))
+}
+
+/// A YAML file of a project. None for one that is missing or has another form.
+pub(crate) fn yaml<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_saphyr::from_str(&text(path).ok()?).ok()
 }
 
 /// A TOML file of a project. One that is missing or broken counts as empty: the build tool of the

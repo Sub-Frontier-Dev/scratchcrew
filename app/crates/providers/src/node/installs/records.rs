@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use scratchcrew_sandbox::nuget::is_registry_of;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 use crate::exact::{is_digest, is_in_index};
 use crate::{files, set};
@@ -61,8 +60,8 @@ impl Source {
 
 /// The names of all packages in the lock files of a project.
 pub(super) fn names(root: &Path) -> BTreeSet<String> {
-    let pnpm = yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&Registries::default())).unwrap_or_default();
-    let yarn = yaml::<BTreeMap<String, YarnPackage>>(&root.join("yarn.lock")).unwrap_or_default();
+    let pnpm = files::yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&Registries::default())).unwrap_or_default();
+    let yarn = files::yaml::<BTreeMap<String, YarnPackage>>(&root.join("yarn.lock")).unwrap_or_default();
     let of_yarn = yarn.into_values().filter_map(|package| Some(split(&package.resolution?)?.0.to_string()));
     let known = locked(root).into_iter().chain(pnpm);
     known.map(|known| known.name).chain(of_yarn).collect()
@@ -118,10 +117,6 @@ fn is_public_registry(address: &str) -> bool {
 fn split(package: &str) -> Option<(&str, &str)> {
     let at = package.get(1..)?.find('@')? + 1;
     Some((package.get(..at)?, package.get(at + 1..)?))
-}
-
-fn yaml<T: DeserializeOwned>(file: &Path) -> Option<T> {
-    serde_saphyr::from_str(&files::text(file).ok()?).ok()
 }
 
 /// The packages of an install, with only the contents that the lock file names too.
@@ -279,17 +274,17 @@ const PNPM_MODULES: &str = ".modules.yaml";
 /// `node_modules` folder then has only links to it.
 pub(super) fn shared_store(root: &Path) -> Option<PathBuf> {
     let modules = root.join("node_modules");
-    Some(modules.join(yaml::<PnpmSettings>(&modules.join(PNPM_MODULES))?.virtual_store_dir?))
+    Some(modules.join(files::yaml::<PnpmSettings>(&modules.join(PNPM_MODULES))?.virtual_store_dir?))
 }
 
 fn pnpm(root: &Path) -> Option<Vec<Known>> {
     let modules = root.join("node_modules");
-    let written = |file: &Path| yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table);
+    let written = |file: &Path| files::yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table);
     // Newer versions leave the registries out of their state, which are those of all settings together.
     let of_project = || written(&root.join("pnpm-workspace.yaml")).unwrap_or_else(|| npmrc(root)).without_public();
     let registries = written(&modules.join(PNPM_MODULES)).unwrap_or_else(of_project);
-    let state = yaml::<PnpmLock>(&modules.join(PNPM_STATE))?.known(&registries);
-    let lock = yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&registries));
+    let state = files::yaml::<PnpmLock>(&modules.join(PNPM_STATE))?.known(&registries);
+    let lock = files::yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&registries));
     Some(checked(state, lock))
 }
 
@@ -355,10 +350,10 @@ fn without_peers(reference: &str) -> &str {
 }
 
 fn yarn(root: &Path) -> Option<Vec<Known>> {
-    let state: BTreeMap<String, YarnPackage> = yaml(&root.join("node_modules").join(YARN_STATE))?;
-    let lock: BTreeMap<String, YarnPackage> = yaml(&root.join("yarn.lock")).unwrap_or_default();
+    let state: BTreeMap<String, YarnPackage> = files::yaml(&root.join("node_modules").join(YARN_STATE))?;
+    let lock: BTreeMap<String, YarnPackage> = files::yaml(&root.join("yarn.lock")).unwrap_or_default();
     let checksums: BTreeMap<String, String> = lock.into_values().filter_map(|package| Some((package.resolution?, package.checksum?))).collect();
-    let settings: YarnSettings = yaml(&root.join(".yarnrc.yml")).unwrap_or_default();
+    let settings: YarnSettings = files::yaml(&root.join(".yarnrc.yml")).unwrap_or_default();
     let scopes = settings.npm_scopes.into_iter().filter_map(|(scope, of)| Some((format!("@{scope}"), of.npm_registry_server?)));
     let registries = Registries { default: settings.npm_registry_server, scopes: scopes.collect() }.without_public();
     let known = |(resolution, package): (&String, &YarnPackage)| {
@@ -406,7 +401,7 @@ struct BunLock {
 }
 
 fn bun(root: &Path) -> Option<Vec<Known>> {
-    let lock: BunLock = yaml(&root.join(BUN_LOCKS[0]))?;
+    let lock: BunLock = files::yaml(&root.join(BUN_LOCKS[0]))?;
     let known = |package: &Vec<serde_json::Value>| {
         let id = package.first()?.as_str()?;
         let (name, version) = split(id)?;

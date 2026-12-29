@@ -104,6 +104,9 @@ fn no_provider_reads_a_project_in_a_folder_that_a_build_made() {
         "maven-status/x",
         "maven-archiver/pom.properties",
         "shop.deps.json",
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "cdk.out",
     ];
     for project in PROJECTS {
         for mark in made {
@@ -114,5 +117,46 @@ fn no_provider_reads_a_project_in_a_folder_that_a_build_made() {
     }
     let inside = |name: &str, beside: &[&str]| is_listed(PROJECTS.into_iter().find(|project| project.0 == name).unwrap(), "app", beside);
     assert!(inside("node", &["app/CMakeCache.txt", "app/CMakeLists.txt"]) && inside("rust", &["app/config.status", "app/configure"]));
-    assert!(inside("python", &["app/pyvenv.cfg"]) && inside("dotnet", &["app/own.deps.json"]));
+    assert!(inside("dotnet", &["app/own.deps.json"]));
+    for project in PROJECTS {
+        assert!(is_listed(project, "app", &["app/pyvenv.cfg", "app/CACHEDIR.TAG"]), "{}: an environment of Python in the folder of the project", project.0);
+    }
+}
+
+/// A build copies the manifest of a project of JavaScript into its output, and no file there tells it. Git ignores
+/// such a folder. Projects of other languages keep nothing of this kind there.
+#[test]
+fn a_package_of_javascript_in_a_folder_that_git_ignores_counts_only_in_a_workspace() {
+    let project = PROJECTS.into_iter().find(|project| project.0 == "node").unwrap();
+    let tree = Folder::new("scratchcrew-ignored");
+    let git = |arguments: &[&str]| assert!(Command::new("git").arg("-C").arg(&tree.0).args(arguments).output().unwrap().status.success());
+    git(&["init", "--quiet"]);
+    tree.file(".gitignore", "release/\npackage-lock.json\n/tool/\nin-commit/\n");
+    for folder in ["app", "release/x", "tool", "in-commit", "app/generated/release"] {
+        for (file, text) in project.1 {
+            tree.file(&format!("{folder}/{file}"), &text.replace("left", &format!("of-{}", folder.replace('/', "-"))));
+        }
+    }
+    tree.file("tool/.git/HEAD", "x");
+    git(&["add", "--force", "in-commit/package.json"]);
+    let state = Folder::new("scratchcrew-state");
+    let read = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
+        let command =
+            command.args(["provider", "node", "list"]).arg(&tree.0).env("SCRATCHCREW_STATE", &state.0).env("SCRATCHCREW_CACHE", &state.0).env_remove("SCRATCHCREW_BUILD_IN");
+        let lines = scratchcrew_testing::answers(&String::from_utf8_lossy(&command.output().unwrap().stdout));
+        let names: Vec<String> = lines.iter().filter_map(|line| line["name"].as_str()).filter(|name| name.starts_with("of-")).map(String::from).collect();
+        let reads: Vec<serde_json::Value> = lines.iter().filter_map(|line| line["reads"].as_array().cloned()).flatten().collect();
+        let built_in = scratchcrew_providers::built_in().into_iter().find(|provider| provider.name == "node").unwrap();
+        let counted: Vec<String> = build_files(&tree.0, &built_in.patterns()).iter().map(|file| file.strip_prefix(&tree.0).unwrap().display().to_string()).collect();
+        (names, reads, counted)
+    };
+    let own = ["app/package-lock.json", "app/package.json", "in-commit/package-lock.json", "in-commit/package.json", "tool/package-lock.json", "tool/package.json"];
+    let (names, reads, counted) = read();
+    assert_eq!((names, reads.len()), (["of-app", "of-in-commit", "of-tool"].map(String::from).to_vec(), 0));
+    assert_eq!(counted, own);
+    tree.file("app/package.json", r#"{"dependencies": {"of-app": "1.0.0"}, "workspaces": ["generated/*"]}"#);
+    let (names, reads, counted) = read();
+    assert_eq!(names, ["of-app", "of-app-generated-release", "of-in-commit", "of-tool"].map(String::from));
+    assert_eq!((reads, counted), (vec![serde_json::json!("app/generated/release/package.json")], own.map(String::from).to_vec()));
 }

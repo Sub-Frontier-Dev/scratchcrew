@@ -14,6 +14,7 @@ pub mod clean;
 pub mod commands;
 mod comments;
 pub mod copy;
+pub mod failed;
 pub mod gaps;
 pub mod hand_first;
 mod later;
@@ -43,6 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::child_text;
 use scratchcrew_base::paths::hash;
 use scratchcrew_sandbox::cache_layout as cache;
 use serde::{Deserialize, Serialize};
@@ -358,8 +360,8 @@ impl Indexer {
             bail!("{stopped}");
         }
         let answer: Value = serde_json::from_slice(&output.stdout).with_context(|| {
-            let errors = String::from_utf8_lossy(&output.stderr);
-            format!("the graph tool gave no answer for {name}: {}", errors.lines().last().unwrap_or("no message"))
+            let said = child_text::last_lines(&child_text::plain(&output.stderr), 1);
+            format!("the graph tool gave no answer for {name}: {}", if said.is_empty() { "no message" } else { said.as_str() })
         })?;
         let answer = ToolAnswer::of(marked::cut(answer));
         if answer.refused() {
@@ -902,12 +904,18 @@ fn matching(catalog: &Catalog, words: &[String]) -> String {
     out
 }
 
+/// The text of an error as one short line. A long one loses its middle: an error starts with what failed
+/// and ends with the cause.
 pub fn short(text: &str) -> String {
+    const MOST: usize = 200;
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(200) {
-        Some((cut, _)) => format!("{}...", line.get(..cut).unwrap_or(&line)),
-        None => line,
+    let length = line.chars().count();
+    if length <= MOST {
+        return line;
     }
+    let start: String = line.chars().take(MOST / 2).collect();
+    let end: String = line.chars().skip(length - MOST / 2).collect();
+    format!("{} ... {}", start.trim_end(), end.trim_start())
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {

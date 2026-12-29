@@ -247,10 +247,8 @@ impl Conan {
 
 /// The reason in the output of Conan. The answer itself is no reason.
 fn problem(done: &Output) -> String {
-    let text = String::from_utf8_lossy(&done.stderr);
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
-    let at = lines.iter().position(|line| line.starts_with("ERROR")).unwrap_or(lines.len().saturating_sub(4));
-    let why = lines.iter().skip(at).take(4).copied().collect::<Vec<_>>().join("\n").trim_start_matches("ERROR: ").to_string();
+    let errors = Output { stdout: Vec::new(), ..done.clone() };
+    let why = tool::reason(&tool::lines(&errors), &["ERROR"], 4).trim_start_matches("ERROR: ").to_string();
     // Conan asks a person for a login at this point.
     if why.contains("interactive mode disabled") { behind_login("conan install", &why) } else { why }
 }

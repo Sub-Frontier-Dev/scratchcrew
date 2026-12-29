@@ -390,3 +390,12 @@ fn a_copy_marks_the_files_whose_name_says_no_language() {
     assert_eq!(copied(&super::provider::Library { languages: Default::default(), ..library(&[]) }), 1);
     assert!(!out.join(".codebase-memory.json").exists());
 }
+
+#[test]
+fn a_long_error_keeps_what_failed_and_the_cause() {
+    let error = format!("cannot index the library left: {}: the disk is full", "a/long/path/é/".repeat(40));
+    let told = super::short(&error);
+    assert!(told.starts_with("cannot index the library left: a/long") && told.ends_with(": the disk is full"), "{told}");
+    assert_eq!(told.chars().count(), 205);
+    assert_eq!(super::short("two\n  lines"), "two lines");
+}

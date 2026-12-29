@@ -18,6 +18,7 @@ const GROUPS: [Group; 19] = [
         "base",
         &[
             "before_tool",
+            "child_text",
             "clock",
             "code_marks",
             "crewhand_outcome",

@@ -92,7 +92,7 @@ pub async fn seen(ctx: &Socket, kind: Kind, id: &str) {
         .output();
     match tokio::time::timeout(SEEN + Duration::from_secs(2), reach).await {
         Ok(Ok(out)) if out.status.success() => {}
-        Ok(Ok(out)) => eprintln!("the network of the room did not reach the ports of the {} {id}: {}", kind.name(), String::from_utf8_lossy(&out.stderr).trim()),
+        Ok(Ok(out)) => eprintln!("the network of the room did not reach the ports of the {} {id}: {}", kind.name(), scratchcrew_base::child_text::plain(&out.stderr).trim()),
         Ok(Err(e)) => eprintln!("cannot wait for the ports of the {} {id}: {e}", kind.name()),
         Err(_) => eprintln!("the wait for the ports of the {} {id} did not end", kind.name()),
     }

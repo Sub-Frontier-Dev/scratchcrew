@@ -483,9 +483,8 @@ fn restore(build: &Path) -> Result<Option<String>> {
     for project in projects(build)? {
         let done = tool::run(Command::new(dotnet()?).arg("restore").arg(files::name(&project)).current_dir(project.parent().unwrap_or(build)))?;
         if !done.status.success() && failure.is_none() {
-            let lines = tool::lines(&done);
-            let last = lines.get(lines.len().saturating_sub(4)..).unwrap_or_default().join(" ").replace(&build.display().to_string(), "the repository");
-            let text: String = last.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+            let reason = tool::reason(&tool::lines(&done), &[": error "], 4).replace(&build.display().to_string(), "the repository");
+            let text: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
             eprintln!("dotnet restore failed: {text}");
             failure = Some(text);
         }

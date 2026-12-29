@@ -405,16 +405,11 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
         }
     }
     let output = tokio::time::timeout(Duration::from_secs(1800), command.output()).await.context("it took longer than 30 minutes")?.context("it does not start")?;
-    let errors = String::from_utf8_lossy(&output.stderr);
-    let errors = without_logins(&errors);
     if !output.status.success() {
-        let mut last: Vec<&str> = errors.lines().rev().filter(|l| !l.trim().is_empty()).take(8).collect();
-        last.reverse();
-        // The program of a provider that comes with scratchcrew marks its last error with "Error: ", as any Rust program does.
-        let shown: Vec<&str> = last.iter().map(|l| l.strip_prefix("Error: ").unwrap_or(l)).collect();
-        bail!("{}", shown.join("\n"));
+        bail!("{}", without_logins(&super::failed::reason(&output)));
     }
-    for line in errors.lines() {
+    // The codes go first, because one of them can stand in an address.
+    for line in without_logins(&scratchcrew_base::child_text::plain(&output.stderr)).lines() {
         eprintln!("{}: {line}", provider.name());
     }
     Ok(Answer { text: String::from_utf8_lossy(&output.stdout).into_owned(), view: sandbox.as_ref().map(|s| s.view.clone()), _room: sandbox })
@@ -648,6 +643,13 @@ mod tests {
         assert_eq!((list[0].missing.as_deref(), list[0].download.as_deref()), (Some("the build failed: no https://host.example/a"), Some("https://host.example/a")));
         let error = super::list(&provider("bad", format!("#!/bin/sh\necho 'Error: no {address}' >&2\nexit 1\n")), &folder.0, &call).await.unwrap_err();
         assert_eq!(format!("{error:#}"), "no https://host.example/a");
+        // A code of the terminal can stand in the address, in the error output and in the reason.
+        let colored = address.replace("pass", "\u{1b}[31mpass");
+        let reason = serde_json::to_string(&super::super::failed::Failed::of(&anyhow::anyhow!("no {colored}"))).unwrap();
+        for (name, text) in [("colored", format!("#!/bin/sh\necho 'no {colored}' >&2\nexit 1\n")), ("told", format!("#!/bin/sh\necho '{reason}'\nexit 1\n"))] {
+            let error = super::list(&provider(name, text), &folder.0, &call).await.unwrap_err();
+            assert_eq!(format!("{error:#}"), "no https://host.example/a", "{name}");
+        }
         let error = super::list(&provider("odd", format!("#!/bin/sh\necho 'no JSON {address}'\n")), &folder.0, &call).await.unwrap_err();
         assert!(!format!("{error:#}").contains("pass-word"), "{error:#}");
     }

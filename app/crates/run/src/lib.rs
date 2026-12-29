@@ -47,6 +47,7 @@ use std::sync::Arc;
 
 use decide::Decisions;
 use folder::RunFolder;
+use scratchcrew_base::child_text::plain;
 use scratchcrew_base::clock::now;
 use scratchcrew_base::git;
 use scratchcrew_config::config::Config;
@@ -85,7 +86,7 @@ pub struct Options {
 }
 
 fn tail(path: &Path, lines: usize) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = plain(&std::fs::read(path).unwrap_or_default());
     let all: Vec<&str> = text.lines().collect();
     all.get(all.len().saturating_sub(lines)..).unwrap_or_default().join("\n")
 }
@@ -93,7 +94,7 @@ fn tail(path: &Path, lines: usize) -> String {
 /// Why a worker failed, from its error output: the last line that its harness wrote. Without the
 /// mark of `scratchcrew delegate`, the end of the output.
 fn failure(err: &Path) -> String {
-    let text = std::fs::read_to_string(err).unwrap_or_default();
+    let text = plain(&std::fs::read(err).unwrap_or_default());
     cause_in(&text).map(str::to_string).unwrap_or_else(|| tail(err, 3).replace('\n', " "))
 }
 

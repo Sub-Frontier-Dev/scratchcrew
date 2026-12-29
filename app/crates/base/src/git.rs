@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
+use crate::child_text::plain;
 use crate::paths::random_hex;
 
 const IDENTITY: [&str; 4] = ["-c", "user.name=scratchcrew", "-c", "user.email=scratchcrew@localhost"];
@@ -103,7 +104,7 @@ fn run(at: At, arguments: &[&str], index: Option<&Path>) -> Result<(i32, String,
         command.env("GIT_INDEX_FILE", index);
     }
     let output = command.output().context("cannot run git")?;
-    Ok((output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).trim_end().to_string(), String::from_utf8_lossy(&output.stderr).trim().to_string()))
+    Ok((output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).trim_end().to_string(), plain(&output.stderr).trim().to_string()))
 }
 
 fn git(at: At, arguments: &[&str]) -> Result<String> {
@@ -129,7 +130,7 @@ pub fn output(at: At, arguments: &[&str], input: Option<&[u8]>) -> Result<Vec<u8
     }
     let done = child.wait_with_output()?;
     if !done.status.success() {
-        bail!("git {} failed:\n{}", arguments.join(" "), String::from_utf8_lossy(&done.stderr).trim());
+        bail!("git {} failed:\n{}", arguments.join(" "), plain(&done.stderr).trim());
     }
     Ok(done.stdout)
 }

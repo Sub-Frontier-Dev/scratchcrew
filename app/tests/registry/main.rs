@@ -81,7 +81,7 @@ fn call(provider: &str, call: &str, tree: &Folder, cache: &Folder, arguments: &[
         command.env(key, value);
     }
     let output = command.output().unwrap();
-    let lines = String::from_utf8_lossy(&output.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let lines = scratchcrew_testing::answers(&String::from_utf8_lossy(&output.stdout));
     Answer { ok: output.status.success(), lines, errors: String::from_utf8_lossy(&output.stderr).into_owned() }
 }
 

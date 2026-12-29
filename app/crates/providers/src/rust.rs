@@ -316,7 +316,7 @@ fn ask_cargo(folder: &Path) -> Result<Vec<Placed>> {
     command.args(["metadata", "--format-version", "1", "--locked", "--offline"]).current_dir(folder).stdin(std::process::Stdio::null());
     let done = tool::run(&mut command).with_context(|| format!("cargo metadata: the build command does not run in {}", folder.display()))?;
     if !done.status.success() {
-        bail!("cargo metadata failed in {}: {}", folder.display(), tool::lines(&done).join(" "));
+        bail!("cargo metadata failed in {}: {}", folder.display(), tool::reason(&tool::lines(&done), &["error:", "error["], 12));
     }
     let Metadata { packages } = serde_json::from_slice(&done.stdout).with_context(|| format!("cargo metadata in {} gave no answer that scratchcrew can read", folder.display()))?;
     Ok(packages.into_iter().filter_map(|p| Some(Placed { source: p.source?, folder: p.manifest_path.parent()?.to_path_buf(), name: p.name, version: p.version })).collect())

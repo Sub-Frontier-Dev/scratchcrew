@@ -799,6 +799,25 @@ async fn a_provider_that_fails_with_the_build_tool_still_lists_what_the_computer
 }
 
 #[tokio::test]
+async fn a_failed_provider_is_told_by_its_whole_reason_and_not_by_its_log() {
+    let (repo, graph, providers, cache) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
+    let log = r"for n in 1 2 3 4 5 6 7 8 9 10; do printf '\033[2m2026-01-01\033[0m \033[34mDEBUG\033[0m a frame\n' >&2; done";
+    let failing = |then: &str| format!("#!/bin/sh\n[ \"$1\" = list ] || exit 0\n{log}\n{then}\n{log}\nexit 1\n");
+    let long: Vec<String> = (1..=20).map(|n| format!("module {n} is not found")).collect();
+    providers.program("long", &failing(&format!("echo '{{\"failed\":\"{}\"}}'", long.join("\\n"))));
+    providers.program("short", &failing(r#"echo '{"failed":"\u001b[31mthe server is away\u001b[0m"}'"#));
+    providers.program("plain", &format!("#!/bin/sh\n[ \"$1\" = list ] || exit 0\n{log}\nprintf '\\033[1mthe disk is full\\033[0m\\n' >&2\nexit 1\n"));
+    providers.program("silent", "#!/bin/sh\n[ \"$1\" = list ] || exit 0\nexit 7\n");
+    let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
+    let (_, problems) = indexer.libraries(&repo, None).await;
+    assert_eq!(problems.len(), 4, "{problems:?}");
+    assert_eq!(problems[0], format!("provider long: {}", long.join("\n")));
+    assert!(problems[1].starts_with("provider plain: 2026-01-01 DEBUG a frame\n") && problems[1].ends_with("\nthe disk is full"), "{}", problems[1]);
+    assert_eq!(problems[2], "provider short: the server is away");
+    assert_eq!(problems[3], "provider silent: it ended with exit status: 7 and gave no reason");
+}
+
+#[tokio::test]
 async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() {
     for for_workers in [true, false] {
         if for_workers && !bwrap_works() {

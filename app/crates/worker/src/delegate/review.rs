@@ -5,6 +5,7 @@
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::child_text;
 
 use super::Worker;
 use super::check_end::CheckEnd;
@@ -124,19 +125,13 @@ fn review(worker: &Worker, report: &str, (earlier, check): (Option<&str>, Option
     command.env(scratchcrew_sandbox::sandbox::READ, shown);
     let done = command.current_dir(&worker.repo).stdin(Stdio::null()).output().context("cannot start the reviewer")?;
     worker.left.hold();
-    let errors = String::from_utf8_lossy(&done.stderr);
+    let errors = child_text::plain(&done.stderr);
     for usage in errors.lines().filter_map(|line| line.strip_prefix(super::finish::USAGE)) {
         eprintln!("scratchcrew-usage-review: {usage}");
     }
     let review = String::from_utf8_lossy(&done.stdout).into_owned();
     if !done.status.success() || review.trim().is_empty() {
-        let lines: Vec<&str> = errors.trim().lines().collect();
-        bail!(
-            "the reviewer ended with {} and {}:\n{}",
-            done.status,
-            if review.trim().is_empty() { "no report" } else { "a report" },
-            lines.get(lines.len().saturating_sub(5)..).unwrap_or_default().join("\n")
-        );
+        bail!("the reviewer ended with {} and {}:\n{}", done.status, if review.trim().is_empty() { "no report" } else { "a report" }, child_text::last_lines(&errors, 5));
     }
     Ok(review)
 }

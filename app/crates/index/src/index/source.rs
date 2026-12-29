@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
+use scratchcrew_base::child_text;
 use serde::{Deserialize, Serialize};
 
 use super::Indexer;
@@ -656,9 +657,7 @@ pub async fn git(source: &Source, home: &Path, watch: Option<&Path>, arguments: 
         }
     };
     if !output.status.success() {
-        let errors = String::from_utf8_lossy(&output.stderr);
-        let last: Vec<&str> = errors.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
-        let said = last.into_iter().rev().collect::<Vec<_>>().join(" ");
+        let said = child_text::last_lines(&child_text::plain(&output.stderr), 3).replace('\n', " ");
         let hint = hint_for(&said);
         let what = arguments.iter().find(|a| ["ls-remote", "init", "fetch", "checkout", "rev-parse"].contains(a)).unwrap_or(&"");
         bail!("git {what} failed: {said}{hint}");

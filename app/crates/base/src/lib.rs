@@ -12,6 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::too_many_lines))]
 
 pub mod before_tool;
+pub mod child_text;
 pub mod clock;
 pub mod code_marks;
 pub mod crewhand_outcome;

@@ -53,7 +53,7 @@ The folder `app` is a Cargo workspace. Each crate is one responsibility: a group
 
 | Crate | Modules | May use |
 |---|---|---|
-| `base` | before_tool, clock, code_marks, crewhand_outcome, engine, exit, flock, free_memory, git, gitignore, guard, paths, procs, prompts, run_dir, scope, shared_files, steps, thinking, vars | none |
+| `base` | before_tool, child_text, clock, code_marks, crewhand_outcome, engine, exit, flock, free_memory, git, gitignore, guard, paths, procs, prompts, run_dir, scope, shared_files, steps, thinking, vars | none |
 | `testing` | testing | base |
 | `plan` | design, label, plan, plan_check, plan_fix, plan_marks, report, skeleton, texts | base |
 | `config` | config, roles, schedule, user_hooks | base, plan |

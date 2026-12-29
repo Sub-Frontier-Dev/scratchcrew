@@ -5,6 +5,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::child_text::plain;
 
 /// A build can download many archives. The index gives a provider a little longer.
 const LONGEST: Duration = Duration::from_secs(1500);
@@ -70,7 +71,15 @@ pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std
 
 /// The lines of an output that are not empty: errors first, then the rest.
 pub(crate) fn lines(output: &Output) -> Vec<String> {
-    [&output.stderr, &output.stdout].iter().flat_map(|text| String::from_utf8_lossy(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
+    [&output.stderr, &output.stdout].iter().flat_map(|text| plain(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
+}
+
+/// The reason in the lines of a tool that failed: at most `most` lines from the first one with one of the
+/// `marks` that the tool gives its errors. A tool writes warnings before it, and without a mark the
+/// last lines stand for the reason.
+pub(crate) fn reason(lines: &[String], marks: &[&str], most: usize) -> String {
+    let at = lines.iter().position(|line| marks.iter().any(|mark| line.contains(mark))).unwrap_or(lines.len().saturating_sub(most));
+    lines.iter().skip(at).take(most).cloned().collect::<Vec<_>>().join("\n")
 }
 
 /// The words of a line as a shell splits them, with quotes and backslashes.
@@ -103,5 +112,25 @@ mod tests {
     fn quotes_keep_a_word_together() {
         assert_eq!(words("-B '-Dmaven.repo.local=/a b' -q"), ["-B", "-Dmaven.repo.local=/a b", "-q"]);
         assert_eq!(words(r#"-DA=\"x\" "-DB=\"y z\"" a\ b '\n' "\n" '' c\"#), [r#"-DA="x""#, r#"-DB="y z""#, "a b", r"\n", r"\n", "", "c"]);
+    }
+
+    #[test]
+    fn a_reason_starts_at_the_first_error_and_not_at_the_warnings_before_it() {
+        let of = |text: &str, marks: &[&str]| reason(&text.lines().filter(|l| !l.is_empty()).map(String::from).collect::<Vec<_>>(), marks, 4);
+        let warnings = "warning: this setting is old\nan old error handling\n".repeat(10);
+        let gradle = "FAILURE: Build failed with an exception.\n\n* What went wrong:\nthe property is not set\n\n* Try:\n> Run with --info\n";
+        assert_eq!(of(&format!("{warnings}{gradle}"), &["FAILURE:"]), "FAILURE: Build failed with an exception.\n* What went wrong:\nthe property is not set\n* Try:");
+        let cmake = "CMake Error at CMakeLists.txt:8 (message):\n  the option is not set\n\n-- Configuring incomplete, errors occurred!\n";
+        assert_eq!(of(&format!("{warnings}{cmake}"), &["CMake Error"]), cmake.replace("\n\n", "\n").trim_end());
+        let dotnet = "shop.csproj : error NU1101: Unable to find package left.\n  Failed to restore shop.csproj (in 1 s).";
+        assert_eq!(of(&format!("{warnings}{dotnet}"), &[": error "]), dotnet);
+        assert_eq!(of(&format!("{warnings}a\nb\nc\nthe end"), &["ERROR"]), "a\nb\nc\nthe end", "without a mark, the end counts");
+        assert_eq!(of("", &["ERROR"]), "");
+    }
+
+    #[test]
+    fn the_lines_of_a_tool_have_no_color_codes_and_its_errors_come_first() {
+        let done = Output { status: ExitStatus::default(), stdout: b"\x1b[32mout\x1b[0m\n".into(), stderr: b"\n\x1b[1m\x1b[91merror\x1b[0m: no package\n".into() };
+        assert_eq!(lines(&done), ["error: no package", "out"]);
     }
 }

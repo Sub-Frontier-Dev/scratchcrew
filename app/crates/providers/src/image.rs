@@ -176,8 +176,8 @@ impl Service {
             bail!(too_big());
         }
         if !status.success() {
-            let errors = String::from_utf8_lossy(&errors.join().unwrap_or_default()).trim().to_string();
-            bail!("cannot copy {} out of the image {}: {}", from.display(), shown(image), first_line(&errors));
+            let errors: Vec<String> = scratchcrew_base::child_text::plain(&errors.join().unwrap_or_default()).lines().map(String::from).collect();
+            bail!("cannot copy {} out of the image {}: {}", from.display(), shown(image), reason(&errors));
         }
         Ok(())
     }
@@ -224,7 +224,7 @@ impl Service {
         };
         let listed = tool::run_within(Command::new(&self.program).arg("images").args(["--no-trunc", "--format", "{{.ID}}"]).args(sorted).stdin(Stdio::null()), self.call_limit)?;
         if !listed.status.success() {
-            bail!("cannot list the images: {}", first_line(&tool::lines(&listed).join("\n")));
+            bail!("cannot list the images: {}", reason(&tool::lines(&listed)));
         }
         Ok(ids(&String::from_utf8_lossy(&listed.stdout)))
     }
@@ -242,7 +242,7 @@ impl Service {
         let made = tool::run_within(Command::new(&self.program).args(["create", "--pull=never", "--network=none", image, NEVER_STARTED]).stdin(Stdio::null()), self.call_limit)?;
         let id = String::from_utf8_lossy(&made.stdout).lines().next().unwrap_or_default().trim().to_string();
         if !made.status.success() || id.is_empty() {
-            bail!("cannot make a container of the image {}: {}", shown(image), first_line(&tool::lines(&made).join("\n")));
+            bail!("cannot make a container of the image {}: {}", shown(image), reason(&tool::lines(&made)));
         }
         Ok(Container { service: self, id, image: image.to_string() })
     }
@@ -259,10 +259,9 @@ fn image_id(image: &str) -> Result<&str> {
     Ok(image)
 }
 
-/// The first line of what a program said, without its `Error: ` mark and cut short.
-fn first_line(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-    line.trim_start_matches("Error: ").chars().take(MOST_REASON).collect()
+/// The error line of Podman or Docker, without its `Error: ` mark and cut short. Warnings can come before it.
+fn reason(lines: &[String]) -> String {
+    tool::reason(lines, &["Error: ", "Error response from daemon: "], 1).trim().trim_start_matches("Error: ").chars().take(MOST_REASON).collect()
 }
 
 /// The start of an image id, as `images` prints it without `--no-trunc`.
@@ -342,9 +341,12 @@ mod tests {
 
     #[test]
     fn a_reason_is_one_short_line_without_the_mark_of_the_program() {
-        assert_eq!(first_line("Error: sha256:abc: image not known\nmore"), "sha256:abc: image not known");
-        assert_eq!(first_line("\n  \nsecond\n"), "second");
-        assert_eq!(first_line(&"x".repeat(500)).len(), MOST_REASON);
+        let of = |text: &str| reason(&text.lines().map(String::from).collect::<Vec<_>>());
+        assert_eq!(of("Error: sha256:abc: image not known\nmore"), "sha256:abc: image not known");
+        assert_eq!(of("WARN[0000] the setting x is old\nError: no such image"), "no such image");
+        assert_eq!(of("level=warning msg=\"x is old\"\nError response from daemon: no such image"), "Error response from daemon: no such image");
+        assert_eq!(of("first\nsecond"), "second");
+        assert_eq!(of(&"x".repeat(500)).len(), MOST_REASON);
         assert_eq!(shown("sha256:0123456789abcdef0123"), "0123456789ab");
     }
 

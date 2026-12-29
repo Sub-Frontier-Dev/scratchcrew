@@ -373,7 +373,7 @@ pub(crate) async fn run(program: &str, args: &[&str]) -> Run {
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Run::Missing,
         Ok(Err(error)) => Run::Failed(error.to_string()),
         Ok(Ok(output)) => {
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+            let text = |bytes: &[u8]| scratchcrew_base::child_text::plain(bytes).trim().to_string();
             // Older programs print their version on the error stream.
             let both = [text(&output.stdout), text(&output.stderr)].join("\n").trim().to_string();
             match output.status.success() {

@@ -177,7 +177,7 @@ A provider runs on your computer with your rights. Before you add a provider, re
 
 The start of a worker calls `list` if no earlier index of the repository has a list for the same build files and the same providers, if that list has a library with the field `of_tree`, or if the call `uses` gives other names than for that list. So name each file that changes your list in `build-files`. See [what the start of a worker takes over](code-index.md#what-the-start-of-a-worker-takes-over).
 
-If your provider does not know a call, print nothing and exit with status zero. `scratchcrew` then skips it. If your provider fails, exit with a status other than zero and print the reason to standard error. The other providers still run. If your call `list` fails while it can run the build tool, `scratchcrew` keeps the reason and calls `list` again without `SCRATCHCREW_BUILD_IN`. Then print what the computer has already. If a call takes longer than 30 minutes, `scratchcrew` stops it.
+If your provider does not know a call, print nothing and exit with status zero. `scratchcrew` then skips it. If your provider fails, exit with a status other than zero. As the last line of standard output, print an object with the reason, such as `{"failed": "the registry gave no answer"}`. The reason can have more than one line, with `\n` between them. Without this object, `scratchcrew` shows the last lines of standard error, which can also hold log lines. The other providers still run. If your call `list` fails while it can run the build tool, `scratchcrew` keeps the reason and calls `list` again without `SCRATCHCREW_BUILD_IN`. Then print what the computer has already. If a call takes longer than 30 minutes, `scratchcrew` stops it.
 
 | Variable | Meaning |
 |---|---|

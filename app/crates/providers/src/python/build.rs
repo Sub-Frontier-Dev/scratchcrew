@@ -145,10 +145,10 @@ fn ask_build(folder: &Path) -> Result<Vec<Reported>> {
     let shown = format!("{name} -I -m pip inspect");
     let done = run(&program, &["-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "inspect"], folder)
         .with_context(|| format!("{shown}: the build command does not run in {}", folder.display()))?;
-    match pip_answer(done.status.success(), &String::from_utf8_lossy(&done.stderr)) {
+    match pip_answer(done.status.success(), &scratchcrew_base::child_text::plain(&done.stderr)) {
         Pip::Ran => {}
         Pip::Missing => return ask_metadata(&program, folder).with_context(|| format!("{shown} in {} finds no module pip", folder.display())),
-        Pip::Failed => bail!("{shown} failed in {}: {}", folder.display(), tool::lines(&done).join(" ")),
+        Pip::Failed => bail!("{shown} failed in {}: {}", folder.display(), tool::reason(&tool::lines(&done), &["ERROR:"], 8)),
     }
     let report: Report = serde_json::from_slice(&done.stdout).with_context(|| format!("{shown} in {} gave no answer that scratchcrew can read", folder.display()))?;
     if report.version != FORMAT {
@@ -162,7 +162,7 @@ fn ask_metadata(program: &Path, folder: &Path) -> Result<Vec<Reported>> {
     let shown = format!("{} -I -c with importlib.metadata", files::name(program));
     let done = run(program, &["-I", "-c", LISTED], folder).with_context(|| format!("{shown}: the build command does not run"))?;
     if !done.status.success() {
-        bail!("{shown} failed: {}", tool::lines(&done).join(" "));
+        bail!("{shown} failed: {}", tool::reason(&tool::lines(&done), &[], 8));
     }
     serde_json::from_slice(&done.stdout).with_context(|| format!("{shown} gave no answer that scratchcrew can read"))
 }

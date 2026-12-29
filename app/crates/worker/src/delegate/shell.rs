@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 
 use super::sandbox;
 use super::stop::{Guard, Leftovers};
+use scratchcrew_base::child_text::plain;
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_base::vars::Vars;
 use scratchcrew_config::config::Config;
@@ -85,7 +86,7 @@ pub fn limited(role: &str, (repo, work): (&Path, &Path), command: &str, seconds:
 fn within(seconds: u64, command: &[&OsStr]) -> Result<Limited> {
     let start = Instant::now();
     let out = Command::new("timeout").args(["--kill-after=10", &seconds.to_string()]).args(command).stdin(std::process::Stdio::null()).output().context("cannot run timeout")?;
-    let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let output = format!("{}{}", plain(&out.stdout), plain(&out.stderr));
     Ok(Limited { status: out.status, stopped: stopped(out.status, start.elapsed(), Duration::from_secs(seconds)), output })
 }
 

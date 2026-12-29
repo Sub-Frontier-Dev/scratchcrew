@@ -167,9 +167,7 @@ impl Vcpkg<'_> {
         }
         let done = tool::run(self.command().args(["--only-downloads", "--binarysource=clear"]))?;
         let ports = plan(&String::from_utf8_lossy(&done.stdout));
-        let lines = tool::lines(&done);
-        let at = lines.iter().position(|line| line.contains("rror:")).unwrap_or(lines.len().saturating_sub(4));
-        let problem = (!done.status.success()).then(|| lines.iter().skip(at).take(4).cloned().collect::<Vec<_>>().join("\n"));
+        let problem = (!done.status.success()).then(|| tool::reason(&tool::lines(&done), &["error:", "Error:"], 4));
         // Git asks a person for a login at this point.
         let problem = problem.map(|why| if why.contains("terminal prompts disabled") { behind_login("vcpkg install", &why) } else { why });
         match problem {

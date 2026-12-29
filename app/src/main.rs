@@ -31,6 +31,8 @@ async fn main() -> Result<()> {
             "scratchcrew=info,html5ever=error,warn".into()),
         )
         .with_writer(std::io::stderr)
+        // The output often goes to another process, a log or a note, where color codes are noise.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()) && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()))
         .init();
     let cli = Cli::parse();
     // The doctor reads the settings file itself, so that it can say what is wrong with it.

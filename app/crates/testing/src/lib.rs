@@ -177,10 +177,15 @@ pub fn leave_read_only_folders(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The answers of a provider, without the line that gives the reason of a failure.
+pub fn answers(text: &str) -> Vec<serde_json::Value> {
+    text.lines().map(|line| serde_json::from_str(line).expect("each line is JSON")).filter(|line: &serde_json::Value| line["failed"].is_null()).collect()
+}
+
 /// The answer of a provider whose plain versions are those of its public registry. In a list, only such a
 /// library can say that it is public. One with a mark has another content or another source.
 pub fn answer_of_registry(text: &str) -> Vec<serde_json::Value> {
-    let lines: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).expect("each line is JSON")).collect();
+    let lines = answers(text);
     for library in lines.iter().filter(|line| line.get("import_skip").is_some() && line["standard"] != true) {
         let version = library["version"].as_str().expect("a library has a version");
         let is_plain = version.contains(|c: char| c.is_ascii_digit()) && !version.contains('#');

@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Deserialize;
 
+use scratchcrew_base::child_text;
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 
@@ -263,10 +264,10 @@ fn run_planner(setup: &Setup, file: &Path, session: Option<&PlanSession>, deadli
     };
     let read = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
-            let mut text = String::new();
+            let mut text = Vec::new();
             #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
-            let _ = pipe.read_to_string(&mut text);
-            text
+            let _ = pipe.read_to_end(&mut text);
+            child_text::plain(&text)
         })
     };
     let out = child.stdout.take().map(|p| read(Box::new(p)));
@@ -379,8 +380,7 @@ pub fn ask(setup: &Setup, question: &str) -> Result<String> {
     }
     let (ran, answer) = result.context("the planner did not run")?;
     if ran.status != Some(0) || answer.is_empty() {
-        let lines: Vec<&str> = ran.err.trim().lines().collect();
-        let why = lines.get(lines.len().saturating_sub(3)..).unwrap_or_default().join(" ");
+        let why = child_text::last_lines(&ran.err, 3).replace('\n', " ");
         let status = ran.status.map_or("none".to_string(), |s| s.to_string());
         return Ok(texts.get("no-answer", &[("STATUS", &status), ("WHY", &why)]));
     }

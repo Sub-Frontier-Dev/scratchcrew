@@ -761,3 +761,29 @@ fn a_closed_web_skips_the_downloads_of_go_and_dotnet_and_keeps_what_the_computer
     provider("dotnet", &project, &open);
     assert!(calls(&tools).contains("go mod download") && calls(&tools).contains("dotnet restore"), "{}", calls(&tools));
 }
+
+#[test]
+fn a_provider_gives_its_reason_apart_from_its_log_and_the_log_has_no_color_codes_in_a_pipe() {
+    // Nothing listens at this address, and the library for the web logs its try.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for (name, setting) in [("node", "SCRATCHCREW_NPM_REGISTRY"), ("rust", "SCRATCHCREW_CRATES_INDEX"), ("python", "SCRATCHCREW_PYPI_URL")] {
+        let project = Folder::new("scratchcrew-provider");
+        std::fs::create_dir(project.0.join("state")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+            .args(["provider", name, "resolve"])
+            .args([project.0.as_os_str(), "left".as_ref(), "1.0.0".as_ref()])
+            .env("SCRATCHCREW_STATE", project.0.join("state"))
+            .env("SCRATCHCREW_CACHE", project.0.join("cache"))
+            .env(setting, format!("http://127.0.0.1:{port}"))
+            .env("RUST_LOG", "debug")
+            .env_remove("NO_COLOR")
+            .output()
+            .unwrap();
+        let (told, errors) = (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap());
+        assert!(!output.status.success(), "{name}: {told}");
+        assert!(errors.contains("DEBUG") && !errors.contains('\u{1b}'), "{name}: {errors}");
+        let last: Value = serde_json::from_str(told.lines().last().unwrap_or_default()).unwrap();
+        let reason = last["failed"].as_str().unwrap();
+        assert!(reason.contains(&format!("127.0.0.1:{port}")) && !reason.contains("DEBUG"), "{name}: {reason}");
+    }
+}

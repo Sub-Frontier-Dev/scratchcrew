@@ -250,8 +250,11 @@ fn ran(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Res
 fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
     let (program, done) = ran(tool, folder, program, arguments)?;
     if !done.status.success() {
-        let lines = tool::lines(&done);
-        bail!("{} failed:\n{}", program.display(), lines.get(..lines.len().min(12)).unwrap_or_default().join("\n"));
+        let mark = match tool {
+            Tool::Gradle => "FAILURE:",
+            Tool::Maven => "[ERROR]",
+        };
+        bail!("{} failed:\n{}", program.display(), tool::reason(&tool::lines(&done), &[mark], 12));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }

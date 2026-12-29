@@ -17,6 +17,7 @@ use anyhow::{Context, Result, bail};
 use url::{Host, Url};
 
 use crate::sandbox::{Network, View};
+use scratchcrew_base::child_text::plain;
 use scratchcrew_base::procs;
 
 const DNS: u16 = 53;
@@ -183,7 +184,7 @@ fn connect(holder: &mut Child, forwards: &Forwards) -> Result<()> {
         std::thread::sleep(Duration::from_millis(5));
     }
     let mut out = pasta(&forwards.pasta_args(pid, true))?;
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let stderr = plain(&out.stderr);
     if !out.status.success() && refused_auto(&stderr) {
         // The published ports of containers come and go, so they need the form that this pasta
         // refuses. Fixed ports work with a plain list.
@@ -193,7 +194,7 @@ fn connect(holder: &mut Child, forwards: &Forwards) -> Result<()> {
         out = pasta(&forwards.pasta_args(pid, false))?;
     }
     if !out.status.success() {
-        bail!("pasta could not connect the namespace of the network ({}): {}, {HOST_NETWORK}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+        bail!("pasta could not connect the namespace of the network ({}): {}, {HOST_NETWORK}", out.status, plain(&out.stderr).trim());
     }
     Ok(())
 }

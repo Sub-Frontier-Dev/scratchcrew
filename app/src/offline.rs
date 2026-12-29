@@ -308,7 +308,12 @@ fn fetch_hint(command: &str) -> Result<i32> {
 fn provider(name: &str, arguments: &[String]) -> Result<i32> {
     let done = std::thread::scope(|scope| scope.spawn(|| scratchcrew_providers::call(name, arguments)).join());
     match done {
-        Ok(done) => done.map(|()| 0),
+        Ok(done) => {
+            if let Err(problem) = &done {
+                println!("{}", serde_json::to_string(&scratchcrew_index::index::failed::Failed::of(problem)).context("cannot write the reason as JSON")?);
+            }
+            done.map(|()| 0)
+        }
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }

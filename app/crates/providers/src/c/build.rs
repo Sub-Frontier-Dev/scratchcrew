@@ -386,16 +386,11 @@ impl Tool {
         // Without the packages, only the step after the downloads fails.
         let has_downloads = packages.unbuilt.is_some() && lines.iter().any(|line| line.contains(cmake::CONFIGURED));
         if !done.status.success() && !has_downloads {
-            bail!(
-                "{}",
-                lines
-                    .iter()
-                    .skip(lines.iter().position(|line| line.to_lowercase().contains("error")).unwrap_or(lines.len().saturating_sub(4)))
-                    .take(8)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
+            let marks: &[&str] = match self.kind {
+                Kind::CMake => &["CMake Error", "error:"],
+                Kind::Meson => &["ERROR:"],
+            };
+            bail!("{}", tool::reason(&lines, marks, 8));
         }
         let mut project = Project::of(&folder)?.unwrap_or_default();
         project.tree.clone_from(&at.tree);

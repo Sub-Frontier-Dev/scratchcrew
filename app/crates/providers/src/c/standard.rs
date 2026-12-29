@@ -242,7 +242,16 @@ pub(super) fn library(call: &Invocation, search: &Search, tree: &Path) -> Result
     let headers = key.headers().unwrap_or_default();
     let languages = sources::cpp(headers.iter().map(|header| header.place.clone()).filter(|path| sources::has_no_ending(path)).collect());
     let imports = imports(&headers);
-    Ok(Library { of_tree, fetch: Some(fetch), signatures: true, include: strings(&sources::HEADERS), languages, imports, ..entry(&version, call.is_cpp) })
+    Ok(Library {
+        of_tree,
+        fetch: Some(fetch),
+        signatures: true,
+        include: strings(&sources::HEADERS),
+        languages,
+        imports,
+        imports_of_names: super::home::imports(),
+        ..entry(&version, call.is_cpp)
+    })
 }
 
 /// Write the headers below `target` for the call `fetch`.
@@ -268,6 +277,10 @@ impl Key {
     }
 }
 
+pub(super) fn include_line(header: &str) -> String {
+    format!("#include <{header}>")
+}
+
 /// The line that includes each header, as far as it is known. Many headers are only for other headers, and an
 /// include of one of them is an error.
 fn imports(headers: &[Header]) -> BTreeMap<String, Vec<PathBuf>> {
@@ -277,7 +290,7 @@ fn imports(headers: &[Header]) -> BTreeMap<String, Vec<PathBuf>> {
     for (header, other) in headers.iter().zip(&named) {
         let own = header.include.to_str().filter(|path| is_public(path));
         if let Some(path) = own.or(other.as_deref()) {
-            found.entry(format!("#include <{path}>")).or_default().push(header.place.clone());
+            found.entry(include_line(path)).or_default().push(header.place.clone());
         }
     }
     found

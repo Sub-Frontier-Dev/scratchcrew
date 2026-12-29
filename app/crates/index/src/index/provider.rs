@@ -117,6 +117,10 @@ pub struct Library {
     /// a path below `source`, or below the folder of `fetch`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub imports: BTreeMap<String, Vec<PathBuf>>,
+    /// Import lines, each with the names that it brings, for names that several files define. They count before
+    /// `imports`. A name has a dot behind each namespace.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports_of_names: BTreeMap<String, Vec<String>>,
     /// In the answer of `related`: the library that uses this one, or the direct one that it sits next to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,

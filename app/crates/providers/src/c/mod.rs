@@ -13,6 +13,7 @@ mod database;
 mod distribution;
 mod external;
 mod fetched;
+mod home;
 mod inputs;
 mod logins;
 mod mentions;

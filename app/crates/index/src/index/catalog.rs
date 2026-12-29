@@ -40,6 +40,9 @@ pub struct Entry {
     /// The import lines of its files. See `Library::imports`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub imports: BTreeMap<String, Vec<PathBuf>>,
+    /// The import lines of some of its names. See `Library::imports_of_names`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports_of_names: BTreeMap<String, Vec<String>>,
     /// It has no code of its own. See `super::brought`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without_code: bool,

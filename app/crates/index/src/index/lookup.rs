@@ -266,11 +266,18 @@ fn only_text_found(name: &str, filled: &str, files: &str, projects: usize) -> St
     format!("Code lookup \"{name}\": {filled}no definition has this name. These files hold the text:\n{files}")
 }
 
+/// The import line that the provider gave for the name, or for all names of its file.
+fn known_line<'a>(entry: &'a Entry, row: &Row) -> Option<&'a String> {
+    let file = Path::new(&row.file).with_extension("").to_string_lossy().replace('/', ".");
+    let own = row.qualified.strip_prefix(&file).and_then(|name| name.strip_prefix('.')).map(|name| name.split_once('#').map_or(name, |(plain, _)| plain));
+    let of_name = entry.imports_of_names.iter().find(|(_, names)| names.iter().any(|name| Some(name.as_str()) == own));
+    let of_file = || entry.imports.iter().find(|(_, files)| files.iter().any(|file| file.as_os_str() == row.file.as_str()));
+    of_name.map(|(line, _)| line).or_else(|| of_file().map(|(line, _)| line))
+}
+
 pub fn describe(scope: &Scope, row: &Row) -> String {
     let mut text = format!("  {} ({}) in {}: {}\n", row.qualified, row.kind, scope.project, row.file);
-    let of_file = scope.entry.as_ref().and_then(|entry| entry.imports.iter().find(|(_, files)| files.iter().any(|file| file.as_os_str() == row.file.as_str())));
-    if let Some((line, _)) = of_file {
-        // It brings each name of the file.
+    if let Some(line) = scope.entry.as_ref().and_then(|entry| known_line(entry, row)) {
         text += &format!("    {line}\n");
     } else if is_type(&row.kind) {
         match scope.entry.as_ref().and_then(|e| import_line(e, &row.file, &row.name)) {
@@ -713,6 +720,24 @@ mod tests {
         assert_eq!(shown("Class", "bits/calls.h"), "  a.PI (Class) in lib-c: bits/calls.h\n    #include <math.h>\n");
         assert_eq!(shown("Class", "bits/other.h"), "  a.PI (Class) in lib-c: bits/other.h\n    use PI\n");
         assert_eq!(shown("Macro", "bits/other.h"), "  a.PI (Macro) in lib-c: bits/other.h\n");
+    }
+
+    #[test]
+    fn a_line_of_a_name_counts_before_the_one_of_its_file() {
+        let imports = [("#include <glob.h>".to_string(), vec!["glob.h".into(), "cstddef".into()])].into();
+        let imports_of_names = [("#include <stddef.h>".to_string(), vec!["size_t".into()]), ("#include <cstddef>".to_string(), vec!["std.size_t".into()])].into();
+        let entry = Entry { imports, imports_of_names, ..Default::default() };
+        for (qualified, file, line) in [
+            ("glob.size_t", "glob.h", Some("#include <stddef.h>")),
+            ("a.bits.c++config.size_t#macro", "a/bits/c++config.h", Some("#include <stddef.h>")),
+            ("cstddef.std.size_t", "cstddef", Some("#include <cstddef>")),
+            ("glob.glob_t", "glob.h", Some("#include <glob.h>")),
+            ("glob.glob_t.size_t", "glob.h", Some("#include <glob.h>")),
+            ("bits.pool.Pool.size_t", "bits/pool.h", None),
+        ] {
+            let row = Row { qualified: qualified.into(), name: "size_t".into(), kind: "Type".into(), file: file.into() };
+            assert_eq!(known_line(&entry, &row).map(String::as_str), line, "{qualified}");
+        }
     }
 
     #[test]

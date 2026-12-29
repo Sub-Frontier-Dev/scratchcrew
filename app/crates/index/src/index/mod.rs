@@ -887,6 +887,7 @@ fn entry_of(library: &Library) -> Entry {
         import: library.import.clone(),
         import_skip: library.import_skip,
         imports: library.imports.clone(),
+        imports_of_names: library.imports_of_names.clone(),
         without_code: library.without_code,
         provider: library.provider.as_ref().map(Program::name).unwrap_or_default(),
         near: library.near.clone(),

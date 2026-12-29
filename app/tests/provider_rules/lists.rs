@@ -12,7 +12,7 @@ const FILE: &str = "crates/providers/lists.jsonl";
 const WRITE: &str = "SCRATCHCREW_WRITE_LISTS";
 
 /// The libraries of a project, one on each line, without the place of the test. The toolchain is of the computer
-/// and not of the project, so its library stays out.
+/// and not of the project, so its library stays out. Only the projects of C have a made-up compiler.
 fn libraries(provider: &str, bed: &Bed) -> Vec<Value> {
     let places = [(bed.tree.0.as_path(), "TREE"), (&bed.home.0, "HOME"), (bed.tree.0.parent().unwrap(), "BESIDE")];
     let mut found = Vec::new();
@@ -21,7 +21,7 @@ fn libraries(provider: &str, bed: &Bed) -> Vec<Value> {
     let used: Vec<&str> = std::iter::once("related").chain(owners.iter().map(String::as_str)).collect();
     for (call, arguments) in [("list", &["list"][..]), ("related", &["related"]), ("related of each", &used)] {
         for library in bed.call(provider, arguments).unwrap_or_else(|e| panic!("{provider} {call}: {e}")) {
-            if library["standard"] != true {
+            if library["standard"] != true || provider == "c" {
                 let text = places.iter().fold(library.to_string(), |text, (place, name)| text.replace(place.to_str().unwrap(), name));
                 found.push(json!({"provider": provider, "call": call, "library": serde_json::from_str::<Value>(&text).unwrap()}));
             }

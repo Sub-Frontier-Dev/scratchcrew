@@ -10,6 +10,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::known::Known;
 use super::provider::{self, Library, Program};
 use super::related::in_turn;
 use super::{AT_ONCE, Entry, Indexer, copy, entry_of, short};
@@ -62,7 +63,7 @@ pub(super) struct Job {
 pub(super) struct Listed {
     pub(super) libraries: Vec<Library>,
     pub(super) entries: Vec<Entry>,
-    pub(super) known: Arc<HashSet<String>>,
+    pub(super) known: Arc<Known>,
     pub(super) reach: Arc<copy::Reach>,
 }
 

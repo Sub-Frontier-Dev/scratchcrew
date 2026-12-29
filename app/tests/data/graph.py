@@ -32,6 +32,8 @@ elif tool == "index_status" and os.path.exists(os.path.join(here, "gone")):
     # A test puts the file "gone" beside this program to make each project unknown.
     print(json.dumps({"content": [{"type": "text", "text": json.dumps({"error": "project not found or not indexed"})}], "isError": True}))
     sys.exit()
+elif tool == "index_status" and any(r[0] == asked.get("project") for r in rows):
+    answer = {"project": asked["project"], "status": "ready"}
 elif tool == "get_graph_schema":
     # A file with "fn " or "class " defines something, and each other file has only its own node.
     folder = next((r[1] for r in rows if r[0] == asked["project"]), here)

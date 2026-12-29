@@ -16,6 +16,7 @@ use scratchcrew_base::child_text;
 use serde::{Deserialize, Serialize};
 
 use super::Indexer;
+use super::known::Known;
 use super::provider::Library;
 
 const MOST_DOWNLOAD: u64 = 1_000_000_000;
@@ -351,7 +352,7 @@ impl Indexer {
         let lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??;
         let done_file = layout.done(super::cache::Copy::Source, &name);
         let done: Option<Done> = super::read_json(&done_file).filter(|d: &Done| d.place == source.place);
-        let known = done.is_some() && self.projects().await?.contains(&name);
+        let known = done.is_some() && Known::default().has(self, &name).await?;
         let remote = match (asked, &done) {
             (Ok(remote), _) => remote,
             (Err(e), Some(done)) if known => {

@@ -19,6 +19,7 @@ pub mod copy;
 pub mod failed;
 pub mod gaps;
 pub mod hand_first;
+mod known;
 mod later;
 mod linked_folders;
 pub mod links;
@@ -57,6 +58,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
+use known::Known;
 use made_from::MadeFrom;
 use provider::{Call, Library, Program, Providers};
 
@@ -112,6 +114,7 @@ struct Asks<'a> {
     fetched: &'a [BTreeSet<String>],
     /// The projects of the last index.
     before: &'a BTreeSet<String>,
+    known: Known,
 }
 
 /// A graph project name from any text: only letters, digits, dots and dashes, and not
@@ -600,7 +603,7 @@ impl Indexer {
         (all, problems)
     }
 
-    async fn index_library(&self, tree: &Path, library: &Library, known: &HashSet<String>, again: bool, reach: &copy::Reach) -> Result<String> {
+    async fn index_library(&self, tree: &Path, library: &Library, known: &Known, again: bool, reach: &copy::Reach) -> Result<String> {
         let name = library.project();
         let layout = self.layout();
         let folder = layout.copy(cache::Copy::Library, &name);
@@ -610,7 +613,7 @@ impl Indexer {
         let done = layout.done(cache::Copy::Library, &name);
         let stamp = copy::stamp(library);
         let same = std::fs::read_to_string(&done).is_ok_and(|text| text == stamp);
-        if !again && same && (known.contains(&name) || self.projects().await?.contains(&name)) {
+        if !again && same && known.has(self, &name).await? {
             return Ok(name);
         }
         scratchcrew_base::shared_files::remove_mark(&done)?;
@@ -723,7 +726,8 @@ impl Indexer {
         let first_project = takeover::first_project(old.as_ref(), &graph);
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
-        let asks = Asks { wanted, fetched: &fetched, before: &before };
+        let known = Known::with(lent.iter().flatten().filter_map(|entry| entry.project.clone()).collect());
+        let asks = Asks { wanted, fetched: &fetched, before: &before, known };
         let Indexed { entries, hits, here, problems: failed } = self.index_libraries(tree, libraries, asks, build_in).await?;
         let asked = asked::outcomes(wanted.names, &hits, &fetched, &entries, &here, registry);
         let mut entries = lent.into_iter().fold(entries, takeover::completed);
@@ -785,7 +789,7 @@ impl Indexer {
             }
         }
         let entries = libraries.iter().map(entry_of).collect();
-        let (known, reach) = (Arc::new(self.projects().await?), Arc::new(self.reach_for(tree).await?));
+        let (known, reach) = (Arc::new(asks.known), Arc::new(self.reach_for(tree).await?));
         let mut listed = brought::Listed { libraries, entries, known, reach };
         self.index_each(tree, &mut listed, jobs).await?;
         let problems = self.bring_used(tree, build_in, &mut listed).await?;

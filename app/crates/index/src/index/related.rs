@@ -12,6 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::known::Known;
 use super::provider::{self, Library};
 use super::{Catalog, Entry, Indexer, git_home, hash, read_json, short, write_json};
 use scratchcrew_base::flock::Held;
@@ -189,7 +190,7 @@ impl Indexer {
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());
-        let known = Arc::new(self.projects().await?);
+        let known = Known::default();
         let mut related = Related { complete: false, entries: found.iter().map(super::entry_of).collect() };
         for entry in &mut related.entries {
             entry.direct = false;

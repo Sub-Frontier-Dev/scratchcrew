@@ -560,6 +560,26 @@ async fn a_local_npm_package_of_one_work_tree_does_not_reach_another_one() {
     }
 }
 
+/// The graph program needs seconds for the names of all projects of a computer with many of them.
+#[tokio::test]
+async fn a_start_with_a_local_package_asks_the_graph_program_for_nothing_and_a_build_not_for_all_projects() {
+    let bed = npm("file:dist/lib.tgz");
+    let indexer = bed.indexer(None);
+    npm_install(&bed.repo, "the checkout");
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let tools = |from: usize| bed.calls().iter().skip(from).map(|call| call["tool"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+    let (tree, before) = (bed.tree("coder-1", "HEAD"), bed.calls().len());
+    let (_, start) = indexer.start(&tree, None).await.unwrap();
+    assert_eq!(start, Start { graph: Origin::Borrowed, libraries: Origin::Built });
+    assert!(tools(before).is_empty(), "the start of a work tree: {:?}", tools(before));
+    assert_eq!(held_file(&bed, &indexer, &tree, "release", "lib.js").as_deref(), Some("// a release\n"));
+
+    let before = bed.calls().len();
+    indexer.build(&bed.repo, &[], None).await.unwrap();
+    let asked = tools(before);
+    assert!(asked.contains(&"index_status".into()) && !asked.contains(&"list_projects".into()), "{asked:?}");
+}
+
 /// A person edits a release of the registry in `node_modules`, and no file of the project says it.
 #[tokio::test]
 async fn an_edited_package_of_one_work_tree_does_not_reach_another_one() {

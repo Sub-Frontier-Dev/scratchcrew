@@ -120,7 +120,7 @@ const KINDS: [Kind; 6] = [
             ("node_modules/left/package.json", r#"{"name":"left","version":"1.2.0"}"#),
             ("node_modules/.package-lock.json", r#"{"packages":{"node_modules/left":{"version":"1.2.0"}}}"#),
         ],
-        ranges: [&["1.2.0", "^1.0.0", "1.x", "github:owner/left", "workspace:*"], &["2.0.0", "^2.0.0", "~1.3"]],
+        ranges: [&["1.2.0", "^1.0.0", "1.x", "<=1.2", "github:owner/left", "workspace:*"], &["2.0.0", "^2.0.0", "~1.3", ">1.2"]],
     },
     Kind {
         provider: "python",
@@ -133,7 +133,10 @@ const KINDS: [Kind; 6] = [
             (".venv/lib/python3.12/site-packages/left-1.2.0.dist-info/METADATA", "Name: left\nVersion: 1.2.0\n"),
             (".venv/lib/python3.12/site-packages/left-1.2.0.dist-info/RECORD", "left.py,,\n"),
         ],
-        ranges: [&["==1.2.0", "[extra]>=1.0,<2", "", ">=2; sys_platform == \"win32\"", " @ https://example.org/left.whl"], &["==2.0.0", ">=1.3", "~=1.3.0"]],
+        ranges: [
+            &["==1.2.0", "[extra]>=1.0,<2", "", ">=2; sys_platform == \"win32\"", "==9.0; python_version < \"3.8\"", " @ https://example.org/left.whl"],
+            &["==2.0.0", ">=1.3", "~=1.3.0"],
+        ],
     },
     Kind {
         provider: "php",
@@ -141,7 +144,7 @@ const KINDS: [Kind; 6] = [
         manifest: ("composer.json", r#"{"require":{"own/left":"RANGE"}}"#),
         lock: ("composer.lock", r#"{"packages":[{"name":"own/left","version":"VERSION"}]}"#),
         installed: &[],
-        ranges: [&["1.2.0", "^1.0 || ^2.0", "dev-main as 3.0.0", "~1.2"], &["2.0.0", "^2.0", "1.3.*"]],
+        ranges: [&["1.2.0", "^1.0 || ^2.0", "dev-main as 3.0.0", "~1.2", "^2.0@dev"], &["2.0.0", "^2.0", "1.3.*"]],
     },
     Kind {
         provider: "ruby",
@@ -160,7 +163,7 @@ const KINDS: [Kind; 6] = [
             "[[package]]\nname = 'p'\nversion = '0.1.0'\n[[package]]\nname = 'left'\nversion = 'VERSION'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n",
         ),
         installed: &[],
-        ranges: [&["1.0", "=1.2.0", ">=1, <2"], &["=2.0.0", "2.0", "1.3"]],
+        ranges: [&["1.0", "=1.2.0", ">=1, <2", "<=1.2"], &["=2.0.0", "2.0", "1.3", ">1.2"]],
     },
     Kind {
         provider: "dotnet",
@@ -172,7 +175,7 @@ const KINDS: [Kind; 6] = [
             r#"{"packageFolders":{"PACKAGES":{}},"targets":{"net8.0":{"Left/1.2.0":{"type":"package"}}},"libraries":{"Left/1.2.0":{"path":"left/1.2.0"}},"projectFileDependencyGroups":{"net8.0":["Left >= 1.1.0"]},
             "project":{"frameworks":{"net8.0":{"dependencies":{"Left":{"version":"[1.1.0, )"}}}}}}"#,
         )],
-        ranges: [&["1.2.0", "1.1", "[1.0,2.0)", "1.*", "$(Unknown)"], &["2.0.0", "1.0.5", "[1.3,2.0)"]],
+        ranges: [&["1.2.0", "1.1", "[1.0,2.0)", "1.*", "$(Unknown)", "9.0.$(Unknown)"], &["2.0.0", "1.0.5", "[1.3,2.0)"]],
     },
 ];
 
@@ -202,6 +205,9 @@ fn a_tree_with_an_installation_or_a_lock_file_older_than_its_build_files_says_so
     }
 }
 
+/// The versions for a whole solution.
+const CENTRAL: (&str, &str) = ("Directory.Packages.props", r#"<Project><ItemGroup><PackageVersion Include="Left" Version="9.0.0" /></ItemGroup></Project>"#);
+
 /// Other manifests of a repository tell nothing about the installation, and a setting can replace a version.
 #[test]
 fn a_manifest_that_the_installation_does_not_come_from_refuses_nothing() {
@@ -211,14 +217,28 @@ fn a_manifest_that_the_installation_does_not_come_from_refuses_nothing() {
         ("node", "left", &[("package.json", r#"{"name":"p","peerDependencies":{"left":"^9.0.0"}}"#)]),
         ("python", "left", &[("docs/requirements.txt", "left==9.0\n")]),
         ("python", "left", &[("requirements-old.txt", "left==9.0\n"), ("requirements.txt", "left==1.2.0 --hash=sha256:00\n")]),
+        ("python", "left", &[("pyproject.toml", "[project]\nname = 'p'\ndependencies = ['left>=1.0']\n"), ("requirements-min.txt", "left==1.0\n")]),
+        ("python", "left", &[("pyproject.toml", "[project]\nname = 'p'\n[dependency-groups]\ndocs = ['left>=1.0']\n"), ("requirements-docs.txt", "left==1.0\n")]),
+        ("python", "left", &[("pyproject.toml", "[project]\nname = 'p'\n"), ("requirements-docs.txt", "left==9.0\n")]),
         ("rust", "left", &[("fixtures/one/Cargo.toml", "[package]\nname = 'one'\n[dependencies]\nleft = '9.0'\n")]),
         ("rust", "left", &[("Cargo.toml", "[package]\nname = 'p'\n[workspace.dependencies]\nleft = '9.0'\n")]),
         ("ruby", "left", &[("Gemfile", "if ENV['OLD']\n  gem 'left', '9.0'\nelse\n  gem 'left', '1.2.0'\nend\n")]),
+        ("ruby", "left", &[("Gemfile", "if ENV['OLD']\n  gem 'left', '9.0'\nend\n")]),
+        ("ruby", "left", &[("Gemfile", "gem 'left', '9.0' if ENV['OLD']\n")]),
+        ("ruby", "left", &[("p.gemspec", "Gem::Specification.new do |s|\n  s.add_dependency 'left', '~> 9.0'\nend\n")]),
+        ("dotnet", "Left", &[("App.csproj", "<Project/>"), CENTRAL]),
+        ("dotnet", "Left", &[("App.csproj", r#"<Project><ItemGroup><PackageReference Include="Left" VersionOverride="1.2.0" /></ItemGroup></Project>"#), CENTRAL]),
         (
             "dotnet",
             "Left",
-            &[("App.csproj", "<Project/>"), ("Directory.Packages.props", r#"<Project><ItemGroup><PackageVersion Include="Left" Version="9.0.0" /></ItemGroup></Project>"#)],
+            &[("App.csproj", r#"<Project><ItemGroup><PackageReference Include="Left"><VersionOverride>1.2.0</VersionOverride></PackageReference></ItemGroup></Project>"#), CENTRAL],
         ),
+        (
+            "dotnet",
+            "Left",
+            &[("App.csproj", r#"<Project><ItemGroup><PackageReference Include="Left" Version="9.0.0" /><PackageReference Update="Left" Version="1.2.0" /></ItemGroup></Project>"#)],
+        ),
+        ("dotnet", "Left", &[("App.csproj", r#"<Project><ItemGroup Condition="'$(Old)' == 'true'"><PackageReference Include="Left" Version="9.0.0" /></ItemGroup></Project>"#)]),
     ] {
         let kind = KINDS.iter().find(|kind| kind.provider == provider).unwrap();
         let (home, tree) = (Folder::new("scratchcrew-last"), Folder::new("scratchcrew-last"));

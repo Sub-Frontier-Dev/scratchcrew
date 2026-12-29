@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::asked::{self, Form, Refused};
+use super::asked::{self, Answer, Form, Refused};
 use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
 use super::last_build::{self, Mark, Named, Watch};
@@ -240,7 +240,9 @@ impl Assets {
     /// another package needs.
     fn had(&self, package: &str, version: &str) -> bool {
         let of_package = self.project.frameworks.values().flat_map(|framework| &framework.dependencies).filter(|(name, _)| name.eq_ignore_ascii_case(package));
-        of_package.map(|(_, range)| range.version.trim_start_matches('[').split(',').next().unwrap_or_default()).any(|lowest| asked::is_same(lowest, version))
+        of_package
+            .map(|(_, range)| range.version.trim_start_matches('[').split(',').next().unwrap_or_default())
+            .any(|lowest| asked::is_same(Form::NuGet, lowest, version) == Answer::Fits)
     }
 
     /// The packages that the project names.
@@ -311,30 +313,43 @@ fn refused(tree: &Path) -> Result<Refused> {
         let is_for_it = |file: &&PathBuf| file.parent().is_some_and(|folder| project.starts_with(folder));
         let texts = shared.iter().filter(is_for_it).chain([&project]).map(|file| files::text(file)).collect::<Result<Vec<_>>>()?;
         let documents: Vec<_> = texts.iter().filter_map(|text| xml::parse(text)).collect();
-        let named: Vec<(String, String)> = documents.iter().flat_map(references).map(|(name, version)| (name, with_properties(&version, &documents))).collect();
         // A file with the versions of a whole solution also names packages that this project only gets with another one.
         let own = documents.iter().flat_map(|file| xml::named(file.root_element(), &["PackageReference"])).filter_map(|node| node.attribute("Include"));
         let own: BTreeSet<String> = own.map(|name| name.trim().to_lowercase()).collect();
         let lock: Option<Lock> = files::text(&project.with_file_name(LOCK)).ok().and_then(|text| serde_json::from_str(&text).ok());
         for (name, version) in assets.newest_target().into_iter().flatten().filter(|(_, target)| target.is_package()).filter_map(|(key, _)| key.split_once('/')) {
             let of_it = lock.iter().flat_map(|lock| lock.dependencies.values().flatten()).filter(|(locked, _)| locked.eq_ignore_ascii_case(name));
-            refused.compare_locked(name, version, &of_it.map(|(_, locked)| locked.resolved.as_str()).filter(|version| !version.is_empty()).collect::<Vec<_>>());
-            let ranges: Vec<&String> = named.iter().filter(|(package, version)| package.eq_ignore_ascii_case(name) && !version.is_empty()).map(|(_, version)| version).collect();
-            if own.contains(&name.to_lowercase()) && !ranges.iter().any(|range| assets.had(name, range)) {
-                let ranges: Vec<String> = ranges.into_iter().map(|range| asked::only(range)).collect();
-                refused.compare(Form::NuGet, name, version, ranges.iter().map(String::as_str));
+            refused.compare_locked(Form::NuGet, name, version, &of_it.map(|(_, locked)| locked.resolved.as_str()).filter(|version| !version.is_empty()).collect::<Vec<_>>());
+            let ranges = requests(&documents, name);
+            if own.contains(&name.to_lowercase()) && !ranges.iter().flatten().any(|range| assets.had(name, range)) {
+                let ranges: Vec<Option<String>> = ranges.into_iter().map(|range| range.map(|range| asked::only(&range))).collect();
+                refused.compare(Form::NuGet, name, version, ranges.iter().map(Option::as_deref));
             }
         }
     }
     Ok(refused)
 }
 
+/// What the files ask for of one package. None for a version behind a condition.
+fn requests(documents: &[roxmltree::Document], package: &str) -> Vec<Option<String>> {
+    let nodes = documents.iter().flat_map(|file| xml::named(file.root_element(), &["PackageReference", "PackageVersion"]));
+    let is_of_it = |node: &roxmltree::Node| ["Include", "Update"].iter().filter_map(|field| node.attribute(*field)).any(|name| name.trim().eq_ignore_ascii_case(package));
+    let versions = nodes.filter(is_of_it).map(|node| (node, version_of(node))).filter(|(_, version)| !version.is_empty());
+    versions.map(|(node, version)| (!is_conditional(node)).then(|| with_properties(&version, documents))).collect()
+}
+
+/// True if MSBuild does not always read the element.
+fn is_conditional(node: roxmltree::Node) -> bool {
+    node.ancestors().any(|node| node.attribute("Condition").is_some() || node.has_tag_name("Otherwise"))
+}
+
 /// A version with the properties in it, such as `$(JsonVersion)`, as far as the files give each one only one text.
 fn with_properties(version: &str, documents: &[roxmltree::Document]) -> String {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\((\w+)\)").expect("the pattern is valid"));
     let value = |name: &str| {
-        let values: BTreeSet<&str> = documents.iter().flat_map(|file| xml::named(file.root_element(), &[name])).filter_map(|node| node.text()).map(str::trim).collect();
-        <[&str; 1]>::try_from(values.into_iter().collect::<Vec<_>>()).ok().map(|[value]| value.to_string())
+        let nodes: Vec<roxmltree::Node> = documents.iter().flat_map(|file| xml::named(file.root_element(), &[name])).collect();
+        let values: BTreeSet<&str> = nodes.iter().map(|node| node.text().unwrap_or_default().trim()).collect();
+        <[&str; 1]>::try_from(values.into_iter().collect::<Vec<_>>()).ok().filter(|_| !nodes.iter().any(|node| is_conditional(*node))).map(|[value]| value.to_string())
     };
     NAME.replace_all(version, |found: &regex::Captures| value(&found[1]).unwrap_or_else(|| found[0].to_string())).into_owned()
 }
@@ -412,14 +427,18 @@ fn is_web(file: &roxmltree::Document) -> bool {
     file.descendants().any(|n| n.attributes().any(|a| web(a.value())))
 }
 
+/// The version of a reference: an attribute or an element below it. `VersionOverride` counts in place of the version that
+/// a file has for the whole solution.
+fn version_of(node: roxmltree::Node) -> String {
+    let field = |name: &str| node.attribute(name).map_or_else(|| xml::text(node, name), |version| version.trim().to_string());
+    Some(field("VersionOverride")).filter(|version| !version.is_empty()).unwrap_or_else(|| field("Version"))
+}
+
 /// The package references of an MSBuild file: the name and the version of each `PackageReference`
 /// and `PackageVersion`. The version is an attribute or an element below the reference, and it is
 /// empty if the file names none.
 fn references(file: &roxmltree::Document) -> Vec<(String, String)> {
-    let of = |node: &roxmltree::Node| {
-        let version = node.attribute("Version").map_or_else(|| xml::text(*node, "Version"), |v| v.trim().to_string());
-        node.attribute("Include").map(|name| (name.trim().to_string(), version))
-    };
+    let of = |node: &roxmltree::Node| node.attribute("Include").map(|name| (name.trim().to_string(), version_of(*node)));
     xml::named(file.root_element(), &["PackageReference", "PackageVersion"]).iter().filter_map(of).collect()
 }
 

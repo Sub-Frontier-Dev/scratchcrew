@@ -94,7 +94,7 @@ pub(super) fn refused(tree: &Path) -> Result<Refused> {
             let (Some(at), Some(version), false) = (installs::root_of(&place, tree), Manifest::read(&real).version, is_link) else { continue };
             let root = roots.entry(at.to_path_buf()).or_insert_with(|| Root::read(at));
             let below = place.strip_prefix(at).unwrap_or(&place).to_string_lossy();
-            refused.compare_locked(name, &version, &root.versions(&below, &manifest.behind(name)));
+            refused.compare_locked(Form::Npm, name, &version, &root.versions(&below, &manifest.behind(name)));
             // The packages of a folder that is no part of the install are not installed at all.
             if (folder == at || root.members.hold(&folder)) && !root.replaces(name) {
                 let range = root.catalogs.iter().find_map(|catalogs| catalogs.range(name, range));
@@ -102,7 +102,7 @@ pub(super) fn refused(tree: &Path) -> Result<Refused> {
                     Form::Npm,
                     name,
                     &version,
-                    range.map(|range| range.strip_prefix("npm:").and_then(|alias| alias.rsplit_once('@')).map_or(range, |(_, range)| range)),
+                    [range.map(|range| range.strip_prefix("npm:").and_then(|alias| alias.rsplit_once('@')).map_or(range, |(_, range)| range))],
                 );
             }
         }
@@ -110,7 +110,7 @@ pub(super) fn refused(tree: &Path) -> Result<Refused> {
     // The packages that others use.
     for (at, root) in &roots {
         for records::Pinned { place, name, version } in records::in_state(at) {
-            refused.compare_locked(&name, &version, &root.versions(place.as_deref().unwrap_or_default(), &name));
+            refused.compare_locked(Form::Npm, &name, &version, &root.versions(place.as_deref().unwrap_or_default(), &name));
         }
     }
     Ok(refused)

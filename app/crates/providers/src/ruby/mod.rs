@@ -99,15 +99,21 @@ fn named(tree: &Path) -> Result<Vec<String>> {
     Ok(texts.iter().flat_map(|text| NAMES.captures_iter(text)).map(|gem| gem[1].to_string()).collect())
 }
 
+/// The words of Ruby and Bundler before a part that only counts sometimes.
+const CONDITIONS: [&str; 4] = ["if", "unless", "case", "install_if"];
+
 /// The gems that a `Gemfile` or a gemspec names, each with the ranges beside its name. The files are programs, so only the
-/// ranges that stand there as text count. A gem without one has an empty range.
-fn asked(text: &str) -> Vec<(String, String)> {
+/// ranges that stand there as text count. A gem without one has an empty range,
+/// and one that can stand behind a condition has none.
+fn asked(text: &str) -> Vec<(String, Option<String>)> {
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^\s*(?:gem|[\w.]+\.add_(?:runtime_|development_)?dependency)\b\s*\(?\s*["']([\w.-]+)["']((?:\s*,\s*\[?\s*["'][^"']*["'](?:\.freeze)?)*)"#)
             .expect("the pattern is valid")
     });
     let ranges = |texts: &str| texts.split(['"', '\'']).skip(1).step_by(2).collect::<Vec<_>>().join(", ");
-    text.lines().filter_map(|line| CALL.captures(line)).map(|call| (call[1].to_string(), ranges(&call[2]))).collect()
+    let has_condition = text.lines().any(|line| CONDITIONS.iter().any(|word| line.trim_start().strip_prefix(word).is_some_and(|rest| rest.starts_with([' ', '(']))));
+    let is_conditional = |line: &str| has_condition && line.starts_with([' ', '\t']) || CONDITIONS.iter().any(|word| line.contains(&format!(" {word} ")));
+    text.lines().filter_map(|line| Some((line, CALL.captures(line)?))).map(|(line, call)| (call[1].to_string(), (!is_conditional(line)).then(|| ranges(&call[2])))).collect()
 }
 
 /// The library, which counts as public only if rubygems.org has a gem of its name.
@@ -522,15 +528,15 @@ impl Look<'_> {
             let folders: BTreeSet<PathBuf> = own.chain([project.root.clone()]).filter(|folder| absolute(folder).starts_with(&self.at.tree)).collect();
             let is_named = |name: &str| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec");
             let files = folders.iter().flat_map(|folder| files::entries(folder, is_named)).chain(parts.iter().filter(|part| part.starts_with(&project.root)).cloned());
-            for file in files {
-                let asked = asked(&files::text(&file)?);
-                for gem in project.gems() {
-                    let ranges = asked.iter().filter(|(name, _)| *name == gem.name).map(|(_, range)| range.as_str());
-                    // The version of a build for Java has its platform behind it.
-                    let version = gem.version.split('-').next().unwrap_or_default();
-                    if let Some(named) = refusal(Form::Ruby, &[version], ranges) {
-                        refused.add(&gem.name, &gem.version, named);
-                    }
+            // A `Gemfile` can leave a gemspec beside it out, so one file that allows the version is enough.
+            let texts = files.map(|file| files::text(&file)).collect::<Result<Vec<_>>>()?;
+            let asked: Vec<_> = texts.iter().flat_map(|text| asked(text)).collect();
+            for gem in project.gems() {
+                let ranges = asked.iter().filter(|(name, _)| *name == gem.name).map(|(_, range)| range.as_deref());
+                // The version of a build for Java has its platform behind it.
+                let version = gem.version.split('-').next().unwrap_or_default();
+                if let Some(named) = refusal(Form::Ruby, &[version], ranges) {
+                    refused.add(&gem.name, &gem.version, named);
                 }
             }
         }

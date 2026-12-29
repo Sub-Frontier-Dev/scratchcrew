@@ -153,7 +153,7 @@ fn refused(tree: &Path) -> Result<Refused> {
                 let value = if value.get("workspace").is_some() { shared.get(key).unwrap_or(value) } else { value };
                 let (name, range) = (package_of(key, value), value.as_str().or_else(|| value.get("version")?.as_str()));
                 let versions: Vec<&str> = others.iter().filter(|package| package.name == name).map(|package| package.version.as_str()).collect();
-                refused.compare_all(Form::Cargo, name, &versions, range);
+                refused.compare_all(Form::Cargo, name, &versions, range.map(Some));
             }
         }
     }

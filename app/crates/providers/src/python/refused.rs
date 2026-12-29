@@ -16,21 +16,20 @@ use super::{PIPFILE, Python, is_text, locks, plain, requirement, with_requiremen
 use crate::asked::{Form, Refused};
 use crate::{Provider as _, files};
 
-/// The ranges of each package, by its name in the form of [`plain`].
-type Ranges = BTreeMap<String, Vec<String>>;
+/// The ranges of each package, by its name in the form of [`plain`]. None is a requirement with a condition, or with an
+/// address in place of a range.
+type Ranges = BTreeMap<String, Vec<Option<String>>>;
 
 pub(super) fn refused(tree: &Path, installed: &[Package]) -> Result<Refused> {
     let project = files::toml(&tree.join("pyproject.toml"));
     let (mut refused, locked, overridden) = (Refused::default(), locked(tree)?, overridden(&project));
-    let (always, sometimes) = (always(tree, &project), sometimes(tree, &project)?);
+    let (always, sometimes) = (always(tree, &project), sometimes(tree)?);
     for Package { name, exact, .. } in installed.iter().filter(|package| !package.own) {
         let versions: Vec<&str> = locked.get(name).into_iter().flatten().map(String::as_str).collect();
-        refused.compare_locked(name, &exact.version, &versions);
-        if overridden.contains(name) {
-            continue;
-        }
-        for ranges in always.iter().chain([&sometimes]).filter_map(|ranges| ranges.get(name)) {
-            refused.compare(Form::Python, name, &exact.version, ranges.iter().map(String::as_str));
+        refused.compare_locked(Form::Python, name, &exact.version, &versions);
+        if let Some(ranges) = always.get(name).filter(|_| !overridden.contains(name)) {
+            let all = ranges.iter().chain(sometimes.get(name).into_iter().flatten());
+            refused.compare(Form::Python, name, &exact.version, all.map(Option::as_deref));
         }
     }
     Ok(refused)
@@ -66,78 +65,81 @@ fn overridden(project: &Table) -> BTreeSet<String> {
     uv.into_iter().flatten().filter_map(Value::as_str).filter_map(|line| Some(plain(requirement(line)?.0))).collect()
 }
 
-/// What each installation has: the dependencies of the project itself, and those of each package of a workspace of uv.
-fn always(tree: &Path, project: &Table) -> Vec<Ranges> {
+/// What an installation surely has to fit: the dependencies of the project, those of each package of a workspace of uv,
+/// and `requirements.txt`. A lock file has one version for all groups of the project, so the groups then count too.
+fn always(tree: &Path, project: &Table) -> Ranges {
     let members = files::toml(&tree.join("uv.lock")).remove("package").and_then(|list| list.as_array().cloned()).unwrap_or_default();
     let folder = |package: &Value| ["editable", "virtual"].iter().find_map(|key| package.get("source")?.get(key)?.as_str().map(PathBuf::from));
     let members =
         members.iter().filter_map(folder).filter(|folder| folder.is_relative() && folder != Path::new(".")).map(|folder| files::toml(&tree.join(folder).join("pyproject.toml")));
     let pipfile = files::toml(&tree.join(PIPFILE));
-    let mut found: Vec<Ranges> = members.map(|member| own(&member)).collect();
-    found.push(own(project));
-    found.push(tables([below(&pipfile, &["packages"])]));
+    let mut found = Ranges::new();
+    let is_locked = ["uv.lock", "poetry.lock", "pdm.lock"].iter().any(|lock| tree.join(lock).is_file());
+    for project in members.chain([project.clone()]) {
+        add_project(&mut found, &project, is_locked);
+    }
+    ["packages", "dev-packages"].into_iter().filter_map(|table| below(&pipfile, &[table])).for_each(|table| add_table(&mut found, table));
+    ["requirements.txt", "requirements.in"].into_iter().filter_map(|name| files::text(&tree.join(name)).ok()).for_each(|text| add(&mut found, text.lines()));
     found
 }
 
-fn own(project: &Table) -> Ranges {
-    let mut found = tables([below(project, &["tool", "poetry", "dependencies"])]);
+fn add_project(found: &mut Ranges, project: &Table, with_groups: bool) {
     let lines = below(project, &["project"]).and_then(|project| project.get("dependencies")?.as_array());
-    add(&mut found, lines.into_iter().flatten().filter_map(Value::as_str));
-    found
+    add(found, lines.into_iter().flatten().filter_map(Value::as_str));
+    let mut tables = vec![below(project, &["tool", "poetry", "dependencies"])];
+    if with_groups {
+        let lists = [&["project", "optional-dependencies"][..], &["dependency-groups"]].into_iter().filter_map(|path| below(project, path)).flat_map(Table::values);
+        add(found, lists.filter_map(Value::as_array).flatten().filter_map(Value::as_str));
+        tables.push(below(project, &["tool", "poetry", "dev-dependencies"]));
+        tables.extend(below(project, &["tool", "poetry", "group"]).into_iter().flat_map(Table::values).map(|group| group.get("dependencies")?.as_table()));
+    }
+    tables.into_iter().flatten().for_each(|table| add_table(found, table));
 }
 
-/// The other files and groups. An installation can be without some of them, and two of them can ask for two versions.
-fn sometimes(tree: &Path, project: &Table) -> Result<Ranges> {
-    let groups = below(project, &["tool", "poetry", "group"]).into_iter().flat_map(Table::values).map(|group| group.get("dependencies")?.as_table());
-    let pipfile = files::toml(&tree.join(PIPFILE));
-    let mut found = tables(groups.chain([below(project, &["tool", "poetry", "dev-dependencies"]), below(&pipfile, &["dev-packages"])]));
-    let lists = [&["project", "optional-dependencies"][..], &["dependency-groups"]].into_iter().filter_map(|path| below(project, path)).flat_map(Table::values);
-    add(&mut found, lists.filter_map(Value::as_array).flatten().filter_map(Value::as_str));
-    let is_of_root = |file: &PathBuf| file.parent().is_some_and(|folder| folder == tree || folder == tree.join("requirements"));
+/// The other files and groups. Nobody knows if the installation comes from one of them, so they can allow a version, but
+/// they do not refuse one alone.
+fn sometimes(tree: &Path) -> Result<Ranges> {
+    let mut found = Ranges::new();
+    add_project(&mut found, &files::toml(&tree.join("pyproject.toml")), true);
     let of_others = Python.reads(tree)?.into_iter().filter(|file| is_text(&files::name(file)));
-    let all: BTreeSet<PathBuf> = with_requirements(tree, &["setup.py", "setup.cfg"])?.into_iter().filter(is_of_root).chain(of_others).collect();
+    let all: BTreeSet<PathBuf> = with_requirements(tree, &["setup.py", "setup.cfg"])?.into_iter().chain(of_others).collect();
     for file in all {
         let text = files::text(&file)?;
         if !file.ends_with("setup.py") {
             add(&mut found, text.lines());
         } else {
-            static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w.-]+\s*(?:\[[^\]"']*\])?\s*(?:[<>~=!]=|<|>)[^"']*)["']"#).expect("the pattern is valid"));
+            static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w.-]+\s*(?:\[[^\]"']*\])?\s*(?:[<>~=!;@ ][^"']*)?)["']"#).expect("the pattern is valid"));
             add(&mut found, TEXT.captures_iter(&text).filter_map(|found| found.get(1)).map(|found| found.as_str()));
         }
     }
-    // A name alone in one of the files allows no other version than the rest of them.
-    found.values_mut().for_each(|ranges| ranges.retain(|range| !range.is_empty()));
     Ok(found)
 }
 
 fn add<'a>(ranges: &mut Ranges, lines: impl Iterator<Item = &'a str>) {
     for (name, rest) in lines.filter_map(requirement) {
-        if let Some(range) = range_of(rest) {
-            ranges.entry(plain(name)).or_default().push(range);
-        }
+        ranges.entry(plain(name)).or_default().push(range_of(rest));
     }
 }
 
-/// The range in the rest of a requirement, such as `[extra] >=1.2 ; python_version >= "3.9" --hash=sha256:...`. None for
-/// an address and for a requirement of one system, which can be another one than this.
+/// The range in the rest of a requirement, such as `[extra] >=1.2 --hash=sha256:...`. None for an address and for a
+/// requirement with a marker, such as `; python_version < "3.8"`.
 fn range_of(rest: &str) -> Option<String> {
     let rest = rest.trim_start();
     let rest = rest.strip_prefix('[').and_then(|rest| rest.split_once(']')).map_or(rest, |(_, rest)| rest);
     let line = [" #", " --", "\\"].iter().fold(rest, |rest, end| rest.split(end).next().unwrap_or(rest));
-    let (range, marker) = line.split_once(';').unwrap_or((line, ""));
-    let range = range.trim().trim_start_matches('(').trim_end_matches(')').trim();
+    let range = line.trim().trim_start_matches('(').trim_end_matches(')').trim();
     let is_range = range.is_empty() || [">", "<", "==", "~=", "!="].iter().any(|sign| range.starts_with(sign));
-    let is_of_system = ["sys_platform", "platform_", "os_name", "implementation", "extra"].iter().any(|word| marker.contains(word));
-    (is_range && !is_of_system).then(|| range.to_string())
+    (is_range && !range.contains(';')).then(|| range.to_string())
 }
 
-/// The ranges in the tables of Poetry and Pipenv: `name = "^1.2"`, a table with the field `version`, or a list of these.
-fn tables<'a>(tables: impl IntoIterator<Item = Option<&'a Table>>) -> Ranges {
-    let mut found = Ranges::new();
-    for (name, value) in tables.into_iter().flatten().flatten() {
+/// The ranges in a table of Poetry or Pipenv: `name = "^1.2"`, a table with the field `version`, or a list of these.
+fn add_table(ranges: &mut Ranges, table: &Table) {
+    // Each other field can be a condition or a place in place of a version.
+    let is_plain = |field: &String| ["version", "extras", "optional", "index", "source"].contains(&field.as_str());
+    let of_table = |table: &Table| table.keys().all(is_plain).then(|| table.get("version")?.as_str().map(String::from)).flatten();
+    for (name, value) in table {
         let one = std::slice::from_ref(value);
-        let ranges = value.as_array().map_or(one, Vec::as_slice).iter().filter_map(|value| value.as_str().or_else(|| value.get("version")?.as_str()));
-        found.entry(plain(name)).or_default().extend(ranges.map(String::from));
+        let found = value.as_array().map_or(one, Vec::as_slice).iter().map(|value| value.as_str().map(String::from).or_else(|| of_table(value.as_table()?)));
+        ranges.entry(plain(name)).or_default().extend(found);
     }
-    found
 }

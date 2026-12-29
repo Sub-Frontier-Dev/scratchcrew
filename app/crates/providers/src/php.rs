@@ -639,9 +639,8 @@ impl Provider for Php {
         for project in projects(&at.tree)? {
             let tables = [&project.manifest.require, &project.manifest.require_dev];
             for package in &project.locked {
-                let ranges = tables.iter().flat_map(|table| table.iter()).filter(|(name, _)| name.eq_ignore_ascii_case(&package.name)).map(|(_, range)| range.as_str());
-                // `dev-main as 1.0` gives a branch the number of a release.
-                refused.compare(Form::Composer, &package.name, &package.version, ranges.filter(|range| !range.contains(" as ")));
+                let ranges = tables.iter().flat_map(|table| table.iter()).filter(|(name, _)| name.eq_ignore_ascii_case(&package.name)).map(|(_, range)| Some(range.as_str()));
+                refused.compare(Form::Composer, &package.name, &package.version, ranges);
             }
         }
         Ok(refused)

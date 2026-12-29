@@ -231,3 +231,27 @@ async fn the_standard_library_is_indexed_while_the_build_tool_runs() {
     let projects: Vec<_> = build.await.unwrap().libraries.into_iter().filter_map(|entry| entry.project).collect();
     assert_eq!(projects, ["lib-x-std-1", "lib-x-web-1"]);
 }
+
+/// The server asks the providers for workers. The list of a job by hand names files of the user, which such a call does
+/// not find, and which no link of a worker may lead to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_gets_a_library_that_only_the_user_has() {
+    for of in ["source", "fetch"] {
+        let bed = Bed::with(&[]).await;
+        let file = bed.home.file("user/deep/code.x", "class Deep");
+        let place = if of == "source" { file.parent().unwrap() } else { &file };
+        let deep = json!({"ecosystem": "x", "name": "deep", "version": "1", "near": "meta", of: place});
+        // As many as run at once, so that the job does not reach `deep`.
+        let held = ["one", "two", "three"];
+        bed.answer("used-meta", &held.iter().map(|name| bed.library(name, "fn other()", json!({"near": "meta"}))).chain([deep]).collect::<Vec<_>>());
+        let job = bed.job(&held).await;
+        let server = Arc::new(Indexer { providers_for_workers: true, ..(*bed.other(None)).clone() });
+        let said = bed.lookup(&server, "Deep").await;
+        let left = std::fs::read_to_string(server.related_file(&server.catalog(&bed.repo.0).unwrap())).unwrap();
+        assert!(said.contains(FOUND), "{of}: {said} {left}");
+        assert!(!left.contains("leads to"), "{of}: {left}");
+        bed.release();
+        job.await.unwrap().unwrap();
+        assert_eq!(bed.times("deep"), 1, "{of}");
+    }
+}

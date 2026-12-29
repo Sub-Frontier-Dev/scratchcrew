@@ -41,6 +41,8 @@ pub struct Related {
     pub brought_complete: bool,
     /// Those of `brought` that the index does not hold yet, with the place of their code.
     pub waiting: Vec<Library>,
+    /// The job that wrote `waiting`.
+    pub job: OfJob,
     /// The providers that could not say what a library brings.
     pub problems: Vec<String>,
     pub entries: Vec<Entry>,
@@ -49,6 +51,28 @@ pub struct Related {
     /// What the job could use: the build tool, and the web.
     pub build_tool: bool,
     pub web_closed: bool,
+}
+
+/// What a job ran for. A provider names a place in the package folders of the one that it runs for, and those of a user
+/// are not those of the workers. So whoever takes a library out of `Related::waiting` goes on as this job did.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OfJob {
+    pub(super) tree: PathBuf,
+    for_workers: bool,
+}
+
+impl OfJob {
+    pub(super) fn of(indexer: &Indexer, tree: &Path) -> OfJob {
+        OfJob { tree: tree.to_path_buf(), for_workers: indexer.providers_for_workers }
+    }
+
+    /// The indexer that goes on as this job did, for a process that can run for others.
+    pub(super) fn indexer(&self, own: &Arc<Indexer>) -> Arc<Indexer> {
+        if self.for_workers == own.providers_for_workers {
+            return own.clone();
+        }
+        Arc::new(Indexer { providers_for_workers: self.for_workers, caches: Default::default(), ..(**own).clone() })
+    }
 }
 
 impl Related {

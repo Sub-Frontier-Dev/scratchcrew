@@ -15,7 +15,7 @@ use serde_json::json;
 use super::known::Known;
 use super::one_library::{self, Job};
 use super::provider::{self, Library, Program};
-use super::related::{Related, in_turn, is_of, library_of, note_result};
+use super::related::{OfJob, Related, in_turn, is_of, library_of, note_result};
 use super::{AT_ONCE, Catalog, Entry, Indexer, entry_of, short};
 
 /// How many libraries come into the index of a project by itself because of this rule.
@@ -121,7 +121,7 @@ impl Listed {
     }
 
     /// Writes the libraries that count as direct ones now. What an earlier job indexed stays until this one is done.
-    fn write(&self, file: &Path, problems: &[String], is_complete: bool) -> Result<()> {
+    fn write(&self, file: &Path, job: &OfJob, problems: &[String], is_complete: bool) -> Result<()> {
         Related::change(file, |related| {
             let done = |entry: &Entry| related.brought.iter().find(|old| is_same(old, entry)).and_then(|old| old.project.clone());
             let now: Vec<Entry> = self.brought().map(|(entry, _)| Entry { project: entry.project.clone().or_else(|| done(entry)), ..entry.clone() }).collect();
@@ -130,6 +130,7 @@ impl Listed {
             related.brought = now.into_iter().chain(earlier).collect();
             let waits = |entry: &Entry| entry.project.is_none() && (entry.note.is_none() || is_beyond(entry));
             related.waiting = self.brought().filter(|(entry, _)| waits(entry)).map(|(_, library)| library.clone()).collect();
+            related.job = job.clone();
             related.problems = problems.to_vec();
             related.brought_complete = is_complete;
         })?;
@@ -157,10 +158,10 @@ impl Indexer {
             }
             let found = self.used_by(tree, build_in, &listed, &owners, &mut problems).await;
             let new = listed.add(found, &mut left);
-            listed.write(file, &problems, false)?;
+            listed.write(file, &OfJob::of(self, tree), &problems, false)?;
             self.index_new(tree, &mut listed, new, file).await?;
         }
-        listed.write(file, &problems, true)
+        listed.write(file, &OfJob::of(self, tree), &problems, true)
     }
 
     /// The list of a work tree with what the providers know about each library. Another work tree can have lent one

@@ -3,7 +3,7 @@
 //! until the job in the background (`super::related`) reaches it. Each library is indexed once, whoever is first.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -59,7 +59,7 @@ impl Indexer {
             let failed = |library: &Library| catalog.related.iter().any(|entry| entry.note.is_some() && is_of(entry, library));
             let holders = known.iter().flatten().filter(|library| !gained.seen.contains(&library.project()) && !failed(library) && has_type(library, name));
             let holders: Vec<Library> = holders.take(MOST).cloned().collect();
-            if let Err(Late) = self.index_now(catalog, holders, name, &mut gained).await {
+            if let Err(Late) = self.index_now(catalog, (self.clone(), catalog.root.clone()), holders, name, &mut gained).await {
                 tracing::debug!("the lookup of {name} ended before its library was indexed");
             }
         }
@@ -79,9 +79,9 @@ impl Indexer {
             if self.adds(new, name, gained).await {
                 return Ok(true);
             }
-            let holders = self.best(catalog, &related, name, &gained.seen).await;
+            let holders = self.best(&related, name, &gained.seen).await;
             if !holders.is_empty() {
-                if self.index_now(catalog, holders, name, gained).await? {
+                if self.index_now(catalog, (related.job.indexer(self), related.job.tree.clone()), holders, name, gained).await? {
                     return Ok(true);
                 }
                 continue;
@@ -111,7 +111,7 @@ impl Indexer {
     }
 
     /// The waiting libraries with the most places of the name. One with a type of this name comes first.
-    async fn best(&self, catalog: &Catalog, related: &Related, name: &str, seen: &HashSet<String>) -> Vec<Library> {
+    async fn best(&self, related: &Related, name: &str, seen: &HashSet<String>) -> Vec<Library> {
         let programs = self.providers.find();
         let provider = |library: &Library| {
             let entry = related.brought.iter().find(|entry| is_of(entry, library))?;
@@ -119,7 +119,7 @@ impl Indexer {
         };
         let waiting = related.waiting.iter().filter(|library| !seen.contains(&library.project()));
         let waiting: Vec<Library> = waiting.map(|library| Library { provider: provider(library), ..library.clone() }).collect();
-        let (name, tree) = (name.to_string(), catalog.root.clone());
+        let (name, tree) = (name.to_string(), related.job.tree.clone());
         let looked = tokio::task::spawn_blocking(move || {
             let count = |library: Library| (if has_type(&library, &name) { usize::MAX } else { words(&library, &tree, &name) }, library);
             let mut counted: Vec<(usize, Library)> = waiting.into_iter().map(count).filter(|(count, _)| *count > 0).collect();
@@ -136,14 +136,14 @@ impl Indexer {
         found.iter().any(|(_, named)| named.rows.iter().any(|row| row.name == name))
     }
 
-    /// Indexes these libraries now, and keeps them in the list of the work tree. True if one of them has the name.
-    async fn index_now(self: &Arc<Self>, catalog: &Catalog, holders: Vec<Library>, name: &str, gained: &mut Gained) -> Result<bool, Late> {
+    /// Indexes these libraries now, with the indexer and for the work tree of the list that names them, and keeps them in the list of the work tree. True if one of them has the name.
+    async fn index_now(self: &Arc<Self>, catalog: &Catalog, of: (Arc<Indexer>, PathBuf), holders: Vec<Library>, name: &str, gained: &mut Gained) -> Result<bool, Late> {
         if holders.is_empty() {
             return Ok(false);
         }
         gained.seen.extend(holders.iter().map(Library::project));
         let all = holders.iter().map(Library::project).collect::<Vec<_>>().join(", ");
-        let (me, tree, file) = (self.clone(), catalog.root.clone(), self.related_file(catalog));
+        let ((me, tree), file) = (of, self.related_file(catalog));
         let job = tokio::spawn(async move { me.index_and_keep(&tree, &file, holders).await });
         let done = match self.time_left() {
             Some(limit) => match tokio::time::timeout(limit, job).await {

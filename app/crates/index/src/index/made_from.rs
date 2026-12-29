@@ -5,12 +5,14 @@
 //! `build_files` finds a file by its name, also one that is new. `Library::reads` is for a file that decides
 //! the list and has a free name, and `Library::inputs` for one that a library is made from in one work tree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
+use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 
 use super::build_files::{MOST_BYTES, SKIP, build_files, stamp_of};
@@ -60,21 +62,33 @@ pub struct MadeFrom {
     /// Their content when the list was made.
     #[serde(skip_serializing_if = "String::is_empty")]
     content: String,
+    /// The checksums of the large files in `reads`, by the path, size and time of each.
+    #[serde(skip_serializing_if = "Checksums::is_empty")]
+    large: Checksums,
     uses: Uses,
 }
+
+/// A large file is not read again after each command, so its checksum stays while its size and time do.
+type Checksums = BTreeMap<String, String>;
 
 impl MadeFrom {
     pub(super) fn of(tree: &Path, libraries: &[Library], uses: Uses) -> MadeFrom {
         let inputs = libraries.iter().flat_map(|library| &library.inputs).cloned().collect();
         let reads = libraries.iter().flat_map(|library| &library.reads).cloned().collect();
         let mut made_from = MadeFrom { inputs, reads, uses, ..MadeFrom::default() };
-        (made_from.stamp, made_from.content) = made_from.now(tree);
+        made_from.stamp = stamp_of(&all(tree, &made_from.inputs));
+        (made_from.content, made_from.large) = content_of(tree, &made_from.reads, &Checksums::new());
         made_from
     }
 
     /// The state of the inputs in the work tree of the list, and the content of the files that were read.
     pub(super) fn now(&self, tree: &Path) -> (String, String) {
-        (stamp_of(&all(tree, &self.inputs)), content_of(tree, &self.reads))
+        (stamp_of(&all(tree, &self.inputs)), content_of(tree, &self.reads, &self.large).0)
+    }
+
+    /// The same for the work tree `tree` that takes the list over.
+    pub(super) fn taken_by(self, tree: &Path) -> MadeFrom {
+        if self.large.is_empty() { self } else { MadeFrom { large: content_of(tree, &self.reads, &self.large).1, ..self } }
     }
 
     /// True if the files behind the list are in its own work tree as they were.
@@ -85,7 +99,7 @@ impl MadeFrom {
     /// True if `tree`, which can be another work tree, holds the files that were read with the same content. The
     /// inputs are no question for another work tree, as each library with one belongs to its own.
     pub(super) fn reads_fit(&self, tree: &Path) -> bool {
-        self.reads.is_empty() || content_of(tree, &self.reads) == self.content
+        self.reads.is_empty() || content_of(tree, &self.reads, &self.large).0 == self.content
     }
 
     pub(super) fn covers(&self, uses: &Uses) -> bool {
@@ -106,10 +120,12 @@ pub(super) fn all(tree: &Path, paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
 }
 
 /// A number for the files `paths` of `tree` and for those below its folders: the path of each and its bytes. One
-/// that is not there counts too, as the build tool finds it when it comes.
-fn content_of(tree: &Path, paths: &BTreeSet<PathBuf>) -> String {
+/// that is not there counts too, as the build tool finds it when it comes. The checksums of the large files come
+/// from `known` or from the file, and the second value has them.
+fn content_of(tree: &Path, paths: &BTreeSet<PathBuf>, known: &Checksums) -> (String, Checksums) {
+    let mut large = Checksums::new();
     if paths.is_empty() {
-        return String::new();
+        return (String::new(), large);
     }
     let mut parts: Vec<Vec<u8>> = Vec::new();
     for file in all(tree, paths) {
@@ -117,12 +133,31 @@ fn content_of(tree: &Path, paths: &BTreeSet<PathBuf>) -> String {
         parts.push(match std::fs::metadata(&file) {
             Err(_) => b"none".to_vec(),
             Ok(about) if about.is_file() && about.len() <= MOST_BYTES => std::fs::read(&file).unwrap_or_default(),
-            // Its time stands for a file that is too large to read after each command.
+            Ok(about) if about.is_file() => {
+                let stamp = stamp_of(std::slice::from_ref(&file));
+                let sum = known.get(&stamp).cloned().unwrap_or_else(|| checksum(&file));
+                large.insert(stamp, sum.clone());
+                sum.into_bytes()
+            }
             Ok(_) => stamp_of(std::slice::from_ref(&file)).into_bytes(),
         });
     }
     let bytes: Vec<u8> = parts.into_iter().flat_map(|part| [part.len().to_string().into_bytes(), vec![0], part]).flatten().collect();
-    format!("{:016x}", super::hash(&bytes))
+    (format!("{:016x}", super::hash(&bytes)), large)
+}
+
+/// The checksum of a file of any size. Empty for one that cannot be read.
+fn checksum(file: &Path) -> String {
+    let (mut digest, mut part) = (Context::new(&SHA256), vec![0; 1024 * 1024]);
+    let Ok(mut file) = std::fs::File::open(file) else { return String::new() };
+    loop {
+        match file.read(&mut part) {
+            Ok(0) => return format!("{:?}", digest.finish()),
+            Ok(count) => digest.update(part.get(..count).unwrap_or_default()),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return String::new(),
+        }
+    }
 }
 
 /// Adds `path`, or the files below it, in a fixed order. A link to a folder is not entered.
@@ -290,5 +325,27 @@ mod tests {
         root.file("src/deep/b.c", "");
         std::fs::File::options().write(true).open(&new).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         assert!(last_change(&root.0, &[]) > before);
+    }
+
+    /// The times of the files in two work trees differ.
+    #[test]
+    fn a_large_file_counts_by_its_content_and_is_read_again_only_after_a_change() {
+        let trees = [Folder::new("scratchcrew-large"), Folder::new("scratchcrew-large")];
+        let size = usize::try_from(MOST_BYTES).unwrap() + 1;
+        let write = |tree: &Folder, letter: &str, seconds: u64| {
+            let file = std::fs::File::options().write(true).open(tree.file("versions.json", &letter.repeat(size))).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)).unwrap();
+        };
+        let [own, other] = &trees;
+        write(own, "a", 1_000);
+        write(other, "a", 2_000);
+        let library = Library { reads: vec!["versions.json".into()], ..Library::default() };
+        let made = MadeFrom::of(&own.0, &[library], Uses::None);
+        assert!(made.is_current(&own.0) && made.reads_fit(&other.0), "the same content");
+        let taken = made.clone().taken_by(&other.0);
+        assert!(taken.large.keys().all(|stamp| stamp.starts_with(&*other.0.to_string_lossy())), "{:?}", taken.large);
+        assert_eq!(taken.content, made.content);
+        write(other, "b", 3_000);
+        assert!(!taken.is_current(&other.0) && !made.reads_fit(&other.0), "another content of the same size");
     }
 }

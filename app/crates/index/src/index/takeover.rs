@@ -525,7 +525,7 @@ impl Indexer {
             managed: list.managed,
             names: list.names,
             build_files: list.build_files,
-            made_from: list.made_from,
+            made_from: list.made_from.taken_by(tree),
             rules: list.rules,
             build_tool: list.build_tool,
             web_closed: list.web_closed,

@@ -492,6 +492,13 @@ fn part_of_gemfile(line: &str) -> Option<String> {
     Some(if is_from_file { path.strip_prefix("../").unwrap_or(path) } else { path }.to_string())
 }
 
+/// The files that a `Gemfile` runs as parts of itself.
+fn parts_of_gemfiles(tree: &Path) -> Result<Vec<PathBuf>> {
+    let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Gemfile" || n == "gems.rb")?;
+    let parts = |_: &Path, text: &str| text.lines().filter_map(part_of_gemfile).collect::<Vec<_>>().join("\n");
+    Ok(reads::named(tree, &from, &parts, &|_| true))
+}
+
 impl Provider for Ruby {
     fn name(&self) -> &'static str {
         "ruby"
@@ -507,9 +514,7 @@ impl Provider for Ruby {
 
     /// The parts of a Gemfile in files of their own, and the files that choose the Ruby.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
-        let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Gemfile" || n == "gems.rb")?;
-        let parts = |_: &Path, text: &str| text.lines().filter_map(part_of_gemfile).collect::<Vec<_>>().join("\n");
-        let mut found = reads::named(tree, &from, &parts, &|_| true);
+        let mut found = parts_of_gemfiles(tree)?;
         let projects = projects(tree)?;
         if !projects.is_empty() || is_unlocked_project(tree)? {
             found.extend(version_managers::reads(tree, folders_of(tree, &projects)));

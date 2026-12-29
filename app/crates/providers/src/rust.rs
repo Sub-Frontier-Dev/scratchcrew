@@ -121,18 +121,17 @@ impl Package {
 /// The packages of the lock files. Packages without a source are part of the repository, or a path
 /// on this computer.
 fn locked(tree: &Path) -> Result<Vec<Package>> {
-    let mut found = Vec::new();
-    for lock in files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
-        for package in files::toml(&lock).get("package").and_then(Value::as_array).into_iter().flatten() {
-            let field = |name: &str| package.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
-            let uses = package.get("dependencies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-            let package = Package { name: field("name"), version: field("version"), source: field("source"), checksum: field("checksum"), uses };
-            if !package.source.is_empty() && safe(&package.name) && safe(&package.version) {
-                found.push(package);
-            }
-        }
-    }
-    Ok(found)
+    let locks = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")?;
+    Ok(locks.iter().flat_map(|lock| in_lock(lock)).filter(|package| !package.source.is_empty()).collect())
+}
+
+fn in_lock(lock: &Path) -> Vec<Package> {
+    let read = |package: &Value| {
+        let field = |name: &str| package.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+        let uses = package.get("dependencies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        Package { name: field("name"), version: field("version"), source: field("source"), checksum: field("checksum"), uses }
+    };
+    files::toml(lock).get("package").and_then(Value::as_array).into_iter().flatten().map(read).filter(|package| safe(&package.name) && safe(&package.version)).collect()
 }
 
 /// The crates that the manifests name, and the crates of the repository itself.
@@ -148,15 +147,24 @@ fn named(manifests: &[PathBuf]) -> (BTreeSet<String>, BTreeSet<String>) {
 /// Calls `take` with the name and the value of each dependency of the manifests.
 fn each_dependency(manifests: &[PathBuf], take: &mut dyn FnMut(&str, &Value)) {
     for table in manifests.iter().map(|manifest| files::toml(manifest)) {
-        let targets = table.get("target").and_then(Value::as_table).into_iter().flat_map(Table::values).filter_map(Value::as_table);
-        for holder in [Some(&table), table.get("workspace").and_then(Value::as_table)].into_iter().flatten().chain(targets) {
-            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
-                for (key, value) in holder.get(kind).and_then(Value::as_table).into_iter().flatten() {
-                    take(value.get("package").and_then(Value::as_str).unwrap_or(key), value);
-                }
-            }
-        }
+        let shared = table.get("workspace").and_then(Value::as_table).into_iter().flat_map(tables_of);
+        dependencies(&table).chain(shared).for_each(|(key, value)| take(package_of(key, value), value));
     }
+}
+
+/// The dependencies that a crate itself names, by their key.
+fn dependencies(manifest: &Table) -> impl Iterator<Item = (&String, &Value)> {
+    let targets = manifest.get("target").and_then(Value::as_table).into_iter().flat_map(Table::values).filter_map(Value::as_table);
+    [manifest].into_iter().chain(targets).flat_map(tables_of)
+}
+
+fn tables_of(holder: &Table) -> impl Iterator<Item = (&String, &Value)> {
+    ["dependencies", "dev-dependencies", "build-dependencies"].into_iter().filter_map(|kind| holder.get(kind)?.as_table()).flatten()
+}
+
+/// The name of the crate behind the key of a dependency.
+fn package_of<'a>(key: &'a str, value: &'a Value) -> &'a str {
+    value.get("package").and_then(Value::as_str).unwrap_or(key)
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {

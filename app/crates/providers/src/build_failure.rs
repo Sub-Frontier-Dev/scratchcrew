@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use scratchcrew_index::index::source::without_logins;
 use serde::{Deserialize, Serialize};
 
 /// How long a failed build counts for the same build files. Each start of a worker asks for the
@@ -67,7 +68,8 @@ pub(crate) fn clear(state: &Path) -> Result<()> {
 pub(crate) fn told(problem: &anyhow::Error, folder: &Path) -> String {
     let place = folder.display().to_string();
     let text = format!("{problem:#}").replace(&format!("file://{place}/"), "").replace(&format!("{place}/"), "").replace(&place, "the repository");
-    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect()
+    // The state of the repository keeps this text.
+    without_logins(&text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect()
 }
 
 #[cfg(test)]

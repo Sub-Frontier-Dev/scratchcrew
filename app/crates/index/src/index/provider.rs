@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use super::source::without_logins;
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::paths::hash;
 use serde::{Deserialize, Serialize};
@@ -346,6 +347,7 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
     }
     let output = tokio::time::timeout(Duration::from_secs(1800), command.output()).await.context("it took longer than 30 minutes")?.context("it does not start")?;
     let errors = String::from_utf8_lossy(&output.stderr);
+    let errors = without_logins(&errors);
     if !output.status.success() {
         let mut last: Vec<&str> = errors.lines().rev().filter(|l| !l.trim().is_empty()).take(8).collect();
         last.reverse();
@@ -382,14 +384,19 @@ fn parse(provider: &Program, answer: &Answer, cache: &Path) -> Result<Vec<Librar
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
-            let mut library: Library = serde_json::from_str(line).with_context(|| format!("bad line: {line}"))?;
+            let mut library: Library = serde_json::from_str(line).with_context(|| format!("bad line: {}", without_logins(line)))?;
             if library.ecosystem.is_empty() || library.name.is_empty() {
-                bail!("a line has no ecosystem or no name: {line}");
+                bail!("a line has no ecosystem or no name: {}", without_logins(line));
             }
             if library.source.as_ref().is_some_and(|s| !s.is_absolute()) {
-                bail!("a source is not a full path: {line}");
+                bail!("a source is not a full path: {}", without_logins(line));
             }
             library.provider = Some(provider.clone());
+            // The list and the texts for models show these two. An address in another field stays whole, because the
+            // rule for that field refuses one with a login.
+            for text in [&mut library.missing, &mut library.download].into_iter().flatten() {
+                *text = without_logins(text).into_owned();
+            }
             if let (Some(view), Some(source)) = (&answer.view, &library.source) {
                 library.source = Some(view.on_host(source));
             }
@@ -418,7 +425,7 @@ pub async fn origins(provider: &Program, tree: &Path, call: &Call<'_>) -> Result
 }
 
 fn read_origins(text: &str) -> Result<Vec<Origin>> {
-    text.lines().filter(|l| !l.trim().is_empty()).map(|line| serde_json::from_str(line).with_context(|| format!("bad line: {line}"))).collect()
+    text.lines().filter(|l| !l.trim().is_empty()).map(|line| serde_json::from_str(line).with_context(|| format!("bad line: {}", without_logins(line)))).collect()
 }
 
 /// Ask one provider where one library comes from, whether the repository uses it or not. A provider
@@ -554,6 +561,32 @@ mod tests {
         for path in ["src/Main.kt", "pom.xml.bak", "docs/requirements.md", "gradle.kts.txt"] {
             assert!(!super::is_build_file(&patterns, path), "{path}");
         }
+    }
+
+    /// The answer reaches the list and the texts for models, and the errors reach the log.
+    #[tokio::test]
+    async fn no_answer_and_no_error_of_a_provider_holds_the_login_of_an_address() {
+        let folder = Folder::new("scratchcrew-provider");
+        let address = "https://reader:pass-word@host.example/a";
+        let answer = serde_json::json!({"ecosystem": "x", "name": "lib", "version": "1", "missing": format!("the build failed: no {address}"), "download": address});
+        let provider = |name: &str, text: String| super::Program::File(folder.program(name, &text));
+        let call = super::Call {
+            state: folder.join("state"),
+            cache: folder.join("shared"),
+            build_in: None,
+            for_workers: None,
+            root: folder.0.clone(),
+            caches: Vec::new(),
+            own_caches: false,
+            secrets: Vec::new(),
+            allow_hosts: Vec::new(),
+        };
+        let list = super::list(&provider("good", format!("#!/bin/sh\necho '{answer}'\n")), &folder.0, &call).await.unwrap();
+        assert_eq!((list[0].missing.as_deref(), list[0].download.as_deref()), (Some("the build failed: no https://host.example/a"), Some("https://host.example/a")));
+        let error = super::list(&provider("bad", format!("#!/bin/sh\necho 'Error: no {address}' >&2\nexit 1\n")), &folder.0, &call).await.unwrap_err();
+        assert_eq!(format!("{error:#}"), "no https://host.example/a");
+        let error = super::list(&provider("odd", format!("#!/bin/sh\necho 'no JSON {address}'\n")), &folder.0, &call).await.unwrap_err();
+        assert!(!format!("{error:#}").contains("pass-word"), "{error:#}");
     }
 
     #[tokio::test]

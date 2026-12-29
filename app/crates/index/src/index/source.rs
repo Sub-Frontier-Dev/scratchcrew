@@ -2,13 +2,16 @@
 //! not a package. `scratchcrew` gets the files with a shallow git fetch over https, copies the
 //! text files and indexes them as one project. It never runs code of the repository.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::net::IpAddr;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::Indexer;
@@ -130,6 +133,13 @@ pub fn has_login(address: &str) -> bool {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     host.contains('@') || url::Url::parse(address.trim()).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+}
+
+/// A text without the user and the password of each address in it. The error of a build tool can name the address
+/// of a repository as the settings of the user have it.
+pub fn without_logins(text: &str) -> Cow<'_, str> {
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*:\\?/\\?/)[^\s/?#"'<>\\]*@"#).expect("the pattern is valid"));
+    LOGIN.replace_all(text, "$1")
 }
 
 /// The repository path and the ref of a page address, such as `/owner/repo/tree/v1`
@@ -690,6 +700,19 @@ mod tests {
             ("host.example/a/b@v1", false),
         ] {
             assert_eq!(has_login(address), login, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_text_loses_the_login_of_each_address() {
+        for (text, kept) in [
+            ("cannot get https://reader:pass-word@host.example/a, http://token@b.example:80", "cannot get https://host.example/a, http://b.example:80"),
+            ("https://reader:p@ss@host.example", "https://host.example"),
+            (r#"{"missing":"no https://reader:pass-word@host.example/a"}"#, r#"{"missing":"no https://host.example/a"}"#),
+            (r#"{"u":"https:\/\/reader:pass-word@host.example"}"#, r#"{"u":"https:\/\/host.example"}"#),
+            ("https://cdn.example/@scope/a@1.0 by a@b.example", "https://cdn.example/@scope/a@1.0 by a@b.example"),
+        ] {
+            assert_eq!(without_logins(text), kept);
         }
     }
 

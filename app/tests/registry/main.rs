@@ -147,6 +147,34 @@ fn no_error_of_a_provider_holds_the_password_of_a_registry() {
     }
 }
 
+/// A registry can keep its files on another server, which must not learn the login for the registry.
+#[test]
+fn a_redirect_takes_no_login_to_another_server() {
+    let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
+    // The server gives the head of each call that it gets, and leads to `target` if there is one.
+    let serve = |target: Option<String>| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (heads, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let lines = std::io::BufReader::new(&stream).lines().map_while(Result::ok).take_while(|line| !line.is_empty());
+                heads.send(lines.collect::<Vec<_>>().join("\n").to_lowercase()).unwrap();
+                let status = target.as_ref().map_or("404 Not Found".into(), |target| format!("302 Found\r\nLocation: {target}"));
+                write!(&stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        (address, heard)
+    };
+    let (files, asked) = serve(None);
+    let (registry, first) = serve(Some(format!("http://{files}/lib")));
+    let answer = resolve("go", &tree, &cache, &["example.com/left"], &[("GOPROXY", &format!("http://reader:pass-word@{registry}"))]);
+    assert!(!answer.ok);
+    assert!(first.recv().unwrap().contains("authorization: basic"), "the registry itself needs the login");
+    let head = asked.recv().unwrap();
+    assert!(!head.contains("authorization") && !head.contains("reader") && !head.contains("pass-word"), "{head}");
+}
+
 #[test]
 fn node_gets_a_package_from_the_npm_registry() {
     let (tree, cache, registry) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));

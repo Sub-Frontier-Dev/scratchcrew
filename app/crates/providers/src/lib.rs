@@ -22,6 +22,7 @@ mod files;
 mod go;
 mod image;
 mod jvm;
+mod last_build;
 mod lua;
 mod named;
 mod node;
@@ -35,6 +36,8 @@ mod ruby;
 mod rust;
 mod tool;
 mod xml;
+
+use last_build::Named;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -108,6 +111,13 @@ trait Provider: Sync {
     /// The libraries that the `owners` use, one level, and for the direct ones also those next to them. Each
     /// has its owner in the field `near`.
     fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>>;
+
+    /// Some if the versions of [`Provider::list`] and [`Provider::related`] come from a saved build of other build
+    /// files, with the versions that the build files of this work tree name. A provider that takes its versions only
+    /// from the files and the packages of the work tree has no such build.
+    fn other_build(&self, _at: &Place) -> Result<Option<Named>> {
+        Ok(None)
+    }
 
     /// Where a library of [`Provider::list`] comes from, as far as its package says so.
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin>;
@@ -186,7 +196,11 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
 /// name patterns of its build files.
 pub fn built_in() -> Vec<BuiltIn> {
-    let of = |p: &&'static dyn Provider| BuiltIn {
+    ALL.iter().map(|provider| built_in_of(*provider)).collect()
+}
+
+fn built_in_of(p: &'static dyn Provider) -> BuiltIn {
+    BuiltIn {
         name: p.name(),
         build_files: p.build_files(),
         not_in: p.build_files_not_in(),
@@ -197,8 +211,7 @@ pub fn built_in() -> Vec<BuiltIn> {
         installs: p.install_note(),
         names_uses: p.names_uses(),
         registry: p.registry(),
-    };
-    ALL.iter().map(of).collect()
+    }
 }
 
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings
@@ -279,7 +292,10 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let libraries = match words[..] {
         ["list", tree] => with_reads(*provider, &Place::from_env(tree)?)?,
-        ["related", tree, ref owners @ ..] => provider.related(&Place::from_env(tree)?, &Owners::read(owners)?)?,
+        ["related", tree, ref owners @ ..] => {
+            let at = Place::from_env(tree)?;
+            last_build::told(provider.related(&at, &Owners::read(owners)?)?, *provider, &at)?
+        }
         ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.0.into_iter().collect(),
         ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.0.into_iter().collect(),
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
@@ -298,7 +314,7 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
 
 /// The list of a provider, and the files that decide it, in an entry that is no library.
 fn with_reads(provider: &dyn Provider, at: &Place) -> Result<Vec<Library>> {
-    let mut libraries = provider.list(at)?;
+    let mut libraries = last_build::told(provider.list(at)?, provider, at)?;
     let mut reads: Vec<PathBuf> = provider.reads(&at.tree)?.iter().filter_map(|path| path.strip_prefix(&at.tree).ok()).map(Path::to_path_buf).collect();
     reads.sort();
     reads.dedup();

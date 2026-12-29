@@ -7,6 +7,14 @@ New library projects since the last index: {FRESH}. Look up their API there befo
 Not indexed: {ENTRY} {VERSION} ({YET})
 <!-- part catalog-not-indexed-more-libraries -->
 Not indexed: {MISSING} more libraries
+<!-- part catalog-other-build -->
+The build files changed since the last build, so these libraries can have another version than the project needs: {LIBRARIES}. To get the versions of the project, build the index again: scratchcrew index --build
+<!-- part catalog-version-only -->
+{ENTRY} {VERSION}
+<!-- part catalog-version-and-named -->
+{ENTRY} {VERSION} (the project names {NAMED})
+<!-- part catalog-and-more -->
+, and {MORE} more
 <!-- part catalog-look-up-every-name-from -->
 Look up every name from a library in these projects before you use it. Do not write it from memory.
 <!-- part catalog-projects-of-related-libraries-other -->

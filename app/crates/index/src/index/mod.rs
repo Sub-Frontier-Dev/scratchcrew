@@ -890,6 +890,7 @@ fn entry_of(library: &Library) -> Entry {
         without_code: library.without_code,
         provider: library.provider.as_ref().map(Program::name).unwrap_or_default(),
         near: library.near.clone(),
+        other_build: library.other_build.clone(),
     }
 }
 

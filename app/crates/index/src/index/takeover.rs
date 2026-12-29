@@ -626,7 +626,9 @@ impl Indexer {
     /// many libraries it does not cover.
     pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str, texts: &Parts) -> Result<String> {
         let answer = self.for_one_answer().lookup_from(tree, home, raw).await?;
-        Ok(answer + &Catalog::not_searched(&self.lookup_catalogs(tree, home), texts).unwrap_or_default())
+        let catalogs = self.lookup_catalogs(tree, home);
+        let other = Catalog::other_builds_in(&catalogs, &answer, texts);
+        Ok(answer + &other + &Catalog::not_searched(&catalogs, texts).unwrap_or_default())
     }
 
     async fn lookup_from(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str) -> Result<String> {

@@ -8,8 +8,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::made_from::MadeFrom;
+use super::provider::OtherBuild;
 
 const MOST_LISTED: usize = 30;
+/// The most libraries of another build that one text names.
+const MOST_OTHER: usize = 10;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Entry {
@@ -44,6 +47,9 @@ pub struct Entry {
     /// not name: the library without code that brings it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
+    /// See `Library::other_build`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_build: Option<OtherBuild>,
 }
 
 impl Entry {
@@ -141,8 +147,30 @@ impl Catalog {
         (!left.is_empty()).then(|| texts.say("catalog-not-searched", &[("COUNT", &left.len())]) + "\n")
     }
 
+    /// The sentence for the libraries that have the version of another build. `counts` tells which of them the
+    /// reader deals with.
+    fn other_builds(catalogs: &[Catalog], counts: impl Fn(&Entry) -> bool, texts: &Parts) -> Option<String> {
+        let all = catalogs.iter().flat_map(|catalog| catalog.libraries.iter().chain(&catalog.related)).filter(|entry| counts(entry));
+        let of = |entry: &Entry| {
+            Some(match &entry.other_build.as_ref()?.named {
+                Some(named) => texts.say("catalog-version-and-named", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("NAMED", named)]),
+                None => texts.say("catalog-version-only", &[("ENTRY", &entry.name), ("VERSION", &entry.version)]),
+            })
+        };
+        let libraries: BTreeSet<String> = all.filter_map(of).collect();
+        let more = if libraries.len() > MOST_OTHER { texts.say("catalog-and-more", &[("MORE", &(libraries.len() - MOST_OTHER))]) } else { String::new() };
+        let shown = libraries.iter().take(MOST_OTHER).cloned().collect::<Vec<_>>().join(", ");
+        (!libraries.is_empty()).then(|| texts.say("catalog-other-build", &[("LIBRARIES", &(shown + &more))]) + "\n")
+    }
+
+    /// The same for the libraries whose projects an answer names.
+    pub fn other_builds_in(catalogs: &[Catalog], answer: &str, texts: &Parts) -> String {
+        let is_in_answer = |entry: &Entry| entry.project.as_ref().is_some_and(|project| answer.contains(project.as_str()));
+        Catalog::other_builds(catalogs, is_in_answer, texts).unwrap_or_default()
+    }
+
     fn gaps_text(&self, texts: &Parts) -> String {
-        let mut out = String::new();
+        let mut out = Catalog::other_builds(std::slice::from_ref(self), |entry| entry.direct, texts).unwrap_or_default();
         let missing: Vec<&Entry> = self.gaps().filter(|e| e.direct).collect();
         for entry in missing.iter().take(15) {
             out += &(texts.say("catalog-not-indexed", &[("ENTRY", &entry.name), ("VERSION", &entry.version), ("YET", &entry.note.as_deref().unwrap_or("not built yet"))]) + "\n");
@@ -190,5 +218,26 @@ impl Catalog {
         }
         out += &(texts.say("catalog-if-you-have-the-code", &[]) + "\n");
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_names_the_libraries_of_another_build_with_the_version_of_the_project() {
+        let texts = Parts::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker"), Catalog::TEXTS).unwrap();
+        let entry = |name: &str, direct: bool, other_build: Option<OtherBuild>| Entry { name: name.into(), version: "1.0".into(), direct, other_build, ..Entry::default() };
+        let other = |named: Option<&str>| Some(OtherBuild { named: named.map(String::from) });
+        let mut catalog = Catalog {
+            libraries: vec![entry("own", true, None), entry("one", true, other(Some("2.0"))), entry("two", true, other(None)), entry("below", false, other(None))],
+            ..Catalog::default()
+        };
+        assert!(catalog.text(&texts).contains("project needs: one 1.0 (the project names 2.0), two 1.0. To get"), "{}", catalog.text(&texts));
+        catalog.libraries = (10..25).map(|at| entry(&format!("lib{at}"), true, other(None))).collect();
+        assert!(catalog.text(&texts).contains("lib19 1.0, and 5 more. To get"), "{}", catalog.text(&texts));
+        catalog.libraries = vec![entry("own", true, None)];
+        assert!(!catalog.text(&texts).contains("last build"));
     }
 }

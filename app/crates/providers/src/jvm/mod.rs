@@ -21,6 +21,7 @@ use anyhow::{Context, Result, bail};
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
+use super::last_build::Named;
 use super::{Owners, Place, Provider, add_unlisted, at_version, build_failure, files, is_word, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -288,9 +289,6 @@ impl Provider for Jvm {
             return Ok(found);
         };
         let is_current = build.fits(&at.tree)?;
-        if !is_current {
-            eprintln!("the build files differ from the last build, run: scratchcrew index --build");
-        }
         // A multiplatform library keeps its Java code in a second artifact with "-jvm".
         let named: BTreeSet<Coordinate> = build.libraries.iter().filter(|l| l.direct).map(|l| Coordinate { artifact: format!("{}-jvm", l.at.artifact), ..l.at.clone() }).collect();
         for library in &build.libraries {
@@ -304,6 +302,14 @@ impl Provider for Jvm {
         }
         add_unlisted(self, &mut found, unlisted);
         Ok(found)
+    }
+
+    /// A script can take a version from a variable or a platform, so no version is named here.
+    fn other_build(&self, at: &Place) -> Result<Option<Named>> {
+        Ok(match Build::saved(at)? {
+            Some(build) if !build.fits(&at.tree)? => Some(Named::new()),
+            _ => None,
+        })
     }
 
     /// From the last build: the libraries that the pom file of each owner names, and the other modules of each

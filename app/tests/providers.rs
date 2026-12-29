@@ -321,7 +321,7 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
     let place = shared.join("new.lib/1.0.0/lib/net8.0/new.lib.dll");
     assert_eq!(serde_json::from_str::<Vec<std::path::PathBuf>>(one(&lines, "New.Lib")["fetch"].as_str().unwrap()).unwrap(), std::slice::from_ref(&place));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(built.0.join(".state/packages.json")).unwrap()).unwrap();
-    assert_eq!(saved[0]["dlls"], serde_json::json!([place]));
+    assert_eq!(saved["packages"][0]["dlls"], serde_json::json!([place]));
     assert!(own.join("site.lib/1.0.0/lib/net8.0/site.lib.dll").is_file() && !shared.join("local.lib").exists(), "the work tree keeps its copy, and the local package stays there");
     // The packages folder of a user is no folder of a work tree: nothing is copied from it.
     let user = Folder::new("scratchcrew-providers");

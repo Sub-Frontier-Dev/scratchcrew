@@ -21,6 +21,7 @@ use self::build::Seen;
 use self::installed::Package;
 use self::locks::{LOCKS, Project};
 use super::exact::{Exact, is_meant, may_ask_registry};
+use super::last_build::{self, Named};
 use super::registry::{self, Address, Checksum};
 use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -218,19 +219,24 @@ fn library(name: &str, version: &Exact) -> Library {
 
 /// The version that a lock file or a requirements file pins.
 fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
+    Ok(pins(tree)?.remove(wanted))
+}
+
+/// The version that the first lock file or requirements file pins for each package.
+fn pins(tree: &Path) -> Result<Named> {
+    let mut found = Named::new();
     for path in files::of_project(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
         if is_requirements(&files::name(&path)) {
-            let text = files::text(&path)?;
-            if let Some(version) = text.lines().filter_map(requirement).filter(|(name, _)| plain(name) == wanted).find_map(|(_, rest)| exact(rest)) {
-                return Ok(Some(version.to_string()));
+            for (name, version) in files::text(&path)?.lines().filter_map(requirement).filter_map(|(name, rest)| Some((name, exact(rest)?))) {
+                found.entry(plain(name)).or_insert_with(|| version.to_string());
             }
             continue;
         }
-        if let Some(package) = locks::packages(&path).into_iter().find(|package| plain(&package.name) == wanted && safe(&package.version)) {
-            return Ok(Some(package.version));
+        for package in locks::packages(&path).into_iter().filter(|package| safe(&package.version)) {
+            found.entry(plain(&package.name)).or_insert(package.version);
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 /// The answer of PyPI about one package.
@@ -332,6 +338,13 @@ impl Provider for Python {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt", "uv.lock", "poetry.lock", "pylock.toml", "Pipfile", "Pipfile.lock"]
+    }
+
+    fn other_build(&self, at: &Place) -> Result<Option<Named>> {
+        if Environment::of(&at.tree).is_some() || Seen::saved(at).fits(&last_build::mark(&Python, &at.tree)?) {
+            return Ok(None);
+        }
+        Ok(Some(pins(&at.tree)?))
     }
 
     /// The files behind `-r` and `-c` of pip, and those from which a `pyproject.toml` or a `setup.py` takes its requirements.

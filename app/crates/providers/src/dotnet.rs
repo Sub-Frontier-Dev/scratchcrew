@@ -13,6 +13,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::exact::{Exact, may_ask_registry, released};
+use super::last_build::{self, Named};
 use super::registry::Address;
 use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -265,16 +266,32 @@ fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
     Ok(packages.into_values().collect())
 }
 
+/// What a build saves for all work trees of the repository.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    /// With the mark of the build files (`last_build::mark`).
+    Now { build_files: String, packages: Vec<Package> },
+    /// An older scratchcrew did not save the mark.
+    Before(Vec<Package>),
+}
+
+impl Saved {
+    fn read(at: &Place) -> Result<Saved> {
+        let file = saved(at);
+        serde_json::from_str(&files::text(&file)?).with_context(|| format!("cannot read {}", file.display()))
+    }
+}
+
 /// The packages of the repository: from its own restore, else from that of the last build.
 fn packages(at: &Place) -> Result<Vec<Package>> {
     let found = restored(&at.tree, &at.tree)?;
-    let saved = saved(at);
-    if !found.is_empty() || !saved.is_file() {
+    if !found.is_empty() || !saved(at).is_file() {
         return Ok(found);
     }
     // The list of the last build can come from another work tree. A package of a folder lies
     // only in the packages folder of that work tree, which can be gone.
-    let mut packages: Vec<Package> = serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))?;
+    let (Saved::Now { mut packages, .. } | Saved::Before(mut packages)) = Saved::read(at)?;
     // Another folder, such as the one of the user, can be out of sight for this call and still be there.
     packages.retain(|package| package.dlls.is_empty() || !package.dlls.iter().all(|dll| nuget::is_of_work_tree(dll) && !dll.is_file()));
     Ok(packages)
@@ -325,6 +342,28 @@ fn references(file: &roxmltree::Document) -> Vec<(String, String)> {
         node.attribute("Include").map(|name| (name.trim().to_string(), version))
     };
     xml::named(file.root_element(), &["PackageReference", "PackageVersion"]).iter().filter_map(of).collect()
+}
+
+/// The version of each package for which all project files name the same exact one. NuGet takes a range, a `*` or a
+/// property to another version, so none of them counts.
+fn named_versions(tree: &Path) -> Result<Named> {
+    let is_exact = |version: &str| version.starts_with(|c: char| c.is_ascii_digit()) && !version.contains(['*', '$', ',']);
+    let mut named: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for file in named_packages(tree)? {
+        let text = files::text(&file)?;
+        for (name, version) in xml::parse(&text).iter().flat_map(references).filter(|(_, version)| !version.is_empty()) {
+            // NuGet writes 2.12 as 2.12.0.
+            let parts = if version.chars().all(|c| c.is_ascii_digit() || c == '.') { version.split('.').count() } else { 3 };
+            named.entry(name.to_lowercase()).or_default().insert(version + &".0".repeat(3_usize.saturating_sub(parts)));
+        }
+    }
+    let only = |(name, versions): (String, BTreeSet<String>)| versions.into_iter().collect::<Vec<_>>().try_into().ok().map(|[version]: [String; 1]| (name, version));
+    Ok(named.into_iter().filter_map(only).filter(|(_, version)| is_exact(version)).collect())
+}
+
+/// The files that name packages and their versions.
+fn named_packages(tree: &Path) -> Result<Vec<PathBuf>> {
+    files::of_project(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props") || n.ends_with(".targets"))
 }
 
 /// The compiled reference libraries of one framework, with their exact version.
@@ -490,7 +529,7 @@ impl Provider for Dotnet {
 
     /// The files that a project imports under a name of another kind.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
-        let from = files::of_project(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props") || n.ends_with(".targets"))?;
+        let from = named_packages(tree)?;
         let imports = |_: &Path, text: &str| {
             let file = xml::parse(text);
             let named = file.iter().flat_map(|file| xml::named(file.root_element(), &["Import"]));
@@ -545,7 +584,8 @@ impl Provider for Dotnet {
             failure = restore(build)?;
             hand_over();
             if failure.is_none() {
-                let text = serde_json::to_string(&restored(&at.tree, build)?).context("a path of a package is not UTF-8")?;
+                let last = Saved::Now { build_files: last_build::mark(&Dotnet, &at.tree)?, packages: restored(&at.tree, build)? };
+                let text = serde_json::to_string(&last).context("a path of a package is not UTF-8")?;
                 std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
             }
         }
@@ -566,6 +606,15 @@ impl Provider for Dotnet {
         let own = projects.iter().filter_map(|project| project.file_stem()).map(|name| name.to_string_lossy().into_owned());
         add_unlisted(self, &mut found, referenced(&at.tree)?.into_iter().chain(own).filter(|name| !packages.iter().any(|package| package.name.eq_ignore_ascii_case(name))));
         Ok(found)
+    }
+
+    fn other_build(&self, at: &Place) -> Result<Option<Named>> {
+        if !saved(at).is_file() || !restored(&at.tree, &at.tree)?.is_empty() {
+            return Ok(None);
+        }
+        let mark = last_build::mark(&Dotnet, &at.tree)?;
+        let fits = matches!(Saved::read(at)?, Saved::Now { build_files, .. } if build_files == mark);
+        Ok(if fits { None } else { Some(named_versions(&at.tree)?) })
     }
 
     /// The packages that a project gets with these and does not name.

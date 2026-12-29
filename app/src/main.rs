@@ -80,7 +80,7 @@ async fn with_settings(task: Task) -> Result<()> {
             let dir = scratchcrew_base::gitignore::folder(&config.worker_dir);
             out(if list { scratchcrew_base::gitignore::names(&dir)?.join("\n") + "\n" } else { scratchcrew_base::gitignore::compose(&dir, &names, !no_global)? })
         }
-        Task::Find { names } => out(commands::by_hand(&config)?.find(&index::work_tree(".".as_ref())?, &names).await?),
+        Task::Find { names } => out(commands::find(&config, &names).await?),
         Task::Docs { question, library, section } => out(commands::docs(&config, &question.join(" "), library.as_deref(), section.as_deref()).await?),
         Task::Lookup { name, for_worker } => out(commands::lookup(&config, &name, for_worker).await?),
         Task::Delegate(call) => std::process::exit(delegate::run(&config, &call).await?),

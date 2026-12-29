@@ -20,6 +20,14 @@ use super::build_files::{DEPTH, SKIP};
 use super::build_folder::BuildMark;
 use super::source::without_logins;
 
+/// See `Library::other_build`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OtherBuild {
+    /// The version that the build files of this work tree name, if they name one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -77,6 +85,9 @@ pub struct Library {
     /// a patch. Each is a path below the work tree. A change of one makes the list anew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<PathBuf>,
+    /// The version is that of a build of other build files, as this work tree has no build of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_build: Option<OtherBuild>,
     /// Files and folders of the work tree that decide the list and that no pattern of a build file names, such as
     /// a file with versions that a build file names. Each is a path below the work tree, also of one that is not
     /// there yet. Any entry can hold them, also one without a name, which is not a library. Another work tree

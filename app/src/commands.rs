@@ -262,6 +262,15 @@ pub(crate) async fn docs(config: &Config, question: &str, library: Option<&str>,
     scratchcrew_docs::Docs::of(indexer).search_docs(&catalogs, &home, question, library, scratchcrew_docs::SHOWN).await
 }
 
+pub(crate) async fn find(config: &Config, names: &[String]) -> Result<String> {
+    let indexer = by_hand(config)?;
+    let tree = index::work_tree(".".as_ref())?;
+    let answer = indexer.find(&tree, names).await?;
+    let texts = scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?;
+    let other = index::Catalog::other_builds_in(&indexer.lookup_catalogs(Some(&tree), &index::git_home(&tree)?), &answer, &texts);
+    Ok(answer + &other)
+}
+
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {
     let indexer = self::for_worker(config, for_worker)?;
     let tree = index::work_tree(".".as_ref())?;

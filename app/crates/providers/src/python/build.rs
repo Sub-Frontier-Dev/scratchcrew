@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::installed::{self, Direct, Metadata, Package};
 use super::locks::Project;
-use super::{library, modules, plain, safe};
-use crate::{Place, build_image, files, tool};
+use super::{Python, library, modules, plain, safe};
+use crate::{Place, build_image, files, last_build, tool};
 use scratchcrew_index::index::provider::Library;
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -50,6 +50,9 @@ pub(super) struct Seen {
     /// The work tree of the packages. All work trees of a repository read the saved answer.
     #[serde(default)]
     tree: PathBuf,
+    /// The mark of the build files (`last_build::mark`). An older scratchcrew did not save it.
+    #[serde(default)]
+    build_files: String,
     pub(super) packages: Vec<Package>,
     /// Why the build reported no packages. It stays only while no build reported any.
     pub(super) failed: Option<String>,
@@ -81,6 +84,11 @@ impl Seen {
         read_json(&Seen::file(at)).unwrap_or_default()
     }
 
+    /// True if the build had the build files with this mark, or if no build gave an answer.
+    pub(super) fn fits(&self, mark: &str) -> bool {
+        self.packages.is_empty() || self.build_files == mark
+    }
+
     /// The answer of the build, saved for the calls that run without a build. Without an answer, the
     /// saved one stays.
     pub(super) fn of(at: &Place, project: &Project) -> Result<Seen> {
@@ -91,7 +99,7 @@ impl Seen {
                 let packages = packages(reported, project);
                 let outside = packages.iter().find(|p| !p.info.is_dir()).map(|p| p.info.join("METADATA"));
                 let image = build_image::Found::search(outside.as_deref(), &saved.image, "no image of the container service has the folder of this package");
-                Seen { tree: at.tree.clone(), packages: with_records(packages, &image), failed: None, image }
+                Seen { tree: at.tree.clone(), build_files: last_build::mark(&Python, &at.tree)?, packages: with_records(packages, &image), failed: None, image }
             }
             Err(e) => {
                 eprintln!("{e:#}");

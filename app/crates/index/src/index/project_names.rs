@@ -468,6 +468,34 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_nobody_can_read_holds_no_name() {
+        let root = Folder::new("scratchcrew-names");
+        scratchcrew_testing::git(&root.0, &["init", "-q"]).unwrap();
+        for folder in ["none", "enter", "list"] {
+            root.file(&format!("{folder}/deep/a.lock"), "acme-deep");
+            root.file(&format!("{folder}/a.lock"), "acme-secret");
+        }
+        root.file("own.lock", "acme-own");
+        scratchcrew_testing::git(&root.0, &["add", "."]).unwrap();
+        let rights = |of_folders: [u32; 3]| {
+            for (folder, mode) in ["none", "enter", "list"].into_iter().zip(of_folders) {
+                std::fs::set_permissions(root.join(folder), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+            }
+        };
+        rights([0o000, 0o100, 0o400]);
+        let is_administrator = std::fs::read_dir(root.join("none")).is_ok();
+        let patterns = [BuildFiles::named("*.lock")];
+        let texts = Texts::of(&root.0, &patterns, &["none", "list", "enter/deep"].map(PathBuf::from).into());
+        let closed = super::super::build_files::closed(&root.0, &patterns);
+        rights([0o700; 3]);
+        assert_eq!(texts.holding("acme-own").holders.len(), 1);
+        if !is_administrator {
+            assert_eq!(texts.holding("acme-secret").holders, []);
+            assert_eq!(closed, ["enter", "list", "none"].map(|folder| root.join(folder)));
+        }
+    }
+
+    #[test]
     fn a_file_that_nobody_can_read_can_hold_each_name() {
         let root = Folder::new("scratchcrew-names");
         root.file("other.txt", "x");

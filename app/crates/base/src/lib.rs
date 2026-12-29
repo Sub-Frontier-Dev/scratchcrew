@@ -14,6 +14,7 @@
 pub mod before_tool;
 pub mod child_text;
 pub mod clock;
+pub mod closed_folders;
 pub mod code_marks;
 pub mod crewhand_outcome;
 pub mod engine;

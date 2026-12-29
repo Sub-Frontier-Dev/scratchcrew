@@ -73,7 +73,19 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         None => indexer.build_from(&tree, &library, provider.as_deref(), build_in.as_deref()).await?,
     };
     print!("{}", catalog.text(&scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?));
+    if !for_worker {
+        eprint!("{}", closed_folders_note(&tree, &indexer.closed_folders(&tree).await));
+    }
     Ok(())
+}
+
+/// One line for the user on the folders that the index does not have.
+fn closed_folders_note(tree: &Path, folders: &[PathBuf]) -> String {
+    const MOST: usize = 3;
+    let Some(more) = folders.len().checked_sub(1) else { return String::new() };
+    let names: Vec<String> = folders.iter().take(MOST).map(|folder| folder.strip_prefix(tree).unwrap_or(folder).display().to_string()).collect();
+    let rest = if more >= MOST { format!(" and {} more", folders.len() - MOST) } else { String::new() };
+    format!("Not in the index, because you have no right to read them: {}{rest}\n", names.join(", "))
 }
 
 /// `scratchcrew index --library NAME --json`.

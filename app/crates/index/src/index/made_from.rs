@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use ring::digest::{Context, SHA256};
+use scratchcrew_base::closed_folders;
 use serde::{Deserialize, Serialize};
 
 use super::build_files::{MOST_BYTES, SKIP, build_files, stamp_of};
@@ -166,7 +167,7 @@ fn walk(path: &Path, found: &mut Vec<PathBuf>) {
         found.push(path.to_path_buf());
         return;
     }
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(path).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    let mut entries: Vec<PathBuf> = closed_folders::entries(path).unwrap_or_default().into_iter().map(|entry| entry.path()).collect();
     entries.sort();
     for entry in entries {
         if found.len() < MOST_FILES {

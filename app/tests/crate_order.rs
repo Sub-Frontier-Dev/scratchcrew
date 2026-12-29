@@ -20,6 +20,7 @@ const GROUPS: [Group; 19] = [
             "before_tool",
             "child_text",
             "clock",
+            "closed_folders",
             "code_marks",
             "crewhand_outcome",
             "engine",

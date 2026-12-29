@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use scratchcrew_base::closed_folders;
 
 use super::MOST_BYTES;
 use super::marked::{self, Marks};
@@ -144,8 +145,7 @@ pub(crate) fn keep(source: &Path, room: &Path, keep: &Path) -> Result<PathBuf> {
 fn keep_into(source: &Path, target: &Path, reach: &Reach) -> Result<()> {
     if std::fs::symlink_metadata(source)?.is_dir() {
         std::fs::create_dir(target)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
+        for entry in closed_folders::entries(source)? {
             if !entry.file_type()?.is_symlink() {
                 keep_into(&entry.path(), &target.join(entry.file_name()), reach)?;
             }

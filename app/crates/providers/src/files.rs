@@ -5,6 +5,7 @@ use std::fs::{DirEntry, FileType};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use scratchcrew_base::closed_folders;
 use scratchcrew_index::index::build_folder::{BuildMark, is_made};
 
 /// The depth to which most providers look for build files.
@@ -135,7 +136,8 @@ impl Search<'_> {
 
     fn enter(&self, root: &Path, folder: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
         let read = || format!("cannot read the folder {}", folder.display());
-        let entries: Vec<_> = std::fs::read_dir(folder).with_context(read)?.collect::<Result<_, _>>().with_context(read)?;
+        let entries = if folder == root { std::fs::read_dir(folder).and_then(Iterator::collect) } else { closed_folders::entries(folder) };
+        let entries: Vec<DirEntry> = entries.with_context(read)?;
         let mut entries: Vec<(String, DirEntry)> = entries.into_iter().map(|entry: DirEntry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();

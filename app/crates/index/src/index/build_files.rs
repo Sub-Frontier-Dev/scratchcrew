@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+use scratchcrew_base::closed_folders;
 use scratchcrew_base::git::{self, Kind, Listed};
 use scratchcrew_sandbox::sandbox::absolute;
 use serde_json::Value;
@@ -69,17 +70,22 @@ pub fn in_ignored_folders<'a>(tree: &Path, files: impl IntoIterator<Item = &'a P
 /// project.
 pub(super) fn all_build_files(folder: &Path, patterns: &[BuildFiles], of_git: &[Listed]) -> (BTreeSet<PathBuf>, Vec<PathBuf>) {
     let deep: Vec<BuildFiles> = patterns.iter().filter(|pattern| !pattern.of_build).map(|pattern| BuildFiles { depth: usize::MAX, ..pattern.clone() }).collect();
-    let Walked { files, mut links } = walked(folder, &deep);
+    let Walked { files, mut links, .. } = walked(folder, &deep);
     let mut files: BTreeSet<PathBuf> = without_copies(folder, &deep, files).into_iter().map(|file| file.path).collect();
-    files.extend(of_git.iter().filter(|file| is_named(&deep, &file.path)).map(|file| folder.join(&file.path)));
+    files.extend(of_git.iter().filter(|file| is_named(&deep, &file.path)).map(|file| folder.join(&file.path)).filter(|file| !closed_folders::is_in_one(folder, file)));
     links.extend(of_git.iter().filter(|file| file.kind == Kind::Link).map(|link| folder.join(&link.path)));
     (files, links)
 }
 
 /// The build files of a folder outside of the project, not deeper than the patterns say, and the links in it.
 pub(super) fn linked_build_files(folder: &Path, patterns: &[BuildFiles]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let Walked { files, links } = walked(folder, patterns);
+    let Walked { files, links, .. } = walked(folder, patterns);
     (without_copies(folder, patterns, files).into_iter().filter(|file| !file.of_build).map(|file| file.path).collect(), links)
+}
+
+/// The folders in which nobody looked for build files, as the user has no right to read them.
+pub(super) fn closed(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
+    walked(folder, patterns).closed
 }
 
 /// True if a pattern names the file, which is a path below the folder of the repository, in whatever folder it lies.
@@ -161,10 +167,12 @@ fn walked(folder: &Path, patterns: &[BuildFiles]) -> Walked {
         for (inside, of_level) in read {
             found.files.extend(of_level.files);
             found.links.extend(of_level.links);
+            found.closed.extend(of_level.closed);
             level.extend(inside);
         }
     }
     found.files.sort();
+    found.closed.sort();
     found
 }
 
@@ -175,6 +183,8 @@ struct Walked {
     files: Vec<Found>,
     /// The links to files and folders.
     links: Vec<PathBuf>,
+    /// The folders that the user has no right to read.
+    closed: Vec<PathBuf>,
 }
 
 /// The folders to read next, and what the folders above them hold.
@@ -221,6 +231,10 @@ struct Entered<'a> {
 
 impl<'a> Entered<'a> {
     fn read(&self, names: &Names<'_>, (inside, found): &mut Read<'a>) {
+        if closed_folders::is_closed(&self.path) {
+            found.closed.push(self.path.clone());
+            return;
+        }
         let entries: Vec<_> = std::fs::read_dir(&self.path).into_iter().flatten().flatten().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
         let entry_names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
         let is_root = self.below.is_empty();

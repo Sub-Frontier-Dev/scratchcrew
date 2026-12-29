@@ -70,7 +70,7 @@ impl Watch {
 
     fn of_at_most(most: usize, tree: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<Watch> {
         let mut watched = Watched::new(most)?;
-        watched.add(tree, skip)?;
+        watched.add_open(tree, skip)?;
         let is_over = Arc::new(AtomicBool::new(false));
         let ends = Arc::clone(&is_over);
         Ok(Watch { is_over, reader: Some(std::thread::spawn(move || watched.read(&ends))) })
@@ -95,6 +95,13 @@ impl Watched {
         if rustix::fs::access(folder, Access::EXEC_OK) == Err(Errno::ACCESS) {
             return Ok(());
         }
+        let done = self.add_open(folder, skip);
+        // A build that runs at the same time takes away folders. The build opens nothing in them.
+        let is_gone = |folder: &Path| folder.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if done.is_err() && is_gone(folder) { Ok(()) } else { done }
+    }
+
+    fn add_open(&mut self, folder: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
         let failed = || format!("cannot watch the folder {}", folder.display());
         self.free = self.free.checked_sub(1).context("the project has too many folders to watch them all")?;
         // The folder is read before the watch over it starts, so this reading is not reported.

@@ -17,6 +17,7 @@ base64.workspace = true
 clap.workspace = true
 crewhand-protocol.workspace = true
 libc.workspace = true
+rustix.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 ring.workspace = true

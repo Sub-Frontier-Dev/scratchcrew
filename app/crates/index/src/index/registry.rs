@@ -130,6 +130,11 @@ impl Indexer {
         patterns
     }
 
+    /// The folders of the work tree that the index leaves out, as the user has no right to read them.
+    pub async fn closed_folders(&self, tree: &Path) -> Vec<PathBuf> {
+        super::build_files::closed(tree, &self.build_file_patterns(tree).await)
+    }
+
     /// Ask the providers to get one library from its package registry. `wanted` is a
     /// name, or a name and a version with a space between them. The provider `only` answers if
     /// the caller names one, else the providers of the languages of this repository, and if it

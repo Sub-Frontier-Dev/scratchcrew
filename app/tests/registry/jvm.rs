@@ -96,8 +96,8 @@ fn jvm_gets_sources_from_a_maven_repository() {
     std::fs::rename(repository.0.join("x"), repository.0.join("io/demo/demo-android/1.0/demo-android-1.0.aar")).unwrap();
     let answer = resolve("jvm", &tree, &cache, &["io.demo:demo-android:1.0"], &environment);
     assert_eq!((answer.one()["version"].as_str(), answer.one()["signatures"].as_bool()), (Some("1.0-signatures"), Some(true)));
-    let jar = answer.one()["fetch"].as_str().unwrap();
-    assert!(zip::ZipArchive::new(std::fs::File::open(jar).unwrap()).unwrap().by_name("io/demo/A.class").is_ok());
+    let key: Vec<std::path::PathBuf> = serde_json::from_str(answer.one()["fetch"].as_str().unwrap()).unwrap();
+    assert!(zip::ZipArchive::new(std::fs::File::open(&key[0]).unwrap()).unwrap().by_name("io/demo/A.class").is_ok());
     assert!(javap.is_file());
 
     // Clear failures, and silence for names of other registries.

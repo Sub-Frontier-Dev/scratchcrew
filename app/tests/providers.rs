@@ -622,7 +622,8 @@ fn java_takes_sdkman_first_and_keeps_gradle_when_the_build_fails() {
     assert_eq!(one(&lines, "std")["version"], "21.0.9");
     let api = one(&lines, "gradle-api");
     assert_eq!(api["version"], "9.1.0-signatures");
-    assert!(api["fetch"].as_str().unwrap().ends_with("candidates/gradle/9.1.0/lib"));
+    let key: Vec<std::path::PathBuf> = serde_json::from_str(api["fetch"].as_str().unwrap()).unwrap();
+    assert!(key[0].ends_with("candidates/gradle/9.1.0/lib"), "{key:?}");
     let missing = one(&lines, "dependencies")["missing"].as_str().unwrap().to_string();
     assert!(missing.contains("Unresolved reference: broken"), "{missing}");
     assert!(!missing.contains(project.0.to_str().unwrap()), "{missing}");

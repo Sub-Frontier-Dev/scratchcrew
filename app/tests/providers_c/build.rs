@@ -1,6 +1,6 @@
 //! The libraries that a build with CMake or Meson downloads.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -62,6 +62,8 @@ fn cmake_runs_only_in_a_build_outside_the_project_and_once_for_the_same_build_fi
     for lines in [bed.build(), bed.list()] {
         assert_eq!((names(&lines), runs()), (known.map(String::from).to_vec(), 0));
     }
+    let asked = || bed.build_with("project", &[("SCRATCHCREW_BUILD_AT_ONCE", Path::new("1"))]);
+    assert_eq!((names(&asked()), runs()), (known.map(String::from).to_vec(), 1), "a person asks for the build");
     // A build that fails keeps the last answer with the reason beside it, and does not run again at once.
     bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt GIT_TAG 2)\n");
     bed.root.file("broken", "");
@@ -69,6 +71,7 @@ fn cmake_runs_only_in_a_build_outside_the_project_and_once_for_the_same_build_fi
     for expected in [1, 0] {
         assert_eq!((names(&bed.build()), runs()), (after.iter().map(|name| name.to_string()).collect(), expected));
     }
+    assert_eq!((names(&asked()).len(), runs()), (after.len(), 1), "also after a failure");
 }
 
 #[test]

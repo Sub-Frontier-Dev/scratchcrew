@@ -40,6 +40,7 @@ mod xml;
 use last_build::Named;
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -291,13 +292,12 @@ fn unproven(name: &str) -> String {
 /// Adds names of the project that the list lacks. A name of the list is none of them. They go into an entry of their
 /// own, as the field `public` of an entry decides whether a registry may learn its names.
 fn add_unlisted(provider: &dyn Provider, libraries: &mut Vec<Library>, public: bool, names: impl IntoIterator<Item = String>) {
-    let mut names: Vec<String> = names.into_iter().filter(|name| !libraries.iter().any(|library| library.name == *name || library.names.contains(name))).collect();
-    names.sort();
-    names.dedup();
+    let listed: BTreeSet<&String> = libraries.iter().flat_map(|library| [&library.name].into_iter().chain(&library.names)).collect();
+    let names: BTreeSet<String> = names.into_iter().filter(|name| !listed.contains(name)).collect();
     if names.is_empty() {
         return;
     }
-    libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), public, unlisted: names, ..Library::default() });
+    libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), public, unlisted: names.into_iter().collect(), ..Library::default() });
 }
 
 /// The value of a variable that is set and not empty.

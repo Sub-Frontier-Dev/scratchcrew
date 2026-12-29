@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer};
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, files, is_word, numbers, origin, reads, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, numbers, origin, reads, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -121,6 +121,12 @@ struct Package {
     replace: Constraints,
     #[serde(deserialize_with = "or_empty")]
     provide: Constraints,
+    #[serde(rename = "require-dev", deserialize_with = "or_empty")]
+    require_dev: Constraints,
+    #[serde(deserialize_with = "or_empty")]
+    conflict: Constraints,
+    #[serde(deserialize_with = "or_empty")]
+    suggest: Constraints,
     #[serde(deserialize_with = "or_empty")]
     autoload: Autoload,
     #[serde(deserialize_with = "or_empty")]
@@ -177,6 +183,12 @@ impl Package {
     fn is_of_packagist(&self) -> bool {
         let has_mirror = [&self.dist, &self.source].into_iter().flatten().any(|code| !code.mirrors.is_empty());
         self.notification_url.as_deref() == Some(PACKAGIST) && !has_mirror
+    }
+
+    /// The other packages that its manifest names.
+    fn others(&self) -> impl Iterator<Item = &String> {
+        let tables = [&self.require, &self.require_dev, &self.conflict, &self.suggest, &self.replace, &self.provide];
+        tables.into_iter().flat_map(BTreeMap::keys)
     }
 
     /// The version as the index names it. Only a release of Packagist is the same package in each
@@ -588,6 +600,8 @@ impl Provider for Php {
         let direct: BTreeSet<&String> = projects.iter().flat_map(Project::named).collect();
         let mut known: BTreeSet<&String> = projects.iter().filter_map(|p| p.manifest.name.as_ref()).collect();
         let (mut found, mut edits): (BTreeMap<(String, String), Library>, _) = (BTreeMap::new(), Edits::default());
+        // A name in the manifest of a public package is public already.
+        let mut public = BTreeSet::new();
         for project in &projects {
             for package in &project.locked {
                 known.extend([&package.name].into_iter().chain(package.replace.keys()).chain(package.provide.keys()));
@@ -595,15 +609,23 @@ impl Provider for Php {
                     continue;
                 }
                 let library = Library { direct: direct.contains(&package.name), ..locked(at, project, package, &mut edits)? };
+                if library.public {
+                    public.extend(package.others().filter(|name| is_name(name)).cloned());
+                }
                 let entry = found.entry((library.name.clone(), library.version.clone())).or_insert_with(|| library.clone());
                 if entry.source.is_none() {
                     *entry = library;
                 }
             }
         }
+        // The project itself decides where these come from.
+        let own = projects.iter().filter_map(|p| p.manifest.name.as_ref()).chain(direct.difference(&known).copied());
+        let decided: BTreeSet<&String> = own.chain(projects.iter().flat_map(|p| &p.locked).map(|package| &package.name)).collect();
+        public.retain(|name| !decided.contains(name));
         let mut libraries = vec![standard(at, &projects)];
         libraries.extend(found.into_values());
         libraries.extend(direct.difference(&known).map(|name| unlocked(&projects, name)));
+        add_unlisted(self, &mut libraries, true, public);
         Ok(libraries)
     }
 

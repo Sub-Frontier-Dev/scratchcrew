@@ -474,7 +474,8 @@ fn bun(root: &Path) -> Option<Vec<Known>> {
             // The lock file can name a newer archive or commit than the installed one, under the same version.
             None => Source::Other { address: version.into(), content: None },
         };
-        Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source, others: Vec::new() })
+        let others: Others = package.get(2).and_then(|table| serde_json::from_value(table.clone()).ok()).unwrap_or_default();
+        Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source, others: others.names() })
     };
     Some(lock.packages.values().filter_map(known).collect())
 }

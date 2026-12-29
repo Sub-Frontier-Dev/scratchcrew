@@ -366,6 +366,27 @@ fn installed_signature_files_of_a_branch_or_a_fork_name_their_commit() {
 }
 
 #[test]
+fn a_name_in_the_manifest_of_a_public_package_is_public() {
+    let with = |mut package: Value, other: &str| {
+        for table in ["require", "require-dev", "conflict", "suggest", "replace", "provide"] {
+            package[table] = json!({format!("{other}/{table}"): "*", "acme/own": "*", "corp/lib": "*", "ext-json": "*"});
+        }
+        package
+    };
+    let bed = Bed::new();
+    bed.json("composer.json", &json!({"require": {"acme/lib": "1", "corp/lib": "1"}, "name": "acme/own"}));
+    let public = with(listed("acme/lib", "1.0.0", &site("acme/lib", "aa")), "known");
+    let private = with(json!({"name": "corp/lib", "version": "1.0.0", "dist": site("corp/lib", "bb")}), "corp");
+    bed.json("composer.lock", &json!({"packages": [public, private]}));
+    let list = bed.call("list", &[]);
+    let entries: Vec<&Value> = list.lines.iter().filter(|library| library["unlisted"].is_array()).collect();
+    assert_eq!(entries.len(), 1, "{:?}", list.lines);
+    assert_eq!(entries[0]["public"], true);
+    let names = json!(["known/conflict", "known/provide", "known/replace", "known/require", "known/require-dev", "known/suggest"]);
+    assert_eq!(entries[0]["unlisted"], names);
+}
+
+#[test]
 fn a_lock_file_that_does_not_parse_is_the_reason_of_each_direct_package() {
     let bed = project("vendor");
     for broken in [r#"{"packages": [{"name": "acme/logger", "version": "1", "dist": {"reference": 123}}]}"#, r#"{"packages": ["#, "<<<<<<< HEAD"] {

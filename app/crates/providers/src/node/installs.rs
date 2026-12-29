@@ -84,9 +84,9 @@ impl Installs {
 }
 
 /// The names of the packages in the lock files and in the installs of a project: first those that have a proof for each
-/// package of that name, then the others. A name in the manifest of a public package is public already.
-/// `packages` are the folders with a manifest, where an install can lie.
-pub(super) fn names(tree: &Path, packages: &[PathBuf]) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+/// package of that name, then the others. A name in the manifest of a public package is public already, but not if a
+/// manifest of the project has it in `named`, because then the project decides where it comes from. `packages` are the folders with a manifest, where an install can lie.
+pub(super) fn names(tree: &Path, packages: &[PathBuf], named: &BTreeSet<&String>) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
     let locks = files::of_project(tree, &SKIP, files::DEPTH, &records::is_lock)?;
     let roots: BTreeSet<&Path> = locks.iter().filter_map(|lock| lock.parent()).chain(packages.iter().map(PathBuf::as_path).filter(|folder| records::is_install(folder))).collect();
     let known: BTreeSet<Known> = roots.into_iter().flat_map(|root| records::locked(root).into_iter().chain(records::read(root).into_iter().flatten())).collect();
@@ -94,7 +94,7 @@ pub(super) fn names(tree: &Path, packages: &[PathBuf]) -> Result<(BTreeSet<Strin
     for Known { name, source, others, .. } in known {
         let is_public = source.is_public(&name);
         if is_public {
-            public.extend(others);
+            public.extend(others.into_iter().filter(|other| !named.contains(other)));
         }
         let names = if is_public { &mut public } else { &mut private };
         names.insert(name);

@@ -430,23 +430,28 @@ fn a_folder_with_another_package_than_the_project_asks_for_is_no_library() {
 
 #[test]
 fn a_name_in_the_manifest_of_a_public_package_is_public() {
-    let entry = |address: &str, other: &str| {
-        json!({"version": "1.0.0", "resolved": address, "integrity": SUM, "peerDependencies": {format!("{other}-peer"): "*"},
-               "optionalDependencies": {format!("{other}-optional"): "*"}, "dependencies": {format!("{other}-used"): "*"},
-               "bin": {format!("{other}-program"): "run.js"}})
+    let manifest = |other: &str| {
+        json!({"peerDependencies": {format!("{other}-peer"): "*", "own": "*"}, "optionalDependencies": {format!("{other}-optional"): "*"},
+               "dependencies": {format!("{other}-used"): "*"}, "bin": {format!("{other}-program"): "run.js"}})
     };
-    let packages = json!({
-        "": {"dependencies": {"own-used": "1"}},
-        "node_modules/lib": entry(PUBLIC, "known"),
-        "node_modules/corp": entry("https://npm.example/corp/-/corp-1.0.0.tgz", "corp"),
-    });
-    let tree = Folder::new("scratchcrew-node");
-    tree.file("package.json", r#"{"dependencies": {"own-used": "1"}}"#);
-    tree.file("package-lock.json", &json!({ "packages": packages }).to_string());
-    let found = call(&tree.0, &["list"]);
-    let names: Vec<&str> = found.iter().filter(|l| l["public"] == true).flat_map(|l| l["unlisted"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
-    for known in ["lib", "known-peer", "known-optional", "known-used", "known-program"] {
-        assert!(names.contains(&known), "{known}: {found:?}");
+    let entry = |address: &str, other: &str| {
+        let mut entry = manifest(other);
+        entry["resolved"] = address.into();
+        entry["integrity"] = SUM.into();
+        entry
+    };
+    const CORP: &str = "https://npm.example/corp/-/corp-1.0.0.tgz";
+    let npm = json!({"packages": {"node_modules/lib": entry(PUBLIC, "known"), "node_modules/corp": entry(CORP, "corp")}});
+    let bun = json!({"packages": {"lib": ["lib@1.0.0", "", manifest("known"), SUM], "corp": ["corp@1.0.0", CORP, manifest("corp"), SUM]}});
+    for (file, lock) in [("package-lock.json", npm), ("bun.lock", bun)] {
+        let tree = Folder::new("scratchcrew-node");
+        // The project decides where `own` comes from, and nothing says it.
+        tree.file("package.json", r#"{"dependencies": {"own": "1"}}"#);
+        tree.file(file, &lock.to_string());
+        let found = call(&tree.0, &["list"]);
+        let public = found.iter().filter(|library| library["public"] == true).flat_map(|library| library["unlisted"].as_array().into_iter().flatten());
+        let mut names: Vec<&str> = public.filter_map(Value::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["known-optional", "known-peer", "known-program", "known-used", "lib"], "{file}: {found:?}");
     }
-    assert!(names.iter().all(|name| !name.starts_with("corp") && !name.starts_with("own")), "{names:?}");
 }

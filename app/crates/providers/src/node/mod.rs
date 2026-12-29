@@ -260,11 +260,11 @@ impl Provider for Node {
         if packages.is_empty() {
             return Ok(Vec::new());
         }
-        let (public, private) = installs::names(&at.tree, &packages)?;
+        let manifests: Vec<Manifest> = packages.iter().map(|folder| Manifest::read(folder)).collect();
+        let (public, private) = installs::names(&at.tree, &packages, &manifests.iter().flat_map(Manifest::named).collect())?;
         let (mut found, mut absent, mut installs) = (BTreeMap::new(), BTreeSet::new(), Installs::default());
         let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
-        for folder in &packages {
-            let manifest = Manifest::read(folder);
+        for (folder, manifest) in packages.iter().zip(&manifests) {
             let names: BTreeSet<&String> = manifest.named().chain(&runtimes).filter(|n| is_name(n)).collect();
             for name in names {
                 let Some(place) = place(folder, name, &at.tree) else {

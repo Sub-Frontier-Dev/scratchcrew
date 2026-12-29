@@ -25,7 +25,11 @@ fn a_closed_folder_changes_no_list() {
         let after = bed.call(provider, &["list"]);
         set(&|_| 0o700);
         if !is_administrator {
-            assert_eq!(after.unwrap_or_else(|e| panic!("{provider}: {e}")), before, "{provider}");
+            let after = after.unwrap_or_else(|e| panic!("{provider}: {e}"));
+            // Two whole lists are too long to find the entry that differs.
+            for at in 0..before.len().max(after.len()) {
+                assert_eq!(after.get(at), before.get(at), "{provider}: entry {at}");
+            }
         }
     }
 }

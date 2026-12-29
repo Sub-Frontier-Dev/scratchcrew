@@ -182,10 +182,17 @@ for line in sys.stdin:
             ("Rows", "  a.ROWS#macro (Macro) in p: ", ": 2 definitions"),
             ("Late::get()", "  Late<A.B>.get (Method) in p: ", "at least "),
             ("c599.get", "  c599.get (Method) in p: ", "at least "),
+            // A name with a capital letter is meant as it is written.
+            ("VERSION", "  a.VERSION#macro (Macro) in p: ", ": 2 definitions"),
+            ("version", "  z.version (Class) in p: ", ": 2 definitions"),
+            // An owner is a whole name.
+            ("Table::fill", "  z.Table.fill (Method) in p: ", ": 3 definitions"),
+            ("Table<int>::fill()", "  z.Table.fill (Method) in p: ", ": 3 definitions"),
             ("operator<<", "  z.operator<< (Function) in p: ", ": 1 definitions"),
             ("z::Table::operator()(int)", "  z.Table.operator() (Method) in p: ", ": 1 definitions"),
             ("Money#save!", "  z.Money.save! (Method) in p: ", ": 4 definitions"),
             ("save", "  z.Money.save (Method) in p: ", ": 4 definitions"),
+            ("size=", "  z.Money.size= (Method) in p: ", ": 2 definitions"),
             ("log!(1)", "  z.log (Macro) in p: ", ": 2 definitions"),
             ("Kind?", "  z.Kind (Class) in p: ", ": 1 definitions"),
             ("[]=", "  z.Money.[]= (Method) in p: ", ": 1 definitions"),

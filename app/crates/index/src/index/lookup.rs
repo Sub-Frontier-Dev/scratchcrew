@@ -18,6 +18,8 @@ use super::{AT_ONCE, Catalog, Entry, Indexer, names};
 
 const TYPES: [&str; 12] = ["Class", "Interface", "Enum", "Type", "Struct", "Trait", "Annotation", "Record", "Object", "Protocol", "Union", "Typedef"];
 const MOST_HITS: usize = 12;
+/// The part of the quality of a definition whose name only contains the one that was asked for.
+const SIMILAR: u8 = 4;
 
 pub fn is_type(kind: &str) -> bool {
     TYPES.contains(&kind)
@@ -79,9 +81,10 @@ fn is_qualified(row: &Row, wanted: &str) -> bool {
     let own = row.qualified.to_lowercase();
     let own = own.rsplit_once('#').map_or(own.as_str(), |(plain, _)| plain);
     // The parameters of a template are a part of its name.
+    let own = format!(".{own}");
     let of_template =
-        || wanted.rsplit_once('.').is_some_and(|(owner, name)| own.strip_suffix(name).is_some_and(|rest| rest.ends_with(">.") && rest.contains(&format!("{owner}<"))));
-    own.ends_with(wanted) || of_template()
+        || wanted.rsplit_once('.').is_some_and(|(owner, name)| own.strip_suffix(name).is_some_and(|rest| rest.ends_with(">.") && rest.contains(&format!(".{owner}<"))));
+    own.ends_with(&format!(".{wanted}")) || of_template()
 }
 
 /// The rows of a `search_graph` answer. Files, modules and folders are left out.
@@ -244,7 +247,7 @@ impl Indexer {
             is_cut |= found.is_cut;
             for row in found.rows.into_iter().filter(|r| r.name.to_lowercase().contains(&lower)) {
                 let exact = !names::is_same(&row.name, name);
-                let quality = u8::from(exact) * 4 + u8::from(!is_type(&row.kind)) * 2 + u8::from(!is_qualified(&row, &qualified));
+                let quality = u8::from(exact) * SIMILAR + u8::from(!is_type(&row.kind)) * 2 + u8::from(!is_qualified(&row, &qualified));
                 hits.push((quality, at, row));
             }
         }
@@ -290,7 +293,13 @@ impl Indexer {
                 is_cut |= more_cut;
             }
         }
-        found.sort_by_key(|(quality, at, row)| (*quality, row.name != name, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
+        // A capital letter or a sign says that the name is meant as it is written. Else it can be a guess, and a type is
+        // the better answer.
+        let is_meant = name.contains(|c: char| c.is_uppercase() || !c.is_alphanumeric() && c != '_');
+        found.sort_by_key(|(quality, at, row)| {
+            let is_other = row.name != name;
+            (*quality & SIMILAR, is_meant && is_other, *quality, is_other, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len())
+        });
         let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().filter_map(|(q, at, row)| Some((q, at, scopes.get(at)?, row))).collect();
         if !hits.is_empty() {
             return Ok(definitions_found(&name, &hits, is_cut, scopes.len(), indexed_note.as_deref()));

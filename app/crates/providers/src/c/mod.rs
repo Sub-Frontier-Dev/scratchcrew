@@ -10,6 +10,7 @@ mod conan;
 mod conan_home;
 mod database;
 mod distribution;
+mod external;
 mod fetched;
 mod inputs;
 mod logins;
@@ -250,7 +251,12 @@ impl Seen {
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
             (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
-            (None, None) if !calls.is_empty() || build::is_of_xmake(&self.project) || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() => {
+            (None, None)
+                if !calls.is_empty()
+                    || external::has_downloads(&cmake)
+                    || build::is_of_xmake(&self.project)
+                    || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() =>
+            {
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
                 Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
             }

@@ -157,6 +157,10 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
     [ "$name" = half ] && rm "$4/CMakeFiles/fc-stamp/$name/$name-patch"
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
 done
+if [ -e AT/external ]; then
+    mkdir -p "$4/ext-prefix/src/ext-stamp"
+    echo "url(s)=https://a.example/ext-1.2.3.zip" > "$4/ext-prefix/src/ext-stamp/ext-urlinfo.txt"
+fi
 [ -e AT/late ] && { echo "CMake Error: no package NoSuchThing"; exit 1; }
 cat > "$4/compile_commands.json" <<'END'
 ENTRY

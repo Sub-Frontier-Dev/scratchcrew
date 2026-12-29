@@ -112,7 +112,17 @@ impl Facts {
         self.stamp == stamp
             && self.gap.is_none()
             && (closed || !self.offline)
-            && self.fetched.iter().all(|library| library.is_named() && !library.is_stale && library.source.is_dir())
+            && self.fetched.iter().all(|library| is_only_of_user(library) || library.is_named() && !library.is_stale && library.source.is_dir())
+    }
+
+    /// These facts with the sources that only a build of the user has.
+    fn completed_by(mut self, of_user: &[Fetched]) -> Facts {
+        for library in self.fetched.iter_mut().filter(|library| is_only_of_user(library)) {
+            if let Some(found) = of_user.iter().find(|other| (&other.name, &other.url) == (&library.name, &library.url) && other.source.is_dir()) {
+                *library = found.clone();
+            }
+        }
+        self
     }
 
     /// These facts with the libraries of the package managers.
@@ -186,6 +196,11 @@ impl Answers {
     }
 }
 
+/// True for a download that scratchcrew does not get, as it only configures the project and compiles nothing.
+fn is_only_of_user(library: &Fetched) -> bool {
+    library.missing.is_some() && !library.is_package
+}
+
 /// True if no later call can count on the sources of a library: they are in no folder of the project or of the
 /// provider, or a later build changes them.
 fn is_outside(library: &Fetched, tree: &Path, state: &Path) -> bool {
@@ -212,13 +227,15 @@ pub(super) fn facts(at: &Place, project: &Project, closed: bool) -> Result<(Opti
     let stamp = files::digest(&[FORMAT, &at.tree.to_string_lossy(), &content::digest(&project.tree, &project.build_files)?], &[])?;
     let saved = answers.of(&at.tree, &stamp);
     let own = Facts::of_tree(project);
-    match &at.build_in {
+    let of_user = own.as_ref().map(|(facts, _)| facts.fetched.clone()).unwrap_or_default();
+    let (facts, why) = match &at.build_in {
         Some(folder) => {
             let build = Build { at, project, tool: Tool::of(project, folder), folder, closed, stamp };
-            build.facts(answers, own, saved)
+            build.facts(answers, own, saved)?
         }
-        None => Ok((without_build(at, own, saved, stamp)?, None)),
-    }
+        None => (without_build(at, own, saved, stamp)?, None),
+    };
+    Ok((facts.map(|facts| facts.completed_by(&of_user)), why))
 }
 
 /// The answer of a call that starts no program of the project.

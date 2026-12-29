@@ -98,6 +98,28 @@ fn a_failed_first_build_is_an_entry_with_its_reason() {
     assert!(names(&lines).contains(&GCC.into()));
 }
 
+/// `ExternalProject_Add` downloads when the project is compiled, and scratchcrew only configures it.
+#[test]
+fn a_library_that_only_a_compile_downloads_comes_from_the_build_of_the_user() {
+    let bed = Bed::new();
+    bed.cmake();
+    let notes = "ext-prefix/src/ext-stamp";
+    bed.root.file("external", "");
+    bed.root.file("project/CMakeLists.txt", "ExternalProject_Add(ext URL https://a.example/ext-1.2.3.zip)\n");
+    assert!(one(&bed.list(), "dependencies")["download"].as_str().unwrap().contains("index --build"));
+    for _ in 0..2 {
+        assert!(one(&bed.build(), "ext")["download"].as_str().unwrap().contains("cmake --build build"));
+    }
+    assert_eq!(bed.calls().iter().filter(|call| call.starts_with("cmake")).count(), 1, "another run of CMake gives nothing new");
+    bed.root.file("project/build/CMakeCache.txt", "");
+    bed.root.file(&format!("project/build/{notes}/ext-urlinfo.txt"), "url(s)=https://a.example/ext-1.2.3.zip\n");
+    bed.root.file(&format!("project/build/{notes}/ext-patch"), "");
+    bed.root.file("project/build/ext-prefix/src/ext/ext.h", "");
+    for lines in [bed.list(), bed.build(), bed.list()] {
+        assert!(one(&lines, "ext")["source"].as_str().unwrap().ends_with("project/build/ext-prefix/src/ext"), "{lines:?}");
+    }
+}
+
 #[test]
 fn a_build_that_fails_late_keeps_the_complete_downloads_and_says_why_others_are_missing() {
     let bed = Bed::new();

@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result};
 use regex::Regex;
 
+use super::external;
 use super::fetched::{Fetched, UNKNOWN};
 use super::inputs::Inputs;
 use super::versions::{origin_of_checkout, version_in, version_of_archive, version_of_checkout};
@@ -39,10 +40,10 @@ fn bases(build: &Path, settings: &[(String, String)]) -> BTreeSet<PathBuf> {
 }
 
 /// The notes of CMake about one download.
-struct Notes {
-    name: String,
+pub(super) struct Notes {
+    pub(super) name: String,
     /// The folder of the notes, which CMake reads to know that the download is done.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
 }
 
 impl Notes {
@@ -52,6 +53,29 @@ impl Notes {
         let new = files::entries(&build.join("CMakeFiles/fc-stamp"), |_| true).into_iter().map(|folder| Notes { name: files::name(&folder), folder });
         let old = bases.iter().flat_map(|base| files::entries(base, |name| name.ends_with(OLD_BUILD)));
         new.chain(old.map(|folder| Notes { name: files::name(&folder).trim_end_matches(OLD_BUILD).to_string(), folder })).collect()
+    }
+
+    /// The notes of each `ExternalProject_Add` of the project. Their folder can be anywhere in the build folder.
+    pub(super) fn external(build: &Path) -> Vec<Notes> {
+        const INFO: [&str; 2] = ["-gitinfo.txt", "-urlinfo.txt"];
+        let found = files::find(build, &[DEPS, "CMakeFiles"], usize::MAX, &|name| INFO.iter().any(|end| name.ends_with(end))).unwrap_or_default();
+        let notes = |file: PathBuf| {
+            let name = files::name(&file);
+            Some(Notes { name: INFO.iter().find_map(|end| name.strip_suffix(end))?.to_string(), folder: file.parent()?.to_path_buf() })
+        };
+        let mut all: Vec<Notes> = found.into_iter().filter_map(notes).collect();
+        // A change from a checkout to an archive leaves both files.
+        all.dedup_by(|one, other| one.folder == other.folder);
+        all
+    }
+
+    /// The public address of the download.
+    pub(super) fn address(&self) -> Option<String> {
+        self.source()
+            .and_then(|source| self.from(&source))
+            .as_deref()
+            .and_then(address)
+            .or_else(|| ["-gitinfo.txt", "-urlinfo.txt"].iter().zip(["repository", "url(s)"]).find_map(|(ending, key)| address(&self.value(ending, key)?)))
     }
 
     fn file(&self, ending: &str) -> Option<PathBuf> {
@@ -69,7 +93,7 @@ impl Notes {
 
     /// The folder that the sources go to. After a change from a checkout to an archive, the file of the
     /// checkout stays, and both name the same folder.
-    fn source(&self) -> Option<PathBuf> {
+    pub(super) fn source(&self) -> Option<PathBuf> {
         ["-gitinfo.txt", "-urlinfo.txt"].iter().find_map(|ending| self.value(ending, "source_dir")).map(PathBuf::from)
     }
 
@@ -80,7 +104,7 @@ impl Notes {
 
     /// The empty file that CMake leaves when it ended the step of the patch, which also a download without a patch
     /// has. Without it, the sources are not complete.
-    fn patched(&self) -> Option<PathBuf> {
+    pub(super) fn patched(&self) -> Option<PathBuf> {
         ["-patch", "patch.stamp"].iter().find_map(|ending| self.file(ending))
     }
 
@@ -101,13 +125,15 @@ impl Notes {
         // A project can keep its downloads in a folder of its own. They are made, and they make nothing.
         let named = |archive| Inputs::named_in(tree, &commands).with_archive(tree, archive);
         let Some(source) = self.source() else { return named(self.archive()) };
-        let made = |path: &Path| source.starts_with(path) || path.starts_with(&source) || path.starts_with(source.with_file_name(format!("{}{OLD_BUILD}", self.name)));
+        let made = |path: &Path| {
+            source.starts_with(path) || path.starts_with(&self.folder) || path.starts_with(&source) || path.starts_with(source.with_file_name(format!("{}{OLD_BUILD}", self.name)))
+        };
         named(self.archive()).without(tree, made)
     }
 
     /// The inputs with the state that they had for the download. An input that changed after the step of the patch
     /// gives sources that are not those of now.
-    fn inputs_of_download(&self, tree: &Path) -> Inputs {
+    pub(super) fn inputs_of_download(&self, tree: &Path) -> Inputs {
         let inputs = self.inputs(tree);
         let ended = self.patched().and_then(|file| file.metadata().ok()?.modified().ok());
         if ended.is_some_and(|ended| inputs.last_change(tree) > Some(ended)) { inputs.of_before() } else { inputs }
@@ -115,7 +141,7 @@ impl Notes {
 }
 
 /// The public address in a value of CMake. Several addresses of one archive stand in a list.
-fn address(value: &str) -> Option<String> {
+pub(super) fn address(value: &str) -> Option<String> {
     value.split(';').map(|url| url.trim_matches('\'')).find(|url| url.starts_with("https://") || url.starts_with("http://")).map(String::from)
 }
 
@@ -240,6 +266,8 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
             ..Fetched::default()
         });
     }
+    // The notes beside FetchContent, as a package in a cache of CPM can use the same call for itself.
+    found.extend(external::of_build(build, project)?);
     Ok(found)
 }
 
@@ -332,7 +360,8 @@ pub(super) fn without_comments(text: &str) -> String {
 
 /// The calls in build files of CMake that download a library, each with its arguments.
 pub(super) fn declared(cmake: &[String]) -> Vec<String> {
-    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage)\s*\(([^)]*)\)").expect("the pattern is valid"));
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage|ExternalProject_Add)\s*\(([^)]*)\)").expect("the pattern is valid"));
     cmake.iter().flat_map(|text| CALL.captures_iter(text).map(|call| call[1].to_string())).collect()
 }
 

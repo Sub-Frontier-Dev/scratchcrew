@@ -393,9 +393,10 @@ fn yarn(root: &Path) -> Option<Vec<Known>> {
     let known = |(resolution, package): (&String, &YarnPackage)| {
         let (name, reference) = split(resolution).map(|(name, reference)| (name, without_peers(reference)))?;
         let release = reference.strip_prefix("npm:").filter(|version| !version.contains("::"));
+        let content = checksums.get(&format!("{name}@{reference}")).cloned();
         let source = match release {
-            Some(_) if registries.of(name).is_none() => Source::Unnamed { content: None },
-            Some(_) | None => Source::Other { address: reference.into(), content: checksums.get(&format!("{name}@{reference}")).cloned() },
+            Some(_) if registries.of(name).is_none() => Source::Unnamed { content },
+            Some(_) | None => Source::Other { address: reference.into(), content },
         };
         let known = Known { place: None, name: name.into(), version: None, source };
         Some(package.locations.iter().map(move |place| Known { place: Some(place.clone()), ..known.clone() }).collect::<Vec<_>>())

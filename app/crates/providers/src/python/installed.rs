@@ -44,6 +44,22 @@ impl Package {
         let exact = if own { Exact::plain(version) } else { project.exact(&name, version, direct) };
         Package { exact, name, version: version.into(), own, info, parts: None, about }
     }
+
+    /// The package with a mark of its source files, as its `record` names them, if nothing says which index
+    /// it came from: the settings of the user can name a mirror, which can have another content under the
+    /// same version. None stands for a record that could not be read.
+    pub(super) fn by_record(self, record: Option<&str>) -> Package {
+        if self.own || self.exact != Exact::plain(&self.version) {
+            return self;
+        }
+        let content = record.and_then(|record| {
+            let mut lines: Vec<&str> = record.lines().filter(|line| line.split(',').next().is_some_and(is_source)).collect();
+            lines.sort_unstable();
+            let has_checksum = |line: &&str| line.rsplit(',').nth(1).is_some_and(|sum| sum.starts_with("sha"));
+            lines.iter().all(has_checksum).then(|| lines.join("\n"))
+        });
+        Package { exact: Exact::marked(&self.version, content.as_deref(), "", &self.info), ..self }
+    }
 }
 
 /// `direct_url.json` in the metadata of a package. An installer writes it only for a package that did
@@ -143,7 +159,7 @@ pub(super) fn installed(site: &Path, project: &Project) -> Vec<Package> {
         let record = files::text(&info.join("RECORD")).unwrap_or_default();
         // A file that cannot be read still says that the package came from no index.
         let direct = files::text(&info.join("direct_url.json")).ok().map(|t| serde_json::from_str::<Direct>(&t).unwrap_or_default());
-        let (mut package, files) = (Package::new(project, version, info.clone(), about, name, direct.as_ref()), owned(&record));
+        let (mut package, files) = (Package::new(project, version, info.clone(), about, name, direct.as_ref()).by_record(Some(&record)), owned(&record));
         if !package.own && !is_as_recorded(site, &record) {
             let on_disk: Vec<PathBuf> = files.iter().map(|file| site.join(file)).filter(|file| file.is_file()).collect();
             // The package index knows the name all the same.
@@ -172,8 +188,11 @@ fn is_as_recorded(site: &Path, record: &str) -> bool {
 /// The source files that a RECORD names: the paths of `.py` and `.pyi` files inside the folder of the
 /// packages. A path that leaves that folder, such as that of a script in `../../bin`, stays out.
 pub(super) fn owned(record: &str) -> Vec<PathBuf> {
-    let paths = record.lines().filter_map(|l| l.split(',').next()).filter(|p| p.ends_with(".py") || p.ends_with(".pyi")).map(PathBuf::from);
-    paths.filter(|p| p.components().all(|c| matches!(c, Component::Normal(_)))).collect()
+    record.lines().filter_map(|l| l.split(',').next()).filter(|path| is_source(path)).map(PathBuf::from).collect()
+}
+
+fn is_source(path: &str) -> bool {
+    (path.ends_with(".py") || path.ends_with(".pyi")) && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// The packages with their entries, from the files that each one owns. None stands for a list of files
@@ -267,6 +286,29 @@ mod tests {
         assert_eq!(found[3], paths(&["attr", "attrs"]));
         assert_eq!(found[4], paths(&["jaraco/deep", "jaraco/loose.py"]));
         assert_eq!(found[5], paths(&["jaraco"]));
+    }
+
+    #[test]
+    fn a_package_whose_index_nothing_names_has_a_mark_of_its_source_files() {
+        let of = |record: Option<&str>| {
+            let site = Folder::new("scratchcrew-python-unit");
+            let info = site.join("lib-1.0.dist-info");
+            let package = Package::new(&Project::bare(&site.0), "1.0", info, Metadata::default(), "scratchcrew-no-such-package", None).by_record(record);
+            assert!(package.exact.version.starts_with("1.0#") && !package.exact.public, "{record:?}: {}", package.exact.version);
+            (package.exact.version, package.exact.of_tree)
+        };
+        let record = "lib/a.py,sha256=x,1\nlib/b.py,sha256=y,2\n";
+        let first = of(Some(record));
+        assert_eq!(first, of(Some(record)), "two work trees share it");
+        assert!(!first.1);
+        for same in ["lib/b.py,sha256=y,2\nlib/a.py,sha256=x,1\n", "lib/a.py,sha256=x,1\nlib/b.py,sha256=y,2\n../../bin/lib,sha256=z,3\nlib/a.pyc,,\n"] {
+            assert_eq!(first, of(Some(same)), "{same}");
+        }
+        assert_ne!(first, of(Some("lib/a.py,sha256=x,1\nlib/b.py,sha256=z,2\n")), "a mirror with another content");
+        for unknown in [None, Some("lib/a.py,,\n"), Some("lib/shared.py,,\n"), Some("lib/a.py,sha256=x,1\nlib/b.py,,\n")] {
+            let (one, two) = (of(unknown), of(unknown));
+            assert!(one.1 && one != two, "{unknown:?}: only its folder has it");
+        }
     }
 
     #[test]

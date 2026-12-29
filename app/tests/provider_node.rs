@@ -17,8 +17,6 @@ const PUBLIC: &str = "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz";
 enum Kind {
     /// The plain version: a release of the public registry.
     Release,
-    /// The plain version of a registry that nothing names. Only the settings of the user can know it.
-    Unnamed,
     /// A mark of a commit or a checksum, which is the same in each work tree.
     Content,
     /// A mark of the work tree.
@@ -131,8 +129,10 @@ fn kind(trees: &[Folder; 2]) -> Kind {
     assert_eq!((of_tree(&one), of_tree(&two)), (one["version"] != two["version"], one["version"] != two["version"]), "{one} {two}");
     match (of_tree(&one), one["version"] == "1.0.0") {
         (true, _) => Kind::OfTree,
-        (false, true) if one["public"] == true => Kind::Release,
-        (false, true) => Kind::Unnamed,
+        (false, true) => {
+            assert_eq!(one["public"], true, "a plain version is one of the public registry: {one}");
+            Kind::Release
+        }
         (false, false) => Kind::Content,
     }
 }
@@ -177,11 +177,11 @@ fn pnpm_names_the_content_of_a_package_or_its_work_tree() {
     let patched = |hash: &str| format!("\npatchedDependencies:\n  lib@1.0.0: {hash}\n");
     check(vec![
         ("a release", Install::pnpm(&lock("lib@1.0.0", &release, ""), registry), Kind::Release),
-        ("a version that writes no registries", Install::pnpm(&lock("lib@1.0.0", &release, ""), "layoutVersion: 5\n"), Kind::Unnamed),
+        ("a version that writes no registries", Install::pnpm(&lock("lib@1.0.0", &release, ""), "layoutVersion: 5\n"), Kind::Content),
         (
             "the public registry in the project, where the user can name another one",
             Install::pnpm(&lock("lib@1.0.0", &release, ""), "layoutVersion: 5\n").with(".npmrc", "registry=https://registry.npmjs.org/\n"),
-            Kind::Unnamed,
+            Kind::Content,
         ),
         (
             "another registry in the project",
@@ -204,12 +204,12 @@ fn pnpm_names_the_content_of_a_package_or_its_work_tree() {
 fn yarn_names_the_content_of_a_package_or_its_work_tree() {
     let git = format!("https://github.com/acme/lib.git#commit={SHA}");
     check(vec![
-        ("a registry that Yarn does not name", Install::yarn("lib@npm:1.0.0", ""), Kind::Unnamed),
+        ("a registry that Yarn does not name", Install::yarn("lib@npm:1.0.0", ""), Kind::Content),
         ("another registry", Install::yarn("lib@npm:1.0.0", "npmRegistryServer: \"http://localhost:4873\"\n"), Kind::Content),
         ("a release from an address of its own", Install::yarn("lib@npm:1.0.0::__archiveUrl=https%3A%2F%2Fsite.example%2Flib.tgz", ""), Kind::Content),
         ("a patch", Install::yarn("lib@patch:lib@npm%3A1.0.0#./p/lib.patch::version=1.0.0&hash=7cc5ca", ""), Kind::Content),
         ("a commit", Install::yarn(&format!("lib@{git}"), ""), Kind::Content),
-        ("a package with peers", Install::yarn_with_peers("lib@npm:1.0.0"), Kind::Unnamed),
+        ("a package with peers", Install::yarn_with_peers("lib@npm:1.0.0"), Kind::Content),
         ("a patch with peers", Install::yarn_with_peers("lib@patch:lib@npm%3A1.0.0#./p/lib.patch::version=1.0.0&hash=7cc5ca"), Kind::Content),
         ("an archive with peers", Install::yarn_with_peers("lib@file:dist/lib.tgz#dist/lib.tgz::hash=7cc5ca&locator=app%40workspace%3A."), Kind::Content),
         ("a folder with peers, which Yarn gives no checksum", Install::yarn_with_peers("lib@link:../lib").with("yarn.lock", ""), Kind::OfTree),
@@ -253,7 +253,8 @@ fn a_package_of_pnpm_is_public_if_the_public_registry_named_its_checksum() {
         caches.file(file, &text);
         let list = call_with(&caches, &tree.0, &["list"]);
         let library = list.iter().find(|l| l["name"] == "lib").unwrap();
-        assert_eq!((&library["version"], library["public"] == true), (&"1.0.0".into(), is_public), "{why}");
+        let is_plain = library["version"] == "1.0.0";
+        assert_eq!((is_plain, library["public"] == true), (is_public, is_public), "{why}: a mirror can have another content under the version");
         let folders = Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "node", "caches"]).env("XDG_CACHE_HOME", &caches.0).output().unwrap();
         let is_visible = String::from_utf8(folders.stdout).unwrap().lines().any(|folder| caches.0.join(file).starts_with(folder));
         assert!(is_visible || !is_public, "{why}: a provider in the sandbox of a worker sees the proof");
@@ -329,7 +330,7 @@ fn a_package_in_a_store_has_the_source_that_the_install_of_its_link_names() {
     };
     type Put<'a> = Box<dyn Fn(&Folder) -> std::path::PathBuf + 'a>;
     let cases: Vec<(&str, Put, Kind)> = vec![
-        ("pnpm: a registry that it does not name", Box::new(|tree| pnpm(tree, &format!("integrity: {SUM}"))), Kind::Unnamed),
+        ("pnpm: a registry that it does not name", Box::new(|tree| pnpm(tree, &format!("integrity: {SUM}"))), Kind::Content),
         ("pnpm: a local archive", Box::new(|tree| pnpm(tree, &format!("integrity: {SUM}, tarball: file:lib.tgz"))), Kind::Content),
         ("pnpm: an archive without a checksum", Box::new(|tree| pnpm(tree, "tarball: https://site.example/latest.tgz")), Kind::OfTree),
         ("npm: a release", Box::new(|tree| npm(tree, &json!({"version": "1.0.0", "resolved": PUBLIC, "integrity": SUM}))), Kind::Release),

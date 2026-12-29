@@ -231,8 +231,8 @@ fn with_records(packages: Vec<Package>, image: &build_image::Found) -> Vec<Packa
                 true => Some(files::text(&record(&package)).unwrap_or_default()),
                 false => from_image.next().flatten().map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
             };
-            let owned = text.map(|t| installed::owned(&t));
-            (package, owned)
+            let owned = text.as_deref().map(installed::owned);
+            (package.by_record(text.as_deref()), owned)
         })
         .collect();
     installed::with_parts(found)

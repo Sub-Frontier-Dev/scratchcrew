@@ -65,7 +65,8 @@ fn a_crate_that_is_no_release_of_crates_io_has_a_version_and_a_folder_of_its_own
     assert!(list.iter().find(|l| l["name"] == "lib").unwrap()["missing"].is_string(), "{list:?}");
 }
 
-/// Cargo has a folder for each registry. That of a mirror of crates.io has the archives of crates.io.
+/// Cargo has a folder for each registry. A mirror of crates.io can have another archive of a crate, so the
+/// version has a mark of the archive, which is the same in each work tree.
 #[test]
 fn a_release_of_crates_io_comes_from_no_folder_of_another_registry() {
     for (why, folders, found) in [
@@ -84,7 +85,10 @@ fn a_release_of_crates_io_comes_from_no_folder_of_another_registry() {
         let place = found.map(|registry| cargo.0.join(format!("registry/src/{registry}/lib-1.0.0")));
         let list = call(&tree, &cargo, &["list"]);
         let library = list.iter().find(|l| l["name"] == "lib").unwrap();
-        assert_eq!((library["version"].as_str(), library["source"].as_str().map(Path::new)), (Some("1.0.0"), place.as_deref()), "{why}");
+        let is_mirror = found.is_some_and(|registry| !registry.starts_with("index.crates.io-"));
+        let version = if is_mirror { format!("1.0.0#{}", OURS.chars().take(12).collect::<String>()) } else { "1.0.0".into() };
+        assert_eq!((library["version"].as_str(), library["of_tree"] == true), (Some(&*version), false), "{why}");
+        assert_eq!(library["source"].as_str().map(Path::new), place.as_deref(), "{why}");
         if place.is_some() {
             assert_eq!(call(&tree, &cargo, &["resolve", "lib"])[0]["source"], library["source"], "{why}");
         }

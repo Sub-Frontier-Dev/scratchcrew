@@ -86,6 +86,11 @@ impl Package {
         if self.is_release() {
             return Exact { public: self.is_public(), ..Exact::release(&self.version) };
         }
+        self.by_content(tree)
+    }
+
+    /// The version with a mark of the content that the lock file names.
+    fn by_content(&self, tree: &Path) -> Exact {
         let content = self.commit().unwrap_or(&self.checksum);
         Exact::marked(&self.version, Some(content).filter(|content| is_digest(content)), &self.source, tree)
     }
@@ -186,6 +191,12 @@ fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, 
     let mut library = Library { direct, source, of_tree, public, near: near.map(String::from), ..library(&package.name, &version) };
     if library.source.is_none() {
         seen.reach(package, &mut library)?;
+    }
+    let is_of_crates_io = |source: &PathBuf| source.parent().is_some_and(|registry| files::name(registry).starts_with(CRATES_IO_FOLDER));
+    if package.is_release() && !public && library.source.as_ref().is_some_and(|source| !is_of_crates_io(source)) {
+        // The lock file names crates.io, but a mirror gave the crate, which can have another content there.
+        let Exact { version, of_tree, .. } = package.by_content(tree);
+        return Ok(Library { version, of_tree, ..library });
     }
     Ok(library)
 }

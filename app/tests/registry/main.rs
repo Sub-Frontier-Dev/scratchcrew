@@ -249,9 +249,10 @@ fn python_gets_a_wheel_or_a_source_archive_from_pypi() {
     tree.file(".venv/pyvenv.cfg", "home = /nonexistent/bin\n");
     let site = ".venv/lib/python3.12/site-packages";
     tree.file(&format!("{site}/cv_mod/__init__.py"), "");
-    tree.file(&format!("{site}/cv_dist-4.0.dist-info/RECORD"), "cv_mod/__init__.py,x,1\n");
+    tree.file(&format!("{site}/cv_dist-4.0.dist-info/RECORD"), "cv_mod/__init__.py,sha256=x,1\n");
     let answer = resolve("python", &tree, &cache, &["cv_mod"], &environment);
-    assert_eq!((answer.one()["name"].as_str(), answer.one()["version"].as_str()), (Some("cv-dist"), Some("4.0")));
+    assert_eq!(answer.one()["name"], "cv-dist");
+    assert!(answer.one()["version"].as_str().unwrap().starts_with("4.0#"), "nothing says which index it came from");
     assert!(resolve("python", &tree, &cache, &["@scope/x"], &environment).lines.is_empty());
 }
 

@@ -44,8 +44,9 @@ impl Installs {
         let Some((root, install, at)) = self.install_of([place, folder], tree) else { return of_version(of_tree()) };
         let exact = match install.source(at, name, version) {
             Some(Source::Release) => Exact::release(version),
-            Some(source @ Source::Unnamed { .. }) => Exact { public: source.is_public(name), ..Exact::release(version) },
-            Some(Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
+            Some(source @ Source::Unnamed { .. }) if source.is_public(name) => Exact::release(version),
+            // The settings of the user can name a mirror, which can have another content under this version.
+            Some(Source::Unnamed { content } | Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
             None => return of_version(of_tree()),
         };
         let is_patched = install.patches.iter().any(|patch| is_patch_of(patch, name));

@@ -135,9 +135,10 @@ pub(super) fn references(path: &Path) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// The name of the package at the start of `text`.
+/// The name of the package at the start of `text`. A recipe can add the version in code, so the text can end with
+/// the slash.
 fn package_in(text: &str) -> Option<String> {
-    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^[ \t]*(\w[\w.+-]*)/[^\s"'/]"#).expect("the pattern is valid"));
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^[ \t]*(\w[\w.+-]*)/(?:[^\s"'/]|$)"#).expect("the pattern is valid"));
     Some(REFERENCE.captures(text)?.get(1)?.as_str().to_string())
 }
 
@@ -385,6 +386,7 @@ mod tests {
         for (file, text, wanted) in [
             ("conanfile.py", "class A:\n    name = \"shop\"\n    requires = 'fmt/11.0', \"zlib/[>=1.2]\"\n", &["shop", "fmt", "zlib"][..]),
             ("conanfile.py", "# name = 'old'\n    # self.requires(\"zlib/1.3\")\n    self.requires(\"fmt/11\") # \"new/1\"\n", &["fmt"]),
+            ("conanfile.py", "self.requires(\"fmt/\" + version)\nself.requires(f'zlib/{version}')\nself.requires('/bzip2/')\n", &["fmt", "zlib"]),
             ("conanfile.py", "\"\"\"\nself.requires(\"zlib/1.3\")\n\"\"\"\ndescription = 'as in requires(\"old/1\")'\n", &[]),
             ("conanfile.txt", "[requires]\nfmt/11.0#abc\n# zlib/1.3 \"old/1\"\n  bzip2/1.0 # new\n", &["fmt", "bzip2"]),
         ] {

@@ -15,6 +15,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 /// The share of the memory of the computer that the graph program gets, in percent.
 const SHARE: u64 = 60;
@@ -25,6 +26,12 @@ const BUDGET: u64 = 80;
 const FILES_PER_MB: u64 = 2;
 const SCOPE: &str = "scratchcrew-graph.scope";
 const DAEMON_ARG: &str = "--cbm-daemon-internal";
+/// The longest run of the command that starts the daemon. On a slow computer, it needs many seconds.
+const START_LIMIT: Duration = Duration::from_secs(60);
+/// The longest wait for the daemon after that command.
+const DAEMON_LIMIT: Duration = Duration::from_secs(5);
+/// The pause between two looks at the start.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// The limit in MB for a setting and a total memory. None means no limit, which only the setting
 /// 0 asks for. A setting that is no number gives the default share, as no setting does, so that a
@@ -154,25 +161,43 @@ pub fn ensure_daemon(tool: &Path, state: &Path) -> Daemon {
     if !scopes_work() {
         return Daemon::NoScope;
     }
-    let started = std::process::Command::new("systemd-run")
-        .args(scope_args(mb))
-        .arg(tool)
-        .args(["daemon", "start"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !started.is_ok_and(|s| s.success()) {
+    let mut start = std::process::Command::new("systemd-run");
+    start.args(scope_args(mb)).arg(tool).args(["daemon", "start"]);
+    let Ok(mut start) = start.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
         return Daemon::NoScope;
-    }
-    // The daemon starts in the background. Wait until it runs in the scope.
-    for _ in 0..50 {
+    };
+    let begin = Instant::now();
+    let ended = loop {
+        match start.try_wait() {
+            Ok(None) if begin.elapsed() < START_LIMIT => std::thread::sleep(PAUSE),
+            Ok(ended) => break ended,
+            Err(_) => return Daemon::NoScope,
+        }
+    };
+    let Some(status) = ended else {
+        #[expect(clippy::let_underscore_must_use, reason = "the command can have ended between the two calls")]
+        let _ = start.kill().and_then(|()| start.wait());
+        return Daemon::NoScope;
+    };
+    // The daemon starts in the background. Wait until it runs in the scope, or until nothing runs there.
+    let begin = Instant::now();
+    while status.success() && begin.elapsed() < DAEMON_LIMIT {
         if let Some(folder) = limited(&daemons(tool)) {
             return Daemon::Limited(folder);
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        if scope_is_empty() {
+            break;
+        }
+        std::thread::sleep(PAUSE);
     }
     Daemon::NoScope
+}
+
+/// True if systemd says that no process is left in the scope of the daemon. If it says nothing, the answer is no.
+fn scope_is_empty() -> bool {
+    let mut show = std::process::Command::new("systemctl");
+    show.args(["--user", "show", "--value", "--property=ActiveState", SCOPE]).stdin(Stdio::null()).stderr(Stdio::null());
+    show.output().is_ok_and(|said| matches!(String::from_utf8_lossy(&said.stdout).trim(), "inactive" | "failed"))
 }
 
 /// Wait for the lock of the start of the daemon in the folder `state`. A file lock holds for all

@@ -423,10 +423,10 @@ async fn a_work_tree_takes_over_no_gem_that_the_lock_file_does_not_pin() {
     assert!(first != second && start == Origin::Built, "{first}, {second}");
 }
 
-/// Needs a program `ruby` or `SCRATCHCREW_RUBY`. CI runs it with the Ruby of its runner. Run it with:
+/// Needs a program `ruby` or `SCRATCHCREW_RUBY` with the gem `rbs`, which comes with Ruby. CI runs it with the Ruby of its runner. Run it with:
 /// cargo test --test provider_ruby -- --ignored
 #[test]
-#[ignore = "needs Ruby"]
+#[ignore = "needs Ruby with its gem rbs"]
 fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
     let (project, gems) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
     project.file("Gemfile.lock", "");
@@ -438,5 +438,12 @@ fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
     gems.file("gems/rbs-0.1.0/core/array.rbs", "class Array\nend\n");
     let lines = provider(&project, &[("GEM_HOME", gems.0.as_path()), ("GEM_PATH", gems.0.as_path())]);
     assert!(!gems.join("ran").exists() && one(&lines, "std")["source"].is_string(), "{lines:?}");
-    assert!(lines.iter().filter(|l| l["name"] == "core").all(|core| !core["fetch"].as_str().unwrap_or_default().contains("rbs-0.1.0")), "{lines:?}");
+    let core = one(&lines, "core");
+    let key = core["fetch"].as_str().unwrap_or_else(|| panic!("this Ruby has no signatures of its own: {core}"));
+    assert!(!key.contains("rbs-0.1.0"), "{key}");
+    let target = gems.join("core");
+    let written = Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "ruby", "fetch", key]).arg(&target).output().unwrap();
+    assert!(written.status.success(), "{}", String::from_utf8_lossy(&written.stderr));
+    let array = std::fs::read_to_string(target.join("array.rb")).unwrap();
+    assert!(array.contains("class Array") && array.contains("def fetch"), "{array}");
 }

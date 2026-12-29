@@ -51,6 +51,8 @@ impl Bed {
         std::fs::write(repo.join("src/a.x"), "// What a Config holds.\nclass Config {}\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "--quiet", "-m", "start"]);
+        // Once, as an indexer of the same test can run it already.
+        graph.program("graph", GRAPH);
         std::fs::write(graph.0.join("by-folder"), "").unwrap();
         let library = cache.0.join("shared/fixtures/one");
         std::fs::create_dir_all(&library).unwrap();
@@ -70,7 +72,7 @@ impl Bed {
         Arc::new(Indexer {
             providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![self.providers.0.clone()] },
             answer_within: limit,
-            ..Indexer::plain(self.graph.program("graph", GRAPH), self.cache.0.clone())
+            ..Indexer::plain(self.graph.0.join("graph"), self.cache.0.clone())
         })
     }
 

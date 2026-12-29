@@ -15,6 +15,7 @@ pub mod before_tool;
 pub mod clock;
 pub mod code_marks;
 pub mod crewhand_outcome;
+pub mod engine;
 pub mod exit;
 pub mod flock;
 pub mod free_memory;

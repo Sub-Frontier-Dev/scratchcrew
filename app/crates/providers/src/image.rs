@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use scratchcrew_base::engine::Engine;
+
 use super::{registry, tool};
 
 /// The most images that a search looks at, newest first. The image of a build is among the newest.
@@ -32,12 +34,6 @@ const READ_ROOM: u64 = 64 * 1024;
 /// A container needs a command to be made, and this one never runs.
 const NEVER_STARTED: &str = "/scratchcrew-never-started";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Client {
-    Podman,
-    Docker,
-}
-
 /// The images that a search for a file went through in vain. The next search for the same file looks
 /// only at the images that are new.
 #[derive(Serialize, Deserialize, Clone)]
@@ -55,7 +51,7 @@ pub(crate) enum Search {
 /// the sandbox of the role gives.
 pub(crate) struct Service {
     program: PathBuf,
-    client: Client,
+    client: Engine,
     call_limit: Duration,
     copy_limit: Duration,
 }
@@ -103,11 +99,7 @@ impl Container<'_> {
 
 impl Service {
     pub(crate) fn find() -> Result<Service> {
-        let (program, client) = match (tool::which("podman"), tool::which("docker")) {
-            (Some(program), _) => (program, Client::Podman),
-            (None, Some(program)) => (program, Client::Docker),
-            (None, None) => bail!("there is no container program, podman or docker, on PATH"),
-        };
+        let (client, program) = Engine::first(|engine| tool::which(engine.program())).context("there is no container program, podman or docker, on PATH")?;
         Ok(Service { program, client, call_limit: CALL_LIMIT, copy_limit: COPY_LIMIT })
     }
 
@@ -226,9 +218,9 @@ impl Service {
     /// The ids of the images, newest first, without a repeat.
     fn images(&self) -> Result<Vec<String>> {
         let sorted: &[&str] = match self.client {
-            Client::Podman => &["--sort", "created"],
+            Engine::Podman => &["--sort", "created"],
             // It lists the newest first.
-            Client::Docker => &[],
+            Engine::Docker => &[],
         };
         let listed = tool::run_within(Command::new(&self.program).arg("images").args(["--no-trunc", "--format", "{{.ID}}"]).args(sorted).stdin(Stdio::null()), self.call_limit)?;
         if !listed.status.success() {
@@ -378,7 +370,7 @@ mod tests {
         let folder = Folder::new("scratchcrew-image-unit");
         let program =
             folder.program("podman", &format!("#!/bin/sh\n[ \"$1\" != {on} ] || exec sleep 30\ncase \"$1\" in\n  create) echo c1 ;;\n  images) echo sha256:b01dface ;;\nesac\n"));
-        let service = Service { program, client: Client::Podman, call_limit: Duration::from_millis(300), copy_limit: Duration::from_millis(300) };
+        let service = Service { program, client: Engine::Podman, call_limit: Duration::from_millis(300), copy_limit: Duration::from_millis(300) };
         (folder, service)
     }
 
@@ -411,7 +403,7 @@ mod tests {
             "#!/bin/sh\ncase \"$1 $2\" in\n  create*) echo c1 ;;\n  'cp c1:/a/plain') tar -C '{0}' -cf - crate ;;\n  'cp c1:/a/padded') tar -b 4096 -C '{0}' -cf - crate ;;\n  'cp c1:/a/late') tar -C '{0}' -cf - crate; sleep 0.3; head -c 65536 /dev/zero ;;\nesac\n",
             image.display()
         );
-        let service = Service { program: folder.program("podman", &cp), client: Client::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) };
+        let service = Service { program: folder.program("podman", &cp), client: Engine::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) };
         for writer in ["plain", "padded", "late"] {
             let target = folder.0.join(writer);
             let copied = service.copy("sha256:b01dface", &Path::new("/a").join(writer), &target);
@@ -427,7 +419,7 @@ mod tests {
             "#!/bin/sh\ncase \"$1\" in\n  create) echo c1 ;;\n  cp) place=${{2#c1:}}\n    [ \"$place\" != /a/b/evil ] || exec cat '{0}/evil.tar'\n    tar -C '{0}/image'\"$(dirname \"$place\")\" -cf - \"$(basename \"$place\")\" 2>/dev/null ;;\nesac\n",
             folder.0.display()
         );
-        Service { program: folder.program("podman", &cp), client: Client::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) }
+        Service { program: folder.program("podman", &cp), client: Engine::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) }
     }
 
     #[test]
@@ -449,7 +441,7 @@ mod tests {
     fn an_entry_that_could_leave_the_target_is_refused_before_a_container_is_made() {
         let folder = Folder::new("scratchcrew-image-unit");
         let program = folder.program("podman", "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexit 1\n");
-        let service = Service { program, client: Client::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) };
+        let service = Service { program, client: Engine::Podman, call_limit: Duration::from_secs(20), copy_limit: Duration::from_secs(20) };
         for entry in ["../etc", "a/../../etc", "/etc/passwd", "", "./a", "a/./../b"] {
             let refused = service.copy_entries("sha256:b01dface", Path::new("/a/site"), &[PathBuf::from("good"), PathBuf::from(entry)], &folder.0.join("out"));
             assert!(format!("{:#}", refused.unwrap_err()).contains("is no entry of a folder"), "{entry:?}");

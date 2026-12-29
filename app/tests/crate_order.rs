@@ -21,6 +21,7 @@ const GROUPS: [Group; 19] = [
             "clock",
             "code_marks",
             "crewhand_outcome",
+            "engine",
             "exit",
             "flock",
             "free_memory",

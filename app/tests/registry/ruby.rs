@@ -213,6 +213,35 @@ fn a_build_brings_the_public_gem_if_the_installed_one_has_another_content() {
     assert_eq!((has_download(&cache, "same"), has_download(&cache, "changed")), (false, true), "the installed gem is the public one");
 }
 
+/// Some packages of Ruby come without the gem `rbs`, and a Ruby can be newer than this version of scratchcrew.
+#[test]
+fn a_ruby_without_signatures_gets_those_of_its_series_or_of_the_newest_known_one() {
+    let registry = Folder::new("scratchcrew-registry");
+    for version in ["3.8.0", "4.4.0"] {
+        let about = gem(&registry, &format!("rbs-{version}"), version, "ruby", &[("core/array.rbs", "class Array\n  def fetch: () -> void\nend\n")]);
+        registry.file(&format!("api/v2/rubygems/rbs/versions/{version}.json"), &about.to_string());
+    }
+    let address = registry.url();
+    let list = |ruby: &str| {
+        let [tree, cache, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+        let answer = serde_json::json!({"version": ruby, "engine": "ruby", "engine_version": ruby, "library": home.0, "gems": [], "own_gems": [], "default_gems": home.0});
+        home.program("ruby", &format!("#!/bin/sh\necho '{answer}'\n"));
+        tree.file("Gemfile.lock", "");
+        let (program, mut environment) = (home.join("ruby"), without_ruby(&address, &home, &tree));
+        environment[2].1 = program.to_str().unwrap();
+        let lines = call("ruby", "list", &tree, &cache, &[], &environment).lines;
+        let text = |name: &str, field: &str| lines.iter().find(|line| line["name"] == name).and_then(|line| line[field].as_str()).unwrap_or_default().to_string();
+        (text("core", "fetch"), text("core", "missing"), text("signatures", "missing"))
+    };
+    for (ruby, gem, other) in [("3.4.1", "3.8.0", ""), ("4.1.0", "4.4.0", ""), ("4.2.0", "4.4.0", "the signatures of Ruby 4.1"), ("10.0.1", "4.4.0", "the signatures of Ruby 4.1")]
+    {
+        let (key, missing, note) = list(ruby);
+        assert!(key.contains(&format!("rbs@{gem}/core")) && missing.is_empty(), "{ruby}: {key} {missing}");
+        assert!(note.contains(other) && note.is_empty() == other.is_empty(), "{ruby}: {note}");
+    }
+    assert!(list("2.7.8").1.contains("no signatures are known for Ruby 2.7.8"));
+}
+
 #[test]
 fn a_gem_that_is_code_of_the_repository_never_comes_from_the_gem_server() {
     let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));

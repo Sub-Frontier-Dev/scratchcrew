@@ -358,11 +358,15 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
 fn libraries_of(at: &Place, ruby: &installed::Ruby, locked: Option<&Engine>) -> Result<Vec<Library>> {
     let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
     let core = part_of_ruby("core", &ruby.label());
-    let mut unreadable = None;
+    let mut partly = Vec::new();
     let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
-        (Some((signatures, mark)), _) => {
-            let version = mark.map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
-            unreadable = Some(signatures.unreadable()?).filter(|files| !files.is_empty());
+        (Some((signatures, public)), _) => {
+            let files = signatures.unreadable()?;
+            partly.extend((!files.is_empty()).then(|| format!("cannot read these files: {}", files.join(", and "))));
+            let is_other = |series: &&str| !Engine::new("ruby", &ruby.version).is(&Engine::new("ruby", series));
+            let series = public.as_ref().map(|public| public.series).filter(is_other);
+            partly.extend(series.map(|series| format!("the library core has the signatures of Ruby {series}, as those of Ruby {} are not known", ruby.version)));
+            let version = public.and_then(|public| public.mark).map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
             Library { fetch: Some(signatures.key()?), version, ..core }
         }
         (None, Some(_)) => {
@@ -371,8 +375,8 @@ fn libraries_of(at: &Place, ruby: &installed::Ruby, locked: Option<&Engine>) -> 
         }
         (None, None) => Library { missing: Some(format!("no signatures are known for Ruby {}", ruby.version)), ..core },
     };
-    // The rest of the signatures is there, so these files are an entry of their own.
-    let partly = unreadable.map(|files| Library { missing: Some(format!("cannot read these files: {}", files.join(", and "))), ..part_of_ruby("signatures", &ruby.label()) });
+    // The rest of the signatures is there, so what is wrong with them is an entry of its own.
+    let partly = (!partly.is_empty()).then(|| Library { missing: Some(partly.join(". Also, ")), ..part_of_ruby("signatures", &ruby.label()) });
     let locked = locked.map(|locked| {
         let why = format!("the lock file names Ruby {locked}, which is not on this computer. The library std is that of Ruby {}", ruby.label());
         Library { missing: Some(why), ..part_of_ruby("ruby", &locked.to_string()) }
@@ -383,28 +387,40 @@ fn libraries_of(at: &Place, ruby: &installed::Ruby, locked: Option<&Engine>) -> 
 /// The signatures that came with this Ruby: those of the oldest `rbs` in the gem folders of the
 /// installation. A newer one that someone installed there can name methods that this Ruby does not
 /// have. The folders of a user and of a work tree can hold an older one, so they do not count. JRuby and
-/// the packages of some distributions come without the gem, so the copy of rubygems.org counts next. The second
-/// value is the mark of a copy from another server.
-fn signatures_of(at: &Place, ruby: &installed::Ruby) -> Option<(Signatures, Option<String>)> {
+/// the packages of some distributions come without the gem, so the copy of the gem server counts next.
+fn signatures_of(at: &Place, ruby: &installed::Ruby) -> Option<(Signatures, Option<PublicSignatures>)> {
     let is_rbs = |name: &str| name.strip_prefix("rbs-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
     let mut found: Vec<PathBuf> = ruby.own_gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
     found.sort_by_key(|folder| super::numbers(&files::name(folder)));
-    let held = public_signatures(ruby).and_then(|version| remote::held(at, "rbs", version));
-    let held = held.map(|(exact, folder)| (folder, mark_of(&exact.version).map(String::from)));
-    found.into_iter().map(|folder| (folder, None)).chain(held).find_map(|(rbs, mark)| Some((Signatures::of(&rbs, ruby)?, mark)))
+    let own = found.iter().find_map(|rbs| Some((Signatures::of(rbs, ruby)?, None)));
+    own.or_else(|| {
+        let (series, version) = public_signatures(ruby)?;
+        let (exact, folder) = remote::held(at, "rbs", version)?;
+        Some((Signatures::of(&folder, ruby)?, Some(PublicSignatures { series, mark: mark_of(&exact.version).map(String::from) })))
+    })
+}
+
+/// The signatures from the gem server.
+struct PublicSignatures {
+    /// The series of Ruby that they are for.
+    series: &'static str,
+    /// The mark of a copy from another server than rubygems.org.
+    mark: Option<String>,
 }
 
 /// The version of the gem `rbs` that the Ruby project ships with each series of the language.
-const SHIPPED_SIGNATURES: [(&str, &str); 6] = [("3.0", "1.4.0"), ("3.1", "2.7.0"), ("3.2", "2.8.2"), ("3.3", "3.4.0"), ("3.4", "3.8.0"), ("4.0", "4.0.3")];
+const SHIPPED_SIGNATURES: [(&str, &str); 7] = [("3.0", "1.4.0"), ("3.1", "2.7.0"), ("3.2", "2.8.2"), ("3.3", "3.4.0"), ("3.4", "3.8.0"), ("4.0", "4.0.3"), ("4.1", "4.4.0")];
 
-fn public_signatures(ruby: &installed::Ruby) -> Option<&'static str> {
-    SHIPPED_SIGNATURES.iter().find(|(series, _)| ruby.version.starts_with(&format!("{series}."))).map(|(_, version)| *version)
+/// The entry for the series of this Ruby. For a newer Ruby than the table knows, it is the last one, as a new
+/// series keeps nearly all classes and methods of the one before.
+fn public_signatures(ruby: &installed::Ruby) -> Option<(&'static str, &'static str)> {
+    SHIPPED_SIGNATURES.iter().rev().find(|(series, _)| super::numbers(series) <= super::numbers(&ruby.version)).copied()
 }
 
 /// Gets the signatures for a Ruby that came without them. A server without an answer fails the list, as
 /// for the gems.
 fn bring_signatures(at: &Place, ruby: &installed::Ruby) -> Result<()> {
-    let Some(version) = public_signatures(ruby).filter(|_| signatures_of(at, ruby).is_none() && !remote::server().is_closed()) else { return Ok(()) };
+    let Some((_, version)) = public_signatures(ruby).filter(|_| signatures_of(at, ruby).is_none() && !remote::server().is_closed()) else { return Ok(()) };
     match remote::fetch(at, "rbs", Some(version)) {
         Err(e) if e.is::<registry::NoAnswer>() => Err(e),
         Err(e) => {

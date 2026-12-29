@@ -97,7 +97,7 @@ The index gets the Ruby files of a gem and no C code, also for a gem with a comp
 The standard library of Ruby comes in two parts:
 
 - `ruby-std` has the Ruby files that come with Ruby.
-- `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own, and JRuby does not have it. A build of the index then gets the gem from rubygems.org.
+- `ruby-core` has the classes that are compiled into Ruby, such as `String`, and the compiled parts of the standard library, such as `StringIO`. Ruby comes with signature files for them, in the gem `rbs`. The provider writes each class and method of these files as Ruby code, with the comments and the types. The methods have no bodies. Some distributions have the gem `rbs` in a package of its own, and JRuby does not have it. A build of the index then gets the gem from rubygems.org. For a Ruby that is newer than your version of `scratchcrew`, it gets the newest signatures that it knows, and the list says so.
 
 ## C and C++
 

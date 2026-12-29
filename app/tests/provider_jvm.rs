@@ -312,7 +312,7 @@ fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_
     ] {
         let (bed, tree, other) = (Bed::new(), Folder::new("scratchcrew-jvm"), Folder::new("scratchcrew-jvm"));
         files.iter().for_each(|(file, text)| drop((tree.file(file, text), other.file(file, text))));
-        bed.home.program("tool", &format!("#!/bin/sh\necho run >> {}/runs\n{program}", bed.home.0.display()));
+        bed.home.program("tool", &format!("#!/bin/sh\necho \"$*\" >> {}/runs\n{program}", bed.home.0.display()));
         let list = |tree: &Folder, builds: bool| {
             let mut command = bed.command(tree, &["list"]);
             command.env(tool, bed.home.join("tool"));
@@ -345,6 +345,11 @@ fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_
         let mut asked = bed.command(&tree, &["list"]);
         assert!(asked.env(tool, bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).env("SCRATCHCREW_BUILD_AT_ONCE", "1").status().unwrap().success());
         assert!(runs() > before, "{tool}: a person asks for the build");
+        // Maven itself keeps for a day what a server did not have.
+        let calls = std::fs::read_to_string(bed.home.join("runs")).unwrap();
+        let asks_again = |call: &str| call.split(' ').any(|word| word == "-U");
+        assert!(!calls.lines().take(before).any(asks_again), "{tool}: {calls}");
+        assert!(calls.lines().skip(before).all(|call| asks_again(call) == tool.contains("MVN")), "{tool}: {calls}");
     }
 }
 

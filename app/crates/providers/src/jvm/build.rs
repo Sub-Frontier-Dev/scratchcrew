@@ -274,7 +274,7 @@ impl Build {
         let (made, build_files) = loop {
             let made = match tool {
                 Tool::Gradle => gradle(folder, &at.state, offline)?,
-                Tool::Maven => maven(folder, &at.state, offline)?,
+                Tool::Maven => maven(folder, at, offline)?,
             };
             if !made.libraries.is_empty() && made.libraries.iter().all(|library| library.unresolved.is_some()) {
                 let why = main_reason(&made.libraries).map(|(why, _)| why.to_string()).unwrap_or_default();
@@ -483,21 +483,26 @@ fn without_silent(
 /// The most characters of the reason for one library.
 const MOST_OF_REASON: usize = 300;
 
+/// The arguments of a call of one goal of the plugin.
+fn call_of_maven(place: &Place, web: &[String], first: &[&str], repository: &str, goal: &str, options: &[&str]) -> Vec<String> {
+    // Without `-U`, Maven asks only once a day for a library that a server did not have.
+    let again = place.at_once.then_some("-U");
+    let goal = format!("{DEPENDENCY_PLUGIN}:{goal}");
+    // One thread: the modules write one after the other into the file of the trees.
+    let common = web.iter().map(String::as_str).chain(["-B", "-q", "-T", "1"]).chain(again).chain(first.iter().copied());
+    common.chain([repository, goal.as_str()]).chain(options.iter().copied()).map(String::from).collect()
+}
+
 /// The libraries of a Maven build and their archives. No call needs a module of the project that
 /// a build made before: the tree and the sources come from the pom files alone.
-fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
+fn maven(folder: &Path, place: &Place, offline: bool) -> Result<Build> {
     let program = program(Tool::Maven, folder);
-    let tree = state.join("tree.json");
+    let tree = place.state.join("tree.json");
     // Maven gets the repository that the provider reads. Its own choice can be another one: a
     // settings file can name one, and a Maven before 3.9 does not read MAVEN_ARGS.
     let store = maven::store()?;
     let repository = format!("-Dmaven.repo.local={}", store.display());
-    let call = |web: &[String], first: &[&str], goal: &str, options: &[&str]| -> Vec<String> {
-        let goal = format!("{DEPENDENCY_PLUGIN}:{goal}");
-        // One thread: the modules write one after the other into the file of the trees.
-        let common = web.iter().map(String::as_str).chain(["-B", "-q", "-T", "1"]).chain(first.iter().copied()).chain([repository.as_str()]);
-        common.chain([goal.as_str()]).chain(options.iter().copied()).map(String::from).collect()
-    };
+    let call = |web: &[String], first: &[&str], goal: &str, options: &[&str]| call_of_maven(place, web, first, &repository, goal, options);
     // The goal prints the repositories only without `-q`. Without an answer, no library counts as public.
     let repositories = |web: &[String], options: &[&str]| -> Result<maven::Sources> {
         let loud: Vec<String> = call(web, &["--fail-never"], "list-repositories", options).into_iter().filter(|argument| argument != "-q").collect();
@@ -511,10 +516,10 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         ran(Tool::Maven, folder, program.clone(), &call(web, &[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))
     };
     // Maven gets the parts of its plugin only after the libraries of the project. A project without any brings them.
-    let no_project = state.join("empty.pom.xml");
+    let no_project = place.state.join("empty.pom.xml");
     std::fs::write(&no_project, NO_PROJECT).with_context(|| format!("cannot write {}", no_project.display()))?;
-    let place = ["-f", &no_project.display().to_string()];
-    let (web, silent) = without_silent(offline, write_tree, || repositories(&[], &place), |web| repositories(web, &[]))?;
+    let outside = ["-f", &no_project.display().to_string()];
+    let (web, silent) = without_silent(offline, write_tree, || repositories(&[], &outside), |web| repositories(web, &[]))?;
     // Each module writes its tree, also one without libraries.
     let text = files::text(&tree).context("Maven wrote no file with the trees of its modules")?;
     let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;

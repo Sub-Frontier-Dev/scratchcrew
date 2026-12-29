@@ -306,7 +306,7 @@ impl Build<'_> {
         let (facts, why) = self.run(&stale, known.as_ref())?;
         match &why {
             Some(why) => {
-                build_failure::keep(&self.at.state, self.of_failure(&inputs)?, why, self.closed);
+                build_failure::keep(&self.at.state, self.of_failure(&inputs)?, why, Vec::new(), self.closed);
                 eprintln!("{why}");
             }
             None => build_failure::clear(&self.at.state)?,

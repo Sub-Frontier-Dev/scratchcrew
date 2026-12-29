@@ -104,6 +104,34 @@ pub(crate) fn named(tree: &Path) -> Result<BTreeSet<String>> {
     Ok(found)
 }
 
+/// The libraries that the build files want for the project, for a build that cannot tell them. Only the build knows
+/// some of the versions, and these have the version `unresolved`.
+pub(crate) fn wanted(tree: &Path) -> Result<BTreeSet<Coordinate>> {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^[^/\n]*?\(?\s*["']([\w.-]+):([\w.-]+)(?::([^"'@\s]*))?(?:@\w+)?["']"#).expect("the pattern is valid"));
+    let mut found: BTreeSet<Coordinate> = libraries(tree)?.into_iter().filter(|at| !at.artifact.ends_with(".gradle.plugin")).collect();
+    let mut add = |group: &str, artifact: &str, version: &str| {
+        found.extend(Coordinate::new(group, artifact, version).or_else(|| Coordinate::new(group, artifact, "unresolved")));
+    };
+    let mut modules = BTreeSet::new();
+    for path in build_files(tree)? {
+        let (text, name) = (files::text(&path)?, files::name(&path));
+        if name.ends_with(".gradle") || name.ends_with(".gradle.kts") {
+            // Without a version, a text such as `key:value` is a library only if its first part is a group.
+            let is_library = |at: &regex::Captures| at.get(3).is_some() || at[1].contains('.');
+            LINE.captures_iter(&text).filter(is_library).for_each(|at| add(&at[1], &at[2], at.get(3).map_or("", |version| version.as_str())));
+        } else if let Some(pom) = xml::parse(&text).filter(|_| name == "pom.xml") {
+            let (root, properties) = (pom.root_element(), Properties::of(pom.root_element()));
+            modules.insert((properties.text(root, "groupId"), properties.text(root, "artifactId")));
+            for node in xml::all(root, "dependencies/dependency") {
+                add(&properties.text(node, "groupId"), &properties.text(node, "artifactId"), &properties.text(node, "version"));
+            }
+        }
+    }
+    // A module can take its group from its parent file.
+    found.retain(|at| !modules.iter().any(|(group, artifact)| *artifact == at.artifact && (group.is_empty() || *group == at.group)));
+    Ok(found)
+}
+
 fn entries(catalog: &toml::Table) -> Vec<Coordinate> {
     let section = |name: &str| catalog.get(name).and_then(Value::as_table).into_iter().flat_map(toml::Table::values);
     // A version, a reference to [versions], or a table with "strictly" or "require".
@@ -140,6 +168,26 @@ fn entries(catalog: &toml::Table) -> Vec<Coordinate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_files_tell_what_a_project_wants_if_no_build_does() {
+        let at = scratchcrew_testing::Folder::new("jvm-wanted");
+        at.file("build.gradle", "// see 'a.b:comment:1'\ndependencies {\n  api 'io.demo:one:1.0@aar'\n  implementation(platform(\"io.demo:bom:$version\"))\n  run 'key:value'\n  x 'junit:junit:4.13'\n}\n");
+        at.file("gradle/libs.versions.toml", "[libraries]\nnamed = \"io.demo:named:2.0\"\n[plugins]\np = \"io.plug:3\"\n");
+        at.file("own/pom.xml", "<project><artifactId>own</artifactId></project>");
+        let of = |artifact: &str, version: &str| format!("<dependency><groupId>io.demo</groupId><artifactId>{artifact}</artifactId><version>{version}</version></dependency>");
+        at.file(
+            "pom.xml",
+            &format!(
+                "<project><groupId>io.demo</groupId><artifactId>app</artifactId><version>5</version><dependencies>{}{}{}</dependencies></project>",
+                of("own", "5"),
+                of("two", "${project.version}"),
+                of("three", "${absent}")
+            ),
+        );
+        let found: Vec<String> = wanted(&at.0).unwrap().iter().map(Coordinate::to_string).collect();
+        assert_eq!(found, ["io.demo:bom:unresolved", "io.demo:named:2.0", "io.demo:one:1.0", "io.demo:three:unresolved", "io.demo:two:5", "junit:junit:4.13"]);
+    }
 
     #[test]
     fn each_form_of_a_catalog_entry_names_a_library() {

@@ -23,7 +23,7 @@ use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
 use super::last_build::Named;
-use super::{Owners, Place, Provider, add_unlisted, at_version, build_failure, files, is_word, strings, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -100,6 +100,12 @@ fn signed(library: Library, archive: &Path) -> Library {
     Library { version: of_signatures(&library.version), fetch: Some(signatures::key(archive)), signatures: true, ..library }
 }
 
+/// The reason of a library whose own reason the entry [`DEPENDENCIES`] has.
+const SEE: &str = "the build did not get it. The entry \"dependencies\" says why";
+/// The start of the reason if there is no build.
+const FAILED: &str = "the build failed: ";
+/// The name of the entry with a reason that holds for more than one library.
+const DEPENDENCIES: &str = "dependencies";
 /// The start of the reason if the build tool itself did not get a library.
 const NOT_GOT: &str = "the build did not get it: ";
 
@@ -212,19 +218,40 @@ fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> R
         return Ok((saved, None));
     }
     let why = match (Build::failed(tool, folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {
-        (Some(kept), _) => format!("the build failed: {kept}"),
+        (Some(kept), _) => format!("{FAILED}{kept}"),
         (None, Some(download)) => format!("the build did not run: it downloads {download} first, and the way to the web is closed"),
         (None, None) => match Build::run(tool, folder, at, closed) {
             Ok(made) => return Ok((Some(made), None)),
             Err(problem) => {
-                let text = build_failure::told(&problem, folder);
-                Build::keep_failure(tool, folder, at, &text, closed);
-                format!("the build failed: {text}")
+                format!("{FAILED}{}", Build::keep_failure(tool, folder, at, &problem, closed))
             }
         },
     };
     eprintln!("{why}");
     Ok((saved, Some(why)))
+}
+
+/// The entry with a reason that holds for the libraries of the project and not for one of them.
+fn reason(why: String) -> Library {
+    Library { ecosystem: "maven".into(), name: DEPENDENCIES.into(), version: "unresolved".into(), direct: true, missing: Some(why), ..Default::default() }
+}
+
+/// What the list says if this work tree has no build of its own: why, and each library that a failed build wanted and
+/// that the build `other` of other build files does not have.
+fn without_build(tool: Tool, at: &Place, other: Option<&Build>, failure: Option<String>) -> Result<Vec<Library>> {
+    let last = Build::last_failure(tool, &at.tree, at);
+    let Some(why) = failure.or_else(|| last.as_ref().map(|(why, _)| format!("{FAILED}{why}"))) else {
+        let download = Some("run in the repository: scratchcrew index --build".to_string());
+        return Ok(other.is_none().then(|| Library { download, ..reason("the build did not run".into()) }).into_iter().collect());
+    };
+    let wanted = match last {
+        Some((_, wanted)) => wanted,
+        None => catalog::wanted(&at.tree)?.into_iter().collect(),
+    };
+    let known: BTreeSet<(String, String)> = other.iter().flat_map(|build| &build.libraries).map(|library| library.at.key()).collect();
+    let missing = wanted.iter().filter(|at| !known.contains(&at.key())).map(|at| Library { direct: true, missing: Some(SEE.into()), ..entry(at) });
+    // Another work tree with the same build files can have a build that works, so it does not take over this list.
+    Ok(std::iter::once(Library { of_tree: true, ..reason(why) }).chain(missing).collect())
 }
 
 impl Provider for Jvm {
@@ -294,29 +321,19 @@ impl Provider for Jvm {
             manages.sort();
             found.push(Library { ecosystem: "maven".into(), name: "platforms".into(), version: "managed".into(), manages, ..Default::default() });
         }
-        let Some(build) = build else {
-            if tool.is_some() {
-                let (why, download) = match failure {
-                    Some(why) => (why, None),
-                    None => ("the build did not run".to_string(), Some("run in the repository: scratchcrew index --build".to_string())),
-                };
-                found.push(Library {
-                    ecosystem: "maven".into(),
-                    name: "dependencies".into(),
-                    version: "unresolved".into(),
-                    direct: true,
-                    missing: Some(why),
-                    download,
-                    ..Default::default()
-                });
-            }
-            return Ok(found);
-        };
+        if let Some(tool) = tool {
+            found.extend(without_build(tool, at, build.as_ref(), failure)?);
+        }
+        let Some(build) = build else { return Ok(found) };
         let is_current = build.fits(&at.tree)?;
         // A multiplatform library keeps its Java code in a second artifact with "-jvm".
         let named: BTreeSet<Coordinate> = build.libraries.iter().filter(|l| l.direct).map(|l| Coordinate { artifact: format!("{}-jvm", l.at.artifact), ..l.at.clone() }).collect();
+        let shared = build::main_reason(&build.libraries).filter(|(_, count)| *count > 1);
+        found.extend(shared.map(|(why, count)| reason(format!("the build did not get {count} libraries: {why}"))));
         for library in &build.libraries {
-            found.push(built(&at.tree, library, library.direct || named.contains(&library.at), None)?);
+            let is_shared = library.unresolved.as_deref().is_some_and(|why| shared.is_some_and(|(shared, _)| shared == why));
+            let library = built(&at.tree, library, library.direct || named.contains(&library.at), None)?;
+            found.push(if is_shared { Library { missing: Some(SEE.into()), ..library } } else { library });
         }
         let name_of = |at: &Coordinate| format!("{}:{}", at.group, at.artifact);
         let of_tool = build.modules.iter().chain(build.managed.difference(&build.public_managed));

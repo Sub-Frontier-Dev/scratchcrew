@@ -481,7 +481,7 @@ fn maven_node(at: &str, children: &str) -> String {
 }
 
 #[test]
-fn maven_lists_a_project_with_modules_from_its_trees_and_fails_for_an_archive_that_did_not_come() {
+fn maven_lists_a_project_with_modules_from_its_trees_and_names_an_archive_that_did_not_come() {
     let node = maven_node;
     let lib = node("io.demo:lib:1", &node("org.one:core:3", ""));
     let app = node("io.demo:app:1", &format!("{lib},{}", node("org.two:guava:33", &node("org.two:failureaccess:1", ""))));
@@ -561,13 +561,13 @@ fn maven_lists_a_project_with_modules_from_its_trees_and_fails_for_an_archive_th
     // The sources archive is enough: a compiled archive that did not come fails no build.
     let (lines, _, _, _, _, store) = run(&tree, &[all[0], all[2], all[3]]);
     assert_eq!(one(&lines, "org.one.core")["source"], store.0.join(all[0]).to_str().unwrap());
-    // Without any archive of a library the build fails, and it is kept as failed.
+    // A library without any archive takes nothing from the others, and its reason is in the list.
     let (lines, again, called, _, _, store) = run(&tree, &all[..2]);
-    let missing = one(&lines, "dependencies")["missing"].as_str().unwrap().to_string();
-    assert!(missing.contains(&format!("got no archive of org.two:failureaccess:1 and of 1 more libraries into {}", store.0.display())), "{missing}");
-    assert!(missing.contains("Maven said (a missing module of the project is no fault): [ERROR] Failed to execute goal on project app"), "{missing}");
-    assert_eq!(called.lines().count(), 3, "a build that failed a moment ago does not run again: {called}");
-    assert_eq!(one(&again, "dependencies")["missing"], missing.as_str());
+    assert_eq!(one(&lines, "org.one.core")["source"], store.0.join(all[0]).to_str().unwrap());
+    let missing = one(&lines, "org.two.failureaccess")["missing"].as_str().unwrap().to_string();
+    assert!(missing.starts_with("the build did not get it"), "{missing}");
+    assert_eq!(called.lines().count(), 4, "a build that did not get a library a moment ago does not run again: {called}");
+    assert_eq!(one(&again, "org.two.failureaccess")["missing"], missing.as_str());
     // A Maven that ends well and writes no tree did not do its work.
     let (lines, _, called, ..) = run("", &all);
     let missing = one(&lines, "dependencies")["missing"].as_str().unwrap().to_string();

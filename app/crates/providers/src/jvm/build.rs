@@ -42,6 +42,14 @@ impl Coordinate {
         Coordinate::new(&xml::text(node, "groupId"), &xml::text(node, "artifactId"), &xml::text(node, "version"))
     }
 
+    /// From `group:artifact:version`.
+    fn from_line(line: &str) -> Option<Coordinate> {
+        match line.split(':').collect::<Vec<_>>()[..] {
+            [group, artifact, version] => Coordinate::new(group, artifact, version),
+            _ => None,
+        }
+    }
+
     pub(crate) fn key(&self) -> (String, String) {
         (self.group.clone(), self.artifact.clone())
     }
@@ -128,6 +136,31 @@ pub(crate) struct Build {
     pub only_public: bool,
     /// The build tool ran offline, so the build can lack what a download brings.
     offline: bool,
+    /// Seconds since 1970.
+    at: u64,
+}
+
+/// A build that ended well and got no library at all, for example because no server answered. It is no build that
+/// another work tree can use.
+#[derive(Debug)]
+struct GotNothing {
+    why: String,
+    wanted: Vec<Coordinate>,
+}
+
+impl std::fmt::Display for GotNothing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "it got no library: {}", self.why)
+    }
+}
+
+impl std::error::Error for GotNothing {}
+
+/// The reason that most of the libraries have that the build did not get, with the number of these libraries.
+pub(super) fn main_reason(libraries: &[Artifact]) -> Option<(&str, usize)> {
+    let mut reasons = BTreeMap::<&str, usize>::new();
+    libraries.iter().filter_map(|library| library.unresolved.as_deref()).for_each(|why| *reasons.entry(why).or_default() += 1);
+    reasons.into_iter().max_by_key(|(_, count)| *count)
 }
 
 /// An older scratchcrew wrote a library as `group:artifact:version`.
@@ -139,10 +172,7 @@ fn managed<'a, D: Deserializer<'a>>(from: D) -> Result<BTreeSet<Coordinate>, D::
         Fields(Coordinate),
     }
     let of = |entry: Either| match entry {
-        Either::Line(line) => match line.split(':').collect::<Vec<_>>()[..] {
-            [group, artifact, version] => Coordinate::new(group, artifact, version),
-            _ => None,
-        },
+        Either::Line(line) => Coordinate::from_line(&line),
         Either::Fields(at) => Some(at),
     };
     Ok(Vec::<Either>::deserialize(from)?.into_iter().filter_map(of).collect())
@@ -190,10 +220,16 @@ impl Build {
     }
 
     /// True if a new build would tell the same: same build files, the archives are still there,
-    /// and no build with downloads can tell more. `closed`: the way to the web is closed now.
+    /// and no build with downloads can tell more. A library that the last build did not get can come after a while.
+    /// `closed`: the way to the web is closed now.
     pub(crate) fn is_current(&self, root: &Path, closed: bool) -> Result<bool> {
         let is_whole = !self.libraries.iter().any(|library| library.elsewhere);
-        Ok(is_whole && (closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
+        let waits = closed || build_failure::is_recent(self.at) || self.libraries.iter().all(|library| library.unresolved.is_none());
+        Ok(is_whole
+            && waits
+            && (closed || !self.offline)
+            && self.fits(root)?
+            && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
     }
 
     /// How the last build of the build files of `folder` failed, if that failure still counts for the
@@ -202,12 +238,25 @@ impl Build {
         build_failure::held(&at.state, &stamp_with_toolchain(tool, folder).ok()?, closed)
     }
 
-    /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or not.
-    pub(crate) fn keep_failure(tool: Tool, folder: &Path, at: &Place, text: &str, offline: bool) {
-        match stamp_with_toolchain(tool, folder) {
-            Ok(stamp) => build_failure::keep(&at.state, stamp, text, offline),
+    /// How the last build of the build files of `folder` failed, at whatever time, and the libraries that it wanted.
+    pub(crate) fn last_failure(tool: Tool, folder: &Path, at: &Place) -> Option<(String, Vec<Coordinate>)> {
+        let (text, wanted) = build_failure::last(&at.state, &stamp_with_toolchain(tool, folder).ok()?)?;
+        Some((text, wanted.iter().filter_map(|line| Coordinate::from_line(line)).collect()))
+    }
+
+    /// Keeps the `problem` of a build of the build files of `folder`, which ran `offline` or not, and gives it as text.
+    pub(crate) fn keep_failure(tool: Tool, folder: &Path, at: &Place, problem: &anyhow::Error, offline: bool) -> String {
+        let text = build_failure::told(problem, folder);
+        let wanted = match problem.downcast_ref::<GotNothing>() {
+            Some(nothing) => Ok(nothing.wanted.clone()),
+            None => catalog::wanted(folder).map(|wanted| wanted.into_iter().collect()),
+        };
+        let kept = wanted.and_then(|wanted: Vec<Coordinate>| Ok((stamp_with_toolchain(tool, folder)?, wanted.iter().map(Coordinate::to_string).collect())));
+        match kept {
+            Ok((stamp, wanted)) => build_failure::keep(&at.state, stamp, &text, wanted, offline),
             Err(error) => eprintln!("the failure of the build is not kept: {error:#}"),
         }
+        text
     }
 
     /// Run the build tool in `folder` and keep the answer. `offline`: the build tool downloads
@@ -218,10 +267,14 @@ impl Build {
             Tool::Gradle => gradle(folder, &at.state, offline)?,
             Tool::Maven => maven(folder, &at.state, offline)?,
         };
+        if !made.libraries.is_empty() && made.libraries.iter().all(|library| library.unresolved.is_some()) {
+            let why = main_reason(&made.libraries).map(|(why, _)| why.to_string()).unwrap_or_default();
+            return Err(GotNothing { why, wanted: made.libraries.into_iter().map(|library| library.at).collect() }.into());
+        }
         // A build tool can name the folder without the links in its path.
         let real = folder.canonicalize().with_context(|| format!("cannot read {}", folder.display()))?;
         let libraries = made.libraries.into_iter().map(|library| library.relative_to(folder).relative_to(&real)).collect();
-        let build = Build { stamp, tree: at.tree.clone(), offline, libraries, ..made };
+        let build = Build { stamp, tree: at.tree.clone(), offline, at: build_failure::now(), libraries, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
         build_failure::clear(&at.state)?;
@@ -276,7 +329,9 @@ fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Re
             Tool::Gradle => "FAILURE:",
             Tool::Maven => "[ERROR]",
         };
-        bail!("{} failed:\n{}", program.display(), tool::reason(&tool::lines(&done), &[mark], 12));
+        let lines = tool::lines(&done);
+        let of_server = lines.iter().find_map(|line| said_of_server(line));
+        bail!("{} failed:\n{}", program.display(), of_server.unwrap_or_else(|| tool::reason(&lines, &[mark], 12)));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
@@ -321,7 +376,7 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
                 let Some(at) = Coordinate::new(group, artifact, version) else { continue };
                 let library = unresolved.entry(at.clone()).or_insert_with(|| Artifact { at, ..Default::default() });
                 library.direct |= direct == "direct";
-                library.unresolved = Some(servers_only(&why.join(" ")).into_owned());
+                library.unresolved = Some(servers_only(&why.join(" ")).chars().take(MOST_OF_REASON).collect());
             }
             // A plugin marker has no code. The library that it points to has its own line.
             ["SCRATCHCREW-LIB", group, artifact, version, direct, sources, binary] if !artifact.ends_with(".gradle.plugin") => {
@@ -348,6 +403,24 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
 /// The dependency plugin of Maven, with its version. A project or its Maven can name another
 /// version, which has other goals and another form of its answer. This one needs Maven 3.6.3.
 const DEPENDENCY_PLUGIN: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1";
+
+/// What Maven says about a server that did not give a file, without the name of the file.
+fn said_of_server(line: &str) -> Option<String> {
+    line.split_once(" from/to ").map(|(_, server)| format!("no file from {server}"))
+}
+
+/// Why Maven did not get a library. It says it in the lines about the library, in another form in each version.
+fn said_by_maven(lines: &[String], at: &Coordinate) -> String {
+    let names = [format!("{}:{}:", at.group, at.artifact), format!("/{}/{}/", at.artifact, at.version)];
+    let said: Vec<&str> = lines.iter().filter(|line| names.iter().any(|name| line.contains(name))).map(|line| line.trim_start_matches("[ERROR]").trim()).collect();
+    let of_server = said.iter().find_map(|line| said_of_server(line));
+    let found = of_server.or_else(|| said.iter().find_map(|line| line.find("Could not").and_then(|at| line.get(at..)).map(String::from)));
+    let text = found.unwrap_or_else(|| if said.is_empty() { "Maven got no archive of it".into() } else { said.join(" ") });
+    servers_only(&text).chars().take(MOST_OF_REASON).collect()
+}
+
+/// The most characters of the reason for one library.
+const MOST_OF_REASON: usize = 300;
 
 /// The libraries of a Maven build and their archives. No call needs a module of the project that
 /// a build made before: the tree and the sources come from the pom files alone.
@@ -379,15 +452,8 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     // before it fails for such a module. So its status says nothing, and the archives do.
     let (program, done) = ran(Tool::Maven, folder, program, &call(&["--fail-never"], "resolve", &[]))?;
     let file = |at: &Coordinate, end: &str| Some(maven::path(&store, at, end)).filter(|p| p.is_file());
-    let lost = trees.lost(|at, end| file(at, end).is_some());
-    if let Some(first) = lost.first() {
-        let more = if lost.len() > 1 { format!(" and of {} more libraries", lost.len() - 1) } else { String::new() };
-        // What Maven said about this library. Its other lines are about the modules of the project.
-        let name = format!("{}:{}:", first.group, first.artifact);
-        let said: Vec<String> = tool::lines(&done).into_iter().filter(|line| line.contains(&name)).take(3).collect();
-        let said = if said.is_empty() { String::new() } else { format!("\nMaven said (a missing module of the project is no fault):\n{}", said.join("\n")) };
-        bail!("{} got no archive of {first}{more} into {}{said}", program.display(), store.display());
-    }
+    let lost: BTreeSet<Coordinate> = trees.lost(|at, end| file(at, end).is_some()).into_iter().cloned().collect();
+    let lines = tool::lines(&done);
     // The goal prints the repositories only without `-q`. Without an answer, no library counts as public.
     let loud: Vec<String> = call(&["--fail-never"], "list-repositories", &[]).into_iter().filter(|argument| argument != "-q").collect();
     let repositories = maven::Sources::told(&String::from_utf8_lossy(&ran(Tool::Maven, folder, program, &loud)?.1.stdout));
@@ -398,7 +464,7 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         binary: file(at, ".jar"),
         at: at.clone(),
         elsewhere: false,
-        unresolved: None,
+        unresolved: lost.contains(at).then(|| said_by_maven(&lines, at)),
     };
     let libraries = trees.libraries.iter().map(of).collect();
     let platforms = catalog::imported(folder, &store)?;
@@ -518,6 +584,28 @@ mod tests {
     }
 
     #[test]
+    fn each_version_of_maven_tells_why_it_did_not_get_a_library() {
+        let at = Coordinate::new("io.demo", "core", "1.0").unwrap();
+        for (said, why) in [
+            (
+                "[ERROR] dependency: io.demo:core:jar:1.0 (compile)\n[ERROR] \tprefixes: Path io/demo/core/1.0/core-1.0.jar NOT allowed from central",
+                "dependency: io.demo:core:jar:1.0 (compile) prefixes: Path io/demo/core/1.0/core-1.0.jar NOT allowed from central",
+            ),
+            (
+                "[ERROR] Failure for own:app: Could not find artifact io.demo:core:jar:1.0 in central (https://host.example/m2) -> [Help 1]",
+                "Could not find artifact io.demo:core:jar:1.0 in central (https://host.example) -> [Help 1]",
+            ),
+            (
+                "[ERROR] Could not transfer artifact io.demo:core:pom:1.0 from/to corp (https://me:word@host.example/m2): Connection refused",
+                "no file from corp (https://host.example): Connection refused",
+            ),
+            ("[ERROR] io.demo:core-api:jar:1.0 is not here", "Maven got no archive of it"),
+        ] {
+            assert_eq!(said_by_maven(&said.lines().map(String::from).collect::<Vec<_>>(), &at), why);
+        }
+    }
+
+    #[test]
     fn a_build_that_ran_offline_is_made_anew_once_the_way_to_the_web_is_open() {
         let root = scratchcrew_testing::Folder::new("scratchcrew-jvm-build");
         root.file("pom.xml", "<project></project>");
@@ -616,7 +704,7 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
         let at = crate::Place { tree: tree.clone(), state, cache: crate::downloads::Cache::at(root.0.join("cache")), build_in: Some(tree.clone()), private: None };
-        super::Build::keep_failure(super::Tool::Gradle, &tree, &at, "the build script fails at line 3", false);
+        super::Build::keep_failure(super::Tool::Gradle, &tree, &at, &anyhow::anyhow!("the build script fails at line 3"), false);
         assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
         assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false), None, "the build files changed");

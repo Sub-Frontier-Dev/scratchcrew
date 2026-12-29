@@ -74,7 +74,7 @@ allprojects { project ->
                         while (cause.cause != null && cause.cause != cause) cause = cause.cause
                         def at = it.attempted
                         println(["SCRATCHCREW-UNRESOLVED", at.group, at.module, at.version, it.from == result.root ? "direct" : "transitive",
-                                 "${it.failure.message} ${cause.message}".replaceAll("\\s+", " ")].join("\t"))
+                                 (cause.message ?: it.failure.message ?: "").replaceAll("\\s+", " ")].join("\t"))
                     }
                     conf.incoming.artifactView { it.lenient(true) }.artifacts.each {
                         def id = it.id.componentIdentifier

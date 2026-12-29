@@ -283,3 +283,87 @@ fn a_repository_of_a_build_file_leads_to_a_private_host_only_with_a_permission()
         }
     }
 }
+
+const PROJECT: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>own</groupId><artifactId>app</artifactId><version>1</version><properties><one>1.0</one></properties><dependencies>\
+    <dependency><groupId>io.demo</groupId><artifactId>one</artifactId><version>${one}</version></dependency>\
+    <dependency><groupId>io.demo</groupId><artifactId>two</artifactId></dependency></dependencies></project>";
+
+/// Each library of the project and the entry for all of them, with the reason why it is missing.
+fn missing(lines: &[Value]) -> Vec<(String, String)> {
+    let of = |line: &Value| Some((format!("{} {}", line["name"].as_str()?, line["version"].as_str()?), line["missing"].as_str().unwrap_or_default().to_string()));
+    let mut found: Vec<_> = lines.iter().filter(|line| line["standard"] != true).filter_map(of).collect();
+    found.retain(|(name, _)| !name.is_empty() && !name.contains("-api ") && !name.starts_with(' '));
+    found.sort();
+    found
+}
+
+/// A build can end well and have no library, as Gradle and Maven take a library that no server gives for no error of
+/// the call. Other work trees must not take such a list for the one of a good build.
+#[test]
+fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_other_tree() {
+    let refused = "[ERROR] io.demo:one:pom:1.0 (absent): Could not transfer artifact io.demo:one:pom:1.0 from/to corp (https://me:word@host.example/token/m2): Connection refused";
+    let of_gradle = ["one\\t1.0", "two\\t"].map(|library| format!("printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\t{library}\\tdirect\\tConnection refused\\n'\n")).concat();
+    let gradle = [("settings.gradle", ""), ("build.gradle", "dependencies {\n  implementation 'io.demo:one:1.0'\n  api(\"io.demo:two\")\n}\n")];
+    let failing = "echo 'FAILURE: Plugin [id: x] was not found' >&2; exit 1\n".to_string();
+    for (tool, files, program, reason) in [
+        ("SCRATCHCREW_GRADLE", gradle.to_vec(), of_gradle, "the build failed: it got no library: Connection refused"),
+        ("SCRATCHCREW_GRADLE", gradle.to_vec(), failing, "was not found"),
+        ("SCRATCHCREW_MVN", vec![("pom.xml", PROJECT)], format!("echo '{refused}'; exit 1\n"), "no file from corp (https://host.example): Connection refused"),
+    ] {
+        let (bed, tree, other) = (Bed::new(), Folder::new("scratchcrew-jvm"), Folder::new("scratchcrew-jvm"));
+        files.iter().for_each(|(file, text)| drop((tree.file(file, text), other.file(file, text))));
+        bed.home.program("tool", &format!("#!/bin/sh\necho run >> {}/runs\n{program}", bed.home.0.display()));
+        let list = |tree: &Folder, builds: bool| {
+            let mut command = bed.command(tree, &["list"]);
+            command.env(tool, bed.home.join("tool"));
+            if builds {
+                command.env("SCRATCHCREW_BUILD_IN", &tree.0);
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect::<Vec<Value>>()
+        };
+        let see = "the build did not get it. The entry \"dependencies\" says why";
+        for lines in [list(&tree, true), list(&tree, false)] {
+            let found = missing(&lines);
+            assert_eq!(
+                found.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+                ["dependencies unresolved", "io.demo.one 1.0", "io.demo.two unresolved"],
+                "{tool}: {lines:?}"
+            );
+            assert!(found[0].1.contains(reason) && !found[0].1.contains("word") && !found[0].1.contains("token"), "{tool}: {found:?}");
+            assert!(found[1..].iter().all(|(_, why)| why == see), "{tool}: {found:?}");
+            assert!(lines.iter().any(|line| line["name"] == "dependencies" && line["of_tree"] == true), "no other work tree takes over the list: {lines:?}");
+        }
+        other.file("gradle.properties", "x=1\n");
+        other.file("pom.xml", &PROJECT.replace("<version>1<", "<version>2<"));
+        assert_eq!(missing(&list(&other, false)).iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>(), ["the build did not run"], "{tool}: other build files");
+        list(&tree, true);
+        assert_eq!(std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count(), 1, "{tool}: the same build does not run again at once");
+    }
+}
+
+/// One library that no server has takes nothing from the others.
+#[test]
+fn a_library_that_maven_did_not_get_is_in_the_list_with_the_reason() {
+    let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+    tree.file("pom.xml", PROJECT);
+    for at in ["one/1.0/one-1.0", "gone/1.0/other"] {
+        bed.home.file(&format!(".m2/repository/io/demo/{at}.jar"), "x");
+        bed.home.file(&format!(".m2/repository/io/demo/{at}.pom"), "<project/>");
+    }
+    let node = |name: &str| json!({"groupId": "io.demo", "artifactId": name, "version": "1.0", "type": "jar", "scope": "compile", "classifier": "", "optional": "false"});
+    let of_tree =
+        json!({"groupId": "own", "artifactId": "app", "version": "1", "type": "jar", "scope": "", "classifier": "", "optional": "false", "children": [node("one"), node("two")]});
+    let said = "[ERROR] dependency: io.demo:two:jar:1.0 (compile)\n[ERROR] \tCould not find artifact io.demo:two:jar:1.0 in corp (https://me:word@host.example/token/m2)";
+    bed.home.program(
+        "tool",
+        &format!("#!/bin/sh\ncase \"$*\" in *:tree*) for word; do case \"$word\" in -DoutputFile=*) echo '{of_tree}' > \"${{word#*=}}\";; esac; done;; *:resolve*) echo '{said}';; esac\n"),
+    );
+    let output = bed.command(&tree, &["list"]).env("SCRATCHCREW_MVN", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+    let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let found = missing(&lines);
+    let why = found.iter().find(|(name, _)| name == "io.demo.two 1.0").unwrap_or_else(|| panic!("{found:?} {}", String::from_utf8_lossy(&output.stderr))).1.as_str();
+    assert_eq!(why, "the build did not get it: Could not find artifact io.demo:two:jar:1.0 in corp (https://host.example)");
+    assert!(found.iter().any(|(name, why)| name.starts_with("io.demo.one 1.0") && !why.contains("did not get")), "{found:?}");
+}

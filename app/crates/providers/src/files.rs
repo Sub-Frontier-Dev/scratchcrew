@@ -8,6 +8,10 @@ use anyhow::{Context, Result};
 /// The depth to which most providers look for build files.
 pub(crate) const DEPTH: usize = 4;
 
+/// The folder in a build folder of CMake with the downloaded code of other projects, which can have build
+/// files of each language.
+pub(crate) const DEPS_OF_CMAKE: &str = "_deps";
+
 /// The files below `root` whose name is wanted, sorted by path. Links, folders that start with a dot
 /// and the folders `skip` stay out.
 pub(crate) fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {

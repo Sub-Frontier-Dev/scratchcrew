@@ -29,7 +29,7 @@ use signatures::Signatures;
 
 pub(crate) struct Ruby;
 
-const SKIP: [&str; 5] = ["target", "node_modules", "vendor", "tmp", "log"];
+const SKIP: [&str; 6] = ["target", "node_modules", "vendor", "tmp", "log", files::DEPS_OF_CMAKE];
 
 /// The ecosystem of the gems. What comes with Ruby itself has the ecosystem `ruby`.
 const GEMS: &str = "rubygems";

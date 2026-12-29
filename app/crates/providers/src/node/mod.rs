@@ -18,7 +18,8 @@ use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Node;
 
-const SKIP: [&str; 6] = ["target", "node_modules", "dist", "build", "out", "vendor"];
+/// A build of .NET copies `package.json` into `bin`.
+const SKIP: [&str; 9] = ["target", "node_modules", "dist", "build", "out", "vendor", "bin", "obj", files::DEPS_OF_CMAKE];
 const TYPES: [&str; 5] = [".d.ts", ".d.mts", ".d.cts", ".md", "package.json"];
 const CODE: [&str; 8] = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".md", "package.json"];
 /// The types of a runtime, which belong to the language.
@@ -181,6 +182,10 @@ impl Provider for Node {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

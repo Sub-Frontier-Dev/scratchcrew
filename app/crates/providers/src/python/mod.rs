@@ -27,7 +27,7 @@ use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
 
-const SKIP: [&str; 6] = ["target", "node_modules", "dist", "build", "venv", "__pycache__"];
+const SKIP: [&str; 7] = ["target", "node_modules", "dist", "build", "venv", "__pycache__", files::DEPS_OF_CMAKE];
 const INCLUDE: [&str; 3] = [".py", ".pyi", ".md"];
 /// Well-known packages whose import name differs from their name on PyPI.
 const IMPORTS: [(&str, &str); 26] = [
@@ -325,6 +325,10 @@ impl Provider for Python {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt", "uv.lock", "poetry.lock", "pylock.toml", "Pipfile", "Pipfile.lock"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

@@ -15,7 +15,7 @@ use crate::{files, is_word};
 use scratchcrew_sandbox::nuget::is_public_site;
 
 /// The folder of FetchContent in a build folder.
-pub(super) const DEPS: &str = "_deps";
+pub(super) const DEPS: &str = crate::files::DEPS_OF_CMAKE;
 /// The settings of a configured build folder of CMake.
 pub(super) const CACHE: &str = "CMakeCache.txt";
 /// The endings of the folders of one download: its sources, and the build that older versions of CMake make.

@@ -27,7 +27,7 @@ pub(crate) struct Go;
 
 /// The endings of the files that the index reads.
 const KINDS: [&str; 2] = [".go", ".md"];
-const SKIP: [&str; 4] = ["target", "node_modules", "vendor", "testdata"];
+const SKIP: [&str; 5] = ["target", "node_modules", "vendor", "testdata", files::DEPS_OF_CMAKE];
 
 fn safe(text: &str) -> bool {
     is_word(text, "._+-", "._+-")
@@ -247,6 +247,10 @@ impl Provider for Go {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["go.mod", "go.sum", "go.work", "go.work.sum", VENDORED]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

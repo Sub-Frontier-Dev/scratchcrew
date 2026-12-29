@@ -13,7 +13,8 @@ use super::version::{Dependency, Version, split_revision};
 use super::{files, is_name, is_version, tool};
 
 /// Code of others, installed rocks, and rockspecs that only a test reads.
-const SKIP: [&str; 12] = ["node_modules", "lua_modules", "vendor", "third_party", "deps", "target", "build", "spec", "test", "tests", "testdata", "fixtures"];
+pub(super) const SKIP: [&str; 13] =
+    ["node_modules", "lua_modules", "vendor", "third_party", "deps", files::DEPS_OF_CMAKE, "target", "build", "spec", "test", "tests", "testdata", "fixtures"];
 /// The folders beside the code where a project can keep its rockspecs. LuaRocks looks there too.
 const ROCKSPEC_FOLDERS: [&str; 2] = ["rockspec", "rockspecs"];
 pub(super) const LOCK: &str = "luarocks.lock";

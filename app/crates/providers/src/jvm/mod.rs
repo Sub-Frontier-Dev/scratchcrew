@@ -28,7 +28,8 @@ pub(crate) struct Jvm;
 /// The kinds of a file that Gradle writes after an `@`, as in `group:artifact:1.0@aar`. Each other word there
 /// is a version, because a version of Maven can have no digit.
 const KINDS: [&str; 12] = ["aar", "jar", "klib", "pom", "module", "war", "ear", "zip", "tar.gz", "tar.bz2", "so", "exe"];
-const SKIP: [&str; 4] = ["target", "node_modules", "build", "out"];
+/// Editors build into `bin`, and copy the resources of the project there.
+const SKIP: [&str; 6] = ["target", "node_modules", "build", "out", "bin", files::DEPS_OF_CMAKE];
 
 fn safe(text: &str) -> bool {
     is_word(text, "._+-", "._+-")
@@ -199,6 +200,10 @@ impl Provider for Jvm {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "pom.xml"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

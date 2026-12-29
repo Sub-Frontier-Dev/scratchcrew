@@ -20,7 +20,7 @@ use scratchcrew_sandbox::nuget;
 
 pub(crate) struct Dotnet;
 
-const SKIP: [&str; 3] = ["node_modules", "bin", "obj"];
+const SKIP: [&str; 5] = ["node_modules", "bin", "obj", "target", files::DEPS_OF_CMAKE];
 /// Solutions keep projects deep, such as `src/Company/Product/Layer/Name/Name.csproj`.
 const DEPTH: usize = 8;
 
@@ -504,6 +504,14 @@ impl Provider for Dotnet {
     fn build_files(&self) -> &'static [&'static str] {
         // NuGet reads its settings from each of these three spellings.
         &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", LOCK, "global.json", "nuget.config", "NuGet.config", "NuGet.Config"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
+    }
+
+    fn build_files_depth(&self) -> usize {
+        DEPTH
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

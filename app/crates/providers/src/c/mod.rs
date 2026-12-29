@@ -43,6 +43,9 @@ const ECOSYSTEM: &str = "c";
 
 /// Folders without build files or code of the project itself.
 const SKIP: [&str; 5] = ["node_modules", "target", "CMakeFiles", cmake::DEPS, vcpkg::INSTALLED];
+/// CMake and Meson write files with the names of build files into their build folders, so a change there
+/// does not count.
+const NOT_IN: [&str; 10] = [SKIP[0], SKIP[1], SKIP[2], SKIP[3], SKIP[4], "build", "out", "dist", "bin", "obj"];
 /// Sources lie deeper than the build files that name them.
 const SOURCE_DEPTH: usize = 8;
 
@@ -249,6 +252,10 @@ impl Provider for C {
 
     fn build_files(&self) -> &'static [&'static str] {
         &BUILD_FILES
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &NOT_IN
     }
 
     fn names_uses(&self) -> bool {

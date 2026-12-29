@@ -50,9 +50,13 @@ trait Provider: Sync {
     /// The name patterns of the build files. A `*` stands for any text.
     fn build_files(&self) -> &'static [&'static str];
 
-    /// Folders that never hold build files of the repository in this language.
-    fn build_files_not_in(&self) -> &'static [&'static str] {
-        &[]
+    /// The folders in which the provider reads no build files. A change of a build file counts only outside
+    /// of them, so this is the list with which the provider itself searches.
+    fn build_files_not_in(&self) -> &'static [&'static str];
+
+    /// How many folders deep the provider looks for build files.
+    fn build_files_depth(&self) -> usize {
+        files::DEPTH
     }
 
     /// The file in which the build tool notes the folders of the packages that it installed.
@@ -159,16 +163,16 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
 /// name patterns of its build files.
 pub fn built_in() -> Vec<BuiltIn> {
-    ALL.iter()
-        .map(|p| BuiltIn {
-            name: p.name(),
-            build_files: p.build_files(),
-            not_in: p.build_files_not_in(),
-            installs: p.install_note(),
-            names_uses: p.names_uses(),
-            registry: p.registry(),
-        })
-        .collect()
+    let of = |p: &&'static dyn Provider| BuiltIn {
+        name: p.name(),
+        build_files: p.build_files(),
+        not_in: p.build_files_not_in(),
+        depth: p.build_files_depth(),
+        installs: p.install_note(),
+        names_uses: p.names_uses(),
+        registry: p.registry(),
+    };
+    ALL.iter().map(of).collect()
 }
 
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings
@@ -317,9 +321,11 @@ mod tests {
             let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
             assert!(found.build_files.contains(&pattern), "{name}: {:?}", found.build_files);
         }
-        // Composer and Bundler install packages into this folder, and a Java project can have a module there.
-        let of_vendor: Vec<&str> = given.iter().filter(|b| b.not_in.contains(&"vendor")).map(|b| b.name).collect();
-        assert_eq!(of_vendor, ["php", "ruby"]);
+        // A Java project can have a module there.
+        for (name, counts) in [("php", false), ("ruby", false), ("rust", false), ("node", false), ("jvm", true), ("go", false)] {
+            let found = given.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no provider {name}"));
+            assert_eq!(!found.not_in.contains(&"vendor"), counts, "{name}");
+        }
         let programs = Providers { built_in: given, folders: Vec::new() }.find();
         assert_eq!(programs.len(), ALL.len(), "the index finds each one as a program");
     }

@@ -19,7 +19,7 @@ use scratchcrew_index::index::{read_json, write_json};
 
 pub(crate) struct Rust;
 
-const SKIP: [&str; 3] = ["target", "node_modules", "vendor"];
+const SKIP: [&str; 4] = ["target", "node_modules", "vendor", files::DEPS_OF_CMAKE];
 const INCLUDE: [&str; 3] = [".rs", ".md", "Cargo.toml"];
 
 fn safe(text: &str) -> bool {
@@ -475,6 +475,10 @@ impl Provider for Rust {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"]
+    }
+
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &SKIP
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {

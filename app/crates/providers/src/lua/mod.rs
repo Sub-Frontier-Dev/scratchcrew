@@ -224,6 +224,10 @@ impl Provider for Lua {
         &["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]
     }
 
+    fn build_files_not_in(&self) -> &'static [&'static str] {
+        &project::SKIP
+    }
+
     fn caches(&self) -> Result<Vec<PathBuf>> {
         Ok(self.shared_roots()?.iter().flat_map(|root| rocks::folders_of(root)).collect())
     }

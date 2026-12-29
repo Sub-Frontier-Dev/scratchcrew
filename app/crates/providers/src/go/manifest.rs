@@ -120,7 +120,7 @@ fn words(line: &str) -> (Vec<&str>, &str) {
 /// this folder: before Go 1.14 it did so only with an option, and the vendor folder of a module is not the one
 /// of a workspace.
 pub(super) fn vendored(owner: &Manifest, is_workspace: bool) -> Result<Option<Vec<String>>> {
-    let list = owner.folder.join("vendor").join(VENDORED);
+    let list = owner.folder.join(VENDORED);
     let is_old = owner.language.as_deref().is_none_or(|language| super::numbers(language) < vec![1, 14]);
     if is_old || !list.is_file() {
         return Ok(None);
@@ -134,7 +134,7 @@ pub(super) fn vendored(owner: &Manifest, is_workspace: bool) -> Result<Option<Ve
 }
 
 /// The file in which Go notes what it put into a vendor folder.
-pub(super) const VENDORED: &str = "modules.txt";
+pub(super) const VENDORED: &str = "vendor/modules.txt";
 
 #[cfg(test)]
 mod tests {

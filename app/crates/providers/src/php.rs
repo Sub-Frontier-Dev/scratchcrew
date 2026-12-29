@@ -25,7 +25,7 @@ mod version;
 
 pub(crate) struct Php;
 
-const SKIP: [&str; 3] = ["vendor", "node_modules", "target"];
+const SKIP: [&str; 4] = ["vendor", "node_modules", "target", files::DEPS_OF_CMAKE];
 /// PHP has its own functions in C. This package has their signatures and descriptions as PHP files.
 const STUBS: &str = "jetbrains/phpstorm-stubs";
 /// The folder of [`STUBS`] with hints that only an editor uses.
@@ -34,7 +34,15 @@ const HINTS: &str = "meta";
 const PACKAGIST: &str = "https://packagist.org/downloads/";
 
 /// The file in the vendor folder in which Composer notes what it installed: see [`Installed`].
-const INSTALLED_LIST: &str = "composer/installed.json";
+static INSTALLED: InstallNote = InstallNote {
+    manifest: Cow::Borrowed("composer.json"),
+    chosen: Cow::Borrowed(&[Cow::Borrowed("config"), Cow::Borrowed("vendor-dir")]),
+    variable: Cow::Borrowed("COMPOSER_VENDOR_DIR"),
+    usual: Cow::Borrowed("vendor"),
+    file: Cow::Borrowed("composer/installed.json"),
+    packages: Cow::Borrowed("packages"),
+    folder: Cow::Borrowed("install-path"),
+};
 
 fn safe(text: &str) -> bool {
     is_word(text, "", "._+-")
@@ -85,8 +93,6 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 struct Config {
-    #[serde(deserialize_with = "or_empty")]
-    vendor_dir: Option<String>,
     #[serde(deserialize_with = "or_empty")]
     platform: Platform,
 }
@@ -269,14 +275,13 @@ impl Project {
     fn open(folder: &Path) -> Option<Project> {
         let mut manifest: Manifest = or_missing(read(&folder.join("composer.json")))?;
         let servers = Servers::of(std::mem::take(&mut manifest.repositories));
-        let vendor = set("COMPOSER_VENDOR_DIR").or(manifest.config.vendor_dir.clone()).unwrap_or("vendor".into());
-        let vendor = absolute(&folder.join(vendor));
+        let vendor = INSTALLED.packages_of(folder);
         let lock = read::<Lock>(&folder.join("composer.lock"));
         let broken_lock = lock.as_ref().err().map(|e| format!("composer.lock is not read: {}", e.root_cause()));
         let lock = or_missing(lock).unwrap_or_default();
         let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty());
         let locked = locked.map(|p| servers.signed(p)).collect();
-        let installed: Installed = or_missing(read(&vendor.join(INSTALLED_LIST))).unwrap_or_default();
+        let installed: Installed = or_missing(read(&vendor.join(&*INSTALLED.file))).unwrap_or_default();
         let installed = installed.packages.into_iter().map(|p| (p.name.clone(), servers.signed(p))).collect();
         Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed, servers })
     }
@@ -539,7 +544,6 @@ impl Provider for Php {
     }
 
     fn install_note(&self) -> Option<&'static InstallNote> {
-        static INSTALLED: InstallNote = InstallNote { file: Cow::Borrowed(INSTALLED_LIST), packages: Cow::Borrowed("packages"), folder: Cow::Borrowed("install-path") };
         Some(&INSTALLED)
     }
 
@@ -705,7 +709,7 @@ mod tests {
         let manifest: Manifest =
             serde_json::from_str(r#"{"name":"a/b","require":[],"require-dev":{"c/d":"1"},"config":{"vendor-dir":"lib","platform":{"php":false,"ext-x":false}}}"#).unwrap();
         assert!(manifest.require.is_empty() && manifest.config.platform.php.is_none());
-        assert_eq!((manifest.require_dev.len(), manifest.config.vendor_dir.as_deref()), (1, Some("lib")));
+        assert_eq!(manifest.require_dev.len(), 1);
         let package = package(r#"{"name":"a/b","version":"1","require":[],"autoload":[],"support":[],"replace":{"c/d":"self.version"}}"#);
         assert!(package.autoload.spaces.is_empty() && package.support.docs.is_none() && package.replace.contains_key("c/d"));
     }

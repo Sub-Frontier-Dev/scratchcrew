@@ -10,10 +10,14 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::source::without_logins;
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::paths::hash;
+use scratchcrew_sandbox::sandbox::absolute;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::build_files::{DEPTH, SKIP};
+use super::source::without_logins;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -226,8 +230,9 @@ struct Answer {
 pub struct BuiltIn {
     pub name: &'static str,
     pub build_files: &'static [&'static str],
-    /// Folders in which a file with such a name is none of the repository.
+    /// The folders that the provider does not read for build files, and how many folders deep it looks.
     pub not_in: &'static [&'static str],
+    pub depth: usize,
     pub installs: Option<&'static InstallNote>,
     /// It answers the call `uses`.
     pub names_uses: bool,
@@ -237,14 +242,36 @@ pub struct BuiltIn {
 
 /// A JSON file in which a build tool notes where it installed each package. A project can choose these
 /// folders, so their names do not tell them. A build file in one of them is none of the repository.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InstallNote {
-    /// The place of the file, from the folder that the project chose.
+    /// The build file, in JSON, of a project that installs packages.
+    pub manifest: Cow<'static, str>,
+    /// The fields of the manifest, one in the other, that name the folder of the packages.
+    pub chosen: Cow<'static, [Cow<'static, str>]>,
+    /// A variable that names this folder before the manifest does.
+    pub variable: Cow<'static, str>,
+    /// This folder if nothing names it. A name that is no full path starts at the folder of the manifest.
+    pub usual: Cow<'static, str>,
+    /// The place of the note in this folder.
     pub file: Cow<'static, str>,
     /// The field with the list of the packages.
     pub packages: Cow<'static, str>,
     /// The field of a package with its folder, from the folder of the file.
     pub folder: Cow<'static, str>,
+}
+
+impl InstallNote {
+    /// The folder in which the project in `project` gets its packages.
+    pub fn packages_of(&self, project: &Path) -> PathBuf {
+        let named = std::env::var_os(&*self.variable).filter(|folder| !folder.is_empty()).map(PathBuf::from);
+        let folder = named.or_else(|| {
+            let manifest: Value = super::read_json(&project.join(&*self.manifest))?;
+            let chosen = self.chosen.iter().try_fold(&manifest, |fields, name| fields.get(&**name));
+            chosen.and_then(Value::as_str).map(PathBuf::from)
+        });
+        absolute(&project.join(folder.unwrap_or_else(|| PathBuf::from(&*self.usual))))
+    }
 }
 
 /// The build files of one name pattern, such as `*.gradle.kts`, `Cargo.toml` or `.tool/settings.toml`. A `*`
@@ -257,13 +284,17 @@ pub struct BuildFiles {
     /// code of the repository for another language.
     #[serde(default)]
     pub not_in: Vec<String>,
+    /// How many folders deep a build file counts.
+    #[serde(default)]
+    pub depth: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installs: Option<InstallNote>,
 }
 
 impl BuildFiles {
+    /// The pattern of a provider that does not say which folders it reads.
     pub fn named(name: impl Into<String>) -> BuildFiles {
-        BuildFiles { name: name.into(), not_in: Vec::new(), installs: None }
+        BuildFiles { name: name.into(), not_in: SKIP.map(String::from).to_vec(), depth: DEPTH, installs: None }
     }
 
     /// The folder of the file, if the pattern names it, and the pattern of the file name.
@@ -275,6 +306,11 @@ impl BuildFiles {
         self.parts().0
     }
 
+    /// The pattern of the file name alone.
+    pub(super) fn file_name(&self) -> &str {
+        self.parts().1
+    }
+
     /// True for the pattern of a file name, or of one in a folder whose name starts with a dot. The walk
     /// for build files enters such a folder only if a pattern names it, and each other folder in any case.
     fn is_known(&self) -> bool {
@@ -282,14 +318,27 @@ impl BuildFiles {
         !name.is_empty() && !name.contains('/') && folder.is_none_or(|folder| folder.starts_with('.') && folder.chars().any(|c| c != '.'))
     }
 
+    /// True if a file in the folder `name` can count, which is `depth` folders below that of the repository.
+    pub(super) fn enters(&self, name: &str, depth: usize) -> bool {
+        depth <= self.depth && !name.starts_with('.') && !self.not_in.iter().any(|not_in| not_in == name)
+    }
+
+    /// True if the pattern names the file `name` in a folder with the name `folder`.
+    pub(super) fn names(&self, folder: Option<&str>, name: &str) -> bool {
+        let (wanted, pattern) = self.parts();
+        wanted.is_none_or(|wanted| folder == Some(wanted)) && glob(pattern.as_bytes(), name.as_bytes())
+    }
+
     /// `path` starts at the folder of the repository.
     pub(super) fn holds(&self, path: &str) -> bool {
-        let (wanted, pattern) = self.parts();
-        let mut folders = path.rsplit('/');
-        let name = folders.next().unwrap_or(path);
-        let mut folders = folders.peekable();
-        let is_in = wanted.is_none_or(|wanted| folders.peek() == Some(&wanted));
-        is_in && glob(pattern.as_bytes(), name.as_bytes()) && !folders.any(|folder| self.not_in.iter().any(|name| name == folder))
+        let mut folders: Vec<&str> = path.split('/').collect();
+        let name = folders.pop().unwrap_or(path);
+        if !self.names(folders.last().copied(), name) {
+            return false;
+        }
+        // The pattern names its own folder, so the rules for the other folders do not concern it.
+        folders.truncate(folders.len() - usize::from(self.folder().is_some()));
+        folders.iter().zip(1..).all(|(folder, depth)| self.enters(folder, depth))
     }
 }
 
@@ -503,7 +552,8 @@ pub async fn build_files(provider: &Program, call: &Call<'_>) -> Result<Vec<Buil
     // The patterns of a provider that comes with scratchcrew are fixed data, so no process starts.
     if let Program::BuiltIn(built_in) = provider {
         let not_in: Vec<String> = built_in.not_in.iter().map(|folder| (*folder).to_string()).collect();
-        return Ok(built_in.build_files.iter().map(|name| BuildFiles { name: (*name).to_string(), not_in: not_in.clone(), installs: built_in.installs.cloned() }).collect());
+        let of = |name: &&str| BuildFiles { name: (*name).to_string(), not_in: not_in.clone(), depth: built_in.depth, installs: built_in.installs.cloned() };
+        return Ok(built_in.build_files.iter().map(of).collect());
     }
     let text = run(provider, &["build-files".as_ref()], call, &[]).await?.text;
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(BuildFiles::named).filter(BuildFiles::is_known).collect())
@@ -529,7 +579,7 @@ pub fn is_build_file(patterns: &[BuildFiles], path: &str) -> bool {
     patterns.iter().any(|pattern| pattern.holds(path))
 }
 
-fn glob(pattern: &[u8], name: &[u8]) -> bool {
+pub(super) fn glob(pattern: &[u8], name: &[u8]) -> bool {
     match pattern.split_first() {
         None => name.is_empty(),
         Some((b'*', rest)) => (0..=name.len()).any(|at| name.get(at..).is_some_and(|tail| glob(rest, tail))),
@@ -578,7 +628,7 @@ mod tests {
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
         let found = super::parse(
-            &super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false, registry: None }),
+            &super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], depth: 4, installs: None, names_uses: false, registry: None }),
             &answer,
             &cache,
         )
@@ -671,12 +721,13 @@ mod tests {
             secrets: Vec::new(),
             allow_hosts: Vec::new(),
         };
-        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None, names_uses: false, registry: None };
+        let made_up =
+            super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], depth: 7, installs: None, names_uses: false, registry: None };
         assert_eq!(
             super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
-            ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], installs: None })
+            ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], depth: 7, installs: None })
         );
-        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None, names_uses: false, registry: None };
+        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], depth: 4, installs: None, names_uses: false, registry: None };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

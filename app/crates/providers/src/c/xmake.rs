@@ -150,6 +150,12 @@ pub(super) fn named(text: &str) -> Vec<String> {
     CALL.captures_iter(text).flat_map(|call| NAME.captures_iter(call.get(1).map_or("", |all| all.as_str())).map(|name| name_in(&name[1]).to_string()).collect::<Vec<_>>()).collect()
 }
 
+/// True if the build file `text` can ask for packages, also through a file that it includes and that has another name.
+pub(super) fn can_need(text: &str) -> bool {
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bincludes\b[^\n]*\.lua\b"#).expect("the pattern is valid"));
+    text.contains("add_requires") || OTHER.find_iter(text).any(|call| !call.as_str().contains(FILE))
+}
+
 /// The names of the packages that another one needs and that are not in the answer.
 fn absent(answer: &[Package]) -> BTreeSet<String> {
     let needed = answer.iter().filter(|package| !package.is_program()).flat_map(|package| package.deps.all()).map(|require| name_in(require));

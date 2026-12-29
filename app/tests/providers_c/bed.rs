@@ -246,7 +246,7 @@ echo "  * vcpkg-cmake:x64-linux@2024-04-23"
         );
     }
 
-    /// xmake with the package `fmt`, whose version is the content of the build file. It needs `zlib`, which only
+    /// xmake with the package `fmt`, whose version is in the build file. It needs `zlib`, which only
     /// the question in a script names. The packages that the user installed are in `user/packages`.
     pub(crate) fn xmake(&self) {
         self.script(
@@ -258,7 +258,7 @@ echo "$0 $1 $(basename "$PWD")" >> AT/calls
 echo "[info] of the build file"
 [ -s xmake.lua ] || exit 0
 [ "$1 $2" = "lua -c" ] && [ -e AT/other-xmake ] && { echo "error: cannot import module" >&2; exit 1; }
-version=$(cat xmake.lua)
+version=$(sed 's/.*fmt \([0-9.]*\).*/\1/' xmake.lua)
 mkdir -p build .xmake && touch build/new .xmake/new
 package() {
     folder="$XMAKE_PKG_INSTALLDIR/$2/$3/$4/a1"

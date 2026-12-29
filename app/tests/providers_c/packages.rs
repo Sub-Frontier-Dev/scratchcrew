@@ -45,7 +45,7 @@ fn a_package_of_conan_has_the_sources_of_the_recipe_of_its_work_tree() {
 fn a_library_of_the_system_never_stands_for_the_one_that_a_package_manager_names() {
     let include = "#include <zlib.h>\n#include <curl/curl.h>\n";
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
-    let cases: [Case; 8] = [
+    let cases: [Case; 10] = [
         ("a lock file of Conan", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n"), ("conan.lock", r#"{"requires": ["zlib/1.2.13#abc%1"]}"#)], &["zlib 1.2.13", CURL]),
         ("Conan before a build", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n")], &["dependencies unresolved", CURL]),
         ("a recipe of Conan", &[("conanfile.py", "class A:\n    def requirements(self):\n        self.requires('zlib/1.2.13')\n")], &["dependencies unresolved", CURL]),
@@ -57,6 +57,8 @@ fn a_library_of_the_system_never_stands_for_the_one_that_a_package_manager_names
         ),
         ("a manager for a part of the project", &[("CMakeLists.txt", "project(a)\n"), ("tools/vcpkg.json", r#"{"dependencies": ["zlib"]}"#)], &["dependencies unresolved", CURL]),
         ("xmake before a run", &[("xmake.lua", "add_requires(\"vcpkg::zlib 1.2.13\", {system = false})\n")], &["dependencies unresolved", CURL]),
+        ("xmake with a file of packages", &[("xmake.lua", "includes(\"packages.lua\")\n")], &["dependencies unresolved", CURL, ZLIB]),
+        ("xmake without packages", &[("xmake.lua", "includes('sub', \"lib/xmake.lua\")\ntarget('a')\n    add_files('src/*.cpp')\n")], &[CURL, ZLIB]),
         // The recipe only asks the system for the library.
         (
             "a library that Conan takes from the system",
@@ -206,7 +208,7 @@ fn a_package_of_xmake_is_missing_until_the_user_installs_it() {
     let bed = Bed::new();
     bed.xmake();
     for (tree, version) in [("one", "11.0"), ("two", "10.0")] {
-        bed.root.file(&format!("{tree}/xmake.lua"), version);
+        bed.root.file(&format!("{tree}/xmake.lua"), &format!("add_requires(\"fmt {version}\")\n"));
         bed.root.file(&format!("{tree}/a.cpp"), "#include <fmt.h>\n#include <zlib.h>\n");
     }
     let before = bed.of_tree("one", false);
@@ -237,7 +239,7 @@ fn a_package_of_xmake_is_missing_until_the_user_installs_it() {
     // A worker does not see the packages of the user. The index has those whose content the version fixes, and the
     // project itself defines `zlib`.
     std::fs::rename(bed.at("user"), bed.at("hidden")).unwrap();
-    bed.root.file("three/xmake.lua", "11.0");
+    bed.root.file("three/xmake.lua", "add_requires(\"fmt 11.0\")\n");
     bed.root.file("three/a.cpp", "");
     assert_eq!(names(&bed.of_tree("three", true)), ["fmt 11.0-signatures", GCC, "zlib 1.4"]);
     std::fs::rename(bed.at("hidden"), bed.at("user")).unwrap();
@@ -250,7 +252,7 @@ fn a_package_of_xmake_is_missing_until_the_user_installs_it() {
 fn xmake_names_each_package_although_one_of_its_answers_is_short_or_empty() {
     let bed = Bed::new();
     bed.xmake();
-    bed.root.file("project/xmake.lua", "11.0");
+    bed.root.file("project/xmake.lua", "add_requires(\"fmt 11.0\")\n");
     bed.root.file("other-xmake", "");
     let lines = bed.build();
     assert_eq!(one(&lines, "zlib")["version"], "unknown");
@@ -259,7 +261,7 @@ fn xmake_names_each_package_although_one_of_its_answers_is_short_or_empty() {
     assert!(!names(&bed.build()).iter().any(|name| name.starts_with("fmt") || name.starts_with("dependencies")));
     // The first tool in the list builds a project with the files of two.
     bed.cmake();
-    bed.root.file("project/xmake.lua", "11.0");
+    bed.root.file("project/xmake.lua", "add_requires(\"fmt 11.0\")\n");
     bed.root.file("project/CMakeLists.txt", "");
     bed.calls();
     bed.build();
@@ -270,7 +272,7 @@ fn xmake_names_each_package_although_one_of_its_answers_is_short_or_empty() {
 fn a_compile_database_names_the_packages_of_xmake_and_says_that_others_are_not_known() {
     let bed = Bed::new();
     bed.xmake();
-    bed.root.file("project/xmake.lua", "11.0");
+    bed.root.file("project/xmake.lua", "add_requires(\"fmt 11.0\")\n");
     bed.install("f/fmt/v11.0/a1", "fmt.h");
     let folder = |path: &str| bed.at(path).display().to_string();
     let of_fmt = format!("g++ -I{}", folder("user/packages/f/fmt/v11.0/a1/include"));

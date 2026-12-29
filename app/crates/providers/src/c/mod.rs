@@ -107,6 +107,15 @@ struct Project {
 }
 
 impl Project {
+    fn can_need_of_xmake(&self) -> Result<bool> {
+        for path in self.build_files.iter().filter(|path| files::name(path) == xmake::FILE) {
+            if xmake::can_need(&files::text(path)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// None for a project in another language: it has no build file of C or C++, or no code.
     fn of(tree: &Path) -> Result<Option<Project>> {
         let found = files::of_project_and_builds(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == cmake::CACHE, &STATES)?;
@@ -263,7 +272,7 @@ impl Seen {
             (None, None)
                 if !calls.is_empty()
                     || external::has_downloads(&cmake)
-                    || build::is_of_xmake(&self.project)
+                    || build::is_of_xmake(&self.project) && self.project.can_need_of_xmake()?
                     || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty()
                     || self.system()?.is_unnamed =>
             {

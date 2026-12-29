@@ -7,6 +7,7 @@ mod gem;
 mod installed;
 mod lock;
 mod private;
+mod rbs;
 mod remote;
 mod signatures;
 
@@ -335,9 +336,11 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
         Choice::Found(ruby) => {
             let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
             let core = part_of_ruby("core", &ruby.label());
+            let mut unreadable = None;
             let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
                 (Some((signatures, mark)), _) => {
                     let version = mark.map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
+                    unreadable = Some(signatures.unreadable()?).filter(|files| !files.is_empty());
                     Library { fetch: Some(signatures.key()?), version, ..core }
                 }
                 (None, Some(_)) => {
@@ -346,7 +349,10 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
                 }
                 (None, None) => Library { missing: Some(format!("no signatures are known for Ruby {}", ruby.version)), ..core },
             };
-            Ok(vec![standard, core])
+            // The rest of the signatures is there, so these files are an entry of their own.
+            let partly =
+                unreadable.map(|files| Library { missing: Some(format!("cannot read these files: {}", files.join(", and "))), ..part_of_ruby("signatures", &ruby.label()) });
+            Ok([standard, core].into_iter().chain(partly).collect())
         }
     }
 }

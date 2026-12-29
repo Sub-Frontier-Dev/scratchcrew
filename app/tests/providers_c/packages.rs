@@ -44,7 +44,8 @@ fn a_package_of_conan_has_the_sources_of_the_recipe_of_its_work_tree() {
 #[test]
 fn a_library_of_the_system_never_stands_for_the_one_that_a_package_manager_names() {
     let include = "#include <zlib.h>\n#include <curl/curl.h>\n";
-    let cases: [(&str, &[(&str, &str)], &[&str]); 8] = [
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+    let cases: [Case; 8] = [
         ("a lock file of Conan", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n"), ("conan.lock", r#"{"requires": ["zlib/1.2.13#abc%1"]}"#)], &["zlib 1.2.13", CURL]),
         ("Conan before a build", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n")], &["dependencies unresolved", CURL]),
         ("a recipe of Conan", &[("conanfile.py", "class A:\n    def requirements(self):\n        self.requires('zlib/1.2.13')\n")], &["dependencies unresolved", CURL]),

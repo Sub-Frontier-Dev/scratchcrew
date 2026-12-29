@@ -4,6 +4,7 @@
 
 mod build;
 mod caches;
+pub(crate) mod code;
 mod installed;
 mod locks;
 

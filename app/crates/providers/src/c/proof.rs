@@ -11,6 +11,7 @@ use regex::Regex;
 
 use super::{has_name, sources};
 use crate::files;
+use crate::python::code::{Part, parts};
 
 /// The build files of Make. One with the ending `mk` is a part of another one, or stands alone as on Android.
 const MAKE: [&str; 4] = ["Makefile", "makefile", "GNUmakefile", "*.mk"];
@@ -55,8 +56,10 @@ fn builds_c(path: &Path) -> Result<bool> {
 /// SCons has a function for each kind of result. The function for Java, for one, has another name.
 fn of_scons(text: &str) -> bool {
     static BUILDER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^[^#\n]*\b(?:Program|(?:Static|Shared)?Library|LoadableModule|(?:Static|Shared)?Object)\s*\(").expect("the pattern is valid"));
-    BUILDER.is_match(text)
+        LazyLock::new(|| Regex::new(r"\b(?:Program|(?:Static|Shared)?Library|LoadableModule|(?:Static|Shared)?Object)\s*\(").expect("the pattern is valid"));
+    // A text stays apart from the code around it.
+    let code: String = parts(text).iter().map(|part| if let Part::Code(code) = part { code } else { "''" }).collect();
+    BUILDER.is_match(&code)
 }
 
 /// A file with this ending can also be one of ProGuard, Prolog or IDL. A program in Python has one for its translations.
@@ -305,6 +308,8 @@ mod tests {
             ("SConstruct", "Program(\"a.c\")\n", &[C], true),
             ("SConscript", "env.SharedLibrary('x', Glob('*.c'))\n", &[C], true),
             ("SConstruct", "SConscript('src/SConscript')\n# Program('a.c')\nJava('classes', 'src')\n", &[C], false),
+            ("SConstruct", "\"\"\"Program('a.c')\"\"\"\nprint('Library(1)')\nJava('classes', 'src')\n", &[C], false),
+            ("SConstruct", "print('# built by') or Program('a.c')\n", &[C], true),
             // qmake, and other files with its ending.
             ("shop.pro", "SOURCES += \\\n  a.cpp\n", &["a.cpp"], true),
             ("shop.pro", "TEMPLATE = app\ninclude(a.pri)\n", &["a.cpp"], true),

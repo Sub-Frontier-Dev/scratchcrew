@@ -15,6 +15,7 @@ use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::packages::{Packages, Run};
 use super::{Project, conan_home, logins};
+use crate::python::code::{Part, parts};
 use crate::{files, is_word, set, tool};
 
 /// The files that name the packages of a project, the one that Conan takes first at the front.
@@ -115,12 +116,29 @@ pub(super) fn named(path: &Path) -> Result<Vec<String>> {
     Ok([requires, build_requires, python_requires].concat())
 }
 
-/// The packages in the text of a file for Conan, such as `fmt/11.0`, and the name of the project itself. Not each
-/// text with a slash is a package.
-pub(super) fn references(text: &str) -> Vec<String> {
-    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)(?:^[ \t]*|["'])(\w[\w.+-]*)/[^\s"'/]"#).expect("the pattern is valid"));
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^\s*name\s*=\s*["']([^"']+)["']"#).expect("the pattern is valid"));
-    REFERENCE.captures_iter(text).chain(NAME.captures_iter(text)).map(|found| found[1].to_string()).collect()
+/// The packages in a recipe or a list of Conan, such as `fmt/11.0`, and the name of the project itself. Not each text
+/// with a slash is a package.
+pub(super) fn references(path: &Path) -> Result<Vec<String>> {
+    let text = files::text(path)?;
+    if path.extension().is_none_or(|end| end != "py") {
+        return Ok(text.lines().filter_map(package_in).collect());
+    }
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*name\s*=\s*$").expect("the pattern is valid"));
+    let mut found = Vec::new();
+    let mut is_name = false;
+    for part in parts(&text) {
+        match part {
+            Part::Code(code) => is_name = NAME.find_iter(code).any(|found| found.end() == code.len()),
+            Part::Text(text) => found.extend(if is_name { Some(text.to_string()) } else { package_in(text) }),
+        }
+    }
+    Ok(found)
+}
+
+/// The name of the package at the start of `text`.
+fn package_in(text: &str) -> Option<String> {
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^[ \t]*(\w[\w.+-]*)/[^\s"'/]"#).expect("the pattern is valid"));
+    Some(REFERENCE.captures(text)?.get(1)?.as_str().to_string())
 }
 
 /// The folder in which the user has the packages that are built.
@@ -328,7 +346,7 @@ pub(super) fn locked(project: &Project) -> Result<Vec<Fetched>> {
 pub(super) fn installed(folder: &Path, project: &Project) -> Vec<Fetched> {
     static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"set\((\w+)_PACKAGE_FOLDER_\w+\s+"([^"]+)"\)"#).expect("the pattern is valid"));
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"set\(PACKAGE_VERSION\s+"([^"]+)"\)"#).expect("the pattern is valid"));
-    let named = file(project).and_then(|path| files::text(path).ok()).unwrap_or_default();
+    let named = file(project).and_then(|path| references(path).ok()).unwrap_or_default();
     let library = |path: PathBuf| {
         let text = files::text(&path).ok()?;
         let found = PACKAGE.captures(&text)?;
@@ -341,7 +359,7 @@ pub(super) fn installed(folder: &Path, project: &Project) -> Vec<Fetched> {
         let version = versions.first()?;
         let versions = files::text(version).ok()?;
         let source = PathBuf::from(&found[2]).join("include");
-        let direct = named.contains(&format!("{}/", &found[1]));
+        let direct = named.iter().any(|name| *name == found[1]);
         source.is_dir().then(|| Fetched {
             name: found[1].into(),
             version: VERSION.captures(&versions).map_or_else(String::new, |found| found[1].into()),
@@ -355,4 +373,22 @@ pub(super) fn installed(folder: &Path, project: &Project) -> Vec<Fetched> {
         })
     };
     files::entries(folder, |name| name.ends_with("-data.cmake")).into_iter().filter_map(library).filter(|library| !library.version.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_or_a_text_of_a_recipe_names_no_package() {
+        let root = scratchcrew_testing::Folder::new("c-recipe");
+        for (file, text, wanted) in [
+            ("conanfile.py", "class A:\n    name = \"shop\"\n    requires = 'fmt/11.0', \"zlib/[>=1.2]\"\n", &["shop", "fmt", "zlib"][..]),
+            ("conanfile.py", "# name = 'old'\n    # self.requires(\"zlib/1.3\")\n    self.requires(\"fmt/11\") # \"new/1\"\n", &["fmt"]),
+            ("conanfile.py", "\"\"\"\nself.requires(\"zlib/1.3\")\n\"\"\"\ndescription = 'as in requires(\"old/1\")'\n", &[]),
+            ("conanfile.txt", "[requires]\nfmt/11.0#abc\n# zlib/1.3 \"old/1\"\n  bzip2/1.0 # new\n", &["fmt", "bzip2"]),
+        ] {
+            assert_eq!(references(&root.file(file, text)).unwrap(), wanted, "{text}");
+        }
+    }
 }

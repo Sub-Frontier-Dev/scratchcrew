@@ -67,7 +67,7 @@ pub(super) fn named(project: &Project) -> Result<Vec<String>> {
             vcpkg::MANIFEST => vcpkg::named(path),
             conan::LOCK => conan::named(path).inspect_err(|e| eprintln!("{e:#}")).unwrap_or_default(),
             xmake::FILE => xmake::named(&files::text(path)?),
-            name if name.starts_with("conanfile.") => conan::references(&files::text(path)?),
+            name if name.starts_with("conanfile.") => conan::references(path)?,
             _ => Vec::new(),
         });
     }

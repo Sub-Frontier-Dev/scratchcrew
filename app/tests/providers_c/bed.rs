@@ -135,25 +135,29 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
     mkdir -p "$4/_deps/$name-src" "$4/CMakeFiles/fc-stamp/$name"
     if [ -d "$2/vendor" ]; then
         # CMake does not unpack an archive again that changed at the same path.
-        [ -e "$4/CMakeFiles/fc-stamp/$name/done" ] || cp "$2/vendor/"* "$4/_deps/$name-src"
-        touch "$4/CMakeFiles/fc-stamp/$name/done"
+        [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || cp "$2/vendor/"* "$4/_deps/$name-src"
+        touch "$4/CMakeFiles/fc-stamp/$name/$name-patch"
     else
         cp "$2/CMakeLists.txt" "$4/_deps/$name-src/fmt.h"
         patch=
         if grep -q PATCH "$2/CMakeLists.txt"; then
             patch="patch;-i;$2/fixes/a.patch"
             # CMake does not patch again if the patch changed, and sources that have the patch refuse it.
-            if [ ! -e "$4/CMakeFiles/fc-stamp/$name/done" ]; then
+            if [ ! -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ]; then
                 cat "$2/fixes/a.patch" > "$4/_deps/$name-src/patched.h" 2> /dev/null
             fi
-            touch "$4/CMakeFiles/fc-stamp/$name/done"
+            touch "$4/CMakeFiles/fc-stamp/$name/$name-patch"
         fi
         echo "command=$patch" > "$4/CMakeFiles/fc-stamp/$name/$name-patch-info.txt"
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
         [ -e AT/archive ] && echo "url(s)='file://AT/archive'" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
+    [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || touch "$4/CMakeFiles/fc-stamp/$name/$name-patch"
+    # The step of the patch failed.
+    [ "$name" = half ] && rm "$4/CMakeFiles/fc-stamp/$name/$name-patch"
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
 done
+[ -e AT/late ] && { echo "CMake Error: no package NoSuchThing"; exit 1; }
 cat > "$4/compile_commands.json" <<'END'
 ENTRY
 END

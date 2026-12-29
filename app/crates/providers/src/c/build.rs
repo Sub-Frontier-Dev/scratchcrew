@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use super::Project;
@@ -305,27 +305,23 @@ impl Build<'_> {
             Some(tool) => {
                 tool.run(self.at, self.folder, &Downloads { closed: self.closed, changed: stale, patched: cmake::patched(&self.project.cmake_texts()?.cmake) }, &packages)
             }
-            None => Ok(Facts { tree: self.at.tree.clone(), ..Facts::default() }),
+            None => Ok(Ran { facts: Facts { tree: self.at.tree.clone(), ..Facts::default() }, problem: None }),
         };
+        let failed = |problem| format!("the build failed: {}", build_failure::told(&problem, self.folder));
         let facts = match built {
-            Ok(facts) => facts.with(packages),
-            Err(problem) => {
-                let why = format!("the build failed: {}", build_failure::told(&problem, self.folder));
-                if !packages::has_manager(self.project) {
-                    return Ok((None, Some(why)));
-                }
-                self.without_tool(why, known, packages)?
-            }
+            Ok(Ran { facts, problem: None }) => facts.with(packages),
+            Ok(Ran { facts, problem: Some(problem) }) => self.after_failure(failed(problem), facts, known, packages)?,
+            Err(problem) if packages::has_manager(self.project) => self.after_failure(failed(problem), Facts::default(), known, packages)?,
+            Err(problem) => return Ok((None, Some(failed(problem)))),
         };
         let why = facts.gap.as_ref().map(|(why, _)| why.clone());
         Ok((Some(facts), why))
     }
 
     /// What is known although the build tool failed with `why`: the packages, and the downloads up to the failure.
-    fn without_tool(&self, why: String, known: Option<&Facts>, packages: Packages) -> Result<Facts> {
-        let build = self.place()?.join(BUILD);
+    fn after_failure(&self, why: String, now: Facts, known: Option<&Facts>, packages: Packages) -> Result<Facts> {
+        let now = now.fetched;
         let before = known.iter().flat_map(|facts| &facts.fetched).filter(|library| !library.is_package).cloned().collect::<Vec<_>>();
-        let now = Facts::fetched_by(&build, self.project)?;
         let is_new = |library: &Fetched| !now.iter().any(|other| other.name == library.name);
         let before: Vec<Fetched> = before.into_iter().filter(is_new).collect();
         let can_download = !cmake::declared(&self.project.cmake_texts()?.cmake).is_empty() || !self.project.wraps.is_empty();
@@ -392,6 +388,12 @@ struct Downloads<'a> {
     patched: Vec<String>,
 }
 
+/// What a run of a build tool gave. With a `problem`, these are the downloads before it.
+struct Ran {
+    facts: Facts,
+    problem: Option<anyhow::Error>,
+}
+
 /// A build tool with the folder of its first build file.
 struct Tool {
     kind: Kind,
@@ -413,12 +415,15 @@ impl Tool {
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, folder: &Path, downloads: &Downloads, packages: &Packages) -> Result<Facts> {
+    fn run(&self, at: &Place, folder: &Path, downloads: &Downloads, packages: &Packages) -> Result<Ran> {
         let own = folder_of(&at.tree, &at.state)?;
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
-            Kind::Xmake => return Ok(Facts { tree: at.tree.clone(), ..Facts::default() }.with(self.xmake(at, folder, downloads.closed)?)),
+            Kind::Xmake => {
+                let facts = Facts { tree: at.tree.clone(), ..Facts::default() }.with(self.xmake(at, folder, downloads.closed)?);
+                return Ok(Ran { facts, problem: None });
+            }
             Kind::CMake => (self.folder.clone(), self.cmake(&build, downloads)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, downloads.closed, packages.unbuilt.is_some())?,
         };
@@ -431,26 +436,36 @@ impl Tool {
         let lines = tool::lines(&done);
         // Without the packages, only the step after the downloads fails.
         let has_downloads = packages.unbuilt.is_some() && lines.iter().any(|line| line.contains(cmake::CONFIGURED));
-        if !done.status.success() && !has_downloads {
-            let marks: &[&str] = if self.kind == Kind::Meson { &["ERROR:"] } else { &["CMake Error", "error:"] };
-            bail!("{}", tool::reason(&lines, marks, 8));
+        let marks: &[&str] = if self.kind == Kind::Meson { &["ERROR:"] } else { &["CMake Error", "error:"] };
+        let problem = (!done.status.success() && !has_downloads).then(|| anyhow!(tool::reason(&lines, marks, 8)));
+        // A tool that somebody stopped did not clean up a half download.
+        if let Some(problem) = problem.as_ref().filter(|_| done.status.code().is_none()) {
+            bail!("{problem}");
         }
         let mut project = Project::of(&folder)?.unwrap_or_default();
         project.tree.clone_from(&at.tree);
         if self.kind == Kind::Meson {
             project.wraps = files::entries(&folder.join(SUBPROJECTS), |name| name.ends_with(".wrap"));
         }
+        let mut facts = match &problem {
+            Some(_) => Facts { fetched: Facts::fetched_by(&build, &project)?, ..Facts::default() },
+            None => Tool::configured(&build, &project)?,
+        };
+        // The folder of a wrap can lie in the project itself, and Meson then downloads nothing.
+        for library in &mut facts.fetched {
+            library.source = library.source.canonicalize().ok().filter(|real| real.starts_with(&at.tree)).unwrap_or_else(|| library.source.clone());
+        }
+        Ok(Ran { facts, problem })
+    }
+
+    /// The answer of the build folder `build` in which the project is configured.
+    fn configured(build: &Path, project: &Project) -> Result<Facts> {
         let database = build.join(database::NAME);
         // A project that compiles nothing, such as one of headers only, has no database.
         if !database.is_file() {
             std::fs::write(&database, "[]").with_context(|| format!("cannot write {}", database.display()))?;
         }
-        let mut facts = Facts::read(&database, std::slice::from_ref(&build), &project)?;
-        // The folder of a wrap can lie in the project itself, and Meson then downloads nothing.
-        for library in &mut facts.fetched {
-            library.source = library.source.canonicalize().ok().filter(|real| real.starts_with(&at.tree)).unwrap_or_else(|| library.source.clone());
-        }
-        Ok(facts)
+        Facts::read(&database, &[build.to_path_buf()], project)
     }
 
     /// The packages that xmake names for the project in `folder`.

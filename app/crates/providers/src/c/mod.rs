@@ -207,7 +207,7 @@ impl Seen {
         // The build uses its own package, although nobody installed it yet.
         let missing: Vec<String> = self.fetched()?.into_iter().filter(|library| library.missing.is_some()).map(|library| library.name).collect();
         found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| missing.contains(name)));
-        if self.facts.is_none() {
+        if self.is_incomplete() {
             // The build downloads its own version of such a library.
             let calls = cmake::declared(&self.project.cmake_texts()?.cmake);
             found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| cmake::names(call, name))));
@@ -221,11 +221,22 @@ impl Seen {
         let without_build = || Ok::<_, anyhow::Error>(packages::joined(conan::locked(&self.project)?, vcpkg::installed(&self.project.tree.join(vcpkg::INSTALLED), &self.project)));
         let mut found = self.facts.as_ref().map_or_else(without_build, |facts| Ok(facts.fetched.clone()))?;
         for library in wraps::of_meson(&self.project.wraps, &self.project.tree)? {
-            if !found.iter().any(|known| known.name == library.name) && (self.facts.is_none() || library.source.is_dir()) {
-                found.push(library);
+            if !found.iter().any(|known| known.name == library.name) && (self.is_incomplete() || library.source.is_dir()) {
+                // Another build would fail in the same way.
+                let missing = (self.failed() && !library.source.is_dir()).then(|| "the build failed before it had this library".to_string());
+                found.push(fetched::Fetched { missing, ..library });
             }
         }
         Ok(found)
+    }
+
+    fn failed(&self) -> bool {
+        self.failure.is_some() || self.facts.as_ref().is_some_and(|facts| facts.gap.is_some())
+    }
+
+    /// True if the build can use more libraries than it named.
+    fn is_incomplete(&self) -> bool {
+        self.facts.is_none() || self.failed()
     }
 
     /// Why the list can lack libraries that the build downloads.

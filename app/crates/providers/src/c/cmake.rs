@@ -78,6 +78,12 @@ impl Notes {
         if source.join(".git").exists() { self.value("-gitinfo.txt", "repository") } else { self.value("-urlinfo.txt", "url(s)") }
     }
 
+    /// The empty file that CMake leaves when it ended the step of the patch, which also a download without a patch
+    /// has. Without it, the sources are not complete.
+    fn patched(&self) -> Option<PathBuf> {
+        ["-patch", "patch.stamp"].iter().find_map(|ending| self.file(ending))
+    }
+
     /// The archive on this computer that the download comes from, if it has no address on the web.
     fn archive(&self) -> Option<PathBuf> {
         let from = self.value("-urlinfo.txt", "url(s)").filter(|from| address(from).is_none())?;
@@ -99,11 +105,11 @@ impl Notes {
         named(self.archive()).without(tree, made)
     }
 
-    /// The inputs with the state that they had for the download. CMake leaves an empty file when it ended the
-    /// step of the patch. An input that changed after that gives sources that are not those of now.
+    /// The inputs with the state that they had for the download. An input that changed after the step of the patch
+    /// gives sources that are not those of now.
     fn inputs_of_download(&self, tree: &Path) -> Inputs {
         let inputs = self.inputs(tree);
-        let ended = self.file("-patch").and_then(|file| file.metadata().ok()?.modified().ok());
+        let ended = self.patched().and_then(|file| file.metadata().ok()?.modified().ok());
         if ended.is_some_and(|ended| inputs.last_change(tree) > Some(ended)) { inputs.of_before() } else { inputs }
     }
 }
@@ -197,6 +203,9 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
     let mut found = Vec::new();
     for Used { name, source, version, is_given } in used(&settings, &bases, &notes) {
         let notes = notes.iter().find(|notes| notes.name.eq_ignore_ascii_case(&name));
+        if notes.is_some_and(|notes| !is_given && notes.patched().is_none()) {
+            continue;
+        }
         // A download that CPM has in its cache leaves no notes in this build folder.
         let call = declared.iter().find(|call| names(call, &name));
         let of_call = || call.and_then(|call| call.split(|c: char| c.is_whitespace() || c == '"').find_map(address)).filter(|url| !url.contains("${"));
@@ -371,7 +380,9 @@ mod tests {
         root.file("_deps/fmt-src/include/fmt/core.h", "");
         root.file("_deps/fmt-src/.git/HEAD", COMMIT);
         root.file("CMakeFiles/fc-stamp/fmt/fmt-gitinfo.txt", "method=git\nrepository=https://github.com/fmtlib/fmt.git\n");
+        root.file("CMakeFiles/fc-stamp/fmt/patch.stamp", "");
         root.file("_deps/json-src/json.hpp", "");
+        root.file("_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-patch", "");
         root.file(
             "_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-urlinfo.txt",
             "url(s)='https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz;https://mirror.example/x'\n",
@@ -407,6 +418,7 @@ mod tests {
         for (at, (address, head, patch, cmake, is_fixed)) in cases.into_iter().enumerate() {
             root.file(&format!("{at}/_deps/fmt-src/fmt.h"), "");
             root.file(&format!("{at}/CMakeCache.txt"), "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+            root.file(&format!("{at}/CMakeFiles/fc-stamp/fmt/fmt-patch"), "");
             let kind = if head.is_empty() { "url" } else { "git" };
             root.file(&format!("{at}/CMakeFiles/fc-stamp/fmt/fmt-{kind}info.txt"), address);
             if !head.is_empty() {
@@ -466,7 +478,10 @@ mod tests {
             }
             root.file("build/CMakeCache.txt", &cache);
             root.file(&format!("{source}/fmt.h"), "");
-            notes.iter().for_each(|(path, text)| drop(root.file(path, text)));
+            for (path, text) in &notes {
+                root.file(path, text);
+                root.file(&path.replace("gitinfo.txt", "patch").replace("urlinfo.txt", "patch"), "");
+            }
             if notes.iter().any(|(path, _)| path.contains("gitinfo")) {
                 root.file(&format!("{source}/.git/HEAD"), COMMIT);
             }

@@ -17,6 +17,7 @@ fn a_build_folder_names_the_compiler_the_folders_and_the_downloaded_libraries() 
     bed.root.file("project/build/_deps/curl-src/tests/a.c", "");
     bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_CURL:PATH=\n");
     bed.root.file("project/build/CMakeFiles/fc-stamp/curl/curl-urlinfo.txt", "url(s)=https://github.com/curl/curl/releases/download/curl-8_1_0/curl-8.1.0.tar.gz\n");
+    bed.root.file("project/build/CMakeFiles/fc-stamp/curl/curl-patch", "");
     bed.database("project/build", "ccache clang++ -I_deps/curl-src/include -c ../src/main.cpp");
     let lines = bed.list();
     assert_eq!(names(&lines), ["curl/curl 8.1.0", "std clang-19.1.7", ZLIB], "glib is in no folder of the build");
@@ -61,11 +62,12 @@ fn cmake_runs_only_in_a_build_outside_the_project_and_once_for_the_same_build_fi
     for lines in [bed.build(), bed.list()] {
         assert_eq!((names(&lines), runs()), (known.map(String::from).to_vec(), 0));
     }
-    // A build that fails keeps the last answer and does not run again at once.
+    // A build that fails keeps the last answer with the reason beside it, and does not run again at once.
     bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt GIT_TAG 2)\n");
     bed.root.file("broken", "");
+    let after = [&["dependencies unresolved"], &known[..]].concat();
     for expected in [1, 0] {
-        assert_eq!((names(&bed.build()), runs()), (known.map(String::from).to_vec(), expected));
+        assert_eq!((names(&bed.build()), runs()), (after.iter().map(|name| name.to_string()).collect(), expected));
     }
 }
 
@@ -94,6 +96,37 @@ fn a_failed_first_build_is_an_entry_with_its_reason() {
     let why = one(&lines, "dependencies")["missing"].as_str().unwrap();
     assert!(why.contains("the build failed: CMake Error at CMakeLists.txt:1"), "{why}");
     assert!(names(&lines).contains(&GCC.into()));
+}
+
+#[test]
+fn a_build_that_fails_late_keeps_the_complete_downloads_and_says_why_others_are_missing() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.file("late", "");
+    bed.root.file("usr/lib/pkgconfig/half.pc", &format!("prefix={}/usr\nVersion: 9\nCflags: -I${{prefix}}/include\n", bed.root.0.display()));
+    bed.root.file("usr/include/half.h", "");
+    bed.root.file("project/src/main.cpp", "#include <fmt.h>\n#include <half.h>\n");
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\nFetchContent_Declare(half)\nfind_package(NoSuchThing REQUIRED)\n");
+    for lines in [bed.build(), bed.list()] {
+        assert_eq!(names(&lines), ["dependencies unresolved", "fmt 9.1.0", GCC], "neither the half download nor the library of the system in its place");
+        assert!(one(&lines, "fmt")["source"].is_string());
+        assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("no package NoSuchThing"), "{lines:?}");
+    }
+    // Meson has one library, and another one fails.
+    let bed = Bed::new();
+    bed.root.program("bin/meson", "#!/bin/sh\nmkdir -p \"$3/subprojects/fmt-9.1.0\"\necho 'ERROR: Dependency \"NoSuchThing\" not found'\nexit 1\n");
+    bed.root.file("project/meson.build", "project('shop', 'cpp')\n");
+    for name in ["fmt", "json"] {
+        bed.root.file(
+            &format!("project/subprojects/{name}.wrap"),
+            &format!("[wrap-file]\ndirectory = {name}-9.1.0\nsource_url = https://github.com/shop/{name}/archive/9.1.0.tar.gz\n"),
+        );
+    }
+    for lines in [bed.build(), bed.list()] {
+        assert!(one(&lines, "shop/fmt")["source"].is_string() && one(&lines, "dependencies")["missing"].as_str().unwrap().contains("NoSuchThing"), "{lines:?}");
+        let json = one(&lines, "shop/json");
+        assert!(json["missing"].as_str().unwrap().contains("the build failed before") && json["download"].is_null(), "another build does not help: {json}");
+    }
 }
 
 #[test]

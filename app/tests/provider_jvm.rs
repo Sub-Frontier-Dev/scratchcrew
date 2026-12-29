@@ -409,7 +409,7 @@ fn a_server_without_an_answer_takes_only_its_own_libraries() {
     let node = |name: &str| json!({"groupId": "io.demo", "artifactId": name, "version": "1.0", "type": "jar", "scope": "compile", "classifier": "", "optional": "false"});
     let of_gradle = |first: &str, status: u8| {
         format!(
-            "case \"$*\" in *-Dscratchcrew.silent=corp.example*) printf 'SCRATCHCREW-LIB\\tio.demo\\tone\\t1.0\\tdirect\\t%s\\t\\n' \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\"\n\
+            "case \"$*\" in *-Dscratchcrew.silent=corp.example:443*) printf 'SCRATCHCREW-LIB\\tio.demo\\tone\\t1.0\\tdirect\\t%s\\t\\n' \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\"\n\
             printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\ttwo\\t1.0\\tdirect\\tabsent\\tCould not find io.demo:two:1.0.\\n';;\n*) printf '{first}'; exit {status};; esac\n"
         )
     };

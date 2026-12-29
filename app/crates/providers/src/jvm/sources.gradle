@@ -22,10 +22,11 @@ def places = { containers ->
 }
 
 // The servers that gave the last run no answer. Gradle asks the next repository for a library only if the
-// one before it answers.
+// one before it answers. One host can have several servers, so the port counts too.
 def silent = (System.getProperty("scratchcrew.silent") ?: "").split(",").findAll { it }
+def serverOf = { url -> url?.host == null ? null : "${url.host}:${url.port < 0 ? (url.scheme == "https" ? 443 : 80) : url.port}".toString().toLowerCase() }
 def leave = { repositories ->
-    repositories.all { if (it.hasProperty("url") && silent.contains(it.url?.host)) it.content { content -> content.excludeGroupByRegex(".*") } }
+    repositories.all { if (it.hasProperty("url") && silent.contains(serverOf(it.url))) it.content { content -> content.excludeGroupByRegex(".*") } }
 }
 if (silent) {
     settingsEvaluated { settings ->

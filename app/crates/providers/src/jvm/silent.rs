@@ -15,12 +15,12 @@ use super::maven::is_public_repository;
 /// How `sources.gradle` starts a line about such a server: its address and the reason follow.
 const SILENT: &str = "SCRATCHCREW-SILENT\t";
 
-/// For each host the address of the server without its path, and the reason.
+/// For each server, as `host:port`, the address of the server without its path, and the reason.
 #[derive(Debug, Default)]
 pub(super) struct Silent(BTreeMap<String, String>);
 
 impl Silent {
-    pub(super) fn hosts(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn servers(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
 
@@ -30,10 +30,12 @@ impl Silent {
     }
 
     /// The options for a Maven that asks only these hosts, and none that gave no answer. Such a server fails the
-    /// whole build, but one that Maven does not ask only lacks its own libraries.
+    /// whole build, but one that Maven does not ask only lacks its own libraries. The option of Maven knows no port,
+    /// so it leaves out each server of the same host.
     pub(super) fn options_of_maven(&self, asked: &BTreeSet<String>) -> Vec<String> {
-        let hosts: Vec<&str> = asked.iter().map(String::as_str).filter(|host| !self.0.contains_key(*host)).collect();
-        vec!["-o".into(), "-Daether.offline.protocols=file".into(), format!("-Daether.offline.hosts={}", hosts.join(","))]
+        let silent: BTreeSet<&str> = self.servers().map(host_of).collect();
+        let hosts: BTreeSet<&str> = asked.iter().map(|server| host_of(server)).filter(|host| !silent.contains(host)).collect();
+        vec!["-o".into(), "-Daether.offline.protocols=file".into(), format!("-Daether.offline.hosts={}", Vec::from_iter(hosts).join(","))]
     }
 
     /// Adds the servers that the output of a build names. True if one of them is new.
@@ -53,8 +55,8 @@ impl Silent {
 
     /// `server` is the address, or the name of the server with its address.
     fn add(&mut self, server: &str, address: &str, cause: &str) {
-        if let Some(host) = host(address) {
-            self.0.entry(host).or_insert_with(|| no_file(server, cause));
+        if let Some(server_of) = server_of(address) {
+            self.0.entry(server_of).or_insert_with(|| no_file(server, cause));
         }
     }
 
@@ -83,8 +85,14 @@ impl Silent {
     }
 }
 
-pub(super) fn host(address: &str) -> Option<String> {
-    Url::parse(address).ok()?.host_str().map(String::from)
+/// The server of an address as `host:port`. One host can have several, such as a proxy beside the server of a team.
+pub(super) fn server_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?))
+}
+
+fn host_of(server: &str) -> &str {
+    server.rsplit_once(':').map_or(server, |(host, _)| host)
 }
 
 pub(super) fn no_file(server: &str, cause: &str) -> String {
@@ -132,4 +140,27 @@ pub(super) fn run_without(offline: bool, mut run: impl FnMut(&Silent) -> Result<
         runs.truncate(1);
     }
     Ok((runs, silent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_counts_by_its_host_and_its_port() {
+        for (address, server) in [
+            ("https://Corp.example/m2", Some("corp.example:443")),
+            ("http://corp.example/m2", Some("corp.example:80")),
+            ("http://me:word@corp.example:8081/m2?t=1", Some("corp.example:8081")),
+            ("http://[::1]:8081/m2", Some("[::1]:8081")),
+            ("file:///m2", None),
+        ] {
+            assert_eq!(server_of(address).as_deref(), server, "{address}");
+        }
+        let mut silent = Silent::default();
+        silent.add("http://corp.example:8081/x", "http://corp.example:8081/x", "refused");
+        assert_eq!(silent.servers().collect::<Vec<_>>(), ["corp.example:8081"]);
+        let asked = ["corp.example:8082", "other.example:80", "other.example:443"].map(String::from).into();
+        assert_eq!(silent.options_of_maven(&asked).last().unwrap(), "-Daether.offline.hosts=other.example");
+    }
 }

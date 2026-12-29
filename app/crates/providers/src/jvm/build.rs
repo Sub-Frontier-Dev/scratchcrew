@@ -407,8 +407,8 @@ fn gradle(runner: &Runner, state: &Path, offline: bool) -> Result<Build> {
         arguments.push("--offline".into());
     }
     let (runs, _) = silent::run_without(offline, |silent| {
-        let hosts = silent.hosts().collect::<Vec<_>>().join(",");
-        let without = (!hosts.is_empty()).then(|| format!("-Dscratchcrew.silent={hosts}"));
+        let servers = silent.servers().collect::<Vec<_>>().join(",");
+        let without = (!servers.is_empty()).then(|| format!("-Dscratchcrew.silent={servers}"));
         runner.run(&[arguments.clone(), without.into_iter().collect()].concat())
     })?;
     let mut all: Option<(Build, BTreeMap<PathBuf, Coordinate>)> = None;
@@ -496,7 +496,7 @@ fn said_by_maven(lines: &[String], at: &Coordinate) -> String {
 const NO_PROJECT: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>none</artifactId><version>1</version></project>";
 
 fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
-    repositories.addresses().filter_map(silent::host).collect()
+    repositories.addresses().filter_map(silent::server_of).collect()
 }
 
 /// Lets Maven write the trees of its modules, without the servers that give no answer. Gives the options for the

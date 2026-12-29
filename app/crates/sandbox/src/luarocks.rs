@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::tree_folders::{TreeFolders, copy};
+use crate::tree_folders::{TreeFolders, copy_or};
 
 /// The folder of LuaRocks in the home folder.
 const PLACE: &str = ".luarocks";
@@ -37,7 +37,8 @@ pub(crate) fn of_user(home: &Path) -> impl Iterator<Item = PathBuf> {
     ROCKS.into_iter().map(move |part| place.join(part))
 }
 
-/// Makes the tree of the work tree `work`. It appears only when it is whole.
+/// Makes the tree of the work tree `work`. It appears only when it is whole. A file of the user that nobody can
+/// read stays out, as the other rocks work without it.
 pub(crate) fn prepare(cache: &Path, owner: &str, work: &Path, home: &Path) -> Result<()> {
     trees(cache).prepare(owner, "", work)?;
     let tree = own(cache, owner);
@@ -46,7 +47,11 @@ pub(crate) fn prepare(cache: &Path, owner: &str, work: &Path, home: &Path) -> Re
     }
     let part = tree.with_extension(scratchcrew_base::paths::random_hex(6));
     std::fs::create_dir(&part).with_context(|| format!("cannot make {}", part.display()))?;
-    let copied = of_user(home).zip(ROCKS).filter(|(folder, _)| folder.is_dir()).try_for_each(|(folder, name)| copy(&folder, &part.join(name)));
+    let mut leave_out = |path: &Path, e: std::io::Error| {
+        eprintln!("scratchcrew: the commands of the workers do not have {}: {e}", path.display());
+        Ok(())
+    };
+    let copied = of_user(home).zip(ROCKS).filter(|(folder, _)| folder.is_dir()).try_for_each(|(folder, name)| copy_or(&folder, &part.join(name), &mut leave_out));
     let made = copied.and_then(|()| std::fs::rename(&part, &tree));
     if made.is_err() {
         scratchcrew_base::shared_files::remove_tree(&part).with_context(|| format!("cannot remove {}", part.display()))?;
@@ -88,6 +93,29 @@ mod tests {
         }
         let left = std::fs::read_dir(one.parent().unwrap()).unwrap().count();
         assert_eq!(left, 2, "the tree and the file that names the work tree");
+    }
+
+    #[test]
+    fn a_rock_that_the_user_cannot_read_stays_out_and_the_others_come() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Folder::new("scratchcrew-luarocks");
+        for file in ["share/lua/5.4/closed.lua", "share/lua/5.4/tool.lua", "lib/luarocks/closed/manifest", "bin/closed", "bin/tool"] {
+            home.file(&format!(".luarocks/{file}"), "");
+        }
+        let closed = ["share/lua/5.4/closed.lua", "lib/luarocks/closed", "bin/closed"].map(|path| place(&home).join(path));
+        let set = |mode: u32| closed.iter().for_each(|path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap());
+        set(0);
+        // The user root can read everything.
+        let is_closed = std::fs::read(&closed[0]).is_err();
+        let cache = home.join(".cache/scratchcrew");
+        let made = prepare(&cache, "one", &home, &home);
+        set(0o755);
+        made.unwrap();
+        let own = own(&cache, "one");
+        assert!(own.join("share/lua/5.4/tool.lua").is_file() && own.join("bin/tool").is_file() && own.join("lib/luarocks").is_dir());
+        for path in ["share/lua/5.4/closed.lua", "lib/luarocks/closed", "bin/closed"] {
+            assert_eq!(own.join(path).exists(), !is_closed, "{path}");
+        }
     }
 
     #[test]

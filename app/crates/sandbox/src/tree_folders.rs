@@ -70,14 +70,28 @@ impl TreeFolders<'_> {
 
 /// Copies the folder `from` with its plain files and folders to `to`. A link is left out.
 pub(crate) fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_or(from, to, &mut |_, e| Err(e))
+}
+
+/// Like [`copy`], but `unreadable` decides about a file or a folder that this user cannot read. If it gives no
+/// error, the copy goes on without it.
+pub(crate) fn copy_or(from: &Path, to: &Path, unreadable: &mut dyn FnMut(&Path, std::io::Error) -> std::io::Result<()>) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) => return unreadable(from, e),
+    };
     std::fs::create_dir(to)?;
-    for entry in std::fs::read_dir(from)? {
+    for entry in entries {
         let entry = entry?;
-        let (kind, target) = (entry.file_type()?, to.join(entry.file_name()));
+        let (from, kind, to) = (entry.path(), entry.file_type()?, to.join(entry.file_name()));
         if kind.is_dir() {
-            copy(&entry.path(), &target)?;
+            copy_or(&from, &to, unreadable)?;
         } else if kind.is_file() {
-            std::fs::copy(entry.path(), &target)?;
+            // `std::fs::copy` does not tell which of the two files its error is about.
+            match std::fs::File::open(&from) {
+                Ok(_) => std::fs::copy(&from, &to).map(|_| ())?,
+                Err(e) => unreadable(&from, e)?,
+            }
         }
     }
     Ok(())

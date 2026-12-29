@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use super::fetched::Fetched;
 use super::{Project, build::Kind, conan, vcpkg};
 use crate::files;
-use std::process::Command;
 
 /// Where the package managers of a project run.
 pub(super) struct Run<'a> {
@@ -53,25 +52,6 @@ pub(super) fn of(project: &Project, run: &Run) -> Packages {
 /// True if a package manager has a file in the project.
 pub(super) fn has_manager(project: &Project) -> bool {
     conan::file(project).is_some() || vcpkg::manifest(project).is_some()
-}
-
-/// The reason `why` for a server that asks for a login. `command` brings its packages.
-pub(super) fn behind_login(command: &str, why: &str) -> String {
-    format!("a server asks for a login, and scratchcrew uses none. Run {command} in the project first. {why}")
-}
-
-/// Takes the logins of the user from a package manager: those in variables, in `.netrc` and of git. The project
-/// names the packages, and a worker can change the project.
-pub(super) fn without_logins(command: &mut Command) {
-    let is_login = |name: &str| {
-        ["CONAN_LOGIN_", "CONAN_PASSWORD"].iter().any(|start| name.starts_with(start)) || ["VCPKG_BINARY_SOURCES", "X_VCPKG_ASSET_SOURCES", "GIT_ASKPASS"].contains(&name)
-    };
-    for (name, _) in std::env::vars_os().filter(|(name, _)| is_login(&name.to_string_lossy())) {
-        command.env_remove(name);
-    }
-    // An empty helper removes those of the settings. Without ssh, no key counts.
-    command.env("NETRC", "/dev/null").env("GIT_TERMINAL_PROMPT", "0").env("GIT_ALLOW_PROTOCOL", "https:http:file:git");
-    command.env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "credential.helper").env("GIT_CONFIG_VALUE_0", "");
 }
 
 /// The names of the packages that are built on this computer.

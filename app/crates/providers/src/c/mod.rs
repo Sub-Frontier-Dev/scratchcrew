@@ -12,6 +12,7 @@ mod database;
 mod distribution;
 mod fetched;
 mod inputs;
+mod logins;
 mod packages;
 mod pkgconfig;
 mod sources;

@@ -184,7 +184,7 @@ case "$1 $2" in
 "profile detect") mkdir -p "$home/profiles" ;;
 "cache path") exit 1 ;;
 "graph info")
-    if [ -n "$CONAN_PASSWORD" ] || [ -e "$CONAN_HOME/credentials.json" ]; then echo "ERROR: a login of the user" >&2; exit 1; fi
+    if [ -n "$CONAN_PASSWORD" ] || [ "$GIT_CONFIG_GLOBAL" != /dev/null ] || [ -e "$CONAN_HOME/credentials.json" ]; then echo "ERROR: a login of the user" >&2; exit 1; fi
     recipe="${3%/*}/recipe"
     [ "$3" = --requires ] && recipe=AT/one/recipe
     if [ "$3" != --requires ] && [ -e AT/without-sources ] && [ "${*%download_source=True}" != "$*" ]; then echo "ERROR: sources not found" >&2; exit 1; fi
@@ -219,6 +219,7 @@ esac
             "vcpkg/vcpkg",
             r#"#!/bin/sh
 echo "x/bin/vcpkg $(echo "$*" | tr ' ' '\n' | grep -v = | tr '\n' ' ')" >> AT/calls
+[ "$GIT_CONFIG_GLOBAL" = /dev/null ] || exit 1
 for argument; do
     case "$argument" in
     --x-manifest-root=*) project=${argument#*=} ;;

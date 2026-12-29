@@ -13,8 +13,8 @@ use serde::Deserialize;
 use super::build::{Kind, program};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
-use super::packages::{Packages, Run, behind_login, without_logins};
-use super::{Project, conan_home};
+use super::packages::{Packages, Run};
+use super::{Project, conan_home, logins};
 use crate::{files, is_word, set, tool};
 
 /// The files that name the packages of a project, the one that Conan takes first at the front.
@@ -139,8 +139,11 @@ impl Conan {
         let mut command: Command = program("conan")?;
         // The folder can hold a file `.conanrc` with settings of Conan.
         command.args(arguments).current_dir(self.file.parent().context("a file without a folder")?);
-        command.envs(self.home.iter().map(|home| ("CONAN_HOME", home)));
-        without_logins(&mut command);
+        // The question for the folder of the user needs the real home folder, and it starts no download.
+        if let Some(home) = &self.home {
+            command.env("CONAN_HOME", home);
+            logins::remove(&mut command, home.parent().context("a folder without a parent")?)?;
+        }
         tool::run(&mut command)
     }
 
@@ -249,8 +252,7 @@ impl Conan {
 fn problem(done: &Output) -> String {
     let errors = Output { stdout: Vec::new(), ..done.clone() };
     let why = tool::reason(&tool::lines(&errors), &["ERROR"], 4).trim_start_matches("ERROR: ").to_string();
-    // Conan asks a person for a login at this point.
-    if why.contains("interactive mode disabled") { behind_login("conan install", &why) } else { why }
+    logins::told(&why, "conan install")
 }
 
 pub(super) fn packages(project: &Project, run: &Run) -> Result<Option<Packages>> {

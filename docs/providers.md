@@ -108,6 +108,8 @@ If the project has a build folder that is newer than its build files, the provid
 
 CMake, Meson, Conan and vcpkg run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
 
+CMake and Meson are the build tools of the project. The provider starts them with your own settings and logins, as if you start the build by hand. For the packages of Conan and vcpkg, [another rule](#conan-and-vcpkg) holds.
+
 ### Conan and vcpkg
 
 A build of the index asks the package manager for the sources of all packages. It compiles no package. Before that build, the provider lists what the project itself says:
@@ -118,7 +120,11 @@ A build of the index asks the package manager for the sources of all packages. I
 
 A package can have other content for the same version, because its recipe can patch the sources. So the revision of the recipe in Conan, and the port version in vcpkg, are a part of the mark after the version. All work trees share a package only if the build files fix its content. For Conan, `conan.lock` does that. For vcpkg, a baseline in `vcpkg.json` or `vcpkg-configuration.json` does. An overlay port of the project always belongs to its work tree.
 
-If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages. It takes [no login](code-index.md#logins), neither from this folder nor from a variable, from `~/.netrc` or from Git. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
+If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages.
+
+The provider downloads the packages of Conan and vcpkg itself, and it uses [no login](code-index.md#logins) for that. This holds for a login in your Conan folder, in a variable, in `~/.netrc` and in the settings of Git. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
+
+Git runs without your Git configuration for these packages. If you need a proxy, set it in a variable such as `https_proxy`.
 
 In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 

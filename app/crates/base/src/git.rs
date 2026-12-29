@@ -98,6 +98,14 @@ impl At<'_> {
     }
 }
 
+/// The variables with which git, and each program that starts git, uses no setting and no stored password of the
+/// user. A project names the addresses, and a worker can change the project. `HOME` is the task of the caller,
+/// because git also takes a password from the file `.netrc` there.
+pub const WITHOUT_LOGINS: [(&str, &str); 4] = [("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_COUNT", "0"), ("GIT_TERMINAL_PROMPT", "0")];
+
+/// The variables that give git a login or a program that has one.
+pub const LOGINS: [&str; 6] = ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_CONFIG_PARAMETERS"];
+
 fn run(at: At, arguments: &[&str], index: Option<&Path>) -> Result<(i32, String, String)> {
     let mut command = at.command();
     command.args(arguments).stdin(Stdio::null());

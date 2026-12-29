@@ -11,12 +11,12 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::Project;
 use super::build::{Kind, add_links};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
-use super::packages::{Packages, Run, behind_login, without_logins};
+use super::packages::{Packages, Run};
 use super::sources;
+use super::{Project, logins};
 use crate::{files, set, tool};
 
 const MANIFEST: &str = "vcpkg.json";
@@ -133,7 +133,7 @@ impl Vcpkg<'_> {
         self.own.join(name)
     }
 
-    fn command(&self) -> Command {
+    fn command(&self) -> Result<Command> {
         let mut command = Command::new(self.root.join("vcpkg"));
         command.arg("install").current_dir(&self.folder).stdin(std::process::Stdio::null()).env(ROOT, &self.root).env("VCPKG_DISABLE_METRICS", "1").env_remove(DOWNLOADS);
         for (option, folder) in [
@@ -145,11 +145,11 @@ impl Vcpkg<'_> {
         ] {
             command.arg(format!("{option}={}", folder.display()));
         }
-        without_logins(&mut command);
+        logins::remove(&mut command, self.run.own)?;
         if self.run.closed {
             command.arg("--no-downloads");
         }
-        command
+        Ok(command)
     }
 
     /// The ports with their sources, and what vcpkg could not download.
@@ -165,11 +165,10 @@ impl Vcpkg<'_> {
         if let Some(shared) = set(DOWNLOADS).map(PathBuf::from) {
             add_links(&shared, &self.part("downloads"), |path| path.is_file())?;
         }
-        let done = tool::run(self.command().args(["--only-downloads", "--binarysource=clear"]))?;
+        let done = tool::run(self.command()?.args(["--only-downloads", "--binarysource=clear"]))?;
         let ports = plan(&String::from_utf8_lossy(&done.stdout));
         let problem = (!done.status.success()).then(|| tool::reason(&tool::lines(&done), &["error:", "Error:"], 4));
-        // Git asks a person for a login at this point.
-        let problem = problem.map(|why| if why.contains("terminal prompts disabled") { behind_login("vcpkg install", &why) } else { why });
+        let problem = problem.map(|why| logins::told(&why, "vcpkg install"));
         match problem {
             Some(problem) if ports.is_empty() => bail!("{problem}"),
             problem => Ok((ports, problem)),
@@ -179,7 +178,7 @@ impl Vcpkg<'_> {
     /// Installs the ports that are built already, from the cache of the user, and gives the arguments with which
     /// CMake finds them.
     fn install(&self) -> Result<Option<Vec<String>>> {
-        let done = tool::run(self.command().args(["--only-binarycaching", "--binarysource=clear;default,read"]))?;
+        let done = tool::run(self.command()?.args(["--only-binarycaching", "--binarysource=clear;default,read"]))?;
         let toolchain = self.root.join("scripts/buildsystems/vcpkg.cmake");
         Ok(done.status.success().then(|| {
             vec![

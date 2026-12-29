@@ -516,7 +516,8 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found = super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false }), &answer, &cache).unwrap();
+        let found =
+            super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false }), &answer, &cache).unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();

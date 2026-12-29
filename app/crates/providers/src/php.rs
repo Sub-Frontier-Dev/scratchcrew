@@ -481,6 +481,9 @@ fn from_server(projects: &[Project], tree: &Path, name: &str, version: Option<&s
         if let Some(broken) = projects.iter().find_map(|project| project.broken_lock.as_ref()) {
             bail!("{broken}. So nothing says whether {name} is a package of the project, and Packagist was not asked");
         }
+        if let Some(package) = projects.iter().flat_map(|project| &project.locked).find(|package| package.name == name) {
+            bail!("composer.lock pins {name} {}, and no repository of the project has {}", package.exact(tree).version, version.unwrap_or("another version"));
+        }
         if projects.iter().any(|project| project.uses(name)) {
             bail!("the project has {name}, and no composer.lock says where it comes from. Run: composer update");
         }

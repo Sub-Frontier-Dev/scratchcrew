@@ -246,7 +246,7 @@ fn files_of(library: &Library, source: &Path) -> Vec<PathBuf> {
 pub(super) fn stamp(library: &Library) -> String {
     use std::os::unix::fs::MetadataExt;
     let about = library.source.as_ref().and_then(|s| s.metadata().ok()).map(|m| (m.len(), m.modified().ok()));
-    let place = format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude));
+    let place = format!("{:?} {:?} {:?} {:?} {about:?}", library.source, library.fetch, library.parts, (&library.include, &library.exclude, &library.languages));
     let Some(source) = library.source.as_ref().filter(|_| library.of_tree) else { return place };
     let mut files = if source.is_dir() { files_of(library, source) } else { vec![source.clone()] };
     files.sort();

@@ -281,6 +281,27 @@ fn opened(archive: &Path) -> Result<Opened> {
     }))
 }
 
+/// Calls `take` with the name and the content of each file in an archive.
+pub(crate) fn each_file(archive: &Path, take: &mut dyn FnMut(&str, &mut dyn Read) -> Result<()>) -> Result<()> {
+    match opened(archive)? {
+        Opened::Zip(mut zip) => {
+            for at in 0..zip.len() {
+                let mut entry = zip.by_index(at)?;
+                let name = entry.name()?.into_owned();
+                take(&name, &mut entry)?;
+            }
+        }
+        Opened::Tar(reader) => {
+            for entry in tar::Archive::new(reader.take(LARGEST)).entries()? {
+                let mut entry = entry?;
+                let name = entry.path()?.to_string_lossy().into_owned();
+                take(&name, &mut entry)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn fill(archive: &Path, folder: &Path, strip: usize, largest: u64) -> Result<()> {
     let mut zip = match opened(archive)? {
         Opened::Zip(zip) => zip,

@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::locks::Project;
-use super::{plain, required_name};
+use super::{caches, plain, required_name};
 use crate::edited;
 use crate::exact::Exact;
 use crate::files;
@@ -45,20 +45,18 @@ impl Package {
         Package { exact, name, version: version.into(), own, info, parts: None, about }
     }
 
-    /// The package with a mark of its source files, as its `record` names them, if nothing says which index
-    /// it came from: the settings of the user can name a mirror, which can have another content under the
-    /// same version. None stands for a record that could not be read.
+    /// The package with the origin that a cache proves for the files in its `record`, if no lock file has the
+    /// package. Without a proof, the version has a mark of these files: the settings of the user can name a
+    /// mirror, which can have another content under the same version. None stands for a record that could not
+    /// be read.
     pub(super) fn by_record(self, record: Option<&str>) -> Package {
         if self.own || self.exact != Exact::plain(&self.version) {
             return self;
         }
-        let content = record.and_then(|record| {
-            let mut lines: Vec<&str> = record.lines().filter(|line| line.split(',').next().is_some_and(is_source)).collect();
-            lines.sort_unstable();
-            let has_checksum = |line: &&str| line.rsplit(',').nth(1).is_some_and(|sum| sum.starts_with("sha"));
-            lines.iter().all(has_checksum).then(|| lines.join("\n"))
-        });
-        Package { exact: Exact::marked(&self.version, content.as_deref(), "", &self.info), ..self }
+        let content = record.and_then(checksums);
+        let is_release = content.as_ref().is_some_and(|content| caches::gave(&self.name, &self.version, content));
+        let exact = if is_release { Exact::release(&self.version) } else { Exact::marked(&self.version, content.as_deref(), "", &self.info) };
+        Package { exact, ..self }
     }
 }
 
@@ -189,6 +187,14 @@ fn is_as_recorded(site: &Path, record: &str) -> bool {
 /// packages. A path that leaves that folder, such as that of a script in `../../bin`, stays out.
 pub(super) fn owned(record: &str) -> Vec<PathBuf> {
     record.lines().filter_map(|l| l.split(',').next()).filter(|path| is_source(path)).map(PathBuf::from).collect()
+}
+
+/// The lines of a RECORD about source files, in order. They name one content, as each one has a checksum.
+pub(super) fn checksums(record: &str) -> Option<String> {
+    let mut lines: Vec<&str> = record.lines().filter(|line| line.split(',').next().is_some_and(is_source)).collect();
+    lines.sort_unstable();
+    let has_checksum = |line: &&str| line.rsplit(',').nth(1).is_some_and(|sum| sum.starts_with("sha"));
+    lines.iter().all(has_checksum).then(|| lines.join("\n"))
 }
 
 fn is_source(path: &str) -> bool {

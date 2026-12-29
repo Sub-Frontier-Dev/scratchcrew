@@ -128,12 +128,13 @@ fn python() -> Bed {
     for (file, text) in [("RECORD", "lib.py,,\n"), ("METADATA", "Name: lib\nVersion: 1.0.0\n"), ("direct_url.json", &direct)] {
         bed.tree.file(&format!("{site}/lib-1.0.0.dist-info/{file}"), text);
     }
+    let record = |name: &str| format!("{name}.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\n");
     for (name, requires) in [("release", "Requires-Dist: deep\n"), ("deep", "")] {
         bed.tree.file(&format!("{site}/{name}.py"), "");
-        bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/RECORD"), &format!("{name}.py,,\n"));
+        bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/RECORD"), &record(name));
         bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/METADATA"), &format!("Name: {name}\nVersion: 2.0.0\n{requires}"));
     }
-    bed.home.file(".cache/uv/wheels-v5/pypi/release/2.0.0-py3-none-any/release.py", "");
+    bed.home.file(".cache/uv/wheels-v5/pypi/release/2.0.0-py3-none-any/release-2.0.0.dist-info/RECORD", &record("release"));
     bed.tree.file(&format!("{site}/bundle-4.0.0.dist-info/RECORD"), "bundle-4.0.0.dist-info/METADATA,,\n");
     bed.tree.file(&format!("{site}/bundle-4.0.0.dist-info/METADATA"), "Name: bundle\nVersion: 4.0.0\nRequires-Dist: deep\n");
     bed

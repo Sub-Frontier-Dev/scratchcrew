@@ -27,12 +27,15 @@ fn library(lines: &[Value]) -> Value {
     lines.iter().find(|l| l["name"] == "lib").unwrap_or_else(|| panic!("no lib in {lines:?}")).clone()
 }
 
+/// The version of the installed package with a mark of its files.
+const OF_FILES: &str = "1.0#60d316a50428";
+
 /// Puts the package `lib` into a folder of packages, with its `direct_url.json` if it has one.
 fn install(site: &Path, direct: Option<&str>) {
     let info = site.join("lib-1.0.dist-info");
     std::fs::create_dir_all(&info).unwrap();
     std::fs::write(site.join("lib.py"), format!("# {}\n", site.display())).unwrap();
-    std::fs::write(info.join("RECORD"), "lib.py,,\n").unwrap();
+    std::fs::write(info.join("RECORD"), "lib.py,sha256=x,1\n").unwrap();
     std::fs::write(info.join("METADATA"), "Name: lib\nVersion: 1.0\n").unwrap();
     if let Some(direct) = direct {
         std::fs::write(info.join("direct_url.json"), direct).unwrap();
@@ -48,7 +51,7 @@ fn a_package_of_an_environment_has_the_version_of_its_content_or_of_its_work_tre
     let poetry = format!("[[package]]\nname = \"lib\"\nversion = \"1.0\"\nfiles = [{{ file = \"lib-1.0.tar.gz\", hash = \"sha256:{SUM}\" }}]\n");
     let mark = |text: &str| text.get(..12).map(|start| format!("1.0#{start}"));
     for (why, direct, lock, version) in [
-        ("from a package index", None, "", Some("1.0".to_string())),
+        ("from a package index that nothing names", None, "", Some(OF_FILES.to_string())),
         ("a commit of the lock file", Some(git.as_str()), uv.as_str(), mark(COMMIT)),
         ("an archive of the lock file", Some(&archive), &poetry, mark(SUM)),
         ("a commit that no lock file names", Some(&git), "", None),
@@ -91,7 +94,7 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
     let (release, content) = (Some("1.0".to_string()), SUM.get(..12).map(|start| format!("1.0#{start}")));
     let legacy = "[package.source]\ntype = \"legacy\"\nurl = \"http://localhost:8000/simple\"\nreference = \"local\"\n";
     for (why, file, lock, version) in [
-        ("nothing names the index", "requirements.txt", "lib==1.0\n".to_string(), release.clone()),
+        ("nothing names the index", "requirements.txt", "lib==1.0\n".to_string(), Some(OF_FILES.to_string())),
         ("uv: PyPI", "uv.lock", uv(pypi, "1.0", &hashed(SUM)), release.clone()),
         ("uv: a folder of archives", "uv.lock", uv("wheels", "1.0", wheel), None),
         ("uv: a server", "uv.lock", uv("https://site.example/simple", "1.0", &hashed(SUM)), content.clone()),
@@ -114,7 +117,7 @@ fn a_package_of_another_index_than_pypi_has_the_version_of_its_checksums_or_of_i
         });
         assert_eq!(found.each_ref().map(|l| l["of_tree"] == true), [version.is_none(); 2], "{why}: {found:?}");
         assert_eq!(found[0]["version"] != found[1]["version"], version.is_none(), "{why}: {found:?}");
-        assert_eq!(found[0]["public"] == true, version == release && file != "requirements.txt", "{why}: {found:?}");
+        assert_eq!(found[0]["public"] == true, version == release, "{why}: {found:?}");
         assert!(version.is_none_or(|version| found[0]["version"] == version), "{why}: {found:?}");
     }
 }

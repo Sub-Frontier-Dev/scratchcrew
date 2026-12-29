@@ -11,7 +11,7 @@ use serde::Deserialize;
 use toml::Value;
 
 use super::installed::Direct;
-use super::{SKIP, caches, is_requirements, plain};
+use super::{SKIP, is_requirements, plain};
 use crate::exact::{Exact, is_digest};
 use crate::files;
 
@@ -142,7 +142,7 @@ impl Project<'_> {
         // An environment can be older than the lock file, which then has only another version.
         let entries = if same.is_empty() { &others } else { &same };
         if entries.is_empty() {
-            return if caches::show_release(name, version) { Exact::release(version) } else { Exact::plain(version) };
+            return Exact::plain(version);
         }
         if entries.iter().all(|package| package.is_release()) {
             return Exact::release(version);

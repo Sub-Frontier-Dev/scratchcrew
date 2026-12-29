@@ -302,7 +302,7 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
             env!("CARGO_BIN_EXE_scratchcrew")
         ),
     );
-    std::fs::create_dir(setup.project.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&setup.project.0, &["init", "-q"]).unwrap();
     let indexer = Arc::new(Indexer {
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())
@@ -311,7 +311,8 @@ async fn the_first_message_lists_the_package_of_the_image_as_a_library_project()
     let text = catalog.text(&texts());
     assert!(text.contains("Library projects: ") && text.contains("lib-python-six-1.17.0") && text.contains("lib-python-jaraco-functools-4.1.0"), "{text}");
     assert!(!text.contains("Not indexed: six"), "{text}");
-    let copy = cache.0.join("lib/lib-python-jaraco-functools-4.1.0");
+    let copies = std::fs::read_dir(cache.0.join("lib")).unwrap().map(|entry| entry.unwrap().path());
+    let copy = copies.into_iter().find(|copy| copy.is_dir() && copy.file_name().unwrap().to_string_lossy().starts_with("lib-python-jaraco-functools-4.1.0-")).unwrap();
     assert!(std::fs::read_to_string(copy.join("jaraco/functools/__init__.py")).unwrap().contains("def in_the_image"));
     assert!(!copy.join("jaraco/context").exists() && !copy.join("jaraco.functools-4.1.0.dist-info").exists());
 }
@@ -351,8 +352,12 @@ fn the_index_says_for_each_asked_library_whether_it_holds_it_or_its_sources_are_
         serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&output.stdout)))
     };
     let held = index(&["six", "attr"]);
-    assert_eq!(held["libraries"][0], json!({"name": "six", "reached": {"outcome": "held", "projects": [{"project": "lib-python-six-1.17.0", "from_registry": false}]}}));
-    assert_eq!(held["libraries"][1]["reached"]["projects"][0]["project"], "lib-python-attrs-25.3.0", "{held}");
+    // Nothing says which index the packages of an image came from, so each version has a mark of the files.
+    for (library, name, project) in [(&held["libraries"][0], "six", "lib-python-six-1.17.0-"), (&held["libraries"][1], "attr", "lib-python-attrs-25.3.0-")] {
+        assert_eq!((&library["name"], &library["reached"]["outcome"]), (&json!(name), &json!("held")), "{held}");
+        let projects = library["reached"]["projects"].as_array().unwrap();
+        assert!(projects.len() == 1 && projects[0]["from_registry"] == false && projects[0]["project"].as_str().unwrap().starts_with(project), "{held}");
+    }
 
     // The image is gone: the package has no sources on this computer, and a read by hand finds none.
     std::fs::remove_dir_all(setup.image.0.join(SITE.trim_start_matches('/'))).unwrap();
@@ -360,7 +365,8 @@ fn the_index_says_for_each_asked_library_whether_it_holds_it_or_its_sources_are_
     assert_eq!(gone["libraries"][0]["reached"]["outcome"], "not_here", "{gone}");
     let reason = gone["libraries"][0]["reached"]["reason"].as_str().unwrap();
     assert!(
-        reason.starts_with("six 1.17.0 is not indexed: in the image of the build, could not be read: no image of the container service has the folder of this package"),
+        reason.starts_with("six 1.17.0#")
+            && reason.contains(" is not indexed: in the image of the build, could not be read: no image of the container service has the folder of this package"),
         "{reason}"
     );
 

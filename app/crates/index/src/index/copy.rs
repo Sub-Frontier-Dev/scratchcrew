@@ -227,7 +227,8 @@ pub(super) fn copy_within(library: &Library, target: &Path, most: Option<(usize,
     Ok(count)
 }
 
-fn files_of(library: &Library, source: &Path) -> Vec<PathBuf> {
+/// The files of a library in the folder `source` that go into the index.
+pub fn files_of(library: &Library, source: &Path) -> Vec<PathBuf> {
     let marks = Marks::of(library);
     let is_marked = |file: &Path| file.strip_prefix(source).is_ok_and(|file| marks.holds(file));
     let mut files = Vec::new();

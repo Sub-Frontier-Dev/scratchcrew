@@ -12,9 +12,10 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
-use super::exact::{Exact, hash, is_digest, is_meant, mark, may_ask_registry, released};
+use super::edited::{self, Edits};
+use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, reads, set, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, numbers, origin, reads, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -364,15 +365,13 @@ fn library(package: &Package, exact: Exact) -> Library {
 }
 
 /// A package of a lock file, with its sources or the reason why there are none.
-fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
+fn locked(at: &Place, project: &Project, package: &Package, edits: &mut Edits) -> Result<Library> {
     let installed = project.folder_of(package, &at.tree);
-    let mut exact = package.exact(&at.tree);
+    let mut library = library(package, package.exact(&at.tree));
     if let Some(folder) = &installed {
-        // A plugin of Composer can change a package after its installation.
-        let files = files::find(folder, &[], usize::MAX, &|_| true)?;
-        exact = edited::exact(exact, &package.version, &folder.join("composer.json"), folder, &files);
+        let note = project.vendor.join(&*INSTALLED.file);
+        library = edits.checked(library, &edited::Package { version: &package.version, folder, manifest: "composer.json", packages: &project.vendor, note: Some(&note) });
     }
-    let library = library(package, exact);
     let source = match installed {
         Some(folder) => Some(folder),
         None if package.is_of_packagist() => downloaded(at, package)?,
@@ -571,14 +570,14 @@ impl Provider for Php {
         }
         let direct: BTreeSet<&String> = projects.iter().flat_map(Project::named).collect();
         let mut known: BTreeSet<&String> = projects.iter().filter_map(|p| p.manifest.name.as_ref()).collect();
-        let mut found: BTreeMap<(String, String), Library> = BTreeMap::new();
+        let (mut found, mut edits): (BTreeMap<(String, String), Library>, _) = (BTreeMap::new(), Edits::default());
         for project in &projects {
             for package in &project.locked {
                 known.extend([&package.name].into_iter().chain(package.replace.keys()).chain(package.provide.keys()));
                 if project.is_own(package, &at.tree) {
                     continue;
                 }
-                let library = Library { direct: direct.contains(&package.name), ..locked(at, project, package)? };
+                let library = Library { direct: direct.contains(&package.name), ..locked(at, project, package, &mut edits)? };
                 let entry = found.entry((library.name.clone(), library.version.clone())).or_insert_with(|| library.clone());
                 if entry.source.is_none() {
                     *entry = library;
@@ -599,13 +598,13 @@ impl Provider for Php {
         let projects = projects(&at.tree)?;
         let mut told: BTreeSet<&String> = projects.iter().flat_map(Project::named).collect();
         let direct = told.clone();
-        let mut found = Vec::new();
+        let (mut found, mut edits) = (Vec::new(), Edits::default());
         for project in &projects {
             let by_name: BTreeMap<&String, &Package> = project.locked.iter().map(|p| (&p.name, p)).collect();
             for package in project.locked.iter().filter(|p| owners.hold(&p.name, &p.version, direct.contains(&p.name))) {
                 for used in package.require.keys().filter_map(|name| by_name.get(name)).filter(|p| !project.is_own(p, &at.tree)) {
                     if told.insert(&used.name) {
-                        found.push(Library { near: Some(package.name.clone()), ..locked(at, project, used)? });
+                        found.push(Library { near: Some(package.name.clone()), ..locked(at, project, used, &mut edits)? });
                     }
                 }
             }
@@ -618,7 +617,10 @@ impl Provider for Php {
             return Ok(Origin::default());
         }
         let projects = projects(&at.tree)?;
-        let pinned = projects.iter().flat_map(|p| &p.locked).find(|p| p.name == library.name && p.exact(&at.tree).version == library.version).cloned();
+        // The lock file has an edited package under the version of its author.
+        let is_edited = |p: &Package| library.of_tree && same_version(released(&library.version), &p.version);
+        let is_package = |p: &Package| p.exact(&at.tree).version == library.version || is_edited(p);
+        let pinned = projects.iter().flat_map(|p| &p.locked).find(|p| p.name == library.name && is_package(p)).cloned();
         let package = match pinned {
             Some(package) => Some(package),
             // `list` names a package without a lock file, and only the lock file and Packagist describe it.
@@ -654,13 +656,16 @@ impl Provider for Php {
             bail!("give an exact version of {name}, such as 1.2.3, not {version}");
         }
         let projects = projects(&at.tree)?;
-        let mut pinned = None;
+        let (mut pinned, mut edits) = (None, Edits::default());
         for project in &projects {
-            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| p.has_version(v, &at.tree))) {
+            for package in project.locked.iter().filter(|p| p.name == name && version.is_none_or(|v| same_version(released(v), &p.version))) {
                 if project.is_own(package, &at.tree) {
                     bail!("{name} is a folder of the repository, and the index has its code from there");
                 }
-                let library = locked(at, project, package)?;
+                let library = locked(at, project, package, &mut edits)?;
+                if version.is_some_and(|asked| !has_content(asked, &library.version)) {
+                    continue;
+                }
                 if library.source.is_some() || library.fetch.is_some() {
                     return Ok(Some(library));
                 }

@@ -13,6 +13,8 @@ use super::{plain, required_name};
 use crate::edited;
 use crate::exact::Exact;
 use crate::files;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// A package in a folder of packages.
 #[derive(Serialize, Deserialize)]
@@ -141,9 +143,30 @@ pub(super) fn installed(site: &Path, project: &Project) -> Vec<Package> {
         let record = files::text(&info.join("RECORD")).unwrap_or_default();
         // A file that cannot be read still says that the package came from no index.
         let direct = files::text(&info.join("direct_url.json")).ok().map(|t| serde_json::from_str::<Direct>(&t).unwrap_or_default());
-        Some((Package::new(project, version, info.clone(), about, name, direct.as_ref()), Some(owned(&record))))
+        let (mut package, files) = (Package::new(project, version, info.clone(), about, name, direct.as_ref()), owned(&record));
+        if !package.own && !is_as_recorded(site, &record) {
+            let on_disk: Vec<PathBuf> = files.iter().map(|file| site.join(file)).filter(|file| file.is_file()).collect();
+            // The package index knows the name all the same.
+            package.exact = Exact { public: package.exact.public, ..edited::exact(version, site, &on_disk) };
+        }
+        Some((package, Some(files)))
     };
     with_parts(files::entries(site, |n| n.ends_with(".dist-info")).into_iter().filter_map(of).collect())
+}
+
+/// False if a source file of a package is not the one that its RECORD names, which has the checksum of each file:
+/// somebody edited it or removed it after the installation.
+fn is_as_recorded(site: &Path, record: &str) -> bool {
+    let is_same = |line: &str| {
+        let mut fields = line.rsplitn(3, ',');
+        let (size, sum, path) = (fields.next()?, fields.next()?.strip_prefix("sha256=")?, fields.next()?);
+        let [path] = &owned(path)[..] else { return None };
+        let file = site.join(path);
+        let has_size = file.metadata().is_ok_and(|about| size.parse().is_ok_and(|size: u64| about.len() == size));
+        let digest = || std::fs::read(&file).map(|bytes| URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &bytes)));
+        Some(has_size && digest().is_ok_and(|digest| digest == sum.trim_end_matches('=')))
+    };
+    record.lines().filter_map(is_same).all(|same| same)
 }
 
 /// The source files that a RECORD names: the paths of `.py` and `.pyi` files inside the folder of the
@@ -163,12 +186,10 @@ pub(super) fn with_parts(found: Vec<(Package, Option<Vec<PathBuf>>)>) -> Vec<Pac
         .zip(parts)
         .map(|((package, files), parts)| {
             let (site, here) = (site(&package), package.info.is_dir());
-            let on_disk: Vec<PathBuf> = files.iter().flatten().filter(|_| here).map(|file| site.join(file)).filter(|file| file.is_file()).collect();
-            let exact = edited::exact(package.exact, &package.version, &package.info.join("METADATA"), &site, &on_disk);
             let parts: Option<Vec<PathBuf>> = files.map(|_| parts.into_iter().filter(|part| !here || site.join(part).exists()).collect());
             // Without files, no work tree can read those of another one.
             let is_empty = parts.as_ref().is_some_and(Vec::is_empty);
-            let exact = if is_empty { Exact { public: exact.public, ..Exact::plain(&package.version) } } else { exact };
+            let exact = if is_empty { Exact { public: package.exact.public, ..Exact::plain(&package.version) } } else { package.exact };
             Package { parts, exact, ..package }
         })
         .collect()

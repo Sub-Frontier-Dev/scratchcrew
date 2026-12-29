@@ -238,7 +238,7 @@ impl Provider for Node {
         if packages.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut found, mut absent, mut types, mut installs) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new(), Installs::default());
+        let (mut found, mut absent, mut installs) = (BTreeMap::new(), BTreeSet::new(), Installs::default());
         let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
         for folder in &packages {
             let manifest = Manifest::read(folder);
@@ -258,18 +258,18 @@ impl Provider for Node {
                 if real.starts_with(&at.tree) && !real.components().any(|c| c.as_os_str() == "node_modules") {
                     continue;
                 }
-                let version = installs.exact(&place, &real, name, own.version.as_deref().unwrap_or("0"), &at.tree);
                 // Many folders of a repository can name the same package, and a look into it takes time.
-                if name == "typescript" {
-                    types.entry(version.version.clone()).or_insert_with(|| types_of(&real, version));
-                } else {
-                    found.entry((name.clone(), version.version.clone())).or_insert_with(|| library(name, version, &real));
-                }
+                found.entry((name.clone(), real.clone())).or_insert_with(|| {
+                    let of_version = |exact| if name == "typescript" { types_of(&real, exact) } else { library(name, exact, &real) };
+                    installs.library([&place, &real], name, own.version.as_deref().unwrap_or("0"), &at.tree, of_version)
+                });
             }
         }
-        let has_types = !types.is_empty();
-        let mut libraries: Vec<Library> = types.into_values().collect();
-        libraries.extend(found.into_iter().map(|((name, _), library)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library }));
+        let has_types = found.keys().any(|(name, _)| name == "typescript");
+        // Two folders can hold the same version.
+        let by_version: BTreeMap<_, _> = found.into_iter().rev().map(|((name, _), library)| ((name != "typescript", name, library.version.clone()), library)).collect();
+        let named = |((_, name, _), library): (_, Library)| Library { direct: true, standard: library.standard || RUNTIMES.contains(&String::as_str(&name)), ..library };
+        let mut libraries: Vec<Library> = by_version.into_iter().map(named).collect();
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,
             public: installs::is_locked_release(&at.tree, name),
@@ -321,8 +321,8 @@ impl Provider for Node {
                 if let Some((place, real)) = installed(folder, &other, &at.tree)
                     && let Some(version) = Manifest::read(&real).version.filter(|v| safe(v))
                 {
-                    let version = installs.exact(&place, &real, &other, &version, &at.tree);
-                    libraries.push(Library { near: Some(name.clone()), ..library(&other, version, &real) });
+                    let library = installs.library([&place, &real], &other, &version, &at.tree, |exact| library(&other, exact, &real));
+                    libraries.push(Library { near: Some(name.clone()), ..library });
                     told.insert(other);
                 }
             }
@@ -356,9 +356,9 @@ impl Provider for Node {
             let own = Manifest::read(&folder);
             if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v)) {
                 let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
-                let exact = installs.exact(&folder, &real, name, &have, &at.tree);
-                if version.is_none_or(|wanted| is_meant(wanted, &exact.version, |one, other| one == other)) {
-                    return Ok(Some(library(name, exact, &real)));
+                let library = installs.library([&folder, &real], name, &have, &at.tree, |exact| library(name, exact, &real));
+                if version.is_none_or(|wanted| is_meant(wanted, &library.version, |one, other| one == other)) {
+                    return Ok(Some(library));
                 }
             }
         }

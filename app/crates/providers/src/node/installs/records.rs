@@ -92,13 +92,23 @@ fn is_of_bun(root: &Path) -> bool {
     BUN_LOCKS.iter().any(|lock| root.join(lock).is_file())
 }
 
+/// The file with the newest state of an install in `root`, and the function that reads it.
+fn newest(root: &Path) -> Option<(PathBuf, &'static Reader)> {
+    let written = |state: &Path| std::fs::metadata(state).and_then(|meta| meta.modified()).ok();
+    let states = READERS.iter().map(|(state, reader)| (root.join("node_modules").join(state), reader));
+    states.filter_map(|(state, reader)| Some((written(&state)?, state, reader))).max_by_key(|(at, ..)| *at).map(|(_, state, reader)| (state, reader))
+}
+
+/// The file that the last install in `root` wrote after the packages. Bun writes none.
+pub(super) fn note(root: &Path) -> Option<PathBuf> {
+    newest(root).filter(|_| !is_of_bun(root)).map(|(state, _)| state)
+}
+
 /// The packages of each install in `root` that can be the last one. A project that changed its package
 /// manager can hold two states, and the newest one is of a later install than the other. An install
 /// of Bun changes no state, so it can be older or newer than the newest one.
 pub(super) fn read(root: &Path) -> Vec<Vec<Known>> {
-    let written = |state: &str| std::fs::metadata(root.join("node_modules").join(state)).and_then(|meta| meta.modified()).ok();
-    let newest = READERS.iter().filter_map(|(state, reader)| written(state).map(|at| (at, reader))).max_by_key(|(at, _)| *at);
-    let found = [newest.map(|(_, reader)| reader(root)), is_of_bun(root).then(|| bun(root))];
+    let found = [newest(root).map(|(_, reader)| reader(root)), is_of_bun(root).then(|| bun(root))];
     // A file that cannot be read names no package, so each one counts as one of its work tree.
     found.into_iter().flatten().map(Option::unwrap_or_default).collect()
 }

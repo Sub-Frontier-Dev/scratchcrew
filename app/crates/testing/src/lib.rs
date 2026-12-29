@@ -183,13 +183,15 @@ pub fn answers(text: &str) -> Vec<serde_json::Value> {
 }
 
 /// The answer of a provider whose plain versions are those of its public registry. In a list, only such a
-/// library can say that it is public. One with a mark has another content or another source.
+/// library can say that it is public, and a release that somebody edited in the work tree. Any other one with a
+/// mark has another source.
 pub fn answer_of_registry(text: &str) -> Vec<serde_json::Value> {
     let lines = answers(text);
     for library in lines.iter().filter(|line| line.get("import_skip").is_some() && line["standard"] != true) {
         let version = library["version"].as_str().expect("a library has a version");
         let is_plain = version.contains(|c: char| c.is_ascii_digit()) && !version.contains('#');
-        assert!(library["public"] != true || is_plain, "{library}");
+        let is_edited = version.contains('#') && library["of_tree"] == true;
+        assert!(library["public"] != true || is_plain || is_edited, "{library}");
     }
     lines
 }

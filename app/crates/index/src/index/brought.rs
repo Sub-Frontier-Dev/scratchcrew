@@ -78,7 +78,15 @@ impl Listed {
             let project = library.project();
             let at = match self.libraries.iter().position(|known| known.project() == project) {
                 Some(at) if self.entries.get(at).is_none_or(|entry| entry.direct) => continue,
-                Some(at) => at,
+                Some(at) => {
+                    // The provider can have got the sources after it gave the list.
+                    if let (Some(known), Some(entry)) = (self.libraries.get_mut(at), self.entries.get_mut(at))
+                        && entry.note.is_some()
+                    {
+                        (*entry, *known) = (entry_of(&library), library.clone());
+                    }
+                    at
+                }
                 None => {
                     self.entries.push(entry_of(&library));
                     self.libraries.push(library.clone());

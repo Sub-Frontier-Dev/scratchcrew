@@ -76,6 +76,35 @@ fn direct(catalog: &Catalog) -> Vec<(&str, Option<&str>)> {
     found
 }
 
+/// A lock file names the indirect libraries before anything downloads them. The provider gets the ones that a
+/// library without code brings when the index asks for them, after it gave its list.
+#[tokio::test]
+async fn a_brought_library_that_the_list_misses_comes_with_the_sources_that_the_provider_got() {
+    let bed = Bed::new();
+    let absent = |name: &str, more: Value| {
+        let mut library = json!({"ecosystem": "x", "name": name, "version": "1", "missing": "not installed"});
+        library.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        library
+    };
+    let near = |name: &str| json!({"near": name});
+    bed.answer(
+        "list",
+        &[
+            bed.library("meta", "a text", json!({"direct": true, "include": [".y"]})),
+            absent("record", json!({})),
+            absent("inner", json!({})),
+            absent("log", json!({})),
+            absent("gone", json!({})),
+        ],
+    );
+    bed.answer("used-meta", &[bed.library("record", "fn record()", near("meta")), bed.library("inner", "use log", near("meta")), absent("gone", near("meta"))]);
+    bed.answer("used-inner", &[bed.library("log", "fn log()", near("inner"))]);
+    let catalog = bed.build().await;
+    assert_eq!(direct(&catalog), [("inner", Some("meta")), ("log", Some("inner")), ("record", Some("meta"))]);
+    let notes: Vec<_> = catalog.libraries.iter().filter_map(|entry| Some((entry.name.as_str(), entry.note.as_deref()?))).filter(|(name, _)| *name != "meta").collect();
+    assert_eq!(notes, [("gone", "not installed")]);
+}
+
 #[tokio::test]
 async fn a_library_without_code_brings_the_ones_that_it_uses_over_all_levels() {
     let bed = Bed::new();

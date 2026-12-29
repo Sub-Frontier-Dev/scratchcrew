@@ -57,7 +57,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,
     /// For a related library: the direct library that it sits next to. For a direct one that the project does
-    /// not name: the library without code that brings it.
+    /// not name: the library that brings it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
     /// See `Library::other_build`.
@@ -66,7 +66,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The project does not name it, and a library without code brings it. See `super::brought`.
+    /// The project does not name it, and another library brings it. See `super::brought`.
     pub fn is_brought(&self) -> bool {
         self.direct && self.near.is_some()
     }

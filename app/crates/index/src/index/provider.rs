@@ -68,6 +68,10 @@ pub struct Library {
     /// packages. The project then uses the code of those: see `super::brought`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub without_code: bool,
+    /// The names of the other libraries whose names it gives out as its own. None if the provider does not know: then
+    /// the index looks whether the library has code. See `super::brought`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passes_on: Option<Vec<String>>,
     /// What brings the sources, which needs the web, such as a command of the build tool. The index
     /// names it after `missing` only while the way to the web is not closed (`reach::for_child`).
     #[serde(skip_serializing_if = "Option::is_none")]

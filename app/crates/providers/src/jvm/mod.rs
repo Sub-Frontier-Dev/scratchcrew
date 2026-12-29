@@ -25,7 +25,7 @@ use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
 use super::last_build::Named;
-use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, strings, version_managers, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, registry, strings, version_managers, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -89,7 +89,7 @@ impl Tool {
 
 /// Java and Kotlin both take this form of an import. The folders of a file are its package.
 fn sources(library: Library) -> Library {
-    Library { include: strings(&[".java", ".kt"]), import: Some("import {folder}.{name};".into()), ..library }
+    Library { include: strings(&SOURCES), import: Some("import {folder}.{name};".into()), ..library }
 }
 
 fn entry(at: &Coordinate) -> Library {
@@ -125,6 +125,9 @@ fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> 
     }
     let file = |p: &Option<PathBuf>| p.as_ref().map(|p| tree.join(p)).filter(|p| p.is_file());
     if let Some(source) = file(&artifact.sources) {
+        if only_describes(&source) {
+            return Ok(Library { without_code: true, missing: Some("its sources only describe a module".into()), ..library });
+        }
         return Ok(Library { source: Some(source.clone()), ..content::versioned(library, &artifact.at, &source)? });
     }
     let binary = file(&artifact.binary);
@@ -137,6 +140,17 @@ fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> 
         Some(_) => ("no sources archive", Some("run: scratchcrew index --build".to_string())),
     };
     Ok(Library { without_code: artifact.binary.is_none(), missing: Some(missing.into()), download, ..library })
+}
+
+/// The ends of the files of code that the index reads.
+const SOURCES: [&str; 2] = [".java", ".kt"];
+
+/// True for an archive whose only files of code describe a module or a package. Such a library brings others, and it
+/// has no type that a project could use.
+fn only_describes(sources: &Path) -> bool {
+    let names = registry::zip_names(sources).unwrap_or_default();
+    let mut code = names.iter().filter(|name| SOURCES.iter().any(|end| name.ends_with(end))).peekable();
+    code.peek().is_some() && code.all(|name| ["module-info.java", "package-info.java"].iter().any(|end| name.rsplit('/').next() == Some(end)))
 }
 
 /// The usual names of the other modules of a library, such as the parts of a framework extension. The
@@ -510,6 +524,29 @@ impl Provider for Jvm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
+
+    #[test]
+    fn sources_that_only_describe_a_module_are_no_code() {
+        let at = Folder::new("scratchcrew-jvm");
+        for (files, wanted) in [
+            (&["META-INF/MANIFEST.MF", "module-info.java"][..], true),
+            (&["META-INF/versions/9/module-info.java", "org/demo/package-info.java"], true),
+            (&["module-info.java", "org/demo/Test.java"], false),
+            (&["org/demo/Test.kt"], false),
+            // The index says what it finds in these.
+            (&["META-INF/LICENSE.md"], false),
+        ] {
+            let path = at.join("sources.jar");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for file in files {
+                zip.start_file(*file, zip::write::SimpleFileOptions::default()).unwrap();
+            }
+            zip.finish().unwrap();
+            assert_eq!(only_describes(&path), wanted, "{files:?}");
+        }
+        assert!(!only_describes(&at.join("missing.jar")));
+    }
 
     #[test]
     fn the_modules_of_a_library_share_a_base() {

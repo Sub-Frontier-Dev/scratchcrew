@@ -96,13 +96,17 @@ A project can build in a container image of its own, so that the libraries lie i
 
 Agents get lookups as tools of the `scratchcrew` server. `code_lookup` gives the same as `scratchcrew lookup`. The [role](#who-gets-which-tools) decides whether an agent also gets the tools of the graph program or, in their place, the short tools `code_find`, `code_show`, `code_callers` and `code_search`. `code_index` builds projects and `code_libraries` lists them. They never run a build tool.
 
-A direct library is one that the project itself names. scratchcrew indexes the direct libraries and the standard libraries at once. Then a job in the background goes on. It first indexes the libraries that [a library without code](#libraries-without-code) brings, and then the libraries next to the direct ones, such as the `-spi` and `-common` modules of a framework extension, and the libraries that a direct library uses. A worker does not wait for this.
+A direct library is one that the project itself names. scratchcrew indexes the direct libraries and the standard libraries at once. Then a job in the background goes on. It first indexes the libraries that [another library brings](#libraries-that-bring-others), and then the libraries next to the direct ones, such as the `-spi` and `-common` modules of a framework extension, and the libraries that a direct library uses. A worker does not wait for this.
 
-### Libraries without code
+### Libraries that bring others
 
-Some libraries have no code of their own and only bring others. Examples are a starter of Spring Boot, a metapackage of Composer, and a package of npm that only exports other packages. If the project names such a library, it uses the code of the libraries behind it. So these count as direct libraries too, as if the project named them. The job in the background indexes them first. If one of them has no code either, scratchcrew goes on with the libraries behind that one.
+A project often names one library and uses the code of others through it. A library brings the libraries whose names it gives out as its own, and all that it uses if it has no code of its own. Examples without own code are `rails`, a starter of Spring Boot and a metapackage of Composer. `vue` has code of its own and also gives out the names of `@vue/runtime-dom`, so it brings this one and not its other dependencies.
 
-There is a limit for each project, so that a large project does not fill the index. If a project reaches the limit, each library without code gets a share of it. The search still finds the other libraries by the name of a type, and indexes them then.
+The libraries that a direct library brings count as direct ones too, as if the project named them. The job in the background indexes them first. If one of them also brings others, scratchcrew goes on with the libraries behind that one.
+
+For npm packages and Rust crates, scratchcrew reads which names a library gives out. In the other languages, only a library without code brings others.
+
+There is a limit for each project, so that a large project does not fill the index. If a project reaches the limit, each library that brings others gets a share of it. The search still finds the other libraries by the name of a type, and indexes them then.
 
 A lookup does not wait for its turn in the job. If a library can hold the name and is not indexed yet, the lookup indexes it at once. If the job indexes this library at the moment, the lookup waits for it. If that takes too long, the answer says that the library is being indexed now, and the same lookup finds the name soon. If the answer comes from other libraries, one line names those that the lookup did not search yet. A job that was stopped goes on with the next `scratchcrew index`. The list of `scratchcrew index` shows the libraries that are still on their way.
 

@@ -98,6 +98,8 @@ fn node() -> Bed {
     bed.tree.file("node_modules/.package-lock.json", &packages);
     bed.tree.file("node_modules/lib/package.json", r#"{"name": "lib", "version": "1.0.0"}"#);
     bed.tree.file("node_modules/release/package.json", r#"{"name": "release", "version": "2.0.0", "dependencies": {"deep": "3"}}"#);
+    // It gives out the names of the package that it uses.
+    bed.tree.file("node_modules/release/index.js", "module.exports = require('deep');\n");
     bed.tree.file("node_modules/deep/package.json", r#"{"name": "deep", "version": "3.0.0"}"#);
     bed
 }
@@ -148,6 +150,8 @@ fn rust() -> Bed {
     ));
     bed.home.file("cargo/registry/index/index.crates.io-1/.cache/re/le/release", SUM);
     bed.home.file("cargo/registry/src/index.crates.io-1/release-2.0.0/Cargo.toml", "[package]\nname = \"release\"\n[dependencies]\ndeep = \"3\"\n");
+    // It gives out the names of the crate that it uses.
+    bed.home.file("cargo/registry/src/index.crates.io-1/release-2.0.0/src/lib.rs", "pub use deep::*;\n");
     bed.home.file("cargo/git/checkouts/lib-1/0123456/Cargo.toml", "[package]\nname = \"lib\"\n");
     let cargo = bed.home.join("cargo");
     bed.with("CARGO_HOME", cargo)

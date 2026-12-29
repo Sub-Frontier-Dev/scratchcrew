@@ -407,7 +407,7 @@ These variables change where scratchcrew keeps its files and how it behaves.
 | `SCRATCHCREW_BUILD=0` | Never let a provider run a build tool |
 | `SCRATCHCREW_INDEX_DOCS` | The most [documentations](code-index.md#documentation) for a repository. Default 100. `0` turns them off. |
 | `SCRATCHCREW_DOCS_WAIT` | How many seconds a question about a library waits for its documentation. Default 110, which fits the limit of a tool call of a worker. |
-| `SCRATCHCREW_INDEX_RELATED` | The most related libraries for each set of direct libraries. Default 40. `0` turns them off. The [libraries that others bring](code-index.md#libraries-without-code) are not part of this number. |
+| `SCRATCHCREW_INDEX_RELATED` | The most related libraries for each set of direct libraries. Default 40. `0` turns them off. The [libraries that others bring](code-index.md#libraries-that-bring-others) are not part of this number. |
 | `SCRATCHCREW_INDEX_BIG_JOBS` | How many large index jobs run at once. Default 1. |
 | `SCRATCHCREW_INDEX_MEMORY_MB` | The memory limit of the graph program. Default 60% of the memory. `0` turns it off. |
 | `SCRATCHCREW_SOURCE_MAX_FILES` | The most files of a source repository that scratchcrew indexes whole. Default: two files for each MB of the memory limit of the graph program. |

@@ -50,7 +50,7 @@ const BESIDE: [(&str, &str); 8] =
     [(".mjs", ".d.mts"), (".cjs", ".d.cts"), (".js", ".d.ts"), (".jsx", ".d.ts"), (".mts", ".d.mts"), (".cts", ".d.cts"), (".ts", ".d.ts"), (".tsx", ".d.ts")];
 const CODE: [&str; 8] = [".mjs", ".cjs", ".js", ".jsx", ".mts", ".cts", ".ts", ".tsx"];
 
-fn is_types(path: &str) -> bool {
+pub(super) fn is_types(path: &str) -> bool {
     [".d.ts", ".d.mts", ".d.cts"].iter().any(|end| path.ends_with(end))
 }
 
@@ -65,6 +65,30 @@ pub(super) fn describe_the_code(folder: &Path) -> bool {
     // A field of another form than npm writes hides the entries, so the usual places count.
     let entries: Entries = files::text(&folder.join("package.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
     Package { folder, entries }.is_described()
+}
+
+/// The file of the main entry of the package in `folder`: its types if there are some, else its code.
+pub(super) fn main_file(folder: &Path) -> Option<PathBuf> {
+    let entries: Entries = files::text(&folder.join("package.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let mut targets = Targets::default();
+    match &entries.exports {
+        Some(Value::Object(all)) if all.keys().any(|key| key.starts_with('.')) => all.get(".").into_iter().for_each(|value| targets.add(value, false)),
+        Some(value) => targets.add(value, false),
+        None => {}
+    }
+    let named = |field: &Option<Value>| field.as_ref().and_then(Value::as_str).map(String::from);
+    let types = targets.types.into_iter().map(String::from).chain(named(&entries.types)).chain(named(&entries.typings));
+    let code: Vec<String> = targets.code.into_iter().map(String::from).chain(named(&entries.main)).chain(["index".into()]).collect();
+    let package = Package { folder, entries: Entries::default() };
+    let of_types = types.chain(code.iter().cloned()).filter_map(|path| type_file(&package.at(&path)?)).find(|file| file.to_str().is_some_and(is_types));
+    of_types.or_else(|| code.iter().find_map(|path| file_at(&package.at(path)?)))
+}
+
+/// The file for a path that a module names, with or without an end: its types, else its code.
+pub(super) fn file_at(path: &Path) -> Option<PathBuf> {
+    let text = path.to_str()?.trim_end_matches('/');
+    let code = ["", ".js", ".mjs", ".cjs", ".jsx", "/index.js", "/index.mjs", "/index.cjs"].iter().map(|end| PathBuf::from(format!("{text}{end}")));
+    type_file(path).or_else(|| code.into_iter().find(|file| file.is_file()))
 }
 
 impl Package<'_> {

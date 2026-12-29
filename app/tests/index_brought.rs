@@ -1,4 +1,4 @@
-//! The code index and the libraries that a library without code brings, with a made-up provider and graph
+//! The code index and the libraries that another library brings, with a made-up provider and graph
 //! program. Needs python3.
 
 #[path = "data/brought.rs"]
@@ -25,7 +25,7 @@ fn direct(catalog: &Catalog) -> Vec<(&str, Option<&str>)> {
 }
 
 /// A lock file names the indirect libraries before anything downloads them. The provider gets the ones that a
-/// library without code brings when the index asks for them, after it gave its list.
+/// library brings when the index asks for them, after it gave its list.
 #[tokio::test]
 async fn a_brought_library_that_the_list_misses_comes_with_the_sources_that_the_provider_got() {
     let bed = Bed::new();
@@ -134,4 +134,47 @@ async fn a_provider_that_does_not_know_the_owners_brings_nothing_wrong() {
     let catalog = bed.build().await;
     assert_eq!(direct(&catalog), [("code", None)]);
     assert!(catalog.job_problems.iter().any(|problem| problem.starts_with("provider x: ")), "{:?}", catalog.job_problems);
+}
+
+/// A library brings the libraries whose names it passes on as its own, and all that it uses if it has nothing of its
+/// own.
+#[tokio::test]
+async fn a_library_brings_what_it_passes_on_or_all_if_it_has_nothing() {
+    let bed = Bed::new();
+    // What the provider and the files say, and what the library brings of `one` and `two`, which it uses.
+    let cases: [(&str, &str, Value, &[&str]); 8] = [
+        ("starter", "a text", json!({"include": [".y"]}), &["one", "two"]),
+        ("framework", "use parts", json!({}), &["one", "two"]),
+        ("facade", "use parts", json!({"passes_on": ["one"]}), &["one"]),
+        ("partly", "fn own()", json!({"passes_on": ["two"]}), &["two"]),
+        ("types", "use parts", json!({"passes_on": []}), &[]),
+        ("whole", "fn own()", json!({}), &[]),
+        ("module", "a text", json!({"include": [".y"], "without_code": true}), &["one", "two"]),
+        ("bare", "a text", json!({"include": [".y"], "passes_on": []}), &["one", "two"]),
+    ];
+    let library = |name: &str, text: &str, more: &Value, direct: bool| {
+        let mut library = bed.library(name, text, more.clone());
+        library["direct"] = direct.into();
+        library
+    };
+    for (name, ..) in &cases {
+        bed.answer(&format!("used-{name}"), &["one", "two"].map(|part| library(&format!("{name}-{part}"), "fn part()", &json!({"near": name}), false)));
+    }
+    // The names of the libraries that each one uses begin with its own name.
+    let list: Vec<Value> = cases
+        .iter()
+        .map(|(name, text, more, _)| {
+            let mut library = library(name, text, more, true);
+            if let Some(names) = library["passes_on"].as_array().cloned() {
+                library["passes_on"] = names.iter().map(|part| format!("{name}-{}", part.as_str().unwrap())).collect();
+            }
+            library
+        })
+        .collect();
+    bed.answer("list", &list);
+    let catalog = bed.build().await;
+    for (name, .., wanted) in cases {
+        let brought: Vec<&str> = catalog.libraries.iter().filter(|entry| entry.near.as_deref() == Some(name)).filter_map(|entry| entry.name.split('-').next_back()).collect();
+        assert_eq!(brought, wanted, "{name}");
+    }
 }

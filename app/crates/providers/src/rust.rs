@@ -4,6 +4,8 @@
 //! keeps the answer. A crate that lies in the image of a build, and not on this computer, is read
 //! from that image (`build_image.rs`).
 
+mod passed_on;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -197,6 +199,8 @@ fn library_of(tree: &Path, package: &Package, direct: bool, near: Option<&str>, 
     if library.source.is_none() {
         seen.reach(package, &mut library)?;
     }
+    let uses: Vec<&str> = package.uses.iter().filter_map(|used| used.split(' ').next()).collect();
+    library.passes_on = library.source.as_ref().and_then(|source| passed_on::of(source, &uses));
     let is_of_crates_io = |source: &PathBuf| source.parent().is_some_and(|registry| files::name(registry).starts_with(CRATES_IO_FOLDER));
     if package.is_release() && !public && library.source.as_ref().is_some_and(|source| !is_of_crates_io(source)) {
         // The lock file names crates.io, but a mirror gave the crate, which can have another content there.

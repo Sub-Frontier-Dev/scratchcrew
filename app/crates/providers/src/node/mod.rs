@@ -2,6 +2,7 @@
 //! of its TypeScript version.
 
 mod installs;
+mod passed_on;
 mod types;
 mod workspaces;
 
@@ -141,7 +142,7 @@ fn shape(folder: &Path) -> (bool, bool) {
                     folders.insert(name);
                 }
             } else {
-                typed |= name.ends_with(".d.ts");
+                typed |= types::is_types(&name);
             }
         }
         twice |= folders.contains("cjs") && folders.contains("esm");
@@ -151,6 +152,7 @@ fn shape(folder: &Path) -> (bool, bool) {
 
 fn library(name: &str, version: Exact, folder: &Path) -> Library {
     let (typed, twice) = shape(folder);
+    let manifest = Manifest::read(folder);
     Library {
         source: Some(folder.to_path_buf()),
         include: match typed {
@@ -158,6 +160,7 @@ fn library(name: &str, version: Exact, folder: &Path) -> Library {
             true => strings(&CODE).into_iter().chain(strings(&[".d.mts", ".d.cts"])).collect(),
             false => strings(&CODE),
         },
+        passes_on: passed_on::of(folder, &manifest.used().collect()),
         exclude: if twice { strings(&["cjs"]) } else { Vec::new() },
         of_tree: version.of_tree,
         public: version.public,

@@ -1,6 +1,7 @@
-//! The libraries that a library without code brings, such as the parts of a starter or of a metapackage. This
-//! module owns the rule: if the project names a library that holds no code, it uses the code of the libraries
-//! behind it, so these count as direct ones too. The index sees what holds no code, or the provider says it. The
+//! The libraries that another library brings, such as the parts of a starter or of a metapackage. This module owns
+//! the rule: a library brings those whose names it gives out as its own, and all that it uses if it has no code of
+//! its own. The project uses their code through the library that it names, so they count as direct ones too. The
+//! provider says what a library passes on, and the provider or the index sees that it holds no code. The
 //! job in the background (`super::related`) indexes them, and the list of a work tree gets them from its file.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -21,9 +22,9 @@ const MOST: usize = 120;
 /// The note of a library that is one too many. It waits for a lookup of a name in it.
 const BEYOND: &str = "a lookup of a name in it adds it to the index";
 
-/// The kinds of the graph program that are no code of a library that a project could call. A kind that is not in
+/// The kinds of the graph program that are no code of a library that a project could use. A kind that is not in
 /// this list counts as code.
-const NO_CODE: [&str; 14] = ["Project", "Branch", "Folder", "File", "Package", "Module", "Namespace", "Section", "Variable", "Constant", "Interface", "Type", "Enum", "Import"];
+const NO_CODE: [&str; 11] = ["Project", "Branch", "Folder", "File", "Package", "Module", "Namespace", "Section", "Variable", "Constant", "Import"];
 
 /// The answer of the graph program about the kinds of names in a project.
 #[derive(Deserialize)]
@@ -103,6 +104,13 @@ impl Listed {
         new
     }
 
+    /// False for a library that its owner only uses for its own code.
+    fn brings(&self, used: &Library) -> bool {
+        let owner = self.entries.iter().zip(&self.libraries).find(|(entry, _)| entry.direct && entry.ecosystem == used.ecosystem && used.near.as_ref() == Some(&entry.name));
+        let Some((entry, owner)) = owner else { return true };
+        entry.without_code || owner.passes_on.as_ref().is_none_or(|names| names.contains(&used.name))
+    }
+
     fn library(&self, at: usize) -> Option<&Library> {
         self.libraries.get(at)
     }
@@ -142,7 +150,7 @@ impl Indexer {
         loop {
             let is_owner = |entry: &Entry| entry.direct && !entry.standard && !entry.resolved;
             let new: Vec<usize> = (0..listed.entries.len()).filter(|at| listed.entries.get(*at).is_some_and(is_owner) && looked.insert(*at)).collect();
-            let owners = self.without_code(&listed, new).await?;
+            let owners = self.owners(&listed, new).await?;
             if owners.is_empty() {
                 break;
             }
@@ -179,22 +187,25 @@ impl Indexer {
         Ok(())
     }
 
-    /// Those of the libraries `at` that hold no code.
-    async fn without_code(self: &Arc<Self>, listed: &Listed, at: Vec<usize>) -> Result<Vec<usize>> {
+    /// Those of the libraries `at` that bring others.
+    async fn owners(self: &Arc<Self>, listed: &Listed, at: Vec<usize>) -> Result<Vec<usize>> {
         let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
         let mut running = tokio::task::JoinSet::new();
         for at in at {
             let entry = listed.entries.get(at);
             let is_told = entry.is_some_and(|entry| entry.without_code);
             let project = entry.and_then(|entry| entry.project.clone());
+            let passes_on = listed.library(at).and_then(|library| library.passes_on.clone());
             let (me, limit) = (self.clone(), limit.clone());
             running.spawn(async move {
                 let _turn = limit.acquire().await;
-                let is_bare = match project {
-                    Some(project) => me.has_no_code(&project).await,
-                    None => is_told,
+                let brings = match (project, passes_on) {
+                    (_, Some(names)) if !names.is_empty() => true,
+                    (Some(_), Some(_)) => false,
+                    (Some(project), None) => me.has_no_code(&project).await,
+                    (None, _) => is_told,
                 };
-                is_bare.then_some(at)
+                brings.then_some(at)
             });
         }
         let mut found = Vec::new();
@@ -220,7 +231,7 @@ impl Indexer {
         let mut found = Vec::new();
         for (name, (program, owners)) in of_provider {
             match provider::used_by(program, tree, &owners, &self.call(program, tree, build_in).await).await {
-                Ok(used) => found.extend(used.into_iter().filter(|library| library.is_library())),
+                Ok(used) => found.extend(used.into_iter().filter(|library| library.is_library() && listed.brings(library))),
                 Err(e) => problems.push(format!("provider {name}: {e:#}")),
             }
         }

@@ -327,3 +327,24 @@ async fn a_common_name_does_not_index_all_related_libraries() {
     bed.release();
     job.await.unwrap().unwrap();
 }
+
+/// The answer promises the libraries on their way only if a job gets them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_with_a_hit_starts_a_job_that_stopped_or_promises_nothing() {
+    let bed = Bed::with(&["one", "deep"]).await;
+    let job = bed.job(&["one"]).await;
+    assert!(bed.lookup(&bed.other(None), "Deep").await.contains(FOUND));
+    job.abort();
+    assert!(job.await.is_err());
+    bed.release();
+    let program = bed.home.program("job/scratchcrew", "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls\"\n");
+    for (background, can_start) in [(program, true), (bed.home.join("job/gone"), false)] {
+        let indexer = Arc::new(Indexer { background: Some(background), ..(*bed.other(None)).clone() });
+        let said = bed.lookup(&indexer, "Deep").await;
+        assert!(said.contains(FOUND), "{said}");
+        assert_eq!((said.contains("Look the name up again in a minute"), said.contains("not in the index yet")), (can_start, !can_start), "{said}");
+    }
+    let calls = || std::fs::read_to_string(bed.home.join("job/calls")).unwrap_or_default();
+    bed.until(|| !calls().is_empty()).await;
+    assert_eq!((calls().lines().count(), calls().starts_with("index --related")), (1, true), "{}", calls());
+}

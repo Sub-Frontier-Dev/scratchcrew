@@ -5,7 +5,7 @@
 //! providers say what is related in their language. No build waits for the job. A lookup of a name in a library
 //! that the job has not reached yet indexes that library itself (`super::awaited`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -229,6 +229,18 @@ impl Indexer {
         super::brought::add_to(&mut catalog, related.brought);
         (catalog.related, catalog.job_problems, catalog.related_file) = (related.entries, related.problems, Some(file));
         catalog
+    }
+
+    /// Starts the job again that stopped before it found all libraries of these catalogs, so that the answer can say
+    /// that they are on their way. If it cannot start, they count as not indexed.
+    pub(super) fn go_on(&self, catalogs: &mut [Catalog]) {
+        let mut started = HashMap::new();
+        for catalog in catalogs.iter_mut().filter(|catalog| catalog.brought_pending && !catalog.related_pending) {
+            let start = |program: &PathBuf| self.start_job(program, &["--related"], &catalog.root, "related.log").is_some();
+            // Work trees with the same libraries share one job.
+            let is_started = started.entry(catalog.related_file.clone()).or_insert_with(|| catalog.root.is_dir() && self.background.as_ref().is_some_and(start));
+            catalog.brought_pending = *is_started;
+        }
     }
 
     /// Starts the jobs for a new list. The job for the documentation needs all libraries that count as direct ones,

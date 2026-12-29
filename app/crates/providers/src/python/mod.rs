@@ -98,12 +98,28 @@ fn other_list(line: &str) -> Option<&str> {
 /// The file in which Pipenv keeps what a project needs.
 const PIPFILE: &str = "Pipfile";
 
-fn is_requirements(name: &str) -> bool {
-    name.starts_with("requirements") && name.ends_with(".txt")
+/// The lists of requirements in the form of pip, by the names that projects give them: `requirements-dev.txt`,
+/// `test-requirements.in` or `requirements/base.txt`. [`is_requirements`] knows the same files.
+const REQUIREMENTS: [&str; 4] = ["*requirements*.txt", "*requirements*.in", "requirements/*.txt", "requirements/*.in"];
+
+fn is_requirements(file: &Path) -> bool {
+    let (name, folder) = (files::name(file), file.parent().map(files::name).unwrap_or_default());
+    is_text(&name) && (name.contains("requirements") || folder == "requirements")
+}
+
+fn is_text(name: &str) -> bool {
+    [".txt", ".in"].iter().any(|end| name.ends_with(end))
+}
+
+/// The files of a project with one of the `names`, and its lists of requirements.
+fn with_requirements(tree: &Path, names: &[&str]) -> Result<Vec<PathBuf>> {
+    let mut found = files::of_project(tree, &SKIP, files::DEPTH, &|name| names.contains(&name) || is_text(name))?;
+    found.retain(|file| names.contains(&files::name(file).as_str()) || is_requirements(file));
+    Ok(found)
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {
-    files::of_project(tree, &SKIP, files::DEPTH, &|n| ["pyproject.toml", "setup.py", PIPFILE].contains(&n) || is_requirements(n))
+    with_requirements(tree, &["pyproject.toml", "setup.py", PIPFILE])
 }
 
 /// The packages that the files of the project name.
@@ -111,7 +127,7 @@ fn named(manifests: &[PathBuf]) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for path in manifests {
         let name = files::name(path);
-        if is_requirements(&name) {
+        if is_requirements(path) {
             names.extend(files::text(path)?.lines().filter_map(required_name));
         } else if name == PIPFILE {
             let table = files::toml(path);
@@ -209,8 +225,8 @@ fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
 /// The version that the first lock file or requirements file pins for each package.
 fn pins(tree: &Path) -> Result<Named> {
     let mut found = Named::new();
-    for path in files::of_project(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
-        if is_requirements(&files::name(&path)) {
+    for path in with_requirements(tree, &LOCKS)? {
+        if is_requirements(&path) {
             for (name, version) in files::text(&path)?.lines().filter_map(requirement).filter_map(|(name, rest)| Some((name, exact(rest)?))) {
                 found.entry(plain(name)).or_insert_with(|| version.to_string());
             }
@@ -329,14 +345,14 @@ impl Provider for Python {
 
     fn build_files(&self) -> &'static [&'static str] {
         &[
+            REQUIREMENTS[0],
+            REQUIREMENTS[1],
+            REQUIREMENTS[2],
+            REQUIREMENTS[3],
+            "constraints*.txt",
             "pyproject.toml",
             "setup.py",
             "setup.cfg",
-            "*requirements*.txt",
-            "*requirements*.in",
-            "constraints*.txt",
-            "requirements/*.txt",
-            "requirements/*.in",
             "uv.lock",
             "uv.toml",
             "poetry.lock",
@@ -361,8 +377,8 @@ impl Provider for Python {
 
     /// The files behind `-r` and `-c` of pip, and those from which a `pyproject.toml` or a `setup.py` takes its requirements.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
-        let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| ["pyproject.toml", "setup.py", "setup.cfg"].contains(&n) || is_requirements(n))?;
-        let (programs, lists): (Vec<_>, Vec<_>) = from.into_iter().partition(|file| !is_requirements(&files::name(file)));
+        let from = with_requirements(tree, &["pyproject.toml", "setup.py", "setup.cfg"])?;
+        let (programs, lists): (Vec<_>, Vec<_>) = from.into_iter().partition(|file| !is_requirements(file));
         let mut found = reads::named(tree, &programs, &reads::anywhere, &reads::is_data);
         let lists: Vec<PathBuf> = lists.into_iter().chain(found.iter().cloned()).collect();
         found.extend(reads::named(tree, &lists, &|_, text| text.lines().filter_map(other_list).collect::<Vec<_>>().join("\n"), &|_| true));
@@ -498,6 +514,21 @@ impl Provider for Python {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scratchcrew_testing::Folder;
+
+    /// The index finds a list by a pattern, and the provider by [`is_requirements`].
+    #[test]
+    fn the_index_and_the_provider_know_the_same_lists_of_requirements() {
+        let at = Folder::new("scratchcrew-requirements");
+        let lists =
+            ["dev-requirements.txt", "requirements/base.txt", "requirements/more.in", "requirements.in", "requirements.txt", "requirements_test.txt", "sub/requirements/ci.txt"];
+        for file in lists.iter().chain(&["MANIFEST.in", "README.txt", "docs/base.txt", "requirements.md", "requirements/README.md", "requirements/old/base.txt"]) {
+            at.file(file, "left==1.0\n");
+        }
+        let below = |found: Vec<PathBuf>| found.iter().map(|file| file.strip_prefix(&at.0).unwrap().display().to_string()).collect::<Vec<_>>();
+        assert_eq!(below(with_requirements(&at.0, &[]).unwrap()), lists);
+        assert_eq!(below(scratchcrew_index::index::build_files::build_files(&at.0, &crate::built_in_of(&Python).patterns())), lists);
+    }
 
     #[test]
     fn a_requirement_names_a_package_and_maybe_an_exact_version() {

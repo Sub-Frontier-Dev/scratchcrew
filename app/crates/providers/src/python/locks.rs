@@ -11,7 +11,7 @@ use serde::Deserialize;
 use toml::Value;
 
 use super::installed::Direct;
-use super::{SKIP, is_requirements, plain};
+use super::{plain, with_requirements};
 use crate::exact::{Exact, is_digest};
 use crate::files;
 
@@ -111,7 +111,7 @@ impl Project<'_> {
 
     pub(super) fn of(tree: &Path) -> Result<Project<'_>> {
         let mut project = Project::bare(tree);
-        for path in files::of_project(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || n == PIPENV || is_requirements(n))? {
+        for path in with_requirements(tree, &[&LOCKS[..], &[PIPENV]].concat())? {
             project.digests.extend(files::text(&path)?.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| is_digest(word)).map(String::from));
             if LOCKS.contains(&files::name(&path).as_str()) {
                 project.packages.extend(packages(&path));

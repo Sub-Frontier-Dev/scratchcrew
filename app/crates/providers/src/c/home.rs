@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 /// Each header with its names. The C++ library has some of them in the namespace `std` too.
 #[rustfmt::skip]
-const HOMES: [(&str, &str); 26] = [
+const HOMES: [(&str, &str); 28] = [
     ("stddef.h", "NULL max_align_t nullptr_t offsetof ptrdiff_t size_t wchar_t"),
     ("stdarg.h", "va_arg va_copy va_end va_list va_start"),
     (
@@ -62,6 +62,9 @@ const HOMES: [(&str, &str); 26] = [
          ETIMEDOUT ETXTBSY EUSERS EWOULDBLOCK EXDEV",
     ),
     ("cstddef", "std.nullptr_t std.ptrdiff_t std.size_t"),
+    // Several headers share the file that defines such a name, and the file does not say which one is for programs.
+    ("exception", "std.exception"),
+    ("ranges", "std.ranges.elements_of"),
 ];
 
 /// The names that each line brings.
@@ -79,7 +82,13 @@ mod tests {
         let names: Vec<&String> = found.values().flatten().collect();
         let once: std::collections::BTreeSet<&String> = names.iter().copied().collect();
         assert_eq!((names.len(), found.len()), (once.len(), HOMES.len()));
-        for (name, line) in [("size_t", "#include <stddef.h>"), ("tm", "#include <time.h>"), ("ENOENT", "#include <errno.h>"), ("std.size_t", "#include <cstddef>")] {
+        for (name, line) in [
+            ("size_t", "#include <stddef.h>"),
+            ("tm", "#include <time.h>"),
+            ("ENOENT", "#include <errno.h>"),
+            ("std.size_t", "#include <cstddef>"),
+            ("std.exception", "#include <exception>"),
+        ] {
             assert!(found[line].iter().any(|other| other == name), "{name}");
         }
     }

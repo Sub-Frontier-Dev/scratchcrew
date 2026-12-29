@@ -147,7 +147,7 @@ impl Indexer {
         let (mut looked, mut left, mut problems) = (HashSet::new(), MOST, Vec::new());
         Related::change(file, |related| {
             (related.build_tool, related.web_closed) = (build_in.is_some(), scratchcrew_web::reach::for_child().is_some());
-            (related.complete, related.brought_complete, related.failed) = (false, false, None);
+            (related.complete, related.brought_complete, related.listed, related.failed) = (false, false, false, None);
         })?;
         loop {
             let is_owner = |entry: &Entry| entry.direct && !entry.standard && !entry.resolved;

@@ -255,3 +255,56 @@ async fn the_server_gets_a_library_that_only_the_user_has() {
         assert_eq!(bed.times("deep"), 1, "{of}");
     }
 }
+
+/// After the libraries that others bring, the job indexes related ones, such as those that the direct ones use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_related_library_that_the_job_has_not_reached_is_indexed_for_the_lookup() {
+    for for_workers in [false, true] {
+        let bed = Bed::with(&[]).await;
+        let of = |name: &str, code: &str| bed.library(name, code, json!({"near": "core"}));
+        bed.answer("related", &[of("first", "fn other()"), of("user", "new Deep()"), of("deep", "class Deep"), of("last", "fn other()")]);
+        let job = bed.job(&["first"]).await;
+        let server = Arc::new(Indexer { providers_for_workers: for_workers, ..(*bed.other(None)).clone() });
+        let said = bed.lookup(&server, "Deep").await;
+        assert!(said.contains(FOUND) && said.contains("indexed the library lib-x-deep-1 for this name"), "{for_workers}: {said}");
+        assert_eq!((bed.times("user"), bed.times("last"), job.is_finished()), (0, 0, false), "only the library that declares the name");
+        bed.release();
+        job.await.unwrap().unwrap();
+        assert_eq!((bed.times("deep"), bed.times("user"), bed.times("last")), (1, 1, 1), "the job goes on with the others");
+    }
+}
+
+/// The list for workers can lack a library that the user downloaded, or give a place that is not theirs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_finds_a_library_of_the_user_that_no_job_indexes() {
+    for of in ["source", "fetch"] {
+        let bed = Bed::with(&[]).await;
+        let file = bed.home.file("user/deep/code.x", "class Deep");
+        let place = if of == "source" { file.parent().unwrap() } else { &file };
+        let deep = json!({"ecosystem": "x", "name": "deep", "version": "1", of: place});
+        bed.answer("list", &[bed.library("core", "fn core()", json!({"direct": true})), deep]);
+        bed.job(&[]).await.await.unwrap().unwrap();
+        assert_eq!(bed.times("deep"), 0, "{of}");
+        let server = Arc::new(Indexer { providers_for_workers: true, ..(*bed.other(None)).clone() });
+        let said = bed.lookup(&server, "Deep").await;
+        assert!(said.contains(FOUND), "{of}: {said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_common_name_does_not_index_all_related_libraries() {
+    let bed = Bed::with(&["deep"]).await;
+    let names = ["a", "b", "c", "d", "e"];
+    let related: Vec<Value> = names.iter().map(|name| bed.library(name, "class Config\nclass Deep", json!({"near": "core"}))).collect();
+    bed.answer("related", &[vec![bed.library("first", "fn other()", json!({"near": "core"}))], related].concat());
+    let job = bed.job(&["first"]).await;
+    let indexed = || names.iter().filter(|name| bed.times(name) > 0).count();
+    assert!(bed.lookup(&bed.other(None), "Deep").await.contains(FOUND));
+    assert_eq!(indexed(), 0, "the index has the name, so no library is searched");
+    // The graph program knows no `Config`, as with a line that only looks like a declaration.
+    let said = bed.lookup(&bed.other(None), "Config").await;
+    assert_eq!(indexed(), 2, "{said}");
+    assert!(said.contains("3 more libraries can have the name Config, and the index still gets them.") && !said.contains("name is wrong"), "{said}");
+    bed.release();
+    job.await.unwrap().unwrap();
+}

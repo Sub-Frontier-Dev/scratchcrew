@@ -46,6 +46,10 @@ pub struct Related {
     /// The providers that could not say what a library brings.
     pub problems: Vec<String>,
     pub entries: Vec<Entry>,
+    /// Those of `entries` that the job has not reached yet, with the place of their code.
+    pub planned: Vec<Library>,
+    /// `waiting` and `planned` name each library that the job still indexes.
+    pub listed: bool,
     /// The time of the last library that failed for a reason that can go away.
     pub failed: Option<SystemTime>,
     /// What the job could use: the build tool, and the web.
@@ -64,6 +68,11 @@ pub struct OfJob {
 impl OfJob {
     pub(super) fn of(indexer: &Indexer, tree: &Path) -> OfJob {
         OfJob { tree: tree.to_path_buf(), for_workers: indexer.providers_for_workers }
+    }
+
+    /// Whoever goes on as this job did, with its work tree. A job that is not there any more leaves this to `own`.
+    pub(super) fn place(&self, own: &Arc<Indexer>, tree: &Path) -> (Arc<Indexer>, PathBuf) {
+        if self.tree.is_dir() { (self.indexer(own), self.tree.clone()) } else { (own.clone(), tree.to_path_buf()) }
     }
 
     /// The indexer that goes on as this job did, for a process that can run for others.
@@ -89,7 +98,7 @@ impl Related {
     fn is_settled(&self, catalog: &Catalog) -> bool {
         let is_open = scratchcrew_web::reach::for_child().is_none();
         let rests = self.failed.is_none_or(|time| time.elapsed().is_ok_and(|passed| passed < TRY_AGAIN));
-        self.complete && self.brought_complete && rests && (self.build_tool || !catalog.build_tool) && !(self.web_closed && is_open)
+        self.complete && self.brought_complete && self.listed && rests && (self.build_tool || !catalog.build_tool) && !(self.web_closed && is_open)
     }
 
     /// Keeps what became of one library.
@@ -100,6 +109,7 @@ impl Related {
                 entry
             }
             None => {
+                self.planned.retain(|other| other.project() != library.project());
                 let at = self.entries.iter().position(|entry| is_of(entry, library)).unwrap_or(self.entries.len());
                 if at == self.entries.len() {
                     self.entries.push(Entry { direct: false, ..entry_of(library) });
@@ -319,9 +329,6 @@ impl Indexer {
         };
         self.index_brought(tree, &list, &file).await?;
         self.start_docs(&self.with_related(list.clone()));
-        std::fs::create_dir_all(self.layout().state())?;
-        let all = scratchcrew_base::flock::open(&self.layout().state().join("related.lock"))?;
-        let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
         let catalog = self.with_related(list);
         let (mut found, problems) = if most() > 0 { self.ask_related(tree, &catalog).await } else { Default::default() };
         // The build tried each direct library already, so one without a project has nothing to index.
@@ -329,14 +336,20 @@ impl Indexer {
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());
-        let known = Known::default();
         Related::change(&file, |related| {
             // A lookup can have added a library that is not related.
             let is_new = |library: &&Library| !related.entries.iter().any(|entry| entry.project.is_some() && is_of(entry, library));
             let new: Vec<Entry> = found.iter().filter(is_new).map(|library| Entry { direct: false, ..entry_of(library) }).collect();
             related.entries.retain(|entry| entry.project.is_some());
             related.entries.extend(new);
+            related.planned = found.iter().filter(|library| entry_of(library).note.is_none()).cloned().collect();
+            related.listed = true;
         })?;
+        // Lookups need the list, so it is there before this job waits for that of another repository.
+        std::fs::create_dir_all(self.layout().state())?;
+        let all = scratchcrew_base::flock::open(&self.layout().state().join("related.lock"))?;
+        let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
+        let known = Known::default();
         let reach = self.reach_for(tree).await?;
         for library in found.iter().filter(|library| entry_of(library).note.is_none()) {
             let indexed = self.index_library(tree, library, &known, false, &reach, &mut Turn::free()).await;

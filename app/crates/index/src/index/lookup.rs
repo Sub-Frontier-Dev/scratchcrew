@@ -323,11 +323,7 @@ impl Indexer {
         // one ref each.
         let libraries: Vec<super::Entry> = catalogs.iter().flat_map(|c| c.libraries.iter().cloned()).collect();
         let (sources, notes) = self.sources_for(home, &libraries);
-        for source in &sources {
-            if !scopes.iter().any(|s| s.project == source.project) {
-                scopes.push(Scope { project: source.project.clone(), rank: 4, entry: None });
-            }
-        }
+        add_sources(&mut scopes, &sources);
         let notes: String = notes.iter().map(|n| format!("Note: {n}\n")).collect();
         let wanted = raw.trim().trim_start_matches('@');
         let plain = names::stem(&name);
@@ -339,7 +335,7 @@ impl Indexer {
         if found.iter().all(|(_, _, row)| row.name != name && row.name != plain)
             && let [catalog] = catalogs
         {
-            let gained = self.index_holders(catalog, &scopes, plain, &mut None).await;
+            let gained = self.index_holders(catalog, &scopes, (plain, wanted), &mut None).await;
             indexed_note = gained.note();
             if !gained.scopes.is_empty() {
                 let first = scopes.len();
@@ -467,11 +463,11 @@ impl Indexer {
         let mut scopes = scopes(std::slice::from_ref(catalog));
         let mut others: Option<Vec<Library>> = None;
         let mut out = String::new();
-        for name in &type_names(names) {
+        for (name, wanted) in &type_names(names) {
             let mut open_note = None;
             let mut lines = self.search(&scopes, name).await;
             if lines.is_empty() {
-                let gained = self.index_holders(catalog, &scopes, name, &mut others).await;
+                let gained = self.index_holders(catalog, &scopes, (name, wanted), &mut others).await;
                 lines = self.search(&gained.scopes, name).await;
                 open_note = gained.note().filter(|_| gained.is_open);
                 scopes.extend(gained.scopes);
@@ -502,11 +498,19 @@ impl Indexer {
     }
 }
 
+fn add_sources(scopes: &mut Vec<Scope>, sources: &[super::source::Indexed]) {
+    for source in sources {
+        if !scopes.iter().any(|s| s.project == source.project) {
+            scopes.push(Scope { project: source.project.clone(), rank: 4, entry: None });
+        }
+    }
+}
+
 /// The names that `find` looks up: the last part of a qualified name such as Serilog.Log or
 /// serde::Deserialize, as a compiler or an agent writes it, and only names of types.
-pub(super) fn type_names(names: &[String]) -> Vec<String> {
+pub(super) fn type_names(names: &[String]) -> Vec<(String, &str)> {
     let valid = |n: &String| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(char::is_lowercase);
-    names.iter().filter_map(|n| plain_name(n)).map(|n| names::stem(&n).to_string()).filter(valid).collect()
+    names.iter().filter_map(|n| Some((plain_name(n).map(|name| names::stem(&name).to_string()).filter(valid)?, n.as_str()))).collect()
 }
 
 #[cfg(test)]

@@ -12,11 +12,9 @@ use super::lookup::{Scope, scopes};
 use super::one_library::{self, Job};
 use super::provider::Library;
 use super::related::{Related, is_of, running};
-use super::types_in::{has_type, words};
+use super::search::{Holders, Search};
 use super::{Catalog, Indexer, read_json, short};
 
-/// How many libraries a lookup indexes at once.
-const MOST: usize = 2;
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
 /// What a lookup got from the libraries that were not in the index.
@@ -45,32 +43,60 @@ impl Gained {
 /// The time of the lookup is over.
 struct Late;
 
+/// Searches in a thread of its own, because it reads many files.
+async fn in_thread(search: &mut Search, look: impl FnOnce(&mut Search) -> Holders + Send + 'static) -> Holders {
+    let mut own = search.clone();
+    match tokio::task::spawn_blocking(move || (look(&mut own), own)).await {
+        Ok((holders, own)) => {
+            *search = own;
+            holders
+        }
+        Err(e) => {
+            tracing::debug!("the search of the libraries stopped: {e}");
+            Holders::default()
+        }
+    }
+}
+
 impl Indexer {
     /// Adds the libraries to the index that can have `name`, and says what became of them. The
-    /// one rule of `code_find` and `code_lookup`. `known` keeps the libraries of the build for the next name. With
+    /// one rule of `code_find` and `code_lookup`. `wanted` is the name with what the caller put in front of it, such as its module. `known` keeps the libraries of the build for the next name. With
     /// `answer_within`, a job that takes longer goes on after the answer, and the note says so.
-    pub(super) async fn index_holders(self: &Arc<Self>, catalog: &Catalog, scopes: &[Scope], name: &str, known: &mut Option<Vec<Library>>) -> Gained {
+    pub(super) async fn index_holders(self: &Arc<Self>, catalog: &Catalog, scopes: &[Scope], (name, wanted): (&str, &str), known: &mut Option<Vec<Library>>) -> Gained {
         let mut gained = Gained { seen: scopes.iter().map(|scope| scope.project.clone()).collect(), ..Default::default() };
-        if let Ok(false) = self.from_brought(catalog, name, &mut gained).await {
+        let mut search = Search::new(self.cache.join("absent").join(self.related_file(catalog).file_name().unwrap_or_default()), name, wanted);
+        if let Ok(false) = self.from_job(catalog, name, &mut search, &mut gained).await {
+            // The list for workers can lack what only the user downloaded, so the list of the job counts here too.
+            let job = read_json::<Related>(&self.related_file(catalog)).unwrap_or_default().job;
+            let (lister, tree) = job.place(self, &catalog.root);
             if known.is_none() {
-                *known = Some(self.libraries(&catalog.root, None).await.0);
+                let (libraries, problems) = lister.libraries(&tree, None).await;
+                for problem in problems {
+                    tracing::debug!("no other libraries for {name}: {problem}");
+                }
+                *known = Some(libraries);
             }
             // An earlier lookup can have tried a library, and its index failed.
             let failed = |library: &Library| catalog.related.iter().any(|entry| entry.note.is_some() && is_of(entry, library));
-            let holders = known.iter().flatten().filter(|library| !gained.seen.contains(&library.project()) && !failed(library) && has_type(library, name));
-            let holders: Vec<Library> = holders.take(MOST).cloned().collect();
-            if let Err(Late) = self.index_now(catalog, (self.clone(), catalog.root.clone()), holders, name, &mut gained).await {
-                tracing::debug!("the lookup of {name} ended before its library was indexed");
+            let others: Vec<Library> = known.iter().flatten().filter(|library| !gained.seen.contains(&library.project()) && !failed(library)).cloned().collect();
+            let place = tree.clone();
+            let found = in_thread(&mut search, move |search| search.others(others, &place)).await;
+            let is_there = self.index_now(catalog, (lister, tree), found.libraries, name, &mut gained).await;
+            if found.left > 0 && matches!(is_there, Ok(false)) {
+                let left = found.left;
+                gained.leaves_open(format!("{left} libraries that this project uses are not searched for {name} yet. Look the name up again to go on with them."));
             }
         }
+        search.keep();
         gained
     }
 
-    /// Looks for the name in the libraries that count as direct ones, while the job still finds and indexes them. True
-    /// if one of them has it.
-    async fn from_brought(self: &Arc<Self>, catalog: &Catalog, name: &str, gained: &mut Gained) -> Result<bool, Late> {
+    /// Looks for the name in the libraries that the job still finds and indexes. True if one of them has it. Those that
+    /// count as direct ones all matter to the project. Of the related ones, the lookup indexes only the best ones, as the name can be a common word.
+    async fn from_job(self: &Arc<Self>, catalog: &Catalog, name: &str, search: &mut Search, gained: &mut Gained) -> Result<bool, Late> {
         let file = self.related_file(catalog);
         let mut job = None;
+        let mut is_tried = false;
         loop {
             let related: Related = read_json(&file).unwrap_or_default();
             // The job goes on while this lookup looks.
@@ -79,14 +105,22 @@ impl Indexer {
             if self.adds(new, name, gained).await {
                 return Ok(true);
             }
-            let holders = self.best(&related, name, &gained.seen).await;
-            if !holders.is_empty() {
-                if self.index_now(catalog, (related.job.indexer(self), related.job.tree.clone()), holders, name, gained).await? {
+            let mut holders = self.best(&related, &related.waiting, search, &gained.seen).await;
+            if holders.libraries.is_empty() && !is_tried {
+                holders = self.best(&related, &related.planned, search, &gained.seen).await;
+                is_tried = !holders.libraries.is_empty();
+                if holders.left > 0 {
+                    gained.leaves_open(format!("{} more libraries can have the name {name}, and the index still gets them.", holders.left));
+                }
+            }
+            if !holders.libraries.is_empty() {
+                if self.index_now(catalog, (related.job.indexer(self), related.job.tree.clone()), holders.libraries, name, gained).await? {
                     return Ok(true);
                 }
                 continue;
             }
-            if related.brought_complete {
+            if related.listed {
+                gained.seen.extend(related.planned.iter().map(Library::project));
                 return Ok(false);
             }
             let has_ended = match &mut job {
@@ -98,7 +132,7 @@ impl Indexer {
                 Some(started) => started.has_ended() && !running(&file),
             };
             // The job can have written its last result after the look at the file.
-            if has_ended && !read_json::<Related>(&file).is_some_and(|related| related.brought_complete) {
+            if has_ended && !read_json::<Related>(&file).is_some_and(|related| related.listed) {
                 gained.leaves_open("The job that finds the libraries behind those of this project stopped, so some of them are not searched.".into());
                 return Ok(false);
             }
@@ -110,23 +144,17 @@ impl Indexer {
         }
     }
 
-    /// The waiting libraries with the most places of the name. One with a type of this name comes first.
-    async fn best(&self, related: &Related, name: &str, seen: &HashSet<String>) -> Vec<Library> {
+    /// The best ones of these libraries of the job.
+    async fn best(&self, related: &Related, libraries: &[Library], search: &mut Search, seen: &HashSet<String>) -> Holders {
         let programs = self.providers.find();
         let provider = |library: &Library| {
-            let entry = related.brought.iter().find(|entry| is_of(entry, library))?;
+            let entry = related.brought.iter().chain(&related.entries).find(|entry| is_of(entry, library))?;
             programs.iter().find(|program| program.name() == entry.provider).cloned()
         };
-        let waiting = related.waiting.iter().filter(|library| !seen.contains(&library.project()));
+        let waiting = libraries.iter().filter(|library| !seen.contains(&library.project()));
         let waiting: Vec<Library> = waiting.map(|library| Library { provider: provider(library), ..library.clone() }).collect();
-        let (name, tree) = (name.to_string(), related.job.tree.clone());
-        let looked = tokio::task::spawn_blocking(move || {
-            let count = |library: Library| (if has_type(&library, &name) { usize::MAX } else { words(&library, &tree, &name) }, library);
-            let mut counted: Vec<(usize, Library)> = waiting.into_iter().map(count).filter(|(count, _)| *count > 0).collect();
-            counted.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
-            counted.into_iter().take(MOST).map(|(_, library)| library).collect()
-        });
-        looked.await.unwrap_or_default()
+        let tree = related.job.tree.clone();
+        in_thread(search, move |search| search.waiting(waiting, &tree)).await
     }
 
     /// Takes these projects into the answer. True if one of them has the name.

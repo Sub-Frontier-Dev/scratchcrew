@@ -232,6 +232,22 @@ fn code_of<'a>(line: &'a str, in_comment: &mut bool) -> &'a str {
     line.split_once(" //").map_or(line, |(code, _)| code)
 }
 
+fn is_prose(file: &str) -> bool {
+    PROSE.iter().any(|end| file.to_lowercase().ends_with(end))
+}
+
+/// True if a line of this file declares the name. A file that only tells about code declares nothing.
+pub(super) fn declares(file: &Path, text: &str, name: &str) -> bool {
+    let is_new = |(role, _, line): (Role, usize, String)| role >= Role::Declared || role == Role::Set && is_constant(&line, name);
+    !is_prose(&file.to_string_lossy()) && best_line(text, name, false).is_some_and(is_new)
+}
+
+/// True for a line that sets a name with a capital letter, as languages without a word for constants do.
+fn is_constant(line: &str, name: &str) -> bool {
+    let value = line.strip_prefix(name).and_then(|rest| rest.trim_start().strip_prefix('='));
+    name.starts_with(char::is_uppercase) && value.is_some_and(|value| !value.starts_with(['=', '~', '>']))
+}
+
 /// The best line of a text for the word, with its number.
 fn best_line(text: &str, name: &str, is_prose: bool) -> Option<(Role, usize, String)> {
     let (mut best, mut in_comment): (Option<(Role, usize, &str)>, bool) = (None, false);
@@ -262,7 +278,7 @@ fn sorted(scopes: &[Scope], roots: &HashMap<String, PathBuf>, found: Vec<(usize,
     for (at, files) in found {
         let root = scopes.get(at).and_then(|scope| roots.get(&scope.project));
         for file in files {
-            let is_prose = PROSE.iter().any(|end| file.to_lowercase().ends_with(end));
+            let is_prose = is_prose(&file);
             // The file can have changed since the graph program read it.
             let (role, line) = match root.and_then(|root| read(root, &file)).and_then(|text| best_line(&text, name, is_prose)) {
                 Some((role, number, line)) => (role, Some((number, line))),

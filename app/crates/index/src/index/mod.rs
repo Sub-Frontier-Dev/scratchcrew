@@ -36,6 +36,7 @@ pub mod project_names;
 pub mod provider;
 pub mod registry;
 pub mod related;
+mod search;
 pub mod session;
 pub mod source;
 pub mod spelled;

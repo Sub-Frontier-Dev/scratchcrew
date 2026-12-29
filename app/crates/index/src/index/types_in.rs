@@ -1,19 +1,64 @@
 //! The names in the files of a library that the index does not hold. The lookup asks which library can define a name
-//! before it indexes one, so a name in a file that defines no type must not count as one.
+//! before it indexes one, so a file that only has the name must not count as one that defines it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::copy;
+use scratchcrew_base::closed_folders;
+
 use super::provider::Library;
+use super::{copy, word};
 
 /// The most bytes of one library that a look reads.
 const MOST_READ: u64 = 64 * 1024 * 1024;
 
-/// True if the sources or the compiled files of a library have a type of this name. In an archive, a type is in a file
-/// of its own name in some languages. A library of .NET has a table of its types.
-pub(super) fn has_type(library: &Library, name: &str) -> bool {
-    !name.is_empty() && files(library).iter().filter(|file| file.is_file()).any(|file| in_archive(library, file, name).unwrap_or_else(|| in_file(file, name)))
+/// What the files of a library say about a name.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Found {
+    /// It has a type of this name, or a line that declares the name.
+    pub is_declared: bool,
+    /// How often its files have the name.
+    pub places: usize,
+    /// The look saw all files, so a name without a place is not there.
+    pub is_whole: bool,
+}
+
+/// Looks for the name in the files that the index would take from a library. In an archive, a type is in a file of its
+/// own name in some languages. A library of .NET has a table of its types. To count the places in an archive takes
+/// long, so only `with_archives` does it.
+pub(super) fn look(library: &Library, tree: &Path, name: &str, with_archives: bool) -> Found {
+    let files: Vec<PathBuf> = files(library).into_iter().map(|file| tree.join(file)).collect();
+    let mut found = Found { is_whole: !files.is_empty() && files.iter().all(|file| file.exists() && !closed_folders::is_closed(file)), ..Found::default() };
+    if name.is_empty() {
+        return found;
+    }
+    let mut left = MOST_READ;
+    for file in &files {
+        if file.is_dir() {
+            in_folder(library, file, name, &mut left, &mut found);
+        } else if file.is_file() {
+            let is_archived = in_archive(library, file, name);
+            found.is_declared |= is_archived.unwrap_or_else(|| in_file(file, name));
+            if with_archives {
+                found.places += in_entries(library, file, name).unwrap_or_else(|| count(&read(file), name));
+            }
+        }
+    }
+    found.is_whole &= left > 0;
+    found
+}
+
+fn in_folder(library: &Library, folder: &Path, name: &str, left: &mut u64, found: &mut Found) {
+    for file in copy::files_of(library, folder) {
+        let bytes = read(&file);
+        *left = left.saturating_sub(bytes.len() as u64);
+        let places = count(&bytes, name);
+        found.places += places;
+        found.is_declared |= places > 0 && word::declares(&file, &String::from_utf8_lossy(&bytes), name);
+        if *left == 0 {
+            return;
+        }
+    }
 }
 
 /// A provider names one file or folder, or a list of files in JSON.
@@ -53,28 +98,7 @@ fn count(text: &[u8], name: &str) -> usize {
     memchr::memmem::find_iter(text, name).filter(|at| is_whole(*at)).count()
 }
 
-/// How often the files that the index would take from a library have the name.
-pub(super) fn words(library: &Library, tree: &Path, name: &str) -> usize {
-    let mut left = MOST_READ;
-    let mut total = 0;
-    for path in files(library) {
-        let path = tree.join(path);
-        if path.is_dir() {
-            for file in copy::files_of(library, &path) {
-                let bytes = read(&file);
-                left = left.saturating_sub(bytes.len() as u64);
-                total += count(&bytes, name);
-                if left == 0 {
-                    break;
-                }
-            }
-        } else {
-            total += in_entries(library, &path, name).unwrap_or_else(|| count(&read(&path), name));
-        }
-    }
-    total
-}
-
+/// How often the files with code in an archive have the name, or None for a file that is no archive.
 fn in_entries(library: &Library, file: &Path, name: &str) -> Option<usize> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(file).ok()?).ok()?;
     let (mut left, mut total) = (MOST_READ, 0);
@@ -148,8 +172,13 @@ fn stream<'a>(root: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::names;
     use super::*;
     use scratchcrew_testing::Folder;
+
+    fn has_type(library: &Library, name: &str) -> bool {
+        look(library, Path::new(""), name, false).is_declared
+    }
 
     /// The tables of a file of .NET that defines these types and uses these other ones.
     fn dotnet(types: &[&str], uses: &[&str]) -> Vec<u8> {
@@ -208,12 +237,51 @@ mod tests {
     }
 
     #[test]
-    fn a_name_counts_as_a_whole_word_in_the_files_that_the_index_takes() {
+    fn a_folder_tells_a_declaration_from_other_places_of_the_name() {
         let dir = Folder::new("scratchcrew-types");
-        dir.file("lib/a.x", "def find_by; find_by_id; end\nfind_by(1)");
-        dir.file("lib/b.txt", "find_by");
-        let library = Library { source: Some(dir.join("lib")), include: vec![".x".into()], ..Library::default() };
-        assert_eq!((words(&library, &dir.0, "find_by"), words(&library, &dir.0, "find")), (2, 0));
-        assert!(!has_type(&library, "find_by"));
+        dir.file("lib/a.x", "def find_by; find_by_id; end\nfind_by(1)\nother.call_it(2)");
+        dir.file("lib/b.txt", "find_by\ndef left_out");
+        dir.file("lib/c.md", "def told");
+        let library = Library { source: Some("lib".into()), include: vec![".x".into(), ".md".into()], ..Library::default() };
+        let of = |name: &str| {
+            let found = look(&library, &dir.0, name, false);
+            assert!(found.is_whole, "{name}");
+            (found.is_declared, found.places)
+        };
+        assert_eq!((of("find_by"), of("call_it"), of("told")), ((true, 2), (false, 1), (false, 1)));
+        assert_eq!((of("find"), of("left_out"), of("")), ((false, 0), (false, 0), (false, 0)));
+    }
+
+    #[test]
+    fn a_folder_of_each_language_tells_what_it_declares() {
+        for (file, code, declared, used) in [
+            ("binc.go", "type (\n\tBincHandle struct {\n)\nfunc (h *BincHandle) Name() string { return other(h) }", ["BincHandle", "Name"], "other"),
+            ("json.go", "type Handle struct {\n\tkeys Keys\n}\nvar Default Handle = open()", ["Handle", "Default"], "open"),
+            ("lib/pool.rb", "class Pool\n  LIMIT = 3\n  def self.open(url)\n    connect(url)", ["LIMIT", "open"], "connect"),
+            ("lib/row.rb", "class Row\n  def save!(now)\n    done(now)\n  end\n  def ==(other)\n    other.id\n", [names::stem("save!"), names::stem("==")], "done"),
+            ("vec.hpp", "struct Vec {\n  Vec operator+(const Vec& other) const;\n  void swap(Vec& other) { cut(1); }", [names::stem("operator+"), "swap"], "cut"),
+            ("src/lib.rs", "pub struct Leaf<T> {\n}\nimpl Leaf {\n    pub fn grow(&self) { cut(1); }", ["Leaf", "grow"], "cut"),
+            ("src/Client.php", "final class Client extends Base\n{\n    public function send($a) { $this->log($a); }", ["Client", "send"], "log"),
+            ("core.py", "class Engine:\n    async def begin(self):\n        self.close()", ["Engine", "begin"], "close"),
+            ("init.lua", "function M.trim(s)\n  return strip(s)\nend\nlocal pattern = 1", ["trim", "pattern"], "strip"),
+            ("index.d.ts", "export declare function debounce(a: number): void;\nexport interface Options {\n  wait: Delay", ["debounce", "Options"], "Delay"),
+        ] {
+            let dir = Folder::new("scratchcrew-types");
+            dir.file(file, code);
+            let library = Library { source: Some(dir.0.clone()), include: vec![file.split_once('.').map(|(_, end)| format!(".{end}")).unwrap()], ..Library::default() };
+            for name in declared {
+                assert!(has_type(&library, name), "{file}: {name}");
+            }
+            let found = look(&library, &dir.0, used, false);
+            assert_eq!((found.is_declared, found.places), (false, 1), "{file}: {used}");
+        }
+    }
+
+    #[test]
+    fn a_library_without_its_files_proves_nothing() {
+        let dir = Folder::new("scratchcrew-types");
+        for library in [Library::default(), Library { source: Some(dir.join("gone")), ..Library::default() }] {
+            assert_eq!(look(&library, &dir.0, "name", true), Found::default());
+        }
     }
 }

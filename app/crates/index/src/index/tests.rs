@@ -314,7 +314,7 @@ fn a_worker_sees_only_the_projects_of_its_repository() {
 #[test]
 fn find_takes_the_last_part_of_a_qualified_name() {
     let names: Vec<String> = ["Serilog.Log", "System.Text.Json.JsonSerializer", "serde::Deserialize", "Widget", "getValue", "Log.logger", "a b"].map(String::from).to_vec();
-    assert_eq!(super::lookup::type_names(&names), ["Log", "JsonSerializer", "Deserialize", "Widget"]);
+    assert_eq!(super::lookup::type_names(&names).into_iter().map(|(name, _)| name).collect::<Vec<_>>(), ["Log", "JsonSerializer", "Deserialize", "Widget"]);
 }
 
 #[test]

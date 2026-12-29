@@ -8,7 +8,7 @@ use ring::digest::{SHA256, digest};
 
 use super::rocks::Rockspec;
 use crate::named::{self, Answer};
-use crate::registry::{self, Address};
+use crate::registry::{self, Address, Checksum};
 
 /// Where the code is, as LuaRocks reads the address.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl From {
 /// caller names the folder for a content.
 pub(super) fn get(spec: &Rockspec, folder: impl Fn(&str) -> PathBuf) -> Result<String> {
     if spec.is_computed {
-        bail!("its rockspec computes the address or the version of its code");
+        bail!("its rockspec computes the address, the version or the checksum of its code");
     }
     let address = spec.code.as_deref().context("its rockspec names no address of the code")?;
     match From::new(address) {
@@ -56,6 +56,9 @@ pub(super) fn get(spec: &Rockspec, folder: impl Fn(&str) -> PathBuf) -> Result<S
                 Answer::Absent => bail!("{shown} is not there"),
                 Answer::Login => bail!("{shown} asks for a login"),
             };
+            if spec.md5.as_ref().is_some_and(|md5| !Checksum::Md5(md5.clone()).fits(&body)) {
+                bail!("{shown} does not have the checksum of its rockspec");
+            }
             let content = registry::hex(digest(&SHA256, &body).as_ref());
             let target = folder(&content);
             let name = url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or_default();

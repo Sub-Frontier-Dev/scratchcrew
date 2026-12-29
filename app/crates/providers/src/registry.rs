@@ -19,7 +19,8 @@ pub(crate) const LARGEST_SOURCE: u64 = 4 * 1024 * 1024;
 
 /// A checksum that a registry gives for a file.
 pub(crate) enum Checksum {
-    /// Hexadecimal digits.
+    /// Hexadecimal digits, as for the next two.
+    Md5(String),
     Sha1(String),
     Sha256(String),
     Sha512(Vec<u8>),
@@ -29,6 +30,7 @@ impl Checksum {
     pub(crate) fn fits(&self, body: &[u8]) -> bool {
         use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, SHA512, digest};
         match self {
+            Checksum::Md5(digits) => hex(&<md5::Md5 as md5::Digest>::digest(body)).eq_ignore_ascii_case(digits),
             Checksum::Sha1(digits) => hex(digest(&SHA1_FOR_LEGACY_USE_ONLY, body).as_ref()).eq_ignore_ascii_case(digits),
             Checksum::Sha256(digits) => hex(digest(&SHA256, body).as_ref()).eq_ignore_ascii_case(digits),
             Checksum::Sha512(bytes) => digest(&SHA512, body).as_ref() == bytes,

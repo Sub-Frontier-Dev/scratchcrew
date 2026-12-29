@@ -16,6 +16,7 @@ base64.workspace = true
 bzip2.workspace = true
 flate2.workspace = true
 lzma-rust2.workspace = true
+md-5.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 ring.workspace = true

@@ -125,6 +125,31 @@ fn lua_gets_the_code_from_the_address_in_a_rockspec() {
     assert!(origin.ok, "{}", origin.errors);
 }
 
+#[test]
+fn lua_takes_no_code_that_does_not_fit_the_checksum_in_a_rockspec() {
+    const MD5: &str = "'186620053fd9cfde876bd3f6e59a9315'";
+    let [tree, cache, server] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    let host = scratchcrew_testing::http_server(|_| ("200 OK", b"-- one".to_vec()));
+    let (url, allowed) = (server.url(), format!("[\"{host}\"]"));
+    let get = |name: &str, md5: &str| {
+        server.file(&format!("{}.rockspec", name.replace('@', "-")), &format!("source = {{ url = 'http://{host}/tool.lua', md5 = {md5} }}"));
+        resolve("lua", &tree, &cache, &[name], &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap()), ("SCRATCHCREW_ALLOW_HOSTS", &allowed)]).one().clone()
+    };
+    for (name, md5) in [("right@1.0-1", MD5.to_string()), ("large@1.0-1", MD5.to_uppercase()), ("none@1.0-1", "nil".into())] {
+        assert!(get(name, &md5)["source"].is_string(), "{name}");
+    }
+    let wrong = "'00000000000000000000000000000000'";
+    for (name, md5, why) in [
+        ("wrong@1.0-1", wrong, "does not have the checksum of its rockspec"),
+        ("wrong@scm-1", wrong, "does not have the checksum of its rockspec"),
+        ("short@1.0-1", "''", "does not have the checksum of its rockspec"),
+        ("computed@1.0-1", "io.read()", "computes the address, the version or the checksum"),
+    ] {
+        let found = get(name, md5);
+        assert!(found["source"].is_null() && found["missing"].as_str().unwrap().contains(why), "{name}: {found}");
+    }
+}
+
 /// The code of a version in development moves on, and the index keeps one copy of each version.
 #[test]
 fn lua_names_the_content_of_a_version_in_development() {

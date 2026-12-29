@@ -26,7 +26,9 @@ pub(super) struct Rockspec {
     /// The address of the code, and the tag or branch there.
     pub(super) code: Option<String>,
     pub(super) reference: Option<String>,
-    /// True if only Lua can give the address, the tag or the branch.
+    /// The MD5 checksum of the file at the address.
+    pub(super) md5: Option<String>,
+    /// True if only Lua can give one of these fields.
     pub(super) is_computed: bool,
     pub(super) homepage: Option<String>,
 }
@@ -51,12 +53,13 @@ impl Rockspec {
             None => file.globals.get("source").is_none_or(|source| source.table().is_some()),
         };
         Ok(Rockspec {
-            is_computed: !["url", "tag", "branch"].into_iter().all(is_literal),
+            is_computed: !["url", "tag", "branch", "md5"].into_iter().all(is_literal),
             package: file.text("package").map(str::to_lowercase),
             dependencies,
             lua,
             code: of("source", "url"),
             reference: of("source", "tag").or_else(|| of("source", "branch")),
+            md5: of("source", "md5"),
             homepage: of("description", "homepage"),
         })
     }

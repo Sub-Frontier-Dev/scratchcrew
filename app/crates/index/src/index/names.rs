@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::lookup::{Row, Scope, any_case, rows};
 use super::spelled::pattern;
-pub(super) use super::spelled::{is_same, one_form, parts, stem};
+pub(super) use super::spelled::{is_in, is_same, one_form, parts, stem};
 use super::{AT_ONCE, Indexer};
 
 const TOOL: &str = "search_graph";
@@ -204,7 +204,7 @@ for line in sys.stdin:
             ("`a b`", "  z.`a b` (Function) in p: ", ": 1 definitions"),
             ("type", "  z.r#type (Function) in p: ", ": 1 definitions"),
         ] {
-            let said = indexer.lookup(std::slice::from_ref(&catalog), None, asked).await.unwrap();
+            let said = indexer.lookup(std::slice::from_ref(&catalog), None, asked).await.unwrap().text;
             assert!(said.lines().next().unwrap().contains(count) && said.lines().nth(1).unwrap().starts_with(first), "{asked}: {said}");
         }
     }

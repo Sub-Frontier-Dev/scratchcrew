@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::lookup::Found;
 use super::made_from::Uses;
 use super::provider::RULES;
 use super::{Catalog, Entry, Extra, Indexer, build_files, cache, read_json, write_json};
@@ -624,20 +625,21 @@ impl Indexer {
 
     /// `lookup` for a caller in the work tree `tree`, by the same rule as `graph_text_in`. The answer says how
     /// many libraries it does not cover.
-    pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str, texts: &Parts) -> Result<String> {
-        let answer = self.for_one_answer().lookup_from(tree, home, raw).await?;
+    pub async fn lookup_in(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str, texts: &Parts) -> Result<Found> {
+        let mut found = self.for_one_answer().lookup_from(tree, home, raw).await?;
         let catalogs = self.lookup_catalogs(tree, home);
-        let other = Catalog::other_builds_in(&catalogs, &answer, texts);
-        Ok(answer + &other + &Catalog::not_searched(&catalogs, texts).unwrap_or_default())
+        let other = Catalog::other_builds_in(&catalogs, &found.text, texts);
+        found.text += &(other + &Catalog::not_searched(&catalogs, texts).unwrap_or_default());
+        Ok(found)
     }
 
-    async fn lookup_from(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str) -> Result<String> {
+    async fn lookup_from(self: &Arc<Self>, tree: Option<&Path>, home: &Path, raw: &str) -> Result<Found> {
         let Some(tree) = tree else { return self.lookup(&self.lookup_catalogs(None, home), Some(home), raw).await };
         let Some(catalog) = self.settled(tree).await? else { return self.lookup(&self.lookup_catalogs(None, home), Some(home), raw).await };
-        let answer = self.lookup(std::slice::from_ref(&catalog), Some(home), raw).await?;
-        let Some(lender) = &catalog.lender else { return Ok(answer) };
-        match (self.borrows(&catalog), mapped(&answer, lender, tree)) {
-            (true, Ok(answer)) => Ok(answer),
+        let found = self.lookup(std::slice::from_ref(&catalog), Some(home), raw).await?;
+        let Some(lender) = &catalog.lender else { return Ok(found) };
+        match (self.borrows(&catalog), mapped(&found.text, lender, tree)) {
+            (true, Ok(text)) => Ok(Found { text, ..found }),
             (false, _) | (true, Err(_)) => {
                 let own = self.own_graph_in_time(tree).await?;
                 self.lookup(&[own], Some(home), raw).await

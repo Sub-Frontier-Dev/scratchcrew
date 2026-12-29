@@ -325,11 +325,11 @@ async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_librar
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
     assert!(indexed(&graph).iter().all(|name| name != "lib-x-deep-1"));
 
-    let said = indexer.lookup(std::slice::from_ref(&catalog), None, "Deep").await.unwrap();
+    let said = indexer.lookup(std::slice::from_ref(&catalog), None, "Deep").await.unwrap().text;
     assert!(said.contains("pkg.Deep") && said.contains("indexed the library lib-x-deep-1 for this name"), "{said}");
     assert!(indexed(&graph).iter().any(|name| name == "lib-x-deep-1"));
     // A name that no library of the build holds indexes nothing more.
-    let said = indexer.lookup(std::slice::from_ref(&catalog), None, "Absent").await.unwrap();
+    let said = indexer.lookup(std::slice::from_ref(&catalog), None, "Absent").await.unwrap().text;
     assert!(said.contains("no definition"), "{said}");
 }
 
@@ -382,7 +382,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     std::fs::write(answers.join("search_graph-lib-x-core-deployment-1"), found.to_string()).unwrap();
     std::fs::write(answers.join("search_code-lib-x-core-1"), r#"{"files":["a/Core.x"]}"#).unwrap();
     let catalogs = indexer.lookup_catalogs(Some(&repo.0), &home);
-    let found = indexer.lookup(&catalogs, Some(&home), "@a.deploy.coreprocessor").await.unwrap();
+    let found = indexer.lookup(&catalogs, Some(&home), "@a.deploy.coreprocessor").await.unwrap().text;
     assert!(found.contains("a.deploy.CoreProcessor (Class) in lib-x-core-deployment-1: a/deploy/CoreProcessor.x\n    import a.deploy.CoreProcessor;"), "{found}");
     assert!(found.find("CoreProcessor (Class)") < found.find("coreProcessorHelper"), "the same name first: {found}");
     // The two requests run at the same time, so either can come first.
@@ -390,7 +390,7 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     for pattern in [any_case.to_string(), format!("^{any_case}$")] {
         assert!(calls(&graph).iter().any(|c| c["tool"] == "search_graph" && c["name_pattern"] == pattern.as_str()), "{pattern}");
     }
-    let found = indexer.lookup(&catalogs, Some(&home), "Absent").await.unwrap();
+    let found = indexer.lookup(&catalogs, Some(&home), "Absent").await.unwrap().text;
     assert!(found.contains("These files hold the text") && found.contains("lib-x-core-1: a/Core.x"), "{found}");
 
     // A library that the build gets later is new, in this work tree and in a new one.

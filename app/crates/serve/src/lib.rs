@@ -288,8 +288,8 @@ impl App {
         let Some(asked) = asked else { return Ok(text) };
         let catalogs = self.index.lookup_catalogs(None, home);
         match self.index.lookup(&catalogs, Some(home), &asked).await {
-            Ok(found) if found_any(&found) => {
-                let found: Vec<&str> = found.lines().take(7).collect();
+            Ok(found) if found_any(&found.text) => {
+                let found: Vec<&str> = found.text.lines().take(7).collect();
                 Ok(format!("{text}\n\n{}", note("graph-nothing", &found.join("\n"))))
             }
             _ => Ok(text),
@@ -306,8 +306,8 @@ impl App {
         let input: Input = parse(&self.worker_dir, arguments)?;
         let (tree, home) = repository(caller, input.repo, &self.texts)?;
         let found = self.index.lookup_in(tree.as_deref(), &home, &input.name, &self.catalog_texts).await.map_err(|e| self.failed(caller, e))?;
-        let asked = Asked::Name { name: &input.name, tree: tree.as_deref(), home: &home };
-        Ok(self.index.with_gaps(&self.worker_dir, asked, found).await)
+        let asked = Asked::Name { named: &found.named, tree: tree.as_deref(), home: &home };
+        Ok(self.index.with_gaps(&self.worker_dir, asked, found.text).await)
     }
 
     /// The answer of a graph tool, with a note if it depends on a file that the graph holds only in

@@ -67,7 +67,7 @@ impl Bed {
 
     async fn lookup_from(&self, tree: &Path, indexer: &Arc<Indexer>, name: &str) -> String {
         let home = scratchcrew_index::index::git_home(&self.tree.0).unwrap();
-        indexer.lookup_in(Some(tree), &home, name, &texts()).await.unwrap()
+        indexer.lookup_in(Some(tree), &home, name, &texts()).await.unwrap().text
     }
 
     /// A work tree of a worker, with the list of the checkout.

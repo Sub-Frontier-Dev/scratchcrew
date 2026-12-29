@@ -79,6 +79,20 @@ pub(super) fn pattern(name: &str) -> String {
     pattern
 }
 
+/// True if `line` of a file holds `name` as a whole word, or as the same operator.
+pub(super) fn is_in(line: &str, name: &str) -> bool {
+    let is_operator = one_form(name).strip_prefix(OPERATOR).is_some_and(|signs| signs.starts_with(|c| !is_of_word(c)));
+    let word = if is_operator { OPERATOR } else { name };
+    !word.is_empty()
+        && line.match_indices(word).any(|(at, _)| {
+            let (before, after) = (line.get(..at).unwrap_or_default(), line.get(at + word.len()..).unwrap_or_default());
+            let goes_on = |edge: Option<char>, next: Option<char>| edge.is_some_and(is_of_word) && next.is_some_and(is_of_word);
+            !goes_on(word.chars().next(), before.chars().next_back())
+                && !goes_on(word.chars().next_back(), after.chars().next())
+                && (!is_operator || operator(after).is_some_and(|(found, _)| found == name))
+        })
+}
+
 /// `text` without the words in front of a name, as in `const Name&`.
 fn without_words_in_front(mut text: &str) -> &str {
     while let Some((word, name)) = text.split_once(' ')
@@ -326,6 +340,28 @@ mod tests {
         assert_eq!(pattern("operator bool"), any_case("operator bool"));
         assert_eq!(pattern("operator\"\"_k"), format!("{} *\"\" *_[kK]", any_case("operator")));
         assert_eq!(pattern("operators"), any_case("operators"));
+    }
+
+    #[test]
+    fn a_line_holds_a_name_only_as_a_whole_word() {
+        for (line, name) in [
+            ("n = size-1;", "size"),
+            ("Matrix<T>& x", "Matrix"),
+            ("operator << (std::ostream& s, int)", "operator<<"),
+            ("bool operator<(A, B); bool operator <=(A, B);", "operator<="),
+            ("explicit operator bool() const", "operator bool"),
+            ("~Matrix() {}", "~Matrix"),
+            ("def save!(x)", "save!"),
+            ("def ==(other)", "=="),
+            ("Straße", "Straße"),
+        ] {
+            assert!(is_in(line, name), "{line}");
+        }
+        for (line, name) in
+            [("resize(1)", "size"), ("size_t n", "size"), ("a << b", "operator<<"), ("bool operator<=(A, B)", "operator<"), ("my_operator<<", "operator<<"), ("x", ""), ("", "x")]
+        {
+            assert!(!is_in(line, name), "{line}");
+        }
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub struct Row {
 /// An answer of `search_graph` in JSON: the symbols grouped by the file and the qualified
 /// prefix that they share, each as a row of the columns `cols`.
 #[derive(Debug, Default, Deserialize)]
-struct Found {
+struct Page {
     #[serde(default)]
     cols: Vec<String>,
     #[serde(default)]
@@ -90,7 +90,7 @@ fn is_qualified(row: &Row, wanted: &str) -> bool {
 
 /// The rows of a `search_graph` answer. Files, modules and folders are left out.
 pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
-    let found = Found::deserialize(answer).unwrap_or_default();
+    let found = Page::deserialize(answer).unwrap_or_default();
     let column = |name: &str| found.cols.iter().position(|c| c == name);
     let (Some(at_name), Some(at_kind)) = (column("name"), column("label")) else { return Vec::new() };
     let mut out = Vec::new();
@@ -203,13 +203,13 @@ pub(super) fn scopes(catalogs: &[Catalog]) -> Vec<Scope> {
 /// What the look into a source that was indexed for the name gave.
 enum Filled {
     /// The whole answer of the lookup.
-    Answer(String),
+    Answer(Found),
     /// A line for the answer, and the project that the text search reads too.
     Note(String, Option<Box<Scope>>),
 }
 
 /// The answer of a lookup that found definitions: the closest ones, and how many there are.
-fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], is_cut: bool, projects: usize, indexed_note: Option<&str>) -> String {
+fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], is_cut: bool, projects: usize, indexed_note: Option<&str>) -> Found {
     let with_hits: std::collections::BTreeSet<&str> = hits.iter().map(|h| h.2.project.as_str()).collect();
     let note = indexed_note.map(|n| format!(" Code index: {n}")).unwrap_or_default();
     let least = if is_cut { "at least " } else { "" };
@@ -221,26 +221,49 @@ fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], is_cut: bool
         out += &format!("  {least}{} more. To see fewer, give a longer name, or the class or module in front of it.\n", hits.len() - MOST_HITS);
     }
     out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
-    out
+    Found::of(out, name, hits.iter().take(MOST_HITS).map(|(_, _, scope, row)| (*scope, row)))
 }
 
-/// The project and the file of each definition in an answer of [`Indexer::lookup`] that has the name `raw` itself, as
-/// [`describe`] wrote them. Those with the same letters in another case count only if no other one is there.
-pub(super) fn described<'a>(answer: &'a str, raw: &str) -> Vec<(&'a str, &'a str)> {
-    let Some(name) = plain_name(raw) else { return Vec::new() };
-    let read = |line: &'a str| {
-        let (definition, file) = line.strip_prefix("  ")?.rsplit_once(": ")?;
-        let (definition, project) = definition.rsplit_once(" in ")?;
-        let (own, _) = definition.rsplit_once(" (")?;
-        Some((format!(".{}", own.rsplit_once('#').map_or(own, |(plain, _)| plain)), (project, file)))
-    };
-    let rows: Vec<_> = answer.lines().filter_map(read).collect();
-    let with = |name: &str, case: fn(&str) -> String| {
-        let end = format!(".{}", case(name));
-        rows.iter().filter(|(own, _)| case(own).ends_with(&end)).map(|(_, place)| *place).collect::<Vec<_>>()
-    };
-    let forms = [with(&name, str::to_string), with(names::stem(&name), str::to_string), with(names::stem(&name), str::to_lowercase)];
-    forms.into_iter().find(|found| !found.is_empty()).unwrap_or_default()
+/// What a lookup found.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// The text for the agent.
+    pub text: String,
+    /// The definitions in the text that have the name itself, and no longer one.
+    pub named: Vec<Place>,
+}
+
+/// Where a definition is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub project: String,
+    pub file: String,
+    pub name: String,
+}
+
+impl Found {
+    fn text(text: String) -> Found {
+        Found { text, named: Vec::new() }
+    }
+
+    /// The answer `text`, which shows these definitions. Those with the same letters in another case count only if no
+    /// other one is there.
+    fn of<'a>(text: String, name: &str, shown: impl Iterator<Item = (&'a Scope, &'a Row)> + Clone) -> Found {
+        let place = |(scope, row): (&Scope, &Row)| Place { project: scope.project.clone(), file: row.file.clone(), name: row.name.clone() };
+        let with = |is_named: &dyn Fn(&Row) -> bool| shown.clone().filter(|(_, row)| is_named(row)).map(place).collect::<Vec<_>>();
+        let forms: [&dyn Fn(&Row) -> bool; 3] = [&|row| row.name == name, &|row| row.name == names::stem(name), &|row| names::is_same(&row.name, name)];
+        Found { text, named: forms.into_iter().map(with).find(|places| !places.is_empty()).unwrap_or_default() }
+    }
+}
+
+/// The answer of a lookup that found no definition: the files with the text of the name, if there are some.
+fn only_text_found(name: &str, filled: &str, files: &str, projects: usize) -> String {
+    if files.is_empty() {
+        return format!(
+            "Code lookup \"{name}\": no definition and no text in the {projects} projects of this repository. The name is wrong, or its library is not indexed. Index it with code_index and the library name.\n"
+        );
+    }
+    format!("Code lookup \"{name}\": {filled}no definition has this name. These files hold the text:\n{files}")
 }
 
 pub fn describe(scope: &Scope, row: &Row) -> String {
@@ -281,7 +304,7 @@ impl Indexer {
     /// Search all projects of these catalogs for a name: definitions first, then text.
     /// `home` is the shared git folder of the repository, whose record of sources picks the
     /// ref of each source. See [`super::links`].
-    pub async fn lookup(self: &Arc<Self>, catalogs: &[Catalog], home: Option<&Path>, raw: &str) -> Result<String> {
+    pub async fn lookup(self: &Arc<Self>, catalogs: &[Catalog], home: Option<&Path>, raw: &str) -> Result<Found> {
         let Some(name) = plain_name(raw) else { anyhow::bail!("give a name, such as a class, a function or an annotation") };
         let mut scopes = scopes(catalogs);
         if scopes.is_empty() {
@@ -336,13 +359,7 @@ impl Indexer {
             }
         };
         let text = self.text_search(&scopes, plain).await;
-        if text.is_empty() {
-            return Ok(format!(
-                "Code lookup \"{name}\": no definition and no text in the {} projects of this repository. The name is wrong, or its library is not indexed. Index it with code_index and the library name.\n{notes}",
-                scopes.len()
-            ));
-        }
-        Ok(format!("Code lookup \"{name}\": {filled}no definition has this name. These files hold the text:\n{text}{notes}"))
+        Ok(Found::text(only_text_found(&name, &filled, &text, scopes.len()) + &notes))
     }
 
     /// A partly indexed source can hold the name in a folder that is not indexed yet. Index that
@@ -362,7 +379,7 @@ impl Indexer {
                     out += &describe(&scope, row);
                 }
                 out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
-                Filled::Answer(out)
+                Filled::Answer(Found::of(out, name, exact.iter().take(MOST_HITS).map(|row| (&scope, *row))))
             }
             // The folder is not indexed now. The files that hold the text still help.
             Some(Err(note)) => Filled::Note(format!("no definition in the indexed projects. {note}\n"), None),

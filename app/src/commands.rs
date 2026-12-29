@@ -290,7 +290,7 @@ pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Res
     let home = index::git_home(&tree)?;
     let texts = scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?;
     let found = indexer.lookup_in(Some(&tree), &home, name, &texts).await?;
-    Ok(indexer.with_gaps(&config.worker_dir, index::gaps::Asked::Name { name, tree: Some(&tree), home: &home }, found).await)
+    Ok(indexer.with_gaps(&config.worker_dir, index::gaps::Asked::Name { named: &found.named, tree: Some(&tree), home: &home }, found.text).await)
 }
 
 pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {

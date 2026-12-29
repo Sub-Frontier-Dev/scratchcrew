@@ -444,6 +444,6 @@ fn a_real_ruby_runs_no_gem_of_a_work_tree_and_gives_its_own_signatures() {
     let target = gems.join("core");
     let written = Command::new(env!("CARGO_BIN_EXE_scratchcrew")).args(["provider", "ruby", "fetch", key]).arg(&target).output().unwrap();
     assert!(written.status.success(), "{}", String::from_utf8_lossy(&written.stderr));
-    let array = std::fs::read_to_string(target.join("array.rb")).unwrap();
+    let array = std::fs::read_to_string(target.join("core/array.rb")).unwrap();
     assert!(array.contains("class Array") && array.contains("def fetch"), "{array}");
 }

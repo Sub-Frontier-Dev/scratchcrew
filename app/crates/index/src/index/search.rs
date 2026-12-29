@@ -3,7 +3,7 @@
 //! that a library does not have are kept for the next lookup.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -58,6 +58,10 @@ pub(super) struct Search {
     owners: Vec<String>,
     file: PathBuf,
     missing: Missing,
+    /// How many libraries the lookup may still index.
+    room: usize,
+    /// What this lookup saw in the libraries that wait for the job, because it looks at them again and again.
+    looked: BTreeMap<u64, Look>,
 }
 
 /// The libraries that a search found, the best ones first.
@@ -75,7 +79,7 @@ impl Search {
         let missing = kept(&file).names.into_iter().find(|missing| missing.name == name);
         let mut owners: Vec<String> = names::parts(wanted).iter().map(|part| part.to_lowercase()).collect();
         owners.pop();
-        Search { name: name.into(), owners, file, missing: missing.unwrap_or_else(|| Missing { name: name.into(), ..Missing::default() }) }
+        Search { room: MOST, looked: BTreeMap::new(), name: name.into(), owners, file, missing: missing.unwrap_or_else(|| Missing { name: name.into(), ..Missing::default() }) }
     }
 
     /// The parts in front of the name that the name of the library has too.
@@ -93,7 +97,8 @@ impl Search {
             if self.missing.without_place.contains(&known) {
                 continue;
             }
-            let rank = match look(&library, tree, &self.name, true) {
+            let seen = *self.looked.entry(known).or_insert_with(|| look(&library, tree, &self.name, true));
+            let rank = match seen {
                 Look::Holds { is_declared: true, places } => Rank::Declares(Reverse(places)),
                 Look::Holds { is_declared: false, places } => Rank::Uses(Reverse(places)),
                 Look::Unknown => Rank::Unknown,
@@ -111,8 +116,10 @@ impl Search {
             found.retain(|((_, rank), _)| !matches!(rank, Rank::Uses(_)));
         }
         found.sort_by_key(|(order, _)| *order);
-        let left = found.len().saturating_sub(MOST);
-        Holders { libraries: found.into_iter().take(MOST).map(|(_, library)| library).collect(), left }
+        let left = found.len().saturating_sub(self.room);
+        let libraries: Vec<Library> = found.into_iter().take(self.room).map(|(_, library)| library).collect();
+        self.room -= libraries.len();
+        Holders { libraries, left }
     }
 
     /// The first libraries that declare the name, of those that no job indexes. The one that the name mentions comes first, then
@@ -130,11 +137,13 @@ impl Search {
         let mut holders = Holders { left: libraries.len(), ..Holders::default() };
         let mut unknown = Vec::new();
         for library in libraries.drain(..) {
-            if holders.libraries.len() == MOST || Instant::now() >= end {
+            // Without room, the look still tells which libraries lack the name.
+            if self.room > 0 && holders.libraries.len() == self.room || Instant::now() >= end {
                 break;
             }
             holders.left -= 1;
             match look(&library, tree, &self.name, false) {
+                Look::Holds { is_declared: true, .. } if self.room == 0 => holders.left += 1,
                 Look::Holds { is_declared: true, .. } => holders.libraries.push(library),
                 Look::Unknown => unknown.push(library),
                 Look::Holds { .. } | Look::Lacks if library.of_tree => {}
@@ -144,9 +153,10 @@ impl Search {
             }
         }
         // Only the index can tell what these hold.
-        let room = if holders.libraries.is_empty() { MOST.min(unknown.len()) } else { 0 };
+        let room = if holders.libraries.is_empty() { self.room.min(unknown.len()) } else { 0 };
         holders.left += unknown.len() - room;
         holders.libraries.extend(unknown.into_iter().take(room));
+        self.room -= holders.libraries.len();
         holders
     }
 
@@ -249,5 +259,9 @@ mod tests {
         assert_eq!((names(&found), found.left), (vec!["declares", "one"], 2));
         let found = search().others(with(), &dir.0);
         assert_eq!((names(&found), found.left), (vec!["declares"], 3));
+        let mut one = search();
+        assert_eq!(one.waiting(all(), &dir.0).libraries.len(), MOST);
+        let (again, others) = (one.waiting(vec![far("three")], &dir.0), one.others(with(), &dir.0));
+        assert_eq!((names(&again), again.left, names(&others), others.left), (vec![], 1, vec![], 4), "the limit counts for the whole lookup");
     }
 }

@@ -137,9 +137,27 @@ pub struct Catalog {
     pub fresh: Vec<String>,
 }
 
+/// Whether an answer from the index covers a library. If two lists have the library, the first of these counts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Cover {
+    Searched,
+    /// The job in the background has not reached it yet.
+    Coming,
+    /// Its index failed, or it has no sources here.
+    Gap,
+}
+
+/// The first names of a list, and how many more it has.
+fn first_names(names: &BTreeSet<&str>) -> (String, String) {
+    let more = names.len().saturating_sub(MOST_NAMED);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    (names.iter().take(MOST_NAMED).copied().collect::<Vec<_>>().join(", "), more)
+}
+
 /// What a catalog can tell about the libraries that the job in the background still gets.
 enum Coming {
     Named {
+        count: usize,
         shown: String,
         more: String,
     },
@@ -163,43 +181,54 @@ impl Catalog {
         texts.say("catalog-new-library-projects-since-the", &[("FRESH", &self.fresh.join(", "))]) + "\n"
     }
 
-    /// The libraries of the build that the index does not hold. The build can lack the sources of a
-    /// library that came from its registry in the same version, and then the list has both.
-    fn gaps(&self) -> impl Iterator<Item = &Entry> {
-        let held = |gap: &Entry| {
-            self.libraries.iter().chain(&self.related).any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version))
-        };
-        // The project does not name a brought library, so nobody looks for one that has no code either.
-        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !(e.without_code && e.is_brought()) && !self.is_coming(e) && !held(e))
+    /// Each library of the catalog once, also a related one, with what an answer from the index says about it. This
+    /// is the one rule for all kinds of libraries. The build can lack the sources of a library that came from its
+    /// registry in the same version, and then the list has both.
+    fn covers(&self) -> Vec<(&Entry, Cover)> {
+        let mut found: BTreeMap<(&str, &str, &str), (&Entry, Cover)> = BTreeMap::new();
+        for (entry, is_related) in self.libraries.iter().map(|entry| (entry, false)).chain(self.related.iter().map(|entry| (entry, true))) {
+            let is_pending = if is_related { self.related_pending } else { self.brought_pending && entry.is_brought() };
+            let cover = if entry.project.is_some() {
+                Cover::Searched
+            } else if is_pending && entry.note.is_none() {
+                Cover::Coming
+            } else if entry.resolved || entry.without_code && (is_related || entry.is_brought()) {
+                // The project does not name such a library, so nobody looks for one without code.
+                continue;
+            } else {
+                Cover::Gap
+            };
+            let known = found.entry((&entry.ecosystem, &entry.name, &entry.version)).or_insert((entry, cover));
+            known.1 = known.1.min(cover);
+        }
+        found.into_values().collect()
     }
 
-    /// The job in the background has not reached this library yet.
-    fn is_coming(&self, entry: &Entry) -> bool {
-        self.brought_pending && entry.is_brought() && entry.project.is_none() && entry.note.is_none()
+    fn gaps(&self) -> impl Iterator<Item = &Entry> {
+        self.covers().into_iter().filter(|(_, cover)| *cover == Cover::Gap).map(|(entry, _)| entry)
     }
 
     /// The libraries that are still on their way into the index.
     fn coming(catalogs: &[Catalog]) -> Coming {
-        let pending: Vec<&Catalog> = catalogs.iter().filter(|catalog| catalog.brought_pending).collect();
-        let names: BTreeSet<&str> = pending.iter().flat_map(|c| c.libraries.iter().filter(|e| c.is_coming(e))).map(|e| e.name.as_str()).collect();
+        let names: BTreeSet<&str> = catalogs.iter().flat_map(Catalog::covers).filter(|(_, cover)| *cover == Cover::Coming).map(|(entry, _)| entry.name.as_str()).collect();
         if names.is_empty() {
-            return if pending.is_empty() { Coming::None } else { Coming::Unnamed };
+            return if catalogs.iter().any(|catalog| catalog.brought_pending) { Coming::Unnamed } else { Coming::None };
         }
-        let more = names.len().saturating_sub(MOST_NAMED);
-        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-        Coming::Named { shown: names.into_iter().take(MOST_NAMED).collect::<Vec<_>>().join(", "), more }
+        let (shown, more) = first_names(&names);
+        Coming::Named { count: names.len(), shown, more }
     }
 
     /// The sentence for an answer that does not cover all libraries of these catalogs. Another definition of the
     /// name does not tell an agent that the one it looks for is in a library that nobody searched.
-    pub(super) fn not_searched(catalogs: &[Catalog], texts: &Parts) -> Option<String> {
+    pub fn not_searched(catalogs: &[Catalog], texts: &Parts) -> Option<String> {
         let left: BTreeSet<_> = catalogs.iter().flat_map(Catalog::gaps).filter(|e| !e.without_code).map(|e| (&e.ecosystem, &e.name, &e.version)).collect();
         let coming = match Catalog::coming(catalogs) {
-            Coming::Named { shown, more } => Some(texts.say("catalog-not-searched-yet", &[("SHOWN", &shown), ("MORE", &more)])),
+            Coming::Named { count, shown, more } => Some(texts.say("catalog-not-searched-yet", &[("COUNT", &count), ("SHOWN", &shown), ("MORE", &more)])),
             Coming::Unnamed => Some(texts.say("catalog-not-searched-unnamed", &[])),
             Coming::None => None,
         };
-        let count = [("COUNT", &left.len() as &dyn std::fmt::Display)];
+        let (shown, more) = first_names(&left.iter().map(|(_, name, _)| name.as_str()).collect());
+        let count = [("COUNT", &left.len() as &dyn std::fmt::Display), ("SHOWN", &shown), ("MORE", &more)];
         let left = match scratchcrew_web::reach::for_child() {
             _ if left.is_empty() => None,
             Some(_) => Some(texts.say("catalog-not-searched-closed", &count)),
@@ -274,7 +303,7 @@ impl Catalog {
             out += &(texts.say("catalog-if-you-do-not-know", &[]) + "\n");
         }
         match Catalog::coming(std::slice::from_ref(self)) {
-            Coming::Named { shown, more } => out += &(texts.say("catalog-on-their-way", &[("SHOWN", &shown), ("MORE", &more)]) + "\n"),
+            Coming::Named { shown, more, .. } => out += &(texts.say("catalog-on-their-way", &[("SHOWN", &shown), ("MORE", &more)]) + "\n"),
             Coming::Unnamed => out += &(texts.say("catalog-on-their-way-unnamed", &[]) + "\n"),
             Coming::None => {}
         }

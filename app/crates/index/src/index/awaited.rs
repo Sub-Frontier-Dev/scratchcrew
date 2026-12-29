@@ -25,6 +25,8 @@ pub(super) struct Gained {
     notes: Vec<String>,
     /// A library that can have the name is not covered, so the name can be right.
     pub is_open: bool,
+    /// The libraries that can have the name, that this lookup left out, and that no job indexes now.
+    left: usize,
     /// The projects that the lookup knows or tried already.
     seen: HashSet<String>,
 }
@@ -83,8 +85,8 @@ impl Indexer {
             let place = tree.clone();
             let found = in_thread(&mut search, move |search| search.others(others, &place)).await;
             let is_there = self.index_now(catalog, (lister, tree), found.libraries, name, &mut gained).await;
-            if found.left > 0 && matches!(is_there, Ok(false)) {
-                let left = found.left;
+            let left = found.left + gained.left;
+            if left > 0 && matches!(is_there, Ok(false)) {
                 gained.leaves_open(format!("{left} libraries that this project uses are not searched for {name} yet. Look the name up again to go on with them."));
             }
         }
@@ -93,11 +95,10 @@ impl Indexer {
     }
 
     /// Looks for the name in the libraries that the job still finds and indexes. True if one of them has it. Those that
-    /// count as direct ones all matter to the project. Of the related ones, the lookup indexes only the best ones, as the name can be a common word.
+    /// count as direct ones come first. The lookup indexes only the best ones, as the name can be a common word or a wrong one.
     async fn from_job(self: &Arc<Self>, catalog: &Catalog, name: &str, search: &mut Search, gained: &mut Gained) -> Result<bool, Late> {
         let file = self.related_file(catalog);
         let mut job = None;
-        let mut is_tried = false;
         loop {
             let related: Related = read_json(&file).unwrap_or_default();
             // The job goes on while this lookup looks.
@@ -107,12 +108,9 @@ impl Indexer {
                 return Ok(true);
             }
             let mut holders = self.best(&related, &related.waiting, search, &gained.seen).await;
-            if holders.libraries.is_empty() && !is_tried {
-                holders = self.best(&related, &related.planned, search, &gained.seen).await;
-                is_tried = !holders.libraries.is_empty();
-                if holders.left > 0 {
-                    gained.leaves_open(format!("{} more libraries can have the name {name}, and the index still gets them.", holders.left));
-                }
+            if holders.libraries.is_empty() {
+                let planned = self.best(&related, &related.planned, search, &gained.seen).await;
+                holders = Holders { left: holders.left + planned.left, ..planned };
             }
             if !holders.libraries.is_empty() {
                 if self.index_now(catalog, (related.job.indexer(self), related.job.tree.clone()), holders.libraries, name, gained).await? {
@@ -121,6 +119,11 @@ impl Indexer {
                 continue;
             }
             if related.listed {
+                match holders.left {
+                    0 => {}
+                    left if running(&file) => gained.leaves_open(format!("{left} more libraries can have the name {name}, and the index still gets them.")),
+                    left => gained.left = left,
+                }
                 gained.seen.extend(related.planned.iter().map(Library::project));
                 return Ok(false);
             }

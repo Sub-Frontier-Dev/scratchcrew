@@ -50,6 +50,8 @@ pub struct Related {
     pub planned: Vec<Library>,
     /// `waiting` and `planned` name each library that the job still indexes.
     pub listed: bool,
+    /// The job failed, or a lookup started it again already. So only a build or a name without a hit starts it.
+    pub gave_up: bool,
     /// The time of the last library that failed for a reason that can go away.
     pub failed: Option<SystemTime>,
     /// What the job could use: the build tool, and the web.
@@ -232,14 +234,23 @@ impl Indexer {
     }
 
     /// Starts the job again that stopped before it found all libraries of these catalogs, so that the answer can say
-    /// that they are on their way. If it cannot start, they count as not indexed.
-    pub(super) fn go_on(&self, catalogs: &mut [Catalog]) {
+    /// that they are on their way. If it cannot start or gave up, they count as not indexed.
+    pub fn go_on(&self, catalogs: &mut [Catalog]) {
         let mut started = HashMap::new();
-        for catalog in catalogs.iter_mut().filter(|catalog| catalog.brought_pending && !catalog.related_pending) {
+        for catalog in catalogs.iter_mut().filter(|catalog| !catalog.related_pending) {
+            let file = self.related_file(catalog);
+            let related: Related = read_json(&file).unwrap_or_default();
+            if related.complete && related.brought_complete {
+                continue;
+            }
             let start = |program: &PathBuf| self.start_job(program, &["--related"], &catalog.root, "related.log").is_some();
             // Work trees with the same libraries share one job.
-            let is_started = started.entry(catalog.related_file.clone()).or_insert_with(|| catalog.root.is_dir() && self.background.as_ref().is_some_and(start));
-            catalog.brought_pending = *is_started;
+            let is_started = started.entry(catalog.related_file.clone()).or_insert_with(|| {
+                let can_start = !related.gave_up && catalog.root.is_dir() && self.background.is_some();
+                can_start && Related::change(&file, |related| related.gave_up = true).is_ok() && self.background.as_ref().is_some_and(start)
+            });
+            catalog.related_pending = *is_started;
+            catalog.brought_pending &= *is_started;
         }
     }
 
@@ -249,7 +260,12 @@ impl Indexer {
         let file = self.related_file(catalog);
         let is_settled = read_json::<Related>(&file).is_some_and(|related| related.is_settled(catalog) && related.brought.iter().all(|entry| self.in_cache(entry)));
         match &self.background {
-            Some(program) if !is_settled && !running(&file) => drop(self.start_job(program, &["--related"], &catalog.root, "related.log")),
+            Some(program) if !is_settled && !running(&file) => {
+                if let Err(e) = Related::change(&file, |related| related.gave_up = false) {
+                    tracing::debug!("cannot write {}: {e:#}", file.display());
+                }
+                drop(self.start_job(program, &["--related"], &catalog.root, "related.log"));
+            }
             Some(_) | None => self.start_docs(catalog),
         }
     }
@@ -339,7 +355,16 @@ impl Indexer {
         let Some(_lock) = Held::try_take(scratchcrew_base::flock::open(&file.with_extension("lock"))?)? else {
             return Ok("Another job indexes these libraries now.\n".into());
         };
-        self.index_brought(tree, &list, &file).await?;
+        let done = self.index_all_related(tree, list, &file).await;
+        if done.is_err() {
+            Related::change(&file, |related| related.gave_up = true)?;
+        }
+        done
+    }
+
+    /// For a caller that holds the lock of the job.
+    async fn index_all_related(self: &Arc<Self>, tree: &Path, list: Catalog, file: &Path) -> Result<String> {
+        self.index_brought(tree, &list, file).await?;
         self.start_docs(&self.with_related(list.clone()));
         let catalog = self.with_related(list);
         let (mut found, problems) = if most() > 0 { self.ask_related(tree, &catalog).await } else { Default::default() };
@@ -348,7 +373,7 @@ impl Indexer {
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());
-        Related::change(&file, |related| {
+        Related::change(file, |related| {
             // A lookup can have added a library that is not related.
             let is_new = |library: &&Library| !related.entries.iter().any(|entry| entry.project.is_some() && is_of(entry, library));
             let new: Vec<Entry> = found.iter().filter(is_new).map(|library| Entry { direct: false, ..entry_of(library) }).collect();
@@ -365,9 +390,9 @@ impl Indexer {
         let reach = self.reach_for(tree).await?;
         for library in found.iter().filter(|library| entry_of(library).note.is_none()) {
             let indexed = self.index_library(tree, library, &known, false, &reach, &mut Turn::free()).await;
-            Related::change(&file, |related| related.keep(library, &indexed))?;
+            Related::change(file, |related| related.keep(library, &indexed))?;
         }
-        let related = Related::change(&file, |related| related.complete = true)?;
+        let related = Related::change(file, |related| (related.complete, related.gave_up) = (true, false))?;
         Ok(report(&related, &problems))
     }
 }

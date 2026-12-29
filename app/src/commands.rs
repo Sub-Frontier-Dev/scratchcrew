@@ -280,8 +280,10 @@ pub(crate) async fn find(config: &Config, names: &[String]) -> Result<String> {
     let tree = index::work_tree(".".as_ref())?;
     let answer = indexer.find(&tree, names).await?;
     let texts = scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?;
-    let other = index::Catalog::other_builds_in(&indexer.lookup_catalogs(Some(&tree), &index::git_home(&tree)?), &answer, &texts);
-    Ok(answer + &other)
+    let mut catalogs = indexer.lookup_catalogs(Some(&tree), &index::git_home(&tree)?);
+    indexer.go_on(&mut catalogs);
+    let other = index::Catalog::other_builds_in(&catalogs, &answer, &texts);
+    Ok(answer + &other + &index::Catalog::not_searched(&catalogs, &texts).unwrap_or_default())
 }
 
 pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Result<String> {

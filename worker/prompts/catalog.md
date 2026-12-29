@@ -28,17 +28,17 @@ On their way into the index: {SHOWN}{MORE}. A lookup of a name in one of them wa
 <!-- part catalog-on-their-way-unnamed -->
 A job in the background still looks for more libraries of this project. A lookup waits for the library that it needs.
 <!-- part catalog-not-searched-yet -->
-This answer does not cover libraries that are still on their way into the index: {SHOWN}{MORE}. Look the name up again in a minute to search them too.
+This answer does not cover {COUNT} libraries that are still on their way into the index: {SHOWN}{MORE}. Look the name up again in a minute to search them too.
 <!-- part catalog-not-searched-unnamed -->
 A job in the background still looks for more libraries of this project, and this answer does not cover them. Look the name up again in a minute.
 <!-- part catalog-not-searched-closed -->
-{COUNT} libraries of the build are not in the index, so this answer does not cover them. The way to the web is closed now, so nothing can download their sources.
+{COUNT} libraries of the build are not in the index, so this answer does not cover them: {SHOWN}{MORE}. The way to the web is closed now, so nothing can download their sources.
 <!-- part catalog-if-you-do-not-know -->
 If you do not know the project of a name, call code_lookup with the name. It searches all of these projects at once.
 <!-- part catalog-libraries-that-other-libraries-use -->
 {OTHER} libraries that other libraries use are not indexed yet.
 <!-- part catalog-not-searched -->
-{COUNT} libraries of the build are not in the index yet, so this answer does not cover them. If you have the tool code_index, it adds a library by its name.
+{COUNT} libraries of the build are not in the index yet, so this answer does not cover them: {SHOWN}{MORE}. If you have the tool code_index, it adds a library by its name.
 <!-- part catalog-the-platforms-of-this-build -->
 The platforms of this build manage {MANAGED} libraries. To find the name of a library that the build needs, run: scratchcrew artifacts WORD
 <!-- part catalog-if-you-have-the-code -->

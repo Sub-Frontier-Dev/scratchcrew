@@ -287,7 +287,10 @@ async fn a_related_library_that_the_search_cannot_look_into_is_indexed_or_named_
     let first = bed.library("first", "fn other()", json!({"near": "core"}));
     bed.answer("related", &[first, far("deep", "class Deep"), far("more", "fn other()"), far("last", "fn other()")]);
     let job = bed.job(&["first"]).await;
+    bed.answer("list", &[bed.library("core", "fn core()", json!({"direct": true})), far("apart", "fn other()")]);
     let said = bed.lookup(&bed.other(None), "Gone").await;
+    assert_eq!(["deep", "more", "last", "apart"].iter().filter(|name| bed.times(name) > 0).count(), 2, "{said}");
+    assert!(said.contains("1 libraries that this project uses are not searched for Gone yet"), "{said}");
     assert!(said.contains("1 more libraries can have the name Gone, and the index still gets them.") && !said.contains("name is wrong"), "{said}");
     let said = bed.lookup(&bed.other(None), "Deep").await;
     assert!(said.contains(FOUND) && !job.is_finished(), "{said}");
@@ -346,7 +349,39 @@ async fn a_lookup_with_a_hit_starts_a_job_that_stopped_or_promises_nothing() {
         assert!(said.contains(FOUND), "{said}");
         assert_eq!((said.contains("Look the name up again in a minute"), said.contains("not in the index yet")), (can_start, !can_start), "{said}");
     }
+    // The job of that lookup did not get the libraries, and the next one would not either.
+    let again = Arc::new(Indexer { background: Some(bed.home.join("job/scratchcrew")), ..(*bed.other(None)).clone() });
+    let said = bed.lookup(&again, "Deep").await;
+    assert!(said.contains("1 libraries of the build are not in the index yet, so this answer does not cover them: one.") && !said.contains("in a minute"), "{said}");
     let calls = || std::fs::read_to_string(bed.home.join("job/calls")).unwrap_or_default();
     bed.until(|| !calls().is_empty()).await;
     assert_eq!((calls().lines().count(), calls().starts_with("index --related")), (1, true), "{}", calls());
+}
+
+/// Each kind of library counts: a direct one and a related one, one without sources and one whose index failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_names_each_library_that_the_index_cannot_have() {
+    let bed = Bed::with(&[]).await;
+    let of = |name: &str, key: &str, value: &str| json!({"ecosystem": "x", "name": name, "version": "1", "near": "core", key: value});
+    bed.answer("related", &[of("absent", "missing", "not installed"), of("broken", "fetch", "/no/such/file"), bed.library("fine", "fn fine()", json!({"near": "core"}))]);
+    bed.job(&[]).await.await.unwrap().unwrap();
+    for name in ["Gone", "fine"] {
+        let said = bed.lookup(&bed.other(None), name).await;
+        assert!(said.contains("2 libraries of the build are not in the index yet, so this answer does not cover them: absent, broken."), "{said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_with_a_hit_does_not_start_a_job_that_failed() {
+    let bed = Bed::with(&["deep"]).await;
+    bed.answer("related", &[bed.library("one", "fn one()", json!({"near": "core"}))]);
+    // The job cannot open its lock.
+    std::fs::create_dir_all(bed.home.join("cache/state/related.lock")).unwrap();
+    assert!(bed.job(&[]).await.await.unwrap().is_err());
+    let program = bed.home.program("job/scratchcrew", "#!/bin/sh\ntouch \"$(dirname \"$0\")/called\"\n");
+    let indexer = Arc::new(Indexer { background: Some(program), ..(*bed.other(None)).clone() });
+    let said = bed.lookup(&indexer, "Deep").await;
+    assert!(said.contains(FOUND) && said.contains("does not cover them: one.") && !said.contains("in a minute"), "{said}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!bed.home.join("job/called").exists());
 }

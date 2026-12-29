@@ -49,7 +49,14 @@ The worker reads the graph of your checkout while both folders hold the same fil
 
 The list of libraries comes from an earlier index of the repository, which scratchcrew made for the same build files with the same providers. If a build file in the work tree changes, scratchcrew builds the list again. It also builds the list for each work tree if the lock file of the project does not say which content a package has, such as a package from a folder outside of the repository. Another work tree can then have other code of that package. The same holds for a Lua project with installed rocks, because LuaRocks does not note where a rock came from. The list of a worker then has the rocks of its own work tree and those of `~/.luarocks`. A worker can still ask for another rock by its name.
 
-You or a worker can also edit an installed package of npm, Python or Composer, for example to find a fault. A patch of the project can do the same. scratchcrew sees it by the times of the files, and by the patch files of patch-package. The edited package then gets a version of its own, and no other work tree reads it.
+You or a worker can also edit an installed package of npm, Python or Composer, for example to find a fault. A patch of the project can do the same. The edited package then gets a version of its own with a mark of its content, and no other work tree reads it. scratchcrew sees an edit in these ways:
+
+- For Python, the installation notes a checksum of each file. A file with another checksum or a missing file is an edit.
+- For npm and Composer, a file with source code that is newer than the installation is an edit. A native module that was compiled later is none.
+- A patch file of patch-package names its package.
+- If the installed packages are in your commits, the times of their files say nothing, because Git writes all files of a checkout at once. Each of these packages always has a mark of its content, so each work tree has its own list.
+
+Some projects have versions that only a build tool can tell, such as those of Gradle, Maven, .NET and some projects of Python. A work tree without a build of its own takes the libraries of the last build of the repository. If its build files changed since that build, the list and the answers of a lookup say which libraries can have another version. They also name the version that the project wants, if a build file of .NET or a lock file or a requirements file of Python names exactly one.
 
 If the new work tree does not have such a package or rock yet, scratchcrew takes over the other libraries of the earlier list, and only that one is missing. An installation in the work tree changes no build file, so the package stays missing until the next build of the index, such as `scratchcrew index`. A worker can ask for the package by its name before that.
 
@@ -319,7 +326,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 - The graph program needs much memory for a large folder, such as a standard library or a whole source repository. Large jobs wait for a free slot, and the program runs under a memory limit. `SCRATCHCREW_INDEX_BIG_JOBS` and `SCRATCHCREW_INDEX_MEMORY_MB` change both. See [configuration](configuration.md#environment-variables).
 - The `go`, `dotnet`, `php`, `lua` and `c` providers ran only on small sample projects.
 - Ruby code can define methods while it runs. Rails does this for the columns and relations of a model. The graph holds only what the code writes down, so such a method is in no graph.
-- An edit of an installed package changes no build file. So the index has the edited code only after the next build of the index, such as `scratchcrew index`. An edit in the first minute after the installation looks like a part of the installation. If no patch file names the package, it then counts as the release, and other work trees can read the edited code.
+- An edit of an installed package changes no build file. So the index has the edited code only after the next build of the index, such as `scratchcrew index`. A package of npm or Composer counts as the release, and other work trees can read its code, if no patch file names it and the times of its files do not tell the edit. This is so for an edit in the first minute after the installation, for a file that somebody only removed, and for a copy of the folder without the times of the files.
 
 ## Turn it off
 

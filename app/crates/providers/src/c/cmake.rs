@@ -4,12 +4,13 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use regex::Regex;
 
 use super::external;
-use super::fetched::{Fetched, UNKNOWN};
+use super::fetched::{Fetched, Steps, UNKNOWN};
 use super::inputs::Inputs;
 use super::versions::{origin_of_checkout, version_in, version_of_archive, version_of_checkout};
 use crate::{files, is_word};
@@ -108,6 +109,15 @@ impl Notes {
         ["-patch", "patch.stamp"].iter().find_map(|ending| self.file(ending))
     }
 
+    /// When the steps of the download ended. Each command that the project gave for the download can change the
+    /// sources, also if it did nothing this time.
+    fn steps(&self) -> Steps {
+        let ended = |file: Option<PathBuf>| file.and_then(|file| file.metadata().ok()?.modified().ok());
+        let downloaded = ended(["-download", "download.stamp"].iter().find_map(|ending| self.file(ending)));
+        let has_command = self.patch().is_some_and(|command| !command.is_empty());
+        Steps { downloaded: if has_command { Some(SystemTime::UNIX_EPOCH) } else { downloaded }, patched: ended(self.patched()) }
+    }
+
     /// The archive on this computer that the download comes from, if it has no address on the web.
     fn archive(&self) -> Option<PathBuf> {
         let from = self.value("-urlinfo.txt", "url(s)").filter(|from| address(from).is_none())?;
@@ -133,10 +143,17 @@ impl Notes {
 
     /// The inputs with the state that they had for the download. An input that changed after the step of the patch
     /// gives sources that are not those of now.
-    pub(super) fn inputs_of_download(&self, tree: &Path) -> Inputs {
-        let inputs = self.inputs(tree);
-        let ended = self.patched().and_then(|file| file.metadata().ok()?.modified().ok());
-        if ended.is_some_and(|ended| inputs.last_change(tree) > Some(ended)) { inputs.of_before() } else { inputs }
+    fn inputs_of_download(&self, tree: &Path) -> Inputs {
+        self.since_download(self.inputs(tree), tree)
+    }
+
+    /// The inputs of a download whose commands run in the compile of the project, which scratchcrew never starts.
+    pub(super) fn inputs_of_compile(&self, tree: &Path) -> Inputs {
+        self.since_download(self.inputs(tree).with_folders_of_scripts(tree), tree)
+    }
+
+    fn since_download(&self, inputs: Inputs, tree: &Path) -> Inputs {
+        if self.steps().patched.is_some_and(|ended| inputs.last_change(tree) > Some(ended)) { inputs.of_before() } else { inputs }
     }
 }
 
@@ -146,14 +163,16 @@ pub(super) fn address(value: &str) -> Option<String> {
 }
 
 /// Remove the downloads in `build` that CMake would keep though they are not current: one that no build file
-/// names, as CMake keeps the old sources of an archive in the project, and one with a patch. CMake does not
-/// see that a patch changed, and it cannot patch the same sources twice. While the web is closed, only
+/// names, as CMake keeps the old sources of an archive in the project, and one that the project changed. CMake does
+/// not see that a patch changed, and it cannot patch the same sources twice. While the web is closed, only
 /// `changed` goes.
 pub(super) fn forget(build: &Path, closed: bool, changed: &[String]) -> Result<()> {
     for notes in Notes::all(build, &BTreeSet::from([build.join(DEPS)])) {
         let source = notes.source().unwrap_or_else(|| build.join(DEPS).join(format!("{}{SOURCE}", notes.name)));
         let is_unnamed = version_of_checkout(&source).is_none() && notes.from(&source).as_deref().and_then(address).is_none();
-        let is_patched = notes.patch().is_none_or(|command| !command.is_empty());
+        let own = || Fetched { source: source.clone(), ..Fetched::default() };
+        let is_changed = || notes.steps().downloaded.is_some_and(|time| own().is_changed_since(time).unwrap_or(true));
+        let is_patched = notes.patch().is_none_or(|command| !command.is_empty()) || is_changed();
         // The folder of a work tree has the packages of CPM beside the build.
         if build.parent().is_some_and(|own| source.starts_with(own)) && (changed.contains(&notes.name) || !closed && (is_unnamed || is_patched)) {
             for path in [&notes.folder, &source].into_iter().filter(|path| path.is_dir() && !path.is_symlink()) {
@@ -162,6 +181,18 @@ pub(super) fn forget(build: &Path, closed: bool, changed: &[String]) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Remove what `file(DOWNLOAD)` left in `build` under the same rule as [`forget`]. CMake notes nothing about it, so
+/// all goes that is no download with notes and no note of CMake itself.
+pub(super) fn forget_files(build: &Path, closed: bool, changed: &[String]) -> Result<()> {
+    let notes = Notes::all(build, &BTreeSet::from([build.join(DEPS)]));
+    if closed && changed.iter().all(|name| notes.iter().any(|notes| notes.name == *name)) {
+        return Ok(());
+    }
+    let sources: Vec<PathBuf> = notes.iter().filter_map(Notes::source).collect();
+    let is_kept = |path: &PathBuf| sources.iter().any(|source| source.starts_with(path));
+    files::entries(build, |name| name != DEPS && name != "CMakeFiles").iter().filter(|path| !is_kept(path)).try_for_each(|path| super::build::remove(path))
 }
 
 /// The files of the project that the downloads in `build` are made from, also after a build that failed.
@@ -262,6 +293,7 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
             is_fixed,
             is_of_inputs: !is_given && notes.is_some_and(|notes| notes.archive().is_some()),
             is_stale: !inputs.is_current(tree),
+            steps: notes.map(Notes::steps).unwrap_or_default(),
             inputs,
             ..Fetched::default()
         });

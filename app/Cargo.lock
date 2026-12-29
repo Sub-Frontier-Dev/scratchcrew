@@ -2920,6 +2920,7 @@ dependencies = [
  "reqwest",
  "ring",
  "roxmltree",
+ "rustix",
  "scratchcrew-base",
  "scratchcrew-config",
  "scratchcrew-index",

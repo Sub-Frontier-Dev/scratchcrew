@@ -366,6 +366,73 @@ fn a_changed_patch_gives_new_sources_though_no_build_file_changed() {
     assert_eq!(patched("one", true), "int good;\n");
 }
 
+/// A project can change a download with any command, and only the run of CMake shows which files count.
+#[test]
+fn what_a_command_of_the_project_does_to_a_download_is_made_anew_after_a_change() {
+    for (command, input) in [
+        ("cp \"$(dirname \"$0\")/fixes/own part.h\" fmt-src/own.h", "fixes/own part.h"),
+        ("cat \"$(dirname \"$0\")\"/fixes/*.diff > fmt-src/own.h", "fixes/a.diff"),
+        ("read -r value < \"$(dirname \"$0\")/.hidden/value\"; [ \"$value\" != bad ] && echo \"$value\" > fmt-src/own.h", ".hidden/value"),
+        ("[ -e fmt-src/own.h ] || cp \"$(dirname \"$0\")/fixes/a.diff\" fmt-src/own.h", "fixes/a.diff"),
+    ] {
+        let bed = Bed::new();
+        bed.cmake();
+        bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\nFetchContent_Declare(json URL x)\n");
+        bed.root.file("project/after.sh", command);
+        for name in ["fixes/own part.h", "fixes/a.diff", ".hidden/value"] {
+            bed.root.file(&format!("project/{name}"), "first\n");
+        }
+        let own = |build: bool| std::fs::read_to_string(bed.header("project", "fmt", build).0.with_file_name("own.h")).unwrap();
+        assert_eq!(own(true), "first\n", "{command}");
+        let lines = bed.list();
+        assert!(one(&lines, "fmt")["inputs"].as_array().unwrap().contains(&json!(input)), "{command}: {}", one(&lines, "fmt"));
+        assert!(one(&lines, "json")["inputs"].is_null(), "a library that no command changed");
+        bed.root.file("project/src/main.cpp", "int changed;\n");
+        assert_eq!(own(false), "first\n", "a file that the build did not read");
+        bed.root.file(&format!("project/{input}"), "second\n");
+        assert!(one(&bed.list(), "fmt")["missing"].as_str().unwrap().contains("changed after the build"), "{command}");
+        assert_eq!(own(true), "second\n", "{command}");
+        // A run for another reason does not use the changed sources again.
+        bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\nFetchContent_Declare(json URL x)\n#\n");
+        assert_eq!(own(true), "second\n", "{command}");
+        assert!(one(&bed.list(), "fmt")["inputs"].as_array().unwrap().contains(&json!(input)), "{command}");
+        if input == ".hidden/value" {
+            bed.root.file("project/.hidden/value", "bad\n");
+            bed.build();
+            assert!(one(&bed.list(), "dependencies")["missing"].as_str().unwrap().contains("the command failed"));
+            bed.root.file("project/.hidden/value", "third\n");
+            assert_eq!(own(true), "third\n", "a change ends the failure");
+        }
+    }
+}
+
+/// Nobody watched a build of the user, so each file of the project can count.
+#[test]
+fn a_changed_download_of_a_build_of_the_user_counts_until_a_file_of_the_project_changes() {
+    let bed = Bed::new();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL https://example.org/fmt-9.1.0.zip)\n");
+    let at = |path: &str| bed.at(path).display().to_string();
+    let notes = "project/build/CMakeFiles/fc-stamp/fmt/fmt";
+    bed.root.file(&format!("{notes}-urlinfo.txt"), &format!("source_dir={}\nurl(s)=https://example.org/fmt-9.1.0.zip\n", at("project/build/_deps/fmt-src")));
+    bed.root.file(&format!("{notes}-patch-info.txt"), "command=\n");
+    bed.root.file("project/build/_deps/fmt-src/fmt.h", "int plain;\n");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    bed.root.file(&format!("{notes}-patch"), "");
+    let configured = || bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+    configured();
+    let has_sources = || !one(&bed.list(), "fmt")["source"].is_null();
+    assert!(has_sources() && one(&bed.list(), "fmt")["inputs"].is_null());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    bed.root.file("project/fixes/any.txt", "1");
+    assert!(has_sources(), "the download is as it came");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    bed.root.file("project/build/_deps/fmt-src/fmt.h", "int changed;\n");
+    assert!(!has_sources(), "a file of the project is newer than the build");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    configured();
+    assert!(has_sources() && one(&bed.list(), "fmt")["inputs"] == json!(["CMakeLists.txt", "fixes", "src"]), "{:?}", bed.list());
+}
+
 /// CMake writes no compile database unless a project asks for it, and the downloads can lie anywhere.
 #[test]
 fn a_build_of_the_user_shows_its_downloads_without_a_compile_database() {

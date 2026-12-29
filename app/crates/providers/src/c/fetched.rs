@@ -1,7 +1,9 @@
 //! A library that comes with its sources, wherever the build got it, and its entry in the index.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -79,6 +81,17 @@ pub(super) struct Fetched {
     /// One of `inputs` changed after the build, so the sources are old.
     #[serde(skip)]
     pub(super) is_stale: bool,
+    #[serde(skip)]
+    pub(super) steps: Steps,
+}
+
+/// The times at which the build tool ended the steps of a download, as far as it notes them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct Steps {
+    /// It put the sources there. A command of the project that changes them can come after it.
+    pub(super) downloaded: Option<SystemTime>,
+    /// The commands of the download itself ended too.
+    pub(super) patched: Option<SystemTime>,
 }
 
 impl Fetched {
@@ -103,6 +116,15 @@ impl Fetched {
         found.extend(self.headers_without_ending()?);
         found.sort();
         Ok(found)
+    }
+
+    /// True if something changed the sources at `time` or later, by the time at which the kernel wrote each file. An
+    /// archive and a copy set the other times of a file, and nothing can set this one. The clock of files makes
+    /// steps, so an equal time can be a later one.
+    pub(super) fn is_changed_since(&self, time: SystemTime) -> Result<bool> {
+        let time = time.duration_since(SystemTime::UNIX_EPOCH).context("a time before 1970")?;
+        let time = (time.as_secs().cast_signed(), i64::from(time.subsec_nanos()));
+        Ok(self.files()?.iter().any(|file| file.metadata().is_ok_and(|about| (about.ctime(), about.ctime_nsec()) >= time)))
     }
 
     fn find(&self, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {

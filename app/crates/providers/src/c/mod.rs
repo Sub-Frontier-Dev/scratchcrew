@@ -24,6 +24,7 @@ mod standard;
 mod system;
 mod vcpkg;
 mod versions;
+mod watch;
 mod wraps;
 mod xmake;
 
@@ -253,8 +254,9 @@ impl Seen {
         let cmake::Texts { tree, folders, cmake } = self.project.cmake_texts()?;
         let calls = cmake::declared(&cmake);
         // A build that failed because of a patch works again after a change of it.
-        let inputs = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths.into_iter().collect();
-        let entry = Library { inputs, ..entry };
+        let named = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths;
+        let read = self.facts.iter().flat_map(|facts| facts.read_before_failure.paths.clone());
+        let entry = Library { inputs: named.into_iter().chain(read).collect(), ..entry };
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
             (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),

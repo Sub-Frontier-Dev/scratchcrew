@@ -2,8 +2,10 @@
 //! libraries. A configured build folder of the project has it, and a call that may build runs CMake or
 //! Meson in the state folder. The answer stays there for the calls that may not build.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -15,14 +17,15 @@ use super::database::{self, Database};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::packages::{self, Packages};
-use super::{wraps, xmake};
+use super::watch::Watch;
+use super::{external, is_build_file, wraps, xmake};
 use crate::content;
 use crate::{Place, build_failure, files, set, tool};
 use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "7";
+const FORMAT: &str = "8";
 const LOCK: &str = "build.lock";
 /// The variables with the folder of downloads that all builds of the user share.
 pub(super) const CPM_CACHE: &str = "CPM_SOURCE_CACHE";
@@ -61,6 +64,9 @@ pub(super) struct Facts {
     /// Why libraries can be missing, and what the user can run for them. The next build tries again.
     #[serde(default)]
     pub(super) gap: Option<(String, Option<String>)>,
+    /// The files of the project that a run opened before it failed. A change of one can end the failure.
+    #[serde(default)]
+    pub(super) read_before_failure: Inputs,
 }
 
 impl Facts {
@@ -97,13 +103,34 @@ impl Facts {
             // CMake writes a compile database only on request. The build folder has the downloads all the same.
             let build = project.builds.iter().max_by_key(|build| changed(&build.join(cmake::CACHE)))?;
             let fetched = Facts::fetched_by(build, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
-            return Some((Facts { tree: project.tree.clone(), fetched, ..Facts::default() }, false));
+            let facts = Facts { tree: project.tree.clone(), fetched, ..Facts::default() };
+            return Some((facts.of_unknown_run(project, changed(&build.join(cmake::CACHE))), false));
         };
         let is_current = changed(database) >= project.build_files.iter().filter_map(changed).max();
         // Another tool can still write the file. The project then counts as one that is not built.
-        let facts = Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?;
+        let facts = Facts::read(database, &project.builds, project).inspect_err(|e| eprintln!("{e:#}")).ok()?.of_unknown_run(project, changed(database));
         let is_current = is_current && facts.stale().is_empty();
         Some((facts, is_current))
+    }
+
+    /// These facts from a run that nobody watched and that ended at `ended`. Each file of the project can have
+    /// changed a download that differs from what its notes say.
+    fn of_unknown_run(mut self, project: &Project, ended: Option<SystemTime>) -> Facts {
+        for library in &mut self.fetched {
+            let Some(patched) = library.steps.patched.filter(|_| library.source.is_dir()) else { continue };
+            if library.inputs.scripts().next().is_none() && !library.is_changed_since(patched).unwrap_or(true) {
+                continue;
+            }
+            let inputs = std::mem::take(&mut library.inputs).and_all(&project.tree, &project.builds);
+            library.inputs = if inputs.last_change(&project.tree) > ended { inputs.of_before() } else { inputs };
+            library.is_stale = !library.inputs.is_current(&project.tree);
+        }
+        self
+    }
+
+    /// The files of the project that these facts are made from.
+    fn inputs(&self) -> Vec<Inputs> {
+        self.fetched.iter().map(|library| &library.inputs).chain([&self.read_before_failure]).cloned().collect()
     }
 
     /// True if a new build would tell the same. An archive in the project, for one, can change while its
@@ -294,7 +321,7 @@ impl Build<'_> {
         if saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {
             return Ok((saved, None));
         }
-        let inputs: Vec<Inputs> = saved.iter().flat_map(|facts| &facts.fetched).map(|library| library.inputs.clone()).collect();
+        let inputs = saved.as_ref().map(Facts::inputs).unwrap_or_default();
         let stale = saved.as_ref().map(Facts::stale).unwrap_or_default();
         let known = saved.clone().filter(|facts| facts.stamp == self.stamp).or(own.map(|(facts, _)| facts)).or(saved);
         if self.tool.is_none() && !packages::has_manager(self.project) {
@@ -306,6 +333,7 @@ impl Build<'_> {
         let (facts, why) = self.run(&stale, known.as_ref())?;
         match &why {
             Some(why) => {
+                let inputs = facts.as_ref().map_or(inputs, Facts::inputs);
                 build_failure::keep(&self.at.state, self.of_failure(&inputs)?, why, Vec::new(), self.closed);
                 eprintln!("{why}");
             }
@@ -320,7 +348,10 @@ impl Build<'_> {
         let packages = self.packages()?;
         let built = match &self.tool {
             Some(tool) => {
-                tool.run(self.at, self.folder, &Downloads { closed: self.closed, changed: stale, patched: cmake::patched(&self.project.cmake_texts()?.cmake) }, &packages)
+                let cmake = self.project.cmake_texts()?.cmake;
+                let before = known.map(|facts| facts.fetched.as_slice()).unwrap_or_default();
+                let downloads = Downloads { closed: self.closed, changed: stale, before, patched: cmake::patched(&cmake), has_files: external::has_downloads(&cmake) };
+                tool.run(self.at, self.folder, &downloads, &packages)
             }
             None => Ok(Ran { facts: Facts { tree: self.at.tree.clone(), ..Facts::default() }, problem: None }),
         };
@@ -337,7 +368,7 @@ impl Build<'_> {
 
     /// What is known although the build tool failed with `why`: the packages, and the downloads up to the failure.
     fn after_failure(&self, why: String, now: Facts, known: Option<&Facts>, packages: Packages) -> Result<Facts> {
-        let now = now.fetched;
+        let Facts { fetched: now, read_before_failure, .. } = now;
         let before = known.iter().flat_map(|facts| &facts.fetched).filter(|library| !library.is_package).cloned().collect::<Vec<_>>();
         let is_new = |library: &Fetched| !now.iter().any(|other| other.name == library.name);
         let before: Vec<Fetched> = before.into_iter().filter(is_new).collect();
@@ -351,7 +382,7 @@ impl Build<'_> {
             )),
             None => Some((why, None)),
         };
-        let facts = Facts { tree: self.at.tree.clone(), fetched: [now, before].concat(), gap, ..Facts::default() };
+        let facts = Facts { tree: self.at.tree.clone(), fetched: [now, before].concat(), gap, read_before_failure, ..Facts::default() };
         Ok(facts.with(packages))
     }
 
@@ -383,6 +414,12 @@ impl Build<'_> {
     }
 }
 
+/// True for a folder with nothing of the project itself.
+fn is_left_out(folder: &Path) -> bool {
+    let name = files::name(folder);
+    name == ".git" || super::SKIP.contains(&name.as_str()) || files::is_of_build(folder)
+}
+
 /// If a folder has the files of two tools, the first one here builds the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
@@ -401,8 +438,40 @@ struct Downloads<'a> {
     closed: bool,
     /// The names of those whose files in the project changed.
     changed: &'a [String],
+    /// The libraries of the last answer.
+    before: &'a [Fetched],
     /// The calls in the build files that patch one.
     patched: Vec<String>,
+    /// The build files download files that CMake notes nowhere.
+    has_files: bool,
+}
+
+/// What a run read of a project.
+struct Read<'a> {
+    tree: &'a Path,
+    started: SystemTime,
+    /// None if nobody knows it.
+    opened: Option<BTreeSet<PathBuf>>,
+}
+
+impl Read<'_> {
+    /// Adds what the run read to the inputs of each library that the project can have changed.
+    fn add_to(&self, library: &mut Fetched, project: &Project, downloads: &Downloads) -> Result<()> {
+        // The files of a library in the project itself are no download.
+        let is_download = !library.is_package && library.source.is_dir() && !library.source.starts_with(self.tree);
+        if !is_download || !library.is_changed_since(library.steps.downloaded.unwrap_or(self.started))? {
+            return Ok(());
+        }
+        let inputs = std::mem::take(&mut library.inputs);
+        let Some(opened) = &self.opened else {
+            library.inputs = inputs.and_all(self.tree, &project.builds);
+            return Ok(());
+        };
+        // Without the web, the sources stay as an earlier run made them, and this one can have read less.
+        let earlier = downloads.before.iter().filter(|other| downloads.closed && other.name == library.name).flat_map(|other| &other.inputs.paths);
+        library.inputs = inputs.and(self.tree, &opened.iter().cloned().chain(earlier.map(|path| self.tree.join(path))).collect());
+        Ok(())
+    }
 }
 
 /// What a run of a build tool gave. With a `problem`, these are the downloads before it.
@@ -432,24 +501,27 @@ impl Tool {
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, folder: &Path, downloads: &Downloads, packages: &Packages) -> Result<Ran> {
+    fn run(&self, at: &Place, run_in: &Path, downloads: &Downloads, packages: &Packages) -> Result<Ran> {
         let own = folder_of(&at.tree, &at.state)?;
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
             Kind::Xmake => {
-                let facts = Facts { tree: at.tree.clone(), ..Facts::default() }.with(self.xmake(at, folder, downloads.closed)?);
+                let facts = Facts { tree: at.tree.clone(), ..Facts::default() }.with(self.xmake(at, run_in, downloads.closed)?);
                 return Ok(Ran { facts, problem: None });
             }
             Kind::CMake => (self.folder.clone(), self.cmake(&build, downloads)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, downloads.closed, packages.unbuilt.is_some())?,
         };
         let mut command = command;
+        let watch = Watch::of(run_in, &|path| is_left_out(path) || path == at.state);
+        let started = SystemTime::now();
         command.args(&packages.arguments);
         if self.kind == Kind::CMake && packages.unbuilt.is_some() {
             command.args(cmake::without_packages(&own, &packages.fetched)?);
         }
         let done = tool::run(&mut command)?;
+        let opened = watch.and_then(Watch::end).inspect_err(|e| eprintln!("{e:#}")).ok();
         let lines = tool::lines(&done);
         // Without the packages, only the step after the downloads fails.
         let has_downloads = packages.unbuilt.is_some() && lines.iter().any(|line| line.contains(cmake::CONFIGURED));
@@ -471,6 +543,14 @@ impl Tool {
         // The folder of a wrap can lie in the project itself, and Meson then downloads nothing.
         for library in &mut facts.fetched {
             library.source = library.source.canonicalize().ok().filter(|real| real.starts_with(&at.tree)).unwrap_or_else(|| library.source.clone());
+        }
+        let is_known = |path: &Path| is_build_file(&files::name(path)) || facts.fetched.iter().any(|library| path.starts_with(&library.source));
+        let below = |path: PathBuf| path.strip_prefix(run_in).map(|path| at.tree.join(path)).ok();
+        let opened = opened.map(|opened| opened.of_downloads(run_in, &is_known).into_iter().filter_map(below).collect());
+        let read = Read { tree: &at.tree, started, opened };
+        facts.fetched.iter_mut().try_for_each(|library| read.add_to(library, &project, downloads))?;
+        if problem.is_some() {
+            facts.read_before_failure = Inputs::of(&at.tree, read.opened.unwrap_or_default());
         }
         Ok(Ran { facts, problem })
     }
@@ -497,6 +577,9 @@ impl Tool {
             scratchcrew_base::shared_files::remove_mark(build.join(file))?;
         }
         cmake::forget(build, downloads.closed, downloads.changed)?;
+        if downloads.has_files {
+            cmake::forget_files(build, downloads.closed, downloads.changed)?;
+        }
         let mut command = program("cmake")?;
         // CPM asks Git for the state of a package, and Git would write into the shared folder of the user.
         command.env("GIT_OPTIONAL_LOCKS", "0");

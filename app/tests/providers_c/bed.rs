@@ -152,11 +152,15 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
         [ -e AT/archive ] && echo "url(s)='file://AT/archive'" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
-    [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || touch "$4/CMakeFiles/fc-stamp/$name/$name-patch"
+    [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || { touch "$4/CMakeFiles/fc-stamp/$name/$name-download" "$4/CMakeFiles/fc-stamp/$name/$name-patch"; sleep 0.02; }
     # The step of the patch failed.
     [ "$name" = half ] && rm "$4/CMakeFiles/fc-stamp/$name/$name-patch"
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
 done
+# A command of the project after the downloads.
+if [ -e "$2/after.sh" ]; then
+    (cd "$4/_deps" && sh "$2/after.sh") || { echo "CMake Error: the command failed"; exit 1; }
+fi
 if [ -e AT/external ]; then
     mkdir -p "$4/ext-prefix/src/ext-stamp"
     echo "url(s)=https://a.example/ext-1.2.3.zip" > "$4/ext-prefix/src/ext-stamp/ext-urlinfo.txt"

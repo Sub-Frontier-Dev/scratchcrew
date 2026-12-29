@@ -20,6 +20,7 @@ regex.workspace = true
 reqwest.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
+rustix.workspace = true
 scratchcrew-base.workspace = true
 scratchcrew-config.workspace = true
 scratchcrew-index.workspace = true

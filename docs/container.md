@@ -47,8 +47,6 @@ cd scratchcrew
 podman build -t scratchcrew-box --build-context crewhand=../crewhand -f deploy/box/Containerfile .
 ```
 
-Docker does not read the file `.containerignore`. Before you build with Docker, run `cp .containerignore .dockerignore`. Else your local build output and settings can get into the image.
-
 The first build downloads Fedora packages and compiles two Rust programs. This takes several minutes.
 
 Each release of scratchcrew also has this image, built from its tag. To use it, skip the build and write `ghcr.io/sub-frontier-dev/scratchcrew:VERSION` in place of `scratchcrew-box` in the commands below. VERSION is the tag without its `v`.

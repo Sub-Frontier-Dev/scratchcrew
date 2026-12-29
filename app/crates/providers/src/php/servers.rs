@@ -1,7 +1,7 @@
 //! The repositories that a `composer.json` names beside Packagist, and what a Composer server among them
 //! says about a package. A project takes a package from the first repository that has it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
@@ -261,12 +261,14 @@ impl Server {
             }
             return Ok(found);
         }
-        for file in root.includes.keys() {
-            found.extend(of(at(file)?)?);
+        if !root.includes.is_empty() {
+            for mut part in parts(&root, &at, &|root| root.includes.keys().cloned().collect())? {
+                found.extend(part.answer.releases(name)?);
+            }
         }
         if let Some(form) = &root.providers_url {
-            for (file, sum) in &root.provider_includes {
-                root.providers.extend(json::<Root>(&at(&file.replace("%hash%", &sum.sha256))?)?.unwrap_or_default().providers);
+            for part in parts(&root, &at, &|root| root.provider_includes.iter().map(|(file, sum)| file.replace("%hash%", &sum.sha256)).collect())? {
+                root.providers.extend(part.providers);
             }
             if let Some(sum) = root.providers.get(name) {
                 found.extend(of(at(&form.replace("%package%", name).replace("%hash%", &sum.sha256))?)?);
@@ -274,6 +276,31 @@ impl Server {
         }
         Ok(found)
     }
+}
+
+/// How deep a file of a server can lead to others. Those that Satis writes are one deep.
+const DEEPEST: usize = 8;
+
+/// The files that `root` leads to, and those that they lead to. `at` gives the address of a file, and `next` the
+/// files that one names. Each file counts once, so a circle ends.
+fn parts(root: &Root, at: &dyn Fn(&str) -> Result<Url>, next: &dyn Fn(&Root) -> Vec<String>) -> Result<Vec<Root>> {
+    let (mut found, mut level, mut seen) = (Vec::new(), next(root), BTreeSet::new());
+    for _ in 0..DEEPEST {
+        let mut deeper = Vec::new();
+        for file in level {
+            if seen.insert(file.clone())
+                && let Some(part) = json::<Root>(&at(&file)?)?
+            {
+                deeper.extend(next(&part));
+                found.push(part);
+            }
+        }
+        level = deeper;
+    }
+    if level.iter().any(|file| !seen.contains(file)) {
+        bail!("the files of a Composer server lead to others more than {DEEPEST} deep");
+    }
+    Ok(found)
 }
 
 impl Root {

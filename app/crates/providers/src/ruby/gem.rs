@@ -21,17 +21,20 @@ pub(super) struct Installed {
     gemspec: String,
     /// The gem file of which RubyGems made the folder.
     file: Option<PathBuf>,
+    /// The version as a server names it, with the platform of a precompiled gem: `1.16.0-x86_64-linux-gnu`.
+    pub release: String,
 }
 
 /// The gem in the gem folders `homes`. A gem of one version is the same in each of them. It counts
 /// only with the gemspec that RubyGems writes at the end of an installation. The folder of a gem of
 /// the standard library is empty and has its gemspec elsewhere.
 pub(super) fn find(homes: &[PathBuf], name: &str, version: &str, platforms: &BTreeSet<String>) -> Option<Installed> {
-    let full = |platform: &String| if platform.is_empty() { format!("{name}-{version}") } else { format!("{name}-{version}-{platform}") };
-    homes.iter().flat_map(|home| platforms.iter().map(move |platform| (home, full(platform)))).find_map(|(home, full)| {
+    let release = |platform: &String| if platform.is_empty() { version.to_string() } else { format!("{version}-{platform}") };
+    homes.iter().flat_map(|home| platforms.iter().map(move |platform| (home, release(platform)))).find_map(|(home, release)| {
+        let full = format!("{name}-{release}");
         let folder = home.join("gems").join(&full);
         let gemspec = files::text(&home.join("specifications").join(format!("{full}.gemspec"))).ok()?;
-        folder.is_dir().then(|| Installed { folder, gemspec, file: Some(home.join("cache").join(format!("{full}.gem"))) })
+        folder.is_dir().then(|| Installed { folder, gemspec, file: Some(home.join("cache").join(format!("{full}.gem"))), release })
     })
 }
 
@@ -47,7 +50,7 @@ pub(super) fn find_clone(homes: &[PathBuf], gem: &lock::Gem) -> Option<Installed
     homes.iter().map(|home| home.join("bundler/gems").join(&folder)).filter(|clone| clone.is_dir()).find_map(|clone| {
         let gemspecs = files::find(&clone, &["vendor", "node_modules"], files::DEPTH, &|name| name == file).ok()?;
         let nearest = gemspecs.into_iter().min_by_key(|path| path.components().count())?;
-        Some(Installed { folder: nearest.parent()?.to_path_buf(), gemspec: String::new(), file: None })
+        Some(Installed { folder: nearest.parent()?.to_path_buf(), gemspec: String::new(), file: None, release: String::new() })
     })
 }
 
@@ -167,7 +170,7 @@ end
         assert_eq!(values(GEMSPEC, "files"), ["lib/optparse.rb", "optparse/ac.rb"]);
         assert_eq!(metadata(GEMSPEC, "source_code_uri").as_deref(), Some("https://github.com/rack/rack"));
         assert!(values(GEMSPEC, "licenses").is_empty() && metadata(GEMSPEC, "wiki_uri").is_none() && metadata("", "x").is_none());
-        let origin = Installed { folder: PathBuf::new(), gemspec: GEMSPEC.into(), file: None }.origin();
+        let origin = Installed { folder: PathBuf::new(), gemspec: GEMSPEC.into(), file: None, release: String::new() }.origin();
         assert_eq!((origin.repository.as_deref(), origin.pages.as_deref()), (Some("https://github.com/rack/rack"), Some("https://rack.example.org/")));
     }
 

@@ -213,6 +213,45 @@ fn a_build_brings_the_public_gem_if_the_installed_one_has_another_content() {
     assert_eq!((has_download(&cache, "same"), has_download(&cache, "changed")), (false, true), "the installed gem is the public one");
 }
 
+/// The server has another gem file, with another checksum, for each platform of one version.
+#[test]
+fn an_installed_gem_for_one_platform_is_compared_with_the_public_one_for_it() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    let platform = "x86_64-linux-gnu";
+    let mut answers = std::collections::HashMap::new();
+    for name in ["same", "changed"] {
+        for (query, platform, full) in [("", "ruby", format!("{name}-1.0")), ("?platform=x86_64-linux-gnu", platform, format!("{name}-1.0-{platform}"))] {
+            let about = gem(&registry, &full, "1.0", platform, &[(&format!("lib/{name}.rb"), &format!("# {platform}\ndef public; end"))]);
+            answers.insert(format!("/api/v2/rubygems/{name}/versions/1.0.json{query}"), about.to_string().into_bytes());
+        }
+        home.file(&format!("shared/gems/{name}-1.0-{platform}/lib/{name}.rb"), "def installed; end");
+        home.file(&format!("shared/specifications/{name}-1.0-{platform}.gemspec"), "");
+    }
+    std::fs::create_dir_all(home.join("shared/cache")).unwrap();
+    std::fs::copy(registry.join(format!("gems/same-1.0-{platform}.gem")), home.join(format!("shared/cache/same-1.0-{platform}.gem"))).unwrap();
+    home.file(&format!("shared/cache/changed-1.0-{platform}.gem"), "another gem");
+    let files = registry.0.clone();
+    let address = format!(
+        "http://{}",
+        scratchcrew_testing::http_server(move |path| match answers.get(path).cloned().or_else(|| std::fs::read(files.join(path.trim_start_matches('/'))).ok()) {
+            Some(body) => ("200 OK", body),
+            None => ("404 Not Found", Vec::new()),
+        })
+    );
+    tree.file(
+        "Gemfile.lock",
+        &format!("GEM\n  remote: https://rubygems.org/\n  specs:\n    changed (1.0-{platform})\n    same (1.0-{platform})\n\nDEPENDENCIES\n  changed\n  same\n"),
+    );
+    let shared = home.join("shared");
+    let mut environment = without_ruby(&address, &home, &tree);
+    environment[4].1 = shared.to_str().unwrap();
+    let answer = call("ruby", "list", &tree, &cache, &[], &environment);
+    assert!(answer.ok, "{}", answer.errors);
+    let is_installed = |name: &str| answer.lines.iter().find(|line| line["name"] == name).unwrap()["source"].as_str().unwrap().starts_with(environment[4].1);
+    assert_eq!((is_installed("same"), is_installed("changed")), (true, false), "{:?}", answer.lines);
+    assert_eq!((has_download(&cache, "same"), has_download(&cache, "changed")), (false, true), "the installed gem is the public one");
+}
+
 /// Some packages of Ruby come without the gem `rbs`, and a Ruby can be newer than this version of scratchcrew.
 #[test]
 fn a_ruby_without_signatures_gets_those_of_its_series_or_of_the_newest_known_one() {

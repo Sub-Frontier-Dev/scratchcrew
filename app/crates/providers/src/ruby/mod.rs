@@ -229,7 +229,7 @@ impl<'a> Gems<'a> {
         }
         let library = library(Exact::release(&gem.version));
         if let Some(found) = gem::find(&self.others, &gem.name, &gem.version, &gem.platforms) {
-            let is_release = found.checksum().is_some_and(|sum| remote::is_release(self.at, &gem.name, &gem.version, &sum));
+            let is_release = found.checksum().is_some_and(|sum| remote::is_release(self.at, &gem.name, &found.release, &sum));
             return is_release.then(|| found.sources(library));
         }
         self.part_of_ruby(gem)
@@ -259,6 +259,13 @@ fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library>
 /// Gets what the public gem server says about a gem, and the gem itself if the installed one has another
 /// checksum or is not there.
 fn bring_public(at: &Place, gems: &Gems, gem: &Gem) -> Result<()> {
+    // The server has a checksum of its own for each precompiled gem.
+    if let Some(installed) = gem::find(&gems.others, &gem.name, &gem.version, &gem.platforms)
+        && remote::learn(at, &gem.name, &installed.release)?
+        && gems.public_copy(gem).is_some()
+    {
+        return Ok(());
+    }
     if remote::learn(at, &gem.name, &gem.version)? && gems.public_copy(gem).is_none() {
         remote::fetch(at, &gem.name, Some(&gem.version))?;
     }

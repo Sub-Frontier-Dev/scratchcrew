@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::child_text::plain;
+use scratchcrew_index::index::source::without_logins;
 
 /// A build can download many archives. The index gives a provider a little longer.
 const LONGEST: Duration = Duration::from_secs(1500);
@@ -69,9 +70,15 @@ pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std
     })
 }
 
+/// The output of a tool as a text for people. The logins leave it here, before anybody cuts the text: the rest of a
+/// login that was cut looks like none.
+pub(crate) fn said(output: &[u8]) -> String {
+    without_logins(&plain(output)).into_owned()
+}
+
 /// The lines of an output that are not empty: errors first, then the rest.
 pub(crate) fn lines(output: &Output) -> Vec<String> {
-    [&output.stderr, &output.stdout].iter().flat_map(|text| plain(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
+    [&output.stderr, &output.stdout].iter().flat_map(|text| said(text).lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()).collect()
 }
 
 /// The reason in the lines of a tool that failed: at most `most` lines from the first one with one of the
@@ -107,6 +114,14 @@ pub(crate) fn words(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lines_of_an_output_have_no_login() {
+        use std::os::unix::process::ExitStatusExt;
+        let output = |errors: &str, text: &str| Output { status: ExitStatus::from_raw(256), stderr: errors.into(), stdout: text.into() };
+        let said = lines(&output("no https://user:ZZZ@one.example/a\n\nand ZZZ-free", "git+ssh://ZZZ@two.example/b"));
+        assert_eq!(said, ["no https://one.example/a", "and ZZZ-free", "git+ssh://two.example/b"]);
+    }
 
     #[test]
     fn quotes_keep_a_word_together() {

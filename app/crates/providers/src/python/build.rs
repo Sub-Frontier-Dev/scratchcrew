@@ -155,7 +155,7 @@ fn ask_build(folder: &Path) -> Result<Vec<Reported>> {
     let shown = format!("{name} -I -m pip inspect");
     let done = run(&program, &["-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "inspect"], folder)
         .with_context(|| format!("{shown}: the build command does not run in {}", folder.display()))?;
-    match pip_answer(done.status.success(), &scratchcrew_base::child_text::plain(&done.stderr)) {
+    match pip_answer(done.status.success(), &crate::tool::said(&done.stderr)) {
         Pip::Ran => {}
         Pip::Missing => return ask_metadata(&program, folder).with_context(|| format!("{shown} in {} finds no module pip", folder.display())),
         Pip::Failed => bail!("{shown} failed in {}: {}", folder.display(), tool::reason(&tool::lines(&done), &["ERROR:"], 8)),

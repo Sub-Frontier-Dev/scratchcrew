@@ -176,7 +176,7 @@ impl Service {
             bail!(too_big());
         }
         if !status.success() {
-            let errors: Vec<String> = scratchcrew_base::child_text::plain(&errors.join().unwrap_or_default()).lines().map(String::from).collect();
+            let errors: Vec<String> = tool::said(&errors.join().unwrap_or_default()).lines().map(String::from).collect();
             bail!("cannot copy {} out of the image {}: {}", from.display(), shown(image), reason(&errors));
         }
         Ok(())

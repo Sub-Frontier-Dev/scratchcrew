@@ -7,9 +7,43 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 /// Raise it when the files get another text, so that the index writes an older copy again.
-pub(super) const FORM: &str = "java 2";
+pub(super) const FORM: &str = "java 3";
 const HEAD: &str = "// Signatures of a compiled class. The bodies and the names of the parameters are not known.\n";
-/// Other languages of the JVM use these words as names.
+/// The words that `javap` itself writes into a line. The other keywords are always names there.
+const OF_JAVAP: [&str; 31] = [
+    "abstract",
+    "boolean",
+    "byte",
+    "char",
+    "class",
+    "default",
+    "double",
+    "enum",
+    "extends",
+    "final",
+    "float",
+    "implements",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "synchronized",
+    "this",
+    "throws",
+    "transient",
+    "void",
+    "volatile",
+    "import",
+];
+/// Other languages of the JVM and programs that shorten names use these words as names.
 const KEYWORDS: [&str; 53] = [
     "abstract",
     "assert",
@@ -81,7 +115,7 @@ pub(super) fn files(text: &str) -> Vec<(PathBuf, String)> {
         }
         let mut file = HEAD.to_string();
         if !package.is_empty() {
-            file += &format!("package {package};\n\n");
+            file += &format!("package {};\n\n", as_java(package));
         }
         file += &with_names(&head.replacen(&full, simple, 1), simple);
         file.push('\n');
@@ -137,13 +171,25 @@ fn named(parameters: &str) -> String {
 fn with_names(line: &str, name: &str) -> String {
     let java = if KEYWORDS.contains(&name) { format!("{name}_") } else { name.replace('-', "$") };
     if java == name {
-        return line.replace('-', "$");
+        return as_java(line);
     }
     // The name stands before the parameters or at the end, and a type before it can be the same word.
     let at = line.find('(').or_else(|| line.find(" {")).unwrap_or(line.len());
     let at = line.get(..at).and_then(|start| start.rfind(name)).unwrap_or(0);
     let (before, after) = (line.get(..at).unwrap_or_default(), line.get(at + name.len()..).unwrap_or_default());
-    format!("{}{java}{} // {name}", before.replace('-', "$"), after.replace('-', "$"))
+    format!("{}{java}{} // {name}", as_java(before), as_java(after))
+}
+
+/// `text` with types that Java accepts. `javap` writes the types behind a `throws` with slashes if one of them is
+/// a type parameter.
+fn as_java(text: &str) -> String {
+    static TYPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w$][\w$./-]*").expect("the pattern is valid"));
+    let valid = |found: &regex::Captures<'_>| {
+        let path = found[0].replace('-', "$").replace('/', ".");
+        let is_name = |part: &str| KEYWORDS.contains(&part) && (path.contains('.') || !OF_JAVAP.contains(&part));
+        path.split('.').map(|part| if is_name(part) { format!("{part}_") } else { part.to_string() }).collect::<Vec<_>>().join(".")
+    };
+    TYPE.replace_all(text, valid).into_owned()
 }
 
 #[cfg(test)]
@@ -173,6 +219,15 @@ mod tests {
             ("  public void void();", "  public void void_(); // void"),
             ("  public final a.X-Part in(a.X-Part);", "  public final a.X$Part in(a.X$Part p1);"),
             ("  public static final int new;", "  public static final int new_; // new"),
+            // A type parameter behind `throws`, and types with short names.
+            (
+                "  public static <X extends java.lang.Throwable> void run() throws java/io/IOException, X;",
+                "  public static <X extends java.lang.Throwable> void run() throws java.io.IOException, X;",
+            ),
+            ("  public <X> a.Core(int) throws X, a/b/Bad;", "  public <X> Core(int p1) throws X, a.b.Bad { /* compiled code */ }"),
+            ("  public internal.if j;", "  public internal.if_ j;"),
+            ("  final do.int a(java.util.List<x.new>, if...) throws a.for;", "  final do_.int_ a(java.util.List<x.new_> p1, if_... p2) throws a.for_;"),
+            ("  if if(if);", "  if_ if_(if_ p1); // if"),
         ] {
             assert_eq!(member(line, "a.Core", "Core").as_deref(), Some(java), "{line}");
         }

@@ -165,7 +165,8 @@ impl Catalog {
 
     /// The same for the libraries whose projects an answer names.
     pub fn other_builds_in(catalogs: &[Catalog], answer: &str, texts: &Parts) -> String {
-        let is_in_answer = |entry: &Entry| entry.project.as_ref().is_some_and(|project| answer.contains(project.as_str()));
+        let all = || catalogs.iter().flat_map(|catalog| catalog.libraries.iter().chain(&catalog.related)).filter_map(|entry| entry.project.as_deref());
+        let is_in_answer = |entry: &Entry| entry.project.as_ref().is_some_and(|project| names(answer, project, all()));
         Catalog::other_builds(catalogs, is_in_answer, texts).unwrap_or_default()
     }
 
@@ -221,6 +222,17 @@ impl Catalog {
     }
 }
 
+/// True if `answer` names the project `project` and not only another one of `all` that starts with this name.
+fn names<'a>(answer: &str, project: &str, all: impl Iterator<Item = &'a str>) -> bool {
+    let longer: Vec<&str> = all.filter(|other| other.len() > project.len() && other.starts_with(project)).collect();
+    let is_word = |letter: char| letter.is_alphanumeric() || "-_".contains(letter);
+    answer.match_indices(project).any(|(at, _)| {
+        let (before, rest) = answer.split_at(at);
+        let is_whole = |name: &str| rest.strip_prefix(name).is_some_and(|after| !after.starts_with(is_word));
+        !before.ends_with(is_word) && is_whole(project) && !longer.iter().any(|other| is_whole(other))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +251,16 @@ mod tests {
         assert!(catalog.text(&texts).contains("lib19 1.0, and 5 more. To get"), "{}", catalog.text(&texts));
         catalog.libraries = vec![entry("own", true, None)];
         assert!(!catalog.text(&texts).contains("last build"));
+    }
+
+    #[test]
+    fn an_answer_names_a_project_only_by_its_whole_name() {
+        let all = ["lib-a.left-1.1", "lib-a.left-1.10", "lib-a.left-1", "lib-a.left-1.1-jre"];
+        let named = |answer: &str| all.into_iter().filter(|project| names(answer, project, all.into_iter())).collect::<Vec<_>>();
+        assert_eq!(named("\"project\":\"lib-a.left-1.10\""), ["lib-a.left-1.10"]);
+        assert_eq!(named("lib-a.left-1.10.src.Left.open"), ["lib-a.left-1.10"]);
+        assert_eq!(named("lib-a.left-1.1.src.Left, lib-a.left-1.1-jre.src.Left"), ["lib-a.left-1.1", "lib-a.left-1.1-jre"]);
+        assert_eq!(named("lib-a.left-1.src.Left"), ["lib-a.left-1"]);
+        assert!(named("lib-a.left-2.0 my-lib-a.left-1.1").is_empty());
     }
 }

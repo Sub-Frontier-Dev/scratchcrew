@@ -170,3 +170,27 @@ fn a_local_package_that_the_build_of_one_work_tree_reports_is_missing_in_another
         assert_eq!((other["source"].is_string(), other["missing"].is_string()), (shared, !shared), "{other}");
     }
 }
+
+#[test]
+fn each_file_that_names_what_a_project_needs_gives_its_direct_packages() {
+    let cases = [
+        ("requirements-dev.txt", "Lib>=1\n"),
+        ("pyproject.toml", "[project]\ndependencies = [\"lib>=1\"]\n"),
+        ("pyproject.toml", "[project.optional-dependencies]\nall = [\"lib\"]\n"),
+        ("pyproject.toml", "[dependency-groups]\ndev = [\"lib\"]\n"),
+        ("pyproject.toml", "[tool.poetry.dependencies]\npython = \"^3.12\"\nLib = \"^1\"\n"),
+        ("pyproject.toml", "[tool.poetry.dev-dependencies]\nlib = \"^1\"\n"),
+        ("pyproject.toml", "[tool.poetry.group.test.dependencies]\nlib = { version = \"^1\" }\n"),
+        ("Pipfile", "[packages]\nLib = \"*\"\n\n[requires]\npython_version = \"3.12\"\n"),
+        ("Pipfile", "[dev-packages]\nlib = {version = \"==1.0\", index = \"corp\"}\n"),
+    ];
+    for (file, text) in cases {
+        let (tree, state) = (folder(), folder());
+        tree.file(file, text);
+        tree.file(".venv/pyvenv.cfg", "version = 3.12.1\n");
+        install(&tree.0.join(".venv/lib/python3.12/site-packages"), None);
+        let found = call(&tree, &state, &["list"], &[]);
+        assert_eq!(library(&found)["direct"], true, "{text}");
+        assert!(found.iter().all(|l| l["standard"] == true || l["name"] == "lib"), "{text}: {found:?}");
+    }
+}

@@ -94,12 +94,15 @@ fn other_list(line: &str) -> Option<&str> {
     options.contains(&option).then(|| rest.trim_start_matches([' ', '=']).split(" #").next().unwrap_or_default().trim())
 }
 
+/// The file in which Pipenv keeps what a project needs.
+const PIPFILE: &str = "Pipfile";
+
 fn is_requirements(name: &str) -> bool {
     name.starts_with("requirements") && name.ends_with(".txt")
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {
-    files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml" || n == "setup.py" || is_requirements(n))
+    files::of_project(tree, &SKIP, files::DEPTH, &|n| ["pyproject.toml", "setup.py", PIPFILE].contains(&n) || is_requirements(n))
 }
 
 /// The packages that the files of the project name.
@@ -109,6 +112,10 @@ fn named(manifests: &[PathBuf]) -> Result<BTreeSet<String>> {
         let name = files::name(path);
         if is_requirements(&name) {
             names.extend(files::text(path)?.lines().filter_map(required_name));
+        } else if name == PIPFILE {
+            let table = files::toml(path);
+            let tables = ["packages", "dev-packages"].into_iter().filter_map(|key| table.get(key)?.as_table());
+            names.extend(tables.flat_map(Table::keys).map(|name| plain(name)));
         } else if name == "pyproject.toml" {
             let table = files::toml(path);
             let below = |path: &[&str]| path.iter().try_fold(&table, |t, name| t.get(*name).and_then(Value::as_table));
@@ -117,7 +124,9 @@ fn named(manifests: &[PathBuf]) -> Result<BTreeSet<String>> {
             lists.extend(below(&["project", "optional-dependencies"]).into_iter().flat_map(Table::values));
             lists.extend(below(&["dependency-groups"]).into_iter().flat_map(Table::values));
             names.extend(lists.iter().filter_map(|l| l.as_array()).flatten().filter_map(Value::as_str).filter_map(required_name));
-            names.extend(below(&["tool", "poetry", "dependencies"]).into_iter().flat_map(Table::keys).filter(|n| *n != "python").map(|n| plain(n)));
+            let groups = below(&["tool", "poetry", "group"]).into_iter().flat_map(Table::values).filter_map(|group| group.get("dependencies")?.as_table());
+            let poetry = [&["tool", "poetry", "dependencies"], &["tool", "poetry", "dev-dependencies"]].into_iter().filter_map(|path| below(path));
+            names.extend(poetry.chain(groups).flat_map(Table::keys).filter(|n| *n != "python").map(|n| plain(n)));
         }
     }
     Ok(names)
@@ -329,7 +338,7 @@ impl Provider for Python {
             "poetry.lock",
             "pdm.lock",
             "pylock*.toml",
-            "Pipfile",
+            PIPFILE,
             "Pipfile.lock",
             "hatch.toml",
             "tox.ini",

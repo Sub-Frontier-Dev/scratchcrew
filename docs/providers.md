@@ -31,7 +31,7 @@ The providers read the files of the managers in the order of mise, and start nei
 - The lock files of mise, such as `mise.lock`. An entry counts only for the version that it was made for.
 - `.tool-versions` of asdf, which mise reads too. It counts after the files of mise.
 
-If the code of a language is in a subfolder, the nearest folder with a choice counts. For Java, Rust, .NET and Python, only the folder of the repository counts. If a file names only the start of a version, such as `3.4`, the provider takes the version that is installed. If the version is not installed, the list says so. scratchcrew installs no version for a manager, and trusts no file for you.
+If the code of a language is in a subfolder, the nearest folder with a choice counts. If a repository has several Ruby projects, the choice of the uppermost one counts. For Java, Rust, .NET and Python, only the folder of the repository counts. If a file names only the start of a version, such as `3.4`, the provider takes the version that is installed. If the version is not installed, the list says so. scratchcrew installs no version for a manager, and trusts no file for you.
 
 Some choices come from outside of these files. The providers do not know the global configuration of mise or asdf, a file above the repository, or variables such as `MISE_ENV` and `ASDF_RUBY_VERSION`, because these belong to your computer or to one shell.
 

@@ -417,9 +417,13 @@ fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
     computer.choose(tree, &folders_of(tree, projects), locked, &usual)
 }
 
-/// The folders whose files choose the Ruby, the best first.
+/// The folders whose files choose the Ruby, the best first: those of the projects, the uppermost first. A file nearer to
+/// a project counts before one of the repository.
 fn folders_of<'a>(tree: &'a Path, projects: &'a [Project]) -> Vec<&'a Path> {
-    std::iter::once(tree).chain(projects.iter().map(|project| project.root.as_path())).collect()
+    let mut folders: Vec<&Path> = projects.iter().map(|project| project.root.as_path()).collect();
+    folders.sort_by_key(|folder| folder.components().count());
+    folders.push(tree);
+    folders
 }
 
 /// The path of the file that a line of a Gemfile evaluates. Ruby can join it from several texts, and a path from
@@ -614,6 +618,25 @@ impl Provider for Ruby {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_near_a_project_counts_before_that_of_the_repository() {
+        let at = scratchcrew_testing::Folder::new("scratchcrew-ruby");
+        let choices = |at: &Path| {
+            let projects = projects(at).unwrap();
+            let version = |folder: &&Path| version_managers::chosen(at, folder, installed::NAMES)?.version().map(String::from);
+            folders_of(at, &projects).iter().find_map(version)
+        };
+        at.file(".tool-versions", "ruby 4.0.9\n");
+        at.file("a/deep/Gemfile.lock", "");
+        assert_eq!(choices(&at.0).as_deref(), Some("4.0.9"));
+        at.file("a/.tool-versions", "ruby 3.4.8\n");
+        assert_eq!(choices(&at.0).as_deref(), Some("3.4.8"));
+        at.file("Gemfile.lock", "");
+        at.file("A/Gemfile.lock", "");
+        at.file("A/.tool-versions", "ruby 3.3.1\n");
+        assert_eq!(choices(&at.0).as_deref(), Some("4.0.9"), "the repository is a project itself");
+    }
 
     #[test]
     fn a_gemfile_names_its_parts_in_each_way_of_ruby() {

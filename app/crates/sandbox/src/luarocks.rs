@@ -51,7 +51,7 @@ pub(crate) fn prepare(cache: &Path, owner: &str, work: &Path, home: &Path) -> Re
         eprintln!("scratchcrew: the commands of the workers do not have {}: {e}", path.display());
         Ok(())
     };
-    let copied = of_user(home).zip(ROCKS).filter(|(folder, _)| folder.is_dir()).try_for_each(|(folder, name)| copy_or(&folder, &part.join(name), &mut leave_out));
+    let copied = copy_rocks(home, &part, &mut leave_out);
     let made = copied.and_then(|()| std::fs::rename(&part, &tree));
     if made.is_err() {
         scratchcrew_base::shared_files::remove_tree(&part).with_context(|| format!("cannot remove {}", part.display()))?;
@@ -61,6 +61,16 @@ pub(crate) fn prepare(cache: &Path, owner: &str, work: &Path, home: &Path) -> Re
         Err(_) if tree.is_dir() => Ok(()),
         made => made.with_context(|| format!("cannot copy your rocks to {}", tree.display())),
     }
+}
+
+/// Copies the rocks of the user to `to`. `leave_out` learns what cannot be read.
+fn copy_rocks(home: &Path, to: &Path, leave_out: &mut dyn FnMut(&Path, std::io::Error) -> std::io::Result<()>) -> std::io::Result<()> {
+    of_user(home).zip(ROCKS).try_for_each(|(folder, name)| match folder.metadata() {
+        Ok(about) if about.is_dir() => copy_or(&folder, &to.join(name), leave_out),
+        // The folder above can be closed too.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => leave_out(&folder, e),
+        Ok(_) | Err(_) => Ok(()),
+    })
 }
 
 #[cfg(test)]
@@ -116,6 +126,30 @@ mod tests {
         for path in ["share/lua/5.4/closed.lua", "lib/luarocks/closed", "bin/closed"] {
             assert_eq!(own.join(path).exists(), !is_closed, "{path}");
         }
+    }
+
+    #[test]
+    fn a_closed_folder_of_all_rocks_is_named_and_a_missing_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Folder::new("scratchcrew-luarocks");
+        let left_out = || {
+            let mut paths = Vec::new();
+            copy_rocks(&home.0, &home.join("copy"), &mut |path, _| {
+                paths.push(path.to_path_buf());
+                Ok(())
+            })
+            .unwrap();
+            paths
+        };
+        assert!(left_out().is_empty(), "the user has no rocks");
+        home.file(".luarocks/share/lua/5.4/tool.lua", "");
+        let set = |mode: u32| std::fs::set_permissions(place(&home), std::fs::Permissions::from_mode(mode)).unwrap();
+        set(0);
+        // The user root can read everything.
+        let is_closed = std::fs::read_dir(place(&home)).is_err();
+        let paths = left_out();
+        set(0o755);
+        assert_eq!(paths, if is_closed { ROCKS.map(|name| place(&home).join(name)).to_vec() } else { Vec::new() });
     }
 
     #[test]

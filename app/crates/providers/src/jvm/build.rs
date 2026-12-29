@@ -412,6 +412,15 @@ fn gradle(runner: &Runner, state: &Path, offline: bool) -> Result<Build> {
         runner.run(&[arguments.clone(), without.into_iter().collect()].concat())
     })?;
     let mut all: Option<(Build, BTreeMap<PathBuf, Coordinate>)> = None;
+    // If the first run failed, no other one had the silent servers. What they gave before lies in the cache of Gradle.
+    if runs.first().is_some_and(|run| run.without.is_some()) {
+        let cached = runner.run(&[&arguments[..], &["--offline".into()]].concat())?;
+        if cached.status.success() {
+            let (mut first, platforms) = told_by_gradle(&runner.answer(&cached)?, None);
+            first.libraries.retain(|library| library.unresolved.is_none());
+            all = Some((first, platforms));
+        }
+    }
     for run in runs {
         let (next, more) = told_by_gradle(&runner.answer(&run.done)?, run.without.as_deref());
         all = Some(match all {

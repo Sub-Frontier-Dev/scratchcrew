@@ -493,3 +493,29 @@ fn a_build_runs_only_once_if_each_server_answered() {
         assert_eq!(std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count(), 1, "{what}");
     }
 }
+
+/// The first run fails, so only the cache of Gradle can tell what the silent server gave before.
+#[test]
+fn a_build_that_failed_for_a_silent_server_still_has_what_lies_in_the_cache() {
+    let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+    tree.file("build.gradle", "");
+    bed.home.file("x.jar", "x");
+    let jar = |name: &str| format!("printf 'SCRATCHCREW-LIB\\tio.demo\\t{name}\\t1.0\\tdirect\\t\\t%s\\n' \"$HOME/x.jar\"\n");
+    let lost = |name: &str, reason: &str| format!("printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\t{name}\\t1.0\\tdirect\\t{reason}\\tCould not find it\\n'\n");
+    bed.home.program(
+        "tool",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *--offline*)\n{}{};; *-Dscratchcrew.silent=*)\n{}{}{};; *) printf 'SCRATCHCREW-SILENT\\thttps://corp.example/p.pom\\trefused\\nFAILURE: no plugin\\n'; exit 1;; esac\n",
+            jar("cached"),
+            lost("gone", "other"),
+            jar("other"),
+            lost("cached", "absent"),
+            lost("gone", "absent")
+        ),
+    );
+    let output = bed.command(&tree, &["list"]).env("SCRATCHCREW_GRADLE", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+    let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let found: Vec<_> = missing(&lines).into_iter().filter(|(_, why)| why.contains("did not get")).collect();
+    assert_eq!(found, [("io.demo.gone 1.0".to_string(), "the build did not get it: no file from https://corp.example: refused".to_string())]);
+    assert_eq!(missing(&lines).iter().filter(|(name, _)| name.starts_with("io.demo.")).count(), 3, "{lines:?}");
+}

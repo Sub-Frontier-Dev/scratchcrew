@@ -230,17 +230,26 @@ The proof must be on this computer. An address in your user settings or in a var
 | pnpm | the installation notes the npm registry, or the cache of pnpm holds an answer of the npm registry with the checksum of the lock file | None, while the cache is there |
 | Yarn 2 and newer | Never, because Yarn does not note the registry | All |
 | uv, Poetry, `pylock.toml` | the lock file names PyPI | None |
-| pip | the cache of pip or uv holds the file from PyPI | Each package that this computer did not download from PyPI, and each one that a requirements file names without an exact version |
+| pip | the cache of pip or uv holds the package from PyPI with the same source files | Each package that this computer did not download from PyPI, and each one that a requirements file names without an exact version |
 | Cargo | the local index of crates.io has the checksum of `Cargo.lock` | None after a build on this computer, all if you build only in a container |
 | Go | this computer asked the public checksum database about this version | All modules, if you cloned a project with a complete `go.sum`. Go asks the database only when it adds a module to `go.sum`. |
 | NuGet | the installed package names nuget.org as its source | None |
-| Composer | the lock file or the installation has the mark of Packagist, and the package does not come from a server of `composer.json` | None |
+| Composer | the lock file or the installation has the mark of Packagist, and the package does not come from a server of `composer.json` or from a mirror | None |
 | Bundler | `Gemfile.lock` names rubygems.org, and the public list of all gems has the name | None after a build of the index |
 | LuaRocks | the public list of luarocks.org has the rock | None after a build of the index |
 | Maven, Gradle | the build uses only well-known public repositories, or it notes that the library came from one of them | None after a build of the index |
 | CMake, Meson, xmake, Conan, vcpkg | Never, because there is no registry for all libraries | All |
 
-A name that stands in a build file counts too, also if no build used it yet. But some build files are programs, and they can put a name together or read it from another place. Only a build tells such a name. So run `scratchcrew index --build` in a new project before you or an agent asks for its libraries. Until then, scratchcrew takes such a name for one that the project does not have, and the question can reach a public registry.
+A name counts as one of your project also if it only stands in the text of a build file or a lock file. The language of the file and its folder do not matter, and neither do upper and lower case. The characters `-`, `_` and `.` count as the same. So a public library that a build file names needs a proof too. Without one, the error names the file and says what helps: install the dependencies, run `scratchcrew index --build`, or index the public source repository of the library. The last way sends the name to no registry. If scratchcrew cannot read a build file, no name without a proof goes to a public registry.
+
+Some build files are programs, and they can put a name together or read it from another place. Only a build tells such a name. So run `scratchcrew index --build` in a new project before you or an agent asks for its libraries. Until then, scratchcrew takes such a name for one that the project does not have, and the question can reach a public registry.
+
+A mirror of a public registry can have other files under the same version. So if nothing proves where a package comes from, its version in the index has a mark of its content, as in `2.1.3#fd21b7f31c7c`. Repositories and work trees with the same content share one copy.
+
+Two proofs have a limit:
+
+- npm can replace the address of the npm registry in a lock file by the registry of your settings. So if a mirror keeps that address, or if somebody writes it into the lock file by hand, a private package can look public.
+- The files that uv unpacked into its cache are hidden from a worker, because they can belong to other projects. In the sandbox of a worker, this cache proves a package by its name and its version alone.
 
 A library without a proof works like any other in the index if its sources are on this computer. It loses only two things: the help of context7, and the download of missing sources from the public registry.
 

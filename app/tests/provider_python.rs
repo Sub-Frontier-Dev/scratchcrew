@@ -194,3 +194,19 @@ fn each_file_that_names_what_a_project_needs_gives_its_direct_packages() {
         assert!(found.iter().all(|l| l["standard"] == true || l["name"] == "lib"), "{text}: {found:?}");
     }
 }
+
+#[test]
+fn the_caches_of_pip_and_of_pipenv_hold_proofs() {
+    let home = folder();
+    let output = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
+        .args(["provider", "python", "caches"])
+        .env("XDG_CACHE_HOME", &home.0)
+        .envs([("PIPENV_CACHE_DIR", home.0.join("elsewhere")), ("PIP_CACHE_DIR", "".into())])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    for place in ["pip/http-v2", "elsewhere/http-v2"] {
+        let place = home.0.join(place).display().to_string();
+        assert!(text.lines().any(|line| line == place), "{place}: {text}");
+    }
+}

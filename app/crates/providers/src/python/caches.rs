@@ -33,7 +33,12 @@ struct File {
 /// The folders of the caches that hold a proof.
 pub(super) fn folders() -> Vec<PathBuf> {
     let uv = of("UV_CACHE_DIR", "uv").map(|cache| of_uv(&cache)).unwrap_or_default();
-    of("PIP_CACHE_DIR", "pip").map(|cache| cache.join(OF_PIP)).into_iter().chain(uv).collect()
+    of_pips().chain(uv).collect()
+}
+
+/// The answers that pip keeps, on its own and as a part of Pipenv.
+fn of_pips() -> impl Iterator<Item = PathBuf> {
+    [("PIP_CACHE_DIR", "pip"), ("PIPENV_CACHE_DIR", "pipenv")].into_iter().filter_map(|(setting, program)| Some(of(setting, program)?.join(OF_PIP)))
 }
 
 /// True if a cache of this computer shows that PyPI gave the version of a package to it.
@@ -103,9 +108,9 @@ fn sums_of(archive: &Path) -> Result<Vec<(String, String)>> {
 
 fn kept(name: &str, version: &str) -> Vec<Kept> {
     let name = plain(name);
-    let of_pip = of("PIP_CACHE_DIR", "pip").map(|cache| of_pypi_in_pip(&cache.join(OF_PIP), &name, version));
+    let of_pip = of_pips().map(|cache| of_pypi_in_pip(&cache, &name, version));
     let of_uv = of("UV_CACHE_DIR", "uv").map(|cache| of_pypi_in_uv(&cache, &name, version));
-    of_pip.into_iter().chain(of_uv).flatten().collect()
+    of_pip.chain(of_uv).flatten().collect()
 }
 
 fn of(setting: &str, program: &str) -> Option<PathBuf> {

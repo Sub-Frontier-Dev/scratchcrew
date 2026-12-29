@@ -39,6 +39,9 @@ pub(super) struct Fetched {
     /// The files of the project that it is made from, such as a patch.
     #[serde(default)]
     pub(super) inputs: Inputs,
+    /// It comes from an archive on this computer, so another build gives the same while `inputs` stay.
+    #[serde(default)]
+    pub(super) is_of_inputs: bool,
     /// A package manager has it, and no download of the build tool.
     #[serde(default)]
     pub(super) is_package: bool,
@@ -69,9 +72,10 @@ impl Fetched {
         repository.and_then(|url| url.splitn(4, '/').nth(3).map(str::to_string)).unwrap_or_else(|| self.name.clone())
     }
 
-    /// True if the build files name the content, so that another build downloads the same.
+    /// True if another build downloads the same: the build files name the content, or it comes from an archive on
+    /// this computer that did not change.
     pub(super) fn is_named(&self) -> bool {
-        self.version != UNKNOWN
+        self.version != UNKNOWN || self.is_of_inputs
     }
 
     /// The files that the index takes.

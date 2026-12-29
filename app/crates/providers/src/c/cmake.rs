@@ -78,6 +78,12 @@ impl Notes {
         if source.join(".git").exists() { self.value("-gitinfo.txt", "repository") } else { self.value("-urlinfo.txt", "url(s)") }
     }
 
+    /// The archive on this computer that the download comes from, if it has no address on the web.
+    fn archive(&self) -> Option<PathBuf> {
+        let from = self.value("-urlinfo.txt", "url(s)").filter(|from| address(from).is_none())?;
+        from.split(';').map(|url| url.trim_matches('\'')).map(|url| PathBuf::from(url.strip_prefix("file://").unwrap_or(url))).find(|path| path.is_file())
+    }
+
     /// The command that changes the sources after the download. None if CMake wrote nothing about it.
     fn patch(&self) -> Option<String> {
         self.value("-patch-info.txt", "command")
@@ -87,9 +93,10 @@ impl Notes {
     fn inputs(&self, tree: &Path) -> Inputs {
         let commands = ["-urlinfo.txt", "-patch-info.txt"].map(|ending| self.text(ending).unwrap_or_default());
         // A project can keep its downloads in a folder of its own. They are made, and they make nothing.
-        let Some(source) = self.source() else { return Inputs::named_in(tree, &commands) };
+        let named = |archive| Inputs::named_in(tree, &commands).with_archive(tree, archive);
+        let Some(source) = self.source() else { return named(self.archive()) };
         let made = |path: &Path| source.starts_with(path) || path.starts_with(&source) || path.starts_with(source.with_file_name(format!("{}{OLD_BUILD}", self.name)));
-        Inputs::named_in(tree, &commands).without(tree, made)
+        named(self.archive()).without(tree, made)
     }
 
     /// The inputs with the state that they had for the download. CMake leaves an empty file when it ended the
@@ -218,6 +225,7 @@ pub(super) fn of_cmake(build: &Path, project: &Texts) -> Result<Vec<Fetched>> {
             url,
             source,
             is_fixed,
+            is_of_inputs: !is_given && notes.is_some_and(|notes| notes.archive().is_some()),
             is_stale: !inputs.is_current(tree),
             inputs,
             ..Fetched::default()
@@ -274,14 +282,6 @@ pub(super) fn without_packages(own: &Path, packages: &[Fetched]) -> Result<[Stri
     Ok(["CMAKE_PROJECT_TOP_LEVEL_INCLUDES", "CMAKE_PROJECT_INCLUDE"].map(|name| format!("-D{name}={}", file.display())))
 }
 
-/// The calls in build files of CMake that download a library, each with its arguments.
-pub(super) fn declared(cmake: &[String]) -> Vec<String> {
-    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage)\s*\(([^)]*)\)").expect("the pattern is valid"));
-    cmake.iter().flat_map(|text| CALL.captures_iter(text).map(|call| call[1].to_string())).collect()
-}
-
-/// The calls that change the sources of a library after the download.
-pub(super) fn patched(cmake: &[String]) -> Vec<String> {
 /// The text of a build file without its comments. A `#` in a text in quotes or in brackets starts none.
 pub(super) fn without_comments(text: &str) -> String {
     // `[[`, `[=[` and so on, with the end that fits.
@@ -321,6 +321,14 @@ pub(super) fn without_comments(text: &str) -> String {
     kept
 }
 
+/// The calls in build files of CMake that download a library, each with its arguments.
+pub(super) fn declared(cmake: &[String]) -> Vec<String> {
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:FetchContent_Declare|CPMAddPackage|CPMFindPackage)\s*\(([^)]*)\)").expect("the pattern is valid"));
+    cmake.iter().flat_map(|text| CALL.captures_iter(text).map(|call| call[1].to_string())).collect()
+}
+
+/// The calls that change the sources of a library after the download.
+pub(super) fn patched(cmake: &[String]) -> Vec<String> {
     declared(cmake).into_iter().filter(|call| call.contains("PATCH")).collect()
 }
 
@@ -340,14 +348,6 @@ mod tests {
     const COMMIT: &str = "0c9fce2ffefecfdce794e1859584e25877b7b592";
 
     #[test]
-    fn both_layouts_of_fetch_content_name_the_address() {
-        let root = scratchcrew_testing::Folder::new("c-deps");
-        root.file("_deps/fmt-src/include/fmt/core.h", "");
-        root.file("_deps/fmt-src/.git/HEAD", COMMIT);
-        root.file("CMakeFiles/fc-stamp/fmt/fmt-gitinfo.txt", "method=git\nrepository=https://github.com/fmtlib/fmt.git\n");
-        root.file("_deps/json-src/json.hpp", "");
-        root.file(
-    #[test]
     fn a_comment_ends_at_its_line_or_at_its_bracket() {
         for (text, wanted) in [
             ("a # b\nc", "a \nc"),
@@ -365,6 +365,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn both_layouts_of_fetch_content_name_the_address() {
+        let root = scratchcrew_testing::Folder::new("c-deps");
+        root.file("_deps/fmt-src/include/fmt/core.h", "");
+        root.file("_deps/fmt-src/.git/HEAD", COMMIT);
+        root.file("CMakeFiles/fc-stamp/fmt/fmt-gitinfo.txt", "method=git\nrepository=https://github.com/fmtlib/fmt.git\n");
+        root.file("_deps/json-src/json.hpp", "");
+        root.file(
             "_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-urlinfo.txt",
             "url(s)='https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz;https://mirror.example/x'\n",
         );

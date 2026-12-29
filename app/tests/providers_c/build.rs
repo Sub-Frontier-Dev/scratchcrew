@@ -370,6 +370,23 @@ fn a_build_reads_the_shared_downloads_of_the_user_and_writes_none_there() {
 }
 
 #[test]
+fn an_archive_on_this_computer_is_unpacked_again_only_after_a_change() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.file("archive", "1");
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt)\n");
+    let runs = || bed.calls().iter().filter(|call| call.starts_with("cmake")).count();
+    for _ in 0..3 {
+        assert!(one(&bed.build(), "fmt")["source"].is_string());
+    }
+    assert_eq!(runs(), 1);
+    bed.root.file("archive", "22");
+    assert!(one(&bed.list(), "fmt")["missing"].as_str().unwrap().contains("changed after the build"));
+    bed.build();
+    assert_eq!(runs(), 1);
+}
+
+#[test]
 fn a_download_in_a_comment_is_none() {
     let bed = Bed::new();
     for text in ["# FetchContent_Declare(fmt GIT_TAG 1)", "#[==[\nCPMAddPackage(\"gh:a/fmt#1\")\n]==]", "set(X \"\\\"#\") # FetchContent_Declare(fmt)"] {

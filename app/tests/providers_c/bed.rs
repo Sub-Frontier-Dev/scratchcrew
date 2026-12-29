@@ -150,6 +150,7 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
         fi
         echo "command=$patch" > "$4/CMakeFiles/fc-stamp/$name/$name-patch-info.txt"
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
+        [ -e AT/archive ] && echo "url(s)='file://AT/archive'" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"
 done

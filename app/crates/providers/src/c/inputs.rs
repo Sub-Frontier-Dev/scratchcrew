@@ -22,6 +22,9 @@ const LONGEST: u64 = 1024 * 1024;
 pub(super) struct Inputs {
     /// The paths below the folder of the project.
     pub(super) paths: BTreeSet<PathBuf>,
+    /// An archive outside the project. Its size and its time stand for its content.
+    #[serde(default)]
+    archive: Option<PathBuf>,
     pub(super) digest: String,
 }
 
@@ -29,7 +32,7 @@ impl Inputs {
     /// `paths` with their state of now. One that is not in the project does not count.
     pub(super) fn of(tree: &Path, paths: BTreeSet<PathBuf>) -> Inputs {
         let paths = paths.iter().filter_map(|path| path.strip_prefix(tree).ok()).filter(|path| !path.as_os_str().is_empty()).map(Path::to_path_buf).collect();
-        let mut inputs = Inputs { paths, digest: String::new() };
+        let mut inputs = Inputs { paths, ..Inputs::default() };
         inputs.digest = inputs.state(tree);
         inputs
     }
@@ -49,7 +52,14 @@ impl Inputs {
 
     /// These files without those for which `skip` is true for the full path.
     pub(super) fn without(self, tree: &Path, skip: impl Fn(&Path) -> bool) -> Inputs {
-        Inputs::of(tree, self.paths.iter().map(|path| tree.join(path)).filter(|path| !skip(path)).collect())
+        Inputs::of(tree, self.paths.iter().map(|path| tree.join(path)).filter(|path| !skip(path)).collect()).with_archive(tree, self.archive)
+    }
+
+    /// These files and an archive of a download. One in the project is among the files.
+    pub(super) fn with_archive(mut self, tree: &Path, archive: Option<PathBuf>) -> Inputs {
+        self.archive = archive.filter(|archive| !archive.starts_with(tree));
+        self.digest = self.state(tree);
+        self
     }
 
     /// The same files, in a state of before that nobody knows.
@@ -59,7 +69,7 @@ impl Inputs {
 
     /// The time of the last change of one of the files.
     pub(super) fn last_change(&self, tree: &Path) -> Option<SystemTime> {
-        self.files(tree).iter().filter_map(|file| file.metadata().ok()?.modified().ok()).max()
+        self.files(tree).iter().chain(&self.archive).filter_map(|file| file.metadata().ok()?.modified().ok()).max()
     }
 
     /// The files of the project that a call in a build file names. `folders` are those of the build files.
@@ -74,7 +84,7 @@ impl Inputs {
 
     /// True if the files are as they were at the time of the build.
     pub(super) fn is_current(&self, tree: &Path) -> bool {
-        self.paths.is_empty() || self.state(tree) == self.digest
+        self.paths.is_empty() && self.archive.is_none() || self.state(tree) == self.digest
     }
 
     /// The files, and those in the folders.
@@ -88,7 +98,10 @@ impl Inputs {
 
     /// The state of the files. One that is missing is a state too.
     fn state(&self, tree: &Path) -> String {
-        content::digest(tree, &self.files(tree)).unwrap_or_else(|e| format!("{e:#}"))
+        let of_files = content::digest(tree, &self.files(tree)).unwrap_or_else(|e| format!("{e:#}"));
+        let Some(archive) = &self.archive else { return of_files };
+        let about = archive.metadata().and_then(|about| Ok((about.len(), about.modified()?)));
+        format!("{of_files} {} {about:?}", archive.display())
     }
 }
 

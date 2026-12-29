@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
-use crate::last_build::{Before, Mark};
+use crate::last_build::{Mark, Watch};
 use crate::{Place, build_failure, files, set, tool, xml};
 use scratchcrew_index::index::source::servers_only;
 
@@ -268,19 +268,24 @@ impl Build {
     /// Run the build tool in `folder` and keep the answer. `offline`: the build tool downloads
     /// nothing and takes only what its caches hold.
     pub(crate) fn run(tool: Tool, folder: &Path, at: &Place, offline: bool) -> Result<Build> {
-        let before = Before::read(folder, &build_files(folder)?)?;
-        let made = match tool {
-            Tool::Gradle => gradle(folder, &at.state, offline)?,
-            Tool::Maven => maven(folder, &at.state, offline)?,
+        let (format, last) = (format(), Build::saved(at)?.map(|build| build.build_files).unwrap_or_default());
+        let mut watch = Watch::start(&format, folder, &build_files(folder)?, &at.tree, last)?;
+        let (made, build_files) = loop {
+            let made = match tool {
+                Tool::Gradle => gradle(folder, &at.state, offline)?,
+                Tool::Maven => maven(folder, &at.state, offline)?,
+            };
+            if !made.libraries.is_empty() && made.libraries.iter().all(|library| library.unresolved.is_some()) {
+                let why = main_reason(&made.libraries).map(|(why, _)| why.to_string()).unwrap_or_default();
+                return Err(GotNothing { why, wanted: made.libraries.into_iter().map(|library| library.at).collect() }.into());
+            }
+            if let Some(mark) = watch.ended(&build_files(folder)?)? {
+                break (made, mark);
+            }
         };
-        if !made.libraries.is_empty() && made.libraries.iter().all(|library| library.unresolved.is_some()) {
-            let why = main_reason(&made.libraries).map(|(why, _)| why.to_string()).unwrap_or_default();
-            return Err(GotNothing { why, wanted: made.libraries.into_iter().map(|library| library.at).collect() }.into());
-        }
         // A build tool can name the folder without the links in its path.
         let real = folder.canonicalize().with_context(|| format!("cannot read {}", folder.display()))?;
         let libraries = made.libraries.into_iter().map(|library| library.relative_to(folder).relative_to(&real)).collect();
-        let build_files = before.ended(&format(), folder, &build_files(folder)?, &at.tree)?;
         let build = Build { build_files, tree: at.tree.clone(), offline, at: build_failure::now(), libraries, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;

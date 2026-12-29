@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
-use super::last_build::{self, Before, Mark, Named};
+use super::last_build::{self, Mark, Named, Watch};
 use super::registry::Address;
 use super::{Owners, Place, Provider, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, version_managers, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -520,6 +520,28 @@ fn restore(build: &Path) -> Result<Option<String>> {
     Ok(failure)
 }
 
+/// Restores the project in `build`, and saves its packages for all work trees. The value says why it failed.
+fn restore_and_save(build: &Path, at: &Place) -> Result<Option<String>> {
+    let last = match saved(at).is_file().then(|| Saved::read(at)).transpose()? {
+        Some(Saved::Now { mark, .. }) => mark,
+        Some(Saved::Before(_)) | None => Mark::default(),
+    };
+    let mut watch = Watch::start(FORMAT, build, &last_build::files_of(&Dotnet, build)?, &at.tree, last)?;
+    let mark = loop {
+        if let Some(failure) = restore(build)? {
+            return Ok(Some(failure));
+        }
+        if let Some(mark) = watch.ended(&last_build::files_of(&Dotnet, build)?)? {
+            break mark;
+        }
+    };
+    hand_over();
+    let last = Saved::Now { mark, packages: restored(&at.tree, build)? };
+    let text = serde_json::to_string(&last).context("a path of a package is not UTF-8")?;
+    std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
+    Ok(None)
+}
+
 impl Provider for Dotnet {
     fn name(&self) -> &'static str {
         "dotnet"
@@ -606,15 +628,7 @@ impl Provider for Dotnet {
         if let Some(build) = &at.build_in
             && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
-            let before = Before::read(build, &last_build::files_of(&Dotnet, build)?)?;
-            failure = restore(build)?;
-            hand_over();
-            if failure.is_none() {
-                let mark = before.ended(FORMAT, build, &last_build::files_of(&Dotnet, build)?, &at.tree)?;
-                let last = Saved::Now { mark, packages: restored(&at.tree, build)? };
-                let text = serde_json::to_string(&last).context("a path of a package is not UTF-8")?;
-                std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
-            }
+            failure = restore_and_save(build, at)?;
         }
         // Also what a restore of the worker itself downloaded since the last call.
         hand_over();

@@ -80,7 +80,7 @@ Luau, the language of Roblox, has another package system. The provider does not 
 
 ## Ruby
 
-A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a project has no such file, the provider says so, and the index still gets the standard library. The provider asks the installed Ruby where its library and its gems are. For this question, Ruby loads no gem. JRuby works in the same way, and a gem that has a build for Java comes in that build.
+A `Gemfile` and a gemspec are programs, so the `ruby` provider runs neither of them. It also never runs `bundle install`. It reads the gems and their versions from `Gemfile.lock` or `gems.locked`. If a `Gemfile` evaluates another file and names it directly, a change of that file asks for a new list too. The provider cannot follow a name that comes from a pattern such as `Dir.glob` or from the variable of a loop. After a change of such a file, run `bundle install`, because a change of the lock file always asks for a new list. If a project has no such file, the provider says so, and the index still gets the standard library. The provider asks the installed Ruby where its library and its gems are. For this question, Ruby loads no gem. JRuby works in the same way, and a gem that has a build for Java comes in that build.
 
 The provider looks for the sources of each gem in the folder that the settings of Bundler name, in `vendor/bundle`, in `GEM_HOME` and `GEM_PATH`, in the gem folders of the Ruby on `PATH`, and in those of each Ruby that rbenv, rvm, asdf, mise, chruby or ruby-install keeps.
 

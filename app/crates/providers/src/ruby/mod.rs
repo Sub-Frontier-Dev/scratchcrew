@@ -418,6 +418,18 @@ fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
     computer.choose(&folders, locked, &usual)
 }
 
+/// The path of the file that a line of a Gemfile evaluates. Ruby can join it from several texts, and a path from
+/// `__FILE__` goes up from the file itself.
+fn part_of_gemfile(line: &str) -> Option<String> {
+    let (_, call) = line.split_once("eval_gemfile")?;
+    let call = [" if ", " unless "].iter().fold(call, |call, word| call.split(word).next().unwrap_or(call));
+    let texts = call.split(['"', '\'']).skip(1).step_by(2).take(if call.contains(".join") { usize::MAX } else { 1 });
+    let path = texts.collect::<Vec<_>>().join("/");
+    let path = path.strip_prefix("#{").and_then(|rest| rest.split_once('}')).map_or(path.as_str(), |(_, below)| below);
+    let is_from_file = call.contains("expand_path") && call.contains("__FILE__");
+    Some(if is_from_file { path.strip_prefix("../").unwrap_or(path) } else { path }.to_string())
+}
+
 impl Provider for Ruby {
     fn name(&self) -> &'static str {
         "ruby"
@@ -434,7 +446,7 @@ impl Provider for Ruby {
     /// The parts of a Gemfile in files of their own.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
         let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Gemfile" || n == "gems.rb")?;
-        let parts = |_: &Path, text: &str| text.lines().filter(|line| line.contains("eval_gemfile")).collect::<Vec<_>>().join("\n");
+        let parts = |_: &Path, text: &str| text.lines().filter_map(part_of_gemfile).collect::<Vec<_>>().join("\n");
         Ok(reads::named(tree, &from, &parts, &|_| true))
     }
 
@@ -587,5 +599,26 @@ impl Provider for Ruby {
     /// The built-in classes as Ruby code, from their signatures.
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {
         Signatures::write(key, target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gemfile_names_its_parts_in_each_way_of_ruby() {
+        for (line, path) in [
+            ("eval_gemfile 'gems/common'", "gems/common"),
+            ("eval_gemfile(\"gems/common.rb\") if ENV['CI']", "gems/common.rb"),
+            ("eval_gemfile File.join('gems', 'common.rb') unless ENV['CI']", "gems/common.rb"),
+            ("eval_gemfile File.join(__dir__, \"gems\", \"common.rb\")", "gems/common.rb"),
+            ("eval_gemfile \"#{__dir__}/gems/common.rb\"", "/gems/common.rb"),
+            ("eval_gemfile File.expand_path('../gems/common.rb', __FILE__)", "gems/common.rb"),
+            ("eval_gemfile File.expand_path('../common.rb', __dir__)", "../common.rb"),
+        ] {
+            assert_eq!(part_of_gemfile(line).as_deref(), Some(path), "{line}");
+        }
+        assert_eq!(part_of_gemfile("gem 'left'"), None);
     }
 }

@@ -44,6 +44,12 @@ const CASES: &[Case] = &[
     ("python", &[PIP], ("test-requirements.txt", "right==2.0.0\n")),
     ("php", &[COMPOSER, ("fixes/left.diff", "+one\n")], ("fixes/left.diff", "+two\n")),
     ("ruby", &[("Gemfile", "eval_gemfile 'gems/common'\n"), ("gems/common", "gem 'left', '1.0.0'\n")], ("gems/common", "gem 'left', '2.0.0'\n")),
+    ("ruby", &[("Gemfile", "eval_gemfile File.join(__dir__, \"gems\", \"common.rb\")\n"), ("gems/common.rb", "")], ("gems/common.rb", "gem 'left', '2.0.0'\n")),
+    // A file that a build file names and that comes later.
+    ("python", &[PIP], ("more/base.in", "right==2.0.0\n")),
+    ("dotnet", &[("own.csproj", "<Project><Import Project=\"eng/versions.xml\" /></Project>\n")], ("eng/versions.xml", "<Project />\n")),
+    ("ruby", &[("Gemfile", "eval_gemfile 'gems/common'\n")], ("gems/common", "gem 'left', '2.0.0'\n")),
+    ("jvm", &[("build.gradle", "file(\"gradle/deps.txt\").readLines()\n")], ("gradle/deps.txt", "a:left:2\n")),
     ("rust", &[("Cargo.toml", "[package]\nname = \"own\"\n"), (".cargo/config.toml", "")], (".cargo/config.toml", "[patch.crates-io]\nleft = { path = \"left\" }\n")),
 ];
 

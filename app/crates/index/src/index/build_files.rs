@@ -55,7 +55,8 @@ pub fn in_ignored_folders<'a>(tree: &Path, files: impl IntoIterator<Item = &'a P
         return BTreeSet::new();
     }
     let below = |file: &Path| file.strip_prefix(tree).unwrap_or(file).to_path_buf();
-    let asked = files.iter().flat_map(|(file, folder)| [folder.clone(), below(file)]).collect();
+    // Git takes a folder that is not there for a file, unless its path ends with a slash.
+    let asked = files.iter().flat_map(|(file, folder)| [folder.join(""), below(file)]).collect();
     let ignored = git::all_ignored(tree, &asked).unwrap_or_else(|e| {
         tracing::debug!("{e:#}");
         BTreeSet::new()

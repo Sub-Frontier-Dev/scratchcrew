@@ -50,7 +50,7 @@ fn code_of_plugins(root: &Path) -> BTreeSet<PathBuf> {
         if build == root || own.is_dir() {
             builds.push((own, true));
         }
-        builds.extend(included(&build).into_iter().filter(|(folder, _)| folder.starts_with(root)));
+        builds.extend(included(&build).into_iter().filter_map(|(folder, is_plugin)| Some((reads::inside(root, &folder)?, is_plugin))));
         let parts: Vec<PathBuf> = files::entries(&build, |name| !name.starts_with('.')).into_iter().filter(|part| part.is_dir() && !scripts(part).is_empty()).collect();
         let folders = || [&build].into_iter().chain(&parts);
         if is_plugin || build != root && folders().any(|part| applies_plugin(part)) {
@@ -110,7 +110,7 @@ mod tests {
         for (file, text) in [
             (
                 "settings.gradle.kts",
-                "pluginManagement {\n  repositories { google() }\n  includeBuild(\"build-logic\")\n}\nincludeBuild(\"tooling/own\")\nincludeBuild(\"../elsewhere\")\nincludeBuild(\"lib\")\ninclude(\":app\")\n",
+                "pluginManagement {\n  repositories { google() }\n  includeBuild(\"build-logic\")\n  includeBuild(\"../out\")\n  includeBuild(\"lib/../more\")\n}\nincludeBuild(\"tooling/own\")\nincludeBuild(\"../elsewhere\")\nincludeBuild(\"lib\")\ninclude(\":app\")\n",
             ),
             ("build.gradle.kts", "plugins { id(\"x\") }"),
             ("app/build.gradle.kts", ""),
@@ -123,7 +123,7 @@ mod tests {
             root.file(file, text);
         }
         let expected: BTreeSet<PathBuf> =
-            ["buildSrc/src", "lib/buildSrc/src", "build-logic/src", "build-logic/convention/src", "tooling/own/src"].iter().map(|path| root.join(path)).collect();
+            ["buildSrc/src", "lib/buildSrc/src", "build-logic/src", "build-logic/convention/src", "tooling/own/src", "more/src"].iter().map(|path| root.join(path)).collect();
         assert_eq!(code_of_plugins(&root.0), expected);
     }
 }

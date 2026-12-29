@@ -1,13 +1,14 @@
 //! The files of a project that decide which libraries it has and that have a free name, so no pattern of
 //! `Provider::build_files` can name them. A build file names them, such as a file with versions, and each
 //! provider gives them in `Provider::reads`. This module owns the rule how a text names a file of the project.
-//! A new file of this kind needs no search, because a build file must change to name it.
+//! A file that a build file names and that is not there counts too, as the build tool reads it when it comes.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use scratchcrew_index::index::build_files::in_ignored_folders;
 
 use crate::files;
 
@@ -59,7 +60,7 @@ pub(crate) fn is_data(name: &str) -> bool {
 /// The files of `tree` that the build files `from` name, and those that these files name. `named` gives the parts
 /// of a text that can name a file, and `wanted` decides by the name of a file whether it counts.
 pub(crate) fn named(tree: &Path, from: &[PathBuf], named: &dyn Fn(&Path, &str) -> String, wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
-    let mut found: BTreeSet<PathBuf> = BTreeSet::new();
+    let (mut found, mut absent) = (BTreeSet::new(), BTreeSet::new());
     let mut todo = from.to_vec();
     while let Some(file) = todo.pop() {
         if !file.metadata().is_ok_and(|about| about.len() <= LONGEST) {
@@ -68,16 +69,22 @@ pub(crate) fn named(tree: &Path, from: &[PathBuf], named: &dyn Fn(&Path, &str) -
         // A file that cannot be read names no other one, and the build tool reports it better.
         let Ok(text) = files::text(&file) else { continue };
         for other in in_text(tree, &file, &named(&file, &text), wanted) {
-            if found.len() < MOST && other != file && !from.contains(&other) && found.insert(other.clone()) {
+            if !other.is_file() {
+                absent.insert(other);
+            } else if found.len() < MOST && other != file && !from.contains(&other) && found.insert(other.clone()) {
                 todo.push(other);
             }
         }
     }
+    // A build writes its own output, which would ask for a new list after each build.
+    let output = in_ignored_folders(tree, absent.iter().map(PathBuf::as_path));
+    found.extend(absent.into_iter().filter(|path| !output.contains(path)).take(MOST));
     found.into_iter().collect()
 }
 
 /// The files of `tree` that `text` names, which stands in `file`. A path starts at the folder of the file or at
-/// one above it. A variable at its start mostly stands for one of these folders.
+/// one above it. A variable at its start mostly stands for one of these folders. The places before the first one
+/// with a file count too, because a file that comes there is the nearer one.
 fn in_text(tree: &Path, file: &Path, text: &str, wanted: &dyn Fn(&str) -> bool) -> BTreeSet<PathBuf> {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{[^}\n]*\}|\$\([^)\n]*\)|\$\w+").expect("the pattern is valid"));
     let text = VARIABLE.replace_all(text, "/");
@@ -85,12 +92,28 @@ fn in_text(tree: &Path, file: &Path, text: &str, wanted: &dyn Fn(&str) -> bool) 
     let words: BTreeSet<String> =
         words.map(|word| word.trim_start_matches(['/', ':']).to_string()).filter(|word| word.len() < 300 && wanted(&files::name(Path::new(word)))).collect();
     let above: Vec<&Path> = file.ancestors().skip(1).take_while(|folder| folder.starts_with(tree)).collect();
-    let of = |word: &String| above.iter().filter_map(|folder| inside(tree, &folder.join(word))).find(|path| path.is_file());
-    words.iter().filter_map(of).collect()
+    let mut found = BTreeSet::new();
+    for word in &words {
+        for place in above.iter().filter_map(|folder| inside(tree, &folder.join(word))) {
+            let is_file = place.is_file();
+            if is_file || is_path(word) && !place.exists() {
+                found.insert(place);
+            }
+            if is_file {
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// False for a word that is no path, such as an address or a pattern of files.
+fn is_path(word: &str) -> bool {
+    !word.ends_with('/') && !word.contains(['*', '?', ':', '#', '@', '%', '&', '^', '~', '+', '!'])
 }
 
 /// `path` without `.` and `..`, if it lies below `tree` and no hidden folder of Git is in it.
-fn inside(tree: &Path, path: &Path) -> Option<PathBuf> {
+pub(crate) fn inside(tree: &Path, path: &Path) -> Option<PathBuf> {
     let mut plain = PathBuf::new();
     for part in path.components() {
         match part {
@@ -136,11 +159,28 @@ mod tests {
             ("app/build.gradle.kts", "file(\"${rootDir}/gradle/deps.txt\").readLines(); rootProject.file('VERSION')", &["VERSION", "gradle/deps.txt"]),
             ("app/build.gradle", "apply from: \"$rootDir/gradle/deps.txt\"", &["gradle/deps.txt"]),
             ("req/dev.txt", "-r base.in", &["limits.txt", "req/base.in", "req/more.in"]),
-            ("setup.py", "open('README.md'), open('src/code.py'), open('.git/config.txt'), open('../../etc/passwd'), open('none.txt')", &[]),
+            ("setup.py", "open('README.md'), open('src/code.py'), open('.git/config.txt'), open('../../etc/passwd')", &[]),
         ] {
             let file = root.file(build_file, text);
             let found: Vec<PathBuf> = expected.iter().map(|path| root.join(path)).collect();
-            assert_eq!(named(&root.0, &[file], &anywhere, &is_data), found, "{build_file}");
+            let mut named = named(&root.0, &[file], &anywhere, &is_data);
+            named.retain(|path| path.is_file());
+            assert_eq!(named, found, "{build_file}");
         }
+    }
+
+    #[test]
+    fn a_named_file_that_is_not_there_counts_in_each_place_where_it_can_come() {
+        let root = Folder::new("scratchcrew-reads");
+        scratchcrew_testing::git(&root.0, &["init", "-q"]).unwrap();
+        root.file(".gitignore", "build/\nlocal.properties\n");
+        root.file("VERSION", "1");
+        root.file("app/data/list.txt", "");
+        let file = root.file(
+            "app/build.gradle",
+            "file('deps.txt'); file('VERSION'); file('local.properties'); fileTree('*.txt'); uri('https://a.b/c.json'); \"$buildDir/../build/report.xml\"; file('data')",
+        );
+        let expected = ["VERSION", "app/VERSION", "app/deps.txt", "app/local.properties", "deps.txt", "local.properties"].map(|path| root.join(path));
+        assert_eq!(named(&root.0, &[file], &anywhere, &is_data), expected);
     }
 }

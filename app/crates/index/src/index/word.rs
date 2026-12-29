@@ -19,7 +19,7 @@ const LONGEST_LINE: usize = 160;
 const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 
 /// Words that languages put in front of a name that is new there.
-const DEFINERS: [&str; 26] = [
+const DEFINERS: [&str; 29] = [
     "class",
     "interface",
     "struct",
@@ -46,7 +46,13 @@ const DEFINERS: [&str; 26] = [
     "typedef",
     "macro",
     "alias",
+    "local",
+    "my",
+    "our",
 ];
+/// Parts of the names of functions that make what their first arguments name, such as `attr_reader :name`,
+/// `define('NAME', 1)` and `Object.defineProperty(exports, "name", ...)`.
+const MAKERS: [&str; 7] = ["attr", "define", "def_", "alias", "accessor", "delegate", "property"];
 /// Words in front of a name that is used there.
 const USERS: [&str; 18] = ["return", "else", "case", "goto", "new", "throw", "raise", "await", "yield", "in", "and", "or", "not", "if", "while", "delete", "sizeof", "do"];
 const IMPORTS: [&str; 6] = ["import", "include", "use", "using", "from", "require"];
@@ -124,6 +130,18 @@ fn is_letter(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// True if the text in front of a name is a call of one of the `MAKERS`, and the name is in its first arguments, which
+/// are symbols, texts or plain names.
+fn is_made(before: &str) -> bool {
+    let Some(start) = before.strip_suffix([':', '"', '\'']) else { return false };
+    let is_part = |c: char| is_letter(c) || c == '.';
+    let call = start.trim_start().split(|c| !is_part(c)).next().unwrap_or_default().to_lowercase();
+    let arguments = start.trim_start().get(call.len()..).unwrap_or_default();
+    // `defined('NAME')` only asks for it.
+    let is_maker = MAKERS.iter().any(|maker| call.contains(maker)) && !["defined", "undef"].iter().any(|other| call.contains(other));
+    is_maker && arguments.chars().all(|c| is_part(c) || c.is_whitespace() || ":\"',(?!".contains(c))
+}
+
 /// What a line of code does with the word. None if it does not hold it as a whole word.
 fn role(line: &str, name: &str) -> Option<Role> {
     let first = line.split(|c: char| !is_letter(c)).find(|word| !word.is_empty()).unwrap_or_default();
@@ -144,7 +162,7 @@ fn role(line: &str, name: &str) -> Option<Role> {
             let is_definer = !is_empty && DEFINERS.contains(&word) && !next.is_some_and(|c| is_letter(c) || c == '*' || c == '&');
             // `#define one name(1)` uses the name.
             let has_type = first != "define" && !word.is_empty() && !USERS.contains(&word) || before.len() > 1 && before.ends_with(['*', '&', '>']) && !before.contains('=');
-            Some(if is_definer {
+            Some(if is_definer || is_made(before) {
                 Role::Declared
             } else if has_type && next == Some('(') {
                 Role::Function
@@ -182,7 +200,7 @@ fn best_line(text: &str, name: &str, is_prose: bool) -> Option<(Role, usize, Str
     let (mut best, mut in_comment): (Option<(Role, usize, &str)>, bool) = (None, false);
     for (at, line) in text.lines().enumerate() {
         let code = if is_prose { "" } else { code_of(line, &mut in_comment) };
-        let Some(role) = role(code, name).or_else(|| line.contains(name).then_some(Role::Told)) else { continue };
+        let Some(role) = role(code, name).or_else(|| role(line, name).map(|_| Role::Told)) else { continue };
         if best.is_none_or(|(known, ..)| role > known) {
             best = Some((role, at + 1, line));
         }
@@ -279,6 +297,13 @@ mod tests {
             ("local function trim(s)", "trim", Role::Declared),
             ("func (c *Client) Do(req *Request)", "Do", Role::Used),
             ("struct stat {", "stat", Role::Declared),
+            ("    local type_name = x.name", "type_name", Role::Declared),
+            ("    attr_reader :host, :verify_mode", "verify_mode", Role::Declared),
+            ("  class_attribute(:_routes, instance_accessor: false)", "_routes", Role::Declared),
+            ("define('MCRYPT_ENCRYPT', 0);", "MCRYPT_ENCRYPT", Role::Declared),
+            ("Object.defineProperty(exports, \"useQuery\", { enumerable: true });", "useQuery", Role::Declared),
+            ("  validates :verify_mode, presence: true", "verify_mode", Role::Used),
+            ("defined('MCRYPT_ENCRYPT') || run('MCRYPT_ENCRYPT');", "MCRYPT_ENCRYPT", Role::Used),
             ("  EPOLLIN = 0x001,", "EPOLLIN", Role::Set),
             ("retry: 3", "retry", Role::Set),
             ("struct stat *buf;", "stat", Role::Used),
@@ -301,6 +326,7 @@ mod tests {
         assert_eq!(best_line("glob('src/*')\ndef run(x)", "run", false).map(|(role, number, _)| (role, number)), Some((Role::Declared, 2)));
         assert_eq!(best_line("the function malloc (3)", "malloc", true).map(|(role, ..)| role), Some(Role::Told));
         assert_eq!(best_line("nothing", "malloc", false), None);
+        assert_eq!(best_line(" * je_malloc\n * malloc\n", "malloc", false), Some((Role::Told, 2, "* malloc".into())));
     }
 
     #[test]

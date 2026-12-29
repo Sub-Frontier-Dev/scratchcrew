@@ -19,7 +19,7 @@ use regex::Regex;
 
 use self::remote::Published;
 use super::exact::{Exact, has_content, is_digest, may_ask_registry, released};
-use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, registry, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, reads, registry, strings};
 use engine::Engine;
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
@@ -423,6 +423,13 @@ impl Provider for Ruby {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["Gemfile", "Gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
+    }
+
+    /// The parts of a Gemfile in files of their own.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Gemfile" || n == "gems.rb")?;
+        let parts = |_: &Path, text: &str| text.lines().filter(|line| line.contains("eval_gemfile")).collect::<Vec<_>>().join("\n");
+        Ok(reads::named(tree, &from, &parts, &|_| true))
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

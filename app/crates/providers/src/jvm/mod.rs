@@ -8,6 +8,7 @@ mod build;
 mod catalog;
 mod content;
 mod maven;
+mod plugins;
 mod signatures;
 mod toolchain;
 
@@ -35,9 +36,20 @@ fn safe(text: &str) -> bool {
     is_word(text, "._+-", "._+-")
 }
 
-/// The build files of a project. They decide what a build gives.
+/// The build files of a project, with the code and the other files that they use. They decide what a build gives.
 fn build_files(root: &Path) -> Result<Vec<PathBuf>> {
-    let wanted = |n: &str| [".gradle", ".gradle.kts", ".versions.toml"].iter().any(|end| n.ends_with(end)) || n == "pom.xml" || n == "gradle.properties";
+    let mut found = with_known_names(root)?;
+    for path in plugins::reads(root, &found)? {
+        match path.is_dir() {
+            true => found.extend(files::find(&path, &[], usize::MAX, &|_| true)?),
+            false => found.extend(path.is_file().then_some(path)),
+        }
+    }
+    Ok(found)
+}
+
+fn with_known_names(root: &Path) -> Result<Vec<PathBuf>> {
+    let wanted = |n: &str| [".gradle", ".gradle.kts", ".versions.toml", ".lockfile"].iter().any(|end| n.ends_with(end)) || n == "pom.xml" || n == "gradle.properties";
     files::of_project(root, &SKIP, files::DEPTH, &wanted)
 }
 
@@ -215,7 +227,11 @@ impl Provider for Jvm {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "pom.xml"]
+        &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "*.lockfile", "pom.xml"]
+    }
+
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        plugins::reads(tree, &with_known_names(tree)?)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

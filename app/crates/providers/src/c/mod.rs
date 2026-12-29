@@ -33,7 +33,7 @@ use self::compiler::{Invocation, Search};
 use self::distribution::Distribution;
 use self::sources::Include;
 use self::system::{System, Used};
-use super::{Owners, Place, Provider, files, origin, set};
+use super::{Owners, Place, Provider, files, origin, reads, set};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct C;
@@ -252,6 +252,11 @@ impl Provider for C {
 
     fn build_files(&self) -> &'static [&'static str] {
         &BUILD_FILES
+    }
+
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        let from = files::of_project(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) && !has_name(&SHARED, name) && name != database::NAME)?;
+        Ok(reads::named(tree, &from, &reads::anywhere, &reads::is_data))
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

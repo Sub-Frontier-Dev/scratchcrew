@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::exact::{Exact, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, set, strings};
+use super::{Owners, Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, reads, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -543,7 +543,13 @@ impl Provider for Php {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["composer.json", "composer.lock", version::FILES[0], version::FILES[1], version::FILES[2]]
+        &["composer.json", "composer.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]
+    }
+
+    /// The patches that a plugin of Composer applies to the packages, and its further lists of them.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "composer.json" || n == "patches.json")?;
+        Ok(reads::named(tree, &from, &reads::anywhere, &|n| [".patch", ".diff", ".json"].iter().any(|end| n.ends_with(end))))
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

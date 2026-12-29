@@ -22,7 +22,7 @@ use self::installed::Package;
 use self::locks::{LOCKS, Project};
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, set, strings};
+use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -86,6 +86,13 @@ fn exact(rest: &str) -> Option<&str> {
     let version = rest.trim_start().strip_prefix("==")?.trim_start();
     let end = version.find(|c: char| !c.is_ascii_alphanumeric() && !"._+!-".contains(c)).unwrap_or(version.len());
     version.get(..end).filter(|v| !v.is_empty())
+}
+
+/// The file behind an option of pip in a line of a list of requirements.
+fn other_list(line: &str) -> Option<&str> {
+    let options = ["-r", "-c", "--requirement", "--constraint"];
+    let (option, rest) = line.trim().split_at_checked(line.trim().find([' ', '=']).unwrap_or(2))?;
+    options.contains(&option).then(|| rest.trim_start_matches([' ', '=']).split(" #").next().unwrap_or_default().trim())
 }
 
 fn is_requirements(name: &str) -> bool {
@@ -325,6 +332,16 @@ impl Provider for Python {
 
     fn build_files(&self) -> &'static [&'static str] {
         &["pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt", "uv.lock", "poetry.lock", "pylock.toml", "Pipfile", "Pipfile.lock"]
+    }
+
+    /// The files behind `-r` and `-c` of pip, and those from which a `pyproject.toml` or a `setup.py` takes its requirements.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| ["pyproject.toml", "setup.py", "setup.cfg"].contains(&n) || is_requirements(n))?;
+        let (programs, lists): (Vec<_>, Vec<_>) = from.into_iter().partition(|file| !is_requirements(&files::name(file)));
+        let mut found = reads::named(tree, &programs, &reads::anywhere, &reads::is_data);
+        let lists: Vec<PathBuf> = lists.into_iter().chain(found.iter().cloned()).collect();
+        found.extend(reads::named(tree, &lists, &|_, text| text.lines().filter_map(other_list).collect::<Vec<_>>().join("\n"), &|_| true));
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

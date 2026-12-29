@@ -223,7 +223,7 @@ pub(super) fn stamp_of(files: &[PathBuf]) -> String {
 }
 
 /// The most bytes of one build file that the digest reads.
-const MOST_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MOST_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A number for the build files of the folder: the path below the folder and the bytes of each.
 /// Two work trees of a repository with the same digest have the same build files. None without a

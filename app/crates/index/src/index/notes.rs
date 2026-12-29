@@ -247,7 +247,7 @@ impl Now {
         let made_from = state.catalog.as_ref().and_then(|path| super::read_json::<super::Catalog>(path)).map(|catalog| catalog.made_from).unwrap_or_default();
         Now {
             build_files: build_stamp(folder, &state.build_files),
-            inputs: (!made_from.inputs_are_current(folder)).then(|| made_from.stamp_now(folder)),
+            inputs: (!made_from.is_current(folder)).then(|| made_from.now(folder)).map(|(stamp, content)| stamp + &content),
             code: made_from.has_uses().then(|| last_change(folder, &state.build_files)),
         }
     }

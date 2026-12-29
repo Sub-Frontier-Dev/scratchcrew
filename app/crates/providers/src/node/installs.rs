@@ -145,6 +145,9 @@ fn above_modules(folder: &Path) -> Option<&Path> {
     folder.ancestors().filter(|above| above.components().next_back() == Some(Component::Normal("node_modules".as_ref()))).last()?.parent()
 }
 
+/// The name of each patch of the program patch-package. The patches of the package managers stand in the lock file.
+pub(super) const PATCHES: &str = "*+*.patch";
+
 /// True for a patch of the program patch-package, which changes an installed package in place and
 /// leaves no note in the state of the install: `name+1.0.0.patch`, with `outer++` before the name of a
 /// package that lies inside another one, and `+` for the slash of a scope.

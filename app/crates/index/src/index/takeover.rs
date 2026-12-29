@@ -488,7 +488,7 @@ impl Indexer {
     /// libraries that `tree` lacks.
     fn lent(&self, tree: &Path, build_files: Option<&str>) -> Vec<Vec<Entry>> {
         let others = self.lists(tree).into_iter().filter(|list| list.root != tree && build_files.is_some() && list.build_files.as_deref() == build_files);
-        others.map(|list| list.libraries.into_iter().filter(|entry| self.in_cache(entry)).collect()).collect()
+        others.filter(|list| list.made_from.reads_fit(tree)).map(|list| list.libraries.into_iter().filter(|entry| self.in_cache(entry)).collect()).collect()
     }
 
     fn in_cache(&self, entry: &Entry) -> bool {
@@ -502,7 +502,7 @@ impl Indexer {
             web_closed: catalog.web_closed,
             in_cache: catalog.libraries.iter().filter(|entry| !entry.resolved).all(|entry| self.in_cache(entry)),
             of_other_tree: catalog.root != tree && catalog.libraries.iter().any(|entry| entry.of_tree),
-            outdated: !catalog.made_from.covers(uses) || catalog.root == tree && !catalog.made_from.inputs_are_current(tree),
+            outdated: !(catalog.made_from.covers(uses) && if catalog.root == tree { catalog.made_from.is_current(tree) } else { catalog.made_from.reads_fit(tree) }),
             problems: catalog.problems.clone(),
         }
     }

@@ -29,6 +29,7 @@ mod origin;
 mod owners;
 mod php;
 mod python;
+mod reads;
 pub mod registry;
 mod ruby;
 mod rust;
@@ -52,6 +53,14 @@ trait Provider: Sync {
 
     /// The name patterns of the build files. A `*` stands for any text.
     fn build_files(&self) -> &'static [&'static str];
+
+    /// The other files of the project that decide the list, because a build file names them or because the build
+    /// tool runs them. A pattern of [`Provider::build_files`] is better where the name of a file tells its use, as
+    /// it also finds a new one. Each path is a file or a folder below `tree`, and it can be one that is not there
+    /// yet.
+    fn reads(&self, _tree: &Path) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
 
     /// The folders in which the provider reads no build files. A change of a build file counts only outside
     /// of them, so this is the list with which the provider itself searches.
@@ -263,7 +272,7 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let provider = ALL.iter().find(|p| p.name() == name).with_context(|| format!("there is no provider {name}, only {}", names().collect::<Vec<_>>().join(", ")))?;
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let libraries = match words[..] {
-        ["list", tree] => provider.list(&Place::from_env(tree)?)?,
+        ["list", tree] => with_reads(*provider, &Place::from_env(tree)?)?,
         ["related", tree, ref owners @ ..] => provider.related(&Place::from_env(tree)?, &Owners::read(owners)?)?,
         ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.0.into_iter().collect(),
         ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.0.into_iter().collect(),
@@ -279,6 +288,18 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
         _ => return Ok(()),
     };
     print(json(&libraries)?.into_iter())
+}
+
+/// The list of a provider, and the files that decide it, in an entry that is no library.
+fn with_reads(provider: &dyn Provider, at: &Place) -> Result<Vec<Library>> {
+    let mut libraries = provider.list(at)?;
+    let mut reads: Vec<PathBuf> = provider.reads(&at.tree)?.iter().filter_map(|path| path.strip_prefix(&at.tree).ok()).map(Path::to_path_buf).collect();
+    reads.sort();
+    reads.dedup();
+    if !reads.is_empty() {
+        libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), reads, ..Library::default() });
+    }
+    Ok(libraries)
 }
 
 fn json(answers: &[impl serde::Serialize]) -> Result<Vec<String>> {

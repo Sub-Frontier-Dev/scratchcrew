@@ -77,6 +77,12 @@ pub struct Library {
     /// a patch. Each is a path below the work tree. A change of one makes the list anew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<PathBuf>,
+    /// Files and folders of the work tree that decide the list and that no pattern of a build file names, such as
+    /// a file with versions that a build file names. Each is a path below the work tree, also of one that is not
+    /// there yet. Any entry can hold them, also one without a name, which is not a library. Another work tree
+    /// takes over the list only if they have the same content there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<PathBuf>,
     /// Other names that mean this library, such as the import names of a package.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
@@ -519,7 +525,7 @@ fn parse(provider: &Program, answer: &Answer, cache: &Path) -> Result<Vec<Librar
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
             let mut library: Library = serde_json::from_str(line).with_context(|| format!("bad line: {}", without_logins(line)))?;
-            if library.ecosystem.is_empty() || (library.name.is_empty() && library.unlisted.is_empty()) {
+            if library.ecosystem.is_empty() || (library.name.is_empty() && library.unlisted.is_empty() && library.reads.is_empty()) {
                 bail!("a line has no ecosystem or no name: {}", without_logins(line));
             }
             if library.source.as_ref().is_some_and(|s| !s.is_absolute()) {

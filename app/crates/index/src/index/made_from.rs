@@ -1,6 +1,9 @@
-//! What a list of libraries is made from besides the build files: files of the work tree that a library is
-//! made from, such as a patch, and the names that the code takes from outside. This module owns the rule
-//! when a list does not fit a work tree because of them, and with it when the index is built again.
+//! What a list of libraries is made from besides the build files: the files that a provider names in its answer,
+//! and the names that the code takes from outside. This module owns the rule when a list does not fit a work
+//! tree because of them, and with it when the index is built again.
+//!
+//! `build_files` finds a file by its name, also one that is new. `Library::reads` is for a file that decides
+//! the list and has a free name, and `Library::inputs` for one that a library is made from in one work tree.
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
@@ -10,7 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::build_files::{SKIP, build_files, stamp_of};
+use super::build_files::{MOST_BYTES, SKIP, build_files, stamp_of};
 use super::build_folder::{BuildMark, is_made};
 use super::provider::{self, BuildFiles, Library};
 use super::{Catalog, Indexer, build_allowed, enabled};
@@ -51,29 +54,38 @@ pub struct MadeFrom {
     inputs: BTreeSet<PathBuf>,
     /// Their state when the list was made.
     stamp: String,
+    /// Files and folders below the work tree. See `Library::reads`.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    reads: BTreeSet<PathBuf>,
+    /// Their content when the list was made.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    content: String,
     uses: Uses,
 }
 
 impl MadeFrom {
     pub(super) fn of(tree: &Path, libraries: &[Library], uses: Uses) -> MadeFrom {
         let inputs = libraries.iter().flat_map(|library| &library.inputs).cloned().collect();
-        let mut made_from = MadeFrom { inputs, stamp: String::new(), uses };
-        made_from.stamp = made_from.stamp_now(tree);
+        let reads = libraries.iter().flat_map(|library| &library.reads).cloned().collect();
+        let mut made_from = MadeFrom { inputs, reads, uses, ..MadeFrom::default() };
+        (made_from.stamp, made_from.content) = made_from.now(tree);
         made_from
     }
 
-    /// The state of the inputs in the work tree of the list.
-    pub(super) fn stamp_now(&self, tree: &Path) -> String {
-        let mut files = Vec::new();
-        for path in &self.inputs {
-            walk(&tree.join(path), &mut files);
-        }
-        stamp_of(&files)
+    /// The state of the inputs in the work tree of the list, and the content of the files that were read.
+    pub(super) fn now(&self, tree: &Path) -> (String, String) {
+        (stamp_of(&all(tree, &self.inputs)), content_of(tree, &self.reads))
     }
 
-    /// True if the inputs of the list are in `tree` as they were. A list with inputs belongs to one work tree.
-    pub(super) fn inputs_are_current(&self, tree: &Path) -> bool {
-        self.inputs.is_empty() || self.stamp_now(tree) == self.stamp
+    /// True if the files behind the list are in its own work tree as they were.
+    pub(super) fn is_current(&self, tree: &Path) -> bool {
+        (self.inputs.is_empty() || stamp_of(&all(tree, &self.inputs)) == self.stamp) && self.reads_fit(tree)
+    }
+
+    /// True if `tree`, which can be another work tree, holds the files that were read with the same content. The
+    /// inputs are no question for another work tree, as each library with one belongs to its own.
+    pub(super) fn reads_fit(&self, tree: &Path) -> bool {
+        self.reads.is_empty() || content_of(tree, &self.reads) == self.content
     }
 
     pub(super) fn covers(&self, uses: &Uses) -> bool {
@@ -84,6 +96,32 @@ impl MadeFrom {
     pub(super) fn has_uses(&self) -> bool {
         self.uses != Uses::None
     }
+}
+
+fn all(tree: &Path, paths: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    paths.iter().for_each(|path| walk(&tree.join(path), &mut files));
+    files
+}
+
+/// A number for the files `paths` of `tree` and for those below its folders: the path of each and its bytes. One
+/// that is not there counts too, as the build tool finds it when it comes.
+fn content_of(tree: &Path, paths: &BTreeSet<PathBuf>) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    for file in all(tree, paths) {
+        parts.push(file.strip_prefix(tree).unwrap_or(&file).as_os_str().as_encoded_bytes().to_vec());
+        parts.push(match std::fs::metadata(&file) {
+            Err(_) => b"none".to_vec(),
+            Ok(about) if about.is_file() && about.len() <= MOST_BYTES => std::fs::read(&file).unwrap_or_default(),
+            // Its time stands for a file that is too large to read after each command.
+            Ok(_) => stamp_of(std::slice::from_ref(&file)).into_bytes(),
+        });
+    }
+    let bytes: Vec<u8> = parts.into_iter().flat_map(|part| [part.len().to_string().into_bytes(), vec![0], part]).flatten().collect();
+    format!("{:016x}", super::hash(&bytes))
 }
 
 /// Adds `path`, or the files below it, in a fixed order. A link to a folder is not entered.
@@ -154,11 +192,14 @@ impl Indexer {
         found
     }
 
-    /// True if the list of libraries of `tree` does not fit it any more, though no build file changed. A
-    /// doubt is false here, because each later question would then build the index again.
+    /// True if the list of libraries of `tree` does not fit it any more. A doubt is false here, because each later
+    /// question would then build the index again.
     pub async fn is_outdated(&self, tree: &Path) -> bool {
         let Some(catalog) = self.catalog(tree) else { return false };
-        if !catalog.made_from.inputs_are_current(tree) {
+        if !catalog.made_from.is_current(tree) {
+            return true;
+        }
+        if self.list_key(tree).await.is_some_and(|key| catalog.build_files.is_some_and(|then| then != key)) {
             return true;
         }
         let uses = self.uses(tree).await;
@@ -220,15 +261,15 @@ mod tests {
         let library = |inputs: &[&str]| Library { inputs: inputs.iter().map(PathBuf::from).collect(), ..Library::default() };
         let list = || MadeFrom::of(&root.0, &[library(&["fixes/a.patch"]), library(&["ports"])], Uses::None);
         let mut made = list();
-        assert!(made.inputs_are_current(&root.0));
+        assert!(made.is_current(&root.0));
         for change in ["fixes/a.patch", "ports/x/port.json", "ports/y/new"] {
             root.file(change, "changed");
-            assert!(!made.inputs_are_current(&root.0), "{change}");
+            assert!(!made.is_current(&root.0), "{change}");
             made = list();
         }
         std::fs::remove_file(root.0.join("fixes/a.patch")).unwrap();
-        assert!(!made.inputs_are_current(&root.0), "a file that is gone");
-        assert!(MadeFrom::default().inputs_are_current(&root.0));
+        assert!(!made.is_current(&root.0), "a file that is gone");
+        assert!(MadeFrom::default().is_current(&root.0));
     }
 
     #[test]

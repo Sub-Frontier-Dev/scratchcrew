@@ -474,7 +474,7 @@ impl Provider for Rust {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"]
+        &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain", ".cargo/config.toml", ".cargo/config"]
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

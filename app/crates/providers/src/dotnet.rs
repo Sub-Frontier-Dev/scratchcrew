@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::exact::{Exact, may_ask_registry, released};
 use super::registry::Address;
-use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_sandbox::nuget;
 
@@ -485,7 +485,18 @@ impl Provider for Dotnet {
 
     fn build_files(&self) -> &'static [&'static str] {
         // NuGet reads its settings from each of these three spellings.
-        &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", LOCK, "global.json", "nuget.config", "NuGet.config", "NuGet.Config"]
+        &["*.csproj", "*.fsproj", "*.vbproj", "*.props", "*.targets", LOCK, "global.json", "nuget.config", "NuGet.config", "NuGet.Config"]
+    }
+
+    /// The files that a project imports under a name of another kind.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        let from = files::of_project(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props") || n.ends_with(".targets"))?;
+        let imports = |_: &Path, text: &str| {
+            let file = xml::parse(text);
+            let named = file.iter().flat_map(|file| xml::named(file.root_element(), &["Import"]));
+            named.filter_map(|import| import.attribute("Project").map(String::from)).collect::<Vec<_>>().join("\n")
+        };
+        Ok(reads::named(tree, &from, &imports, &|_| true))
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

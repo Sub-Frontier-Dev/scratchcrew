@@ -199,7 +199,7 @@ impl Provider for Node {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
+        &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", installs::PATCHES]
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

@@ -344,7 +344,17 @@ impl Indexer {
         }
     }
 
+    /// Where the daemon of the graph program runs. Each process of the graph program starts a daemon if none
+    /// runs, in the control group of its caller, so this comes before each of them.
+    async fn daemon(&self) -> memory::Daemon {
+        let (tool, state) = (self.tool.clone(), self.layout().state());
+        // It takes a file lock and can wait some seconds, so it leaves the runtime.
+        let found = tokio::task::spawn_blocking(move || memory::ensure_daemon(&tool, &state)).await;
+        found.unwrap_or_else(|e| memory::Daemon::Unlocked(format!("the look for the daemon stopped: {e}")))
+    }
+
     pub async fn graph_tools(&self) -> Vec<Value> {
+        self.daemon().await;
         self.graph.tools(&self.tool).await
     }
 
@@ -362,17 +372,9 @@ impl Indexer {
     }
 
     async fn run(&self, name: &str, input: Value) -> Result<ToolAnswer> {
-        // A job that builds a graph runs in the daemon of the graph program, which has a memory limit, so
-        // that a job that does not fit fails alone.
-        let building = name == "index_repository";
-        // The daemon check takes a file lock and can wait some seconds, so it leaves the runtime.
-        let daemon = if building {
-            let (tool, state) = (self.tool.clone(), self.layout().state());
-            tokio::task::spawn_blocking(move || memory::ensure_daemon(&tool, &state)).await?
-        } else {
-            memory::Daemon::Unlimited
-        };
-        if let Some(refusal) = memory::refusal(&daemon) {
+        let daemon = self.daemon().await;
+        // Only a job that builds a graph can need much memory. A question gets its answer from any daemon.
+        if let Some(refusal) = memory::refusal(&daemon).filter(|_| name == "index_repository") {
             return Err(memory::Refused(refusal).into());
         }
         if let Some(answer) = self.graph.call(&self.tool, name, &input).await {

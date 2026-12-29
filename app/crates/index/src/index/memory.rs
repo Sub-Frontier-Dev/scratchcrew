@@ -5,8 +5,8 @@
 //! The graph program runs one daemon for each user, and the index jobs are children of that daemon.
 //! So the limit holds only if the daemon itself runs in a scope with a limit: a limit around one
 //! `cli` call does not reach the job. `scratchcrew serve` calls [`ensure_daemon`] at its start, and
-//! `Indexer::run` calls it before each index job and [`stopped`] after it, which reads the count of
-//! jobs that the limit stopped. `Indexer::index_source` refuses a source repository with more files
+//! `Indexer` calls it before each process of the graph program, also for a question. After an index job, it
+//! calls [`stopped`], which reads the count of jobs that the limit stopped. `Indexer::index_source` refuses a source repository with more files
 //! than the limit allows.
 //!
 //! `SCRATCHCREW_INDEX_MEMORY_MB` sets the limit (0 turns it off). By default it is 60 percent of the
@@ -149,6 +149,10 @@ pub fn ensure_daemon(tool: &Path, state: &Path) -> Daemon {
     }
     if let Some(other) = groups.into_iter().next() {
         return if scopes_work() { Daemon::Outside(other) } else { Daemon::NoScope };
+    }
+    // The answer holds for the whole process, so without a scope only its first question waits for systemd.
+    if !scopes_work() {
+        return Daemon::NoScope;
     }
     let started = std::process::Command::new("systemd-run")
         .args(scope_args(mb))

@@ -123,7 +123,7 @@ impl Project {
     pub(super) fn runtime(&self) -> Option<Runtime> {
         self.named_runtime().or_else(|| {
             let ranges: Vec<&Dependency> = self.rockspecs.iter().flatten().filter_map(|spec| spec.lua.as_ref()).filter(|lua| !lua.is_open()).collect();
-            choose(&ranges, installed_runtime)
+            choose(&ranges, installed_runtimes())
         })
     }
 }
@@ -133,20 +133,22 @@ fn settings(folder: &Path, name: &str) -> Option<data::File> {
     files::text(&folder.join(SETTINGS).join(name)).ok().and_then(|text| data::read(&text).ok())
 }
 
-fn choose(ranges: &[&Dependency], installed: impl Fn() -> Option<Runtime>) -> Option<Runtime> {
+fn choose(ranges: &[&Dependency], mut installed: impl Iterator<Item = Runtime>) -> Option<Runtime> {
     let fits = |version: &str| ranges.iter().all(|range| range.allows(version));
     let mut fitting = VERSIONS.iter().rev().filter(|v| fits(v));
     let newest = fitting.next().filter(|_| !ranges.is_empty()).and_then(|v| Runtime::new(v));
     if newest.is_some() && fitting.next().is_none() {
         return newest;
     }
-    installed().filter(|runtime| fits(&runtime.lua)).or(newest)
+    installed.find(|runtime| fits(&runtime.lua)).or(newest)
 }
 
-/// The Lua on this computer, asked outside the repository.
-fn installed_runtime() -> Option<Runtime> {
-    let program = tool::which("lua").or_else(|| tool::which("luajit"))?;
-    Runtime::new(&tool::ask(&program, &["-e", "print(jit and 'LuaJIT' or _VERSION)"], &[("LUA_INIT", "")]))
+/// Each Lua on this computer, asked outside the repository, the one with the plain name first. Many systems have
+/// only names with a version, because their packages of several versions can be there at the same time.
+fn installed_runtimes() -> impl Iterator<Item = Runtime> {
+    let with_version = VERSIONS.iter().rev().flat_map(|v| [format!("lua{v}"), format!("lua{}", v.replace('.', "")), format!("lua-{v}")]);
+    let programs = ["lua", "luajit"].map(String::from).into_iter().chain(with_version);
+    programs.filter_map(|name| Runtime::new(&tool::ask(&tool::which(&name)?, &["-e", "print(jit and 'LuaJIT' or _VERSION)"], &[("LUA_INIT", "")])))
 }
 
 /// The settings of the Lua language server, which many projects without LuaRocks have. The name of
@@ -249,13 +251,14 @@ mod tests {
     #[test]
     fn a_range_of_versions_takes_the_installed_lua_or_the_newest() {
         let (wide, narrow, none) = (Dependency::new("lua >= 5.1, < 5.5").unwrap(), Dependency::new("lua ~> 5.3").unwrap(), Dependency::new("lua > 6").unwrap());
-        let has = |text: &'static str| move || Runtime::new(text);
-        let version = |ranges: &[&Dependency], installed: &'static str| choose(ranges, has(installed)).map(|r| r.to_string());
+        let version = |ranges: &[&Dependency], installed: &str| choose(ranges, installed.split(',').filter_map(Runtime::new)).map(|r| r.to_string());
         assert_eq!(version(&[&wide], "Lua 5.2").as_deref(), Some("5.2"));
         assert_eq!(version(&[&wide], "LuaJIT").as_deref(), Some("5.1-luajit"));
         assert_eq!(version(&[&wide], "Lua 5.5").as_deref(), Some("5.4"));
         assert_eq!(version(&[&wide], "").as_deref(), Some("5.4"));
         assert_eq!(version(&[&wide, &narrow], "Lua 5.4").as_deref(), Some("5.3"));
+        assert_eq!(version(&[&wide, &narrow], "Lua 5.5,Lua 5.4,Lua 5.3").as_deref(), Some("5.3"), "one that fits behind others");
+        assert_eq!(version(&[&wide], "Lua 5.5,Lua 5.1").as_deref(), Some("5.1"));
         assert_eq!(version(&[&none], "Lua 5.4"), None);
         assert_eq!(version(&[], "Lua 5.4").as_deref(), Some("5.4"));
         assert_eq!(version(&[], ""), None);

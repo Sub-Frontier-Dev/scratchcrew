@@ -149,3 +149,17 @@ fn lua_names_the_content_of_a_version_in_development() {
         assert_eq!(asked(&[&marked]).one()["version"], two.one()["version"], "the version of an answer is a version to ask for");
     }
 }
+
+/// Many systems have no program with the plain name `lua`.
+#[test]
+fn a_range_of_versions_takes_the_lua_of_the_computer_by_each_name_of_its_program() {
+    for (name, version) in [("lua", "5.2"), ("lua5.3", "5.3"), ("lua53", "5.3"), ("lua-5.1", "5.1")] {
+        let [tree, cache, programs] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+        tree.file("shop-1.0-1.rockspec", "package = 'shop'\nversion = '1.0-1'\ndependencies = { 'lua >= 5.1' }\n");
+        programs.program(name, &format!("#!/bin/sh\necho 'Lua {version}'\n"));
+        let answer = call("lua", "list", &tree, &cache, &[], &[("PATH", programs.0.to_str().unwrap())]);
+        assert!(answer.ok, "{}", answer.errors);
+        let found = answer.lines.iter().find(|line| line["name"] == "std").unwrap();
+        assert_eq!(found["version"], version, "{name}");
+    }
+}

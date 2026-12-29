@@ -5,6 +5,8 @@
 
 mod records;
 
+pub(super) use records::asked;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -37,9 +39,20 @@ struct Install {
 }
 
 impl Installs {
-    /// The library of the package `name` at `place`, which leads to `folder` if it is a link. `version` is the one
-    /// of its `package.json`, and `of_version` makes the library with the version that the index gives it.
-    pub(super) fn library(&mut self, [place, folder]: [&Path; 2], name: &str, version: &str, tree: &Path, of_version: impl FnOnce(Exact) -> Library) -> Library {
+    /// The library of a package at `place`, which leads to `folder` if it is a link. `version` is the one of its
+    /// `package.json`, and `of_version` makes the library with the version that the index gives it. The code uses the
+    /// package `name` as `alias`, which is `name` for most packages. Another package can have the alias as its name, so
+    /// an alias gives the version a mark and is not public.
+    pub(super) fn library(&mut self, places: [&Path; 2], [alias, name]: [&str; 2], version: &str, tree: &Path, of_version: impl FnOnce(Exact) -> Library) -> Library {
+        let library = self.of_package(places, name, version, tree, of_version);
+        if alias == name {
+            return library;
+        }
+        let Exact { version, .. } = Exact::marked(version, Some(&format!("{name} {}", library.version)), "", tree);
+        Library { version, public: false, ..library }
+    }
+
+    fn of_package(&mut self, [place, folder]: [&Path; 2], name: &str, version: &str, tree: &Path, of_version: impl FnOnce(Exact) -> Library) -> Library {
         let of_tree = || Exact::marked(version, None, &folder.to_string_lossy(), tree);
         let Some((root, install, at)) = self.install_of([place, folder], tree) else { return of_version(of_tree()) };
         let exact = match install.source(at, name, version) {
@@ -71,14 +84,19 @@ impl Installs {
 }
 
 /// The names of the packages in the lock files and in the installs of a project: first those that have a proof for each
-/// package of that name, then the others. `packages` are the folders with a manifest, where an install can lie.
+/// package of that name, then the others. A name in the manifest of a public package is public already.
+/// `packages` are the folders with a manifest, where an install can lie.
 pub(super) fn names(tree: &Path, packages: &[PathBuf]) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
     let locks = files::of_project(tree, &SKIP, files::DEPTH, &records::is_lock)?;
     let roots: BTreeSet<&Path> = locks.iter().filter_map(|lock| lock.parent()).chain(packages.iter().map(PathBuf::as_path).filter(|folder| records::is_install(folder))).collect();
     let known: BTreeSet<Known> = roots.into_iter().flat_map(|root| records::locked(root).into_iter().chain(records::read(root).into_iter().flatten())).collect();
     let (mut public, mut private) = (BTreeSet::new(), BTreeSet::new());
-    for Known { name, source, .. } in known {
-        let names = if source.is_public(&name) { &mut public } else { &mut private };
+    for Known { name, source, others, .. } in known {
+        let is_public = source.is_public(&name);
+        if is_public {
+            public.extend(others);
+        }
+        let names = if is_public { &mut public } else { &mut private };
         names.insert(name);
     }
     public.retain(|name| !private.contains(name));

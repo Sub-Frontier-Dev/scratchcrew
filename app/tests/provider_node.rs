@@ -393,3 +393,60 @@ fn a_package_that_many_folders_name_is_in_the_list_once() {
     names.sort();
     assert_eq!(names, ["absent", "lib", "std"]);
 }
+
+#[test]
+fn a_package_with_an_alias_has_a_mark_and_shows_no_name_to_be_public() {
+    const NPM: &str = r#"{"packages": {"node_modules/ui": {"name": "lib", "version": "1.0.0", "resolved": "ADDRESS", "integrity": "SUM"}}}"#;
+    let yarn = "ui@npm:lib@1.0.0:\n  version \"1.0.0\"\n  resolved \"ADDRESS\"\n  integrity SUM\n";
+    let fill = |text: &str| text.replace("ADDRESS", PUBLIC).replace("SUM", SUM);
+    for (tool, state, text) in [("npm", "node_modules/.package-lock.json", NPM), ("Yarn 1", "yarn.lock", yarn), ("no state", "unused", "")] {
+        let tree = Folder::new("scratchcrew-node");
+        tree.file("package.json", r#"{"dependencies": {"ui": "npm:lib@1.0.0"}}"#);
+        tree.file("node_modules/ui/package.json", r#"{"name": "lib", "version": "1.0.0"}"#);
+        tree.file("node_modules/ui/index.js", "exports.a = 1;");
+        // A package that is newer than the state of the install is an edited one.
+        tree.file(state, &fill(text));
+        if tool == "Yarn 1" {
+            tree.file("node_modules/.yarn-integrity", r#"{"topLevelPatterns": ["ui@npm:lib@1.0.0"]}"#);
+        }
+        for request in [&["list"][..], &["resolve", "ui"]] {
+            let found = call(&tree.0, request);
+            let ui = found.iter().find(|library| library["name"] == "ui").unwrap_or_else(|| panic!("{tool}: {found:?}"));
+            assert!(ui["version"].as_str().unwrap().starts_with("1.0.0#") && ui["source"].is_string(), "{tool}: {ui}");
+            assert!(ui["public"] != true, "{tool}: {ui}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_with_another_package_than_the_project_asks_for_is_no_library() {
+    let tree = Folder::new("scratchcrew-node");
+    tree.file("package.json", r#"{"dependencies": {"ui": "npm:lib@1.0.0", "plain": "1.0.0"}}"#);
+    tree.file("node_modules/ui/package.json", r#"{"name": "other", "version": "1.0.0"}"#);
+    tree.file("node_modules/plain/package.json", r#"{"name": "other", "version": "1.0.0"}"#);
+    let found = call(&tree.0, &["list"]);
+    assert!(found.iter().all(|library| library["source"].is_null()), "{found:?}");
+}
+
+#[test]
+fn a_name_in_the_manifest_of_a_public_package_is_public() {
+    let entry = |address: &str, other: &str| {
+        json!({"version": "1.0.0", "resolved": address, "integrity": SUM, "peerDependencies": {format!("{other}-peer"): "*"},
+               "optionalDependencies": {format!("{other}-optional"): "*"}, "dependencies": {format!("{other}-used"): "*"},
+               "bin": {format!("{other}-program"): "run.js"}})
+    };
+    let packages = json!({
+        "": {"dependencies": {"own-used": "1"}},
+        "node_modules/lib": entry(PUBLIC, "known"),
+        "node_modules/corp": entry("https://npm.example/corp/-/corp-1.0.0.tgz", "corp"),
+    });
+    let tree = Folder::new("scratchcrew-node");
+    tree.file("package.json", r#"{"dependencies": {"own-used": "1"}}"#);
+    tree.file("package-lock.json", &json!({ "packages": packages }).to_string());
+    let found = call(&tree.0, &["list"]);
+    let names: Vec<&str> = found.iter().filter(|l| l["public"] == true).flat_map(|l| l["unlisted"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
+    for known in ["lib", "known-peer", "known-optional", "known-used", "known-program"] {
+        assert!(names.contains(&known), "{known}: {found:?}");
+    }
+    assert!(names.iter().all(|name| !name.starts_with("corp") && !name.starts_with("own")), "{names:?}");
+}

@@ -64,6 +64,14 @@ impl Manifest {
         [&self.dependencies, &self.dev_dependencies, &self.peer_dependencies].into_iter().flatten().flat_map(BTreeMap::keys)
     }
 
+    /// The name of the package that is behind a name of this manifest. It is another one for an alias, as in
+    /// `"ui": "npm:@scope/name@1.0"`.
+    fn behind(&self, name: &str) -> String {
+        let tables = [&self.dependencies, &self.dev_dependencies, &self.peer_dependencies];
+        let range = tables.into_iter().flatten().find_map(|table| table.get(name)?.as_str()).unwrap_or_default();
+        installs::asked(&format!("{name}@{range}")).unwrap_or(name).to_string()
+    }
+
     fn used(&self) -> impl Iterator<Item = &String> {
         [&self.dependencies, &self.peer_dependencies].into_iter().flatten().flat_map(BTreeMap::keys)
     }
@@ -99,7 +107,8 @@ fn place(folder: &Path, name: &str, tree: &Path) -> Option<PathBuf> {
 
 /// As [`place`], but only a folder that holds the package of this name, and that folder with its links followed.
 fn installed(folder: &Path, name: &str, tree: &Path) -> Option<(PathBuf, PathBuf)> {
-    let fits = |p: &PathBuf| Manifest::read(p).name.as_deref() == Some(name);
+    let behind = Manifest::read(folder).behind(name);
+    let fits = |p: &PathBuf| Manifest::read(p).name.as_ref() == Some(&behind);
     let place = folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(fits)?;
     let real = place.canonicalize().ok()?;
     Some((place, real))
@@ -264,7 +273,8 @@ impl Provider for Node {
                 };
                 let own = Manifest::read(&place);
                 // A link must lead to the package that the project asked for.
-                if own.name.as_deref() != Some(name) {
+                let behind = manifest.behind(name);
+                if own.name.as_ref() != Some(&behind) {
                     continue;
                 }
                 let real = place.canonicalize().with_context(|| format!("cannot open {}", place.display()))?;
@@ -275,7 +285,7 @@ impl Provider for Node {
                 // Many folders of a repository can name the same package, and a look into it takes time.
                 found.entry((name.clone(), real.clone())).or_insert_with(|| {
                     let of_version = |exact| if name == "typescript" { types_of(&real, exact) } else { library(name, exact, &real) };
-                    installs.library([&place, &real], name, own.version.as_deref().unwrap_or("0"), &at.tree, of_version)
+                    installs.library([&place, &real], [name, &behind], own.version.as_deref().unwrap_or("0"), &at.tree, of_version)
                 });
             }
         }
@@ -333,9 +343,10 @@ impl Provider for Node {
                     continue;
                 }
                 if let Some((place, real)) = installed(folder, &other, &at.tree)
-                    && let Some(version) = Manifest::read(&real).version.filter(|v| safe(v))
+                    && let Manifest { name: Some(behind), version: Some(version), .. } = Manifest::read(&real)
+                    && safe(&version)
                 {
-                    let library = installs.library([&place, &real], &other, &version, &at.tree, |exact| library(&other, exact, &real));
+                    let library = installs.library([&place, &real], [&other, &behind], &version, &at.tree, |exact| library(&other, exact, &real));
                     libraries.push(Library { near: Some(name.clone()), ..library });
                     told.insert(other);
                 }
@@ -363,14 +374,15 @@ impl Provider for Node {
         if !is_name(name) {
             return Ok(None);
         }
+        let behind = Manifest::read(&at.tree).behind(name);
         let (flat, mut installs) = (name.replace('/', "+"), Installs::default());
         // A package that another package uses can be installed already, also by pnpm.
         let pnpm = files::entries(&at.tree.join("node_modules/.pnpm"), |n| n.starts_with(&format!("{flat}@")));
         for folder in std::iter::once(at.tree.clone()).chain(pnpm.into_iter().rev()).map(|f| f.join("node_modules").join(name)) {
             let own = Manifest::read(&folder);
-            if let Some(have) = own.version.filter(|v| own.name.as_deref() == Some(name) && safe(v)) {
+            if let Some(have) = own.version.filter(|v| own.name.as_ref() == Some(&behind) && safe(v)) {
                 let real = folder.canonicalize().with_context(|| format!("cannot open {}", folder.display()))?;
-                let library = installs.library([&folder, &real], name, &have, &at.tree, |exact| library(name, exact, &real));
+                let library = installs.library([&folder, &real], [name, &behind], &have, &at.tree, |exact| library(name, exact, &real));
                 if version.is_none_or(|wanted| is_meant(wanted, &library.version, |one, other| one == other)) {
                     return Ok(Some(library));
                 }

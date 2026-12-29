@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use scratchcrew_sandbox::nuget::is_registry_of;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::exact::{is_digest, is_in_index};
 use crate::{files, set};
@@ -84,6 +85,8 @@ pub(super) struct Known {
     /// Its version, if the package manager writes it.
     pub(super) version: Option<String>,
     pub(super) source: Source,
+    /// The packages that its manifest names, if the lock file has the manifest.
+    pub(super) others: Vec<String>,
 }
 
 /// Reads the packages of the install in a folder. None if a file that it needs is missing or broken.
@@ -138,7 +141,7 @@ fn split(package: &str) -> Option<(&str, &str)> {
 }
 
 /// The name of the package that a pattern of a project asks for. It can have an alias, as in `ui@npm:@scope/name@1.0`.
-fn asked(pattern: &str) -> Option<&str> {
+pub(in crate::node) fn asked(pattern: &str) -> Option<&str> {
     let (name, range) = split(pattern)?;
     Some(range.strip_prefix("npm:").and_then(split).map_or(name, |(name, _)| name))
 }
@@ -163,13 +166,32 @@ struct NpmPackage {
     #[serde(default)]
     resolved: String,
     integrity: Option<String>,
+    #[serde(flatten)]
+    others: Others,
+}
+
+/// The names that a lock file copies from the manifest of a package.
+#[derive(Default, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Others {
+    dependencies: BTreeMap<String, IgnoredAny>,
+    peer_dependencies: BTreeMap<String, IgnoredAny>,
+    optional_dependencies: BTreeMap<String, IgnoredAny>,
+    bin: serde_json::Value,
+}
+
+impl Others {
+    fn names(self) -> Vec<String> {
+        let bin = if let serde_json::Value::Object(programs) = self.bin { programs.into_iter().map(|(name, _)| name).collect() } else { Vec::new() };
+        [self.dependencies, self.peer_dependencies, self.optional_dependencies].into_iter().flat_map(BTreeMap::into_keys).chain(bin).collect()
+    }
 }
 
 fn npm_packages(file: &Path) -> Option<Vec<Known>> {
     let lock: NpmLock = serde_json::from_str(&files::text(file).ok()?).ok()?;
     let known = |(place, package): (String, NpmPackage)| {
         let name = package.name.unwrap_or(place.rsplit_once("node_modules/")?.1.to_string());
-        Some(Known { name, place: Some(place), version: package.version, source: Source::of(&package.resolved, package.integrity) })
+        Some(Known { name, place: Some(place), version: package.version, source: Source::of(&package.resolved, package.integrity), others: package.others.names() })
     };
     Some(lock.packages.into_iter().filter_map(known).collect())
 }
@@ -199,7 +221,7 @@ fn yarn_1_lock(text: &str) -> Vec<Known> {
         if !line.starts_with([' ', '#']) && line.ends_with(':') {
             names = line.trim_end_matches(':').split(", ").filter_map(|pattern| Some(asked(pattern.trim_matches('"'))?.to_string())).collect();
         } else if let Some(address) = line.trim().strip_prefix("resolved \"").and_then(|rest| rest.strip_suffix('"')) {
-            found.extend(names.drain(..).map(|name| Known { place: None, name, version: None, source: Source::of(address, None) }));
+            found.extend(names.drain(..).map(|name| Known { place: None, name, version: None, source: Source::of(address, None), others: Vec::new() }));
         }
     }
     found
@@ -247,6 +269,8 @@ struct PnpmLock {
 
 #[derive(Deserialize)]
 struct PnpmPackage {
+    #[serde(flatten)]
+    others: Others,
     version: Option<String>,
     resolution: Resolution,
 }
@@ -278,7 +302,7 @@ impl PnpmLock {
                 (_, Some(patch)) => Source::Other { address: address.cloned().unwrap_or_default(), content: content.map(|content| format!("{content} {patch}")) },
             };
             let version = package.version.clone().or_else(|| place.is_none().then(|| reference.to_string()));
-            Some(Known { place: None, name: name.into(), version, source })
+            Some(Known { place: None, name: name.into(), version, source, others: package.others.clone().names() })
         };
         self.packages.iter().filter_map(known).collect()
     }
@@ -398,7 +422,7 @@ fn yarn(root: &Path) -> Option<Vec<Known>> {
             Some(_) if registries.of(name).is_none() => Source::Unnamed { content },
             Some(_) | None => Source::Other { address: reference.into(), content },
         };
-        let known = Known { place: None, name: name.into(), version: None, source };
+        let known = Known { place: None, name: name.into(), version: None, source, others: Vec::new() };
         Some(package.locations.iter().map(move |place| Known { place: Some(place.clone()), ..known.clone() }).collect::<Vec<_>>())
     };
     Some(state.iter().filter_map(known).flatten().collect())
@@ -419,7 +443,7 @@ fn yarn_1(root: &Path) -> Option<Vec<Known>> {
     let named: BTreeSet<&str> = lock.lines().filter_map(|line| line.trim().strip_prefix("resolved \"")?.strip_suffix('"')).collect();
     let known = |(pattern, address): (String, String)| {
         let source = Source::of(&address, None);
-        Some(Known { place: None, name: asked(&pattern)?.into(), version: None, source: source.checked(named.contains(address.as_str())) })
+        Some(Known { place: None, name: asked(&pattern)?.into(), version: None, source: source.checked(named.contains(address.as_str())), others: Vec::new() })
     };
     Some(state.lockfile_entries.into_iter().filter_map(known).collect())
 }
@@ -450,7 +474,7 @@ fn bun(root: &Path) -> Option<Vec<Known>> {
             // The lock file can name a newer archive or commit than the installed one, under the same version.
             None => Source::Other { address: version.into(), content: None },
         };
-        Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source })
+        Some(Known { place: None, name: name.into(), version: archive.map(|_| version.into()), source, others: Vec::new() })
     };
     Some(lock.packages.values().filter_map(known).collect())
 }

@@ -94,15 +94,13 @@ fn in_text(tree: &Path, file: &Path, text: &str, wanted: &dyn Fn(&str) -> bool) 
     let above: Vec<&Path> = file.ancestors().skip(1).take_while(|folder| folder.starts_with(tree)).collect();
     let mut found = BTreeSet::new();
     for word in &words {
-        for place in above.iter().filter_map(|folder| inside(tree, &folder.join(word))) {
-            let is_file = place.is_file();
-            if is_file || is_path(word) && !place.exists() {
-                found.insert(place);
-            }
-            if is_file {
-                break;
-            }
+        let places: Vec<PathBuf> = above.iter().filter_map(|folder| inside(tree, &folder.join(word))).collect();
+        let first = places.iter().position(|place| place.is_file());
+        // A keyword such as `GIT_TAG` looks like the name of a file without an ending.
+        if is_path(word) && (first.is_some() || word.contains(['.', '/'])) {
+            found.extend(places.iter().take(first.unwrap_or(places.len())).filter(|place| !place.exists()).cloned());
         }
+        found.extend(first.and_then(|first| places.into_iter().nth(first)));
     }
     found
 }
@@ -178,7 +176,7 @@ mod tests {
         root.file("app/data/list.txt", "");
         let file = root.file(
             "app/build.gradle",
-            "file('deps.txt'); file('VERSION'); file('local.properties'); fileTree('*.txt'); uri('https://a.b/c.json'); \"$buildDir/../build/report.xml\"; file('data')",
+            "GIT_TAG 'NONE'; file('deps.txt'); file('VERSION'); file('local.properties'); fileTree('*.txt'); uri('https://a.b/c.json'); \"$buildDir/../build/report.xml\"; file('data')",
         );
         let expected = ["VERSION", "app/VERSION", "app/deps.txt", "app/local.properties", "deps.txt", "local.properties"].map(|path| root.join(path));
         assert_eq!(named(&root.0, &[file], &anywhere, &is_data), expected);

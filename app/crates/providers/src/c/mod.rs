@@ -239,13 +239,13 @@ impl Seen {
         Ok(OfSystem { used, is_unnamed })
     }
 
-    /// The libraries that the build downloads. Without a build, the wrap files and the lock file of the project
-    /// name theirs.
+    /// The libraries that the build downloads. Without a build of now, the wrap files of the project name theirs, and
+    /// without any build its lock file too.
     fn fetched(&self) -> Result<Vec<fetched::Fetched>> {
         let without_build = || Ok::<_, anyhow::Error>(packages::joined(conan::locked(&self.project)?, vcpkg::installed(&self.project.tree.join(vcpkg::INSTALLED), &self.project)));
         let mut found = self.facts.as_ref().map_or_else(without_build, |facts| Ok(facts.fetched.clone()))?;
         for library in wraps::of_meson(&self.project.wraps, &self.project.tree)? {
-            if !found.iter().any(|known| known.name == library.name) && (self.is_incomplete() || library.source.is_dir()) {
+            if !found.iter().any(|known| known.name == library.name) && (self.is_incomplete() || self.is_old() || library.source.is_dir()) {
                 // Another build would fail in the same way.
                 let missing = (self.failed() && !library.source.is_dir()).then(|| "the build failed before it had this library".to_string());
                 found.push(fetched::Fetched { missing, ..library });

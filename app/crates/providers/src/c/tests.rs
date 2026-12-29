@@ -123,6 +123,25 @@ fn a_further_library_that_comes_after_a_build_never_shows_as_that_of_the_system(
     }
 }
 
+/// Meson has a library of a wrap file in the project itself, so the list can name it before the build has it.
+#[test]
+fn a_wrap_file_that_comes_after_a_build_replaces_the_library_of_the_system() {
+    let bed = Bed::new();
+    let wrap = |name: &str| format!("[wrap-file]\ndirectory = {name}-9\nsource_url = https://example.org/{name}-9.zip\nsource_hash = 12\n");
+    let (alpha, zlib) = (wrap("alpha"), wrap("zlib"));
+    bed.write(1, &[("project/meson.build", "project('a', 'cpp')\nsubproject('alpha')\n"), ("project/subprojects/alpha.wrap", &alpha)]);
+    bed.write(2, &[("project/subprojects/alpha-9/alpha.h", "")]);
+    bed.built(2, "-I../subprojects/alpha-9");
+    let of_system = || bed.seen().system().unwrap().used.into_iter().map(|used| used.library.name).collect::<Vec<_>>();
+    assert_eq!(of_system(), ["zlib"], "the build of now has the library of the system");
+    bed.write(3, &[("project/meson.build", "project('a', 'cpp')\nsubproject('alpha')\nsubproject('zlib')\n"), ("project/subprojects/zlib.wrap", &zlib)]);
+    assert!(of_system().is_empty());
+    let seen = bed.seen();
+    let fetched: Vec<_> = seen.fetched().unwrap().into_iter().map(|library| (library.name.clone(), library.source.is_dir())).collect();
+    assert_eq!(fetched, [("alpha".to_string(), true), ("zlib".to_string(), false)]);
+    assert_eq!(seen.unknown().unwrap().map(|entry| entry.name), Some("dependencies".to_string()));
+}
+
 /// The times of files do not show these changes.
 #[test]
 fn a_build_of_the_user_is_old_exactly_while_the_content_of_the_project_differs() {

@@ -25,6 +25,7 @@ pub mod lookup;
 pub mod made_from;
 mod marked;
 pub mod memory;
+mod names;
 pub mod notes;
 pub mod program;
 pub mod provider;

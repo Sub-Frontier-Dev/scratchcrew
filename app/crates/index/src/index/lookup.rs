@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::provider::Library;
 use super::short;
 
-use super::{AT_ONCE, Catalog, Entry, Indexer};
+use super::{AT_ONCE, Catalog, Entry, Indexer, names};
 
 const TYPES: [&str; 12] = ["Class", "Interface", "Enum", "Type", "Struct", "Trait", "Annotation", "Record", "Object", "Protocol", "Union", "Typedef"];
 const MOST_HITS: usize = 12;
@@ -26,9 +26,7 @@ pub fn is_type(kind: &str) -> bool {
 /// A name without the parts that languages add around it: `@Name`, `pkg.Name`,
 /// `Type::name`, `name()`, `Name<T>`, `Name[]`. Gives None if no name is left.
 pub fn plain_name(raw: &str) -> Option<String> {
-    let cut = raw.trim().split(['(', '<', '[', '{', ' ']).next().unwrap_or_default();
-    let last = cut.rsplit(['.', ':', '/', '\\', '#']).find(|part| !part.is_empty()).unwrap_or_default();
-    let name: String = last.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
+    let name: String = names::parts(raw).last()?.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
     (!name.is_empty()).then_some(name)
 }
 
@@ -76,6 +74,16 @@ struct Group {
     rows: Vec<Vec<Value>>,
 }
 
+/// True if the row has the qualified name `wanted`, whose parts have a dot between them, in small letters.
+fn is_qualified(row: &Row, wanted: &str) -> bool {
+    let own = row.qualified.to_lowercase();
+    let own = own.rsplit_once('#').map_or(own.as_str(), |(plain, _)| plain);
+    // The parameters of a template are a part of its name.
+    let of_template =
+        || wanted.rsplit_once('.').is_some_and(|(owner, name)| own.strip_suffix(name).is_some_and(|rest| rest.ends_with(">.") && rest.contains(&format!("{owner}<"))));
+    own.ends_with(wanted) || of_template()
+}
+
 /// The rows of a `search_graph` answer. Files, modules and folders are left out.
 pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
     let found = Found::deserialize(answer).unwrap_or_default();
@@ -90,6 +98,8 @@ pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
                 continue;
             }
             let qualified = if prefix.is_empty() { name.to_string() } else { format!("{prefix}.{name}") };
+            // The program marks a definition with the name of another one, as in `Matrix#macro`.
+            let name = name.split_once('#').map(|(plain, _)| plain).filter(|plain| !plain.is_empty()).unwrap_or(name);
             let row = Row { qualified, name: name.to_string(), kind: kind.to_string(), file: group.file.clone() };
             if !out.contains(&row) {
                 out.push(row);
@@ -193,15 +203,16 @@ enum Filled {
 }
 
 /// The answer of a lookup that found definitions: the closest ones, and how many there are.
-fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], projects: usize, indexed_note: Option<&str>) -> String {
+fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], is_cut: bool, projects: usize, indexed_note: Option<&str>) -> String {
     let with_hits: std::collections::BTreeSet<&str> = hits.iter().map(|h| h.2.project.as_str()).collect();
     let note = indexed_note.map(|n| format!(" Code index: {n}")).unwrap_or_default();
-    let mut out = format!("Code lookup \"{name}\": {} definitions in {} of {projects} projects, the closest first.{note}\n", hits.len(), with_hits.len());
+    let least = if is_cut { "at least " } else { "" };
+    let mut out = format!("Code lookup \"{name}\": {least}{} definitions in {} of {projects} projects, the closest first.{note}\n", hits.len(), with_hits.len());
     for (_, _, scope, row) in hits.iter().take(MOST_HITS) {
         out += &describe(scope, row);
     }
     if hits.len() > MOST_HITS {
-        out += &format!("  {} more. Give a longer name to see fewer.\n", hits.len() - MOST_HITS);
+        out += &format!("  {least}{} more. To see fewer, give a longer name, or the class or module in front of it.\n", hits.len() - MOST_HITS);
     }
     out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
     out
@@ -220,36 +231,22 @@ pub fn describe(scope: &Scope, row: &Row) -> String {
 }
 
 impl Indexer {
-    pub(super) async fn rows_of(self: &Arc<Self>, scopes: &[Scope], pattern: &str) -> Vec<(usize, Vec<Row>)> {
-        let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE * 2));
-        let mut running = tokio::task::JoinSet::new();
-        for (at, scope) in scopes.iter().enumerate() {
-            let (me, limit, project, pattern) = (self.clone(), limit.clone(), scope.project.clone(), pattern.to_string());
-            running.spawn(async move {
-                let _turn = limit.acquire().await;
-                let input = json!({"project": project, "name_pattern": pattern, "limit": 40});
-                let answer = me.graph("search_graph", input).await.unwrap_or_default();
-                (at, rows(&answer, &project))
-            });
-        }
-        let mut answers = running.join_all().await;
-        answers.sort_by_key(|a| a.0);
-        answers
-    }
-
     /// The definitions of a name in these scopes, as (quality, index of the scope, row): the same name counts
     /// more than a type, and a type more than the qualified name that was asked for. The smallest is the best.
-    async fn definitions(self: &Arc<Self>, scopes: &[Scope], name: &str, wanted: &str) -> Vec<(u8, usize, Row)> {
+    /// Also whether there are more of them.
+    async fn definitions(self: &Arc<Self>, scopes: &[Scope], name: &str, wanted: &str) -> (Vec<(u8, usize, Row)>, bool) {
         let lower = name.to_lowercase();
-        let mut hits = Vec::new();
-        for (at, found) in self.rows_of(scopes, &any_case(name)).await {
-            for row in found.into_iter().filter(|r| r.name.to_lowercase().contains(&lower)) {
+        let qualified = names::parts(wanted).join(".").to_lowercase();
+        let (mut hits, mut is_cut) = (Vec::new(), false);
+        for (at, found) in self.named(scopes, name, wanted, true).await {
+            is_cut |= found.is_cut;
+            for row in found.rows.into_iter().filter(|r| r.name.to_lowercase().contains(&lower)) {
                 let exact = !row.name.eq_ignore_ascii_case(name);
-                let quality = u8::from(exact) * 4 + u8::from(!is_type(&row.kind)) * 2 + u8::from(!row.qualified.ends_with(wanted));
+                let quality = u8::from(exact) * 4 + u8::from(!is_type(&row.kind)) * 2 + u8::from(!is_qualified(&row, &qualified));
                 hits.push((quality, at, row));
             }
         }
-        hits
+        (hits, is_cut)
     }
 
     /// Search all projects of these catalogs for a name: definitions first, then text.
@@ -272,7 +269,7 @@ impl Indexer {
         }
         let notes: String = notes.iter().map(|n| format!("Note: {n}\n")).collect();
         let wanted = raw.trim().trim_start_matches('@');
-        let mut found = self.definitions(&scopes, &name, wanted).await;
+        let (mut found, mut is_cut) = self.definitions(&scopes, &name, wanted).await;
         // The name can be in a library of the build that is not in the index yet, also if other names contain it
         // or differ in capital letters, as a type and a method that gives one. A lookup from one work tree
         // indexes that library first, as code_find does.
@@ -285,13 +282,15 @@ impl Indexer {
             if !new.is_empty() {
                 let first = scopes.len();
                 scopes.extend(new);
-                found.extend(self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await.into_iter().map(|(q, at, row)| (q, at + first, row)));
+                let (more, more_cut) = self.definitions(scopes.get(first..).unwrap_or_default(), &name, wanted).await;
+                found.extend(more.into_iter().map(|(q, at, row)| (q, at + first, row)));
+                is_cut |= more_cut;
             }
         }
-        found.sort_by_key(|(quality, at, row)| (*quality, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
+        found.sort_by_key(|(quality, at, row)| (*quality, row.name != name, scopes.get(*at).map(|scope| scope.rank), *at, row.qualified.len()));
         let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().filter_map(|(q, at, row)| Some((q, at, scopes.get(at)?, row))).collect();
         if !hits.is_empty() {
-            return Ok(definitions_found(&name, &hits, scopes.len(), indexed_note.as_deref()));
+            return Ok(definitions_found(&name, &hits, is_cut, scopes.len(), indexed_note.as_deref()));
         }
         let filled = match self.from_a_filled_source(&name, &sources, indexed_note).await {
             Filled::Answer(answer) => return Ok(answer),
@@ -317,7 +316,7 @@ impl Indexer {
         match self.fill(name, sources).await {
             Some(Ok((note, project))) => {
                 let scope = Scope { project, rank: 4, entry: None };
-                let found: Vec<Row> = self.rows_of(std::slice::from_ref(&scope), &any_case(name)).await.into_iter().flat_map(|(_, rows)| rows).collect();
+                let found: Vec<Row> = self.named(std::slice::from_ref(&scope), name, name, true).await.into_iter().flat_map(|(_, found)| found.rows).collect();
                 let exact: Vec<&Row> = found.iter().filter(|r| r.name.to_lowercase().contains(&lower)).collect();
                 if exact.is_empty() {
                     return Filled::Note(format!("{note}\n"), Some(Box::new(scope)));
@@ -485,9 +484,9 @@ impl Indexer {
 
     async fn search(self: &Arc<Self>, scopes: &[Scope], name: &str) -> Vec<String> {
         let mut lines = Vec::new();
-        for (at, found) in self.rows_of(scopes, &format!("^{name}$")).await {
+        for (at, found) in self.named(scopes, name, name, false).await {
             let Some(scope) = scopes.get(at) else { continue };
-            let rows = found.into_iter().filter(|r| r.name == name && is_type(&r.kind));
+            let rows = found.rows.into_iter().filter(|r| r.name == name && is_type(&r.kind));
             lines.extend(rows.take(2).map(|row| describe(scope, &row)));
         }
         lines

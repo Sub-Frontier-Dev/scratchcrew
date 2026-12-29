@@ -240,17 +240,18 @@ impl App {
         }
         // A plain name finds itself inside longer names, in any case. A regular expression
         // stays as it is.
-        let pattern = match index::lookup::plain_name(&wanted) {
-            Some(plain) if !wanted.contains(['^', '$', '|', '(', '[', '*', '+', '?', '{', '\\']) => index::lookup::any_case(&plain),
-            _ => wanted.clone(),
-        };
+        let plain = index::lookup::plain_name(&wanted).filter(|_| !wanted.contains(['^', '$', '|', '(', '[', '*', '+', '?', '{', '\\']));
         let (tool, input) = match name {
-            "code_find" => ("search_graph", json!({"project": project, "name_pattern": pattern, "limit": 20, "fields": ["signature", "return_type"]})),
+            "code_find" => ("search_graph", json!({"project": project, "name_pattern": wanted, "limit": MOST_NAMES, "fields": ["signature", "return_type"]})),
             "code_show" => ("get_code_snippet", json!({"project": project, "qualified_name": wanted})),
             "code_callers" => ("trace_path", json!({"project": project, "function_name": wanted})),
             _ => ("search_code", json!({"project": project, "pattern": wanted, "limit": 10})),
         };
-        let mut text = self.index.graph_text_in(work, tool, input).await.map_err(|e| self.failed(caller, e))?;
+        let text = match plain.filter(|_| name == "code_find") {
+            Some(plain) => self.index.named_text(work, &project, &plain, MOST_NAMES).await,
+            None => self.index.graph_text_in(work, tool, input).await,
+        };
+        let mut text = text.map_err(|e| self.failed(caller, e))?;
         if let Some((cut, _)) = text.char_indices().nth(MOST_LOOKUP) {
             text.truncate(cut);
             text.push_str(&format!("\n{}", self.texts.say("tool-cut-here-ask-for-less", &[])));
@@ -595,6 +596,8 @@ fn tool(name: &'static str, description: String, schema: Value) -> Tool {
     Tool::new(name, description, Arc::new(schema))
 }
 
+/// The most definitions that `code_find` lists.
+const MOST_NAMES: usize = 20;
 /// Longest answer of a short lookup tool, in characters.
 const MOST_LOOKUP: usize = 8000;
 

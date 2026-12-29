@@ -33,7 +33,7 @@ use self::compiler::{Invocation, Search};
 use self::distribution::Distribution;
 use self::sources::Include;
 use self::system::{System, Used};
-use super::{Place, Provider, files, origin, set};
+use super::{Owners, Place, Provider, files, origin, set};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct C;
@@ -294,7 +294,7 @@ impl Provider for C {
         Ok(found)
     }
 
-    fn related(&self, _at: &Place) -> Result<Vec<Library>> {
+    fn related(&self, _at: &Place, _owners: &Owners) -> Result<Vec<Library>> {
         Ok(Vec::new())
     }
 

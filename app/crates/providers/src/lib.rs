@@ -26,6 +26,7 @@ mod lua;
 mod named;
 mod node;
 mod origin;
+mod owners;
 mod php;
 mod python;
 pub mod registry;
@@ -39,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use owners::Owners;
 use scratchcrew_index::index::provider::{BuiltIn, InstallNote, Library, Origin, Providers, meant};
 
 /// One language or package system.
@@ -89,8 +91,9 @@ trait Provider: Sync {
     /// The libraries of the repository. Nothing for a repository without this language.
     fn list(&self, at: &Place) -> Result<Vec<Library>>;
 
-    /// The libraries next to the direct ones, each with the field `near`.
-    fn related(&self, at: &Place) -> Result<Vec<Library>>;
+    /// The libraries that the `owners` use, one level, and for the direct ones also those next to them. Each
+    /// has its owner in the field `near`.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>>;
 
     /// Where a library of [`Provider::list`] comes from, as far as its package says so.
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin>;
@@ -261,7 +264,7 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let libraries = match words[..] {
         ["list", tree] => provider.list(&Place::from_env(tree)?)?,
-        ["related", tree] => provider.related(&Place::from_env(tree)?)?,
+        ["related", tree, ref owners @ ..] => provider.related(&Place::from_env(tree)?, &Owners::read(owners)?)?,
         ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.0.into_iter().collect(),
         ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.0.into_iter().collect(),
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),

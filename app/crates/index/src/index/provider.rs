@@ -55,6 +55,10 @@ pub struct Library {
     pub fetch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// The package is on this computer and has no code of its own, such as one that only names other
+    /// packages. The project then uses the code of those: see `super::brought`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_code: bool,
     /// What brings the sources, which needs the web, such as a command of the build tool. The index
     /// names it after `missing` only while the way to the web is not closed (`reach::for_child`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,7 +94,7 @@ pub struct Library {
     pub import: Option<String>,
     /// Folders at the start of a file path that are not part of the import path.
     pub import_skip: usize,
-    /// In the answer of `related`: the direct library that this one sits next to.
+    /// In the answer of `related`: the library that uses this one, or the direct one that it sits next to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
 }
@@ -546,6 +550,20 @@ fn parse(provider: &Program, answer: &Answer, cache: &Path) -> Result<Vec<Librar
 /// the libraries that the direct ones use. A provider that does not know this call prints nothing.
 pub async fn related(provider: &Program, tree: &Path, call: &Call<'_>) -> Result<Vec<Library>> {
     parse(provider, &run(provider, &["related".as_ref(), tree.as_os_str()], call, &[]).await?, &call.cache)
+}
+
+/// Ask one provider for the libraries that these `owners` use, one level. A provider that does not know the
+/// owners in this call answers for the direct libraries, so only what belongs to an owner counts.
+pub async fn used_by(provider: &Program, tree: &Path, owners: &[&Library], call: &Call<'_>) -> Result<Vec<Library>> {
+    let named = |owner: &&Library| {
+        let (ecosystem, name, version, source) = (owner.ecosystem.clone(), owner.name.clone(), owner.version.clone(), owner.source.clone());
+        serde_json::to_string(&Library { ecosystem, name, version, source, ..Default::default() }).context("a path of a library is not UTF-8")
+    };
+    let owners_named = owners.iter().map(named).collect::<Result<Vec<_>>>()?;
+    let mut arguments: Vec<&std::ffi::OsStr> = vec!["related".as_ref(), tree.as_os_str()];
+    arguments.extend(owners_named.iter().map(std::ffi::OsStr::new));
+    let found = parse(provider, &run(provider, &arguments, call, &[]).await?, &call.cache)?;
+    Ok(found.into_iter().filter(|library| owners.iter().any(|owner| library.near.as_ref() == Some(&owner.name))).collect())
 }
 
 /// Ask one provider where the direct libraries come from. A provider that does not know this call

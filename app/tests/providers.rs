@@ -187,6 +187,7 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     for (folder, file) in [("dep.lib/2.0.0", "Dep.Lib.dll"), ("assert.lib/2.9.0", "Assert.Lib.dll")] {
         packages.file(&format!("{folder}/lib/net6.0/{file}"), "dll");
     }
+    packages.file("meta.pack/2.9.0/meta.pack.nuspec", "<package/>");
     // Json.Lib uses Dep.Lib. Meta.Pack has no code of its own, only the package Assert.Lib.
     let assets = serde_json::json!({
         "packageFolders": {packages.0.to_str().unwrap(): {}},
@@ -204,11 +205,11 @@ fn dotnet_uses_the_restored_packages_and_the_target_framework() {
     let package = one(&lines, "Json.Lib");
     assert_eq!(package["direct"], true);
     assert_eq!(package["import"], "using {folder};", "a C# file imports the namespace of its folder");
-    assert_eq!(one(&lines, "Assert.Lib")["direct"], true, "the package that a package without code brings in");
+    assert_eq!((&one(&lines, "Meta.Pack")["without_code"], &one(&lines, "Assert.Lib")["direct"]), (&true.into(), &false.into()));
     assert_eq!(one(&lines, "Dep.Lib")["direct"], false);
     let related = provider_call("dotnet", "related", &project, &environment);
     assert_eq!((&one(&related, "Dep.Lib")["near"], &one(&related, "Dep.Lib")["direct"]), (&"Json.Lib".into(), &false.into()));
-    assert!(related.iter().all(|l| l["name"] != "Json.Lib" && l["name"] != "Assert.Lib"), "only libraries next to the direct ones: {related:?}");
+    assert!(related.iter().all(|l| l["name"] != "Json.Lib"), "only libraries next to the direct ones: {related:?}");
     let key = package["fetch"].as_str().unwrap();
     assert!(key.contains(dll.to_str().unwrap()), "{key}");
     let out = Folder::new("scratchcrew-providers");

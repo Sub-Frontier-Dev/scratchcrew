@@ -16,8 +16,11 @@ const WRITE: &str = "SCRATCHCREW_WRITE_LISTS";
 fn libraries(provider: &str, bed: &Bed) -> Vec<Value> {
     let places = [(bed.tree.0.as_path(), "TREE"), (&bed.home.0, "HOME"), (bed.tree.0.parent().unwrap(), "BESIDE")];
     let mut found = Vec::new();
-    for call in ["list", "related"] {
-        for library in bed.call(provider, &[call]).unwrap_or_else(|e| panic!("{provider} {call}: {e}")) {
+    let listed = bed.call(provider, &["list"]).unwrap_or_else(|e| panic!("{provider} list: {e}"));
+    let owners: Vec<String> = listed.iter().filter(|library| library["standard"] != true).map(Value::to_string).collect();
+    let used: Vec<&str> = std::iter::once("related").chain(owners.iter().map(String::as_str)).collect();
+    for (call, arguments) in [("list", &["list"][..]), ("related", &["related"]), ("related of each", &used)] {
+        for library in bed.call(provider, arguments).unwrap_or_else(|e| panic!("{provider} {call}: {e}")) {
             if library["standard"] != true {
                 let text = places.iter().fold(library.to_string(), |text, (place, name)| text.replace(place.to_str().unwrap(), name));
                 found.push(json!({"provider": provider, "call": call, "library": serde_json::from_str::<Value>(&text).unwrap()}));

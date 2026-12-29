@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::exact::{Exact, may_ask_registry, released};
 use super::registry::Address;
-use super::{Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_sandbox::nuget;
 
@@ -140,6 +140,9 @@ impl Package {
             let missing = Some("only the restore of another work tree installed it".into());
             return Ok(Library { missing, download: Some("run once in the repository: scratchcrew index --build".into()), ..library });
         }
+        if self.dlls.is_empty() {
+            return Ok(Library { without_code: true, missing: Some("it has no compiled libraries".into()), ..library });
+        }
         decompiled(library, &self.dlls)
     }
 }
@@ -196,27 +199,10 @@ impl Project<'_> {
 }
 
 impl Assets {
-    /// The packages that the project names, and the packages that a named package without code of its
-    /// own brings in, such as the parts of a meta package: a project uses their code.
+    /// The packages that the project names.
     fn direct(&self) -> BTreeSet<String> {
         let first = |line: &String| line.split_whitespace().next().map(str::to_lowercase);
-        let mut direct: BTreeSet<String> = self.project_file_dependency_groups.values().flatten().filter_map(first).collect();
-        let hollow: BTreeMap<String, Vec<String>> = self
-            .targets
-            .values()
-            .flatten()
-            .filter(|(_, target)| target.is_package() && target.libraries().next().is_none())
-            .map(|(key, target)| (key.split('/').next().unwrap_or(key).to_lowercase(), target.dependencies.keys().map(|d| d.to_lowercase()).collect()))
-            .collect();
-        let mut todo: Vec<String> = direct.iter().cloned().collect();
-        while let Some(name) = todo.pop() {
-            for used in hollow.get(&name).into_iter().flatten() {
-                if direct.insert(used.clone()) {
-                    todo.push(used.clone());
-                }
-            }
-        }
-        direct
+        self.project_file_dependency_groups.values().flatten().filter_map(first).collect()
     }
 
     /// The packages of the newest target framework, as the standard library takes it: a project with
@@ -262,11 +248,7 @@ fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
             let folders: Vec<PathBuf> = assets.package_folders.keys().cloned().collect();
             let mut dlls: Vec<PathBuf> = target.libraries().filter_map(|dll| place(&folders, &Path::new(&below).join(dll))).collect();
             dlls.sort();
-            // The files of a package lie in `name/version` of a packages folder.
-            let Some(folder) = folders.iter().find_map(|folder| dlls.first()?.strip_prefix(folder).ok().map(|dll| folder.join(dll.components().take(2).collect::<PathBuf>())))
-            else {
-                continue;
-            };
+            let Some(folder) = place(&folders, Path::new(&below)) else { continue };
             let package = packages.entry((name.into(), version.into())).or_insert_with(|| Package {
                 name: name.into(),
                 version: version.into(),
@@ -294,7 +276,7 @@ fn packages(at: &Place) -> Result<Vec<Package>> {
     // only in the packages folder of that work tree, which can be gone.
     let mut packages: Vec<Package> = serde_json::from_str(&files::text(&saved)?).with_context(|| format!("cannot read {}", saved.display()))?;
     // Another folder, such as the one of the user, can be out of sight for this call and still be there.
-    packages.retain(|package| !package.dlls.iter().all(|dll| nuget::is_of_work_tree(dll) && !dll.is_file()));
+    packages.retain(|package| package.dlls.is_empty() || !package.dlls.iter().all(|dll| nuget::is_of_work_tree(dll) && !dll.is_file()));
     Ok(packages)
 }
 
@@ -566,7 +548,8 @@ impl Provider for Dotnet {
             };
             found.push(Library { direct: true, missing: Some(why), download, ..entry("nuget", "dependencies", "unresolved") });
         }
-        for package in &packages {
+        // Many packages without code serve only the build, so one counts if the project names it.
+        for package in packages.iter().filter(|package| package.direct || !package.dlls.is_empty()) {
             found.push(package.library(&at.tree)?);
         }
         let own = projects.iter().filter_map(|project| project.file_stem()).map(|name| name.to_string_lossy().into_owned());
@@ -574,13 +557,13 @@ impl Provider for Dotnet {
         Ok(found)
     }
 
-    /// The packages that a direct package uses, one level, which a project gets but does not name.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// The packages that a project gets with these and does not name.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let packages = packages(at)?;
         let known: BTreeMap<String, &Package> = packages.iter().map(|p| (p.name.to_lowercase(), p)).collect();
         let (mut told, mut found) = (BTreeSet::new(), Vec::new());
-        for package in packages.iter().filter(|p| p.direct) {
-            for used in package.uses.iter().filter_map(|u| known.get(u)).filter(|u| !u.direct) {
+        for package in packages.iter().filter(|p| owners.hold(&p.name, &p.version, p.direct)) {
+            for used in package.uses.iter().filter_map(|u| known.get(u)).filter(|u| !u.direct && (!owners.are_direct() || !u.dlls.is_empty())) {
                 if told.insert(&used.name) {
                     found.push(Library { near: Some(package.name.clone()), ..used.library(&at.tree)? });
                 }
@@ -755,17 +738,5 @@ mod tests {
             std::fs::write(file, "{}").unwrap();
             assert_eq!(assets_file(&root, &project).as_ref(), Some(file));
         }
-    }
-
-    #[test]
-    fn a_meta_package_brings_its_parts_as_direct_packages() {
-        let assets: Assets = serde_json::from_str(
-            r#"{"projectFileDependencyGroups":{"net8.0":["Meta >= 1.0.0"]},"targets":{"net8.0":{
-                "Meta/1.0.0":{"type":"package","dependencies":{"Part":"1.0.0"}},
-                "Part/1.0.0":{"type":"package","compile":{"lib/Part.dll":{}},"dependencies":{"Deep":"1.0.0"}},
-                "Deep/1.0.0":{"type":"package","compile":{"lib/Deep.dll":{}}}}}}"#,
-        )
-        .unwrap();
-        assert_eq!(assets.direct().into_iter().collect::<Vec<_>>(), ["meta", "part"]);
     }
 }

@@ -13,7 +13,7 @@ use toml::{Table, Value};
 
 use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, add_unlisted, build_image, files, is_word, origin, set, strings, tool};
+use super::{Owners, Place, Provider, add_unlisted, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -501,13 +501,13 @@ impl Provider for Rust {
         Ok(found)
     }
 
-    /// The crates that the direct crates use: one level, from the lock files.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// From the lock files.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let (named, own) = named(&manifests(&at.tree)?);
         let (packages, seen) = (locked(&at.tree)?, Seen::saved(at));
         let mut told: BTreeSet<&str> = named.iter().chain(&own).map(String::as_str).collect();
         let mut found = Vec::new();
-        for package in packages.iter().filter(|p| named.contains(&p.name)) {
+        for package in packages.iter().filter(|p| owners.hold(&p.name, &p.version, named.contains(&p.name))) {
             for used in &package.uses {
                 let (name, version) = used.split_once(' ').unwrap_or((used, ""));
                 let version = version.split(' ').next().unwrap_or_default();

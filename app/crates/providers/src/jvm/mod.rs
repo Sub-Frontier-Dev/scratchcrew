@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
-use super::{Place, Provider, add_unlisted, at_version, build_failure, files, is_word, set, strings, xml};
+use super::{Owners, Place, Provider, add_unlisted, at_version, build_failure, files, is_word, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -107,7 +107,7 @@ fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> 
         None => ("it has no archive, such as a platform or a library under a new name", None),
         Some(_) => ("no sources archive", Some("run: scratchcrew index --build".to_string())),
     };
-    Ok(Library { missing: Some(missing.into()), download, ..library })
+    Ok(Library { without_code: artifact.binary.is_none(), missing: Some(missing.into()), download, ..library })
 }
 
 /// The usual names of the other modules of a library, such as the parts of a framework extension. The
@@ -118,6 +118,15 @@ const MOST_SIBLINGS: usize = 6;
 /// The name that the modules of a library share, without an end such as `-runtime`.
 fn base(artifact: &str) -> &str {
     SIBLINGS.iter().find_map(|end| artifact.strip_suffix(end)?.strip_suffix('-')).unwrap_or(artifact)
+}
+
+/// The names that other modules of a library can have. `pom` is the root of its pom file.
+fn modules_beside(places: &mut Repositories, at: &Coordinate, pom: Option<roxmltree::Node>) -> Result<Vec<String>> {
+    let parent = pom.and_then(|r| xml::all(r, "parent").first().copied()).and_then(Coordinate::of).filter(|p| p.group == at.group);
+    let mut ends = parent.map(|p| maven::modules(places, &p)).transpose()?.unwrap_or_default();
+    ends.extend(SIBLINGS.iter().map(|s| s.to_string()).filter(|s| !ends.contains(s)).collect::<Vec<_>>());
+    let base = base(&at.artifact);
+    Ok(std::iter::once(base.to_string()).chain(ends.iter().map(|end| format!("{base}-{end}"))).collect())
 }
 
 /// A module of the same group and version from the registry: its sources, else the signatures of its
@@ -214,8 +223,7 @@ impl Provider for Jvm {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        let own = scratchcrew_base::paths::home()?.join(".gradle");
-        Ok(vec![maven::store()?, set("GRADLE_USER_HOME").map(PathBuf::from).unwrap_or(own.clone()).join("caches"), own.join("jdks")])
+        Ok(vec![maven::store()?, maven::gradle_store()?, scratchcrew_base::paths::home()?.join(".gradle/jdks")])
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -282,27 +290,26 @@ impl Provider for Jvm {
         Ok(found)
     }
 
-    /// The libraries next to the direct ones of the last build: the other modules of each one in its
-    /// group, and the libraries that its pom file names. This downloads pom files and archives, and
-    /// runs no build tool.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// From the last build: the libraries that the pom file of each owner names, and the other modules of each
+    /// direct library in its group. This downloads pom files and archives, and runs no build tool.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let Some(build) = Build::saved(at)? else { return Ok(Vec::new()) };
         let (tree, mut places) = (at.tree.as_path(), Repositories::remembering(at)?);
         let find = |group: &str, artifact: &str| build.libraries.iter().find(|l| l.at.group == group && l.at.artifact == artifact);
         let mut told: BTreeSet<(String, String)> = build.libraries.iter().filter(|l| l.direct).map(|l| l.at.key()).collect();
         let mut found = Vec::new();
-        for library in build.libraries.iter().filter(|l| l.direct && l.binary.is_some()) {
-            places.about(library.public);
+        for library in &build.libraries {
             let (group, near) = (&library.at.group, format!("{}.{}", library.at.group, library.at.artifact));
-            let text = places.file(&library.at, ".pom").map(|p| files::text(&p)).transpose()?.unwrap_or_default();
+            if !owners.hold(&near, &library.at.version, library.direct) {
+                continue;
+            }
+            places.about(library.public);
+            let text = maven::pom(&mut places, &library.at)?.map(|p| files::text(&p)).transpose()?.unwrap_or_default();
             let pom = xml::parse(&text);
             let root = pom.as_ref().map(|d| d.root_element());
-            let parent = root.and_then(|r| xml::all(r, "parent").first().copied()).and_then(Coordinate::of).filter(|p| p.group == *group);
-            let mut ends = parent.map(|p| maven::modules(&mut places, &p)).transpose()?.unwrap_or_default();
-            ends.extend(SIBLINGS.iter().map(|s| s.to_string()).filter(|s| !ends.contains(s)).collect::<Vec<_>>());
-            let base = base(&library.at.artifact);
+            let names = if owners.are_direct() && library.binary.is_some() { modules_beside(&mut places, &library.at, root)? } else { Vec::new() };
             let mut count = 0;
-            for name in std::iter::once(base.to_string()).chain(ends.iter().map(|end| format!("{base}-{end}"))) {
+            for name in names {
                 let at = Coordinate { artifact: name, ..library.at.clone() };
                 if count >= MOST_SIBLINGS {
                     break;

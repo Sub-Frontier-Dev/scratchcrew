@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::exact::{Exact, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, set, strings};
+use super::{Owners, Place, Provider, add_unlisted, edited, files, is_word, numbers, origin, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -382,7 +382,7 @@ fn locked(at: &Place, project: &Project, package: &Package) -> Result<Library> {
         return Ok(Library { source, ..library });
     }
     if package.kind == "metapackage" {
-        return Ok(Library { missing: Some("it only names other packages and has no files".into()), ..library });
+        return Ok(Library { without_code: true, missing: Some("it only names other packages and has no files".into()), ..library });
     }
     if !package.is_of_packagist()
         && let Some(key) = Key::of(package)
@@ -589,15 +589,14 @@ impl Provider for Php {
         Ok(libraries)
     }
 
-    /// The packages that a direct package requires, one level.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let projects = projects(&at.tree)?;
         let mut told: BTreeSet<&String> = projects.iter().flat_map(Project::named).collect();
         let direct = told.clone();
         let mut found = Vec::new();
         for project in &projects {
             let by_name: BTreeMap<&String, &Package> = project.locked.iter().map(|p| (&p.name, p)).collect();
-            for package in project.locked.iter().filter(|p| direct.contains(&p.name)) {
+            for package in project.locked.iter().filter(|p| owners.hold(&p.name, &p.version, direct.contains(&p.name))) {
                 for used in package.require.keys().filter_map(|name| by_name.get(name)).filter(|p| !project.is_own(p, &at.tree)) {
                     if told.insert(&used.name) {
                         found.push(Library { near: Some(package.name.clone()), ..locked(at, project, used)? });

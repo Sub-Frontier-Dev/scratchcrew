@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::exact::{Exact, is_meant, may_ask_registry};
+use crate::exact::{Exact, is_meant, may_ask_registry, released};
 use crate::registry::{self, Address, Checksum};
-use crate::{Place, Provider, add_unlisted, files, is_word, origin, set, strings};
+use crate::{Owners, Place, Provider, add_unlisted, files, is_word, origin, set, strings};
 use installs::Installs;
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -84,6 +84,19 @@ fn installed(folder: &Path, name: &str, tree: &Path) -> Option<(PathBuf, PathBuf
     let place = folder.ancestors().take_while(|above| above.starts_with(tree)).map(|above| above.join("node_modules").join(name)).find(fits)?;
     let real = place.canonicalize().ok()?;
     Some((place, real))
+}
+
+/// The folder of an installed package that the index names. The index knows it from an answer of this provider,
+/// maybe one for another work tree. Then it is the one of its version that Node.js finds from a package of the
+/// project. pnpm keeps all others in a folder of its own.
+fn folder_of(owner: &Library, packages: &[PathBuf], tree: &Path) -> Option<PathBuf> {
+    let is_it = |folder: &PathBuf| {
+        let manifest = Manifest::read(folder);
+        manifest.name.as_deref() == Some(owner.name.as_str()) && manifest.version.as_deref() == Some(released(&owner.version))
+    };
+    let known = owner.source.clone().filter(|folder| folder.starts_with(tree));
+    let of_pnpm = || tree.join("node_modules/.pnpm/node_modules").join(&owner.name).canonicalize().ok();
+    known.into_iter().chain(packages.iter().filter_map(|folder| Some(installed(folder, &owner.name, tree)?.1))).chain(of_pnpm()).find(is_it)
 }
 
 /// What a package holds: whether it has type files, and whether it has the same code twice.
@@ -244,26 +257,33 @@ impl Provider for Node {
         Ok(installs::proofs())
     }
 
-    /// The packages that the direct packages use, one level, and the other installed packages of the
-    /// same scope, such as `@scope/core` next to `@scope/client`.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// The packages that the owners use, and for the direct packages the other installed ones of the same
+    /// scope, such as `@scope/core` next to `@scope/client`.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
+        let packages = packages(&at.tree)?;
         let mut direct = BTreeMap::new();
-        for folder in packages(&at.tree)? {
-            for name in Manifest::read(&folder).named().filter(|n| is_name(n)) {
-                if let Some((_, real)) = installed(&folder, name, &at.tree) {
+        for folder in &packages {
+            for name in Manifest::read(folder).named().filter(|n| is_name(n)) {
+                if let Some((_, real)) = installed(folder, name, &at.tree) {
                     direct.insert(name.clone(), real);
                 }
             }
         }
         let mut told: BTreeSet<String> = direct.keys().cloned().collect();
+        let asked: Vec<(String, PathBuf)> = if owners.are_direct() {
+            direct.into_iter().collect()
+        } else {
+            owners.named().iter().filter_map(|owner| Some((owner.name.clone(), folder_of(owner, &packages, &at.tree)?))).collect()
+        };
         let (mut libraries, mut installs) = (Vec::new(), Installs::default());
-        for (name, folder) in &direct {
+        for (name, folder) in &asked {
             let mut used: Vec<String> = Manifest::read(folder).used().cloned().collect();
-            if let Some((scope, _)) = name.split_once('/') {
+            if let Some((scope, _)) = name.split_once('/').filter(|_| owners.are_direct()) {
                 used.extend(files::entries(&at.tree.join("node_modules").join(scope), |_| true).iter().filter(|p| p.is_dir()).map(|p| format!("{scope}/{}", files::name(p))));
             }
             for other in used {
-                if told.contains(&other) || !is_name(&other) || other.starts_with("@types/") {
+                // The types of a library that a direct one uses only serve that one.
+                if told.contains(&other) || !is_name(&other) || (other.starts_with("@types/") && owners.are_direct()) {
                     continue;
                 }
                 if let Some((place, real)) = installed(folder, &other, &at.tree)

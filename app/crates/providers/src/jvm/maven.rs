@@ -274,6 +274,25 @@ impl Repositories {
     }
 }
 
+/// The pom file of a library of a build: from the store of Gradle or Maven, which has it from the build, else
+/// from a repository.
+pub(crate) fn pom(places: &mut Repositories, at: &Coordinate) -> Result<Option<PathBuf>> {
+    let name = format!("{}-{}.pom", at.artifact, at.version);
+    // Gradle keeps each file in a folder with the checksum of the file as its name.
+    let versions = gradle_store()?.join("modules-2/files-2.1").join(&at.group).join(&at.artifact);
+    let of_gradle = files::entries(&versions.join(&at.version), |_| true).into_iter().map(|folder| folder.join(&name)).find(|file| file.is_file());
+    let of_maven = || Ok::<_, anyhow::Error>(Some(path(&store()?, at, ".pom")).filter(|file| file.is_file()));
+    Ok(match of_gradle {
+        Some(file) => Some(file),
+        None => of_maven()?.or_else(|| places.file(at, ".pom")),
+    })
+}
+
+pub(crate) fn gradle_store() -> Result<PathBuf> {
+    let home = set("GRADLE_USER_HOME").map(PathBuf::from).map_or_else(|| Ok::<_, anyhow::Error>(scratchcrew_base::paths::home()?.join(".gradle")), Ok)?;
+    Ok(home.join("caches"))
+}
+
 /// The repositories that a build file names.
 fn named(text: &str) -> Vec<String> {
     static GRADLE: LazyLock<Regex> =

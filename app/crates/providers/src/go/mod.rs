@@ -20,7 +20,7 @@ use self::manifest::{Manifest, VENDORED};
 use self::modules::Modules;
 use super::exact::{may_ask_registry, released};
 use super::registry::Address;
-use super::{Place, Provider, add_unlisted, files, is_word, origin, registry, set, strings, tool};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Go;
@@ -292,13 +292,13 @@ impl Provider for Go {
         Ok(found)
     }
 
-    /// The modules that the direct modules require, one level, as far as this repository lists them too.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// The required modules, as far as this repository lists them too.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let modules = Modules::of(at)?;
         let (direct, others): (Vec<_>, Vec<_>) = modules.all.iter().partition(|module| module.direct);
         let mut told: BTreeSet<&str> = direct.iter().map(|module| module.name.as_str()).collect();
         let mut found = Vec::new();
-        for module in &direct {
+        for module in modules.all.iter().filter(|module| owners.hold(&module.name, module.code_version(), module.direct)) {
             let folder = match &module.code {
                 Code::Cached { path, version } => modules.cache.join(cached(path, version)),
                 Code::Outside(folder) | Code::Own(folder) => folder.clone(),

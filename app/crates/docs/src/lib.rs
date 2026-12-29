@@ -281,13 +281,19 @@ impl Docs {
         Ok(out)
     }
 
-    /// The direct libraries with their origins, and the indirect ones that the list names.
+    /// The direct libraries and those that they bring with their origins, and the indirect ones that the list names.
     async fn documented(&self, tree: &Path, catalog: &Catalog, lists: &[Listed], problems: &mut Vec<String>) -> Vec<Origin> {
         let mut found: Vec<Origin> = Vec::new();
         for program in self.index.providers.find() {
             match provider::origins(&program, tree, &self.index.call(&program, tree, None).await).await {
                 Ok(list) => found.extend(list),
                 Err(e) => problems.push(format!("provider {}: {}", program.name(), index::short(&format!("{e:#}")))),
+            }
+            for entry in catalog.libraries.iter().filter(|entry| entry.is_brought() && entry.provider == program.name()) {
+                match provider::origin(&program, tree, &entry.name, Some(&entry.version), &self.index.call(&program, tree, None).await).await {
+                    Ok(list) => found.extend(list),
+                    Err(e) => problems.push(format!("{}: {}", entry.name, index::short(&format!("{e:#}")))),
+                }
             }
         }
         for entry in &catalog.libraries {

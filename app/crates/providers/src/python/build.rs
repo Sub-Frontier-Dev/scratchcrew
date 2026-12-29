@@ -130,7 +130,9 @@ impl Seen {
             Some(_) => None,
         };
         match lacking.filter(|_| found.missing.is_none()) {
-            Some(note) => Ok(Library { missing: Some(note.into()), source: None, fetch: None, ..found }),
+            Some(note) => {
+                Ok(Library { without_code: package.parts.as_ref().is_some_and(Vec::is_empty) && !package.own, missing: Some(note.into()), source: None, fetch: None, ..found })
+            }
             None => Ok(found),
         }
     }

@@ -184,7 +184,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     providers.program(
         "x",
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = fetch ]; then echo \"made from $2\" > \"$3/made.x\"; exit 0; fi\nif [ \"$1\" = resolve ]; then\necho \"$*\" >> {0}/resolved\ncase \"$3\" in\n{1}\nesac\nexit 0\nfi\necho \"build=${{SCRATCHCREW_BUILD_IN:-no}}\" >> {0}/env\ncat <<'END'\n{2}\nEND\n",
+            "#!/bin/sh\nif [ \"$1\" = fetch ]; then echo \"fn made from $2\" > \"$3/made.x\"; exit 0; fi\nif [ \"$1\" = resolve ]; then\necho \"$*\" >> {0}/resolved\ncase \"$3\" in\n{1}\nesac\nexit 0\nfi\necho \"build=${{SCRATCHCREW_BUILD_IN:-no}}\" >> {0}/env\ncat <<'END'\n{2}\nEND\n",
             graph.0.display(),
             registry.join("\n"),
             lines.join("\n")
@@ -205,7 +205,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
     let keep = std::fs::read_to_string(copy.join(".cbmignore")).unwrap();
     assert!(keep.contains("!env/\n") && keep.contains("!src/\n"), "{keep}");
     assert_eq!(std::fs::read_to_string(cache.0.join("lib/lib-x-org.packed-2/pkg/Thing.x")).unwrap(), "class Thing");
-    assert_eq!(std::fs::read_to_string(cache.0.join("lib/lib-x-made-3/made.x")).unwrap(), "made from key-7\n");
+    assert_eq!(std::fs::read_to_string(cache.0.join("lib/lib-x-made-3/made.x")).unwrap(), "fn made from key-7\n");
     let text = catalog.text(&texts());
     assert!(text.contains("lib-x-folder-1.0") && text.contains("Not indexed: std 9 (install it)"), "{text}");
     assert!(text.contains("2 libraries that other libraries use") && text.contains("it is broken"), "{text}");

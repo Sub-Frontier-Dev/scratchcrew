@@ -66,7 +66,7 @@ fn a_lock_file_gives_the_exact_versions_and_the_rockspec_the_direct_rocks() {
     assert!(!one(&found, "helper").direct);
     let checker = one(&found, "checker");
     assert_eq!((checker.version.as_str(), checker.direct, why(checker)), ("2.0-1", true, "not installed"));
-    let related = ALONE.related(&place(&at)).unwrap();
+    let related = ALONE.related(&place(&at), &Owners::DIRECT).unwrap();
     assert_eq!(names(&related), ["helper"]);
     assert_eq!((related[0].near.as_deref(), related[0].direct), (Some("tool"), false));
 }
@@ -223,7 +223,7 @@ fn a_repository_without_luarocks_gets_no_wrong_entry() {
     let at = Folder::new("scratchcrew-lua");
     at.file("tool.lua", "require('socket')");
     at.file("config.lua", "return {}");
-    assert!(list(&at).is_empty() && ALONE.related(&place(&at)).unwrap().is_empty());
+    assert!(list(&at).is_empty() && ALONE.related(&place(&at), &Owners::DIRECT).unwrap().is_empty());
     at.file(".luarc.json", r#"{"runtime.version": "LuaJIT"}"#);
     let found = list(&at);
     assert_eq!((names(&found), found[0].version.as_str()), (vec!["std"], "5.1-luajit"));

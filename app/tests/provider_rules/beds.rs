@@ -1,7 +1,7 @@
 //! Small projects for each provider, with the files that the tools of its language write. Each has a library
 //! with a mark, and the other kinds that this provider tells apart: a release, one that is not there, and one that
 //! only another library needs. If only the settings of the user can name the registry, `release` has a proof that
-//! it is public, and `deep` has none.
+//! it is public, and `deep` has none. If the provider says which library has no code of its own, `bundle` is one.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -95,7 +95,7 @@ fn node_with_pnpm() -> Bed {
 
 fn python() -> Bed {
     let bed = Bed::new("lib", |version| format!("lib=={version}"));
-    bed.tree.file("requirements.txt", "lib\nrelease\nabsent\n");
+    bed.tree.file("requirements.txt", "lib\nrelease\nabsent\nbundle\n");
     bed.tree.file(".venv/pyvenv.cfg", "version = 3.12.1\n");
     let site = ".venv/lib/python3.12/site-packages";
     bed.tree.file(&format!("{site}/lib.py"), "");
@@ -109,6 +109,8 @@ fn python() -> Bed {
         bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/METADATA"), &format!("Name: {name}\nVersion: 2.0.0\n{requires}"));
     }
     bed.home.file(".cache/uv/wheels-v5/pypi/release/2.0.0-py3-none-any/release.py", "");
+    bed.tree.file(&format!("{site}/bundle-4.0.0.dist-info/RECORD"), "bundle-4.0.0.dist-info/METADATA,,\n");
+    bed.tree.file(&format!("{site}/bundle-4.0.0.dist-info/METADATA"), "Name: bundle\nVersion: 4.0.0\nRequires-Dist: deep\n");
     bed
 }
 
@@ -129,7 +131,7 @@ fn dotnet() -> Bed {
     let bed = Bed::new("Lib", |version| format!("Lib/{version}"));
     bed.tree.file(
         "App.csproj",
-        "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Lib\" Version=\"1.0.0\" /><PackageReference Include=\"Release\" Version=\"2.0.0\" /></ItemGroup></Project>",
+        "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Lib\" Version=\"1.0.0\" /><PackageReference Include=\"Release\" Version=\"2.0.0\" /><PackageReference Include=\"Bundle\" Version=\"4.0.0\" /></ItemGroup></Project>",
     );
     let packages = bed.home.join("nuget");
     let assets = json!({
@@ -137,10 +139,11 @@ fn dotnet() -> Bed {
         "targets": {"net8.0": {
             "Lib/1.0.0": {"type": "package", "compile": {"lib/net8.0/Lib.dll": {}}},
             "Release/2.0.0": {"type": "package", "dependencies": {"Deep": "3.0.0"}, "compile": {"lib/net8.0/Release.dll": {}}},
-            "Deep/3.0.0": {"type": "package", "compile": {"lib/net8.0/Deep.dll": {}}}
+            "Deep/3.0.0": {"type": "package", "compile": {"lib/net8.0/Deep.dll": {}}},
+            "Bundle/4.0.0": {"type": "package", "dependencies": {"Deep": "3.0.0"}}
         }},
-        "libraries": {"Lib/1.0.0": {"path": "lib/1.0.0"}, "Release/2.0.0": {"path": "release/2.0.0"}, "Deep/3.0.0": {"path": "deep/3.0.0"}},
-        "projectFileDependencyGroups": {"net8.0": ["Lib >= 1.0.0", "Release >= 2.0.0"]}
+        "libraries": {"Lib/1.0.0": {"path": "lib/1.0.0"}, "Release/2.0.0": {"path": "release/2.0.0"}, "Deep/3.0.0": {"path": "deep/3.0.0"}, "Bundle/4.0.0": {"path": "bundle/4.0.0"}},
+        "projectFileDependencyGroups": {"net8.0": ["Lib >= 1.0.0", "Release >= 2.0.0", "Bundle >= 4.0.0"]}
     });
     bed.tree.file("obj/project.assets.json", &assets.to_string());
     bed.home.file("nuget/lib/1.0.0/lib/net8.0/Lib.dll", "");
@@ -149,6 +152,7 @@ fn dotnet() -> Bed {
         bed.home.file(&format!("nuget/{path}/lib/net8.0/{name}.dll"), "");
         bed.home.file(&format!("nuget/{path}/.nupkg.metadata"), &json!({"version": 2, "contentHash": "x", "source": "https://api.nuget.org/v3/index.json"}).to_string());
     }
+    bed.home.file("nuget/bundle/4.0.0/.nupkg.metadata", &json!({"version": 2, "contentHash": "x", "source": "https://api.nuget.org/v3/index.json"}).to_string());
     let ilspy = bed.home.program("ilspycmd", "#!/bin/sh\nexit 0\n");
     bed.with("NUGET_PACKAGES", packages).with("SCRATCHCREW_ILSPY", ilspy)
 }
@@ -161,7 +165,10 @@ fn jvm() -> Bed {
     let cached = bed.home.file("gradle/caches/modules-2/files-2.1/io.demo/release/2.0.0/ab/release-2.0.0-sources.jar", "sources");
     let release = json!({"group": "io.demo", "artifact": "release", "version": "2.0.0", "direct": true, "public": true, "sources": cached, "binary": cached});
     let deep = json!({"group": "io.demo", "artifact": "deep", "version": "3.0.0", "direct": false});
-    bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep]}).to_string());
+    let bundle = json!({"group": "io.demo", "artifact": "bundle", "version": "4.0.0", "direct": true});
+    let about = "<project><dependencies><dependency><groupId>io.demo</groupId><artifactId>deep</artifactId></dependency></dependencies></project>";
+    bed.home.file(".gradle/caches/modules-2/files-2.1/io.demo/bundle/4.0.0/ab/bundle-4.0.0.pom", about);
+    bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep, bundle]}).to_string());
     let home = bed.home.0.clone();
     bed.with("JAVA_HOME", home.clone()).with("SDKMAN_DIR", home)
 }
@@ -175,9 +182,13 @@ fn php() -> Bed {
         "dist": {"type": "zip", "url": format!("https://api.github.com/repos/shop/{name}/zipball/{COMMIT}"), "reference": COMMIT}, "install-path": format!("../shop/{name}")})
     };
     let (release, absent) = (of_packagist("release"), of_packagist("absent"));
-    bed.tree.file("composer.json", r#"{"name": "a/shop", "require": {"fork/lib": "1.0.0", "shop/release": "2.0.0", "shop/absent": "1.0.0"}}"#);
-    bed.tree.file("composer.lock", &json!({"packages": [package, release, absent], "packages-dev": []}).to_string());
-    bed.tree.file("vendor/composer/installed.json", &json!({"packages": [package, release]}).to_string());
+    bed.tree.file("composer.json", r#"{"name": "a/shop", "require": {"fork/lib": "1.0.0", "shop/release": "2.0.0", "shop/absent": "1.0.0", "shop/bundle": "4.0.0"}}"#);
+    let deep = of_packagist("deep");
+    let bundle =
+        json!({"name": "shop/bundle", "version": "4.0.0", "type": "metapackage", "require": {"shop/deep": "2.0.0"}, "notification-url": "https://packagist.org/downloads/"});
+    bed.tree.file("composer.lock", &json!({"packages": [package, release, absent, deep, bundle], "packages-dev": []}).to_string());
+    bed.tree.file("vendor/composer/installed.json", &json!({"packages": [package, release, deep, bundle]}).to_string());
+    bed.tree.file("vendor/shop/deep/Deep.php", "<?php");
     bed.tree.file("vendor/shop/release/Release.php", "<?php");
     bed.tree.file("vendor/fork/lib/Lib.php", "<?php");
     bed
@@ -185,9 +196,15 @@ fn php() -> Bed {
 
 fn lua() -> Bed {
     let bed = Bed::new("tool", |version| format!("tool@{version}"));
-    bed.tree.file("shop-dev-1.rockspec", "package = 'Shop'\nversion = 'dev-1'\ndependencies = { 'lua >= 5.1', 'tool', 'absent' }\n");
+    bed.tree.file("shop-dev-1.rockspec", "package = 'Shop'\nversion = 'dev-1'\ndependencies = { 'lua >= 5.1', 'tool', 'absent', 'bundle' }\n");
     bed.tree.file("lua_modules/lib/luarocks/rocks-5.4/tool/1.0.0-1/rock_manifest", "rock_manifest = {\n  lua = { [\"tool.lua\"] = \"0\" }\n}");
     bed.tree.file("lua_modules/share/lua/5.4/tool.lua", "return {}");
+    let rocks = "lua_modules/lib/luarocks/rocks-5.4";
+    bed.tree.file(&format!("{rocks}/deep/3.0.0-1/rock_manifest"), "rock_manifest = {\n  lua = { [\"deep.lua\"] = \"0\" }\n}");
+    bed.tree.file("lua_modules/share/lua/5.4/deep.lua", "return {}");
+    bed.tree.file(&format!("{rocks}/manifest"), "dependencies = {\n  bundle = { [\"4.0.0-1\"] = { { name = \"deep\" } } }\n}");
+    bed.tree.file(&format!("{rocks}/bundle/4.0.0-1/rock_manifest"), "rock_manifest = {\n}");
+    bed.tree.file(&format!("{rocks}/bundle/4.0.0-1/bundle-4.0.0-1.rockspec"), "package = 'bundle'\nversion = '4.0.0-1'\ndependencies = { 'deep' }\nbuild = { type = 'none' }\n");
     bed
 }
 

@@ -22,8 +22,8 @@ use self::project::{LOCK, Project, Runtime};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::site::Published;
 use self::version::Dependency;
-use super::exact::{Exact, has_content};
-use super::{Place, Provider, add_unlisted, files, is_word, origin, tool};
+use super::exact::{Exact, has_content, released};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua {
@@ -80,7 +80,7 @@ fn of_tree(rock: &Installed) -> Library {
         Err(e) => Library { missing: Some(format!("{e:#}")), ..bare },
         Ok((_, modules)) if modules.lua.is_empty() => {
             let why = if modules.has_compiled { "only its compiled modules are installed" } else { "it installs no modules" };
-            Library { missing: Some(why.into()), ..bare }
+            Library { without_code: true, missing: Some(why.into()), ..bare }
         }
         Ok((Exact { version, of_tree, .. }, modules)) => {
             Library { version, of_tree, source: Some(modules.folder), parts: modules.lua, import: bare.import.filter(|_| !modules.has_renamed), ..bare }
@@ -261,15 +261,17 @@ impl Provider for Lua {
         Ok(found)
     }
 
-    /// The rocks that the direct rocks need, one level, as far as they are installed too.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// The rocks that these need, as far as they are installed too.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let projects = project::all(&at.tree)?;
         let own = own_rocks(&projects);
         let (mut told, mut found) = (BTreeSet::new(), Vec::new());
         for project in &projects {
-            let (direct, others): (Vec<_>, Vec<_>) = listed(self, project, &own)?.into_iter().partition(|(library, _)| library.direct);
+            let listed = listed(self, project, &own)?;
+            let (direct, others): (Vec<_>, Vec<_>) = listed.iter().partition(|(library, _)| library.direct);
             let named: BTreeSet<String> = direct.iter().map(|(library, _)| short(&library.name).to_string()).collect();
-            for (library, rock) in direct.iter().filter_map(|(library, rock)| Some((library, rock.as_ref()?))) {
+            let held = listed.iter().filter(|(library, _)| owners.hold(&library.name, released(&library.version), library.direct));
+            for (library, rock) in held.filter_map(|(library, rock)| Some((library, rock.as_ref()?))) {
                 let needed = rock.tree.uses().into_iter().find(|(name, version, _)| *name == rock.short && *version == rock.version);
                 for name in needed.into_iter().flat_map(|(_, _, names)| names).filter(|name| !named.contains(name)) {
                     // The version of the project counts. A rock of a shared tree can need one that the project does not list.

@@ -356,7 +356,7 @@ fn install(tree: &Path, by: &str) {
         let name = package["name"].as_str().unwrap().to_string();
         let folder = tree.join("vendor").join(&name);
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("Lib.php"), format!("<?php // made by {by}\n")).unwrap();
+        std::fs::write(folder.join("Lib.php"), format!("<?php class Made; // made by {by}\n")).unwrap();
         package["install-path"] = format!("../{name}").into();
     }
     std::fs::create_dir_all(tree.join("vendor/composer")).unwrap();
@@ -396,17 +396,17 @@ async fn a_local_package_of_one_work_tree_does_not_reach_another_one() {
             let indexer = bed.indexer(None);
             install(&bed.repo, "the checkout");
             indexer.build(&bed.repo, &[], None).await.unwrap();
-            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "{case}");
+            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php class Made; // made by the checkout\n"), "{case}");
 
             let tree = bed.tree("coder-1", "HEAD");
             if installed {
                 install(&tree, "coder-1");
             }
             let (_, start) = indexer.start(&tree, None).await.unwrap();
-            assert_eq!(held(&bed, &indexer, &tree, "acme/direct").as_deref(), installed.then_some("<?php // made by coder-1\n"), "{case}");
+            assert_eq!(held(&bed, &indexer, &tree, "acme/direct").as_deref(), installed.then_some("<?php class Made; // made by coder-1\n"), "{case}");
             assert_eq!(start, Start { graph: Origin::Borrowed, libraries: Origin::Built }, "{case}");
             assert_eq!(indexer.start(&tree, None).await.unwrap().1.libraries, Origin::Kept, "the own list counts: {case}");
-            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "{case}");
+            assert_eq!(held(&bed, &indexer, &bed.repo, "acme/direct").as_deref(), Some("<?php class Made; // made by the checkout\n"), "{case}");
         }
     }
 }
@@ -427,7 +427,7 @@ async fn an_indirect_local_package_of_one_work_tree_does_not_reach_another_one()
                 assert_eq!(held(&bed, &indexer, folder, "acme/lib"), None, "before the job of this work tree: {dist}");
             }
             indexer.index_related(folder).await.unwrap();
-            assert_eq!(held(&bed, &indexer, folder, "acme/lib"), Some(format!("<?php // made by {by}\n")), "{dist}");
+            assert_eq!(held(&bed, &indexer, folder, "acme/lib"), Some(format!("<?php class Made; // made by {by}\n")), "{dist}");
         }
     }
 }
@@ -443,7 +443,7 @@ async fn a_package_from_a_folder_of_the_repository_is_in_no_list_and_a_list_with
     let tree = bed.tree("coder-1", "HEAD");
     assert_eq!(indexer.start(&tree, None).await.unwrap().1, BORROWED);
     for folder in [&bed.repo, &tree] {
-        assert_eq!(held(&bed, &indexer, folder, "acme/direct").as_deref(), Some("<?php // made by the checkout\n"), "the commit names the content");
+        assert_eq!(held(&bed, &indexer, folder, "acme/direct").as_deref(), Some("<?php class Made; // made by the checkout\n"), "the commit names the content");
         assert!(indexer.catalog(folder).unwrap().libraries.iter().all(|e| e.name != "acme/lib"));
     }
 }

@@ -34,9 +34,23 @@ pub struct Entry {
     pub import: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub import_skip: usize,
-    /// For a related library: the direct library that it sits next to.
+    /// It has no code of its own. See `super::brought`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_code: bool,
+    /// The name of the provider that listed it. An older scratchcrew wrote none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    /// For a related library: the direct library that it sits next to. For a direct one that the project does
+    /// not name: the library without code that brings it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
+}
+
+impl Entry {
+    /// The project does not name it, and a library without code brings it. See `super::brought`.
+    pub fn is_brought(&self) -> bool {
+        self.direct && self.near.is_some()
+    }
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -113,8 +127,11 @@ impl Catalog {
     /// The libraries of the build that the index does not hold. The build can lack the sources of a
     /// library that came from its registry in the same version, and then the list has both.
     fn gaps(&self) -> impl Iterator<Item = &Entry> {
-        let held = |gap: &Entry| self.libraries.iter().any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version));
-        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !held(e))
+        let held = |gap: &Entry| {
+            self.libraries.iter().any(|e| e.project.is_some() && (&e.ecosystem, &e.name, &e.version) == (&gap.ecosystem, &gap.name, &gap.version))
+        };
+        // The project does not name a brought library, so nobody looks for one that has no code either.
+        self.libraries.iter().filter(move |e| !e.resolved && e.project.is_none() && !(e.without_code && e.is_brought()) && !held(e))
     }
 
     fn gaps_text(&self, texts: &Parts) -> String {

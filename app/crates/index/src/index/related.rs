@@ -51,7 +51,7 @@ pub fn key(catalog: &Catalog) -> String {
 
 /// Take one library of each direct library in turn, so that a limit does not leave out
 /// the last direct libraries.
-fn in_turn(found: Vec<Library>) -> Vec<Library> {
+pub(super) fn in_turn(found: Vec<Library>) -> Vec<Library> {
     let mut groups: Vec<(Option<String>, Vec<Library>)> = Vec::new();
     for library in found {
         match groups.iter_mut().find(|(near, _)| *near == library.near) {
@@ -76,6 +76,10 @@ fn in_turn(found: Vec<Library>) -> Vec<Library> {
             return out;
         }
     }
+}
+
+fn library_of(entry: &Entry) -> Library {
+    Library { ecosystem: entry.ecosystem.clone(), name: entry.name.clone(), version: entry.version.clone(), ..Default::default() }
 }
 
 impl Indexer {
@@ -144,6 +148,28 @@ impl Indexer {
         command.spawn().inspect_err(|e| tracing::debug!("cannot start scratchcrew index {}: {e}", job.join(" "))).ok()
     }
 
+    /// What is related to the direct libraries, also to those that the project does not name itself, and the
+    /// providers that failed.
+    async fn ask_related(&self, tree: &Path, catalog: &Catalog) -> (Vec<Library>, Vec<String>) {
+        let (mut found, mut problems) = (Vec::new(), Vec::new());
+        for program in self.providers.find() {
+            let call = self.call(&program, tree, None).await;
+            let brought: Vec<Library> = catalog.libraries.iter().filter(|entry| entry.is_brought() && entry.provider == program.name()).map(library_of).collect();
+            let brought: Vec<&Library> = brought.iter().collect();
+            let mut answers = vec![provider::related(&program, tree, &call).await];
+            if !brought.is_empty() {
+                answers.push(provider::used_by(&program, tree, &brought, &call).await);
+            }
+            for answer in answers {
+                match answer {
+                    Ok(list) => found.extend(list),
+                    Err(e) => problems.push(format!("provider {}: {}", program.name(), short(&format!("{e:#}")))),
+                }
+            }
+        }
+        (found, problems)
+    }
+
     /// The job: ask the providers for the related libraries and index them one at a time.
     /// Only one job runs on this computer at a time, and a large library also waits for the
     /// slot of large index jobs.
@@ -157,14 +183,9 @@ impl Indexer {
         std::fs::create_dir_all(self.layout().state())?;
         let all = scratchcrew_base::flock::open(&self.layout().state().join("related.lock"))?;
         let _all = tokio::task::spawn_blocking(move || Held::wait(all)).await??;
-        let (mut found, mut problems) = (Vec::new(), Vec::new());
-        for program in self.providers.find() {
-            match provider::related(&program, tree, &self.call(&program, tree, None).await).await {
-                Ok(list) => found.extend(list),
-                Err(e) => problems.push(format!("provider {}: {}", program.name(), short(&format!("{e:#}")))),
-            }
-        }
-        let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone()).collect();
+        let (mut found, problems) = self.ask_related(tree, &catalog).await;
+        // The build tried each direct library already, so one without a project has nothing to index.
+        let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone().or_else(|| e.direct.then(|| library_of(e).project()))).collect();
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());

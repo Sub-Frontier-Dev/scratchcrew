@@ -87,6 +87,14 @@ Agents get lookups as tools of the `scratchcrew` server. `code_lookup` gives the
 
 A direct library is one that the project itself names. scratchcrew indexes the direct libraries and the standard libraries at once. In the background, it also indexes the libraries next to the direct ones, such as the `-spi` and `-common` modules of a framework extension, and the libraries that a direct library uses. A worker does not wait for this.
 
+### Libraries without code
+
+Some libraries have no code of their own and only bring others. Examples are a starter of Spring Boot, a metapackage of Composer, and a package of npm that only exports other packages. If the project names such a library, it uses the code of the libraries behind it. So scratchcrew indexes these at once too, as if the project named them. If one of them has no code either, scratchcrew goes on with the libraries behind that one.
+
+There is a limit for each project, so that a large project does not fill the index. If a project reaches the limit, each library without code gets a share of it. The search still finds the other libraries by the name of a type, and indexes them then.
+
+A platform or a BOM (a list of versions for a build) brings nothing, because it only sets the versions of other libraries.
+
 ## Documentation
 
 Code shows what a library can do. Its documentation shows how to use it. scratchcrew downloads the official documentation of the languages and direct libraries of a repository, splits it into sections and makes a search index of it. Agents search it with the tool `docs_search`, and you can too:

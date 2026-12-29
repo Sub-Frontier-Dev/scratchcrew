@@ -70,13 +70,12 @@ allprojects { project ->
                         def id = it.id.componentIdentifier
                         if (id instanceof ModuleComponentIdentifier && it.file.name.endsWith(".jar")) binaries[id.displayName] = it.file.absolutePath
                     }
-                    // A library without a compiled archive only points at others, such as a
-                    // plugin marker or a library under a new name. Those count as direct.
+                    // A library without a compiled archive that points at one other is that one under
+                    // another name, such as the marker of a plugin.
                     result.root.dependencies.each {
                         if (it instanceof ResolvedDependencyResult && !it.constraint && !binaries[it.selected.id.displayName]) {
-                            it.selected.dependencies.each { child ->
-                                if (child instanceof ResolvedDependencyResult && !child.constraint && child.selected.id instanceof ModuleComponentIdentifier) direct.add(child.selected.id)
-                            }
+                            def used = it.selected.dependencies.findAll { child -> child instanceof ResolvedDependencyResult && !child.constraint }.collect { child -> child.selected.id }.unique()
+                            if (used.size() == 1 && used[0] instanceof ModuleComponentIdentifier) direct.add(used[0])
                         }
                     }
                 } catch (Exception e) {

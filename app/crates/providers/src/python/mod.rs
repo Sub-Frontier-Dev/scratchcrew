@@ -22,7 +22,7 @@ use self::installed::Package;
 use self::locks::{LOCKS, Project};
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, set, strings};
+use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -356,17 +356,17 @@ impl Provider for Python {
         Ok(found)
     }
 
-    /// The installed packages that the direct packages require, one level, from the Requires-Dist
-    /// lines of their metadata. Extras do not count.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// The installed packages from the Requires-Dist lines of the metadata. Extras do not count.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let manifests = manifests(&at.tree)?;
         let Some(seen) = known(at)?.filter(|_| !manifests.is_empty()) else { return Ok(Vec::new()) };
         let wanted = named(&manifests)?;
+        let has_code = |package: &installed::Package| package.parts.as_ref().is_some_and(|parts| !parts.is_empty());
         let mut told = wanted.clone();
         let mut found = Vec::new();
-        for owner in seen.packages.iter().filter(|p| wanted.contains(&p.name)) {
+        for owner in seen.packages.iter().filter(|p| owners.hold(&p.name, &p.version, wanted.contains(&p.name))) {
             for name in owner.about.requires() {
-                if let Some(used) = seen.packages.iter().find(|p| p.name == name && !p.own && p.parts.as_ref().is_some_and(|parts| !parts.is_empty()))
+                if let Some(used) = seen.packages.iter().find(|p| p.name == name && !p.own && (has_code(p) || !owners.are_direct()))
                     && told.insert(name)
                 {
                     found.push(Library { near: Some(owner.name.clone()), ..seen.library(&at.tree, used, false)? });

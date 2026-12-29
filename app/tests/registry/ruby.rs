@@ -95,28 +95,33 @@ fn ruby_gets_the_build_of_a_gem_for_java() {
 
 /// The project uses the gems that such a gem names, and calls nothing of the gem itself.
 #[test]
-fn a_direct_gem_without_code_makes_the_gems_that_it_uses_direct() {
+fn a_build_gets_the_gems_that_a_gem_of_the_index_uses() {
     let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
-    for (name, text) in [("frame", ""), ("parts", "require 'records'"), ("records", "def find; end"), ("model", "def name; end")] {
-        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), text)]);
+    for name in ["frame", "parts", "records"] {
+        let about = gem(&registry, &format!("{name}-1.0"), "1.0", "ruby", &[(&format!("lib/{name}.rb"), "")]);
         registry.file(&format!("api/v2/rubygems/{name}/versions/1.0.json"), &about.to_string());
     }
     tree.file(
         "Gemfile.lock",
-        "GEM\n  remote: https://rubygems.org/\n  specs:\n    frame (1.0)\n      parts\n    model (1.0)\n    parts (1.0)\n      records\n    records (1.0)\n      model\n\nDEPENDENCIES\n  frame\n",
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    frame (1.0)\n      parts\n    parts (1.0)\n      records\n    records (1.0)\n      frame\n\nDEPENDENCIES\n  frame\n",
     );
     let address = registry.url();
     let environment = without_ruby(&address, &home, &tree);
-    let direct = |asked: &str, environment: &[(&str, &str)]| {
-        let answer = call("ruby", asked, &tree, &cache, &[], environment);
+    let owner = |name: &str| format!(r#"{{"ecosystem":"rubygems","name":"{name}","version":"1.0"}}"#);
+    let gems = |asked: &str, owners: &[&str], environment: &[(&str, &str)]| {
+        let answer = call("ruby", asked, &tree, &cache, owners, environment);
         assert!(answer.ok, "{}", answer.errors);
         let gems = answer.lines.iter().filter(|line| line["ecosystem"] == "rubygems");
-        gems.map(|line| (line["name"].as_str().unwrap().to_string(), line["direct"] == true, line["source"].is_string())).collect::<Vec<_>>()
+        gems.map(|line| (line["name"].as_str().unwrap().to_string(), line["near"].as_str().map(String::from), line["source"].is_string())).collect::<Vec<_>>()
     };
-    let wanted = [("frame", true, true), ("model", false, false), ("parts", true, true), ("records", true, true)].map(|(name, direct, here)| (name.to_string(), direct, here));
-    assert_eq!(direct("list", &environment), wanted);
-    assert_eq!(direct("list", &environment[..5]), wanted, "a later list without the build");
-    assert_eq!(direct("related", &environment[..5]), [wanted[1].clone()]);
+    let one = |name: &str, near: &str, here: bool| vec![(name.to_string(), Some(near.to_string()), here)];
+    let without_build = &environment[..5];
+    assert_eq!(gems("list", &[], &environment).iter().map(|(_, _, here)| *here).collect::<Vec<_>>(), [true, false, false], "a build gets the direct ones");
+    assert_eq!(gems("related", &[&owner("frame")], without_build), one("parts", "frame", false));
+    assert_eq!(gems("related", &[&owner("frame")], &environment), one("parts", "frame", true));
+    assert_eq!(gems("related", &[&owner("parts")], &environment), one("records", "parts", true));
+    assert!(gems("related", &[&owner("records")], &environment).is_empty(), "the project names what this one uses");
+    assert_eq!(gems("related", &[], without_build), one("parts", "frame", true));
 }
 
 #[test]

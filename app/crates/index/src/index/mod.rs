@@ -8,6 +8,7 @@
 mod answer;
 pub mod asked;
 mod bring;
+mod brought;
 pub mod build_files;
 pub mod build_folder;
 mod catalog;
@@ -86,6 +87,17 @@ struct Indexed {
     hits: Vec<Vec<usize>>,
     /// For each entry, whether the sources of its library lie on this computer.
     here: Vec<bool>,
+    /// The providers that failed.
+    problems: Vec<String>,
+}
+
+/// What a build of the index is asked for besides the direct libraries.
+struct Asks<'a> {
+    wanted: &'a [String],
+    /// For each wanted name, the projects that came from a registry for it.
+    fetched: &'a [BTreeSet<String>],
+    /// The projects of the last index.
+    before: &'a BTreeSet<String>,
 }
 
 /// A graph project name from any text: only letters, digits, dots and dashes, and not
@@ -592,7 +604,7 @@ impl Indexer {
         #[expect(clippy::let_underscore_must_use, reason = "a fetched folder that stays is removed before the next fetch")]
         let _ = std::fs::remove_dir_all(&made);
         if files == 0 {
-            bail!("no source files");
+            return Err(brought::NoSources.into());
         }
         let project = self.index_folder(&folder, Some(&name)).await?;
         std::fs::write(&done, stamp)?;
@@ -672,7 +684,8 @@ impl Indexer {
         let first_project = takeover::first_project(old.as_ref(), &graph);
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
-        let Indexed { entries, hits, here } = self.index_libraries(tree, libraries, wanted, &fetched, &before).await?;
+        let asks = Asks { wanted, fetched: &fetched, before: &before };
+        let Indexed { entries, hits, here, problems: failed } = self.index_libraries(tree, libraries, asks, build_in).await?;
         let asked = asked::outcomes(wanted, &hits, &fetched, &entries, &here, registry);
         let mut entries = lent.into_iter().fold(entries, takeover::completed);
         // Libraries from a registry stay in the list until the build uses them.
@@ -686,7 +699,7 @@ impl Indexer {
             lender: graph.lender,
             first_project,
             libraries: entries,
-            problems,
+            problems: [problems, failed].concat(),
             managed: managed.into_iter().collect(),
             unlisted,
             build_files,
@@ -711,57 +724,34 @@ impl Indexer {
         Ok(catalog)
     }
 
-    /// Index the libraries of a build that count, several at once: the direct and the standard ones,
-    /// those that the last index had, and those that `wanted` names.
-    async fn index_libraries(
-        self: &Arc<Self>,
-        tree: &Path,
-        libraries: Vec<Library>,
-        wanted: &[String],
-        fetched: &[BTreeSet<String>],
-        before: &BTreeSet<String>,
-    ) -> Result<Indexed> {
-        let fetched_any: BTreeSet<&String> = fetched.iter().flatten().collect();
-        let known = Arc::new(self.projects().await?);
-        let reach = Arc::new(self.reach_for(tree).await?);
-        let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
-        let mut running = tokio::task::JoinSet::new();
-        let (mut entries, mut here) = (Vec::new(), Vec::new());
-        let mut hits: Vec<Vec<usize>> = vec![Vec::new(); wanted.len()];
+    /// Index the libraries of a build that count: the direct and the standard ones, those that the last
+    /// index had, those that `wanted` names, and those that a direct one without code brings.
+    async fn index_libraries(self: &Arc<Self>, tree: &Path, libraries: Vec<Library>, asks: Asks<'_>, build_in: Option<&Path>) -> Result<Indexed> {
+        let fetched_any: BTreeSet<&String> = asks.fetched.iter().flatten().collect();
         let libraries: Vec<Library> = libraries.into_iter().filter(Library::is_library).collect();
-        for (at, library) in libraries.into_iter().enumerate() {
+        let mut hits: Vec<Vec<usize>> = vec![Vec::new(); asks.wanted.len()];
+        let mut jobs = Vec::new();
+        for (at, library) in libraries.iter().enumerate() {
             let project = library.project();
-            let from_registry = fetched_any.contains(&project);
             let mut asked = false;
-            for ((name, fetched), hits) in wanted.iter().zip(fetched.iter()).zip(hits.iter_mut()) {
+            for ((name, fetched), hits) in asks.wanted.iter().zip(asks.fetched).zip(hits.iter_mut()) {
                 if library.matches(name) || fetched.contains(&project) {
                     hits.push(at);
                     asked = true;
                 }
             }
-            let take = asked || library.direct || library.standard || before.contains(&project);
-            let entry = entry_of(&library);
-            here.push(library.source.as_ref().is_some_and(|source| source.exists()));
-            if take && entry.note.is_none() {
-                let (me, known, limit, tree, reach) = (self.clone(), known.clone(), limit.clone(), tree.to_path_buf(), reach.clone());
+            if (asked || library.direct || library.standard || asks.before.contains(&project)) && entry_of(library).note.is_none() {
                 // A library from a registry does not change, so a done copy stays.
-                let again = asked && !from_registry;
-                running.spawn(async move {
-                    let _turn = limit.acquire().await;
-                    (at, me.index_library(&tree, &library, &known, again, &reach).await)
-                });
-            }
-            entries.push(entry);
-        }
-        while let Some(finished) = running.join_next().await {
-            let (at, result) = finished?;
-            let Some(entry) = entries.get_mut(at) else { continue };
-            match result {
-                Ok(project) => entry.project = Some(project),
-                Err(e) => entry.note = Some(short(&format!("{e:#}"))),
+                jobs.push(brought::Job { at, again: asked && !fetched_any.contains(&project) });
             }
         }
-        Ok(Indexed { entries, hits, here })
+        let entries = libraries.iter().map(entry_of).collect();
+        let (known, reach) = (Arc::new(self.projects().await?), Arc::new(self.reach_for(tree).await?));
+        let mut listed = brought::Listed { libraries, entries, known, reach };
+        self.index_each(tree, &mut listed, jobs).await?;
+        let problems = self.bring_used(tree, build_in, &mut listed).await?;
+        let here = listed.libraries.iter().map(|library| library.source.as_ref().is_some_and(|source| source.exists())).collect();
+        Ok(Indexed { entries: listed.entries, hits, here, problems })
     }
 
     /// The library projects of `now` that are new. With an earlier list of the same work tree, these
@@ -862,6 +852,8 @@ fn entry_of(library: &Library) -> Entry {
         public: library.public,
         import: library.import.clone(),
         import_skip: library.import_skip,
+        without_code: library.without_code,
+        provider: library.provider.as_ref().map(Program::name).unwrap_or_default(),
         near: library.near.clone(),
     }
 }

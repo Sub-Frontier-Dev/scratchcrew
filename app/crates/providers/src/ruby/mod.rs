@@ -19,7 +19,7 @@ use regex::Regex;
 
 use self::remote::Published;
 use super::exact::{Exact, has_content, is_digest, may_ask_registry, released};
-use super::{Place, Provider, add_unlisted, files, is_word, origin, registry, strings};
+use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, registry, strings};
 use engine::Engine;
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
@@ -124,8 +124,6 @@ struct Gems<'a> {
     ruby: Option<&'a installed::Ruby>,
     /// Why a gem did not come from a server of the project, by its name and version.
     refused: BTreeMap<(String, String), String>,
-    /// The names of the gems that the project uses itself, by `find_direct`.
-    direct: BTreeSet<String>,
 }
 
 impl<'a> Gems<'a> {
@@ -133,34 +131,7 @@ impl<'a> Gems<'a> {
         let written = installed::written_folders(&project.root);
         let mut others: Vec<PathBuf> = ruby.into_iter().flat_map(|ruby| ruby.gems.clone()).chain(computer.gem_folders()?).collect();
         others.retain(|folder| !written.contains(folder));
-        let mut gems = Gems { at, project, written, others, ruby, refused: BTreeMap::new(), direct: BTreeSet::new() };
-        gems.find_direct();
-        Ok(gems)
-    }
-
-    /// Finds the gems that the `Gemfile` names. If one of them has no code of its own, such as `rails`, the
-    /// project uses the gems that this one names. That shows only in the files of a gem, so this runs
-    /// again when more gems are there. True if it found another one than before.
-    fn find_direct(&mut self) -> bool {
-        let by_name = self.by_name();
-        let mut direct = BTreeSet::new();
-        let mut waiting: Vec<&str> = self.project.lock.direct().into_iter().collect();
-        while let Some(name) = waiting.pop() {
-            if direct.insert(name.to_string())
-                && let Some(gem) = by_name.get(name)
-                && gem::has_no_code(&self.library(gem))
-            {
-                waiting.extend(gem.uses.iter().map(String::as_str));
-            }
-        }
-        let has_more = !direct.is_subset(&self.direct);
-        self.direct = direct;
-        has_more
-    }
-
-    fn by_name(&self) -> BTreeMap<&'a str, &'a Gem> {
-        let project = self.project;
-        project.gems().map(|gem| (gem.name.as_str(), gem)).collect()
+        Ok(Gems { at, project, written, others, ruby, refused: BTreeMap::new() })
     }
 
     fn find(&self, gem: &Gem) -> Option<Installed> {
@@ -226,8 +197,18 @@ impl<'a> Gems<'a> {
         })
     }
 
+    /// The gems that the owners use and the project does not name, each with the first owner.
+    fn used_by(&self, owners: &Owners) -> Vec<(&'a Gem, &'a Gem)> {
+        let project = self.project;
+        let by_name: BTreeMap<&str, &Gem> = project.gems().map(|gem| (gem.name.as_str(), gem)).collect();
+        let mut told = project.lock.direct();
+        let owners = project.gems().filter(|gem| owners.hold(&gem.name, &gem.version, self.is_direct(gem)));
+        let used = owners.flat_map(|owner| owner.uses.iter().map(move |name| (owner, name)));
+        used.filter_map(|(owner, name)| Some((owner, *by_name.get(name.as_str())?))).filter(|(_, used)| told.insert(&used.name)).collect()
+    }
+
     fn is_direct(&self, gem: &Gem) -> bool {
-        self.direct.contains(&gem.name)
+        self.project.lock.direct().contains(gem.name.as_str())
     }
 
     /// A gem of rubygems.org with the content that this server has: the copy that an earlier call got,
@@ -269,39 +250,34 @@ fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library>
 }
 
 /// Gets gems of rubygems.org that this computer does not have with a known content. These are the
-/// direct ones, such as in a new work tree, so that the index has them from the start. They are also
-/// those that a command of the project installed, because without a public copy each work tree has
+/// wanted ones, such as the direct ones in a new work tree, so that the index has them from the start. They
+/// are also those that a command of the project installed, because without a public copy each work tree has
 /// its own copy in the index. This runs no code of the project, as `bundle install` would do. A gem
 /// that the server does not have stays missing. One gem that fails does not stop the others, but a
 /// server without an answer has none for them either.
-fn bring(at: &Place, all: &mut [Gems]) -> Result<()> {
+fn bring(at: &Place, all: &mut [Gems], wanted: impl Fn(&Gems, &Gem) -> bool) -> Result<()> {
     if remote::server().is_closed() {
         return Ok(());
     }
     let mut failed = BTreeMap::new();
     let published = if all.iter().any(|gems| gems.project.gems().any(|gem| gem.source.is_public())) { Published::now(at) } else { Ok(Published::kept(at)) };
     for gems in all.iter_mut() {
-        loop {
-            bring_private(at, gems)?;
-            for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
-                let name = format!("{} {}", gem.name, gem.version);
-                match &published {
-                    Ok(published) if !published.has(&gem.name) || failed.contains_key(&name) => continue,
-                    Ok(_) => {}
-                    Err(e) => {
-                        failed.insert(name, format!("{e:#}"));
-                        return not_brought(&failed);
-                    }
-                }
-                if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
+        bring_private(at, gems, &wanted)?;
+        for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (wanted(gems, gem) || gems.find(gem).is_some())) {
+            let name = format!("{} {}", gem.name, gem.version);
+            match &published {
+                Ok(published) if !published.has(&gem.name) || failed.contains_key(&name) => continue,
+                Ok(_) => {}
+                Err(e) => {
                     failed.insert(name, format!("{e:#}"));
-                    if e.is::<registry::NoAnswer>() {
-                        return not_brought(&failed);
-                    }
+                    return not_brought(&failed);
                 }
             }
-            if !gems.find_direct() {
-                break;
+            if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
+                failed.insert(name, format!("{e:#}"));
+                if e.is::<registry::NoAnswer>() {
+                    return not_brought(&failed);
+                }
             }
         }
     }
@@ -319,12 +295,12 @@ fn why_not(why: &str) -> String {
     format!("not installed, and {why}")
 }
 
-/// Gets the direct gems of other servers. One that a server does not give stays in the list with the reason.
-fn bring_private(at: &Place, gems: &mut Gems) -> Result<()> {
+/// Gets the wanted gems of other servers. One that a server does not give stays in the list with the reason.
+fn bring_private(at: &Place, gems: &mut Gems, wanted: &impl Fn(&Gems, &Gem) -> bool) -> Result<()> {
     let project = gems.project;
     for gem in project.gems().filter(|gem| !gem.source.is_public()) {
         let Source::Server { addresses } = &gem.source else { continue };
-        if !gems.is_direct(gem) || gems.library(gem).source.is_some() {
+        if !wanted(gems, gem) || gems.library(gem).source.is_some() {
             continue;
         }
         let why = match private::fetch(at, gem, addresses) {
@@ -477,7 +453,7 @@ impl Provider for Ruby {
         }
         let mut gems = look.gems()?;
         if at.build_in.is_some() {
-            bring(at, &mut gems)?;
+            bring(at, &mut gems, |gems, gem| gems.is_direct(gem))?;
         }
         let published = Published::kept(at);
         found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))).map(|library| as_published(library, &published)));
@@ -486,27 +462,22 @@ impl Provider for Ruby {
         Ok(found)
     }
 
-    /// The gems that the direct gems use, one level.
-    fn related(&self, at: &Place) -> Result<Vec<Library>> {
+    /// From the lock file.
+    fn related(&self, at: &Place, owners: &Owners) -> Result<Vec<Library>> {
         let projects = projects(&at.tree)?;
         if projects.is_empty() {
             return Ok(Vec::new());
         }
         let look = Look::at(at, projects)?;
-        let published = Published::kept(at);
-        let mut found = Vec::new();
-        for gems in look.gems()? {
-            let by_name = gems.by_name();
-            let mut told: BTreeSet<&str> = gems.direct.iter().map(String::as_str).collect();
-            for from in gems.direct.iter().filter_map(|name| by_name.get(name.as_str())) {
-                for used in from.uses.iter().filter_map(|name| by_name.get(name.as_str())) {
-                    if told.insert(&used.name) {
-                        found.push(Library { near: Some(from.name.clone()), ..as_published(gems.library(used), &published) });
-                    }
-                }
-            }
+        let mut all = look.gems()?;
+        let used: BTreeSet<&str> = all.iter().flat_map(|gems| gems.used_by(owners)).map(|(_, used)| used.name.as_str()).collect();
+        // The index wants these as it wants the direct ones, which `list` gets in the same way.
+        if at.build_in.is_some() && !owners.are_direct() {
+            bring(at, &mut all, |_, gem| used.contains(gem.name.as_str()))?;
         }
-        Ok(found)
+        let published = Published::kept(at);
+        let library = |gems: &Gems, owner: &Gem, used: &Gem| Library { near: Some(owner.name.clone()), ..as_published(gems.library(used), &published) };
+        Ok(all.iter().flat_map(|gems| gems.used_by(owners).into_iter().map(|(owner, used)| library(gems, owner, used))).collect())
     }
 
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {

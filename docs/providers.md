@@ -66,7 +66,7 @@ The provider looks for the sources of each gem in the folder that the settings o
 
 A build of the index gets each direct gem of rubygems.org from there into the cache of `scratchcrew`, unless it is in a gem folder that no command of the project writes. So a new work tree has its gems in the index before `bundle install`. This installs nothing, and your project does not see these files. An indirect gem comes only if a command of the project installed it, or on request.
 
-Some gems have no code of their own and only bring other gems, such as `rails`. If your `Gemfile` names one, the gems that it uses count as direct gems.
+Some gems have no code of their own and only bring other gems, such as `rails`. If your `Gemfile` names one, the index gets the gems that it uses too. See [Libraries without code](code-index.md#libraries-without-code).
 
 A gem of another gem server or of a Git repository never comes from rubygems.org, because the gem of that name there can be another one. A direct gem of another server comes from the server that the lock file names. If the lock file names several servers for it, it needs the checksum of the gem too. If the server does not give the gem, the list has the reason, and the gem has no sources until `bundle install` brings it. This also holds for each gem of a Git repository. A gem in a folder outside of the repository is in the list without sources. If a gem is a part of the repository, it is no library, because the index has its code already.
 
@@ -168,6 +168,7 @@ A provider runs on your computer with your rights. Before you add a provider, re
 | `PROVIDER fetch KEY TARGET` | Write the sources of one library into `TARGET`. Only a library with the field `fetch` needs this call. |
 | `PROVIDER resolve FOLDER NAME [VERSION]` | Get one library from its package registry, whether the repository uses it or not. Print its JSON object, as `list` does. |
 | `PROVIDER related FOLDER` | Print the libraries next to the direct ones, as `list` does: other modules of the same library, and the libraries that a direct one uses, one level. Give each the field `near`. Print nothing if your language has none. |
+| `PROVIDER related FOLDER LIBRARY...` | Print only the libraries that these libraries use, one level, each with the field `near`. Each `LIBRARY` is a JSON object with the `ecosystem`, `name`, `version` and `source` of a library from your list. Leave out the libraries that the project names itself. `scratchcrew` ignores a printed library whose `near` is none of these names. |
 | `PROVIDER origins FOLDER` | Print where each direct library comes from, for its [documentation](code-index.md#documentation). Print one JSON object for each library, with `ecosystem`, `name`, `version`, and if known `repository` (the https address of its code), `pages` (the address of its documentation) and `archive` (an archive with the HTML pages of its API). |
 | `PROVIDER origin FOLDER NAME [VERSION]` | Print the same object for one library, whether the repository uses it or not. The name is that of `resolve`. |
 | `PROVIDER public ECOSYSTEM NAME VERSION` | Print `true` if the public registry of this ecosystem has the library, else `false`. The name is that of `origins`. scratchcrew sends only such names to a service such as [context7](code-index.md#context7). If you are not sure, print `false`. `scratchcrew` never makes this call for a library that your list has, because the question tells its name to the registry. There, the [field](#fields-of-a-library) `public` answers. |
@@ -301,7 +302,8 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `inputs` | No | The files and folders of the work tree that this library is made from and that are no build files, such as a patch. Each is a path below the work tree. If one of them changes, `scratchcrew` builds the list again. A library with this field counts as one with `of_tree`. |
 | `public` | No | `true`: a file on this computer proves that the library comes from the public registry of the language. If no file names a registry, that is no proof. Without this field, `scratchcrew` sends the name of the library to no other provider and to no service such as [context7](code-index.md#context7). |
 | `unlisted` | No | Names of libraries that the files of the repository have and your list lacks, such as one that is not installed, if nothing proves that they are public. `scratchcrew` treats them like a library without `public`. Put them into an entry without `public`. An entry can have this field and no `name`. Then it is no library itself. |
-| `near` | No | Only for `related`: the name of the direct library that this one belongs to |
+| `near` | No | Only for `related`: the name of the library that this one belongs to |
+| `without_code` | No | `true`: the library is complete and has no code of its own, such as a package that only brings others. Do not set it if you do not know, for example because the library is not installed. If a library has files, `scratchcrew` finds out itself whether they hold code. |
 
 The marks of `import` come from the path of the file that defines the name. The path starts below the sources of the library:
 

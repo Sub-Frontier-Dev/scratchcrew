@@ -32,6 +32,12 @@ elif tool == "index_status" and os.path.exists(os.path.join(here, "gone")):
     # A test puts the file "gone" beside this program to make each project unknown.
     print(json.dumps({"content": [{"type": "text", "text": json.dumps({"error": "project not found or not indexed"})}], "isError": True}))
     sys.exit()
+elif tool == "get_graph_schema":
+    # A file with "fn " or "class " defines something, and each other file has only its own node.
+    folder = next((r[1] for r in rows if r[0] == asked["project"]), here)
+    texts = [open(os.path.join(at, name)).read() for at, _, names in os.walk(folder) for name in names]
+    kinds = {"Project": 1, "Module": len(texts), "Function": sum("fn " in text or "class " in text for text in texts)}
+    answer = {"node_labels": [{"label": label, "count": count} for label, count in kinds.items()]}
 elif tool == "get_code_snippet" and os.path.exists(saved):
     print(json.dumps({"content": [{"type": "text", "text": open(saved).read()}]}))
     sys.exit()

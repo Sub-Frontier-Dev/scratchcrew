@@ -216,7 +216,8 @@ fn node_gets_a_package_from_the_npm_registry() {
 fn python_gets_a_wheel_or_a_source_archive_from_pypi() {
     let (tree, cache, index) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
     let address = index.url();
-    let environment = [("SCRATCHCREW_PYPI_URL", address.as_str())];
+    let uv = Folder::new("scratchcrew-registry");
+    let environment = [("SCRATCHCREW_PYPI_URL", address.as_str()), ("UV_CACHE_DIR", uv.0.to_str().unwrap()), ("PIP_CACHE_DIR", uv.0.to_str().unwrap())];
     let wheel = index.zip("files/demo_dist-1.0-py3-none-any.whl", &[("demo_mod/__init__.py", "def run(): ..."), ("demo_dist-1.0.dist-info/METADATA", "x")]);
     let sdist = index.tgz("files/other-2.0.tar.gz", "other-2.0", &[("src/other/__init__.py", "VALUE = 2")]);
     let file =
@@ -234,6 +235,9 @@ fn python_gets_a_wheel_or_a_source_archive_from_pypi() {
     }
     // A source archive is unpacked. The version can come from a requirements file.
     tree.file("requirements.txt", "Other[extra] == 2.0\n");
+    let refused = resolve("python", &tree, &cache, &["other"], &environment);
+    assert!(!refused.ok && refused.errors.contains("the registry was not asked for it"), "{}", refused.errors);
+    uv.file("wheels-v5/pypi/other/2.0-py3-none-any/other/__init__.py", "");
     let answer = resolve("python", &tree, &cache, &["other"], &environment);
     assert_eq!(answer.one()["version"], "2.0");
     assert_eq!(answer.read("src/other/__init__.py"), "VALUE = 2");
@@ -304,6 +308,9 @@ fn go_gets_a_module_from_the_proxy() {
     // go.mod of the project decides the version, also of a path with a major version.
     let project = Folder::new("scratchcrew-registry");
     project.file("go.mod", "module app\n\ngo 1.22\n\nrequire example.org/lib/v2 v2.0.0\n");
+    let refused = resolve("go", &project, &cache, &["example.org/lib"], &environment);
+    assert!(!refused.ok && refused.errors.contains("the registry was not asked for it"), "{}", refused.errors);
+    modules.file("cache/download/sumdb/sum.golang.org/lookup/example.org/lib/v2@v2.0.0", "");
     assert_eq!(resolve("go", &project, &cache, &["example.org/lib"], &environment).one()["name"], "example.org/lib/v2");
     // A package path leads to its module, and a major version to the path with it.
     assert_eq!(resolve("go", &tree, &cache, &["example.org/lib/sub/pkg@v1.2.0"], &environment).one()["name"], "example.org/lib");

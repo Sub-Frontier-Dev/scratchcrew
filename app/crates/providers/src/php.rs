@@ -12,9 +12,9 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
-use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, released};
+use super::exact::{Exact, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, files, is_word, numbers, origin, set, strings};
+use super::{Place, Provider, add_unlisted, files, is_word, numbers, origin, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -481,8 +481,13 @@ fn from_server(projects: &[Project], tree: &Path, name: &str, version: Option<&s
         if let Some(broken) = projects.iter().find_map(|project| project.broken_lock.as_ref()) {
             bail!("{broken}. So nothing says whether {name} is a package of the project, and Packagist was not asked");
         }
-        if let Some(package) = projects.iter().flat_map(|project| &project.locked).find(|package| package.name == name) {
+        let mut locked = projects.iter().flat_map(|project| &project.locked).filter(|package| package.name == name).peekable();
+        let is_locked = locked.peek().is_some();
+        if let Some(package) = locked.find(|package| !package.is_of_packagist()) {
             bail!("composer.lock pins {name} {}, and no repository of the project has {}", package.exact(tree).version, version.unwrap_or("another version"));
+        }
+        if is_locked {
+            return Ok(None);
         }
         if projects.iter().any(|project| project.uses(name)) {
             bail!("the project has {name}, and no composer.lock says where it comes from. Run: composer update");
@@ -519,6 +524,10 @@ fn zip_of(release: &Package) -> Result<&Code> {
 impl Provider for Php {
     fn name(&self) -> &'static str {
         "php"
+    }
+
+    fn registry(&self) -> Option<&'static str> {
+        Some("composer")
     }
 
     fn build_files(&self) -> &'static [&'static str] {
@@ -562,6 +571,10 @@ impl Provider for Php {
         let mut libraries = vec![standard(at, &projects)];
         libraries.extend(found.into_values());
         libraries.extend(direct.difference(&known).map(|name| unlocked(&projects, name)));
+        let own = projects
+            .iter()
+            .flat_map(|project| project.locked.iter().filter(|package| project.is_own(package, &at.tree)).map(|package| &package.name).chain(&project.manifest.name));
+        add_unlisted(self, &mut libraries, own.cloned());
         Ok(libraries)
     }
 
@@ -595,6 +608,7 @@ impl Provider for Php {
             // `list` names a package without a lock file, and only the lock file and Packagist describe it.
             None if library.missing.is_some() => None,
             None if library.version.contains('#') => from_servers(&projects, &library.name)?.and_then(|all| all.into_iter().find(|p| p.exact(&at.tree).version == library.version)),
+            None if at.is_private => None,
             None => releases(&library.name)?.and_then(|all| all.into_iter().find(|p| same_version(&p.version, &library.version))),
         };
         let Some(package) = package else { return Ok(Origin::default()) };
@@ -645,7 +659,8 @@ impl Provider for Php {
         {
             return Ok(Some(library));
         }
-        only_release(&name, version)?;
+        // Packagist signed a pinned package, so it knows the name, also if the code comes from another address.
+        may_ask_registry(&Place { is_private: at.is_private && pinned.is_none(), ..at.clone() }, &name, version)?;
         let Some(releases) = releases(&name)? else { bail!("Packagist has no package {name}: {}", release_list(&name)) };
         let wanted = version.or(pinned.map(|p| p.version.as_str()));
         let Some(release) = chosen(&releases, wanted, &at.tree) else { bail!("Packagist has no release {} of {name}: {}", wanted.unwrap_or_default(), release_list(&name)) };

@@ -5,7 +5,7 @@
 
 mod records;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::SKIP;
@@ -36,6 +36,7 @@ impl Installs {
     pub(super) fn exact(&mut self, place: &Path, folder: &Path, name: &str, version: &str, tree: &Path) -> Exact {
         match self.source([place, folder], name, version, tree) {
             Some(Source::Release) => Exact::release(version),
+            Some(Source::Unnamed { content }) => Exact { public: content.is_some_and(|content| records::is_in_metadata(name, &content)), ..Exact::release(version) },
             Some(Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
             None => Exact::marked(version, None, &folder.to_string_lossy(), tree),
         }
@@ -54,6 +55,24 @@ impl Installs {
             install.source(at.strip_prefix(root).ok()?.to_str()?, name, version).cloned()
         })
     }
+}
+
+/// True if the lock file at the top of a project names the public registry for a package that is not
+/// installed, in each version of it.
+pub(super) fn is_locked_release(root: &Path, name: &str) -> bool {
+    let locked = records::locked(root);
+    let mut same = locked.iter().filter(|known| known.name == name).peekable();
+    same.peek().is_some() && same.all(|known| known.source == Source::Release)
+}
+
+/// The names of the packages in the lock files of a project that no lock file has from the public registry.
+pub(super) fn not_public(root: &Path) -> BTreeSet<String> {
+    records::names(root).into_iter().filter(|name| !is_locked_release(root, name)).collect()
+}
+
+/// The folders outside of a project that say which packages are public.
+pub(super) fn proofs() -> Vec<PathBuf> {
+    records::pnpm_metadata()
 }
 
 /// The folder whose install put a package into the `node_modules` folder that `at` lies in. The packages

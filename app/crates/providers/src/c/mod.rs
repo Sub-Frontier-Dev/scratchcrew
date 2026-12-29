@@ -243,6 +243,10 @@ impl Provider for C {
         "c"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        None
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &BUILD_FILES
     }

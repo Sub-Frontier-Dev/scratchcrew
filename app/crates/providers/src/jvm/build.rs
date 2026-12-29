@@ -14,7 +14,7 @@ use crate::{Place, build_failure, files, set, tool, xml};
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "3";
+const FORMAT: &str = "4";
 
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -58,6 +58,9 @@ pub(crate) struct Artifact {
     pub at: Coordinate,
     #[serde(default)]
     pub direct: bool,
+    /// The build tool says that it came from a public repository.
+    #[serde(default)]
+    pub public: bool,
     /// The archives lie in a store of the build tool, or in the work tree. A path in the work tree is
     /// relative, because all work trees of a repository read the saved build.
     #[serde(default, deserialize_with = "not_empty")]
@@ -114,6 +117,11 @@ pub(crate) struct Build {
     /// The libraries that the platforms of the build manage.
     #[serde(deserialize_with = "managed")]
     pub managed: BTreeSet<Coordinate>,
+    /// Those of `managed` that a platform from a public repository names.
+    pub public_managed: BTreeSet<Coordinate>,
+    /// Each repository of the build is public, so a name that only a build file has is public too. The
+    /// addresses are not kept, as one can hold a password.
+    pub only_public: bool,
     /// The build tool ran offline, so the build can lack what a download brings.
     offline: bool,
 }
@@ -158,6 +166,13 @@ impl Build {
         }
         let libraries = build.libraries.into_iter().map(Artifact::of_another_tree).collect::<Result<_>>()?;
         Ok(Some(Build { libraries, ..build }))
+    }
+
+    /// The same build with what the platforms of these pom files manage.
+    fn with_platforms(self, poms: BTreeMap<PathBuf, Coordinate>) -> Build {
+        let is_public = |at: &Coordinate| self.libraries.iter().any(|library| library.at == *at && library.public);
+        let public = poms.iter().filter(|(_, at)| is_public(at)).map(|(file, _)| file.clone()).collect();
+        Build { managed: catalog::managed(&poms.into_keys().collect()), public_managed: catalog::managed(&public), ..self }
     }
 
     /// True if the build files of `root` are those of this build.
@@ -252,16 +267,28 @@ fn gradle(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     }
     let text = tell(Tool::Gradle, folder, program, &arguments)?;
     let (build, platforms) = told_by_gradle(&text);
-    Ok(Build { managed: catalog::managed(&platforms), ..build })
+    Ok(build.with_platforms(platforms))
 }
 
-/// The answer of the script, and the pom files of the platforms.
-fn told_by_gradle(text: &str) -> (Build, BTreeSet<PathBuf>) {
-    let (mut build, mut platforms, mut libraries) = (Build::default(), BTreeSet::new(), BTreeMap::<Coordinate, Artifact>::new());
+/// The answer of the script, and the pom file of each platform.
+fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
+    let (mut build, mut platforms, mut libraries) = (Build::default(), BTreeMap::new(), BTreeMap::<Coordinate, Artifact>::new());
+    // One library can come from another repository in each module of the project.
+    let (mut repositories, mut origins) = (Vec::new(), BTreeMap::<Coordinate, Vec<bool>>::new());
     for line in text.lines() {
         match line.split('\t').collect::<Vec<_>>()[..] {
             ["SCRATCHCREW-GRADLE", version, home] if safe(version) => build.gradle = Some(Distribution { version: version.into(), home: home.into() }),
-            ["SCRATCHCREW-POM", file] => drop(platforms.insert(PathBuf::from(file))),
+            ["SCRATCHCREW-REPOSITORY", url] => repositories.push(maven::is_public_repository(url)),
+            ["SCRATCHCREW-FROM", group, artifact, version, url] => {
+                if let Some(at) = Coordinate::new(group, artifact, version) {
+                    origins.entry(at).or_default().push(maven::is_public_repository(url));
+                }
+            }
+            ["SCRATCHCREW-POM", file, group, artifact, version] => {
+                if let Some(at) = Coordinate::new(group, artifact, version) {
+                    platforms.insert(PathBuf::from(file), at);
+                }
+            }
             ["SCRATCHCREW-JDK", home, ..] => build.jdk = Some(home.into()),
             // A plugin marker has no code. The library that it points to has its own line.
             ["SCRATCHCREW-LIB", group, artifact, version, direct, sources, binary] if !artifact.ends_with(".gradle.plugin") => {
@@ -275,7 +302,9 @@ fn told_by_gradle(text: &str) -> (Build, BTreeSet<PathBuf>) {
             _ => {}
         }
     }
-    build.libraries = libraries.into_values().collect();
+    let is_public = |at: &Coordinate| origins.get(at).is_some_and(|all| all.iter().all(|public| *public));
+    build.libraries = libraries.into_values().map(|library| Artifact { public: is_public(&library.at), ..library }).collect();
+    build.only_public = !repositories.is_empty() && repositories.iter().all(|public| *public);
     (build, platforms)
 }
 
@@ -322,9 +351,28 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         let said = if said.is_empty() { String::new() } else { format!("\nMaven said (a missing module of the project is no fault):\n{}", said.join("\n")) };
         bail!("{} got no archive of {first}{more} into {}{said}", program.display(), store.display());
     }
-    let of = |(at, told): (&Coordinate, &Told)| Artifact { direct: told.direct, sources: file(at, "-sources.jar"), binary: file(at, ".jar"), at: at.clone(), elsewhere: false };
+    // The goal prints the repositories only without `-q`. Without an answer, no library counts as public.
+    let loud: Vec<String> = call(&["--fail-never"], "list-repositories", &[]).into_iter().filter(|argument| argument != "-q").collect();
+    let repositories = maven::Sources::told(&String::from_utf8_lossy(&ran(Tool::Maven, folder, program, &loud)?.1.stdout));
+    let of = |(at, told): (&Coordinate, &Told)| Artifact {
+        direct: told.direct,
+        public: repositories.gave(&store, at),
+        sources: file(at, "-sources.jar"),
+        binary: file(at, ".jar"),
+        at: at.clone(),
+        elsewhere: false,
+    };
     let libraries = trees.libraries.iter().map(of).collect();
-    Ok(Build { libraries, modules: trees.modules, managed: catalog::managed(&catalog::imported(folder, &store)?), ..Default::default() })
+    let platforms = catalog::imported(folder, &store)?;
+    let public = platforms.iter().filter(|pom| repositories.gave_file(pom)).cloned().collect();
+    Ok(Build {
+        libraries,
+        modules: trees.modules,
+        managed: catalog::managed(&platforms),
+        public_managed: catalog::managed(&public),
+        only_public: repositories.are_public(),
+        ..Default::default()
+    })
 }
 
 /// One library in the tree of a module, as the dependency plugin writes it.
@@ -401,11 +449,13 @@ impl Trees {
 
 #[cfg(test)]
 mod tests {
+    use crate::Provider;
+
     use super::*;
 
     #[test]
     fn the_lines_of_gradle_become_a_build() {
-        let text = "noise\nSCRATCHCREW-GRADLE\t8.10\t/g\nSCRATCHCREW-JDK\t/jdk\nSCRATCHCREW-POM\t/p.pom\n\
+        let text = "noise\nSCRATCHCREW-GRADLE\t8.10\t/g\nSCRATCHCREW-JDK\t/jdk\nSCRATCHCREW-POM\t/p.pom\tio.demo\tbom\t1\n\
             SCRATCHCREW-LIB\tio.demo\tcore\t1.0\ttransitive\t\t/core.jar\nSCRATCHCREW-LIB\tio.demo\tcore\t1.0\tdirect\t/core-sources.jar\t\n\
             SCRATCHCREW-LIB\tx\tx.gradle.plugin\t1\tdirect\t\t\nSCRATCHCREW-LIB\t..\tbad\t1\tdirect\t\t\n";
         let (build, platforms) = told_by_gradle(text);
@@ -513,10 +563,31 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
-        let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()) };
+        let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()), is_private: false };
         super::Build::keep_failure(&tree, &at, "the build script fails at line 3", false);
         assert_eq!(super::Build::failed(&tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
         assert_eq!(super::Build::failed(&tree, &at, false), None, "the build files changed");
+    }
+
+    /// No repository ever told anything about such a name, so only the repositories of the build can show that it
+    /// is public.
+    #[test]
+    fn a_name_of_a_version_catalog_is_public_if_each_repository_of_the_build_is() {
+        let root = scratchcrew_testing::Folder::new("jvm-catalog");
+        let tree = root.0.join("tree");
+        root.file("tree/settings.gradle.kts", "");
+        root.file("tree/gradle/libs.versions.toml", "[libraries]\ncore = \"io.demo:core:1.0\"\n");
+        std::fs::create_dir_all(root.0.join("state")).unwrap();
+        let at = crate::Place { tree: tree.clone(), state: root.0.join("state"), cache: root.0.join("cache"), build_in: None, is_private: false };
+        let is_private = |name: &str| at.about(&super::super::Jvm.list(&at).unwrap(), name).is_private;
+        assert!(is_private("io.demo:core"), "no build ran");
+        for only_public in [true, false] {
+            let build = super::Build { stamp: super::stamp(&tree).unwrap(), tree: tree.clone(), only_public, ..Default::default() };
+            std::fs::write(root.0.join("state/resolved.json"), serde_json::to_string(&build).unwrap()).unwrap();
+            assert_eq!([is_private("io.demo:core"), is_private("io.demo:other")], [!only_public, false], "{only_public}");
+        }
+        root.file("tree/settings.gradle.kts", "// another repository");
+        assert!(is_private("io.demo:core"), "the build is older than the build files");
     }
 }

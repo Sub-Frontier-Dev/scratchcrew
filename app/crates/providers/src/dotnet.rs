@@ -12,9 +12,9 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::exact::{Exact, only_release, released};
+use super::exact::{Exact, may_ask_registry, released};
 use super::registry::Address;
-use super::{Place, Provider, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
+use super::{Place, Provider, add_unlisted, at_version, files, is_word, numbers, origin, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_sandbox::nuget;
 
@@ -427,6 +427,12 @@ fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
     Ok(Library { fetch: Some(fetch), include: strings(&[".cs"]), import: Some("using {folder};".into()), ..entry })
 }
 
+/// The packages that the project files and the files `*.props` name.
+fn referenced(tree: &Path) -> Result<Vec<String>> {
+    let texts = files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))?.into_iter().map(|path| files::text(&path)).collect::<Result<Vec<_>>>()?;
+    Ok(texts.iter().filter_map(|text| xml::parse(text)).flat_map(|file| references(&file)).map(|(name, _)| name).collect())
+}
+
 /// The version that a project file or `Directory.Packages.props` names.
 fn pinned(tree: &Path, name: &str) -> Result<Option<String>> {
     for path in files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))? {
@@ -492,6 +498,10 @@ impl Provider for Dotnet {
         "dotnet"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("nuget")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         // NuGet reads its settings from each of these three spellings.
         &["*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "Directory.Build.props", LOCK, "global.json", "nuget.config", "NuGet.config", "NuGet.Config"]
@@ -552,6 +562,8 @@ impl Provider for Dotnet {
         for package in &packages {
             found.push(package.library(&at.tree)?);
         }
+        let own = projects.iter().filter_map(|project| project.file_stem()).map(|name| name.to_string_lossy().into_owned());
+        add_unlisted(self, &mut found, referenced(&at.tree)?.into_iter().chain(own).filter(|name| !packages.iter().any(|package| package.name.eq_ignore_ascii_case(name))));
         Ok(found)
     }
 
@@ -611,6 +623,7 @@ impl Provider for Dotnet {
             None => match pinned(&at.tree, name)? {
                 Some(version) => version,
                 None => {
+                    may_ask_registry(at, name, asked)?;
                     let Some(Versions { versions }) = registry::json(&address.at("index.json"))? else { bail!("nuget.org has no package {name}: {address}") };
                     let usable: Vec<String> = versions.into_iter().filter(|v| safe(v)).collect();
                     let newest = usable.iter().rfind(|v| !v.contains('-')).or(usable.last());
@@ -625,7 +638,7 @@ impl Provider for Dotnet {
                 (installed, exact)
             }
             None => {
-                only_release(name, asked)?;
+                may_ask_registry(at, name, asked)?;
                 let downloaded = package(&lower, &number, &at.cache.join("nuget"))?;
                 (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::release(&version))
             }

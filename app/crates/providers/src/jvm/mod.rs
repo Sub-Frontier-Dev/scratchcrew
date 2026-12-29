@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
 use super::exact::{Exact, of_signatures, released};
-use super::{Place, Provider, at_version, build_failure, files, is_word, set, strings, xml};
+use super::{Place, Provider, add_unlisted, at_version, build_failure, files, is_word, set, strings, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Jvm;
@@ -80,7 +80,7 @@ fn signed(library: Library, archive: &Path) -> Library {
 
 /// One library of the last build, for the work tree `tree`.
 fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> Result<Library> {
-    let library = Library { direct, near: near.map(String::from), ..entry(&artifact.at) };
+    let library = Library { direct, public: artifact.public, near: near.map(String::from), ..entry(&artifact.at) };
     if artifact.elsewhere {
         let Exact { version, of_tree, public } = Exact::marked(&artifact.at.version, None, "", tree);
         let missing = Some("only the build of another work tree named its archive, which lies beside that work tree".into());
@@ -193,6 +193,10 @@ impl Provider for Jvm {
         "jvm"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("maven")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "pom.xml"]
     }
@@ -241,9 +245,11 @@ impl Provider for Jvm {
                     ..Default::default()
                 });
             }
+            add_unlisted(self, &mut found, catalog::named(&at.tree)?);
             return Ok(found);
         };
-        if !build.fits(&at.tree)? {
+        let is_current = build.fits(&at.tree)?;
+        if !is_current {
             eprintln!("the build files differ from the last build, run: scratchcrew index --build");
         }
         // A multiplatform library keeps its Java code in a second artifact with "-jvm".
@@ -251,6 +257,13 @@ impl Provider for Jvm {
         for library in &build.libraries {
             found.push(built(&at.tree, library, library.direct || named.contains(&library.at), None)?);
         }
+        let name_of = |at: &Coordinate| format!("{}:{}", at.group, at.artifact);
+        let mut unlisted: Vec<String> = build.modules.iter().map(name_of).collect();
+        if !is_current || !build.only_public {
+            unlisted.extend(build.managed.difference(&build.public_managed).map(name_of));
+            unlisted.extend(catalog::named(&at.tree)?);
+        }
+        add_unlisted(self, &mut found, unlisted);
         Ok(found)
     }
 
@@ -264,6 +277,7 @@ impl Provider for Jvm {
         let mut told: BTreeSet<(String, String)> = build.libraries.iter().filter(|l| l.direct).map(|l| l.at.key()).collect();
         let mut found = Vec::new();
         for library in build.libraries.iter().filter(|l| l.direct && l.binary.is_some()) {
+            places.about(library.public);
             let (group, near) = (&library.at.group, format!("{}.{}", library.at.group, library.at.artifact));
             let text = places.file(&library.at, ".pom").map(|p| files::text(&p)).transpose()?.unwrap_or_default();
             let pom = xml::parse(&text);

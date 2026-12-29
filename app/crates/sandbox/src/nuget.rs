@@ -78,8 +78,7 @@ impl Origin {
 
     /// True for a package of nuget.org, the public registry.
     pub fn is_release(&self) -> bool {
-        const HOSTS: [&str; 3] = ["api.nuget.org", "www.nuget.org", "nuget.org"];
-        url::Url::parse(&self.source).is_ok_and(|source| source.host_str().is_some_and(|host| HOSTS.contains(&host)))
+        is_registry_of(&["api.nuget.org", "www.nuget.org", "nuget.org"], &self.source)
     }
 }
 
@@ -90,6 +89,15 @@ impl Origin {
     pub fn is_shared(&self) -> bool {
         is_public_site(&self.source)
     }
+}
+
+/// True for the address of a public registry with one of these hosts. An address with a login is none, because a
+/// login can open more than everyone sees. Another port can be another server.
+pub fn is_registry_of(hosts: &[&str], address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        let is_open = url.username().is_empty() && url.password().is_none();
+        matches!(url.scheme(), "http" | "https") && is_open && url.port().is_none() && url.host_str().is_some_and(|host| hosts.contains(&host))
+    })
 }
 
 /// True for the address of a public site, whose files are the same for each worker. A folder can
@@ -195,6 +203,24 @@ pub fn hand_over_of_command(variable: impl Fn(&str) -> Option<String>) -> Result
 mod tests {
     use super::*;
     use scratchcrew_testing::Folder;
+
+    #[test]
+    fn an_address_with_a_login_or_another_port_is_no_public_registry() {
+        let hosts = ["packages.example", "www.packages.example"];
+        for (address, is_public) in [
+            ("https://packages.example/a", true),
+            ("http://www.packages.example", true),
+            ("https://packages.example:443/a", true),
+            ("https://packages.example:8443/a", false),
+            ("https://reader:pass-word@packages.example/a", false),
+            ("https://token@packages.example/a", false),
+            ("https://packages.example.org/a", false),
+            ("file:///packages.example/a", false),
+            ("packages.example", false),
+        ] {
+            assert_eq!(is_registry_of(&hosts, address), is_public, "{address}");
+        }
+    }
 
     fn package(folder: &Path, name: &str, origin: Option<&str>) {
         let package = folder.join(name);

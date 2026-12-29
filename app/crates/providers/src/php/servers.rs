@@ -89,6 +89,8 @@ struct Server {
     /// The address of its first file. None for a server that is no address of the web, or that has a login
     /// in its address.
     list: Option<Url>,
+    /// Also for a server that has a login in its address.
+    host: Option<String>,
     /// The names or patterns such as `acme/*` that alone come from here.
     only: Vec<String>,
     exclude: Vec<String>,
@@ -101,7 +103,10 @@ impl Servers {
             match written {
                 Written::Known(entry) => {
                     servers.uses_packagist &= entry.packagist_org != Some(false) && entry.packagist != Some(false);
-                    servers.list.extend(Server::of(entry));
+                    let server = Server::of(entry);
+                    // Packagist behind a login can give more than everyone sees, so no name counts as one of Packagist.
+                    servers.uses_packagist &= !server.as_ref().and_then(|server| server.host.as_deref()).is_some_and(|host| PACKAGIST.contains(&host));
+                    servers.list.extend(server);
                 }
                 Written::Switch(is_on) => servers.uses_packagist &= is_on || !key.is_some_and(|key| ["packagist", "packagist.org"].contains(&key.as_str())),
                 Written::Other(_) => {}
@@ -127,8 +132,8 @@ impl Servers {
     }
 
     fn hold(&self, address: &str) -> bool {
-        let Ok(address) = Url::parse(address) else { return false };
-        address.host().is_some() && self.list.iter().filter_map(|server| server.list.as_ref()).any(|list| list.host() == address.host())
+        let host = Url::parse(address).ok().and_then(|address| address.host_str().map(String::from));
+        host.is_some() && self.list.iter().any(|server| server.host == host)
     }
 
     /// What the first server that has the package says about its releases. None if each server says that
@@ -232,9 +237,11 @@ impl Server {
         let address = entry.url.replacen("https?://", "https://", 1);
         let is_file = address.split(['?', '#']).next().is_some_and(|path| path.ends_with(".json"));
         let list = if is_file { address } else { format!("{}/packages.json", address.trim_end_matches('/')) };
-        let list = Url::parse(&list).ok().filter(|url| matches!(url.scheme(), "http" | "https") && !has_login(url.as_str()));
+        let list = Url::parse(&list).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
+        let host = list.as_ref().and_then(Url::host_str).map(String::from);
+        let list = list.filter(|url| !has_login(url.as_str()));
         let is_packagist = list.as_ref().and_then(Url::host_str).is_some_and(|host| PACKAGIST.contains(&host));
-        (!is_packagist).then_some(Server { list, only: entry.only, exclude: entry.exclude })
+        (!is_packagist).then_some(Server { list, host, only: entry.only, exclude: entry.exclude })
     }
 
     fn may_have(&self, name: &str) -> bool {
@@ -275,5 +282,29 @@ impl Root {
         let (names, patterns) = (&self.available_packages, &self.available_package_patterns);
         let is_named = names.iter().flatten().any(|known| known.eq_ignore_ascii_case(name));
         (names.is_none() && patterns.is_none()) || is_named || patterns.as_ref().is_some_and(|patterns| fits(patterns, name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server can copy the sign of Packagist to a package of its own.
+    #[test]
+    fn no_package_of_a_server_of_the_project_counts_as_one_of_packagist() {
+        let package = || {
+            let code = serde_json::json!({"type": "zip", "url": "https://packages.example/dist/a.zip", "reference": "x"});
+            serde_json::from_value(serde_json::json!({"name": "corp/secret", "version": "1.0", "notification-url": "https://packagist.org/downloads/", "dist": code})).unwrap()
+        };
+        for (address, is_signed) in [
+            ("https://packages.example", false),
+            ("https://reader:pass-word@packages.example/packages.json", false),
+            ("https://other.example", true),
+            ("https://reader:pass-word@repo.packagist.org", false),
+            ("../packages", true),
+        ] {
+            let servers = Servers::of(serde_json::from_value(serde_json::json!([{"type": "composer", "url": address}])).unwrap());
+            assert_eq!(servers.signed(package()).notification_url.is_some(), is_signed, "{address}");
+        }
     }
 }

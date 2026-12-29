@@ -210,7 +210,7 @@ impl Docs {
             return Ok(groups(vec![origin], lists, docs));
         }
         let (libraries, _) = self.index.libraries(tree, None).await;
-        let used: Vec<&Library> = libraries.iter().filter(|l| l.manages.is_empty() && (l.matches(name) || l.matches(library))).collect();
+        let used: Vec<&Library> = libraries.iter().filter(|l| l.is_library() && (l.matches(name) || l.matches(library))).collect();
         if used.is_empty()
             && let Some(doc) = of_devdocs(docs, name, version)
         {
@@ -228,13 +228,12 @@ impl Docs {
             return Ok(groups(vec![origin], lists, docs));
         }
         let version = version.or(used.first().map(|l| l.version.as_str()).filter(|v| v.contains(|c: char| c.is_ascii_digit())));
-        // Only the registries of the languages of the repository, else a name fits by chance.
-        let programs = self.index.providers_for(&libraries);
         let (ecosystem, name) = match name.split_once(':') {
-            Some((ecosystem, rest)) if ["npm", "python", "rust", "go", "maven", "nuget", "composer", "luarocks", "rubygems"].contains(&ecosystem) => (Some(ecosystem), rest),
+            Some((ecosystem, rest)) if self.index.providers.built_in.iter().any(|provider| provider.registry == Some(ecosystem)) => (Some(ecosystem), rest),
             _ => (None, name),
         };
-        let programs = if ecosystem.is_some() { self.index.providers.find() } else { programs };
+        // Only the registries of the languages of the repository, else a name fits by chance.
+        let programs = self.index.providers_for(&libraries, name, ecosystem);
         let mut found = self.registries(&programs, tree, name, version, ecosystem).await;
         // A registry knows whole versions only, and people say "react 18".
         if let (Err(_), Some(part)) = (&found, version.filter(|v| is_part(v))) {

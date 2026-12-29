@@ -38,11 +38,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use scratchcrew_index::index::provider::{BuiltIn, InstallNote, Library, Origin, Providers};
+use scratchcrew_index::index::provider::{BuiltIn, InstallNote, Library, Origin, Providers, meant};
 
 /// One language or package system.
 trait Provider: Sync {
     fn name(&self) -> &'static str;
+
+    /// The ecosystem of its libraries, if they have a package registry.
+    fn registry(&self) -> Option<&'static str>;
 
     /// The name patterns of the build files. A `*` stands for any text.
     fn build_files(&self) -> &'static [&'static str];
@@ -68,7 +71,7 @@ trait Provider: Sync {
         Ok(Vec::new())
     }
 
-    /// The folders of packages that this provider reads sources from.
+    /// The folders of packages that this provider reads sources from, and those that prove that a package is public.
     fn caches(&self) -> Result<Vec<PathBuf>> {
         Ok(Vec::new())
     }
@@ -108,7 +111,7 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
     // The call only reads, also when the caller may build.
     let libraries = provider.list(&Place { build_in: None, ..at.clone() })?;
     let named = |library: &Library| {
-        let found = named_origin(provider, at, library)?;
+        let found = named_origin(provider, &Place { is_private: !library.public, ..at.clone() }, library)?;
         // Without its sources, a library counts only if its package is here and names a repository.
         if library.missing.is_some() && !library.standard && found.repository.is_none() {
             return Ok(None);
@@ -119,23 +122,24 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
 }
 
 /// One library by the name that a caller wrote, with or without `@version`. Each call that takes such a
-/// name goes this way, so no provider can give another content than the one that a mark asks for.
-fn resolved(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Option<Library>> {
+/// name goes this way, so no provider can give another content than the one that a mark asks for, and none
+/// asks a public registry for a private library. The place is that for more calls about the library.
+fn resolved(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<(Option<Library>, Place)> {
     let (name, given) = provider.parts(name);
     let asked = version.or(given);
-    let found = provider.resolve(at, &name, asked)?;
+    let at = at.about(&provider.list(&Place { build_in: None, ..at.clone() })?, &name);
+    let found = provider.resolve(&at, &name, asked)?;
     if let (Some(asked), Some(found)) = (asked, &found)
         && !exact::has_content(asked, &found.version)
     {
         bail!("{name} has another content here than {asked}: it is {}", found.version);
     }
-    Ok(found)
+    Ok((found, at))
 }
 
 /// Where one library comes from, whether the repository uses it or not.
 fn one_origin(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<Vec<Origin>> {
-    let at = Place { build_in: None, ..at.clone() };
-    let found = resolved(provider, &at, name, version)?;
+    let (found, at) = resolved(provider, &Place { build_in: None, ..at.clone() }, name, version)?;
     Ok(found.map(|library| named_origin(provider, &at, &library)).transpose()?.into_iter().collect())
 }
 
@@ -155,7 +159,16 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// The providers that come with `scratchcrew`, as the index takes them: each with its name and the
 /// name patterns of its build files.
 pub fn built_in() -> Vec<BuiltIn> {
-    ALL.iter().map(|p| BuiltIn { name: p.name(), build_files: p.build_files(), not_in: p.build_files_not_in(), installs: p.install_note(), names_uses: p.names_uses() }).collect()
+    ALL.iter()
+        .map(|p| BuiltIn {
+            name: p.name(),
+            build_files: p.build_files(),
+            not_in: p.build_files_not_in(),
+            installs: p.install_note(),
+            names_uses: p.names_uses(),
+            registry: p.registry(),
+        })
+        .collect()
 }
 
 /// Where the index finds its providers: those of scratchcrew, and the programs in the settings
@@ -174,6 +187,9 @@ struct Place {
     cache: PathBuf,
     /// The build tool may run in this folder.
     build_in: Option<PathBuf>,
+    /// The call is about a library of the project that is not known to be public. No public registry learns
+    /// its name: see [`Place::may_ask`].
+    is_private: bool,
 }
 
 impl Place {
@@ -184,7 +200,41 @@ impl Place {
             state: folder("SCRATCHCREW_STATE")?,
             cache: folder("SCRATCHCREW_CACHE")?,
             build_in: set("SCRATCHCREW_BUILD_IN").map(PathBuf::from),
+            is_private: false,
         })
+    }
+
+    /// The place for a call about the library that a caller names. `libraries` is the list of the project.
+    fn about(&self, libraries: &[Library], name: &str) -> Place {
+        let meant = meant(libraries, name);
+        Place { is_private: meant.iter().any(|library| !library.public), ..self.clone() }
+    }
+
+    /// An error if no public registry may learn the name of the library of this call. Each provider asks
+    /// this before its first request with a name.
+    fn may_ask(&self, name: &str) -> Result<()> {
+        if self.is_private {
+            bail!(
+                "the project has {name}, and nothing on this computer says that it came from the public registry. So the registry was not asked for it. Install the dependencies of the project, or run in the repository: scratchcrew index --build"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Adds names of the project that the list lacks. A name of the list is none of them. They go into an entry that
+/// is not public, as the entry decides whether a registry may learn its names.
+fn add_unlisted(provider: &dyn Provider, libraries: &mut Vec<Library>, names: impl IntoIterator<Item = String>) {
+    let mut names: Vec<String> = names.into_iter().filter(|name| !libraries.iter().any(|library| library.name == *name || library.names.contains(name))).collect();
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return;
+    }
+    if let Some(private) = libraries.iter_mut().find(|library| !library.public) {
+        private.unlisted.extend(names);
+    } else {
+        libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), unlisted: names, ..Library::default() });
     }
 }
 
@@ -200,8 +250,8 @@ pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let libraries = match words[..] {
         ["list", tree] => provider.list(&Place::from_env(tree)?)?,
         ["related", tree] => provider.related(&Place::from_env(tree)?)?,
-        ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.into_iter().collect(),
-        ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.into_iter().collect(),
+        ["resolve", tree, name] => resolved(*provider, &Place::from_env(tree)?, name, None)?.0.into_iter().collect(),
+        ["resolve", tree, name, version] => resolved(*provider, &Place::from_env(tree)?, name, Some(version))?.0.into_iter().collect(),
         ["origins", tree] => return print(json(&origins(*provider, &Place::from_env(tree)?)?)?.into_iter()),
         ["origin", tree, name] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, None)?)?.into_iter()),
         ["origin", tree, name, version] => return print(json(&one_origin(*provider, &Place::from_env(tree)?, name, Some(version))?)?.into_iter()),

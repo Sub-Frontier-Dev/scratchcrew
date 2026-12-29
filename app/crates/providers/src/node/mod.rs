@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::exact::{Exact, is_meant, only_release};
+use crate::exact::{Exact, is_meant, may_ask_registry};
 use crate::registry::{self, Address, Checksum};
-use crate::{Place, Provider, files, is_word, origin, set, strings};
+use crate::{Place, Provider, add_unlisted, files, is_word, origin, set, strings};
 use installs::Installs;
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -175,6 +175,10 @@ impl Provider for Node {
         "node"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("npm")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"]
     }
@@ -218,6 +222,7 @@ impl Provider for Node {
         libraries.extend(found.into_iter().map(|((name, _), library)| Library { direct: true, standard: RUNTIMES.contains(&name.as_str()), ..library }));
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,
+            public: installs::is_locked_release(&at.tree, name),
             missing: Some("not installed".into()),
             download: Some("install the dependencies of the project".into()),
             ..bare(name, "missing")
@@ -225,7 +230,13 @@ impl Provider for Node {
         if !has_types && !files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {
             libraries.push(Library { missing: Some("the typescript package is not installed".into()), ..standard("missing") });
         }
+        let own = packages.iter().filter_map(|folder| Manifest::read(folder).name);
+        add_unlisted(self, &mut libraries, own.chain(installs::not_public(&at.tree)));
         Ok(libraries)
+    }
+
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(installs::proofs())
     }
 
     /// The packages that the direct packages use, one level, and the other installed packages of the
@@ -294,7 +305,7 @@ impl Provider for Node {
                 }
             }
         }
-        only_release(name, version)?;
+        may_ask_registry(at, name, version)?;
         if let Some(version) = version.filter(|v| !safe(v)) {
             bail!("give an exact version or a tag of {name}, such as 1.2.3 or latest, not {version}");
         }

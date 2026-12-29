@@ -663,7 +663,7 @@ impl Indexer {
         let uses = self.uses(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let made_from = MadeFrom::of(tree, &libraries, uses);
-        let managed = managed(&libraries);
+        let (managed, unlisted) = (managed(&libraries), unlisted(&libraries));
         let (fetched, registry) = self.fetch_wanted(tree, &mut libraries, wanted, only, &managed).await?;
         let old = self.catalog(tree);
         let first_project = takeover::first_project(old.as_ref(), &graph);
@@ -685,6 +685,7 @@ impl Indexer {
             libraries: entries,
             problems,
             managed: managed.into_iter().collect(),
+            unlisted,
             build_files,
             made_from,
             rules: *provider::RULES,
@@ -724,7 +725,7 @@ impl Indexer {
         let mut running = tokio::task::JoinSet::new();
         let (mut entries, mut here) = (Vec::new(), Vec::new());
         let mut hits: Vec<Vec<usize>> = vec![Vec::new(); wanted.len()];
-        let libraries: Vec<Library> = libraries.into_iter().filter(|l| l.manages.is_empty()).collect();
+        let libraries: Vec<Library> = libraries.into_iter().filter(Library::is_library).collect();
         for (at, library) in libraries.into_iter().enumerate() {
             let project = library.project();
             let from_registry = fetched_any.contains(&project);
@@ -868,6 +869,10 @@ fn has_sources(library: &Library) -> bool {
 
 fn managed(libraries: &[Library]) -> BTreeSet<String> {
     libraries.iter().flat_map(|l| l.manages.iter().cloned()).collect()
+}
+
+fn unlisted(libraries: &[Library]) -> BTreeSet<String> {
+    libraries.iter().flat_map(|l| l.unlisted.iter().cloned()).collect()
 }
 
 /// Short names come first, because they are the main ones.

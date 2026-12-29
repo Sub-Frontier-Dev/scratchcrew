@@ -519,17 +519,19 @@ fn maven_lists_a_project_with_modules_from_its_trees_and_fails_for_an_archive_th
     // The compiled archive of a library without sources is known: only then it can get signatures.
     let guava = one(&lines, "org.two.guava");
     assert!(guava["missing"].is_null() || guava["missing"] == "no sources archive", "{guava}");
-    // Three calls, each with the repository that the provider reads. The status of the last one does not count.
+    // Four calls, each with the repository that the provider reads. The status of the last two does not count.
     let common = format!("mvn -B -q -T 1 -Dmaven.repo.local={} org.apache.maven.plugins:maven-dependency-plugin:3.8.1", store.0.display());
     let expected = [
         format!("{common}:tree -DoutputType=json -DappendOutput=true -DoutputFile={}", project.0.join(".state/tree.json").display()),
         format!("{common}:collect -Dclassifier=sources"),
         format!("{}:resolve", common.replace(" -T 1 ", " -T 1 --fail-never ")),
+        format!("{}:list-repositories", common.replace(" -q -T 1 ", " -T 1 --fail-never ")),
     ];
     assert_eq!(called.lines().collect::<Vec<_>>(), expected, "the second list comes from the saved build");
     assert_eq!(again.len(), lines.len());
     // The name of a module goes to no repository, also with its own version, and also when a
-    // platform manages the module. Another version asks for a published library.
+    // platform manages the module. Another version asks for a published library, which only a repository of the
+    // project itself can have.
     let resolve = |name: &str| {
         let asked = Command::new(env!("CARGO_BIN_EXE_scratchcrew"))
             .args(["provider", "jvm", "resolve"])
@@ -549,7 +551,8 @@ fn maven_lists_a_project_with_modules_from_its_trees_and_fails_for_an_archive_th
         assert!(!worked && said.contains(&format!("{short} is a module of this project")) && !said.contains("127.0.0.1:9"), "{name}: {said}");
     }
     let (worked, said) = resolve("io.demo:lib:0.9");
-    assert!(!worked && !said.contains("is a module of this project") && said.contains("127.0.0.1:9"), "{said}");
+    assert!(!worked && !said.contains("is a module of this project") && said.contains("no public repository was asked"), "{said}");
+    assert!(!said.contains("127.0.0.1:9"), "{said}");
     // The short name of a module that a library of the build has too means the library.
     let (_, said) = resolve("core");
     assert!(!said.contains("is a module of this project"), "{said}");
@@ -581,19 +584,15 @@ fn a_maven_build_that_ran_offline_runs_again_with_downloads_once_the_way_is_open
     let sdkman = home.0.join("sdkman");
     let open = [("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path()), ("SCRATCHCREW_MVN", maven.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())];
     let closed = [open[0], open[1], open[2], open[3], ("SCRATCHCREW_WEB_CLOSED", Path::new(CLOSED))];
-    let start = format!("-B -q -T 1 -Dmaven.repo.local={} ", store.display());
+    let store_of = format!("-Dmaven.repo.local={} ", store.display());
     assert_eq!(one(&provider("jvm", &project, &closed), "org.one.core")["direct"], true);
     let offline = calls(&home);
-    assert!(
-        offline.lines().count() == 3
-            && offline.lines().all(|call| call.starts_with(&format!("mvn -o {start}")) || call.starts_with(&format!("mvn -o {}", start.replace(" -T 1 ", " -T 1 --fail-never ")))),
-        "{offline}"
-    );
+    assert!(offline.lines().count() == 4 && offline.lines().all(|call| call.starts_with("mvn -o -B ") && call.contains(&store_of)), "{offline}");
     provider("jvm", &project, &closed);
     assert_eq!(calls(&home), offline, "the build stays the current one while the way is closed");
     provider("jvm", &project, &open);
     let with_downloads = calls(&home).strip_prefix(&offline).unwrap().to_string();
-    assert!(with_downloads.lines().count() == 3 && !with_downloads.contains(" -o "), "a build with downloads can tell more: {with_downloads}");
+    assert!(with_downloads.lines().count() == 4 && !with_downloads.contains(" -o "), "a build with downloads can tell more: {with_downloads}");
     provider("jvm", &project, &open);
     assert_eq!(calls(&home), format!("{offline}{with_downloads}"), "the build with downloads is the current one");
 }

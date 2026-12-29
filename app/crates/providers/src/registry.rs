@@ -52,6 +52,11 @@ impl Address {
         Address(format!("{}/{path}", self.0))
     }
 
+    /// What a rule says about the whole address.
+    pub(crate) fn is(&self, rule: impl Fn(&str) -> bool) -> bool {
+        rule(&self.0)
+    }
+
     /// True if a request to this address does not go out, because the way to the web is closed.
     pub(crate) fn is_closed(&self) -> bool {
         scratchcrew_web::reach::refusal_for(&self.0).is_some()
@@ -127,6 +132,19 @@ pub(crate) fn get(url: &Address) -> Result<Option<Vec<u8>>> {
 /// The answer behind an address as JSON. None if the registry has no such file.
 pub fn json<T: serde::de::DeserializeOwned>(url: &Address) -> Result<Option<T>> {
     get(url)?.map(|body| serde_json::from_slice(&body).with_context(|| format!("{url} is not the JSON of a registry"))).transpose()
+}
+
+/// The file in which a public registry names all that it has. A look into it tells the registry no name, so it can
+/// say whether a library of the project is public. `path` is its place in the cache, where [`kept_list`] finds it.
+pub(crate) fn whole_list(url: &Address, path: &Path) -> Result<Vec<u8>> {
+    let body = get(url)?.with_context(|| format!("the registry has no list of its libraries: {url}"))?;
+    keep(&body, path)?;
+    Ok(body)
+}
+
+/// The list that the last [`whole_list`] kept. It is empty if there is none.
+pub(crate) fn kept_list(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_default()
 }
 
 /// Save an address as `path`, once. False if the registry has no such file.

@@ -165,7 +165,7 @@ impl Indexer {
             }
         }
         let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone()).collect();
-        found.retain(|l| l.manages.is_empty() && !taken.contains(&l.project()));
+        found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
         found.truncate(most());
         let known = Arc::new(self.projects().await?);

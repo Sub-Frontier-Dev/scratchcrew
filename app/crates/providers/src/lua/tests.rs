@@ -14,7 +14,7 @@ fn install(at: &Folder, name: &str, version: &str, files: &str) {
 }
 
 fn place(at: &Folder) -> Place {
-    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: at.0.join(".cache"), build_in: None }
+    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: at.0.join(".cache"), build_in: None, is_private: false }
 }
 
 fn list(at: &Folder) -> Vec<Library> {
@@ -141,7 +141,7 @@ fn the_mark_of_the_content_is_no_part_of_the_version_that_people_name() {
     let found = list(&at);
     let tool = one(&found, "tool");
     for asked in ["tool", "tool@1.0.2-1", "tool@1.0.2", &format!("tool@{}", tool.version)] {
-        assert_eq!(crate::resolved(&ALONE, &place(&at), asked, None).unwrap().unwrap().version, tool.version, "{asked}");
+        assert_eq!(crate::resolved(&ALONE, &place(&at), asked, None).unwrap().0.unwrap().version, tool.version, "{asked}");
     }
     for asked in ["tool-1.0.2-1", "tool@1.0.2-1", "tool 1.0.2-1", &format!("tool@{}", tool.version)] {
         assert!(tool.matches(asked), "{asked}");

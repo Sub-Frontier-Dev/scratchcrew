@@ -20,9 +20,10 @@ use anyhow::{Context, Result, bail};
 
 use self::project::{LOCK, Project, Runtime};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
+use self::site::Published;
 use self::version::Dependency;
 use super::exact::{Exact, has_content};
-use super::{Place, Provider, files, is_word, origin, tool};
+use super::{Place, Provider, add_unlisted, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua {
@@ -215,6 +216,10 @@ impl Provider for Lua {
         "lua"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("luarocks")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]
     }
@@ -239,7 +244,17 @@ impl Provider for Lua {
                 known.direct |= library.direct;
             }
         }
-        Ok([standard(&projects, at)?].into_iter().chain(unknown).chain(found.into_values()).collect())
+        if at.build_in.is_some()
+            && !found.is_empty()
+            && let Err(e) = Published::now(at)
+        {
+            eprintln!("cannot tell which rocks are public: {e:#}");
+        }
+        let published = Published::kept(at);
+        let rocks = found.into_values().map(|library| Library { public: published.has(&library.name, Some(plain(&library.version))), ..library });
+        let mut found: Vec<Library> = [standard(&projects, at)?].into_iter().chain(unknown).chain(rocks).collect();
+        add_unlisted(self, &mut found, own);
+        Ok(found)
     }
 
     /// The rocks that the direct rocks need, one level, as far as they are installed too.
@@ -279,8 +294,9 @@ impl Provider for Lua {
         Ok(origin::of(spec.code.as_deref(), [spec.homepage.as_deref(), None]))
     }
 
+    /// The whole list of the server answers, so that it learns no name.
     fn is_public(&self, ecosystem: &str, name: &str, version: &str) -> Result<bool> {
-        Ok(ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && site::has(&name.to_lowercase(), plain(version))?)
+        Ok(ecosystem == "luarocks" && is_name(name) && is_version(plain(version)) && Published::once()?.has(&name.to_lowercase(), Some(plain(version))))
     }
 
     /// The installed rock, else the source rock of luarocks.org. The name is `name` or `user/name`.
@@ -311,10 +327,21 @@ impl Provider for Lua {
                 return Ok(Some(library));
             }
         }
+        // The list of the server can say that a rock of the project is public.
+        let published = at.is_private.then(|| Published::now(at).with_context(|| format!("nothing says that {name} {} is public", asked.unwrap_or_default()))).transpose()?;
+        if published.as_ref().is_some_and(|published| !published.has(&name, None)) {
+            at.may_ask(&name)?;
+        }
         // A rock can have a mark on the server too: its code can come from the address in its rockspec, and a
         // version in development moves on. So `resolved` compares the mark with what the server gives.
         let lua = projects.iter().find_map(Project::runtime).map(|runtime| runtime.lua);
-        let served = site::version(&name, wanted.as_deref(), &needed, lua.as_deref()).and_then(|version| site::get(at, &name, &version));
+        let served = site::version(&name, wanted.as_deref(), &needed, lua.as_deref()).and_then(|version| {
+            // The project can have a rock of its own under the name of a public one.
+            if published.is_some_and(|published| !published.has(&name, Some(&version))) {
+                bail!("luarocks.org has no {name} {version}");
+            }
+            site::get(at, &name, &version)
+        });
         match asked {
             Some(asked) => served.with_context(|| format!("no rock that is installed here is {name} {asked}")).map(Some),
             None => served.map(Some),

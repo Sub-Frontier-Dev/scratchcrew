@@ -6,6 +6,19 @@ import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.jvm.JvmLibrary
 import org.gradle.language.base.artifact.SourcesArtifact
 
+// The addresses of the repositories by their names. A flat folder or another kind has none. Gradle copies a
+// repository of the plugins into the build file under a longer name, and the original counts.
+def places = { containers ->
+    def found = [:].withDefault { [] }
+    containers.each { container ->
+        container.findAll { !it.name.startsWith("__plugin_repository__") }.each {
+            def urls = it.hasProperty("url") ? [it.url] + (it.hasProperty("artifactUrls") ? it.artifactUrls : []) : [""]
+            found[it.name].addAll(urls.collect { url -> url == null ? "" : url.toString() })
+        }
+    }
+    found
+}
+
 allprojects { project ->
     project.tasks.register("scratchcrewSources") {
         doLast {
@@ -19,6 +32,16 @@ allprojects { project ->
                     System.err.println("scratchcrew: cannot find the JDK of ${project.path}: ${e.message}")
                 }
             }
+            def repositories = ["": [""]]
+            try {
+                def settings = project.gradle.settings
+                def containers = [project.repositories, project.buildscript.repositories, settings.buildscript.repositories, settings.pluginManagement.repositories]
+                if (settings.hasProperty("dependencyResolutionManagement")) containers.add(settings.dependencyResolutionManagement.repositories)
+                repositories = places(containers)
+            } catch (Exception e) {
+                System.err.println("scratchcrew: cannot read the repositories of ${project.path}: ${e.message}")
+            }
+            repositories.values().flatten().each { println("SCRATCHCREW-REPOSITORY\t" + it) }
             def all = new LinkedHashSet()
             def direct = new HashSet()
             def binaries = [:]
@@ -29,7 +52,16 @@ allprojects { project ->
             wanted.each { conf ->
                 try {
                     def result = conf.incoming.resolutionResult
-                    result.allComponents.each { if (it.id instanceof ModuleComponentIdentifier) all.add(it.id) }
+                    result.allComponents.each {
+                        if (!(it.id instanceof ModuleComponentIdentifier)) return
+                        all.add(it.id)
+                        // Gradle has no public call for the repository of a library.
+                        def from = it.hasProperty("repositoryName") ? it.repositoryName : null
+                        def id = it.id
+                        (repositories.containsKey(from) ? repositories[from] : [""]).each { url ->
+                            println(["SCRATCHCREW-FROM", id.group, id.module, id.version, url].join("\t"))
+                        }
+                    }
                     result.root.dependencies.each {
                         if (it instanceof ResolvedDependencyResult && it.selected.id instanceof ModuleComponentIdentifier) direct.add(it.selected.id)
                     }
@@ -65,7 +97,7 @@ allprojects { project ->
                     .withArtifacts(org.gradle.maven.MavenModule, org.gradle.maven.MavenPomArtifact).execute()
                 poms.resolvedComponents.each { component ->
                     component.getArtifacts(org.gradle.maven.MavenPomArtifact).each {
-                        if (it instanceof ResolvedArtifactResult) println(["SCRATCHCREW-POM", it.file.absolutePath].join("\t"))
+                        if (it instanceof ResolvedArtifactResult) println(["SCRATCHCREW-POM", it.file.absolutePath, component.id.group, component.id.module, component.id.version].join("\t"))
                     }
                 }
             }

@@ -1,6 +1,7 @@
 //! Gems from a gem server: what it says about one version, and the files of the gem. A gem is a tar
 //! file with the archive `data.tar.gz` of its files, so it unpacks in two steps.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -35,6 +36,35 @@ fn ask(server: &Address, name: &str, version: Option<&str>) -> Result<Option<Rel
     let Some((number, platform)) = version.split_once('-') else { return registry::json(&server.at(format!("api/v2/rubygems/{name}/versions/{version}.json"))) };
     let release: Option<Release> = registry::json(&server.at(format!("api/v2/rubygems/{name}/versions/{number}.json?platform={platform}")))?;
     Ok(release.filter(|release| release.platform == platform).map(|release| Release { version: version.into(), ..release }))
+}
+
+/// The names of all gems of rubygems.org. With a mirror in the settings of the user, Bundler writes rubygems.org
+/// into the lock file and into its own cache also for a gem that only the mirror has. So only this list proves
+/// that a gem is public.
+pub(super) struct Published(BTreeSet<String>);
+
+impl Published {
+    /// From the server. See [`registry::whole_list`].
+    pub(super) fn now(at: &Place) -> Result<Published> {
+        Ok(Published::read(&registry::whole_list(&server().at("names"), &Published::place(at))?))
+    }
+
+    pub(super) fn kept(at: &Place) -> Published {
+        Published::read(&registry::kept_list(&Published::place(at)))
+    }
+
+    fn place(at: &Place) -> PathBuf {
+        at.cache.join("rubygems/names")
+    }
+
+    /// One name on each line, after a line with `---`.
+    fn read(list: &[u8]) -> Published {
+        Published(String::from_utf8_lossy(list).lines().skip_while(|line| *line != "---").skip(1).map(String::from).collect())
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.0.contains(name)
+    }
 }
 
 /// Where the files of a gem lie that a server gave, and beside them what the server said about it.

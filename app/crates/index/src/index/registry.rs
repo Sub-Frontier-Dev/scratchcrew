@@ -8,8 +8,8 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use super::asked::Unknown;
-use super::provider::{self, Library, Origin, Program};
-use super::{Entry, Indexer, entry_of, has_sources, short};
+use super::provider::{self, Library, Origin, Program, folded, is_name_of};
+use super::{Entry, Indexer, entry_of, has_sources, short, unlisted};
 
 impl Indexer {
     /// A library that the build does not use, or has without its sources, can come from its
@@ -26,8 +26,8 @@ impl Indexer {
         let mut fetched: Vec<BTreeSet<String>> = vec![BTreeSet::new(); wanted.len()];
         let mut registry: Vec<Option<String>> = vec![None; wanted.len()];
         for ((name, fetched), registry) in wanted.iter().zip(&mut fetched).zip(&mut registry) {
-            let listed = libraries.iter().filter(|l| l.manages.is_empty() && l.matches(name)).count();
-            if libraries.iter().any(|l| l.manages.is_empty() && l.matches(name) && has_sources(l)) {
+            let listed = libraries.iter().filter(|l| l.is_library() && l.matches(name)).count();
+            if libraries.iter().any(|l| l.is_library() && l.matches(name) && has_sources(l)) {
                 continue;
             }
             match self.ask_registries(tree, libraries, name, only).await {
@@ -49,9 +49,22 @@ impl Indexer {
         Ok((fetched, registry))
     }
 
-    /// The providers of the languages of a repository, or all for one without libraries.
-    pub fn providers_for(&self, libraries: &[Library]) -> Vec<Program> {
-        let all = self.providers.find();
+    /// The providers to ask about a library. A library of the repository that is not known to be public
+    /// goes only to its own provider, as each other one could ask its registry for the name. Else these are
+    /// the providers of the languages of the repository, or all for one without libraries. With an `ecosystem`,
+    /// only a provider that can have its libraries counts.
+    pub fn providers_for(&self, libraries: &[Library], name: &str, ecosystem: Option<&str>) -> Vec<Program> {
+        let mut all = self.providers.find();
+        all.retain(|program| ecosystem.is_none_or(|ecosystem| program.can_have(ecosystem)));
+        let mut meant = provider::meant(libraries, name);
+        meant.retain(|library| ecosystem.is_none_or(|ecosystem| ecosystem == library.ecosystem));
+        if meant.iter().any(|library| !library.public) {
+            all.retain(|program| meant.iter().any(|library| library.provider.as_ref() == Some(program)));
+            return all;
+        }
+        if ecosystem.is_some() {
+            return all;
+        }
         let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
         if used.is_empty() { all } else { used }
     }
@@ -68,7 +81,7 @@ impl Indexer {
         }
         let asked = match only {
             Some(only) => self.providers.find().into_iter().filter(|p| p.name() == only).collect(),
-            None => self.providers_for(libraries),
+            None => self.providers_for(libraries, name, None),
         };
         if asked.is_empty() {
             bail!("no provider is named {}", only.unwrap_or_default());
@@ -108,17 +121,15 @@ pub(super) fn absent(managed: &BTreeSet<String>, name: &str) -> String {
     }
 }
 
-/// A name as two registries or two files of one project can write it.
-fn folded(name: &str) -> String {
-    name.to_lowercase().replace(['_', '.'], "-")
-}
-
 /// Whether a library that the project has came from the public registry of its language, as far as its
-/// lists say so. None if the project does not have it. One entry of unknown source is enough for a no.
-fn used_from_public(entries: &[Entry], library: &Origin) -> Option<bool> {
+/// lists say so. None if the project does not have it. One entry of unknown source is enough for a no, and
+/// an unlisted name is one.
+fn used_from_public(entries: &[Entry], unlisted: &BTreeSet<String>, library: &Origin) -> Option<bool> {
     let same = |entry: &&Entry| !entry.resolved && entry.ecosystem == library.ecosystem && folded(&entry.name) == folded(&library.name);
     let mut used = entries.iter().filter(same).peekable();
-    used.peek()?;
+    if used.peek().is_none() {
+        return unlisted.iter().any(|name| is_name_of(&library.name, name)).then_some(false);
+    }
     Some(used.all(|entry| entry.public))
 }
 
@@ -128,8 +139,8 @@ impl Indexer {
     /// learn the name of an internal package. The caller names any other library itself, so a registry
     /// may learn it.
     pub async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
-        let Some(entries) = self.entries_now(tree).await else { return false };
-        if let Some(is_public) = used_from_public(&entries, library) {
+        let Some((entries, unlisted)) = self.entries_now(tree).await else { return false };
+        if let Some(is_public) = used_from_public(&entries, &unlisted, library) {
             return is_public;
         }
         for program in self.providers.find() {
@@ -141,20 +152,21 @@ impl Indexer {
         false
     }
 
-    /// The libraries of the project as its build files are now. None if a provider fails, as its libraries
-    /// are not known then.
-    async fn entries_now(&self, tree: &Path) -> Option<Vec<Entry>> {
+    /// The libraries of the project as its build files are now, and the unlisted names. None if a provider
+    /// fails, as its libraries are not known then.
+    async fn entries_now(&self, tree: &Path) -> Option<(Vec<Entry>, BTreeSet<String>)> {
         let key = self.list_key(tree).await;
         if let Some(catalog) = self.catalog(tree).filter(|catalog| key.is_some() && catalog.build_files == key && catalog.problems.is_empty()) {
-            return Some(catalog.libraries);
+            return Some((catalog.libraries, catalog.unlisted));
         }
         let (libraries, problems) = self.libraries(tree, None).await;
-        problems.is_empty().then(|| libraries.iter().map(entry_of).collect())
+        problems.is_empty().then(|| (libraries.iter().map(entry_of).collect(), unlisted(&libraries)))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::provider::{BuiltIn, Providers};
     use super::*;
 
     #[test]
@@ -162,11 +174,49 @@ mod tests {
         let entry = |name: &str, public: bool| Entry { ecosystem: "x".into(), name: name.into(), public, ..Default::default() };
         let resolved = Entry { resolved: true, ..entry("asked", false) };
         let entries = [entry("open", true), entry("Corp_Secret", false), entry("twice", true), entry("twice", false), resolved];
-        for (ecosystem, name, public) in
-            [("x", "open", Some(true)), ("x", "corp-secret", Some(false)), ("x", "twice", Some(false)), ("y", "open", None), ("x", "asked", None), ("x", "other", None)]
-        {
+        for (ecosystem, name, public) in [
+            ("x", "open", Some(true)),
+            ("x", "corp-secret", Some(false)),
+            ("x", "twice", Some(false)),
+            ("y", "open", None),
+            ("x", "asked", None),
+            ("x", "other", None),
+            ("x", "other.secret", Some(false)),
+        ] {
             let library = Origin { ecosystem: ecosystem.into(), name: name.into(), ..Default::default() };
-            assert_eq!(used_from_public(&entries, &library), public, "{ecosystem} {name}");
+            assert_eq!(used_from_public(&entries, &["Other-Secret".to_string()].into(), &library), public, "{ecosystem} {name}");
+        }
+    }
+
+    /// Each provider asks the registry of its own language, so the name of a private library must not reach the
+    /// provider of another one.
+    #[test]
+    fn a_library_that_is_not_known_to_be_public_goes_only_to_its_own_provider() {
+        let built_in = |name, registry| BuiltIn { name, build_files: &[], not_in: &[], installs: None, names_uses: false, registry: Some(registry) };
+        let (node, python) = (built_in("node", "npm"), built_in("python", "python"));
+        let providers = Providers { built_in: vec![node, python], folders: Vec::new() };
+        let indexer = Indexer { providers, ..Indexer::plain("tool".into(), "cache".into()) };
+        let library = |provider, name: &str, public| Library { ecosystem: "x".into(), name: name.into(), public, provider: Some(Program::BuiltIn(provider)), ..Default::default() };
+        let libraries = [
+            Library { ecosystem: "npm".into(), unlisted: vec!["@corp/hidden".into()], ..library(node, "corp-secret", false) },
+            library(node, "open", true),
+            library(python, "other", true),
+        ];
+        for (asked, ecosystem, names) in [
+            ("corp-secret", None, &["node"][..]),
+            ("Corp_Secret==2.0", None, &["node"]),
+            ("corp-secret/part", None, &["node"]),
+            ("@corp/hidden", None, &["node"]),
+            ("hidden@1.0", None, &["node"]),
+            ("corp-secret", Some("npm"), &["node"]),
+            ("corp-secret", Some("python"), &["python"]),
+            ("open", None, &["node", "python"]),
+            ("unused", None, &["node", "python"]),
+            ("unused", Some("python"), &["python"]),
+        ] {
+            let found = indexer.providers_for(&libraries, asked, ecosystem);
+            let expected: Vec<Program> = [node, python].into_iter().filter(|p| names.contains(&p.name)).map(Program::BuiltIn).collect();
+            assert_eq!(found, expected, "{asked} {ecosystem:?}");
         }
     }
 }

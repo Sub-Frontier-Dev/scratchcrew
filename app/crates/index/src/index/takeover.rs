@@ -522,6 +522,7 @@ impl Indexer {
             libraries,
             problems: list.problems,
             managed: list.managed,
+            unlisted: list.unlisted,
             build_files: list.build_files,
             made_from: list.made_from,
             rules: list.rules,

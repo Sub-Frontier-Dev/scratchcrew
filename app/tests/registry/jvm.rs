@@ -60,15 +60,13 @@ fn jvm_gets_sources_from_a_maven_repository() {
     assert!(!absent.ok && absent.lines.is_empty(), "no other version takes its place");
 
     // A short name and its version come from a platform of the last build.
-    cache.file("state/resolved.json", r#"{"libraries": [], "managed": ["io.demo:demo-deployment:3.1"]}"#);
+    cache.file(
+        "state/resolved.json",
+        r#"{"libraries": [], "managed": ["io.demo:demo-deployment:3.1"], "public_managed": [{"group": "io.demo", "artifact": "demo-deployment", "version": "3.1"}]}"#,
+    );
     repository.zip("io/demo/demo-deployment/3.1/demo-deployment-3.1-sources.jar", &[("D.java", "class D {}")]);
     let answer = resolve("jvm", &tree, &cache, &["demo-deployment"], &environment);
     assert_eq!((answer.one()["name"].as_str(), answer.one()["version"].as_str()), (Some("io.demo.demo-deployment"), Some("3.1")));
-
-    // A version catalog of a Gradle build names libraries and plugins with versions.
-    tree.file("settings.gradle.kts", "");
-    tree.file("gradle/libs.versions.toml", "[versions]\ndemo = \"1.0\"\n[libraries]\ncore = { module = \"io.demo:demo-core\", version.ref = \"demo\" }\n[plugins]\ndemo = { id = \"io.demo.gradle\", version = \"4.2\" }\n");
-    assert_eq!(resolve("jvm", &tree, &cache, &["demo-core"], &environment).one()["version"], "1.0");
 
     // A Gradle plugin id leads through its marker to the library with the code.
     repository.file("io/demo/gradle/io.demo.gradle.gradle.plugin/maven-metadata.xml", "<metadata><versioning><versions><version>9.9</version></versions></versioning></metadata>");
@@ -77,7 +75,15 @@ fn jvm_gets_sources_from_a_maven_repository() {
         "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><dependencies><dependency><groupId>io.demo</groupId><artifactId>demo-plugin</artifactId><version>4.2</version></dependency></dependencies></project>",
     );
     repository.zip("io/demo/demo-plugin/4.2/demo-plugin-4.2-sources.jar", &[("P.kt", "class P")]);
-    assert_eq!(resolve("jvm", &tree, &cache, &["io.demo.gradle"], &environment).one()["name"], "io.demo.demo-plugin");
+    assert_eq!(resolve("jvm", &tree, &cache, &["io.demo.gradle@4.2"], &environment).one()["name"], "io.demo.demo-plugin");
+    // The names of a version catalog are private until a build says that each of its repositories is public.
+    let project = Folder::new("scratchcrew-registry");
+    project.file("settings.gradle.kts", "");
+    project.file("gradle/libs.versions.toml", "[libraries]\ncore = \"io.demo:demo-core:1.0\"\n[plugins]\ndemo = { id = \"io.demo.gradle\", version = \"4.2\" }\n");
+    for name in ["demo-core", "io.demo:demo-core", "io.demo.gradle"] {
+        let refused = resolve("jvm", &project, &Folder::new("scratchcrew-registry"), &[name], &environment);
+        assert!(!refused.ok && !refused.errors.contains(&repository.url()), "{name}: {}", refused.errors);
+    }
 
     // Without a sources archive: signatures from the compiled code, also of an Android
     // library.
@@ -108,7 +114,7 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
     let (tree, cache, repository, jars) =
         (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
     let sources = jars.zip("s.jar", &[("io/q/X.java", "class X {}")]).display().to_string();
-    let library = |group: &str, artifact: &str, direct: bool| serde_json::json!({"group": group, "artifact": artifact, "version": "1.0", "direct": direct, "sources": sources, "binary": sources});
+    let library = |group: &str, artifact: &str, direct: bool| serde_json::json!({"group": group, "artifact": artifact, "version": "1.0", "direct": direct, "public": true, "sources": sources, "binary": sources});
     let built = [
         library("io.q", "q-ext", true),
         library("io.q", "q-ext-spi", false),
@@ -144,7 +150,7 @@ fn jvm_finds_the_other_modules_and_the_used_libraries_of_a_direct_library() {
 /// A build of `tree` with one direct library, io.q:q-ext, in the folder `state` of the cache.
 fn one_direct_library(cache: &Folder, tree: &Folder) {
     let jar = cache.zip("s.jar", &[("io/q/X.java", "class X {}")]);
-    let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "sources": jar, "binary": jar});
+    let built = serde_json::json!({"group": "io.q", "artifact": "q-ext", "version": "1.0", "direct": true, "public": true, "sources": jar, "binary": jar});
     cache.file("state/resolved.json", &serde_json::json!({"tree": tree.0, "libraries": [built], "managed": []}).to_string());
 }
 

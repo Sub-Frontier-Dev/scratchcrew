@@ -91,6 +91,25 @@ fn a_release_of_crates_io_comes_from_no_folder_of_another_registry() {
     }
 }
 
+/// The settings of the user can put another registry in the place of crates.io, and `Cargo.lock` still names
+/// crates.io. The index of a registry has the checksum of each of its crates.
+#[test]
+fn a_crate_is_public_if_the_index_of_crates_io_has_its_checksum() {
+    let index = |registry: &str| format!("registry/index/{registry}/.cache/3/l/lib");
+    for (why, file, text, is_public) in [
+        ("no index", "other".to_string(), "", false),
+        ("crates.io", index("index.crates.io-1"), OURS, true),
+        ("a registry in the place of crates.io", index("mirror.example-1"), OURS, false),
+        ("a public crate of the same name", index("index.crates.io-1"), COMMIT, false),
+    ] {
+        let (cargo, tree) = (folder(), locked(CRATES_IO, OURS));
+        cargo.file(&file, &format!("\u{1}1.0.0\0{{\"name\":\"lib\",\"vers\":\"1.0.0\",\"cksum\":\"{text}\"}}\0"));
+        let list = call(&tree, &cargo, &["list"]);
+        let library = list.iter().find(|l| l["name"] == "lib").unwrap();
+        assert_eq!((&library["version"], library["public"] == true), (&"1.0.0".into(), is_public), "{why}");
+    }
+}
+
 #[test]
 fn a_registry_without_a_checksum_in_the_lock_file_gives_a_crate_of_its_work_tree() {
     let cargo = folder();

@@ -3,23 +3,26 @@
 //! (`build.rs`), also those that lie in the image of the build.
 
 mod build;
+mod caches;
 mod installed;
 mod locks;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
+use regex::Regex;
 use serde::Deserialize;
 use toml::{Table, Value};
 
 use self::build::Seen;
 use self::installed::Package;
 use self::locks::{LOCKS, Project};
-use super::exact::{Exact, is_meant, only_release};
+use super::exact::{Exact, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, at_version, build_image, files, is_word, origin, set, strings};
+use super::{Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, set, strings};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -112,6 +115,44 @@ fn named(manifests: &[PathBuf]) -> Result<BTreeSet<String>> {
         }
     }
     Ok(names)
+}
+
+/// The names of a `Pipfile` and in the lists of requirements of a `setup.py` and a `setup.cfg`, which can be
+/// a program.
+fn also_named(tree: &Path) -> Result<BTreeSet<String>> {
+    static LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)requires?\s*=\s*([\[{(].*?[\]})]|(?:[^\n]*\n)(?:[ \t]+[^\n]*\n?)*)").expect("the pattern is valid"));
+    let mut names = BTreeSet::new();
+    for path in files::find(tree, &SKIP, files::DEPTH, &|n| ["Pipfile", "setup.py", "setup.cfg"].contains(&n))? {
+        if files::name(&path) == "Pipfile" {
+            let table = files::toml(&path);
+            names.extend(["packages", "dev-packages"].iter().filter_map(|key| table.get(*key)?.as_table()).flat_map(Table::keys).map(|name| plain(name)));
+            continue;
+        }
+        let text = files::text(&path)?;
+        names.extend(LISTS.captures_iter(&text).flat_map(|list| list.get(1)).flat_map(|list| list.as_str().split(['"', '\'', '\n', ','])).filter_map(required_name));
+    }
+    Ok(names)
+}
+
+/// The names of the project that `list` does not have, without those that a lock file has from PyPI.
+fn unlisted(tree: &Path, named: BTreeSet<String>) -> Result<Vec<String>> {
+    let project = Project::of(tree)?;
+    let mut names = named;
+    for manifest in files::find(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml")?.iter().map(|path| files::toml(path)) {
+        let of_poetry = || manifest.get("tool")?.get("poetry")?.get("name");
+        let own = [manifest.get("project").and_then(|project| project.get("name")), of_poetry()];
+        names.extend(own.into_iter().flatten().filter_map(Value::as_str).map(plain));
+    }
+    names.extend(also_named(tree)?);
+    let in_lock: BTreeSet<String> = project.names().collect();
+    let mut private: Vec<String> = in_lock.iter().filter(|name| !project.is_release(name)).cloned().collect();
+    for name in names.difference(&in_lock) {
+        // A file of requirements can pin the version, and no index is in it.
+        if !locked(tree, name)?.is_some_and(|version| caches::show_release(name, &version)) {
+            private.push(name.clone());
+        }
+    }
+    Ok(private)
 }
 
 /// The virtual environment of the project.
@@ -274,6 +315,14 @@ impl Provider for Python {
         "python"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("python")
+    }
+
+    fn caches(&self) -> Result<Vec<PathBuf>> {
+        Ok(caches::folders())
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt", "uv.lock", "poetry.lock", "pylock.toml", "Pipfile", "Pipfile.lock"]
     }
@@ -284,13 +333,22 @@ impl Provider for Python {
             return Ok(Vec::new());
         }
         let wanted = named(&manifests)?;
-        let Some(environment) = Environment::of(&at.tree) else { return from_build(at, &wanted) };
-        let Some(lib) = &environment.lib else { return Ok(Vec::new()) };
+        let Some(environment) = Environment::of(&at.tree) else {
+            let mut found = from_build(at, &wanted)?;
+            add_unlisted(self, &mut found, unlisted(&at.tree, wanted)?);
+            return Ok(found);
+        };
+        let Some(lib) = &environment.lib else {
+            let mut found = Vec::new();
+            add_unlisted(self, &mut found, unlisted(&at.tree, wanted)?);
+            return Ok(found);
+        };
         let seen = Seen::here(&at.tree, installed::installed(&lib.join("site-packages"), &Project::of(&at.tree)?));
         let mut found = vec![environment.standard_library(lib)?];
         for package in seen.packages.iter().filter(|package| !package.own) {
             found.push(seen.library(&at.tree, package, wanted.contains(&package.name))?);
         }
+        add_unlisted(self, &mut found, unlisted(&at.tree, wanted)?);
         Ok(found)
     }
 
@@ -320,6 +378,7 @@ impl Provider for Python {
             // A package without metadata does not say where it comes from.
             Some(package) => package.about.urls(),
             None if library.standard || library.source.is_none() => Vec::new(),
+            None if at.is_private => Vec::new(),
             None => about(&library.name, Some(&library.version))?.1.map(|a| a.info.addresses()).unwrap_or_default(),
         };
         let named = |names: &[&str]| names.iter().find_map(|name| urls.iter().find(|(label, _)| label == name)).map(|(_, url)| url.as_str());
@@ -355,8 +414,12 @@ impl Provider for Python {
             if let Some(package) = seen.packages.iter().find(|p| means(p) && version.is_none_or(|v| is_meant(v, &p.exact.version, |one, other| one == other))) {
                 return Ok(Some(seen.library(&at.tree, package, false)?));
             }
+            // The name of a module of a private package is as private as its own.
+            if seen.packages.iter().any(|p| means(p) && !p.exact.public) {
+                may_ask_registry(&Place { is_private: true, ..at.clone() }, name, version)?;
+            }
         }
-        only_release(name, version)?;
+        may_ask_registry(at, name, version)?;
         if version.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }

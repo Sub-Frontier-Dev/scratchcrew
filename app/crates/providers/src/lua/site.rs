@@ -43,8 +43,42 @@ fn address(name: &str, version: &str, ending: &str) -> Address {
     folder.at(format!("{short}-{version}{ending}"))
 }
 
-pub(super) fn has(name: &str, version: &str) -> Result<bool> {
-    Ok(registry::get(&address(name, version, ROCKSPEC))?.is_some())
+/// The rocks of luarocks.org. Its whole list is one small file, so a look into it tells the server no name.
+pub(super) struct Published(BTreeMap<String, BTreeMap<String, IgnoredAny>>);
+
+impl Published {
+    /// From the server. See [`registry::whole_list`].
+    pub(super) fn now(at: &Place) -> Result<Published> {
+        Ok(Published::read(&registry::whole_list(&Published::address(), &Published::place(at))?))
+    }
+
+    pub(super) fn kept(at: &Place) -> Published {
+        Published::read(&registry::kept_list(&Published::place(at)))
+    }
+
+    /// From the server, for a call that knows no folder to keep it in.
+    pub(super) fn once() -> Result<Published> {
+        Ok(Published::read(&registry::get(&Published::address())?.unwrap_or_default()))
+    }
+
+    fn address() -> Address {
+        folder("").0.at("manifest.json")
+    }
+
+    fn place(at: &Place) -> PathBuf {
+        at.cache.join("luarocks/manifest.json")
+    }
+
+    /// A list that cannot be read has no rock.
+    fn read(list: &[u8]) -> Published {
+        Published(serde_json::from_slice::<Manifest>(list).map(|manifest| manifest.repository).unwrap_or_default())
+    }
+
+    /// True if the server has a rock, in the version if one is given. The rock of a user has a list of its own, and to ask for that
+    /// one tells the name of the user.
+    pub(super) fn has(&self, name: &str, version: Option<&str>) -> bool {
+        self.0.get(name).is_some_and(|versions| version.is_none_or(|version| versions.keys().any(|known| known == version || split_revision(known).0 == version)))
+    }
 }
 
 /// The version of a rock on the server: the newest one that fits. `wanted` can lack the revision, and

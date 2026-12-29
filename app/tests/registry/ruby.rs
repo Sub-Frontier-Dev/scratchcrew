@@ -12,9 +12,12 @@ fn without_ruby<'a>(address: &'a str, home: &'a Folder, tree: &'a Folder) -> [(&
     [("SCRATCHCREW_RUBYGEMS_URL", address), ("HOME", home), ruby, ("GEM_HOME", ""), ("GEM_PATH", ""), ("SCRATCHCREW_BUILD_IN", build_in)]
 }
 
-/// Puts a gem on the server, and gives what the server says about it.
+/// Puts a gem on the server and its name into the list of all gems, and gives what the server says about it.
 fn gem(registry: &Folder, full: &str, version: &str, platform: &str, entries: &[(&str, &str)]) -> Value {
     let sha = scratchcrew_testing::gem(&registry.0.join(format!("gems/{full}.gem")), entries).unwrap();
+    let (name, list) = (full.split_once(&format!("-{version}")).unwrap().0, registry.0.join("names"));
+    let names = std::fs::read_to_string(&list).unwrap_or("---\n".into());
+    std::fs::write(&list, format!("{names}{name}\n")).unwrap();
     serde_json::json!({"version": version, "platform": platform, "sha": sha, "gem_uri": "https://elsewhere.example/x.gem", "source_code_uri": "https://github.com/shop/demo/tree/v2", "homepage_uri": null})
 }
 

@@ -18,9 +18,9 @@ use serde::Deserialize;
 use self::code::Code;
 use self::manifest::{Manifest, VENDORED};
 use self::modules::Modules;
-use super::exact::{only_release, released};
+use super::exact::{may_ask_registry, released};
 use super::registry::Address;
-use super::{Place, Provider, files, is_word, origin, registry, set, strings, tool};
+use super::{Place, Provider, add_unlisted, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Go;
@@ -241,6 +241,10 @@ impl Provider for Go {
         "go"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("go")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["go.mod", "go.sum", "go.work", "go.work.sum", VENDORED]
     }
@@ -280,6 +284,7 @@ impl Provider for Go {
         libraries.sort_by(|one, other| (&one.name, &one.version).cmp(&(&other.name, &other.version)));
         libraries.dedup_by(|one, other| (&one.name, &one.version) == (&other.name, &other.version));
         found.extend(libraries);
+        add_unlisted(self, &mut found, modules.unlisted().chain(manifests.into_iter().filter_map(|manifest| manifest.module)));
         Ok(found)
     }
 
@@ -350,7 +355,7 @@ impl Provider for Go {
         if let Some(library) = modules.meant(at, path, asked)? {
             return Ok(Some(library));
         }
-        only_release(path, asked)?;
+        may_ask_registry(at, path, asked)?;
         let (path, version) = asked.map_or_else(|| summed(path, &modules.sums), |version| (path.to_string(), Some(version.to_string())));
         let base = proxy();
         // The proxy has most of the candidates not, and it answers some of them with an error.

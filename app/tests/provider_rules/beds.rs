@@ -1,6 +1,7 @@
 //! Small projects for each provider, with the files that the tools of its language write. Each has a library
 //! with a mark, and the other kinds that this provider tells apart: a release, one that is not there, and one that
-//! only another library needs.
+//! only another library needs. If only the settings of the user can name the registry, `release` has a proof that
+//! it is public, and `deep` has none.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -10,9 +11,10 @@ use serde_json::{Value, json};
 
 const CRATES: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const SUM: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// The addresses of the registries. A test asks none on the web.
-const REGISTRIES: [&str; 8] = [
+pub(crate) const REGISTRIES: [&str; 8] = [
     "SCRATCHCREW_NPM_REGISTRY",
     "SCRATCHCREW_PYPI_URL",
     "SCRATCHCREW_CRATES_INDEX",
@@ -44,7 +46,7 @@ impl Bed {
         Bed { tree, home, environment, name, with_version }
     }
 
-    fn with(mut self, variable: &'static str, value: impl Into<PathBuf>) -> Bed {
+    pub(crate) fn with(mut self, variable: &'static str, value: impl Into<PathBuf>) -> Bed {
         self.environment.push((variable, value.into()));
         self
     }
@@ -75,6 +77,22 @@ fn node() -> Bed {
     bed
 }
 
+/// pnpm names no registry in its files, but it keeps what each registry said.
+fn node_with_pnpm() -> Bed {
+    let bed = Bed::new("lib", |version| format!("lib@{version}"));
+    let lock = "lockfileVersion: '9.0'\n\npackages:\n\n  lib@file:lib.tgz:\n    resolution: {integrity: sha512-bGli, tarball: file:lib.tgz}\n    version: 1.0.0\n\n  release@2.0.0:\n    resolution: {integrity: sha512-cmVs}\n\n  deep@3.0.0:\n    resolution: {integrity: sha512-ZGVl}\n";
+    bed.tree.file("package.json", r#"{"dependencies": {"lib": "file:lib.tgz", "release": "2", "deep": "3"}}"#);
+    bed.tree.file("pnpm-lock.yaml", lock);
+    bed.tree.file("node_modules/.pnpm/lock.yaml", lock);
+    bed.tree.file("node_modules/.modules.yaml", "layoutVersion: 5\n");
+    for (name, version) in [("lib", "1.0.0"), ("release", "2.0.0"), ("deep", "3.0.0")] {
+        bed.tree.file(&format!("node_modules/{name}/package.json"), &json!({"name": name, "version": version}).to_string());
+    }
+    let said = json!({"name": "release", "versions": {"2.0.0": {"dist": {"integrity": "sha512-cmVs"}}}});
+    bed.home.file(".cache/pnpm/v12/metadata/https%3A+registry.npmjs.org/release.jsonl", &said.to_string());
+    bed
+}
+
 fn python() -> Bed {
     let bed = Bed::new("lib", |version| format!("lib=={version}"));
     bed.tree.file("requirements.txt", "lib\nrelease\nabsent\n");
@@ -90,6 +108,7 @@ fn python() -> Bed {
         bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/RECORD"), &format!("{name}.py,,\n"));
         bed.tree.file(&format!("{site}/{name}-2.0.0.dist-info/METADATA"), &format!("Name: {name}\nVersion: 2.0.0\n{requires}"));
     }
+    bed.home.file(".cache/uv/wheels-v5/pypi/release/2.0.0-py3-none-any/release.py", "");
     bed
 }
 
@@ -97,8 +116,9 @@ fn rust() -> Bed {
     let bed = Bed::new("lib", |version| format!("lib@{version}"));
     bed.tree.file("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nlib = \"1\"\nrelease = \"2\"\n");
     bed.tree.file("Cargo.lock", &format!(
-        "[[package]]\nname = \"lib\"\nversion = \"1.0.0\"\nsource = \"git+https://z.example/lib?branch=main#{COMMIT}\"\n\n[[package]]\nname = \"release\"\nversion = \"2.0.0\"\nsource = \"{CRATES}\"\ndependencies = [\"deep\"]\n\n[[package]]\nname = \"deep\"\nversion = \"3.0.0\"\nsource = \"{CRATES}\"\n"
+        "[[package]]\nname = \"lib\"\nversion = \"1.0.0\"\nsource = \"git+https://z.example/lib?branch=main#{COMMIT}\"\n\n[[package]]\nname = \"release\"\nversion = \"2.0.0\"\nsource = \"{CRATES}\"\nchecksum = \"{SUM}\"\ndependencies = [\"deep\"]\n\n[[package]]\nname = \"deep\"\nversion = \"3.0.0\"\nsource = \"{CRATES}\"\nchecksum = \"{SUM}\"\n"
     ));
+    bed.home.file("cargo/registry/index/index.crates.io-1/.cache/re/le/release", SUM);
     bed.home.file("cargo/registry/src/index.crates.io-1/release-2.0.0/Cargo.toml", "[package]\nname = \"release\"\n[dependencies]\ndeep = \"3\"\n");
     bed.home.file("cargo/git/checkouts/lib-1/0123456/Cargo.toml", "[package]\nname = \"lib\"\n");
     let cargo = bed.home.join("cargo");
@@ -137,9 +157,9 @@ fn jvm() -> Bed {
     let bed = Bed::new("io.demo.lib", |version| format!("io.demo:lib:{version}"));
     bed.tree.file("settings.gradle", "");
     let sources = bed.home.file("feed/io/demo/lib/1.0.0/lib-1.0.0-sources.jar", "sources");
-    let library = json!({"group": "io.demo", "artifact": "lib", "version": "1.0.0", "direct": true, "sources": sources});
+    let library = json!({"group": "io.demo", "artifact": "lib", "version": "1.0.0", "direct": true, "sources": sources, "binary": sources});
     let cached = bed.home.file("gradle/caches/modules-2/files-2.1/io.demo/release/2.0.0/ab/release-2.0.0-sources.jar", "sources");
-    let release = json!({"group": "io.demo", "artifact": "release", "version": "2.0.0", "direct": true, "sources": cached});
+    let release = json!({"group": "io.demo", "artifact": "release", "version": "2.0.0", "direct": true, "public": true, "sources": cached, "binary": cached});
     let deep = json!({"group": "io.demo", "artifact": "deep", "version": "3.0.0", "direct": false});
     bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep]}).to_string());
     let home = bed.home.0.clone();
@@ -180,6 +200,7 @@ fn ruby() -> Bed {
         bed.home.file(&format!("gems/gems/{gem}/lib/code.rb"), "");
         bed.home.file(&format!("gems/specifications/{gem}.gemspec"), "");
     }
+    bed.home.file("cache/rubygems/names", "---\nrelease\n");
     let gems = bed.home.join("gems");
     bed.with("GEM_HOME", gems).with("GEM_PATH", "").with("SCRATCHCREW_RUBY", "/nonexistent/ruby")
 }
@@ -192,6 +213,7 @@ fn go() -> Bed {
     bed.tree.file("own/go.mod", "module a.org/own\n");
     bed.home.file("modules/b.org/fork@v2.0.0/lib.go", "package lib\n");
     bed.home.file("modules/a.org/release@v2.0.0/go.mod", "module a.org/release\nrequire a.org/deep v3.0.0\n");
+    bed.home.file("modules/cache/download/sumdb/sum.golang.org/lookup/a.org/release@v2.0.0", "");
     let modules = bed.home.join("modules");
     bed.with("GOMODCACHE", modules).with("GOPROXY", "file:///no/such/proxy").with("SCRATCHCREW_GO", "/nonexistent/go")
 }
@@ -229,6 +251,7 @@ fn c() -> Bed {
 pub(crate) fn beds() -> Vec<(&'static str, Bed)> {
     vec![
         ("node", node()),
+        ("node", node_with_pnpm()),
         ("python", python()),
         ("rust", rust()),
         ("dotnet", dotnet()),

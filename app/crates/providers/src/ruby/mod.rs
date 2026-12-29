@@ -12,11 +12,14 @@ mod signatures;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Result, anyhow, bail};
+use regex::Regex;
 
-use super::exact::{Exact, has_content, is_digest, only_release, released};
-use super::{Place, Provider, files, is_word, origin, registry, strings};
+use self::remote::Published;
+use super::exact::{Exact, has_content, is_digest, may_ask_registry, released};
+use super::{Place, Provider, add_unlisted, files, is_word, origin, registry, strings};
 use engine::Engine;
 use gem::Installed;
 use installed::{Choice, Computer, Wanted};
@@ -79,6 +82,21 @@ fn is_unlocked_project(tree: &Path) -> Result<bool> {
     let found = files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
     let has_code = |file: &PathBuf| !files::entries(&file.with_file_name("lib"), |name| name.ends_with(".rb")).is_empty();
     Ok(found.iter().any(|file| !files::name(file).ends_with(".gemspec") || has_code(file)))
+}
+
+/// The gems that the files of a project name, also its own. The files are programs, so the text can name more than the
+/// project uses.
+fn named(tree: &Path) -> Result<Vec<String>> {
+    static NAMES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?:\.name\s*=|\bgem\b|\badd_(?:runtime_|development_)?dependency\b)\s*\(?\s*(?:%q)?["'<(]([\w.-]+)"#).expect("the pattern is valid"));
+    let found = files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
+    let texts = found.iter().map(|path| files::text(path)).collect::<Result<Vec<_>>>()?;
+    Ok(texts.iter().flat_map(|text| NAMES.captures_iter(text)).map(|gem| gem[1].to_string()).collect())
+}
+
+/// The library, which counts as public only if rubygems.org has a gem of its name.
+fn as_published(library: Library, published: &Published) -> Library {
+    Library { public: library.public && published.has(&library.name), ..library }
 }
 
 fn gem_library(name: &str, exact: Exact) -> Library {
@@ -261,13 +279,19 @@ fn bring(at: &Place, all: &mut [Gems]) -> Result<()> {
         return Ok(());
     }
     let mut failed = BTreeMap::new();
+    let published = if all.iter().any(|gems| gems.project.gems().any(|gem| gem.source.is_public())) { Published::now(at) } else { Ok(Published::kept(at)) };
     for gems in all.iter_mut() {
         loop {
             bring_private(at, gems)?;
             for gem in gems.project.gems().filter(|gem| gem.source.is_public() && gems.public_copy(gem).is_none() && (gems.is_direct(gem) || gems.find(gem).is_some())) {
                 let name = format!("{} {}", gem.name, gem.version);
-                if failed.contains_key(&name) {
-                    continue;
+                match &published {
+                    Ok(published) if !published.has(&gem.name) || failed.contains_key(&name) => continue,
+                    Ok(_) => {}
+                    Err(e) => {
+                        failed.insert(name, format!("{e:#}"));
+                        return not_brought(&failed);
+                    }
                 }
                 if let Err(e) = remote::fetch(at, &gem.name, Some(&gem.version)) {
                     failed.insert(name, format!("{e:#}"));
@@ -417,6 +441,10 @@ impl Provider for Ruby {
         "ruby"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some(GEMS)
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["Gemfile", "Gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
     }
@@ -451,7 +479,10 @@ impl Provider for Ruby {
         if at.build_in.is_some() {
             bring(at, &mut gems)?;
         }
-        found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))));
+        let published = Published::kept(at);
+        found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))).map(|library| as_published(library, &published)));
+        let own = gems.iter().flat_map(|gems| gems.project.lock.gems().filter(|gem| gems.project.is_own(gem)).map(|gem| gem.name.clone()));
+        add_unlisted(self, &mut found, named(&at.tree)?.into_iter().chain(own).filter(|name| !published.has(name)));
         Ok(found)
     }
 
@@ -462,6 +493,7 @@ impl Provider for Ruby {
             return Ok(Vec::new());
         }
         let look = Look::at(at, projects)?;
+        let published = Published::kept(at);
         let mut found = Vec::new();
         for gems in look.gems()? {
             let by_name = gems.by_name();
@@ -469,7 +501,7 @@ impl Provider for Ruby {
             for from in gems.direct.iter().filter_map(|name| by_name.get(name.as_str())) {
                 for used in from.uses.iter().filter_map(|name| by_name.get(name.as_str())) {
                     if told.insert(&used.name) {
-                        found.push(Library { near: Some(from.name.clone()), ..gems.library(used) });
+                        found.push(Library { near: Some(from.name.clone()), ..as_published(gems.library(used), &published) });
                     }
                 }
             }
@@ -540,9 +572,14 @@ impl Provider for Ruby {
         }
         let is_locked = locked.is_some();
         let wanted = locked.or_else(|| version.map(|v| released(v).to_string()));
+        let is_private = || Ok::<_, anyhow::Error>(at.is_private && !Published::kept(at).has(name) && !Published::now(at)?.has(name));
+        let from_public = || {
+            may_ask_registry(&Place { is_private: is_private()?, ..at.clone() }, name, version)?;
+            from_server(at, name, wanted.as_deref())
+        };
         let served = match refusal {
             Some(refusal) if !is_locked => Err(refusal),
-            _ => only_release(name, version).and_then(|()| from_server(at, name, wanted.as_deref())),
+            _ => from_public(),
         };
         if served.is_err() && installed.is_some() {
             return Ok(installed);

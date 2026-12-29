@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
+use scratchcrew_sandbox::nuget::is_registry_of;
 use serde::Deserialize;
 use toml::Value;
-use url::Url;
 
 use super::installed::Direct;
-use super::{SKIP, is_requirements, plain};
+use super::{SKIP, caches, is_requirements, plain};
 use crate::exact::{Exact, is_digest};
 use crate::files;
 
@@ -68,12 +68,16 @@ impl Locked {
     }
 
     fn is_release(&self) -> bool {
-        let is_pypi = |address: &str| Url::parse(address).is_ok_and(|url| url.host_str().is_some_and(|host| PYPI.contains(&host)));
+        let is_pypi = |address: &str| is_registry_of(&PYPI, address);
         match (&self.source, &self.index) {
             (Some(source), _) => source.registry.as_ref().or(source.url.as_ref()).is_some_and(|address| is_pypi(address)),
             (None, Some(index)) => is_pypi(index),
-            // Poetry names no addresses, and it leaves out the source only for PyPI.
-            (None, None) => self.sdist.iter().chain(&self.wheels).all(|archive| archive.url.as_deref().is_some_and(is_pypi)),
+            // Poetry names no addresses, and it leaves out the source only for PyPI. No setting of a user changes that.
+            (None, None) if !self.files.is_empty() => true,
+            (None, None) => {
+                let mut archives = self.sdist.iter().chain(&self.wheels).peekable();
+                archives.peek().is_some() && archives.all(|archive| archive.url.as_deref().is_some_and(is_pypi))
+            }
         }
     }
 
@@ -116,6 +120,17 @@ impl Project<'_> {
         Ok(project)
     }
 
+    /// The names of the packages in the lock files.
+    pub(super) fn names(&self) -> impl Iterator<Item = String> + '_ {
+        self.packages.iter().map(|package| plain(&package.name))
+    }
+
+    /// True if the lock files have the package from PyPI and from no other index.
+    pub(super) fn is_release(&self, name: &str) -> bool {
+        let mut same = self.packages.iter().filter(|package| plain(&package.name) == name).peekable();
+        same.peek().is_some() && same.all(Locked::is_release)
+    }
+
     /// The version of the installed package `name`, which is in the form of [`plain`]. `direct` is its
     /// `direct_url.json`, which a package of a package index does not have.
     pub(super) fn exact(&self, name: &str, version: &str, direct: Option<&Direct>) -> Exact {
@@ -127,7 +142,7 @@ impl Project<'_> {
         // An environment can be older than the lock file, which then has only another version.
         let entries = if same.is_empty() { &others } else { &same };
         if entries.is_empty() {
-            return Exact::plain(version);
+            return if caches::show_release(name, version) { Exact::release(version) } else { Exact::plain(version) };
         }
         if entries.iter().all(|package| package.is_release()) {
             return Exact::release(version);

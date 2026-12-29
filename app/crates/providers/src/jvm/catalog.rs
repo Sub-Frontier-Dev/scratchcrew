@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::Result;
+use regex::Regex;
 use roxmltree::Node;
 use toml::Value;
 
@@ -21,19 +23,23 @@ impl Properties {
             xml::all(root, "properties/*").iter().map(|p| (p.tag_name().name().to_string(), p.text().unwrap_or_default().trim().to_string())).collect();
         let own = [xml::text(root, "version"), xml::text(root, "parent/version")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
         values.insert("project.version".into(), own);
+        let group = [xml::text(root, "groupId"), xml::text(root, "parent/groupId")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+        values.insert("project.groupId".into(), group);
         Properties(values)
     }
 
-    /// The library of an element, with its marks filled. None if one has no value.
+    /// A field of an element, with its marks filled. A mark without a value leaves a text that is no name.
+    fn text(&self, node: Node, field: &str) -> String {
+        let text = xml::text(node, field);
+        text.split("${").enumerate().fold(String::new(), |filled, (at, part)| match part.split_once('}').filter(|_| at > 0) {
+            Some((name, rest)) => filled + self.0.get(name).map_or("${", String::as_str) + rest,
+            None => filled + part,
+        })
+    }
+
+    /// The library of an element. None if one of its marks has no value.
     fn coordinate(&self, node: Node) -> Option<Coordinate> {
-        let [group, artifact, version] = ["groupId", "artifactId", "version"].map(|field| {
-            let text = xml::text(node, field);
-            text.split("${").enumerate().fold(String::new(), |filled, (at, part)| match part.split_once('}').filter(|_| at > 0) {
-                Some((name, rest)) => filled + self.0.get(name).map_or("${", String::as_str) + rest,
-                None => filled + part,
-            })
-        });
-        Coordinate::new(&group, &artifact, &version)
+        Coordinate::new(&self.text(node, "groupId"), &self.text(node, "artifactId"), &self.text(node, "version"))
     }
 }
 
@@ -74,6 +80,28 @@ pub(crate) fn imported(folder: &Path, store: &Path) -> Result<BTreeSet<PathBuf>>
 pub(crate) fn libraries(tree: &Path) -> Result<BTreeSet<Coordinate>> {
     let catalogs = build_files(tree)?.into_iter().filter(|p| files::name(p).ends_with(".versions.toml"));
     Ok(catalogs.flat_map(|path| entries(&files::toml(&path))).collect())
+}
+
+/// The names of libraries and plugins that the build files hold, as `group:artifact` or as the id of a
+/// plugin. A build file can be a program, so the text of it can name more than the build uses.
+pub(crate) fn named(tree: &Path) -> Result<BTreeSet<String>> {
+    static JOINED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w.-]+):([\w.-]+)(?:[:@][^"'\s]*)?["']"#).expect("the pattern is valid"));
+    static APART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"group\s*[:=]\s*["']([\w.-]+)["']\s*,\s*name\s*[:=]\s*["']([\w.-]+)["']"#).expect("the pattern is valid"));
+    static PLUGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bid\s*[(=]?\s*["']([\w-]+(?:\.[\w-]+)+)["']"#).expect("the pattern is valid"));
+    let mut found = BTreeSet::new();
+    for path in build_files(tree)? {
+        let text = files::text(&path)?;
+        if files::name(&path) != "pom.xml" {
+            found.extend(JOINED.captures_iter(&text).chain(APART.captures_iter(&text)).map(|c| format!("{}:{}", &c[1], &c[2])));
+            found.extend(PLUGIN.captures_iter(&text).map(|c| c[1].to_string()));
+            continue;
+        }
+        let Some(pom) = xml::parse(&text) else { continue };
+        let properties = Properties::of(pom.root_element());
+        let elements = pom.descendants().filter(|node| ["dependency", "parent", "plugin", "extension"].contains(&node.tag_name().name()));
+        found.extend(elements.map(|node| format!("{}:{}", properties.text(node, "groupId"), properties.text(node, "artifactId"))).filter(|name| !name.starts_with(':')));
+    }
+    Ok(found)
 }
 
 fn entries(catalog: &toml::Table) -> Vec<Coordinate> {

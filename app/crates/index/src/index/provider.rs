@@ -75,6 +75,11 @@ pub struct Library {
     /// with this list is not a library itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manages: Vec<String>,
+    /// Names of libraries that the files of the project have and the list lacks, such as one that is not
+    /// installed, if nothing says that they are public. Any entry of the list can hold them, also one
+    /// without a name of its own, which is not a library. No registry and no service learns them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<String>,
     /// The line that imports a name of this library, with the marks of docs/providers.md.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub import: Option<String>,
@@ -98,6 +103,12 @@ pub fn without_mark(version: &str) -> &str {
 }
 
 impl Library {
+    /// False for an entry that only holds facts about the project: what its platforms manage, or the names that
+    /// the list lacks.
+    pub fn is_library(&self) -> bool {
+        self.manages.is_empty() && !self.name.is_empty()
+    }
+
     /// Name of the graph project. The same library version has the same name in every
     /// repository, so it is indexed once.
     pub fn project(&self) -> String {
@@ -118,6 +129,44 @@ impl Library {
             // Long names such as "group.artifact" or "host/owner/module": the end is enough.
             || ['.', '/'].iter().any(|s| self.name.ends_with(&format!("{s}{wanted}")))
     }
+}
+
+/// The parts of a text from its start that can be the name of a library: a caller can write a version or a
+/// part of the library after the name, as in `name==2.0` or in the path of a package in a module.
+fn starts(wanted: &str) -> impl Iterator<Item = (&str, bool)> {
+    let ends = wanted.match_indices(['/', ':', '@', '=', ' ', '[', '#', '<', '>', '~', '!', '^']).filter(|(at, _)| *at > 0);
+    ends.filter_map(|(at, end)| Some((wanted.get(..at)?, end == "/"))).chain([(wanted, false)])
+}
+
+/// The entries of a list that a caller can mean by `wanted`, in any version, also by an unlisted name of
+/// theirs. The rule which names stay on this computer uses it, so a doubt counts. If no library has the name
+/// itself, those count whose name ends with it.
+pub fn meant<'a>(libraries: &'a [Library], wanted: &str) -> Vec<&'a Library> {
+    let wanted = wanted.trim();
+    let listed = |library: &&Library| library.is_library() && !library.standard;
+    let has_name = |library: &&Library| listed(library) && library.names.iter().chain([&library.name]).any(|name| is_name_of(wanted, name));
+    let has_unlisted = |library: &&Library| library.unlisted.iter().any(|name| is_name_of(wanted, name));
+    // The part before a slash is a name of its own, and no short form of another one.
+    let short = || starts(wanted).filter(|(_, is_path)| !is_path).map(|(start, _)| start);
+    let has_end = |library: &&Library| listed(library) && short().any(|start| library.matches(start));
+    let has_unlisted_end = |library: &&Library| short().any(|start| library.unlisted.iter().any(|name| ['.', '/', ':'].iter().any(|s| name.ends_with(&format!("{s}{start}")))));
+    let rules: [&dyn Fn(&&Library) -> bool; 4] = [&has_name, &has_unlisted, &has_end, &has_unlisted_end];
+    rules.iter().map(|rule| libraries.iter().filter(rule).collect::<Vec<_>>()).find(|found| !found.is_empty()).unwrap_or_default()
+}
+
+/// True if a caller who writes `wanted` names the library `name`, also in another version or a part of it.
+pub(super) fn is_name_of(wanted: &str, name: &str) -> bool {
+    starts(wanted).any(|(start, _)| without_major(&folded(start)) == without_major(&folded(name)))
+}
+
+/// A name as two registries or two files of one project can write it.
+pub(super) fn folded(name: &str) -> String {
+    name.to_lowercase().replace(['_', '.', ':'], "-")
+}
+
+/// A path without the major version at its end, such as `/v2`. A project can have two of them.
+fn without_major(path: &str) -> &str {
+    path.rsplit_once("/v").filter(|(_, major)| !major.is_empty() && major.chars().all(|c| c.is_ascii_digit())).map_or(path, |(path, _)| path)
 }
 
 /// Where a library comes from, to find its documentation.
@@ -182,6 +231,8 @@ pub struct BuiltIn {
     pub installs: Option<&'static InstallNote>,
     /// It answers the call `uses`.
     pub names_uses: bool,
+    /// The ecosystem of its libraries, if they have a package registry.
+    pub registry: Option<&'static str>,
 }
 
 /// A JSON file in which a build tool notes where it installed each package. A project can choose these
@@ -263,6 +314,14 @@ impl Program {
     pub(super) fn can_name_uses(&self) -> bool {
         match self {
             Program::BuiltIn(built_in) => built_in.names_uses,
+            Program::File(_) => true,
+        }
+    }
+
+    /// False for a provider that is known to have no library of the package registry of `ecosystem`.
+    pub(super) fn can_have(&self, ecosystem: &str) -> bool {
+        match self {
+            Program::BuiltIn(built_in) => built_in.registry == Some(ecosystem),
             Program::File(_) => true,
         }
     }
@@ -385,7 +444,7 @@ fn parse(provider: &Program, answer: &Answer, cache: &Path) -> Result<Vec<Librar
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
             let mut library: Library = serde_json::from_str(line).with_context(|| format!("bad line: {}", without_logins(line)))?;
-            if library.ecosystem.is_empty() || library.name.is_empty() {
+            if library.ecosystem.is_empty() || (library.name.is_empty() && library.unlisted.is_empty()) {
                 bail!("a line has no ecosystem or no name: {}", without_logins(line));
             }
             if library.source.as_ref().is_some_and(|s| !s.is_absolute()) {
@@ -523,8 +582,12 @@ mod tests {
         ]
         .join("\n");
         let answer = super::Answer { text, view: Some(view), _room: None };
-        let found =
-            super::parse(&super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false }), &answer, &cache).unwrap();
+        let found = super::parse(
+            &super::Program::BuiltIn(super::BuiltIn { name: "jvm", build_files: &[], not_in: &[], installs: None, names_uses: false, registry: None }),
+            &answer,
+            &cache,
+        )
+        .unwrap();
         std::fs::remove_dir_all(&room).unwrap();
         let source = |name: &str| found.iter().find(|l| l.name == name).and_then(|l| l.source.clone());
         let kept = source("a").unwrap();
@@ -606,12 +669,12 @@ mod tests {
             secrets: Vec::new(),
             allow_hosts: Vec::new(),
         };
-        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None, names_uses: false };
+        let made_up = super::BuiltIn { name: "made-up", build_files: &["*.build", "Buildfile"], not_in: &["packages"], installs: None, names_uses: false, registry: None };
         assert_eq!(
             super::build_files(&super::Program::BuiltIn(made_up), &call).await.unwrap(),
             ["*.build", "Buildfile"].map(|name| super::BuildFiles { name: name.into(), not_in: vec!["packages".into()], installs: None })
         );
-        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None, names_uses: false };
+        let none = super::BuiltIn { name: "none", build_files: &[], not_in: &[], installs: None, names_uses: false, registry: None };
         assert!(super::build_files(&super::Program::BuiltIn(none), &call).await.unwrap().is_empty());
         assert!(!root.exists(), "no folder was made");
     }

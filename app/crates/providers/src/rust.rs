@@ -11,9 +11,9 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use super::exact::{Exact, is_digest, is_meant, only_release};
+use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Place, Provider, build_image, files, is_word, origin, set, strings, tool};
+use super::{Place, Provider, add_unlisted, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -70,6 +70,13 @@ impl Package {
         CRATES_IO.contains(&self.source.as_str())
     }
 
+    /// Cargo names crates.io in the lock file also if the settings of the user replace it by another registry.
+    fn is_public(&self) -> bool {
+        let lower = self.name.to_lowercase();
+        let indexes = cargo_home().map(|home| files::entries(&home.join("registry/index"), |name| name.starts_with(CRATES_IO_FOLDER))).unwrap_or_default();
+        indexes.iter().any(|index| is_in_index(&index.join(".cache").join(prefix(&lower)).join(&lower), &self.checksum))
+    }
+
     /// The commit of a package from git.
     fn commit(&self) -> Option<&str> {
         self.source.strip_prefix("git+")?.rsplit_once('#').map(|(_, commit)| commit)
@@ -77,7 +84,7 @@ impl Package {
 
     fn exact(&self, tree: &Path) -> Exact {
         if self.is_release() {
-            return Exact::release(&self.version);
+            return Exact { public: self.is_public(), ..Exact::release(&self.version) };
         }
         let content = self.commit().unwrap_or(&self.checksum);
         Exact::marked(&self.version, Some(content).filter(|content| is_digest(content)), &self.source, tree)
@@ -118,20 +125,39 @@ fn locked(tree: &Path) -> Result<Vec<Package>> {
 
 /// The crates that the manifests name, and the crates of the repository itself.
 fn named(manifests: &[PathBuf]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let (mut named, mut own) = (BTreeSet::new(), BTreeSet::new());
-    for manifest in manifests {
-        let table = files::toml(manifest);
-        own.extend(table.get("package").and_then(|p| p.get("name")).and_then(Value::as_str).map(String::from));
+    let own = manifests.iter().filter_map(|manifest| files::toml(manifest).get("package")?.get("name")?.as_str().map(String::from)).collect();
+    let mut named = BTreeSet::new();
+    each_dependency(manifests, &mut |name, _| {
+        named.insert(name.to_string());
+    });
+    (named, own)
+}
+
+/// The crates that a manifest takes from another place than crates.io: another registry, a repository or a folder.
+/// Without an entry in a lock file, nothing else says so.
+fn from_elsewhere(manifests: &[PathBuf]) -> BTreeSet<String> {
+    let is_elsewhere = |value: &Value| ["registry", "registry-index", "git", "path"].iter().any(|field| value.get(field).is_some());
+    let mut found = BTreeSet::new();
+    each_dependency(manifests, &mut |name, value| {
+        if is_elsewhere(value) {
+            found.insert(name.to_string());
+        }
+    });
+    found
+}
+
+/// Calls `take` with the name and the value of each dependency of the manifests.
+fn each_dependency(manifests: &[PathBuf], take: &mut dyn FnMut(&str, &Value)) {
+    for table in manifests.iter().map(|manifest| files::toml(manifest)) {
         let targets = table.get("target").and_then(Value::as_table).into_iter().flat_map(Table::values).filter_map(Value::as_table);
         for holder in [Some(&table), table.get("workspace").and_then(Value::as_table)].into_iter().flatten().chain(targets) {
             for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
                 for (key, value) in holder.get(kind).and_then(Value::as_table).into_iter().flatten() {
-                    named.insert(value.get("package").and_then(Value::as_str).unwrap_or(key).to_string());
+                    take(value.get("package").and_then(Value::as_str).unwrap_or(key), value);
                 }
             }
         }
     }
-    (named, own)
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {
@@ -443,6 +469,10 @@ impl Provider for Rust {
         "rust"
     }
 
+    fn registry(&self) -> Option<&'static str> {
+        Some("rust")
+    }
+
     fn build_files(&self) -> &'static [&'static str] {
         &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"]
     }
@@ -463,6 +493,7 @@ impl Provider for Rust {
         for package in locked(&at.tree)?.iter().filter(|p| !own.contains(&p.name)) {
             found.push(library_of(&at.tree, package, named.contains(&package.name), None, &seen)?);
         }
+        add_unlisted(self, &mut found, from_elsewhere(&manifests).union(&own).cloned());
         Ok(found)
     }
 
@@ -512,14 +543,11 @@ impl Provider for Rust {
         if let Some(package) = package.as_ref().filter(|p| !p.is_release()) {
             return library_of(&at.tree, package, false, None, &Seen::saved(at)).map(Some);
         }
-        only_release(name, version)?;
-        if version.is_some_and(|v| !safe(v)) {
-            return Ok(None);
-        }
         let checksum = package.as_ref().map(|p| p.checksum.clone()).unwrap_or_default();
+        let asked = version;
         let version = version.map(String::from).or(package.map(|p| p.version));
         let (cargo_home, cache) = (cargo_home()?, at.cache.join("crates"));
-        if let Some(version) = &version {
+        if let Some(version) = version.as_ref().filter(|version| safe(version)) {
             let folder = format!("{name}-{version}");
             let registry = registry_of(&cargo_home, &folder, &checksum, true);
             let place = |kind: &str, file: &str| registry.as_ref().map(|registry| cargo_home.join("registry").join(kind).join(registry).join(file)).filter(|path| path.exists());
@@ -528,8 +556,12 @@ impl Provider for Rust {
                 None => place("cache", &format!("{folder}.crate")).map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE)).transpose()?,
             };
             if source.is_some() {
-                return Ok(Some(Library { source, public: true, ..library(name, version) }));
+                return Ok(Some(Library { source, public: !at.is_private, ..library(name, version) }));
             }
+        }
+        may_ask_registry(at, name, asked)?;
+        if asked.is_some_and(|v| !safe(v)) {
+            return Ok(None);
         }
         from_registry(name, version.as_deref(), &cache).map(Some)
     }

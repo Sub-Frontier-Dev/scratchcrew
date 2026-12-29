@@ -9,6 +9,8 @@ use anyhow::{Result, bail};
 use scratchcrew_index::index::provider::without_mark;
 use serde::{Deserialize, Serialize};
 
+use super::Place;
+
 /// The digits of a SHA-1, which Git uses. A commit or a checksum in hexadecimal digits has at least as many.
 const DIGITS: usize = 40;
 /// The digits of a commit or a checksum in a version or in the name of a folder.
@@ -91,12 +93,20 @@ pub(crate) fn is_meant(asked: &str, found: &str, is_same: impl Fn(&str, &str) ->
     is_same(released(asked), released(found)) && has_content(asked, found)
 }
 
-/// For a provider that found no installed library: an error if the caller asks for a version with a mark. The
-/// public registry has only releases, and its release is another content.
-pub(crate) fn only_release(name: &str, asked: Option<&str>) -> Result<()> {
+/// True if `index`, a file of the index of the public registry that a package manager keeps on this computer,
+/// has the checksum that a lock file names. A lock file that names no registry, or that names the public one
+/// although the settings of the user put another one in its place, does not prove that a library is public.
+pub(crate) fn is_in_index(index: &Path, checksum: &str) -> bool {
+    !checksum.is_empty() && std::fs::read(index).is_ok_and(|text| String::from_utf8_lossy(&text).contains(checksum))
+}
+
+/// The last step of a provider that found no installed library, before its first request to the public
+/// registry. An error if the registry may not learn the name: see [`Place::may_ask`]. Also one if the caller
+/// asks for a version with a mark: the public registry has only releases, and its release is another content.
+pub(crate) fn may_ask_registry(at: &Place, name: &str, asked: Option<&str>) -> Result<()> {
     match asked.filter(|asked| mark_of(asked).is_some()) {
         Some(asked) => bail!("{name} {asked} is not installed, and no registry has a version with a mark after a #"),
-        None => Ok(()),
+        None => at.may_ask(name),
     }
 }
 
@@ -127,6 +137,10 @@ pub(crate) fn hash(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place(is_private: bool) -> Place {
+        Place { tree: "/t".into(), state: "/s".into(), cache: "/c".into(), build_in: None, is_private }
+    }
 
     #[test]
     fn a_version_names_its_content_or_its_work_tree() {
@@ -172,7 +186,8 @@ mod tests {
             assert_eq!(is_meant(asked, found, |one, other| one == other), meant, "{asked} {found}");
         }
         assert!(is_meant("v1.0#aaaa", "1.0#aaaa", |one, other| one.trim_start_matches('v') == other));
-        assert_eq!([None, Some("1.0"), Some("1.0#aaaa")].map(|asked| only_release("lib", asked).is_ok()), [true, true, false]);
+        assert_eq!([None, Some("1.0"), Some("1.0#aaaa")].map(|asked| may_ask_registry(&place(false), "lib", asked).is_ok()), [true, true, false]);
+        assert!(may_ask_registry(&place(true), "lib", None).is_err(), "a private library");
     }
 
     #[test]

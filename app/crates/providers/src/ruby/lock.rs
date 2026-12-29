@@ -174,8 +174,7 @@ impl Source {
     /// True for a gem that only rubygems.org gives. Another server, a Git repository and a folder can
     /// have other code under the name and version of a public gem.
     pub(super) fn is_public(&self) -> bool {
-        let is_rubygems =
-            |address: &String| url::Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.port().is_none() && url.host_str() == Some("rubygems.org"));
+        let is_rubygems = |address: &String| scratchcrew_sandbox::nuget::is_registry_of(&["rubygems.org"], address);
         matches!(self, Source::Server { addresses } if !addresses.is_empty() && addresses.iter().all(is_rubygems))
     }
 }
@@ -253,6 +252,7 @@ BUNDLED WITH
         for remotes in [
             "http://rubygems.org:9292/",
             "file:///rubygems.org/",
+            "https://reader:pass-word@rubygems.org/",
             "https://gems.example.org/",
             "https://rubygems.org.example.org/",
             "https://rubygems.org/\n  remote: https://gems.example.org/",

@@ -12,10 +12,10 @@ fn lua_gets_a_source_rock_from_a_server_of_luarocks() {
     let url = server.url();
     let resolve = |arguments: &[&str]| resolve("lua", &tree, &cache, arguments, &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap())]);
     tree.file("app-1.0-1.rockspec", "dependencies = { \"lua == 5.4\", \"zz-plain < 2\" }");
-    server.file(
-        "manifest-5.4.json",
-        r#"{"commands": {}, "modules": {}, "repository": {"zz-plain": {"1.2-1": [{"arch": "src"}], "1.2-3": [{"arch": "src"}], "1.10-1": [], "1.11rc1-1": [], "2.0-1": [], "scm-1": []}, "zz-bare": {"1.0-1": [{"arch": "rockspec"}]}}}"#,
-    );
+    let list = r#"{"commands": {}, "modules": {}, "repository": {"zz-plain": {"1.2-1": [{"arch": "src"}], "1.2-3": [{"arch": "src"}], "1.10-1": [], "1.11rc1-1": [], "2.0-1": [], "scm-1": []}, "zz-bare": {"1.0-1": [{"arch": "rockspec"}]}}}"#;
+    // LuaRocks reads the list of its version of Lua. The whole list says which rocks are public.
+    server.file("manifest-5.4.json", list);
+    server.file("manifest.json", list);
     server.file("manifests/somebody/manifest-5.4.json", r#"{"repository": {"zz-plain": {"7.0-1": []}}}"#);
     let spec = |name: &str| format!("package = \"{name}\"\nsource = {{ url = \"git+https://127.0.0.1/somebody/{name}\", tag = \"v1\" }}\n");
     let plain = spec("zz-plain");

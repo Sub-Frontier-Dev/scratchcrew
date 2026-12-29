@@ -36,7 +36,9 @@ impl Modules {
         }
         // A caller can know the code by the name of the module that replaces this one.
         let other = if let Code::Cached { path, .. } = &module.code { Some(path).filter(|path| **path != module.name) } else { None };
-        let about = |exact: Exact| Library { direct: module.direct, of_tree: exact.of_tree, names: other.cloned().into_iter().collect(), ..library(&module.name, &exact.version) };
+        let public = self.is_release(&module.name, &module.version);
+        let about =
+            |exact: Exact| Library { direct: module.direct, of_tree: exact.of_tree, public, names: other.cloned().into_iter().collect(), ..library(&module.name, &exact.version) };
         let missing = |exact: Exact, why: String| Library { missing: Some(why), ..about(exact) };
         let of_folder = |folder: &Path, others: &[PathBuf]| match of_folder(folder, others, module.code_version()) {
             Ok((exact, parts)) => Library { source: Some(folder.to_path_buf()), parts, exclude: strings(&["testdata", "vendor"]), ..about(exact) },
@@ -61,6 +63,21 @@ impl Modules {
             }
             (Code::Cached { .. }, None) => None,
         }
+    }
+
+    /// True if the public database of checksums has a version of a module. The go command keeps the answer of
+    /// the database when it first writes the module into a `go.sum`. That file alone does not prove it:
+    /// with the usual settings, Go also takes a module from a private server if its line is there.
+    fn is_release(&self, name: &str, version: &str) -> bool {
+        safe_path(name) && safe(version) && self.cache.join("cache/download/sumdb/sum.golang.org/lookup").join(cached(name, version)).is_file()
+    }
+
+    /// The names that `list` does not have: the modules of the repository itself, and those that only a
+    /// `go.sum` has.
+    pub(super) fn unlisted(&self) -> impl Iterator<Item = String> + '_ {
+        let own = self.all.iter().filter(|module| matches!(module.code, Code::Own(_))).map(|module| &module.name);
+        let is_public = |name: &String| self.sums.iter().any(|[summed, version, _]| summed == name && self.is_release(name, version));
+        own.chain(self.sums.iter().map(|[name, ..]| name).filter(move |name| !is_public(name))).cloned()
     }
 
     /// A version of a module names one content, which Go compares with `go.sum`. Under the name of another
@@ -96,6 +113,7 @@ impl Modules {
             let source = match (&library.source, &module.code) {
                 (Some(source), _) => source.clone(),
                 (None, Code::Cached { path, version }) => {
+                    at.may_ask(path)?;
                     downloaded(at, &self.sums, path, version)?.with_context(|| format!("the module proxy {} has no zip of {path} {version}", super::proxy()))?
                 }
                 (None, Code::Outside(_) | Code::Own(_)) => bail!("{} {}: {}", module.name, library.version, library.missing.unwrap_or_default()),

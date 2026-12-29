@@ -11,12 +11,63 @@ use regex::Regex;
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
 use crate::registry::Address;
-use crate::{Place, files, origin, registry, set, tool, xml};
+use crate::{Place, exact, files, origin, registry, set, tool, xml};
 use scratchcrew_index::index::provider::Origin;
 
 const CENTRAL: &str = "https://repo1.maven.org/maven2";
 const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";
 const PLUGINS: &str = "https://plugins.gradle.org/m2";
+/// Maven Central under the name that Maven and Gradle use, and Google under its other name.
+const ALIASES: [&str; 2] = ["https://repo.maven.apache.org/maven2", "https://maven.google.com"];
+
+/// True for the address of a repository that everyone can read. The name of a repository says nothing: a
+/// company can call its own one `central`.
+pub(crate) fn is_public_repository(url: &str) -> bool {
+    [CENTRAL, GOOGLE, PLUGINS].iter().chain(&ALIASES).any(|public| url.trim_end_matches('/') == *public)
+}
+
+/// The repositories of a Maven build: the name and the address of each one, after the mirrors of the
+/// settings.
+pub(crate) struct Sources(Vec<(String, String)>);
+
+impl Sources {
+    /// From the goal `list-repositories` of the dependency plugin, which prints one line for each module and
+    /// repository: ` * central (https://host/path, default, releases)`. The one that Maven asks in its place
+    /// comes after `mirrored by`.
+    pub(crate) fn told(text: &str) -> Sources {
+        let of = |line: &str| {
+            let asked = line.trim_start().strip_prefix("* ")?.rsplit(" mirrored by ").next()?;
+            let (name, rest) = asked.split_once(" (")?;
+            Some((name.trim().to_string(), rest.split(',').next()?.trim().to_string()))
+        };
+        Sources(text.lines().filter_map(of).collect())
+    }
+
+    pub(crate) fn are_public(&self) -> bool {
+        !self.0.is_empty() && self.0.iter().all(|(_, url)| is_public_repository(url))
+    }
+
+    /// True if each file of a library in the local repository came from a public repository of this build.
+    pub(crate) fn gave(&self, store: &Path, at: &Coordinate) -> bool {
+        let files: Vec<PathBuf> = [".pom", ".jar"].iter().map(|end| path(store, at, end)).filter(|file| file.is_file()).collect();
+        !files.is_empty() && files.iter().all(|file| self.gave_file(file))
+    }
+
+    /// Maven notes beside each file which repository gave it: `FILE>NAME=`, and since 3.10 `FILE>NAME-HASH=`
+    /// with the SHA-1 of the address. A file that the computer itself installed has no name there. The
+    /// name alone counts only if this build has no other address under it.
+    pub(crate) fn gave_file(&self, file: &Path) -> bool {
+        let notes = files::text(&file.with_file_name("_remote.repositories")).unwrap_or_default();
+        let start = format!("{}>", files::name(file));
+        notes.lines().filter_map(|line| line.strip_prefix(&start)?.strip_suffix('=')).any(|key| self.is_public(key))
+    }
+
+    fn is_public(&self, key: &str) -> bool {
+        let is_hashed = |(name, url): &(String, String)| is_public_repository(url) && key == format!("{name}-{}", exact::hash(url));
+        let mut same = self.0.iter().filter(|(name, _)| name == key).peekable();
+        self.0.iter().any(is_hashed) || (same.peek().is_some() && same.all(|(_, url)| is_public_repository(url)))
+    }
+}
 
 /// The place of a file of a library below the root of a repository. A snapshot with a time stamp
 /// as its version, such as `1.0-20240101.120000-1`, lies in the folder of `1.0-SNAPSHOT`.
@@ -39,9 +90,12 @@ pub(crate) fn store() -> Result<PathBuf> {
 
 pub(crate) struct Repositories {
     urls: Vec<Address>,
+    /// Those of the project itself, which a private library can come from.
+    own: Vec<Address>,
     cache: PathBuf,
     problems: Vec<String>,
     memory: Option<Memory>,
+    is_private: bool,
 }
 
 /// What a call that guesses at many names knows about the repositories, so that it does not ask in vain.
@@ -79,8 +133,9 @@ impl Repositories {
     /// the Gradle plugins.
     pub(crate) fn of(at: &Place) -> Result<Repositories> {
         let cache = at.cache.join("maven");
-        let urls = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
-            Some(list) => list.split_whitespace().map(Address::new).collect(),
+        let (urls, own) = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
+            // Nothing says which of these are public.
+            Some(list) => (list.split_whitespace().map(Address::new).collect(), Vec::new()),
             None => {
                 let files = if Tool::of(&at.tree).is_some() { build_files(&at.tree)? } else { Vec::new() };
                 let texts = files.iter().map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
@@ -91,10 +146,21 @@ impl Repositories {
                         urls.push(url);
                     }
                 }
-                urls
+                let own = urls.iter().filter(|url| !url.is(is_public_repository)).cloned().collect();
+                (urls, own)
             }
         };
-        Ok(Repositories { urls, cache, problems: Vec::new(), memory: None })
+        Ok(Repositories { urls, own, cache, problems: Vec::new(), memory: None, is_private: at.is_private })
+    }
+
+    /// For a library that is public or not. No public repository learns the name of a private one.
+    pub(crate) fn about(&mut self, is_public: bool) -> &mut Repositories {
+        self.is_private = !is_public;
+        self
+    }
+
+    fn asked(&self) -> &[Address] {
+        if self.is_private { &self.own } else { &self.urls }
     }
 
     /// The repositories for a call that guesses at many names. It asks for no file that was absent in
@@ -127,14 +193,14 @@ impl Repositories {
         if local.is_file() {
             return Some(local);
         }
-        for url in &self.urls {
+        for url in self.asked().to_vec() {
             let address = url.at(path(Path::new(""), at, end).display());
-            if self.memory.as_ref().is_some_and(|memory| memory.skips(url, &address)) {
+            if self.memory.as_ref().is_some_and(|memory| memory.skips(&url, &address)) {
                 continue;
             }
             let answer = registry::download(&address, &local, None);
             if let Some(memory) = &mut self.memory {
-                memory.learn(url, &address, &answer);
+                memory.learn(&url, &address, &answer);
             }
             match answer {
                 Ok(false) => continue,
@@ -172,7 +238,7 @@ impl Repositories {
 
     /// The newest stable version that the first repository with this library knows.
     pub(crate) fn newest(&mut self, group: &str, artifact: &str) -> Option<String> {
-        for url in &self.urls {
+        for url in self.asked().to_vec() {
             let body = match registry::get(&url.at(format!("{}/{artifact}/maven-metadata.xml", group.replace('.', "/")))) {
                 Ok(Some(body)) => body,
                 Ok(None) => continue,
@@ -196,8 +262,15 @@ impl Repositories {
     pub(crate) fn tried(&self) -> String {
         let problems =
             if self.problems.is_empty() { String::new() } else { format!(" Problems: {}", self.problems.get(..self.problems.len().min(3)).unwrap_or_default().join("; ")) };
-        let urls: Vec<String> = self.urls.iter().map(Address::to_string).collect();
-        format!(" Tried: {}.{problems}", urls.join(", "))
+        let urls: Vec<String> = self.asked().iter().map(Address::to_string).collect();
+        let tried = if urls.is_empty() { "no repository".into() } else { urls.join(", ") };
+        let private = match self.is_private {
+            true => {
+                " Nothing on this computer says that the library is public, so no public repository was asked. If the build did not run, run in the repository: scratchcrew index --build."
+            }
+            false => "",
+        };
+        format!(" Tried: {tried}.{private}{problems}")
     }
 }
 

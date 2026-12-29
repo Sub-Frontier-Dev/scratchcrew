@@ -248,7 +248,7 @@ impl Now {
         Now {
             build_files: build_stamp(folder, &state.build_files),
             inputs: (!made_from.inputs_are_current(folder)).then(|| made_from.stamp_now(folder)),
-            code: made_from.has_uses().then(|| last_change(folder)),
+            code: made_from.has_uses().then(|| last_change(folder, &state.build_files)),
         }
     }
 
@@ -452,7 +452,7 @@ pub fn baseline(setup: &Setup, patterns: Vec<BuildFiles>, catalog: Option<PathBu
         state.build_files = patterns;
         state.catalog = catalog;
         // The start of the worker compared the code of now with the list.
-        state.code = Some(last_change(&setup.folder));
+        state.code = Some(last_change(&setup.folder, &state.build_files));
     })
 }
 

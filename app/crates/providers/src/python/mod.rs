@@ -93,7 +93,7 @@ fn is_requirements(name: &str) -> bool {
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {
-    files::find(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml" || n == "setup.py" || is_requirements(n))
+    files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml" || n == "setup.py" || is_requirements(n))
 }
 
 /// The packages that the files of the project name.
@@ -122,7 +122,7 @@ fn named(manifests: &[PathBuf]) -> Result<BTreeSet<String>> {
 fn also_named(tree: &Path) -> Result<BTreeSet<String>> {
     static LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)requires?\s*=\s*([\[{(].*?[\]})]|(?:[^\n]*\n)(?:[ \t]+[^\n]*\n?)*)").expect("the pattern is valid"));
     let mut names = BTreeSet::new();
-    for path in files::find(tree, &SKIP, files::DEPTH, &|n| ["Pipfile", "setup.py", "setup.cfg"].contains(&n))? {
+    for path in files::of_project(tree, &SKIP, files::DEPTH, &|n| ["Pipfile", "setup.py", "setup.cfg"].contains(&n))? {
         if files::name(&path) == "Pipfile" {
             let table = files::toml(&path);
             names.extend(["packages", "dev-packages"].iter().filter_map(|key| table.get(*key)?.as_table()).flat_map(Table::keys).map(|name| plain(name)));
@@ -138,7 +138,7 @@ fn also_named(tree: &Path) -> Result<BTreeSet<String>> {
 fn unlisted(tree: &Path, named: BTreeSet<String>) -> Result<Vec<String>> {
     let project = Project::of(tree)?;
     let mut names = named;
-    for manifest in files::find(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml")?.iter().map(|path| files::toml(path)) {
+    for manifest in files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "pyproject.toml")?.iter().map(|path| files::toml(path)) {
         let of_poetry = || manifest.get("tool")?.get("poetry")?.get("name");
         let own = [manifest.get("project").and_then(|project| project.get("name")), of_poetry()];
         names.extend(own.into_iter().flatten().filter_map(Value::as_str).map(plain));
@@ -211,7 +211,7 @@ fn library(name: &str, version: &Exact) -> Library {
 
 /// The version that a lock file or a requirements file pins.
 fn locked(tree: &Path, wanted: &str) -> Result<Option<String>> {
-    for path in files::find(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
+    for path in files::of_project(tree, &SKIP, files::DEPTH, &|n| LOCKS.contains(&n) || is_requirements(n))? {
         if is_requirements(&files::name(&path)) {
             let text = files::text(&path)?;
             if let Some(version) = text.lines().filter_map(requirement).filter(|(name, _)| plain(name) == wanted).find_map(|(_, rest)| exact(rest)) {

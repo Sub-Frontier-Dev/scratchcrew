@@ -322,7 +322,7 @@ impl Project {
 /// The projects of the repository. An installed package is none. The vendor folder of a project can hold
 /// the project itself, and then only the list of the installed packages tells them apart.
 fn projects(tree: &Path) -> Result<Vec<Project>> {
-    let manifests = files::find(tree, &SKIP, files::DEPTH, &|n| n == "composer.json")?;
+    let manifests = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "composer.json")?;
     let mut found: Vec<Project> = manifests.iter().filter_map(|manifest| Project::open(manifest.parent()?)).collect();
     let vendors = found.iter().filter(|p| !absolute(&p.folder).starts_with(&p.vendor)).map(|p| p.vendor.clone());
     let packages: Vec<PathBuf> = vendors.chain(found.iter().flat_map(Project::installed_folders)).collect();

@@ -54,6 +54,11 @@ trait Provider: Sync {
     /// of them, so this is the list with which the provider itself searches.
     fn build_files_not_in(&self) -> &'static [&'static str];
 
+    /// The files with the state of a build that the provider reads directly in a folder that the build made.
+    fn build_states(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// How many folders deep the provider looks for build files.
     fn build_files_depth(&self) -> usize {
         files::DEPTH
@@ -168,6 +173,8 @@ pub fn built_in() -> Vec<BuiltIn> {
         build_files: p.build_files(),
         not_in: p.build_files_not_in(),
         depth: p.build_files_depth(),
+        marks: &files::MADE,
+        states: p.build_states(),
         installs: p.install_note(),
         names_uses: p.names_uses(),
         registry: p.registry(),

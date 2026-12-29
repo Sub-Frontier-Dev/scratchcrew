@@ -38,7 +38,7 @@ fn safe(text: &str) -> bool {
 /// The build files of a project. They decide what a build gives.
 fn build_files(root: &Path) -> Result<Vec<PathBuf>> {
     let wanted = |n: &str| [".gradle", ".gradle.kts", ".versions.toml"].iter().any(|end| n.ends_with(end)) || n == "pom.xml" || n == "gradle.properties";
-    files::find(root, &SKIP, files::DEPTH, &wanted)
+    files::of_project(root, &SKIP, files::DEPTH, &wanted)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl Provider for Jvm {
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
         let tool = Tool::of(&at.tree);
-        if tool.is_none() && files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
+        if tool.is_none() && files::of_project(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
             return Ok(Vec::new());
         }
         let closed = scratchcrew_web::reach::refusal_for_unnamed_site().is_some();

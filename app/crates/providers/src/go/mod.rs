@@ -135,7 +135,7 @@ const SUMS: [&str; 2] = ["go.sum", "go.work.sum"];
 /// The lines of the files `go.sum` and `go.work.sum`: module, version and hash.
 fn sums(tree: &Path) -> Result<Vec<[String; 3]>> {
     let mut found = Vec::new();
-    for file in files::find(tree, &SKIP, files::DEPTH, &|n| SUMS.contains(&n))? {
+    for file in files::of_project(tree, &SKIP, files::DEPTH, &|n| SUMS.contains(&n))? {
         for line in files::text(&file)?.lines() {
             if let [module, version, hash] = line.split_whitespace().collect::<Vec<_>>()[..] {
                 found.push([module, version, hash].map(String::from));

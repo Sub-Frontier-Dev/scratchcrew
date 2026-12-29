@@ -33,7 +33,7 @@ fn is_project(name: &str) -> bool {
 }
 
 fn projects(tree: &Path) -> Result<Vec<PathBuf>> {
-    files::find(tree, &SKIP, DEPTH, &is_project)
+    files::of_project(tree, &SKIP, DEPTH, &is_project)
 }
 
 fn dotnet() -> Result<PathBuf> {
@@ -170,7 +170,7 @@ impl Project<'_> {
     /// The project of a work tree, whose lock files are read from `root`, the work tree or its build folder.
     fn of<'a>(tree: &'a Path, root: &Path) -> Result<Project<'a>> {
         let mut locked = BTreeSet::new();
-        for path in files::find(root, &SKIP, DEPTH, &|name| name == LOCK)? {
+        for path in files::of_project(root, &SKIP, DEPTH, &|name| name == LOCK)? {
             // NuGet itself refuses a lock file that is broken. Here its packages count as not locked.
             let Ok(lock) = serde_json::from_str::<Lock>(&files::text(&path)?) else { continue };
             locked.extend(lock.dependencies.into_values().flat_map(BTreeMap::into_values).map(|package| package.content).filter(|content| !content.is_empty()));
@@ -312,7 +312,7 @@ fn hand_over() {
 
 /// The newest target framework of the projects, such as `8.0`, and whether one of them is a web project.
 fn frameworks(tree: &Path, projects: &[PathBuf]) -> Result<(Option<String>, bool)> {
-    let props = files::find(tree, &SKIP, DEPTH, &|n| n == "Directory.Build.props")?;
+    let props = files::of_project(tree, &SKIP, DEPTH, &|n| n == "Directory.Build.props")?;
     let texts = projects.iter().chain(&props).map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
     let files: Vec<_> = texts.iter().filter_map(|t| xml::parse(t)).collect();
     let newest = files.iter().flat_map(targets).max_by_key(|v| numbers(v));
@@ -429,13 +429,13 @@ fn decompiled(entry: Library, dlls: &[PathBuf]) -> Result<Library> {
 
 /// The packages that the project files and the files `*.props` name.
 fn referenced(tree: &Path) -> Result<Vec<String>> {
-    let texts = files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))?.into_iter().map(|path| files::text(&path)).collect::<Result<Vec<_>>>()?;
+    let texts = files::of_project(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))?.into_iter().map(|path| files::text(&path)).collect::<Result<Vec<_>>>()?;
     Ok(texts.iter().filter_map(|text| xml::parse(text)).flat_map(|file| references(&file)).map(|(name, _)| name).collect())
 }
 
 /// The version that a project file or `Directory.Packages.props` names.
 fn pinned(tree: &Path, name: &str) -> Result<Option<String>> {
-    for path in files::find(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))? {
+    for path in files::of_project(tree, &SKIP, DEPTH, &|n| is_project(n) || n.ends_with(".props"))? {
         let text = files::text(&path)?;
         let Some(file) = xml::parse(&text) else { continue };
         if let Some((_, version)) = references(&file).into_iter().find(|(include, version)| include.eq_ignore_ascii_case(name) && safe(version)) {

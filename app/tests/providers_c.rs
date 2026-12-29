@@ -856,10 +856,44 @@ fn the_packages_of_a_build_of_the_user_are_headers() {
     let lines = bed.list();
     let fmt = one(&lines, "fmt");
     assert_eq!((&fmt["signatures"], names(&lines).contains(&"fmt 11.0-signatures".to_string())), (&json!(true), true), "{lines:?}");
+    assert_eq!(fmt["inputs"], json!(["build/fmt-config-version.cmake", "build/fmt-release-x86_64-data.cmake"]), "the next installation can change them without a build");
     // Without a build folder, the folder of vcpkg in the project says what is installed.
     bed.root.file("other/main.cpp", "#include <shop.h>\n");
     bed.root.file("other/vcpkg.json", r#"{"dependencies": ["shop"]}"#);
     let lines = bed.of_tree("other", false);
     assert_eq!(one(&lines, "shop")["parts"], json!(["shop.h"]));
     assert!(!names(&lines).iter().any(|name| name.starts_with("gone")));
+}
+
+/// The place of a build must not decide what is seen of it. The list must also follow a change of the build.
+#[test]
+fn a_build_of_the_user_counts_in_each_folder_and_hides_no_project() {
+    let c = scratchcrew_providers::built_in().into_iter().find(|provider| provider.name == "c").unwrap();
+    for (source, build) in [("", "build"), ("", "cmake-build-debug"), ("", "out/linux"), ("", ""), ("engine", "engine"), ("build/engine", "build/engine/made")] {
+        let bed = Bed::new();
+        let case = format!("source in {source:?}, build in {build:?}");
+        let (source, build) = (Path::new("project").join(source), Path::new("project").join(build));
+        let file = |folder: &Path, name: &str| folder.join(name).display().to_string();
+        std::fs::remove_file(bed.at("project/main.cpp")).unwrap_or_default();
+        bed.root.file(&file(&source, "CMakeLists.txt"), "FetchContent_Declare(fmt)\n");
+        bed.root.file(&file(&source, "main.cpp"), "#include <fmt.h>\n");
+        let build_files = || scratchcrew_index::index::build_files::build_files(&bed.at("project"), &c.patterns());
+        let own = [bed.root.0.join(&source).components().collect::<PathBuf>().join("CMakeLists.txt")];
+        assert_eq!(build_files(), own, "{case}");
+        assert_eq!(one(&bed.list(), "dependencies")["version"], "unresolved", "{case}");
+
+        bed.root.file(&file(&build, "_deps/fmt-src/fmt.h"), "int x;\n");
+        bed.root.file(&file(&build, "_deps/fmt-src/CMakeLists.txt"), "project(fmt)\n");
+        bed.root.file(&file(&build, "CMakeCache.txt"), "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+        bed.database(&build.components().collect::<PathBuf>().display().to_string(), "g++ -I_deps/fmt-src");
+        assert!(names(&bed.list()).contains(&"fmt unknown".to_string()), "{case}: {:?}", names(&bed.list()));
+        let known = build_files();
+        assert!(known.iter().any(|path| path.ends_with("compile_commands.json")), "{case}: {known:?}");
+        assert!(!known.iter().any(|path| path.components().any(|part| part.as_os_str() == "_deps")), "{case}: {known:?}");
+        if source != build {
+            bed.root.file(&file(&build, "cmake_install.cmake"), "a build wrote it\n");
+            bed.root.file(&file(&build, "sub/Makefile"), "all: a.o\n");
+            assert_eq!(build_files(), known, "{case}");
+        }
+    }
 }

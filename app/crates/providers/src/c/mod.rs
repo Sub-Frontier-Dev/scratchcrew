@@ -43,9 +43,8 @@ const ECOSYSTEM: &str = "c";
 
 /// Folders without build files or code of the project itself.
 const SKIP: [&str; 5] = ["node_modules", "target", "CMakeFiles", cmake::DEPS, vcpkg::INSTALLED];
-/// CMake and Meson write files with the names of build files into their build folders, so a change there
-/// does not count.
-const NOT_IN: [&str; 10] = [SKIP[0], SKIP[1], SKIP[2], SKIP[3], SKIP[4], "build", "out", "dist", "bin", "obj"];
+/// What the provider reads of a build of the user.
+const STATES: [&str; 2] = [database::NAME, cmake::CACHE];
 /// Sources lie deeper than the build files that name them.
 const SOURCE_DEPTH: usize = 8;
 
@@ -110,7 +109,7 @@ struct Project {
 impl Project {
     /// None for a project in another language: it has no build file of C or C++, or no code.
     fn of(tree: &Path) -> Result<Option<Project>> {
-        let found = files::find(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == cmake::CACHE)?;
+        let found = files::of_project_and_builds(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) || name == cmake::CACHE, &STATES)?;
         let named = |name: &str| found.iter().filter(|path| files::name(path) == name).cloned().collect::<Vec<_>>();
         let mut databases = named(database::NAME);
         // Many projects have a link at the root to the file in the build folder.
@@ -118,14 +117,15 @@ impl Project {
         let wraps: Vec<PathBuf> = found.iter().filter(|path| path.extension().is_some_and(|end| end == "wrap")).cloned().collect();
         let mut foreign: Vec<PathBuf> = wraps::of_meson(&wraps, tree)?.into_iter().map(|library| library.source).collect();
         let builds: Vec<PathBuf> = named(cmake::CACHE).iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
-        foreign.extend(databases.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).chain(builds.clone()).filter(|folder| folder != tree));
+        // Another tool can write a database into its folder for builds. Next to a build file, it is that of a project.
+        let has_build_file = |folder: &Path| found.iter().any(|path| path.parent() == Some(folder) && !STATES.contains(&files::name(path).as_str()));
+        foreign.extend(databases.iter().filter_map(|path| path.parent()).filter(|folder| *folder != tree && !has_build_file(folder)).map(Path::to_path_buf));
         let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
-        let build_files: Vec<PathBuf> =
-            found.iter().filter(|path| is_own(path) && ![database::NAME, cmake::CACHE].contains(&files::name(path).as_str()) && is_of_c(path)).cloned().collect();
+        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && !STATES.contains(&files::name(path).as_str()) && is_of_c(path)).cloned().collect();
         if build_files.is_empty() && databases.is_empty() {
             return Ok(None);
         }
-        let sources: Vec<PathBuf> = files::find(tree, &SKIP, SOURCE_DEPTH, &sources::is_source)?.into_iter().filter(is_own).collect();
+        let sources: Vec<PathBuf> = files::of_project(tree, &SKIP, SOURCE_DEPTH, &sources::is_source)?.into_iter().filter(is_own).collect();
         Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, builds, sources }).filter(|project| !project.sources.is_empty()))
     }
 
@@ -255,7 +255,11 @@ impl Provider for C {
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
-        &NOT_IN
+        &SKIP
+    }
+
+    fn build_states(&self) -> &'static [&'static str] {
+        &STATES
     }
 
     fn names_uses(&self) -> bool {

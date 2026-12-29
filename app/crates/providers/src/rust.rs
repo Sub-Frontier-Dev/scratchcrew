@@ -110,7 +110,7 @@ impl Package {
 /// on this computer.
 fn locked(tree: &Path) -> Result<Vec<Package>> {
     let mut found = Vec::new();
-    for lock in files::find(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
+    for lock in files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
         for package in files::toml(&lock).get("package").and_then(Value::as_array).into_iter().flatten() {
             let field = |name: &str| package.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
             let uses = package.get("dependencies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -161,7 +161,7 @@ fn each_dependency(manifests: &[PathBuf], take: &mut dyn FnMut(&str, &Value)) {
 }
 
 fn manifests(tree: &Path) -> Result<Vec<PathBuf>> {
-    files::find(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.toml")
+    files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Cargo.toml")
 }
 
 /// The folder of a git dependency in the checkouts of Cargo.
@@ -247,7 +247,7 @@ impl Seen {
         let saved = Seen::saved(at);
         let mut folders: Vec<Placed> = Vec::new();
         let mut answered = false;
-        for lock in files::find(build, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
+        for lock in files::of_project(build, &SKIP, files::DEPTH, &|n| n == "Cargo.lock")? {
             match ask_cargo(lock.parent().unwrap_or(build)) {
                 Ok(found) => {
                     answered = true;

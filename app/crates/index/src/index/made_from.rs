@@ -11,6 +11,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::build_files::{SKIP, build_files, stamp_of};
+use super::build_folder::{BuildMark, is_made};
 use super::provider::{self, BuildFiles, Library};
 use super::{Catalog, Indexer, build_allowed, enabled};
 
@@ -101,16 +102,23 @@ fn walk(path: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// The time of the last change of a file in the work tree, in nanoseconds, or 0 without a file. It is the
-/// time at which the file came or changed there, which a copy with its old time does not hide.
-pub(super) fn last_change(tree: &Path) -> i64 {
+/// time at which the file came or changed there, which a copy with its old time does not hide. The folders
+/// that a build made hold no code, by the marks of the `patterns`.
+pub(super) fn last_change(tree: &Path, patterns: &[BuildFiles]) -> i64 {
+    let marks: BTreeSet<&[BuildMark]> = patterns.iter().map(|pattern| pattern.marks.as_slice()).collect();
     let mut last = 0;
     let mut folders = vec![tree.to_path_buf()];
     let mut left = MOST_FILES;
     while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten().take(left) {
+        let entries: Vec<_> =
+            std::fs::read_dir(&folder).into_iter().flatten().flatten().take(left).map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        if folder != tree && marks.iter().any(|marks| is_made(marks, &folder, &names)) {
+            continue;
+        }
+        for (name, entry) in &entries {
             left = left.saturating_sub(1);
             let Ok(meta) = entry.metadata() else { continue };
-            let name = entry.file_name().to_string_lossy().into_owned();
             if meta.is_dir() && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
                 folders.push(entry.path());
             } else if meta.is_file() {
@@ -227,14 +235,18 @@ mod tests {
     fn a_new_file_with_an_old_time_is_a_change() {
         let root = Folder::new("scratchcrew-last-change");
         root.file("src/a.c", "");
-        let before = last_change(&root.0);
-        assert!(before > 0 && last_change(&root.0) == before);
+        let before = last_change(&root.0, &[]);
+        assert!(before > 0 && last_change(&root.0, &[]) == before);
         std::thread::sleep(std::time::Duration::from_millis(20));
         root.file("build/x.o", "");
-        assert_eq!(last_change(&root.0), before, "the output of a build is no code");
+        assert_eq!(last_change(&root.0, &[]), before, "the output of a build is no code");
+        let marked = BuildFiles { marks: vec![BuildMark { path: "State.txt".into(), ..BuildMark::default() }], ..BuildFiles::named("x") };
+        let made = root.file("made-x/State.txt", "x");
+        assert_eq!(last_change(&root.0, &[marked]), before, "a build made this folder");
+        std::fs::remove_dir_all(made.parent().unwrap()).unwrap();
         let new = root.0.join("src/deep/b.c");
         root.file("src/deep/b.c", "");
         std::fs::File::options().write(true).open(&new).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
-        assert!(last_change(&root.0) > before);
+        assert!(last_change(&root.0, &[]) > before);
     }
 }

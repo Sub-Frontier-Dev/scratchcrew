@@ -67,7 +67,7 @@ pub(super) struct Project {
 /// The Lua projects of a repository. A Lua file alone makes none.
 pub(super) fn all(root: &Path) -> Result<Vec<Project>> {
     let mut rockspecs: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
-    for file in files::find(root, &SKIP, files::DEPTH, &|name| name.ends_with(".rockspec") || name == LOCK)? {
+    for file in files::of_project(root, &SKIP, files::DEPTH, &|name| name.ends_with(".rockspec") || name == LOCK)? {
         let beside = file.parent().unwrap_or(root);
         let is_apart = beside != root && ROCKSPEC_FOLDERS.contains(&files::name(beside).as_str());
         let folder = if is_apart { beside.parent().unwrap_or(root) } else { beside };

@@ -1,9 +1,11 @@
 //! The files of a project, as the providers look for them.
 
+use std::borrow::Cow;
 use std::fs::{DirEntry, FileType};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use scratchcrew_index::index::build_folder::{BuildMark, is_made};
 
 /// The depth to which most providers look for build files.
 pub(crate) const DEPTH: usize = 4;
@@ -12,38 +14,87 @@ pub(crate) const DEPTH: usize = 4;
 /// files of each language.
 pub(crate) const DEPS_OF_CMAKE: &str = "_deps";
 
+const fn mark(path: &'static str, unless: &'static [Cow<'static, str>]) -> BuildMark {
+    BuildMark { path: Cow::Borrowed(path), unless: Cow::Borrowed(unless) }
+}
+
+/// What the build tools leave in the folders that they make. It holds for all providers, as a build can
+/// copy or download files of each language.
+pub(crate) static MADE: [BuildMark; 10] = [
+    mark("CMakeCache.txt", &[Cow::Borrowed("CMakeLists.txt")]),
+    mark("meson-private", &[]),
+    // The script that `configure` of Autoconf writes.
+    mark("config.status", &[Cow::Borrowed("configure")]),
+    // Cargo writes it into its folder for builds. It is a convention for all folders that a program can make again.
+    mark("CACHEDIR.TAG", &[]),
+    // A Python environment. People also make one in the folder of the project itself.
+    mark("pyvenv.cfg", &[Cow::Borrowed("pyproject.toml"), Cow::Borrowed("setup.py"), Cow::Borrowed("setup.cfg"), Cow::Borrowed("requirements*.txt"), Cow::Borrowed("Pipfile")]),
+    // Gradle has no file of its own there, but these tasks are in nearly each build.
+    mark("tmp/compileJava/previous-compilation-data.bin", &[]),
+    mark("tmp/jar/MANIFEST.MF", &[]),
+    mark("maven-status", &[]),
+    mark("maven-archiver", &[]),
+    // The output of a .NET build or publication.
+    mark("*.deps.json", &[Cow::Borrowed("*proj")]),
+];
+
 /// The files below `root` whose name is wanted, sorted by path. Links, folders that start with a dot
 /// and the folders `skip` stay out.
 pub(crate) fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk(root, skip, depth, &|entry, kind| kind.is_file() && wanted(&name(&entry.path())), &mut found)?;
-    Ok(found)
+    Search { skip, marks: &[], states: &[], wanted: &|entry, kind| kind.is_file() && wanted(&name(&entry.path())) }.below(root, depth)
+}
+
+/// Like [`find`], in the folder of a project: the folders that a build made stay out.
+pub(crate) fn of_project(tree: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+    of_project_and_builds(tree, skip, depth, wanted, &[])
+}
+
+/// Like [`of_project`], with the files `states` that lie directly in a folder that a build made.
+pub(crate) fn of_project_and_builds(tree: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool, states: &[&str]) -> Result<Vec<PathBuf>> {
+    Search { skip, marks: &MADE, states, wanted: &|entry, kind| kind.is_file() && wanted(&name(&entry.path())) }.below(tree, depth)
 }
 
 /// Like [`find`], with the links to files whose real place lies below `home`.
 pub(crate) fn find_linked(root: &Path, home: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
     let home = std::fs::canonicalize(home).with_context(|| format!("cannot find the folder {}", home.display()))?;
     let leads_home = |link: &Path| std::fs::canonicalize(link).is_ok_and(|target| target.starts_with(&home) && target.is_file());
-    let mut found = Vec::new();
-    walk(root, skip, depth, &|entry, kind| wanted(&name(&entry.path())) && (kind.is_file() || kind.is_symlink() && leads_home(&entry.path())), &mut found)?;
-    Ok(found)
+    let wanted = |entry: &DirEntry, kind: FileType| wanted(&name(&entry.path())) && (kind.is_file() || kind.is_symlink() && leads_home(&entry.path()));
+    Search { skip, marks: &[], states: &[], wanted: &wanted }.below(root, depth)
 }
 
-fn walk(folder: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&DirEntry, FileType) -> bool, found: &mut Vec<PathBuf>) -> Result<()> {
-    let read = || format!("cannot read the folder {}", folder.display());
-    let mut entries: Vec<_> = std::fs::read_dir(folder).with_context(read)?.collect::<Result<_, _>>().with_context(read)?;
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let kind = entry.file_type().with_context(read)?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if kind.is_dir() && depth > 0 && !skip.contains(&name.as_ref()) && !name.starts_with('.') {
-            walk(&entry.path(), skip, depth - 1, wanted, found)?;
-        } else if wanted(&entry, kind) {
-            found.push(entry.path());
-        }
+struct Search<'a> {
+    skip: &'a [&'a str],
+    marks: &'a [BuildMark],
+    states: &'a [&'a str],
+    wanted: &'a dyn Fn(&DirEntry, FileType) -> bool,
+}
+
+impl Search<'_> {
+    fn below(&self, root: &Path, depth: usize) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        self.enter(root, root, depth, &mut found)?;
+        Ok(found)
     }
-    Ok(())
+
+    fn enter(&self, root: &Path, folder: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
+        let read = || format!("cannot read the folder {}", folder.display());
+        let entries: Vec<_> = std::fs::read_dir(folder).with_context(read)?.collect::<Result<_, _>>().with_context(read)?;
+        let mut entries: Vec<(String, DirEntry)> = entries.into_iter().map(|entry: DirEntry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        let is_made = folder != root && is_made(self.marks, folder, &names);
+        for (name, entry) in &entries {
+            let kind = entry.file_type().with_context(read)?;
+            if is_made {
+                found.extend((kind.is_file() && self.states.contains(&name.as_str())).then(|| entry.path()));
+            } else if kind.is_dir() && depth > 0 && !self.skip.contains(&name.as_str()) && !name.starts_with('.') {
+                self.enter(root, &entry.path(), depth - 1, found)?;
+            } else if (self.wanted)(entry, kind) {
+                found.push(entry.path());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The entries of a folder whose name is wanted, sorted. Nothing if there is no such folder.

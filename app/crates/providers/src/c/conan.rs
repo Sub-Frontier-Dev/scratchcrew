@@ -306,7 +306,8 @@ pub(super) fn installed(folder: &Path, project: &Project) -> Vec<Fetched> {
             let start = other.strip_suffix("-config-version.cmake").or_else(|| other.strip_suffix("ConfigVersion.cmake"));
             start.is_some_and(|start| file.strip_prefix(start).is_some_and(|rest| rest.starts_with('-')))
         });
-        let versions = files::text(versions.first()?).ok()?;
+        let version = versions.first()?;
+        let versions = files::text(version).ok()?;
         let source = PathBuf::from(&found[2]).join("include");
         let direct = named.contains(&format!("{}/", &found[1]));
         source.is_dir().then(|| Fetched {
@@ -316,6 +317,8 @@ pub(super) fn installed(folder: &Path, project: &Project) -> Vec<Fetched> {
             headers: true,
             direct,
             is_package: true,
+            // The next installation writes them again, also without a build.
+            inputs: Inputs::of(&project.tree, [path.clone(), version.clone()].into()),
             ..Fetched::default()
         })
     };

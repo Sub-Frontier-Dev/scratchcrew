@@ -86,7 +86,7 @@ fn root_of<'a>(at: &'a Path, tree: &Path) -> Option<&'a Path> {
 impl Install {
     fn read(root: &Path) -> Install {
         // A folder that cannot be read has no patches to name either.
-        let patches = files::find(root, &SKIP, files::DEPTH, &|n| n.ends_with(".patch")).unwrap_or_default();
+        let patches = files::of_project(root, &SKIP, files::DEPTH, &|n| n.ends_with(".patch")).unwrap_or_default();
         let stores = [Some(root.join("node_modules")), records::shared_store(root)].into_iter().flatten().filter_map(|store| store.canonicalize().ok()).collect();
         Install { known: records::read(root), patches: patches.iter().map(|p| files::name(p)).collect(), stores }
     }

@@ -73,13 +73,13 @@ impl Project {
 
 fn projects(tree: &Path) -> Result<Vec<Project>> {
     let read = |path: PathBuf| Ok(Project { tree: tree.to_path_buf(), root: path.parent().unwrap_or(tree).to_path_buf(), lock: Lock::parse(&files::text(&path)?) });
-    files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile.lock" | "gems.locked"))?.into_iter().map(read).collect()
+    files::of_project(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile.lock" | "gems.locked"))?.into_iter().map(read).collect()
 }
 
 /// True for a repository without a lock file that is still a Ruby project. A gemspec alone counts only
 /// with Ruby code beside it, as some packages of other languages have one too.
 fn is_unlocked_project(tree: &Path) -> Result<bool> {
-    let found = files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
+    let found = files::of_project(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
     let has_code = |file: &PathBuf| !files::entries(&file.with_file_name("lib"), |name| name.ends_with(".rb")).is_empty();
     Ok(found.iter().any(|file| !files::name(file).ends_with(".gemspec") || has_code(file)))
 }
@@ -89,7 +89,7 @@ fn is_unlocked_project(tree: &Path) -> Result<bool> {
 fn named(tree: &Path) -> Result<Vec<String>> {
     static NAMES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?:\.name\s*=|\bgem\b|\badd_(?:runtime_|development_)?dependency\b)\s*\(?\s*(?:%q)?["'<(]([\w.-]+)"#).expect("the pattern is valid"));
-    let found = files::find(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
+    let found = files::of_project(tree, &SKIP, files::DEPTH, &|name| matches!(name, "Gemfile" | "gems.rb") || name.ends_with(".gemspec"))?;
     let texts = found.iter().map(|path| files::text(path)).collect::<Result<Vec<_>>>()?;
     Ok(texts.iter().flat_map(|text| NAMES.captures_iter(text)).map(|gem| gem[1].to_string()).collect())
 }

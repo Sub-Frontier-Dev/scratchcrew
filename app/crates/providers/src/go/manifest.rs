@@ -57,7 +57,7 @@ impl Manifest {
 
     /// The files with this name in a repository.
     pub(super) fn all(tree: &Path, name: &str) -> Result<Vec<Manifest>> {
-        files::find(tree, &super::SKIP, files::DEPTH, &|n| n == name)?.iter().map(|file| Manifest::read(file)).collect()
+        files::of_project(tree, &super::SKIP, files::DEPTH, &|n| n == name)?.iter().map(|file| Manifest::read(file)).collect()
     }
 
     fn add(&mut self, verb: &str, words: &[&str], comment: &str) {

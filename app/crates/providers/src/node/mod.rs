@@ -68,7 +68,7 @@ impl Manifest {
 
 /// The folders of the repository with a `package.json`.
 fn packages(tree: &Path) -> Result<Vec<PathBuf>> {
-    let manifests = files::find(tree, &SKIP, files::DEPTH, &|n| n == "package.json")?;
+    let manifests = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "package.json")?;
     Ok(manifests.iter().filter_map(|m| m.parent()).map(Path::to_path_buf).collect())
 }
 
@@ -232,7 +232,7 @@ impl Provider for Node {
             download: Some("install the dependencies of the project".into()),
             ..bare(name, "missing")
         }));
-        if !has_types && !files::find(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {
+        if !has_types && !files::of_project(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {
             libraries.push(Library { missing: Some("the typescript package is not installed".into()), ..standard("missing") });
         }
         let own = packages.iter().filter_map(|folder| Manifest::read(folder).name);

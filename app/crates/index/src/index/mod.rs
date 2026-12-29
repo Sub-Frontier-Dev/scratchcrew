@@ -8,7 +8,8 @@
 mod answer;
 pub mod asked;
 mod bring;
-mod build_files;
+pub mod build_files;
+pub mod build_folder;
 mod catalog;
 pub mod clean;
 pub mod commands;

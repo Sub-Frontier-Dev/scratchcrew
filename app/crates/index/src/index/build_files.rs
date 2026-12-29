@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use scratchcrew_sandbox::sandbox::absolute;
 use serde_json::Value;
 
-use super::provider::{BuildFiles, InstallNote, glob, is_build_file};
+use super::build_folder::{self, BuildMark, is_made};
+use super::provider::{BuildFiles, InstallNote, glob};
 use super::read_json;
 
 /// Folders of build output and downloaded dependencies. A provider that comes with scratchcrew has its
@@ -20,40 +21,75 @@ const MOST_NOTE_BYTES: u64 = 32 * 1024 * 1024;
 pub(super) const DEPTH: usize = 4;
 
 /// The build files of the folder, in a fixed order.
-pub(super) fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
-    let found = walked(folder, patterns);
+pub fn build_files(folder: &Path, patterns: &[BuildFiles]) -> Vec<PathBuf> {
+    counted(folder, patterns).into_iter().map(|file| file.path).collect()
+}
+
+fn counted(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
+    let mut found = walked(folder, patterns);
     let installed = installed(&found, patterns);
-    found.into_iter().filter(|(path, below)| counts(patterns, &installed, path, below)).map(|(path, _)| path).collect()
+    found.retain(|file| file.of_build || counts(patterns, &installed, &file.path, &file.below));
+    found
 }
 
 /// True if one of `files`, which are paths below `folder`, is a build file of it.
 pub(super) fn any_build_file<'a>(folder: &Path, patterns: &[BuildFiles], files: impl IntoIterator<Item = &'a str>) -> bool {
-    let mut named = files.into_iter().filter(|file| is_build_file(patterns, file)).peekable();
+    let mut named = files.into_iter().filter(|file| patterns.iter().any(|pattern| pattern.holds(file))).peekable();
     if named.peek().is_none() {
         return false;
     }
     let installed = installed(&walked(folder, patterns), patterns);
-    named.any(|file| counts(patterns, &installed, &folder.join(file), file))
+    let groups = by_marks(patterns);
+    named.any(|file| {
+        groups.iter().any(|(marks, patterns)| match build_above(folder, file, marks) {
+            Some(build) => patterns.iter().any(|pattern| pattern.of_build && pattern.holds(file)) && Path::new(file).parent() == Some(&build),
+            None => counts(patterns.iter().copied(), &installed, &folder.join(file), file),
+        })
+    })
 }
 
-/// A file that a pattern names, with its path below the folder of the work tree.
-type Found = (PathBuf, String);
+/// The patterns of the providers with the same marks.
+type Group<'a> = (&'a [BuildMark], Vec<&'a BuildFiles>);
+
+/// The patterns by the marks of their provider, so that each folder is asked once for each group.
+fn by_marks(patterns: &[BuildFiles]) -> BTreeMap<&[BuildMark], Vec<&BuildFiles>> {
+    let mut groups: BTreeMap<&[BuildMark], Vec<&BuildFiles>> = BTreeMap::new();
+    patterns.iter().for_each(|pattern| groups.entry(&pattern.marks).or_default().push(pattern));
+    groups
+}
+
+/// The folder of a build that holds `file`, as a path below `folder`.
+fn build_above(folder: &Path, file: &str, marks: &[BuildMark]) -> Option<PathBuf> {
+    let mut above: Vec<&Path> = Path::new(file).ancestors().skip(1).filter(|path| !path.as_os_str().is_empty()).collect();
+    above.reverse();
+    above.into_iter().find(|path| is_made(marks, &folder.join(path), &build_folder::names(&folder.join(path)))).map(Path::to_path_buf)
+}
+
+/// A file that a pattern names.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Found {
+    path: PathBuf,
+    /// The path below the folder of the work tree.
+    below: String,
+    /// It tells the state of a build. See `BuildFiles::of_build`.
+    of_build: bool,
+}
 
 /// The folders of the packages that a build tool installed, by the file that notes them.
 type Installed<'a> = BTreeMap<&'a InstallNote, Vec<PathBuf>>;
 
 /// True if a pattern names the file, and its build tool did not install it.
-fn counts(patterns: &[BuildFiles], installed: &Installed<'_>, path: &Path, below: &str) -> bool {
+fn counts<'a>(patterns: impl IntoIterator<Item = &'a BuildFiles>, installed: &Installed<'_>, path: &Path, below: &str) -> bool {
     let is_installed =
         |pattern: &BuildFiles| pattern.installs.as_ref().and_then(|note| installed.get(note)).is_some_and(|folders| folders.iter().any(|folder| path.starts_with(folder)));
-    patterns.iter().any(|pattern| pattern.holds(below) && !is_installed(pattern))
+    patterns.into_iter().any(|pattern| !pattern.of_build && pattern.holds(below) && !is_installed(pattern))
 }
 
 /// Reads the folders level by level, and a level with many folders in more than one thread, because a hook
 /// waits for this after each command. The files are sorted by path, as a folder gives its entries in any order.
 fn walked(folder: &Path, patterns: &[BuildFiles]) -> Vec<Found> {
     let names = Names::of(patterns);
-    let mut level = vec![Entered { path: folder.to_path_buf(), below: String::new(), depth: Some(0), patterns: patterns.iter().collect() }];
+    let mut level = vec![Entered { path: folder.to_path_buf(), below: String::new(), depth: Some(0), groups: by_marks(patterns).into_iter().collect() }];
     let mut found = Vec::new();
     while !level.is_empty() {
         let threads = level.len().div_ceil(FOR_ONE_THREAD).min(MOST_THREADS);
@@ -113,27 +149,37 @@ struct Entered<'a> {
     below: String,
     /// The number of the folders in `below`. None: only the files in the folder itself count.
     depth: Option<usize>,
-    /// The patterns that can count here.
-    patterns: Vec<&'a BuildFiles>,
+    /// The patterns that can count here, by the marks of their provider.
+    groups: Vec<Group<'a>>,
 }
 
 impl<'a> Entered<'a> {
     fn read(&self, names: &Names<'_>, (found, inside): &mut Read<'a>) {
+        let entries: Vec<_> = std::fs::read_dir(&self.path).into_iter().flatten().flatten().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
+        let entry_names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        let is_root = self.below.is_empty();
+        let groups: Vec<(bool, &Group<'_>)> = self.groups.iter().map(|group| (!is_root && is_made(group.0, &self.path, &entry_names), group)).collect();
         let parent = self.below.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty());
-        for entry in std::fs::read_dir(&self.path).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
+        for (name, entry) in &entries {
             // A link to a folder is not entered: it can lead out of the work tree.
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 let Some(depth) = self.depth.map(|depth| depth + 1) else { continue };
                 // Only the patterns that count in the folder go on, so that a folder without one is not read.
-                let patterns: Vec<&BuildFiles> = self.patterns.iter().filter(|pattern| pattern.folder() == Some(&*name) || pattern.enters(&name, depth)).copied().collect();
-                if !patterns.is_empty() {
-                    let goes_on = patterns.iter().any(|pattern| pattern.enters(&name, depth));
-                    inside.push(Entered { path: entry.path(), below: format!("{}{name}/", self.below), depth: goes_on.then_some(depth), patterns });
+                let goes_in = |pattern: &&&BuildFiles| pattern.folder() == Some(name) || pattern.enters(name, depth);
+                let own = groups.iter().filter(|(is_made, _)| !is_made);
+                let own: Vec<_> =
+                    own.map(|(_, (marks, patterns))| (*marks, patterns.iter().filter(goes_in).copied().collect::<Vec<_>>())).filter(|(_, patterns)| !patterns.is_empty()).collect();
+                if !own.is_empty() {
+                    let goes_on = own.iter().any(|(_, patterns)| patterns.iter().any(|pattern| pattern.enters(name, depth)));
+                    inside.push(Entered { path: entry.path(), below: format!("{}{name}/", self.below), depth: goes_on.then_some(depth), groups: own });
                 }
-            } else if names.hold(&name) && self.patterns.iter().any(|pattern| pattern.names(parent, &name)) {
-                found.push((entry.path(), format!("{}{name}", self.below)));
+            } else if names.hold(name) {
+                let named = |is_made: bool| {
+                    groups.iter().any(|(made, (_, patterns))| *made == is_made && patterns.iter().any(|pattern| pattern.of_build == is_made && pattern.names(parent, name)))
+                };
+                if let Some(of_build) = [false, true].into_iter().find(|is_made| named(*is_made)) {
+                    found.push(Found { path: entry.path(), below: format!("{}{name}", self.below), of_build });
+                }
             }
         }
     }
@@ -145,7 +191,8 @@ fn installed<'a>(found: &[Found], patterns: &'a [BuildFiles]) -> Installed<'a> {
     let notes: BTreeSet<&InstallNote> = patterns.iter().filter_map(|pattern| pattern.installs.as_ref()).collect();
     let mut installed = Installed::new();
     for note in notes {
-        for project in found.iter().filter(|(path, _)| path.file_name().is_some_and(|name| name == &*note.manifest)).filter_map(|(path, _)| path.parent()) {
+        let manifests = found.iter().map(|file| &file.path).filter(|path| path.file_name().is_some_and(|name| name == &*note.manifest));
+        for project in manifests.filter_map(|path| path.parent()) {
             let file = note.packages_of(project).join(&*note.file);
             let is_usual = std::fs::symlink_metadata(&file).is_ok_and(|about| about.is_file() && about.len() <= MOST_NOTE_BYTES);
             let Some(list) = is_usual.then(|| read_json::<Value>(&file)).flatten() else { continue };
@@ -186,18 +233,25 @@ pub(super) fn build_digest(folder: &Path, patterns: &[BuildFiles]) -> Option<Str
         return None;
     }
     let mut all = Vec::new();
-    for path in build_files(folder, patterns) {
+    let mut add = |part: &[u8]| {
+        all.extend_from_slice(part);
+        all.push(0);
+    };
+    for file in counted(folder, patterns) {
         // A file that cannot be read gives no digest, so the caller builds its own list.
-        let meta = std::fs::symlink_metadata(&path).ok()?;
-        if !meta.is_file() || meta.len() > MOST_BYTES {
+        let meta = std::fs::symlink_metadata(&file.path).ok()?;
+        if !meta.is_file() || !file.of_build && meta.len() > MOST_BYTES {
             return None;
         }
-        let bytes = std::fs::read(&path).ok()?;
-        all.extend_from_slice(path.strip_prefix(folder).ok()?.as_os_str().as_encoded_bytes());
-        all.push(0);
-        all.extend_from_slice(bytes.len().to_string().as_bytes());
-        all.push(0);
-        all.extend_from_slice(&bytes);
+        add(file.below.as_bytes());
+        if file.of_build {
+            // A build folder belongs to one work tree, and such a file can be large, so its time stands for it.
+            add(stamp_of(&[file.path]).as_bytes());
+            continue;
+        }
+        let bytes = std::fs::read(&file.path).ok()?;
+        add(bytes.len().to_string().as_bytes());
+        add(&bytes);
     }
     Some(format!("{:016x}", super::hash(&all)))
 }
@@ -280,7 +334,7 @@ mod tests {
         // The folder of the work tree itself can lie in a folder of that name.
         let root = Folder::new("scratchcrew-not-in");
         let tree = root.join("packages/tree");
-        let own = BuildFiles { name: "own.json".into(), not_in: vec!["packages".into()], depth: DEPTH, installs: None };
+        let own = BuildFiles { name: "own.json".into(), not_in: vec!["packages".into()], depth: DEPTH, ..BuildFiles::named("") };
         let patterns = [own, BuildFiles::named("pom.xml")];
         std::fs::create_dir_all(tree.join("sub/packages/a/b")).unwrap();
         std::fs::write(tree.join("own.json"), "1").unwrap();
@@ -303,10 +357,10 @@ mod tests {
     #[test]
     fn a_build_file_counts_in_the_folders_that_its_provider_reads_and_in_no_other() {
         let patterns = [
-            BuildFiles { name: "own.json".into(), not_in: vec!["out".into(), "packages".into()], depth: 4, installs: None },
-            BuildFiles { name: "*.deep".into(), not_in: vec!["bin".into()], depth: 6, installs: None },
-            BuildFiles { name: ".tool/set.toml".into(), not_in: vec!["out".into()], depth: 4, installs: None },
-            BuildFiles { name: "own/list.txt".into(), not_in: vec!["own".into()], depth: 4, installs: None },
+            BuildFiles { name: "own.json".into(), not_in: vec!["out".into(), "packages".into()], depth: 4, ..BuildFiles::named("") },
+            BuildFiles { name: "*.deep".into(), not_in: vec!["bin".into()], depth: 6, ..BuildFiles::named("") },
+            BuildFiles { name: ".tool/set.toml".into(), not_in: vec!["out".into()], depth: 4, ..BuildFiles::named("") },
+            BuildFiles { name: "own/list.txt".into(), not_in: vec!["own".into()], depth: 4, ..BuildFiles::named("") },
             BuildFiles::named("other.txt"),
         ];
         for (file, counts) in [
@@ -342,6 +396,42 @@ mod tests {
             assert_eq!(build_digest(&root.0, &patterns) != before, counts, "{file}");
             assert_eq!(any_build_file(&root.0, &patterns, [file]), counts, "{file}: the rule for one path");
         }
+    }
+
+    #[test]
+    fn only_the_state_of_a_build_counts_in_a_folder_that_the_build_made() {
+        let marks = vec![BuildMark { path: "State.txt".into(), unless: vec!["own.json".into()].into() }];
+        let pattern = |name: &str, of_build: bool| BuildFiles { marks: marks.clone(), of_build, not_in: Vec::new(), ..BuildFiles::named(name) };
+        let patterns = [pattern("own.json", false), pattern("*.list", false), pattern("State.txt", true), BuildFiles::named("other.json")];
+        let root = Folder::new("scratchcrew-made");
+        let all = [
+            "State.txt",
+            "own.json",
+            "made-x/State.txt",
+            "made-x/a.list",
+            "made-x/sub/own.json",
+            "made-x/sub/State.txt",
+            "made-x/sub/other.json",
+            "inside/State.txt",
+            "inside/own.json",
+            "build/own.json",
+        ];
+        all.iter().for_each(|file| drop(root.file(file, "x")));
+        let own = ["build/own.json", "inside/own.json", "made-x/State.txt", "made-x/sub/other.json", "own.json"];
+        assert_eq!(build_files(&root.0, &patterns), own.map(|file| root.0.join(file)), "a pattern without the marks still counts");
+        for file in all {
+            assert_eq!(any_build_file(&root.0, &patterns, [file]), own.contains(&file), "{file}");
+        }
+
+        let before = build_digest(&root.0, &patterns).unwrap();
+        root.file("made-x/a.list", "a build wrote it again");
+        root.file("made-x/sub/own.json", "a build wrote it again");
+        assert_eq!(build_digest(&root.0, &patterns).unwrap(), before);
+        root.file("made-x/State.txt", "other settings");
+        let after = build_digest(&root.0, &patterns).unwrap();
+        assert_ne!(after, before);
+        std::fs::remove_dir_all(root.0.join("made-x")).unwrap();
+        assert!(![before, after].contains(&build_digest(&root.0, &patterns).unwrap()), "a work tree without the build");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use regex::Regex;
-use scratchcrew_index::index::source::without_logins;
+use scratchcrew_index::index::source::servers_only;
 
 use super::cmake::{Notes, Texts, address, names};
 use super::fetched::{Fetched, UNKNOWN};
@@ -167,7 +167,7 @@ impl Download {
             }
             (None, Some(folder)) => Fetched { source: folder, ..library },
             (None, None) => {
-                let why = format!("the build file downloads {} with file(DOWNLOAD), and CMake does not note where its sources are", without_logins(&self.url));
+                let why = format!("the build file downloads {} with file(DOWNLOAD), and CMake does not note where its sources are", servers_only(&self.url));
                 Fetched { missing: Some(why), command: Some("use FetchContent_Declare for it in the build file".into()), ..library }
             }
         })
@@ -258,7 +258,10 @@ mod tests {
             }
             assert_eq!(has_downloads(&[cmake.into()]), !found.is_empty());
         }
-        let secret = of_build(&build, &texts(&root.0, "file(DOWNLOAD https://me:made-up@a.example/x.zip x.zip)")).unwrap();
-        assert!(!format!("{:?}", secret[0].library()).contains("made-up"));
+        for address in ["https://me:made-up@a.example/x.zip", "https://a.example/made-up/x.zip", "https://a.example/x.zip?token=made-up"] {
+            let secret = of_build(&build, &texts(&root.0, &format!("file(DOWNLOAD {address} x.zip)"))).unwrap();
+            let shown = format!("{:?}", secret[0].library());
+            assert!(!shown.contains("made-up") && shown.contains("https://a.example"), "{shown}");
+        }
     }
 }

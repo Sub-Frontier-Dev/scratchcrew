@@ -10,7 +10,7 @@ mod rocks;
 mod signatures;
 mod site;
 mod system;
-mod tokens;
+pub(crate) mod tokens;
 mod version;
 
 use std::collections::{BTreeMap, BTreeSet};

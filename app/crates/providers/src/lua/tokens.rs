@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Token {
+pub(crate) enum Token {
     /// A name or a reserved word.
     Name(String),
     Text(String),
@@ -17,7 +17,7 @@ const MARKS: [&str; 33] = [
 ];
 
 /// The tokens of a file, each with its line.
-pub(super) fn tokens(text: &str) -> Result<Vec<(Token, usize)>> {
+pub(crate) fn tokens(text: &str) -> Result<Vec<(Token, usize)>> {
     let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
     if rest.starts_with('#') {
         rest = rest.split_once('\n').map_or("", |(_, after)| after);

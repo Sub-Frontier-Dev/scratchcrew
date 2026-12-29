@@ -4,10 +4,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
-use regex::Regex;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -15,11 +13,14 @@ use super::build::{add_links, program};
 use super::fetched::{Fetched, UNKNOWN};
 use super::packages::Packages;
 use super::{Project, packages, vcpkg};
+use crate::lua::tokens::{Token, tokens};
 use crate::{files, tool};
 use scratchcrew_index::index::copy::{self, Reach};
 use scratchcrew_sandbox::nuget::is_public_site;
 
 pub(super) const FILE: &str = "xmake.lua";
+/// The function with which a build file asks for packages.
+const REQUIRES: &str = "add_requires";
 /// The file that xmake writes beside each package that it installed.
 const MANIFEST: &str = "manifest.txt";
 /// The folder of xmake for the build, and the one for its settings of the project.
@@ -143,17 +144,41 @@ fn name_in(require: &str) -> &str {
     name.rsplit('@').next().unwrap_or(name)
 }
 
-/// The packages that the build file `text` asks for. Without a run of xmake, a name that the file computes is not known.
-pub(super) fn named(text: &str) -> Vec<String> {
-    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\badd_requires\s*\(([^)]*)\)").expect("the pattern is valid"));
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([^"']+)["']"#).expect("the pattern is valid"));
-    CALL.captures_iter(text).flat_map(|call| NAME.captures_iter(call.get(1).map_or("", |all| all.as_str())).map(|name| name_in(&name[1]).to_string()).collect::<Vec<_>>()).collect()
+/// The texts in each call of `function` in a build file, whose tokens these are.
+fn texts_of(tokens: &[(Token, usize)], function: &str) -> Vec<Vec<String>> {
+    let calls = tokens.iter().enumerate().filter(|(_, (token, _))| matches!(token, Token::Name(name) if name == function));
+    let texts = calls.map(|(at, _)| {
+        let mut open = 0_usize;
+        let mut found = Vec::new();
+        // Lua needs no brackets around a single text or table.
+        for (token, _) in tokens.iter().skip(at + 1) {
+            match token {
+                Token::Mark("(" | "{") => open += 1,
+                Token::Mark(")" | "}") => open = open.saturating_sub(1),
+                Token::Text(text) => found.push(text.clone()),
+                Token::Name(_) | Token::Number(_) | Token::Mark(_) => {}
+            }
+            if open == 0 {
+                break;
+            }
+        }
+        found
+    });
+    texts.collect()
 }
 
-/// True if the build file `text` can ask for packages, also through a file that it includes and that has another name.
+/// The packages that the build file `text` asks for. Without a run of xmake, a name that the file computes is not known.
+pub(super) fn named(text: &str) -> Vec<String> {
+    let tokens = tokens(text).unwrap_or_default();
+    texts_of(&tokens, REQUIRES).iter().flatten().map(|require| name_in(require).to_string()).collect()
+}
+
+/// True if the build file `text` can ask for packages, also through a file that it includes and that has another
+/// name, or through one that is no Lua. xmake then gives the reason in the next build.
 pub(super) fn can_need(text: &str) -> bool {
-    static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bincludes\b[^\n]*\.lua\b"#).expect("the pattern is valid"));
-    text.contains("add_requires") || OTHER.find_iter(text).any(|call| !call.as_str().contains(FILE))
+    let Ok(tokens) = tokens(text) else { return true };
+    let is_other = |path: &String| path.ends_with(".lua") && files::name(Path::new(path)) != FILE;
+    tokens.iter().any(|(token, _)| matches!(token, Token::Name(name) if name == REQUIRES)) || texts_of(&tokens, "includes").iter().flatten().any(is_other)
 }
 
 /// The names of the packages that another one needs and that are not in the answer.
@@ -405,6 +430,30 @@ mod tests {
         ] {
             let package: Package = serde_json::from_value(serde_json::json!({"require": require, "version": "v11.0", "installdir": "/a"})).unwrap();
             assert_eq!((package.name(), package.version().as_str()), (name, version), "{require}");
+        }
+    }
+
+    #[test]
+    fn only_a_call_in_the_code_asks_for_packages() {
+        for (text, packages, asks) in [
+            ("add_requires(\"fmt 11\", 'conan::zlib/1.3', {system = false})", &["fmt", "zlib"][..], true),
+            ("add_requires 'fmt'\nset_languages('c11')", &["fmt"], true),
+            ("add_requires(table.unpack({[[fmt]]}))\nset_kind('binary')", &["fmt"], true),
+            ("local ask = add_requires\nask(name)", &[], true),
+            ("-- add_requires('fmt')", &[], false),
+            ("--[[ add_requires('fmt')\n]] target('a')", &[], false),
+            ("--[==[ ]] add_requires('fmt')\n]==]", &[], false),
+            ("--[[ add_requires('old') ]] add_requires('fmt')", &["fmt"], true),
+            ("target('a') -- add_requires('old')\nadd_requires('fmt') -- 'new'", &["fmt"], true),
+            ("print(\"add_requires('fmt')\")", &[], false),
+            ("local text = [[ add_requires('fmt') ]]", &[], false),
+            ("includes('packages.lua')", &[], true),
+            ("includes('sub', \"lib/xmake.lua\")", &[], false),
+            ("-- includes('packages.lua')", &[], false),
+            ("includes('sub') print('packages.lua')", &[], false),
+            ("add_requires('fmt", &[], true),
+        ] {
+            assert_eq!((named(text), can_need(text)), (packages.iter().map(|name| (*name).to_string()).collect(), asks), "{text}");
         }
     }
 

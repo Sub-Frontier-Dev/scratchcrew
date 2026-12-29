@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
 use crate::{Place, build_failure, files, set, tool, xml};
+use scratchcrew_index::index::source::without_logins;
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
@@ -67,6 +68,9 @@ pub(crate) struct Artifact {
     pub sources: Option<PathBuf>,
     #[serde(default, deserialize_with = "not_empty")]
     pub binary: Option<PathBuf>,
+    /// Why the build tool did not get it.
+    #[serde(default)]
+    pub unresolved: Option<String>,
     /// The build of another work tree named an archive that this one can have in another state.
     #[serde(skip)]
     pub elsewhere: bool,
@@ -296,6 +300,7 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
     let (mut build, mut platforms, mut libraries) = (Build::default(), BTreeMap::new(), BTreeMap::<Coordinate, Artifact>::new());
     // One library can come from another repository in each module of the project.
     let (mut repositories, mut origins) = (Vec::new(), BTreeMap::<Coordinate, Vec<bool>>::new());
+    let mut unresolved = BTreeMap::<Coordinate, Artifact>::new();
     for line in text.lines() {
         match line.split('\t').collect::<Vec<_>>()[..] {
             ["SCRATCHCREW-GRADLE", version, home] if safe(version) => build.gradle = Some(Distribution { version: version.into(), home: home.into() }),
@@ -311,6 +316,13 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
                 }
             }
             ["SCRATCHCREW-JDK", home, ..] => build.jdk = Some(home.into()),
+            ["SCRATCHCREW-UNRESOLVED", group, artifact, version, direct, ref why @ ..] => {
+                let version = if version.is_empty() { "unresolved" } else { version };
+                let Some(at) = Coordinate::new(group, artifact, version) else { continue };
+                let library = unresolved.entry(at.clone()).or_insert_with(|| Artifact { at, ..Default::default() });
+                library.direct |= direct == "direct";
+                library.unresolved = Some(without_logins(&why.join(" ")).into_owned());
+            }
             // A plugin marker has no code. The library that it points to has its own line.
             ["SCRATCHCREW-LIB", group, artifact, version, direct, sources, binary] if !artifact.ends_with(".gradle.plugin") => {
                 let Some(at) = Coordinate::new(group, artifact, version) else { continue };
@@ -322,6 +334,10 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
             }
             _ => {}
         }
+    }
+    // Another configuration of the build can have it.
+    for (at, library) in unresolved {
+        libraries.entry(at).or_insert(library);
     }
     let is_public = |at: &Coordinate| origins.get(at).is_some_and(|all| all.iter().all(|public| *public));
     build.libraries = libraries.into_values().map(|library| Artifact { public: is_public(&library.at), ..library }).collect();
@@ -382,6 +398,7 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         binary: file(at, ".jar"),
         at: at.clone(),
         elsewhere: false,
+        unresolved: None,
     };
     let libraries = trees.libraries.iter().map(of).collect();
     let platforms = catalog::imported(folder, &store)?;
@@ -484,6 +501,20 @@ mod tests {
         assert_eq!((build.jdk, platforms.len(), build.libraries.len()), (Some("/jdk".into()), 1, 1));
         let core = &build.libraries[0];
         assert_eq!((core.direct, core.sources.clone(), core.binary.clone()), (true, Some("/core-sources.jar".into()), Some("/core.jar".into())));
+    }
+
+    #[test]
+    fn a_library_that_gradle_did_not_get_is_in_the_build_with_the_reason() {
+        let text = "SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\tdirect\tCould not resolve io.demo:core:1.0. No answer from 'https://user:word@host/core.pom'\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\ttransitive\tCould not resolve io.demo:core:1.0.\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tbare\t\ttransitive\tnothing gives a version\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tother\t1.0\tdirect\tnot in this configuration\nSCRATCHCREW-LIB\tio.demo\tother\t1.0\tdirect\t\t/other.jar\n";
+        let (build, _) = told_by_gradle(text);
+        let told: Vec<_> = build.libraries.iter().map(|l| (l.at.to_string(), l.direct, l.unresolved.clone().unwrap_or_default())).collect();
+        assert_eq!(told[0], ("io.demo:bare:unresolved".to_string(), false, "nothing gives a version".to_string()));
+        assert!(told[1].1 && told[1].2.starts_with("Could not resolve io.demo:core:1.0.") && !told[1].2.contains("word"), "{told:?}");
+        assert_eq!(told[2], ("io.demo:other:1.0".to_string(), true, String::new()));
+        assert_eq!(told.len(), 3);
     }
 
     #[test]

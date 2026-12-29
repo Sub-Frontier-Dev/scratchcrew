@@ -17,7 +17,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use self::build::{Artifact, Build, Coordinate};
 use self::maven::Repositories;
@@ -100,6 +100,9 @@ fn signed(library: Library, archive: &Path) -> Library {
     Library { version: of_signatures(&library.version), fetch: Some(signatures::key(archive)), signatures: true, ..library }
 }
 
+/// The start of the reason if the build tool itself did not get a library.
+const NOT_GOT: &str = "the build did not get it: ";
+
 /// One library of the last build, for the work tree `tree`.
 fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> Result<Library> {
     let library = Library { direct, public: artifact.public, near: near.map(String::from), ..entry(&artifact.at) };
@@ -107,6 +110,10 @@ fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> 
         let Exact { version, of_tree, public } = Exact::marked(&artifact.at.version, None, "", tree);
         let missing = Some("only the build of another work tree named its archive, which lies beside that work tree".into());
         return Ok(Library { version, of_tree, public, missing, download: Some("run: scratchcrew index --build".into()), ..library });
+    }
+    if let Some(why) = &artifact.unresolved {
+        let missing = Some(format!("{NOT_GOT}{why}"));
+        return Ok(Library { missing, download: Some("run: scratchcrew index --build".into()), ..library });
     }
     let file = |p: &Option<PathBuf>| p.as_ref().map(|p| tree.join(p)).filter(|p| p.is_file());
     if let Some(source) = file(&artifact.sources) {
@@ -456,7 +463,10 @@ impl Provider for Jvm {
         let own = hits.iter().filter(|h| h.at == wanted).map(|h| built(&at.tree, h, false, None)).collect::<Result<Vec<_>>>()?;
         match own.into_iter().find(|library| library.of_tree) {
             Some(own) => Ok(Some(own)),
-            None => published(&at.tree, &mut places, &wanted, &hits).map(Some),
+            None => published(&at.tree, &mut places, &wanted, &hits).map(Some).map_err(|failure| {
+                let why = hits.iter().filter(|h| h.at == wanted).find_map(|h| h.unresolved.as_ref());
+                if let Some(why) = why { anyhow!("{NOT_GOT}{why} {failure:#}") } else { failure }
+            }),
         }
     }
 

@@ -144,7 +144,9 @@ fn a_package_of_javascript_in_a_folder_that_git_ignores_counts_only_in_a_workspa
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         let command =
             command.args(["provider", "node", "list"]).arg(&tree.0).env("SCRATCHCREW_STATE", &state.0).env("SCRATCHCREW_CACHE", &state.0).env_remove("SCRATCHCREW_BUILD_IN");
-        let lines = scratchcrew_testing::answers(&String::from_utf8_lossy(&command.output().unwrap().stdout));
+        let told = String::from_utf8(command.output().unwrap().stdout).unwrap();
+        // Also the entry without a library, which `scratchcrew_testing::answers` leaves out.
+        let lines: Vec<serde_json::Value> = told.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let names: Vec<String> = lines.iter().filter_map(|line| line["name"].as_str()).filter(|name| name.starts_with("of-")).map(String::from).collect();
         let reads: Vec<serde_json::Value> = lines.iter().filter_map(|line| line["reads"].as_array().cloned()).flatten().collect();
         let built_in = scratchcrew_providers::built_in().into_iter().find(|provider| provider.name == "node").unwrap();

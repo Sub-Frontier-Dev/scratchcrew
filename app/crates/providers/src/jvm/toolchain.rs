@@ -30,8 +30,19 @@ fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
     sdkman()?.join("candidates").join(candidate).join(name).canonicalize().ok().filter(|p| p.is_dir())
 }
 
-/// A build tool without wrapper: from PATH, else the current one of SDKMAN.
-pub(crate) fn program_of(of: Tool) -> PathBuf {
+/// The names of Java in the files of version managers.
+pub(super) const NAMES: &[&str] = &["java"];
+
+/// The build tool that the version manager of the project has for the code in `folder`.
+fn of_manager(of: Tool, folder: &Path) -> Option<PathBuf> {
+    version_managers::chosen(folder, folder, &[of.name()])?.program(of.program())
+}
+
+/// A build tool without wrapper: from the version manager of the project, from PATH, else the current one of SDKMAN.
+pub(crate) fn program_of(of: Tool, folder: &Path) -> PathBuf {
+    if let Some(program) = of_manager(of, folder) {
+        return program;
+    }
     let name = of.program();
     if tool::which(name).is_some() {
         return name.into();
@@ -50,7 +61,11 @@ pub(super) fn prepare(of: Tool, folder: &Path) -> Result<()> {
 }
 
 fn has_program(of: Tool, folder: &Path) -> bool {
-    super::build::wrapper(of, folder).is_some() || super::build::named_program(of).is_some() || tool::which(of.program()).is_some() || installed(of.name(), "current").is_some()
+    super::build::wrapper(of, folder).is_some()
+        || super::build::named_program(of).is_some()
+        || of_manager(of, folder).is_some()
+        || tool::which(of.program()).is_some()
+        || installed(of.name(), "current").is_some()
 }
 
 /// What a build finds of its toolchain on this computer. A build that failed can work with another one.
@@ -89,15 +104,17 @@ fn pinned_java(tree: &Path) -> Result<Option<u64>> {
         Regex::new(r"(?:JavaLanguageVersion\.of\(|jvmToolchain\()\s*(\d+)|<(?:maven\.compiler\.release|maven\.compiler\.source|java\.version|release)>\s*([\d.]+)\s*<")
             .expect("the pattern is valid")
     });
+    if let Some(choice) = version_managers::chosen(tree, tree, NAMES)
+        && let Some(version) = choice.version().and_then(major_of_choice)
+    {
+        return Ok(Some(version));
+    }
     let text = |name: &str| Some(tree.join(name)).filter(|p| p.is_file()).map(|p| files::text(&p)).transpose();
     if let Some(version) = text(".sdkmanrc")?.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("java="))) {
         return Ok(major(version));
     }
     if let Some(version) = text(".java-version")?.filter(|t| t.contains(|c: char| c.is_ascii_digit())) {
         return Ok(major_of_choice(version.trim()));
-    }
-    if let Some(version) = version_managers::chosen(tree, "java").as_deref().and_then(major_of_choice) {
-        return Ok(Some(version));
     }
     for path in build_files(tree)? {
         if let Some(found) = BUILD.captures(&files::text(&path)?) {
@@ -113,6 +130,7 @@ fn java_homes() -> Result<Vec<PathBuf>> {
     let mut homes: Vec<PathBuf> = sdkman().into_iter().flat_map(|s| all(s.join("candidates/java"))).collect();
     homes.extend(set("JAVA_HOME").map(PathBuf::from));
     homes.extend(tool::which("javac").and_then(|p| p.canonicalize().ok()).and_then(|p| Some(p.parent()?.parent()?.to_path_buf())));
+    homes.extend(version_managers::installs(NAMES)?.into_iter().flat_map(all));
     homes.extend(all(scratchcrew_base::paths::home()?.join(".gradle/jdks")).chain(all("/usr/lib/jvm".into())));
     homes.retain(|h| release(h).is_some());
     Ok(homes)
@@ -134,11 +152,17 @@ fn newest_temurin(list: &str, wanted: u64) -> Option<&str> {
 }
 
 pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
+    let standard = |version: String| Library { ecosystem: "jdk".into(), name: "std".into(), version, standard: true, direct: true, ..Default::default() };
+    let choice = version_managers::chosen(tree, tree, NAMES);
+    if let Some(unreadable @ version_managers::Choice::Unreadable(_)) = &choice {
+        return Ok(Library { missing: Some(unreadable.missing("Java")), ..standard("unknown".into()) });
+    }
+    let chosen = choice.and_then(|choice| choice.program("javac")).and_then(|javac| Some(javac.parent()?.parent()?.to_path_buf()));
     let pinned = pinned_java(tree)?;
     let of_build = build.and_then(|b| b.jdk.clone()).and_then(|home| Some((major(&release(&home)?)?, home))).filter(|(have, _)| pinned.is_none_or(|p| p == *have));
     let wanted = pinned.or(of_build.as_ref().map(|(have, _)| *have));
     let fitting = || -> Result<Vec<PathBuf>> {
-        let homes = of_build.iter().map(|(_, home)| home.clone()).chain(java_homes()?);
+        let homes = chosen.iter().chain(of_build.iter().map(|(_, home)| home)).cloned().chain(java_homes()?);
         Ok(homes.filter(|h| wanted.is_none() || release(h).and_then(|r| major(&r)) == wanted).collect())
     };
     let mut fits = fitting()?;
@@ -150,7 +174,6 @@ pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool
         sdk(&home, &["install", "java", newest])?;
         fits = fitting()?;
     }
-    let standard = |version: String| Library { ecosystem: "jdk".into(), name: "std".into(), version, standard: true, direct: true, ..Default::default() };
     if let Some((home, source)) = fits.iter().find_map(|h| Some((h, sources_of(h)?))) {
         // From Java 9 on, src.zip has a folder for each module, such as java.base.
         let modular = registry::zip_names(&source).is_ok_and(|names| names.iter().any(|n| n.starts_with("java.base/")));
@@ -207,10 +230,13 @@ pub(super) fn wrapper_download(of: Tool, tree: &Path) -> Result<Option<String>> 
 pub(crate) fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
     let used = build.and_then(|b| b.gradle.as_ref()).filter(|_| of == Tool::Gradle);
     let current = || installed(of.name(), "current").map(|p| files::name(&p));
-    let mut version = wrapper_version(tree, of)?.or_else(|| used.map(|u| u.version.clone())).or_else(current);
+    let chosen = version_managers::chosen(tree, tree, &[of.name()]);
+    let of_choice = || chosen.as_ref()?.version().map(String::from);
+    let mut version = wrapper_version(tree, of)?.or_else(|| used.map(|u| u.version.clone())).or_else(&of_choice).or_else(current);
     let find = |version: &Option<String>| -> Result<Option<PathBuf>> {
         let Some(version) = version else { return Ok(None) };
-        let homes = used.filter(|u| u.version == *version).map(|u| u.home.clone()).into_iter().chain(unpacked(of, version)?).chain(installed(of.name(), version));
+        let of_manager = of_manager(of, tree).filter(|_| of_choice().as_ref() == Some(version)).and_then(|program| Some(program.parent()?.parent()?.to_path_buf()));
+        let homes = used.filter(|u| u.version == *version).map(|u| u.home.clone()).into_iter().chain(of_manager).chain(unpacked(of, version)?).chain(installed(of.name(), version));
         let has_api = |h: &PathBuf| !files::entries(&h.join("lib"), |n| n.starts_with(&format!("{}-", of.name())) && n.ends_with(".jar")).is_empty();
         Ok(homes.into_iter().find(has_api))
     };

@@ -11,7 +11,7 @@ use super::data;
 use super::rocks::{Rockspec, Tree, named};
 use super::version::{Dependency, Version, split_revision};
 use super::{files, is_name, is_version, tool};
-use crate::version_managers;
+use crate::version_managers::{self, Choice};
 
 /// Code of others, installed rocks, and rockspecs that only a test reads.
 pub(super) const SKIP: [&str; 13] =
@@ -34,8 +34,7 @@ pub(super) struct Runtime {
 
 impl Runtime {
     /// From the choice of a version manager, such as `5.4.7` or `luajit-2.1.0-beta3`.
-    fn of_manager(folder: &Path) -> Option<Runtime> {
-        let version = version_managers::chosen(folder, "lua")?;
+    fn of_manager(version: &str) -> Option<Runtime> {
         let series = version.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
         Runtime::new(if version.to_lowercase().starts_with("luajit") { "LuaJIT" } else { &series })
     }
@@ -64,6 +63,8 @@ pub(super) struct Project {
     /// Its folder and those above it in the repository, the nearest first. LuaRocks goes up from the work
     /// folder to the settings and the installed rocks, so the packages of one repository can share them.
     folders: Vec<PathBuf>,
+    /// The folder of the repository.
+    root: PathBuf,
     /// The rockspec of each rock that the project makes, or why it cannot be read.
     pub(super) rockspecs: Vec<Result<Rockspec>>,
     /// The exact versions of the lock file, or why it cannot be read.
@@ -95,7 +96,7 @@ impl Project {
         let folders: Vec<PathBuf> = folder.ancestors().take_while(|above| above.starts_with(root)).map(PathBuf::from).collect();
         let lock = Some(folder.join(LOCK)).filter(|file| file.is_file()).map(|file| read_lock(&file));
         let trees = folders.iter().flat_map(|folder| files::entries(folder, |_| true)).flat_map(|tree| Tree::all(&tree)).collect();
-        Project { rockspecs: newest(rockspecs).into_iter().map(|file| Rockspec::read(&file)).collect(), lock, trees, folders }
+        Project { rockspecs: newest(rockspecs).into_iter().map(|file| Rockspec::read(&file)).collect(), lock, trees, folders, root: root.into() }
     }
 
     /// The rocks that the rockspecs name. None without a rockspec that says it.
@@ -126,14 +127,28 @@ impl Project {
         Some(Runtime { jit, ..runtime })
     }
 
+    /// The folder of its files.
+    pub(super) fn folder(&self) -> &Path {
+        self.folders.first().unwrap_or(&self.root)
+    }
+
     /// The version of Lua of the project. What version managers run counts after the files of Lua itself. If the
-    /// project names only a range, the installed Lua counts if it is
-    /// in the range, else the newest version of the range.
+    /// project names only a range, the installed Lua counts if it is in the range, else the newest version of the
+    /// range.
     pub(super) fn runtime(&self) -> Option<Runtime> {
-        self.named_runtime().or_else(|| self.folders.iter().find_map(|folder| Runtime::of_manager(folder))).or_else(|| {
-            let ranges: Vec<&Dependency> = self.rockspecs.iter().flatten().filter_map(|spec| spec.lua.as_ref()).filter(|lua| !lua.is_open()).collect();
-            choose(&ranges, installed_runtimes())
-        })
+        if let Some(named) = self.named_runtime() {
+            return Some(named);
+        }
+        let chosen = |names: &[&str]| version_managers::chosen(&self.root, self.folder(), names);
+        match chosen(&["lua"]) {
+            Some(Choice::Version(version, _)) => return Runtime::of_manager(&version),
+            Some(Choice::Unreadable(_)) => return None,
+            // The plugin of asdf has capital letters.
+            None if chosen(&["luajit", "luaJIT"]).is_some() => return Runtime::new("LuaJIT"),
+            Some(Choice::Open) | None => {}
+        }
+        let ranges: Vec<&Dependency> = self.rockspecs.iter().flatten().filter_map(|spec| spec.lua.as_ref()).filter(|lua| !lua.is_open()).collect();
+        choose(&ranges, installed_runtimes())
     }
 }
 
@@ -249,6 +264,16 @@ mod tests {
             assert_eq!(all(&at.0).unwrap()[0].runtime().unwrap().to_string(), wanted);
             at.file(".luarc.json", r#"{"runtime.version": "Lua 5.2"}"#);
             assert_eq!(all(&at.0).unwrap()[0].runtime().unwrap().to_string(), "5.2");
+        }
+    }
+
+    #[test]
+    fn luajit_of_a_version_manager_is_the_lua_of_a_project() {
+        for (file, text) in [("mise.toml", "[tools]\nluajit = '2.1'\n"), (".tool-versions", "luaJIT 2.1.0-beta3\n"), (".config/mise/config.toml", "[tools]\nluajit = 'latest'\n")] {
+            let at = Folder::new("scratchcrew-lua");
+            at.file("packages/a/a-1.0-1.rockspec", "dependencies = { 'lua >= 5.1' }");
+            at.file(file, text);
+            assert_eq!(all(&at.0).unwrap()[0].runtime().unwrap().to_string(), "5.1-luajit", "{file}");
         }
     }
 

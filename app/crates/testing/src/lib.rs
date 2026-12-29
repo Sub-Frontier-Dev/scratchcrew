@@ -177,9 +177,11 @@ pub fn leave_read_only_folders(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The answers of a provider, without the line that gives the reason of a failure.
+/// The answers of a provider, without the lines that are no library: the reason of a failure, and the files that
+/// decide a list.
 pub fn answers(text: &str) -> Vec<serde_json::Value> {
-    text.lines().map(|line| serde_json::from_str(line).expect("each line is JSON")).filter(|line: &serde_json::Value| line["failed"].is_null()).collect()
+    let lines = text.lines().map(|line| serde_json::from_str(line).expect("each line is JSON"));
+    lines.filter(|line: &serde_json::Value| line["failed"].is_null() && line["reads"].is_null()).collect()
 }
 
 /// The answer of a provider whose plain versions are those of its public registry. In a list, only such a

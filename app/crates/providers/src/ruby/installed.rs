@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use anyhow::Result;
 use serde::Deserialize;
 
-use super::super::{files, numbers, set, tool, version_managers};
+use super::super::{files, home_or, numbers, set, tool, version_managers};
 use super::engine::Engine;
 use super::is_part;
 
@@ -93,24 +93,18 @@ pub(super) enum Wanted {
     Unreadable,
 }
 
-fn home_or(variable: &str, below_home: &str) -> Result<PathBuf> {
-    Ok(set(variable).map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(below_home)))
-}
-
 fn rvm() -> Result<PathBuf> {
     home_or("rvm_path", ".rvm")
 }
 
+/// The names of Ruby in the files of version managers.
+pub(super) const NAMES: &[&str] = &["ruby"];
+
 /// The folders of version managers that hold one folder for each installed Ruby.
 fn managers() -> Result<Vec<PathBuf>> {
-    Ok(vec![
-        home_or("RBENV_ROOT", ".rbenv")?.join("versions"),
-        rvm()?.join("rubies"),
-        scratchcrew_base::paths::home()?.join(".rubies"),
-        "/opt/rubies".into(),
-        home_or("ASDF_DATA_DIR", ".asdf")?.join("installs/ruby"),
-        home_or("MISE_DATA_DIR", ".local/share/mise")?.join("installs/ruby"),
-    ])
+    let mut managers = vec![home_or("RBENV_ROOT", ".rbenv")?.join("versions"), rvm()?.join("rubies"), scratchcrew_base::paths::home()?.join(".rubies"), "/opt/rubies".into()];
+    managers.extend(version_managers::installs(NAMES)?);
+    Ok(managers)
 }
 
 /// The newest one of the `folders` of version managers that fits. The name of a folder tells its program,
@@ -121,18 +115,22 @@ fn newest(folders: &[PathBuf], wanted: &Engine) -> Option<Ruby> {
     fitting.iter().rev().find_map(|folder| Ruby::ask(&folder.join("bin/ruby")).filter(|ruby| ruby.engine().is(wanted)))
 }
 
-/// The version that the files of version managers ask for in the folder `root`.
-fn wanted(root: &Path) -> Option<Wanted> {
-    let line = |text: String| text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from);
-    let named = files::text(&root.join(".ruby-version")).ok().and_then(line).or_else(|| version_managers::chosen(root, "ruby"));
-    let named = named?;
-    // rvm puts the name of a set of gems after the version.
-    let version = named.split('@').next().unwrap_or_default();
-    match version {
-        // The Ruby of the computer.
-        "system" => None,
-        _ => Some(Engine::parse(version).map_or(Wanted::Unreadable, Wanted::Version)),
+/// The version that the files of version managers ask for in the `folders` of `tree`, best first.
+fn wanted(tree: &Path, folders: &[&Path]) -> Option<Wanted> {
+    let version = |text: &str| Engine::parse(text).map_or(Wanted::Unreadable, Wanted::Version);
+    match folders.iter().find_map(|folder| version_managers::chosen(tree, folder, NAMES)) {
+        Some(version_managers::Choice::Open) => return None,
+        Some(version_managers::Choice::Unreadable(_)) => return Some(Wanted::Unreadable),
+        Some(version_managers::Choice::Version(chosen, _)) => return Some(version(&chosen)),
+        None => {}
     }
+    let line = |text: String| text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from);
+    folders.iter().find_map(|folder| {
+        let named = files::text(&folder.join(".ruby-version")).ok().and_then(line)?;
+        // rvm puts the name of a set of gems after the version. `system` is the Ruby of the computer.
+        let named = named.split('@').next().unwrap_or_default();
+        (named != "system").then(|| version(named))
+    })
 }
 
 /// The Rubies of this computer. Each question to a Ruby starts a program, and each call of a provider
@@ -158,7 +156,7 @@ impl Computer {
     /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
     /// version. The lock file only says which Ruby made it, so that one comes first if it is there. Without
     /// a name, the platforms of the lock file say whether the gems are for `usual` or for another program.
-    pub(super) fn choose(&self, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
+    pub(super) fn choose(&self, tree: &Path, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
         let of = |engine: &Engine| {
             let on_path = self.on_path.clone().filter(|ruby| ruby.engine().is(engine));
             // A package of a distribution can have JRuby only under its own name.
@@ -166,7 +164,7 @@ impl Computer {
             on_path.or_else(|| newest(&self.installed, engine)).or_else(by_name)
         };
         let any = || of(usual).or_else(|| self.on_path.clone());
-        match folders.iter().find_map(|folder| wanted(folder)) {
+        match wanted(tree, folders) {
             Some(wanted) => {
                 let found = if let Wanted::Version(engine) = &wanted { of(engine) } else { None };
                 found.map_or_else(|| Choice::Other { wanted, have: any().map(|ruby| ruby.engine().to_string()) }, Choice::Found)
@@ -255,12 +253,19 @@ mod tests {
         ] {
             let at = Folder::new("scratchcrew-ruby-version");
             at.file(file, text);
-            assert_eq!(wanted(&at.0), version.map(|version| Wanted::Version(Engine::parse(version).unwrap())), "{file}: {text}");
+            assert_eq!(wanted(&at.0, &[&at.0]), version.map(|version| Wanted::Version(Engine::parse(version).unwrap())), "{file}: {text}");
         }
         for text in ["../../evil\n", "3.4 or later\n", "@shop\n"] {
             let at = Folder::new("scratchcrew-ruby-version");
             at.file(".ruby-version", text);
-            assert_eq!(wanted(&at.0), Some(Wanted::Unreadable), "{text}");
+            assert_eq!(wanted(&at.0, &[&at.0]), Some(Wanted::Unreadable), "{text}");
+        }
+        for (file, text) in [("mise.toml", "[tools]\nruby = '3.4.8'\n"), (".tool-versions", "ruby 3.4.8\n"), ("mise/config.toml", "[tools]\nruby = '3.4.8'\n")] {
+            let at = Folder::new("scratchcrew-ruby-version");
+            at.file("app/.ruby-version", "4.1.0\n");
+            at.file(file, text);
+            let found = wanted(&at.0, &[&at.0, &at.join("app")]);
+            assert_eq!(found, Some(Wanted::Version(Engine::parse("3.4.8").unwrap())), "mise and asdf leave .ruby-version out: {file}");
         }
         let ruby = |version: &str, engine: &str, own: &str| Ruby { version: version.into(), engine: engine.into(), engine_version: own.into(), ..Default::default() }.label();
         assert_eq!([ruby("3.4.13", "ruby", "3.4.13"), ruby("3.1.7", "jruby", "9.4.14.0")], ["3.4.13", "3.1.7-jruby-9.4.14.0"]);

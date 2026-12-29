@@ -50,6 +50,16 @@ const CASES: &[Case] = &[
     ("dotnet", &[("own.csproj", "<Project><Import Project=\"eng/versions.xml\" /></Project>\n")], ("eng/versions.xml", "<Project />\n")),
     ("ruby", &[("Gemfile", "eval_gemfile 'gems/common'\n")], ("gems/common", "gem 'left', '2.0.0'\n")),
     ("jvm", &[("build.gradle", "file(\"gradle/deps.txt\").readLines()\n")], ("gradle/deps.txt", "a:left:2\n")),
+    ("go", &[("app/go.mod", "module own\n")], ("app/mise.toml", "[tools]\ngo = '1.25.5'\n")),
+    ("go", &[("go.mod", "module own\n"), ("mise.toml", "[tools]\ngo = '1.25'\n")], ("mise.lock", "[[tools.go]]\nversion = '1.25.5'\n")),
+    ("rust", &[("Cargo.toml", "[package]\nname = \"own\"\n")], (".config/mise/conf.d/rust.toml", "[tools]\nrust = '1.85.0'\n")),
+    ("ruby", &[("Gemfile", "gem 'left'\n")], ("mise/config.local.toml", "[tools]\nruby = '3.4.8'\n")),
+    ("ruby", &[("Gemfile", "gem 'left'\n")], (".miserc.toml", "env = ['ci']\n")),
+    ("jvm", &[GRADLE, (".tool-versions", "java temurin-17\n")], (".tool-versions", "java temurin-21\n")),
+    ("php", &[COMPOSER], (".config/mise.toml", "[tools]\nphp = '8.3'\n")),
+    ("lua", &[("a-1.0-1.rockspec", "package = 'a'\ndependencies = {}\n")], ("mise.toml", "[tools]\nluajit = '2.1'\n")),
+    ("dotnet", &[NET], (".tool-versions", "dotnet 8.0.404\n")),
+    ("python", &[PIP], ("mise.toml", "[tools]\npython = '3.12'\n")),
     ("rust", &[("Cargo.toml", "[package]\nname = \"own\"\n"), (".cargo/config.toml", "")], (".cargo/config.toml", "[patch.crates-io]\nleft = { path = \"left\" }\n")),
 ];
 

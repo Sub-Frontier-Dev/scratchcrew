@@ -16,7 +16,7 @@ use super::{Python, library, modules, plain, safe};
 use crate::{
     Place, build_image, files,
     last_build::{self, Mark},
-    tool,
+    tool, version_managers,
 };
 use scratchcrew_index::index::provider::Library;
 use scratchcrew_index::index::{read_json, write_json};
@@ -159,7 +159,9 @@ impl Seen {
 /// [`LISTED`] when it has no pip. `-I` keeps the files and the variables of the project away from
 /// Python, and `--isolated` those of the user away from pip. Neither needs the web.
 fn ask_build(folder: &Path) -> Result<Vec<Reported>> {
-    let program = PROGRAMS.into_iter().find_map(tool::which).with_context(|| format!("there is no {} on PATH", PROGRAMS.join(" or ")))?;
+    let choice = version_managers::chosen(folder, folder, &["python"]);
+    let of_manager = choice.and_then(|choice| PROGRAMS.iter().find_map(|name| choice.program(name)));
+    let program = of_manager.or_else(|| PROGRAMS.into_iter().find_map(tool::which)).with_context(|| format!("there is no {} on PATH", PROGRAMS.join(" or ")))?;
     let name = files::name(&program);
     let shown = format!("{name} -I -m pip inspect");
     let done = run(&program, &["-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "inspect"], folder)

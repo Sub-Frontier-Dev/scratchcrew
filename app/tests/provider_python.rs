@@ -191,7 +191,8 @@ fn each_file_that_names_what_a_project_needs_gives_its_direct_packages() {
         install(&tree.0.join(".venv/lib/python3.12/site-packages"), None);
         let found = call(&tree, &state, &["list"], &[]);
         assert_eq!(library(&found)["direct"], true, "{text}");
-        assert!(found.iter().all(|l| l["standard"] == true || l["name"] == "lib"), "{text}: {found:?}");
+        // The entry with `reads` names files and no library.
+        assert!(found.iter().all(|l| l["standard"] == true || l["name"] == "lib" || l["reads"].is_array()), "{text}: {found:?}");
     }
 }
 

@@ -26,7 +26,7 @@ fn provider_call(name: &str, call: &str, project: &Folder, environment: &[(&str,
     }
     let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    scratchcrew_testing::answers(&String::from_utf8(output.stdout).unwrap())
 }
 
 fn one<'a>(lines: &'a [Value], name: &str) -> &'a Value {
@@ -281,7 +281,7 @@ fn dotnet_names_the_shared_place_of_a_downloaded_package_and_the_own_place_of_a_
         .env("NUGET_FALLBACK_PACKAGES", &shared)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&caches.stdout).lines().collect::<Vec<_>>(), [own.to_str().unwrap(), shared.to_str().unwrap()]);
+    assert_eq!(String::from_utf8_lossy(&caches.stdout).lines().take(2).collect::<Vec<_>>(), [own.to_str().unwrap(), shared.to_str().unwrap()]);
     // The saved list of the last build can name the folder of a work tree that is gone. A
     // package that is nowhere is not in the list then.
     std::fs::remove_file(project.0.join("App/obj/project.assets.json")).unwrap();

@@ -308,6 +308,11 @@ fn set(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// The folder that a variable names, or else a folder of the home folder.
+fn home_or(variable: &str, below_home: &str) -> Result<PathBuf> {
+    Ok(set(variable).map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(below_home)))
+}
+
 /// Run `scratchcrew provider NAME ARGUMENTS` and print the answer.
 pub fn call(name: &str, arguments: &[String]) -> Result<()> {
     let provider = ALL.iter().find(|p| p.name() == name).with_context(|| format!("there is no provider {name}, only {}", names().collect::<Vec<_>>().join(", ")))?;
@@ -411,10 +416,6 @@ mod tests {
             ("dotnet", "nuget.config"),
             ("jvm", ".sdkmanrc"),
             ("jvm", ".java-version"),
-            ("jvm", "mise.toml"),
-            ("lua", ".tool-versions"),
-            ("php", ".mise.toml"),
-            ("ruby", "mise.toml"),
             ("ruby", ".ruby-version"),
             ("dotnet", "NuGet.config"),
             ("dotnet", "NuGet.Config"),

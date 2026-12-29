@@ -570,15 +570,16 @@ impl Provider for Php {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        static FILES: [&str; 7 + version_managers::FILES.len()] =
-            version_managers::and_files(["composer*.json", "composer*.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]);
-        &FILES
+        &["composer*.json", "composer*.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]
     }
 
-    /// The patches that a plugin of Composer applies to the packages, and its further lists of them.
+    /// The patches that a plugin of Composer applies to the packages, its further lists of them, and the files that
+    /// choose the PHP.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
         let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "composer.json" || n == "patches.json")?;
-        Ok(reads::named(tree, &from, &reads::anywhere, &|n| [".patch", ".diff", ".json"].iter().any(|end| n.ends_with(end))))
+        let mut found = reads::named(tree, &from, &reads::anywhere, &|n| [".patch", ".diff", ".json"].iter().any(|end| n.ends_with(end)));
+        found.extend(version_managers::reads(tree, projects(tree)?.iter().map(|project| project.folder.as_path())));
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

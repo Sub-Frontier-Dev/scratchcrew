@@ -298,8 +298,8 @@ pub(super) fn named_program(tool: Tool) -> Option<PathBuf> {
     set(name).map(PathBuf::from)
 }
 
-fn program(tool: Tool) -> PathBuf {
-    named_program(tool).unwrap_or_else(|| toolchain::program_of(tool))
+fn program(tool: Tool, folder: &Path) -> PathBuf {
+    named_program(tool).unwrap_or_else(|| toolchain::program_of(tool, folder))
 }
 
 /// The wrapper of the project that a build in `folder` runs in place of the build tool, if any.
@@ -347,7 +347,7 @@ fn gradle(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     // Written anew for each build, as the sandbox shows the state folder and not this program.
     let script = state.join("sources.gradle");
     std::fs::write(&script, SCRIPT).with_context(|| format!("cannot write {}", script.display()))?;
-    let program = program(Tool::Gradle);
+    let program = program(Tool::Gradle, folder);
     let mut arguments = ["--init-script", &script.display().to_string(), "scratchcrewSources", "--quiet", "--no-configuration-cache"].map(String::from).to_vec();
     if offline {
         arguments.push("--offline".into());
@@ -432,7 +432,7 @@ const MOST_OF_REASON: usize = 300;
 /// The libraries of a Maven build and their archives. No call needs a module of the project that
 /// a build made before: the tree and the sources come from the pom files alone.
 fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
-    let program = program(Tool::Maven);
+    let program = program(Tool::Maven, folder);
     let tree = state.join("tree.json");
     if tree.exists() {
         std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;

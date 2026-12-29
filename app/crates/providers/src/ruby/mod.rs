@@ -414,8 +414,12 @@ impl<'a> Look<'a> {
 fn choose(computer: &Computer, tree: &Path, projects: &[Project]) -> Choice {
     let locked = projects.iter().find_map(|project| project.lock.ruby.as_ref());
     let usual = Engine::new(if !projects.is_empty() && projects.iter().all(|project| project.lock.is_for_java()) { installed::JAVA } else { "ruby" }, "");
-    let folders: Vec<&Path> = std::iter::once(tree).chain(projects.iter().map(|project| project.root.as_path())).collect();
-    computer.choose(&folders, locked, &usual)
+    computer.choose(tree, &folders_of(tree, projects), locked, &usual)
+}
+
+/// The folders whose files choose the Ruby, the best first.
+fn folders_of<'a>(tree: &'a Path, projects: &'a [Project]) -> Vec<&'a Path> {
+    std::iter::once(tree).chain(projects.iter().map(|project| project.root.as_path())).collect()
 }
 
 /// The path of the file that a line of a Gemfile evaluates. Ruby can join it from several texts, and a path from
@@ -440,16 +444,19 @@ impl Provider for Ruby {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        static FILES: [&str; 7 + version_managers::FILES.len()] =
-            version_managers::and_files(["Gemfile*", "*.gemfile", "*.gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version"]);
-        &FILES
+        &["Gemfile*", "*.gemfile", "*.gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version"]
     }
 
-    /// The parts of a Gemfile in files of their own.
+    /// The parts of a Gemfile in files of their own, and the files that choose the Ruby.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
         let from = files::of_project(tree, &SKIP, files::DEPTH, &|n| n == "Gemfile" || n == "gems.rb")?;
         let parts = |_: &Path, text: &str| text.lines().filter_map(part_of_gemfile).collect::<Vec<_>>().join("\n");
-        Ok(reads::named(tree, &from, &parts, &|_| true))
+        let mut found = reads::named(tree, &from, &parts, &|_| true);
+        let projects = projects(tree)?;
+        if !projects.is_empty() || is_unlocked_project(tree)? {
+            found.extend(version_managers::reads(tree, folders_of(tree, &projects)));
+        }
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
@@ -460,7 +467,7 @@ impl Provider for Ruby {
     fn caches(&self) -> Result<Vec<PathBuf>> {
         let computer = Computer::look()?;
         let inside = |home: PathBuf| ["gems", "bundler/gems", "specifications"].map(|folder| home.join(folder));
-        Ok(computer.gem_folders()?.into_iter().flat_map(inside).chain(computer.libraries()).collect())
+        Ok(computer.gem_folders()?.into_iter().flat_map(inside).chain(computer.libraries()).chain(version_managers::installs(installed::NAMES)?).collect())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

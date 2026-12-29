@@ -16,12 +16,14 @@ use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
 use super::last_build::{self, Before, Mark, Named};
 use super::registry::Address;
-use super::{Owners, Place, Provider, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, xml};
+use super::{Owners, Place, Provider, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, version_managers, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_sandbox::nuget;
 
 pub(crate) struct Dotnet;
 
+/// The names of .NET in the files of version managers.
+const NAMES: &[&str] = &["dotnet", "dotnet-core"];
 const SKIP: [&str; 5] = ["node_modules", "bin", "obj", "target", files::DEPS_OF_CMAKE];
 /// Solutions keep projects deep, such as `src/Company/Product/Layer/Name/Name.csproj`.
 const DEPTH: usize = 8;
@@ -38,8 +40,11 @@ fn projects(tree: &Path) -> Result<Vec<PathBuf>> {
     files::of_project(tree, &SKIP, DEPTH, &is_project)
 }
 
-fn dotnet() -> Result<PathBuf> {
-    Ok(set("SCRATCHCREW_DOTNET").map(PathBuf::from).or_else(|| tool::which("dotnet")).unwrap_or(scratchcrew_base::paths::home()?.join(".dotnet/dotnet")))
+/// The program that builds the project: the one of the version manager of the project comes before that of `PATH`,
+/// which holds it only in a shell of the manager.
+fn dotnet(tree: &Path) -> Result<PathBuf> {
+    let of_manager = || version_managers::chosen(tree, tree, NAMES)?.program("dotnet");
+    Ok(set("SCRATCHCREW_DOTNET").map(PathBuf::from).or_else(of_manager).or_else(|| tool::which("dotnet")).unwrap_or(scratchcrew_base::paths::home()?.join(".dotnet/dotnet")))
 }
 
 fn decompiler() -> Result<Option<PathBuf>> {
@@ -180,7 +185,7 @@ impl Project<'_> {
             let Ok(lock) = serde_json::from_str::<Lock>(&files::text(&path)?) else { continue };
             locked.extend(lock.dependencies.into_values().flat_map(BTreeMap::into_values).map(|package| package.content).filter(|content| !content.is_empty()));
         }
-        Ok(Project { tree, locked, installations: installations()? })
+        Ok(Project { tree, locked, installations: installations(tree)? })
     }
 
     /// The version of the package in this folder. A feed on a public site never serves a second content
@@ -380,18 +385,19 @@ struct Reference {
 }
 
 /// The folders where .NET can be installed. The first one is that of the program which builds the project.
-fn installations() -> Result<Vec<PathBuf>> {
-    let program = dotnet()?;
-    let of_program = program.is_file().then(|| program.canonicalize().ok()).flatten().and_then(|p| p.parent().map(Path::to_path_buf));
+fn installations(tree: &Path) -> Result<Vec<PathBuf>> {
+    let folder_of = |program: PathBuf| program.is_file().then(|| program.canonicalize().ok()).flatten().and_then(|p| p.parent().map(Path::to_path_buf));
+    let of_manager = version_managers::chosen(tree, tree, NAMES).and_then(|choice| choice.program("dotnet")).and_then(folder_of);
+    let of_program = folder_of(dotnet(tree)?);
     let own = scratchcrew_base::paths::home()?.join(".dotnet");
     let usual = ["/usr/share/dotnet", "/usr/lib/dotnet", "/usr/lib64/dotnet"].map(PathBuf::from);
-    Ok(set("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(of_program).chain([own]).chain(usual).collect())
+    Ok(of_manager.into_iter().chain(set("DOTNET_ROOT").map(PathBuf::from)).chain(of_program).chain([own]).chain(usual).collect())
 }
 
 /// From an installed SDK. The first installation that has the framework counts, as it is the one that
 /// builds the project.
-fn installed_pack(pack: &str, framework: &str) -> Result<Option<Reference>> {
-    for root in installations()? {
+fn installed_pack(tree: &Path, pack: &str, framework: &str) -> Result<Option<Reference>> {
+    for root in installations(tree)? {
         let mut folders = files::entries(&root.join("packs").join(pack), |n| n.starts_with(&format!("{framework}.")));
         folders.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
         if let Some((folder, reference)) = folders.iter().map(|f| (f, f.join("ref").join(format!("net{framework}")))).find(|(_, r)| r.is_dir()) {
@@ -501,9 +507,9 @@ fn has_code(folder: &Path) -> bool {
 
 /// Restore each project of the build folder. Gives the reason of the first failure.
 fn restore(build: &Path) -> Result<Option<String>> {
-    let mut failure = None;
+    let (mut failure, program) = (None, dotnet(build)?);
     for project in projects(build)? {
-        let done = tool::run(Command::new(dotnet()?).arg("restore").arg(files::name(&project)).current_dir(project.parent().unwrap_or(build)))?;
+        let done = tool::run(Command::new(&program).arg("restore").arg(files::name(&project)).current_dir(project.parent().unwrap_or(build)))?;
         if !done.status.success() && failure.is_none() {
             let reason = tool::reason(&tool::lines(&done), &[": error "], 4).replace(&build.display().to_string(), "the repository");
             let text: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
@@ -542,7 +548,7 @@ impl Provider for Dotnet {
         ]
     }
 
-    /// The files that a project imports under a name of another kind.
+    /// The files that a project imports under a name of another kind, and those that choose the SDK.
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
         let from = named_packages(tree)?;
         let imports = |_: &Path, text: &str| {
@@ -550,7 +556,11 @@ impl Provider for Dotnet {
             let named = file.iter().flat_map(|file| xml::named(file.root_element(), &["Import"]));
             named.filter_map(|import| import.attribute("Project").map(String::from)).collect::<Vec<_>>().join("\n")
         };
-        Ok(reads::named(tree, &from, &imports, &|_| true))
+        let mut found = reads::named(tree, &from, &imports, &|_| true);
+        if !projects(tree)?.is_empty() {
+            found.extend(version_managers::reads(tree, [tree]));
+        }
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
@@ -562,7 +572,7 @@ impl Provider for Dotnet {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        package_folders()
+        Ok([package_folders()?, version_managers::installs(NAMES)?].concat())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
@@ -578,7 +588,7 @@ impl Provider for Dotnet {
                 let packs = [("std", "Microsoft.NETCore.App.Ref"), ("aspnet", "Microsoft.AspNetCore.App.Ref")];
                 for (name, pack) in packs.into_iter().take(if web { 2 } else { 1 }) {
                     let downloaded = || downloaded_pack(pack, &framework, at).inspect_err(|e| eprintln!("cannot get {pack} {framework} from NuGet: {e:#}")).ok().flatten();
-                    found.push(match installed_pack(pack, &framework)?.or_else(downloaded) {
+                    found.push(match installed_pack(&at.tree, pack, &framework)?.or_else(downloaded) {
                         Some(reference) => decompiled(standard(name, &reference.version), &reference.dlls)?,
                         None => {
                             let why = format!("the project targets net{framework}, and its reference pack is not here");

@@ -21,13 +21,21 @@ fn lowest(constraint: &str) -> Option<String> {
     allowed.min().map(two)
 }
 
-/// The version that a file of [`FILES`] chooses for `folder`. The nearest file counts, up to the root of the
-/// repository. A choice without a number, such as `system`, names no version.
+/// The version that a version manager chooses for `folder`: one of many languages, else one of PHP with a file of
+/// [`FILES`]. The nearest file counts, up to the root of the repository. A choice without a number, such as `system`,
+/// names no version.
 fn chosen(folder: &Path, tree: &Path) -> Option<String> {
     static CHOICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(?:phpbrew\s+(?:use|switch)\s+)?(?:php-)?v?(\d+(?:\.\d+)*)").expect("the pattern is valid"));
+    let choice = version_managers::chosen(tree, folder, &["php"]);
+    if let Some(version_managers::Choice::Unreadable(_)) = choice {
+        return Some("unknown".into());
+    }
     let mut inside = folder.ancestors().take_while(|above| above.starts_with(tree));
     let own = |folder: &Path| FILES.iter().find_map(|name| files::text(&folder.join(name)).ok().filter(|text| !text.trim().is_empty()));
-    let text = inside.find_map(|above| own(above).or_else(|| version_managers::chosen(above, "php")))?;
+    let text = match choice {
+        Some(choice) => choice.version()?.to_string(),
+        None => inside.find_map(own)?,
+    };
     lowest(&CHOICE.captures(&text)?[1])
 }
 

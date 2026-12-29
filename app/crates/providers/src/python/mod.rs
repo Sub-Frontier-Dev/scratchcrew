@@ -22,7 +22,7 @@ use super::downloads::Shelf;
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::last_build::Named;
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, strings, unproven};
+use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, strings, unproven, version_managers};
 use scratchcrew_index::index::provider::{Library, Origin};
 
 pub(crate) struct Python;
@@ -390,6 +390,10 @@ impl Provider for Python {
         let mut found = reads::named(tree, &programs, &reads::anywhere, &reads::is_data);
         let lists: Vec<PathBuf> = lists.into_iter().chain(found.iter().cloned()).collect();
         found.extend(reads::named(tree, &lists, &|_, text| text.lines().filter_map(other_list).collect::<Vec<_>>().join("\n"), &|_| true));
+        // The build asks the Python that they choose.
+        if !lists.is_empty() || !programs.is_empty() {
+            found.extend(version_managers::reads(tree, [tree]));
+        }
         Ok(found)
     }
 

@@ -14,11 +14,15 @@ use toml::{Table, Value};
 use super::downloads::{Cache, Shelf};
 use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
+use super::version_managers::{self, Choice};
 use super::{Owners, Place, Provider, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
 pub(crate) struct Rust;
+
+/// The names of Rust in the files of version managers.
+const NAMES: &[&str] = &["rust"];
 
 const SKIP: [&str; 4] = ["target", "node_modules", "vendor", files::DEPS_OF_CMAKE];
 const INCLUDE: [&str; 3] = [".rs", ".md", "Cargo.toml"];
@@ -353,13 +357,32 @@ fn is_toolchain(folder: &str, channel: &str) -> bool {
     }
 }
 
+/// The folder of the rustup that belongs to one installation of asdf.
+fn rustup_of_asdf(choice: &Choice) -> Option<PathBuf> {
+    Some(choice.program("rustc")?.parent()?.parent()?.to_path_buf()).filter(|home| home.join("toolchains").is_dir())
+}
+
+/// The folders of toolchains: that of rustup, which mise uses too, and those inside of an installation of asdf.
+fn toolchains(choice: Option<&Choice>) -> Result<Vec<PathBuf>> {
+    let homes = ["MISE_RUSTUP_HOME", "RUSTUP_HOME"].iter().filter_map(|name| set(name)).map(PathBuf::from);
+    Ok(choice.and_then(rustup_of_asdf).into_iter().chain(homes).chain([scratchcrew_base::paths::home()?.join(".rustup")]).map(|home| home.join("toolchains")).collect())
+}
+
 fn standard_library(tree: &Path) -> Result<Library> {
     let missing = |version: &str, why: String| Library { version: version.into(), missing: Some(why), include: Vec::new(), ..standard() };
-    let channel = pinned_channel(tree)?;
+    let choice = version_managers::chosen(tree, tree, NAMES);
+    if let Some(unreadable @ Choice::Unreadable(_)) = &choice {
+        return Ok(missing("unknown", unreadable.missing("Rust")));
+    }
+    let of_manager = choice.as_ref().and_then(Choice::version).filter(|channel| safe(channel)).map(String::from);
+    let pinned = pinned_channel(tree)?;
+    // mise names the toolchain in a variable, which counts more for rustup than the file of the project. asdf runs a
+    // rustup of its own, which reads the file.
+    let channel = if choice.as_ref().and_then(rustup_of_asdf).is_some() { pinned.or(of_manager) } else { of_manager.or(pinned) };
     let root = match &channel {
         Some(channel) => {
-            let store = set("RUSTUP_HOME").map(PathBuf::from).unwrap_or(scratchcrew_base::paths::home()?.join(".rustup")).join("toolchains");
-            match files::entries(&store, |n| is_toolchain(n, channel)).into_iter().next() {
+            let of = |store: PathBuf| files::entries(&store, |n| is_toolchain(n, channel)).into_iter().next();
+            match toolchains(choice.as_ref())?.into_iter().find_map(of) {
                 Some(root) => root,
                 None => {
                     let download = Some(format!("run: rustup toolchain install {channel} --component rust-src"));
@@ -480,13 +503,18 @@ impl Provider for Rust {
         &["Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"]
     }
 
+    /// The files that choose the toolchain.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        Ok(if manifests(tree)?.is_empty() { Vec::new() } else { version_managers::reads(tree, [tree]) })
+    }
+
     fn build_files_not_in(&self) -> &'static [&'static str] {
         &SKIP
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
         let home = cargo_home()?;
-        Ok(vec![home.join("registry"), home.join("git")])
+        Ok([vec![home.join("registry"), home.join("git")], version_managers::installs(NAMES)?].concat())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {

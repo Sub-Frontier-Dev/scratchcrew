@@ -221,9 +221,11 @@ impl Provider for Lua {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        static FILES: [&str; 5 + version_managers::FILES.len()] =
-            version_managers::and_files(["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]);
-        &FILES
+        &["*.rockspec", "luarocks.lock", ".luarocks/config-5.*.lua", ".luarocks/default-lua-version.lua", ".luarc.json"]
+    }
+
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        Ok(version_managers::reads(tree, project::all(tree)?.iter().map(Project::folder)))
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

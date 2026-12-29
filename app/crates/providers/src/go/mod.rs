@@ -21,6 +21,7 @@ use self::modules::Modules;
 use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
 use super::registry::Address;
+use super::version_managers::{self, Choice};
 use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 
@@ -42,13 +43,24 @@ fn numbers(version: &str) -> Vec<u64> {
     super::numbers(version).into_iter().take(3).collect()
 }
 
+/// The names of Go in the files of version managers.
+const NAMES: &[&str] = &["go", "golang"];
+
+/// The Go for projects without a version manager.
 fn go() -> PathBuf {
     set("SCRATCHCREW_GO").map(PathBuf::from).or_else(|| tool::which("go")).unwrap_or("/usr/local/go/bin/go".into())
 }
 
+/// What a version manager chooses for the code in `folder`. A Go in the settings of the user counts before it.
+fn chosen(tree: &Path, folder: &Path) -> Option<Choice> {
+    set("SCRATCHCREW_GO").is_none().then(|| version_managers::chosen(tree, folder, NAMES))?
+}
+
 /// A setting of Go, asked outside the repository and without a download of another version.
 fn setting(name: &str) -> Option<String> {
-    set(name).or_else(|| Some(tool::ask(&go(), &["env", name], &[("GOTOOLCHAIN", "local")])).filter(|v| !v.is_empty()))
+    // The settings of the user are the same for each Go, so any answers if a shell of a version manager has the only one.
+    let ask = |program: &Path| Some(tool::ask(program, &["env", name], &[("GOTOOLCHAIN", "local")])).filter(|value| !value.is_empty());
+    set(name).or_else(|| ask(&go())).or_else(|| ask(&version_managers::newest(NAMES, "go").filter(|_| name != "GOROOT")?))
 }
 
 fn module_cache() -> Result<PathBuf> {
@@ -86,7 +98,42 @@ fn library(name: &str, version: &str) -> Library {
     }
 }
 
-fn standard_library(cache: &Path, language: Option<&str>, toolchain: Option<&str>) -> Library {
+/// The files `go.mod` and `go.work` of a repository with a module.
+fn manifests(tree: &Path) -> Result<Vec<Manifest>> {
+    let mut found = Manifest::all(tree, "go.mod")?;
+    if !found.is_empty() {
+        found.extend(Manifest::all(tree, "go.work")?);
+    }
+    Ok(found)
+}
+
+/// The manifest whose Go counts for the repository: the newest one, which can build all others.
+fn newest(manifests: &[Manifest]) -> Option<&Manifest> {
+    manifests.iter().max_by_key(|m| numbers(m.toolchain.as_deref().or(m.language.as_deref()).unwrap_or("0")))
+}
+
+/// The standard library of the Go that a version manager chooses. None if Go takes a newer one, because the manifest
+/// asks for it.
+fn of_manager(choice: &Choice, manifest: &Manifest) -> Option<Library> {
+    let program = choice.program("go");
+    let missing = |version: &str| Library { version: version.into(), missing: Some(choice.missing("Go")), ..standard() };
+    match (choice, program) {
+        (Choice::Open, _) => None,
+        (Choice::Version(version, _), Some(program)) => {
+            let wanted = [&manifest.toolchain, &manifest.language].into_iter().flatten().map(|wanted| numbers(wanted)).max();
+            let source = program.parent()?.parent()?.join("src");
+            wanted.is_none_or(|wanted| numbers(version) >= wanted).then(|| Library { version: version.clone(), source: Some(source), ..standard() })
+        }
+        (_, _) => Some(missing(choice.version().unwrap_or("unknown"))),
+    }
+}
+
+fn standard_library(tree: &Path, cache: &Path, manifest: &Manifest) -> Library {
+    let choice = chosen(tree, &manifest.folder);
+    if let Some(library) = choice.as_ref().and_then(|choice| of_manager(choice, manifest)) {
+        return library;
+    }
+    let (language, toolchain) = (manifest.language.as_deref(), manifest.toolchain.as_deref());
     let installed = root();
     let found = |version: &str, source: PathBuf| Library { version: version.trim_start_matches("go").into(), source: Some(source), ..standard() };
     let missing = |version: &str, why: String| Library { version: version.trim_start_matches("go").into(), missing: Some(why), ..standard() };
@@ -247,20 +294,24 @@ impl Provider for Go {
         &["go.mod", "go.sum", "go.work", "go.work.sum", VENDORED]
     }
 
+    /// The files that choose the Go.
+    fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
+        Ok(version_managers::reads(tree, newest(&manifests(tree)?).map(|manifest| manifest.folder.as_path())))
+    }
+
     fn build_files_not_in(&self) -> &'static [&'static str] {
         &SKIP
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(vec![module_cache()?, root()])
+        Ok([vec![module_cache()?, root()], version_managers::installs(NAMES)?].concat())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
-        let mut manifests = Manifest::all(&at.tree, "go.mod")?;
+        let manifests = manifests(&at.tree)?;
         if manifests.is_empty() {
             return Ok(Vec::new());
         }
-        manifests.extend(Manifest::all(&at.tree, "go.work")?);
         // While the way to the web is closed, the download could only fail, and the modules that the
         // cache holds come in without it.
         if let Some(build) = &at.build_in
@@ -269,7 +320,13 @@ impl Provider for Go {
             // A build whose download fails does not stop the downloads of the others.
             let mut failed = Vec::new();
             for folder in code::downloads(build)? {
-                let done = tool::run(Command::new(go()).args(["mod", "download"]).current_dir(folder))?;
+                let of_manager = chosen(build, &folder).and_then(|choice| choice.program("go"));
+                let mut command = Command::new(of_manager.as_deref().unwrap_or(&go()));
+                if of_manager.is_some() {
+                    // The variable can belong to another Go, and each one finds its own folder without it.
+                    command.env_remove("GOROOT");
+                }
+                let done = tool::run(command.args(["mod", "download"]).current_dir(folder))?;
                 if !done.status.success() {
                     failed.push(tool::lines(&done).join("\n"));
                 }
@@ -279,8 +336,7 @@ impl Provider for Go {
             }
         }
         let cache = module_cache()?;
-        let newest = manifests.iter().max_by_key(|m| numbers(m.toolchain.as_deref().or(m.language.as_deref()).unwrap_or("0")));
-        let mut found: Vec<Library> = newest.map(|m| standard_library(&cache, m.language.as_deref(), m.toolchain.as_deref())).into_iter().collect();
+        let mut found: Vec<Library> = newest(&manifests).map(|manifest| standard_library(&at.tree, &cache, manifest)).into_iter().collect();
         let modules = Modules::of(at)?;
         let mut libraries: Vec<Library> = modules.all.iter().filter_map(|module| modules.library(module)).collect();
         libraries.sort_by(|one, other| (&one.name, &one.version).cmp(&(&other.name, &other.version)));

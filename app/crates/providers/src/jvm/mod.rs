@@ -254,6 +254,11 @@ fn without_build(tool: Tool, at: &Place, other: Option<&Build>, failure: Option<
     Ok(std::iter::once(Library { of_tree: true, ..reason(why) }).chain(missing).collect())
 }
 
+/// True if the folder has a build tool or code of its own.
+fn is_project(tree: &Path) -> Result<bool> {
+    Ok(Tool::of(tree).is_some() || !files::of_project(tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty())
+}
+
 impl Provider for Jvm {
     fn name(&self) -> &'static str {
         "jvm"
@@ -264,7 +269,7 @@ impl Provider for Jvm {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        static FILES: [&str; 16 + version_managers::FILES.len()] = version_managers::and_files([
+        &[
             "*.gradle",
             "*.gradle.kts",
             "*.versions.toml",
@@ -282,12 +287,15 @@ impl Provider for Jvm {
             ".mvn/extensions.xml",
             ".sdkmanrc",
             ".java-version",
-        ]);
-        &FILES
+        ]
     }
 
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
-        plugins::reads(tree, &with_known_names(tree)?)
+        let mut found = plugins::reads(tree, &with_known_names(tree)?)?;
+        if is_project(tree)? {
+            found.extend(version_managers::reads(tree, [tree]));
+        }
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
@@ -295,12 +303,13 @@ impl Provider for Jvm {
     }
 
     fn caches(&self) -> Result<Vec<PathBuf>> {
-        Ok(vec![maven::store()?, maven::gradle_store()?, scratchcrew_base::paths::home()?.join(".gradle/jdks")])
+        let own = vec![maven::store()?, maven::gradle_store()?, scratchcrew_base::paths::home()?.join(".gradle/jdks")];
+        Ok([own, version_managers::installs(toolchain::NAMES)?].concat())
     }
 
     fn list(&self, at: &Place) -> Result<Vec<Library>> {
         let tool = Tool::of(&at.tree);
-        if tool.is_none() && files::of_project(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".java") || n.ends_with(".kt"))?.is_empty() {
+        if !is_project(&at.tree)? {
             return Ok(Vec::new());
         }
         let closed = scratchcrew_web::reach::refusal_for_unnamed_site().is_some();

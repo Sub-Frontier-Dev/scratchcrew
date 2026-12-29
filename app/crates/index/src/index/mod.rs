@@ -72,6 +72,9 @@ const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
 /// Projects that one call of `list_projects` asks for: the most that the graph program gives.
 const PROJECT_PAGE: usize = 500;
+/// The least time that a question waits for the start of the graph program, also when the caller's time is over:
+/// the partial answer that it then gets needs the graph too.
+const LEAST_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Listed {
@@ -194,6 +197,8 @@ pub struct Indexer {
     /// The end of `answer_within` for the lookup that has this copy of the indexer (`for_one_answer`).
     pub answer_by: Option<tokio::time::Instant>,
     pub graph: std::sync::Arc<session::Pool>,
+    /// The memory limit of the daemon of the graph program.
+    pub memory: memory::Limit,
     /// The sandbox settings of scratchcrew.toml, which the reach of the copies adds to those of the
     /// process (`copy::Reach`). None without a config.
     pub sandbox: Option<scratchcrew_config::config::RoleSandbox>,
@@ -287,6 +292,7 @@ impl Indexer {
             answer_within: None,
             answer_by: None,
             graph: Default::default(),
+            memory: Default::default(),
             providers_for_workers: false,
             builds_at_once: false,
             sandbox: None,
@@ -308,7 +314,7 @@ impl Indexer {
         // room, which processes outside the sandbox get too.
         let providers_for_workers = std::env::var_os(scratchcrew_sandbox::sandbox_run::IN_SANDBOX).is_none();
         let worktrees = scratchcrew_base::git::worktrees_folder().ok();
-        Ok(Indexer { providers, background, providers_for_workers, worktrees, ..Indexer::plain(tool, cache) })
+        Ok(Indexer { providers, background, providers_for_workers, worktrees, memory: memory::Limit::from_env(), ..Indexer::plain(tool, cache) })
     }
 
     /// The index of the settings, with the providers `providers` and what it asks the docs.
@@ -346,15 +352,31 @@ impl Indexer {
 
     /// Where the daemon of the graph program runs. Each process of the graph program starts a daemon if none
     /// runs, in the control group of its caller, so this comes before each of them.
+    ///
+    /// A question whose caller waits only for a time gives up at the end of it. It then starts no process
+    /// of the graph program, because the daemon can still be on its way into its limit.
+    async fn daemon_for_question(&self) -> Result<memory::Daemon> {
+        match self.time_left() {
+            Some(left) => tokio::time::timeout(left.max(LEAST_WAIT), self.daemon()).await.context("the graph program is still starting. Ask again in a minute"),
+            None => Ok(self.daemon().await),
+        }
+    }
+
+    /// The same for a job, which waits until the daemon runs or its start failed.
     async fn daemon(&self) -> memory::Daemon {
-        let (tool, state) = (self.tool.clone(), self.layout().state());
+        let (limit, tool, state) = (self.memory.clone(), self.tool.clone(), self.layout().state());
         // It takes a file lock and can wait some seconds, so it leaves the runtime.
-        let found = tokio::task::spawn_blocking(move || memory::ensure_daemon(&tool, &state)).await;
+        let found = tokio::task::spawn_blocking(move || limit.ensure_daemon(&tool, &state)).await;
         found.unwrap_or_else(|e| memory::Daemon::Unlocked(format!("the look for the daemon stopped: {e}")))
     }
 
     pub async fn graph_tools(&self) -> Vec<Value> {
-        self.daemon().await;
+        if !self.graph.has_tools()
+            && let Err(e) = self.daemon_for_question().await
+        {
+            tracing::warn!("no list of the graph tools: {e:#}");
+            return Vec::new();
+        }
         self.graph.tools(&self.tool).await
     }
 
@@ -372,11 +394,16 @@ impl Indexer {
     }
 
     async fn run(&self, name: &str, input: Value) -> Result<ToolAnswer> {
-        let daemon = self.daemon().await;
         // Only a job that builds a graph can need much memory. A question gets its answer from any daemon.
-        if let Some(refusal) = memory::refusal(&daemon).filter(|_| name == "index_repository") {
-            return Err(memory::Refused(refusal).into());
-        }
+        let daemon = if name == "index_repository" {
+            let daemon = self.daemon().await;
+            if let Some(refusal) = memory::refusal(&daemon) {
+                return Err(memory::Refused(refusal).into());
+            }
+            daemon
+        } else {
+            self.daemon_for_question().await?
+        };
         if let Some(answer) = self.graph.call(&self.tool, name, &input).await {
             let answer = ToolAnswer::of(marked::cut(answer));
             if answer.refused() {

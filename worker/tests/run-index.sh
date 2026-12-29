@@ -19,7 +19,7 @@ fi
 printf %s "\$input" | exec python3 "$dir/graph.py" "\$@"
 EOG
 chmod +x "$dir/graph"
-indexed=(SCRATCHCREW_INDEX=1 SCRATCHCREW_INDEX_RELATED=0 SCRATCHCREW_INDEX_DOCS=0 SCRATCHCREW_BUILD=0 SCRATCHCREW_GRAPH_BIN="$dir/graph")
+indexed=(SCRATCHCREW_INDEX=1 SCRATCHCREW_INDEX_RELATED=0 SCRATCHCREW_INDEX_DOCS=0 SCRATCHCREW_BUILD=0 SCRATCHCREW_INDEX_MEMORY_MB=0 SCRATCHCREW_GRAPH_BIN="$dir/graph")
 
 # Task 1 merges a build file, which asks for a new index of the repository. Task 2 can start after that merge.
 new_repo "$dir/repo"

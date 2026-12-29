@@ -61,6 +61,7 @@ impl Bed {
     pub(crate) fn ask_index(&self, name: &str) -> String {
         let mut command = self.scratchcrew();
         command.env("SCRATCHCREW_GRAPH_BIN", self.home.program("graph", include_str!("../data/graph.py")));
+        command.env("SCRATCHCREW_INDEX_MEMORY_MB", "0");
         // Git, and Python for the graph program of the tests. No other tool of this computer counts.
         let tools = self.home.join("tools");
         if !tools.exists() {

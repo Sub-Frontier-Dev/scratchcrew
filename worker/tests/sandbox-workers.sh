@@ -120,7 +120,7 @@ printf '#!/bin/sh\n[ "$1" = list ] || exit 0\n[ -S "${DOCKER_HOST#unix://}" ] &&
 chmod +x "$dir/cfg/providers/x"
 printf '## Task\n\nPROBE-BASH: test -S "${DOCKER_HOST#unix://}" && echo command-service-seen\nPROBE-READ: %s\n' "$fake/repo/src/A.kt" >"$dir/probe.md"
 out=$(cd "$fake/repo" && env -u SCRATCHCREW_SANDBOX_HOME HOME="$fake" FAKE_KEY=x SCRATCHCREW_CONFIG_DIR="$dir/cfg" SCRATCHCREW_URL="http://127.0.0.1:1/mcp" \
-  SCRATCHCREW_INDEX=1 SCRATCHCREW_INDEX_RELATED=0 SCRATCHCREW_INDEX_DOCS=0 SCRATCHCREW_GRAPH_BIN="$dir/graph" DOCKER_HOST="unix://$socket" XDG_RUNTIME_DIR="$dir/run" \
+  SCRATCHCREW_INDEX=1 SCRATCHCREW_INDEX_RELATED=0 SCRATCHCREW_INDEX_DOCS=0 SCRATCHCREW_GRAPH_BIN="$dir/graph" SCRATCHCREW_INDEX_MEMORY_MB=0 DOCKER_HOST="unix://$socket" XDG_RUNTIME_DIR="$dir/run" \
   SCRATCHCREW_TIMEOUT=180 SCRATCHCREW_EVENTS=none "$scratchcrew" delegate coder "$dir/probe.md" 2>"$dir/err") || fail "the coder failed: $(tail -3 "$dir/err")"
 grep -q '^x: service-seen' "$dir/err" || fail "the index at the start of a coder runs its provider without the container service: $(grep '^x: ' "$dir/err")"
 grep -q command-service-seen <<<"$out" || fail "a command of the coder gets no container service: $out"

@@ -80,6 +80,14 @@ fn own(folder: &Path) -> Option<u64> {
     tool::lines(&done).iter().find_map(|line| major(line.trim().strip_prefix("java.specification.version = ")?))
 }
 
+/// A program of a JDK: from the Java of the user, else from the newest JDK of this computer. A JDK that SDKMAN
+/// installed for the build is neither in JAVA_HOME nor on PATH.
+pub(super) fn program(name: &str) -> Option<PathBuf> {
+    let of = |home: &Path| Some(home.join("bin").join(name)).filter(|program| program.is_file());
+    let own = set("JAVA_HOME").and_then(|home| of(Path::new(&home))).or_else(|| tool::which(name));
+    own.or_else(|| others().ok()?.into_iter().filter_map(|(version, home)| Some((version, of(&home)?))).max_by_key(|(version, _)| *version).map(|(_, program)| program))
+}
+
 /// The current one of SDKMAN comes first.
 fn others() -> Result<Vec<(u64, PathBuf)>> {
     let homes = installed("java", "current").into_iter().chain(java_homes()?);

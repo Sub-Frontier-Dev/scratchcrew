@@ -7,8 +7,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use super::declarations;
-use crate::{files, registry, set, tool};
+use super::{declarations, java};
+use crate::{files, registry, tool};
 
 /// The key for the signatures of `archive`. Like each key of files, it is a list. The form of the files is in it, so
 /// that the index sees a change of the form, and it is the name of no file.
@@ -22,13 +22,13 @@ pub(crate) fn archive(key: &str) -> Result<PathBuf> {
     parts.into_iter().next().context("the key names no archive")
 }
 
-fn javap() -> String {
-    set("JAVA_HOME").map_or("javap".into(), |home| Path::new(&home).join("bin/javap").display().to_string())
+fn javap() -> PathBuf {
+    java::program("javap").unwrap_or("javap".into())
 }
 
 /// True if this computer can write signatures.
 pub(crate) fn possible() -> bool {
-    tool::which(&javap()).is_some()
+    java::program("javap").is_some()
 }
 
 /// The classes of an archive, such as `org/demo/Core$Part`.

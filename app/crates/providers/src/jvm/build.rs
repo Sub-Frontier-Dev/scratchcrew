@@ -9,13 +9,14 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
+use crate::last_build::{Before, Mark};
 use crate::{Place, build_failure, files, set, tool, xml};
 use scratchcrew_index::index::source::servers_only;
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "4";
+const FORMAT: &str = "5";
 
 /// The name of a library in a Maven repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -118,7 +119,7 @@ pub(crate) struct Distribution {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Build {
-    stamp: String,
+    build_files: Mark,
     /// The work tree of the build. All work trees of a repository read the saved answer.
     tree: PathBuf,
     pub jdk: Option<PathBuf>,
@@ -178,6 +179,11 @@ fn managed<'a, D: Deserializer<'a>>(from: D) -> Result<BTreeSet<Coordinate>, D::
     Ok(Vec::<Either>::deserialize(from)?.into_iter().filter_map(of).collect())
 }
 
+/// What decides the answer of a build besides the build files.
+fn format() -> String {
+    format!("{FORMAT}{SCRIPT}")
+}
+
 /// A mark of the build files of a folder.
 fn stamp(root: &Path) -> Result<String> {
     files::digest(&[FORMAT, SCRIPT], &build_files(root)?)
@@ -216,7 +222,7 @@ impl Build {
 
     /// True if the build files of `root` are those of this build.
     pub(crate) fn fits(&self, root: &Path) -> Result<bool> {
-        Ok(self.stamp == stamp(root)?)
+        self.build_files.fits(&format(), root, &build_files(root)?)
     }
 
     /// True if a new build would tell the same: same build files, the archives are still there,
@@ -262,7 +268,7 @@ impl Build {
     /// Run the build tool in `folder` and keep the answer. `offline`: the build tool downloads
     /// nothing and takes only what its caches hold.
     pub(crate) fn run(tool: Tool, folder: &Path, at: &Place, offline: bool) -> Result<Build> {
-        let stamp = stamp(folder)?;
+        let before = Before::read(folder, &build_files(folder)?)?;
         let made = match tool {
             Tool::Gradle => gradle(folder, &at.state, offline)?,
             Tool::Maven => maven(folder, &at.state, offline)?,
@@ -274,7 +280,8 @@ impl Build {
         // A build tool can name the folder without the links in its path.
         let real = folder.canonicalize().with_context(|| format!("cannot read {}", folder.display()))?;
         let libraries = made.libraries.into_iter().map(|library| library.relative_to(folder).relative_to(&real)).collect();
-        let build = Build { stamp, tree: at.tree.clone(), offline, at: build_failure::now(), libraries, ..made };
+        let build_files = before.ended(&format(), folder, &build_files(folder)?, &at.tree)?;
+        let build = Build { build_files, tree: at.tree.clone(), offline, at: build_failure::now(), libraries, ..made };
         let file = Build::file(at);
         std::fs::write(&file, serde_json::to_string(&build).context("a path of a library is not UTF-8")?).with_context(|| format!("cannot write {}", file.display()))?;
         build_failure::clear(&at.state)?;
@@ -611,7 +618,7 @@ mod tests {
         root.file("pom.xml", "<project></project>");
         let archive = root.file("store/a.jar", "jar");
         let build = |offline: bool| Build {
-            stamp: stamp(&root.0).unwrap(),
+            build_files: Mark::of(&format(), &root.0, &build_files(&root.0).unwrap()).unwrap(),
             offline,
             libraries: vec![Artifact { binary: Some(archive.clone()), ..Default::default() }],
             ..Default::default()
@@ -723,7 +730,8 @@ mod tests {
         let is_private = |name: &str| at.about(&super::super::Jvm, &super::super::Jvm.list(&at).unwrap(), name).is_private();
         assert!(is_private("io.demo:core"), "no build ran");
         for only_public in [true, false] {
-            let build = super::Build { stamp: super::stamp(&tree).unwrap(), tree: tree.clone(), only_public, ..Default::default() };
+            let build_files = super::Mark::of(&super::format(), &tree, &super::build_files(&tree).unwrap()).unwrap();
+            let build = super::Build { build_files, tree: tree.clone(), only_public, ..Default::default() };
             std::fs::write(root.0.join("state/resolved.json"), serde_json::to_string(&build).unwrap()).unwrap();
             assert_eq!([is_private("io.demo:core"), is_private("io.demo:other")], [!only_public, false], "{only_public}");
         }

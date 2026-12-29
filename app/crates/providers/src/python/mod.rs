@@ -20,7 +20,7 @@ use self::installed::Package;
 use self::locks::{LOCKS, Project};
 use super::downloads::Shelf;
 use super::exact::{Exact, is_meant, may_ask_registry};
-use super::last_build::{self, Named};
+use super::last_build::Named;
 use super::registry::{self, Address, Checksum};
 use super::{Owners, Place, Provider, add_unlisted, at_version, build_image, files, is_word, origin, reads, strings, unproven};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -377,7 +377,7 @@ impl Provider for Python {
     }
 
     fn other_build(&self, at: &Place) -> Result<Option<Named>> {
-        if Environment::of(&at.tree).is_some() || Seen::saved(at).fits(&last_build::mark(&Python, &at.tree)?) {
+        if Environment::of(&at.tree).is_some() || Seen::saved(at).fits(&at.tree)? {
             return Ok(None);
         }
         Ok(Some(pins(&at.tree)?))

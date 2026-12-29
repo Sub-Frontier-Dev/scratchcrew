@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
-use super::last_build::{self, Named};
+use super::last_build::{self, Before, Mark, Named};
 use super::registry::Address;
 use super::{Owners, Place, Provider, at_version, files, is_word, numbers, origin, reads, registry, set, strings, tool, xml};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -267,12 +267,18 @@ fn restored(tree: &Path, root: &Path) -> Result<Vec<Package>> {
     Ok(packages.into_values().collect())
 }
 
+/// The form of the mark of the build files.
+const FORMAT: &str = "1";
+
 /// What a build saves for all work trees of the repository.
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum Saved {
-    /// With the mark of the build files (`last_build::mark`).
-    Now { build_files: String, packages: Vec<Package> },
+    Now {
+        #[serde(default)]
+        mark: Mark,
+        packages: Vec<Package>,
+    },
     /// An older scratchcrew did not save the mark.
     Before(Vec<Package>),
 }
@@ -590,10 +596,12 @@ impl Provider for Dotnet {
         if let Some(build) = &at.build_in
             && scratchcrew_web::reach::refusal_for_unnamed_site().is_none()
         {
+            let before = Before::read(build, &last_build::files_of(&Dotnet, build)?)?;
             failure = restore(build)?;
             hand_over();
             if failure.is_none() {
-                let last = Saved::Now { build_files: last_build::mark(&Dotnet, &at.tree)?, packages: restored(&at.tree, build)? };
+                let mark = before.ended(FORMAT, build, &last_build::files_of(&Dotnet, build)?, &at.tree)?;
+                let last = Saved::Now { mark, packages: restored(&at.tree, build)? };
                 let text = serde_json::to_string(&last).context("a path of a package is not UTF-8")?;
                 std::fs::write(saved(at), text).with_context(|| format!("cannot write {}", saved(at).display()))?;
             }
@@ -619,8 +627,10 @@ impl Provider for Dotnet {
         if !saved(at).is_file() || !restored(&at.tree, &at.tree)?.is_empty() {
             return Ok(None);
         }
-        let mark = last_build::mark(&Dotnet, &at.tree)?;
-        let fits = matches!(Saved::read(at)?, Saved::Now { build_files, .. } if build_files == mark);
+        let fits = match Saved::read(at)? {
+            Saved::Now { mark, .. } => mark.fits(FORMAT, &at.tree, &last_build::files_of(&Dotnet, &at.tree)?)?,
+            Saved::Before(_) => false,
+        };
         Ok(if fits { None } else { Some(named_versions(&at.tree)?) })
     }
 

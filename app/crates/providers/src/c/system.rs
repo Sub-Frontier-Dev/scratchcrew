@@ -338,7 +338,8 @@ impl System {
         parts.sort_by_key(|part| (plain(&part.name) != plain(&package.base), part.name.len(), part.name.clone()));
         let main = parts.first().filter(|part| parts.len() == 1 || plain(&part.name) == plain(&package.base));
         let name = main.map_or(&package.base, |part| &part.name);
-        let version = main.map(|part| &part.version).filter(|version| !version.is_empty()).unwrap_or(&package.version);
+        // The file for pkg-config can have an old version that nobody changed, or the one of the interface.
+        let version = &package.version;
         let url = main.and_then(|part| part.url.clone()).or_else(|| package.url.clone());
         // A file of pkg-config can name the folder of the whole prefix.
         let own = parts.iter().flat_map(|part| &part.includes).filter(|folder| !self.shared.iter().any(|shared| shared.starts_with(folder)));
@@ -637,7 +638,7 @@ mod tests {
     #[test]
     fn the_package_of_the_distribution_decides_whose_a_header_is() {
         let headers = [
-            ("libbz2-dev", "bzip2", "1.0.8-6", &["inc/bzlib.h"][..]),
+            ("libbz2-dev", "bzip2", "1.0.8-6", &["inc/bzlib.h", "lib/pkgconfig/bzip2.pc"][..]),
             ("libboost1.83-dev", "boost1.83", "1.83.0-4", &["inc/boost/version.hpp", "inc/boost/any/any.hpp"]),
             ("libmpc-dev", "mpclib3", "1.3.1-1", &["inc/mpc.h", "lib/pkgconfig/mpc.pc"]),
             ("libmpcdec-dev", "libmpc", "0.1-2", &["inc/mpc/mpcdec.h"]),
@@ -650,7 +651,7 @@ mod tests {
         // A header without an ending, and a file that is none.
         root.file("inc/shop/Dense", "#include \"Core\"\n");
         root.file("inc/shop/README", "text\n");
-        let list = [("mpc", "1.3.1", "inc", "mpc"), ("python3", "3.13", "inc/python3.13", ""), ("shop", "9", "inc", "")];
+        let list = [("bzip2", "1.0.6", "inc", ""), ("mpc", "1.3.1", "inc", "mpc"), ("python3", "3.13", "inc/python3.13", ""), ("shop", "9", "inc", "")];
         let wanted = ["bzlib.h", "boost/version.hpp", "mpc.h", "mpc/mpcdec.h", "Python.h", "python3.13/greenlet/greenlet.h", "net/route.h", "shop/Dense"];
         let expected = [
             "boost 1.83.0-signatures inc/boost[] libboost1.83-dev",
@@ -658,7 +659,7 @@ mod tests {
             "greenlet 3.1-signatures inc/python3.13/greenlet[] python3-greenlet",
             "libmpc 0.1-signatures inc/mpc[] libmpcdec-dev",
             "mpc 1.3.1-signatures inc[mpc.h] libmpc-dev mpc.h mpclib3",
-            "python3 3.13-signatures inc/python3.13[Python.h] Python.h python3-dev",
+            "python3 3.13.5-signatures inc/python3.13[Python.h] Python.h python3-dev",
             "shop 9-signatures inc/shop[]",
         ];
         assert_eq!(used(&root, &list, &wanted, Some(&["inc/python3.13"])), expected, "the C library stays out");

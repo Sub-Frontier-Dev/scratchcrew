@@ -35,10 +35,15 @@ impl Installed {
     }
 }
 
-/// `1.0.8` for `1.0.8-6`, `2:1.0.8-5.1ubuntu0.1` and `1.0.8-r6`: without the epoch and the build number.
+/// `1.0.8` for `1.0.8-6`, `2:1.0.8-5.1ubuntu0.1` and `1.0.8-r6`: without the epoch and the build number. Debian also
+/// marks sources without some of their files, as in `2.9.14+dfsg`, and an older version than the last one, as in
+/// `1.3.dfsg+really1.3.1`.
 fn upstream(version: &str) -> &str {
     let version = version.split_once(':').filter(|(epoch, _)| epoch.chars().all(|c| c.is_ascii_digit())).map_or(version, |(_, rest)| rest);
-    version.rsplit_once('-').map_or(version, |(version, _)| version)
+    let version = version.rsplit_once('-').map_or(version, |(version, _)| version);
+    let version = version.rsplit_once("+really").map_or(version, |(_, real)| real);
+    let mark = ["dfsg", "+ds", "~ds", "+repack", "~repack"].iter().filter_map(|mark| version.find(mark)).min().unwrap_or(version.len());
+    version.get(..mark).unwrap_or(version).trim_end_matches(['.', '+', '~'])
 }
 
 enum Database {
@@ -241,7 +246,17 @@ mod tests {
 
     #[test]
     fn a_version_loses_what_the_distribution_adds() {
-        for (build, version) in [("1.0.8-6", "1.0.8"), ("2:9.1-r3", "9.1"), ("1.2", "1.2"), ("1.0.8-5.1ubuntu0.1", "1.0.8"), ("2.3-rc1-4", "2.3-rc1")] {
+        for (build, version) in [
+            ("1.0.8-6", "1.0.8"),
+            ("2:9.1-r3", "9.1"),
+            ("1.2", "1.2"),
+            ("1.0.8-5.1ubuntu0.1", "1.0.8"),
+            ("2.3-rc1-4", "2.3-rc1"),
+            ("2.9.14+dfsg-1.3", "2.9.14"),
+            ("1:1.3.dfsg+really1.3.1-1", "1.3.1"),
+            ("9.1.0+ds1-2", "9.1.0"),
+            ("6.5+20250216-2", "6.5+20250216"),
+        ] {
             assert_eq!(upstream(build), version);
         }
         let base = |base: &str, build: &str| Installed::of("p", Some(base), build, None).base;

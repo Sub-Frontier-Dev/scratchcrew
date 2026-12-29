@@ -4,18 +4,22 @@
 //!
 //! The graph program runs one daemon for each user, and the index jobs are children of that daemon.
 //! So the limit holds only if the daemon itself runs in a scope with a limit: a limit around one
-//! `cli` call does not reach the job. `scratchcrew serve` calls [`ensure_daemon`] at its start, and
-//! `Indexer` calls it before each process of the graph program, also for a question. After an index job, it
-//! calls [`stopped`], which reads the count of jobs that the limit stopped. `Indexer::index_source` refuses a source repository with more files
-//! than the limit allows.
+//! `cli` call does not reach the job. `scratchcrew serve` calls [`Limit::ensure_daemon`] at its
+//! start, and `Indexer` calls it before each process of the graph program, also for a question. After
+//! an index job, it calls [`stopped`], which reads the count of jobs that the limit stopped.
+//! `Indexer::index_source` refuses a source repository with more files than the limit allows.
 //!
 //! `SCRATCHCREW_INDEX_MEMORY_MB` sets the limit (0 turns it off). By default it is 60 percent of the
 //! memory of the computer. A job can use as much swap again, so a large standard library is slow but
 //! not refused. Swap in compressed memory (zram) takes memory too, so it has a limit.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use scratchcrew_base::procs::wait_within;
 
 /// The share of the memory of the computer that the graph program gets, in percent.
 const SHARE: u64 = 60;
@@ -26,12 +30,13 @@ const BUDGET: u64 = 80;
 const FILES_PER_MB: u64 = 2;
 const SCOPE: &str = "scratchcrew-graph.scope";
 const DAEMON_ARG: &str = "--cbm-daemon-internal";
-/// The longest run of the command that starts the daemon. On a slow computer, it needs many seconds.
-const START_LIMIT: Duration = Duration::from_secs(60);
-/// The longest wait for the daemon after that command.
-const DAEMON_LIMIT: Duration = Duration::from_secs(5);
-/// The pause between two looks at the start.
-const PAUSE: Duration = Duration::from_millis(20);
+/// The longest start of the daemon. On a slow computer, it takes many seconds.
+const START_LIMIT: Duration = Duration::from_secs(30);
+/// The longest wait for an answer of systemd.
+const SYSTEMD_LIMIT: Duration = Duration::from_secs(10);
+/// After a failure, scratchcrew asks systemd again only after this time, so that not each question
+/// waits for the same failure.
+const AGAIN: Duration = Duration::from_secs(60);
 
 /// The limit in MB for a setting and a total memory. None means no limit, which only the setting
 /// 0 asks for. A setting that is no number gives the default share, as no setting does, so that a
@@ -74,27 +79,56 @@ fn in_scope(group: &str) -> bool {
     group.ends_with(&format!("/{SCOPE}"))
 }
 
-/// Whether scratchcrew refuses index jobs now, as [`ensure_daemon`] and [`refusal`] decide it, but without
-/// starting a daemon.
+/// Whether scratchcrew refuses index jobs now because of a daemon that runs, as
+/// [`Limit::ensure_daemon`] and [`refusal`] decide it, but without starting a daemon.
 pub fn refuses_jobs(tool: &Path) -> bool {
-    refuses(limit_mb(), &daemons(tool), scopes_work)
+    refuses(limit_mb(), &daemons(tool), scopes)
 }
 
 /// The rule of [`refuses_jobs`]: a limit is on, and daemons run, but none in the scope. Where no
 /// scope can start, scratchcrew starts the daemon without a limit itself, so it refuses no job for that.
-fn refuses(limit: Option<u64>, groups: &[String], scopes_work: impl FnOnce() -> bool) -> bool {
-    limit.is_some() && !groups.is_empty() && !groups.iter().any(|g| in_scope(g)) && scopes_work()
+fn refuses(limit: Option<u64>, groups: &[String], scopes: impl FnOnce() -> Scopes) -> bool {
+    limit.is_some() && !groups.is_empty() && !groups.iter().any(|g| in_scope(g)) && scopes() != Scopes::Missing
 }
 
-/// Whether the systemd of the user can start a scope. A container often has none.
-fn scopes_work() -> bool {
-    static WORK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WORK.get_or_init(|| {
-        let mut probe = std::process::Command::new("systemd-run");
-        probe.args(["--user", "--scope", "--quiet", "--collect", "--", "true"]);
-        probe.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        probe.status().is_ok_and(|status| status.success())
-    })
+/// Whether the systemd of the user can start a scope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Scopes {
+    Work,
+    /// It cannot, as in most containers.
+    Missing,
+    /// It gave no answer in time, so a limit can still be possible.
+    Unknown,
+}
+
+impl Scopes {
+    /// Whether an answer of this age still holds. A systemd that works stays, and one that failed can come back.
+    fn holds(self, age: Duration) -> bool {
+        match self {
+            Scopes::Work => true,
+            Scopes::Missing | Scopes::Unknown => age < AGAIN,
+        }
+    }
+}
+
+fn scopes() -> Scopes {
+    static LAST: Mutex<Option<(Instant, Scopes)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, scopes)) = last.filter(|(at, scopes)| scopes.holds(at.elapsed())) {
+        return scopes;
+    }
+    let mut probe = Command::new("systemd-run");
+    probe.args(["--user", "--scope", "--quiet", "--collect", "--", "true"]);
+    let found = match probe.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Err(_) => Scopes::Missing,
+        Ok(mut child) => match wait_within(&mut child, "systemd-run", SYSTEMD_LIMIT) {
+            Ok(status) if status.success() => Scopes::Work,
+            Ok(_) => Scopes::Missing,
+            Err(_) => Scopes::Unknown,
+        },
+    };
+    *last = Some((Instant::now(), found));
+    found
 }
 
 /// The control groups of the running daemons of the graph program `tool` of this user. A daemon
@@ -130,80 +164,102 @@ pub enum Daemon {
     /// Outside of it, so its jobs have no limit of scratchcrew.
     Outside(String),
     Unlimited,
-    /// A limit is set, but the scope could not start, for example without a systemd of the user.
+    /// A limit is set, but this computer starts no scope, for example without a systemd of the user.
     NoScope,
+    /// A limit is set and a scope can start, but the daemon did not start in it. Why.
+    NotStarted(String),
     /// A limit is set, but the lock of the start of the daemon could not be taken. Why.
     Unlocked(String),
 }
 
-/// Make sure that the daemon of the graph program runs in the scope with the limit. If no
-/// daemon runs, it starts a permanent one there. A daemon that a client starts by itself ends
-/// with its last client, and the next one starts wherever its caller runs, so only a permanent
-/// daemon stays in the scope. A daemon that runs elsewhere stays, because other sessions of the
-/// user can use it.
-pub fn ensure_daemon(tool: &Path, state: &Path) -> Daemon {
-    let Some(mb) = limit_mb() else { return Daemon::Unlimited };
-    let limited = |groups: &[String]| groups.iter().find(|g| in_scope(g)).map(|g| Path::new("/sys/fs/cgroup").join(g.trim_start_matches('/')));
-    // Two jobs at once must not both start a daemon, one of them outside the scope. So a job that
-    // cannot take the lock does not run.
-    let _lock = match lock_start(state) {
-        Ok(held) => held,
-        Err(e) => return Daemon::Unlocked(format!("{e:#}")),
-    };
-    let groups = daemons(tool);
-    if let Some(folder) = limited(&groups) {
-        return Daemon::Limited(folder);
-    }
-    if let Some(other) = groups.into_iter().next() {
-        return if scopes_work() { Daemon::Outside(other) } else { Daemon::NoScope };
-    }
-    // The answer holds for the whole process, so without a scope only its first question waits for systemd.
-    if !scopes_work() {
-        return Daemon::NoScope;
-    }
-    let mut start = std::process::Command::new("systemd-run");
-    start.args(scope_args(mb)).arg(tool).args(["daemon", "start"]);
-    let Ok(mut start) = start.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
-        return Daemon::NoScope;
-    };
-    let begin = Instant::now();
-    let ended = loop {
-        match start.try_wait() {
-            Ok(None) if begin.elapsed() < START_LIMIT => std::thread::sleep(PAUSE),
-            Ok(ended) => break ended,
-            Err(_) => return Daemon::NoScope,
-        }
-    };
-    let Some(status) = ended else {
-        #[expect(clippy::let_underscore_must_use, reason = "the command can have ended between the two calls")]
-        let _ = start.kill().and_then(|()| start.wait());
-        return Daemon::NoScope;
-    };
-    // The daemon starts in the background. Wait until it runs in the scope, or until nothing runs there.
-    let begin = Instant::now();
-    while status.success() && begin.elapsed() < DAEMON_LIMIT {
-        if let Some(folder) = limited(&daemons(tool)) {
-            return Daemon::Limited(folder);
-        }
-        if scope_is_empty() {
-            break;
-        }
-        std::thread::sleep(PAUSE);
-    }
-    Daemon::NoScope
+/// The memory limit of the daemon that one indexer starts. The default is no limit.
+#[derive(Debug, Clone, Default)]
+pub struct Limit {
+    mb: Option<u64>,
+    /// The last start that failed: when and why. The copies of an indexer share it.
+    failed: Arc<Mutex<Option<(Instant, String)>>>,
 }
 
-/// True if systemd says that no process is left in the scope of the daemon. If it says nothing, the answer is no.
-fn scope_is_empty() -> bool {
-    let mut show = std::process::Command::new("systemctl");
-    show.args(["--user", "show", "--value", "--property=ActiveState", SCOPE]).stdin(Stdio::null()).stderr(Stdio::null());
-    show.output().is_ok_and(|said| matches!(String::from_utf8_lossy(&said.stdout).trim(), "inactive" | "failed"))
+impl Limit {
+    /// The limit of the settings.
+    pub fn from_env() -> Limit {
+        Limit { mb: limit_mb(), failed: Arc::default() }
+    }
+
+    /// Make sure that the daemon of the graph program runs in the scope with the limit. If no
+    /// daemon runs, it starts a permanent one there. A daemon that a client starts by itself ends
+    /// with its last client, and the next one starts wherever its caller runs, so only a permanent
+    /// daemon stays in the scope. A daemon that runs elsewhere stays, because other sessions of the
+    /// user can use it.
+    pub fn ensure_daemon(&self, tool: &Path, state: &Path) -> Daemon {
+        let Some(mb) = self.mb else { return Daemon::Unlimited };
+        // Two processes at once must not both start a daemon, one of them outside the scope.
+        let _lock = match lock_start(state) {
+            Ok(held) => held,
+            Err(e) => return Daemon::Unlocked(format!("{e:#}")),
+        };
+        let groups = daemons(tool);
+        if let Some(group) = groups.iter().find(|g| in_scope(g)) {
+            return Daemon::Limited(folder_of(group));
+        }
+        if let Some(other) = groups.into_iter().next() {
+            return if scopes() == Scopes::Missing { Daemon::NoScope } else { Daemon::Outside(other) };
+        }
+        let mut failed = self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, why)) = failed.as_ref().filter(|(at, _)| at.elapsed() < AGAIN) {
+            return Daemon::NotStarted(why.clone());
+        }
+        let started = match scopes() {
+            Scopes::Missing => return Daemon::NoScope,
+            Scopes::Work => start(tool, mb),
+            Scopes::Unknown => Err(anyhow::anyhow!("systemd gave no answer")),
+        };
+        started.map_or_else(
+            |e| {
+                let why = format!("{e:#}");
+                *failed = Some((Instant::now(), why.clone()));
+                Daemon::NotStarted(why)
+            },
+            Daemon::Limited,
+        )
+    }
+}
+
+/// Start the daemon in the scope, and give the folder of its control group.
+fn start(tool: &Path, mb: u64) -> Result<PathBuf> {
+    // `daemons` does not know the daemon of a script around the graph program, but the scope has it.
+    if let Some(folder) = scope_folder()? {
+        return Ok(folder);
+    }
+    let mut command = Command::new("systemd-run");
+    command.args(scope_args(mb)).arg(tool).args(["daemon", "start"]);
+    // The daemon gets the outputs too and keeps them open, so nobody can read them to their end.
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("cannot run systemd-run")?;
+    let status = wait_within(&mut child, "the start of the daemon", START_LIMIT)?;
+    ensure!(status.success(), "the start of the daemon failed ({status})");
+    scope_folder()?.context("the daemon ended at once")
+}
+
+fn folder_of(group: &str) -> PathBuf {
+    Path::new("/sys/fs/cgroup").join(group.trim_start_matches('/'))
+}
+
+/// The folder of the control group of the scope, if a process runs in it.
+fn scope_folder() -> Result<Option<PathBuf>> {
+    let mut show = Command::new("systemctl");
+    show.args(["--user", "show", "--value", "--property=ControlGroup", SCOPE]);
+    let mut child = show.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("cannot run systemctl")?;
+    let status = wait_within(&mut child, "systemctl", SYSTEMD_LIMIT)?;
+    ensure!(status.success(), "systemctl failed ({status})");
+    // One short line, so it never fills the pipe before the end.
+    let group = std::io::read_to_string(child.stdout.take().context("no output of systemctl")?).context("cannot read the output of systemctl")?;
+    let folder = Some(group.trim()).filter(|group| !group.is_empty()).map(folder_of);
+    Ok(folder.filter(|folder| std::fs::read_to_string(folder.join("cgroup.procs")).is_ok_and(|processes| !processes.trim().is_empty())))
 }
 
 /// Wait for the lock of the start of the daemon in the folder `state`. A file lock holds for all
 /// scratchcrew processes.
-fn lock_start(state: &Path) -> anyhow::Result<scratchcrew_base::flock::Held> {
-    use anyhow::Context;
+fn lock_start(state: &Path) -> Result<scratchcrew_base::flock::Held> {
     let path = state.join("graph-daemon.lock");
     scratchcrew_base::flock::Held::wait(scratchcrew_base::flock::open(&path)?).with_context(|| format!("cannot lock {}", path.display()))
 }
@@ -220,8 +276,8 @@ pub fn scope_args(mb: u64) -> Vec<String> {
     args
 }
 
-/// The answer that refuses an index job when the daemon runs outside the limit, or when scratchcrew
-/// cannot tell where it runs. A job there could fill the memory of the computer, which the limit
+/// The answer that refuses an index job when the daemon runs outside the limit, when it did not start
+/// within the limit, or when scratchcrew cannot tell where it runs. A job there could fill the memory of the computer, which the limit
 /// exists to prevent.
 pub fn refusal(daemon: &Daemon) -> Option<String> {
     match daemon {
@@ -235,6 +291,11 @@ pub fn refusal(daemon: &Daemon) -> Option<String> {
              of scratchcrew, so the job could fill the memory of the computer. When no session uses it, stop it with \
              `codebase-memory-mcp daemon stop`, and scratchcrew starts one with the limit. Or set SCRATCHCREW_INDEX_MEMORY_MB=0 to index \
              without a limit."
+        )),
+        Daemon::NotStarted(why) => Some(format!(
+            "scratchcrew does not start this index job: the daemon of the graph program did not start within the memory limit of \
+             scratchcrew: {why}. scratchcrew tries again after {} seconds. Or set SCRATCHCREW_INDEX_MEMORY_MB=0 to index without a limit.",
+            AGAIN.as_secs()
         )),
         Daemon::Limited(_) | Daemon::Unlimited | Daemon::NoScope => None,
     }
@@ -271,7 +332,7 @@ pub fn stopped(before: Option<u64>, after: Option<u64>, what: &str) -> Option<St
 
 pub fn warning(daemon: &Daemon) -> Option<String> {
     match daemon {
-        Daemon::Unlocked(why) => Some(format!("index jobs are refused: {why}")),
+        Daemon::Unlocked(why) | Daemon::NotStarted(why) => Some(format!("index jobs are refused, because the graph program does not run within its memory limit: {why}")),
         Daemon::NoScope => Some("a memory limit of the graph program is set, but its scope of systemd could not start, so index jobs run without it".into()),
         Daemon::Outside(group) => Some(format!(
             "the daemon of the graph program runs in {group}, outside the memory limit of scratchcrew, so a large index job can fill \
@@ -303,13 +364,35 @@ mod tests {
     fn jobs_are_refused_only_while_a_daemon_runs_outside_the_scope_with_the_limit() {
         let outside = "/user.slice/app.slice/konsole.scope".to_string();
         let inside = format!("/user.slice/user@1000.service/app.slice/{SCOPE}");
-        assert!(refuses(Some(4000), std::slice::from_ref(&outside), || true));
-        assert!(!refuses(Some(4000), std::slice::from_ref(&outside), || false), "scratchcrew cannot limit any daemon here");
-        assert!(!refuses(Some(4000), std::slice::from_ref(&inside), || true));
-        assert!(!refuses(Some(4000), &[outside.clone(), inside], || true));
+        assert!(refuses(Some(4000), std::slice::from_ref(&outside), || Scopes::Work));
+        assert!(refuses(Some(4000), std::slice::from_ref(&outside), || Scopes::Unknown), "a limit can still be possible");
+        assert!(!refuses(Some(4000), std::slice::from_ref(&outside), || Scopes::Missing), "scratchcrew cannot limit any daemon here");
+        assert!(!refuses(Some(4000), std::slice::from_ref(&inside), || Scopes::Work));
+        assert!(!refuses(Some(4000), &[outside.clone(), inside], || Scopes::Work));
         // No daemon yet: scratchcrew starts one in the scope. No limit: every job runs.
-        assert!(!refuses(Some(4000), &[], || true));
-        assert!(!refuses(None, &[outside], || true));
+        assert!(!refuses(Some(4000), &[], || Scopes::Work));
+        assert!(!refuses(None, &[outside], || Scopes::Work));
+    }
+
+    #[test]
+    fn a_systemd_that_failed_is_asked_again() {
+        for (scopes, soon, late) in [(Scopes::Work, true, true), (Scopes::Missing, true, false), (Scopes::Unknown, true, false)] {
+            assert_eq!((scopes.holds(Duration::ZERO), scopes.holds(AGAIN)), (soon, late), "{scopes:?}");
+        }
+    }
+
+    #[test]
+    fn a_job_runs_only_with_the_limit_or_where_none_is_possible() {
+        for (daemon, runs) in [
+            (Daemon::Limited("/sys/fs/cgroup/graph".into()), true),
+            (Daemon::Unlimited, true),
+            (Daemon::NoScope, true),
+            (Daemon::Outside("/init.scope".into()), false),
+            (Daemon::NotStarted("the daemon ended at once".into()), false),
+            (Daemon::Unlocked("cannot lock".into()), false),
+        ] {
+            assert_eq!(refusal(&daemon).is_none(), runs, "{daemon:?}");
+        }
     }
 
     #[test]

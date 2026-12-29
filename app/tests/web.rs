@@ -140,6 +140,7 @@ async fn setup() -> Setup {
     let index = scratchcrew_index::index::Indexer {
         tool: fake_graph(&folder),
         cache: folder.join("cache"),
+        memory: Default::default(),
         ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
     };
     keep(folder);
@@ -362,6 +363,7 @@ async fn server_for(sites: &[String], searxng: &str) -> String {
     let index = scratchcrew_index::index::Indexer {
         tool: fake_graph(&folder),
         cache: folder.join("cache"),
+        memory: Default::default(),
         ..scratchcrew_index::index::Indexer::of(&config, Default::default(), None).unwrap()
     };
     keep(folder);

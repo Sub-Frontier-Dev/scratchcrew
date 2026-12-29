@@ -344,6 +344,7 @@ fn the_index_says_for_each_asked_library_whether_it_holds_it_or_its_sources_are_
             .env("SCRATCHCREW_CACHE_DIR", &cache.0)
             .env("SCRATCHCREW_STATE_DIR", &state.0)
             .env("SCRATCHCREW_GRAPH_BIN", &program)
+            .env("SCRATCHCREW_INDEX_MEMORY_MB", "0")
             .env("SCRATCHCREW_PYPI_URL", "file:///scratchcrew-no-such-registry")
             .env("SCRATCHCREW_INDEX_RELATED", "0")
             .env("SCRATCHCREW_INDEX_DOCS", "0");

@@ -221,9 +221,13 @@ pub(crate) async fn serve(config: &Config, dir: &Path) -> Result<()> {
     if index::enabled() {
         // The graph tools of every worker need the program, so the server does not start without it.
         graph.require()?;
-        match index::memory::ensure_daemon(&graph.tool, &graph.layout().state()) {
+        match graph.memory.ensure_daemon(&graph.tool, &graph.layout().state()) {
             index::memory::Daemon::Limited(_) => tracing::info!("the graph program runs with a memory limit"),
-            daemon @ (index::memory::Daemon::Outside(_) | index::memory::Daemon::Unlimited | index::memory::Daemon::NoScope | index::memory::Daemon::Unlocked(_)) => {
+            daemon @ (index::memory::Daemon::Outside(_)
+            | index::memory::Daemon::Unlimited
+            | index::memory::Daemon::NoScope
+            | index::memory::Daemon::NotStarted(_)
+            | index::memory::Daemon::Unlocked(_)) => {
                 if let Some(warning) = index::memory::warning(&daemon) {
                     tracing::warn!("{warning}");
                 }

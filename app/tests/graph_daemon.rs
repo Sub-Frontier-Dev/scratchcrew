@@ -1,12 +1,16 @@
-//! The daemon of the graph program starts within the memory limit, whatever scratchcrew asks the program first.
+//! The daemon of the graph program starts within the memory limit, whatever scratchcrew asks the program first,
+//! and no index job runs without the limit where one is possible.
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use scratchcrew_testing::Folder;
 
 /// What the stand-in of `systemd-run` writes when it starts the daemon.
 const STARTED: &str = "the daemon starts in the scope";
+/// A start that works: the scope then has a group with a process, that of this test.
+const WORKS: &str = r#"sed -n 's/^0:://p' /proc/self/cgroup > "${0%/*}/group""#;
 
 /// A computer without a running daemon. Its `systemd-run` and its graph program write each call into one file.
 struct Computer {
@@ -14,17 +18,29 @@ struct Computer {
     log: PathBuf,
 }
 
+struct Done {
+    calls: Vec<String>,
+    said: String,
+    took: Duration,
+}
+
+impl Done {
+    fn count(&self, call: &str) -> usize {
+        self.calls.iter().filter(|c| c.contains(call)).count()
+    }
+}
+
 impl Computer {
-    fn new(start: &str) -> Computer {
+    /// `probe` is what systemd does when scratchcrew asks for any scope, and `start` when it starts the daemon in one.
+    fn new(probe: &str, start: &str) -> Computer {
         let home = Folder::new("scratchcrew-graph-daemon");
         let log = home.join("calls");
         for folder in ["bin", "repo"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
-        // The probe for a scope works, and the start of the daemon does what `start` says.
-        let start = format!("case \"$*\" in *' daemon start') echo '{STARTED}' >> '{}'; {start} ;; esac", log.display());
-        scratchcrew_testing::script(&home.join("bin/systemd-run"), &format!("#!/bin/sh\n{start}\n")).unwrap();
-        scratchcrew_testing::script(&home.join("bin/systemctl"), "#!/bin/sh\necho inactive\n").unwrap();
+        let run = format!("case \"$*\" in\n*' daemon start') echo '{STARTED}' >> '{}'\n{start} ;;\n*) {probe} ;;\nesac", log.display());
+        scratchcrew_testing::script(&home.join("bin/systemd-run"), &format!("#!/bin/sh\n{run}\n")).unwrap();
+        scratchcrew_testing::script(&home.join("bin/systemctl"), "#!/bin/sh\n[ ! -e \"${0%/*}/group\" ] || cat \"${0%/*}/group\"\n").unwrap();
         let version = "[ \"$1\" = --version ] && { echo codebase-memory-mcp 99.0.0; exit; }";
         let answer = format!("echo \"graph $*\" >> '{}'\necho '{{}}'", log.display());
         scratchcrew_testing::script(&home.join("bin/graph"), &format!("#!/bin/sh\n{version}\n{answer}\n")).unwrap();
@@ -32,44 +48,64 @@ impl Computer {
         Computer { home, log }
     }
 
-    /// The calls of one scratchcrew command, in their order.
-    fn calls(&self, subcommand: &str, limit: &str) -> Vec<String> {
+    /// Run one scratchcrew command.
+    fn run(&self, subcommand: &str, limit: &str) -> Done {
         let path = format!("{}:/usr/bin:/bin", self.home.join("bin").display());
         let mut command = Command::new(env!("CARGO_BIN_EXE_scratchcrew"));
         command.arg(subcommand).current_dir(self.home.join("repo")).env_clear();
         command.envs([("PATH", path), ("HOME", self.home.0.display().to_string()), ("SCRATCHCREW_INDEX_MEMORY_MB", limit.into())]);
-        command.env("SCRATCHCREW_GRAPH_BIN", self.home.join("bin/graph")).output().unwrap();
-        std::fs::read_to_string(&self.log).unwrap_or_default().lines().map(String::from).collect()
+        let begin = Instant::now();
+        let output = command.env("SCRATCHCREW_GRAPH_BIN", self.home.join("bin/graph")).output().unwrap();
+        let took = begin.elapsed();
+        let calls = std::fs::read_to_string(&self.log).unwrap_or_default().lines().map(String::from).collect();
+        Done { calls, said: String::from_utf8_lossy(&output.stderr).into_owned(), took }
+    }
+}
+
+const JOB: &str = "index_repository";
+
+#[test]
+fn the_daemon_starts_once_in_its_limit_before_each_question_and_each_job() {
+    // A start can take many seconds.
+    for (command, start) in [("clean", format!("sleep 6; {WORKS}")), ("index", WORKS.into())] {
+        let done = Computer::new("exit 0", &start).run(command, "4000");
+        assert_eq!(done.calls[0], STARTED, "{command}: {:?}", done.calls);
+        assert_eq!(done.count(STARTED), 1, "{command}: {:?}", done.calls);
+        // A question goes to a running process first, which has no arguments.
+        let asked = if command == "clean" { "graph " } else { JOB };
+        assert!(done.count(asked) > 0, "{command}: {:?}", done.calls);
     }
 }
 
 #[test]
-fn a_question_to_the_graph_first_starts_the_daemon_in_its_limit() {
-    for command in ["clean", "index"] {
-        let calls = Computer::new("exit 1").calls(command, "4000");
-        assert!(calls.iter().any(|call| call.starts_with("graph")), "{command} asks the graph: {calls:?}");
-        assert_eq!(calls[0], STARTED, "{command}: {calls:?}");
+fn a_failed_start_refuses_a_job_and_lets_a_question_pass() {
+    for (start, why) in [("exit 1", "the start of the daemon failed"), ("exit 0", "the daemon ended at once")] {
+        let asked = Computer::new("exit 0", start).run("clean", "4000");
+        assert!(asked.count("graph") > 1, "{:?}", asked.calls);
+        assert_eq!(asked.count(STARTED), 1, "no question waits for the same failure again: {:?}", asked.calls);
+        assert!(asked.took < Duration::from_secs(5), "{:?}", asked.took);
+        let job = Computer::new("exit 0", start).run("index", "4000");
+        assert_eq!(job.count(JOB), 0, "{:?}", job.calls);
+        assert!(job.said.contains(why) && job.said.contains("SCRATCHCREW_INDEX_MEMORY_MB=0"), "{}", job.said);
     }
 }
 
 #[test]
-fn without_a_limit_no_daemon_starts_in_a_scope() {
-    let calls = Computer::new("exit 1").calls("clean", "0");
-    assert!(!calls.is_empty() && !calls.iter().any(|call| call == STARTED), "{calls:?}");
+fn a_systemd_that_hangs_holds_no_question_for_long_and_refuses_a_job() {
+    let hangs = Computer::new("exec sleep 60", WORKS);
+    let (asked, job) = std::thread::scope(|threads| {
+        let asked = threads.spawn(|| hangs.run("clean", "4000"));
+        let job = threads.spawn(|| Computer::new("exec sleep 60", WORKS).run("index", "4000"));
+        (asked.join().unwrap(), job.join().unwrap())
+    });
+    assert!(asked.count("graph") > 0 && asked.took < Duration::from_secs(40), "{:?} {:?}", asked.took, asked.calls);
+    assert!(job.count(JOB) == 0 && job.said.contains("systemd gave no answer"), "{:?} {}", job.calls, job.said);
 }
 
 #[test]
-fn a_slow_start_of_the_daemon_ends_before_the_question() {
-    // Only the first start is slow, so that the test is short.
-    let start = "calls=${0%/*}/../calls; [ -e \"$calls.slow\" ] || { touch \"$calls.slow\"; sleep 6; echo the start ended >> \"$calls\"; }; exit 1";
-    let calls = Computer::new(start).calls("clean", "4000");
-    assert_eq!(calls[..2], [STARTED, "the start ended"], "{calls:?}");
-}
-
-#[test]
-fn no_question_waits_for_a_daemon_that_is_gone() {
-    let begin = std::time::Instant::now();
-    let calls = Computer::new("exit 0").calls("clean", "4000");
-    assert!(calls.iter().any(|call| call == STARTED) && calls.iter().any(|call| call.starts_with("graph")), "{calls:?}");
-    assert!(begin.elapsed() < std::time::Duration::from_secs(4), "{:?}", begin.elapsed());
+fn without_scopes_or_without_a_limit_a_job_runs_and_no_daemon_starts_in_a_scope() {
+    for (probe, limit) in [("exit 1", "4000"), ("exit 0", "0")] {
+        let done = Computer::new(probe, WORKS).run("index", limit);
+        assert!(done.count(JOB) > 0 && done.count(STARTED) == 0, "{probe}, {limit}: {:?} {}", done.calls, done.said);
+    }
 }

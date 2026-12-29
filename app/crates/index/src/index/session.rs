@@ -127,6 +127,11 @@ impl Pool {
         self.request(tool, "tools/call", json!({"name": name, "arguments": input})).await
     }
 
+    /// True if the list of [`Pool::tools`] is there, so that it starts no process.
+    pub fn has_tools(&self) -> bool {
+        self.listed.initialized()
+    }
+
     pub async fn tools(&self, tool: &Path) -> Vec<Value> {
         let listed = self.listed.get_or_try_init(|| async {
             let answer = self.request(tool, "tools/list", json!({})).await.ok_or(())?;

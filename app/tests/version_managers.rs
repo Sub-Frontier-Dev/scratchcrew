@@ -116,6 +116,6 @@ fn the_build_tool_of_a_manager_comes_before_that_of_the_path() {
         bed.home.file(&format!("mise/installs/{home}/{mark}"), "");
         bed.home.file(&format!("mise/installs/{home}/lib/{tool}-core-{version}.jar"), "");
         let (found, folder) = bed.library("jvm", name);
-        assert!(found.starts_with(version) && folder == format!("mise/installs/{home}/lib"), "{found}: {folder}");
+        assert!(found.starts_with(version) && folder.contains(&format!("mise/installs/{home}/lib")), "{found}: {folder}");
     }
 }

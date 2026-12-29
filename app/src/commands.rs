@@ -23,9 +23,11 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         eprintln!("SCRATCHCREW_INDEX=0 turns the code index off, so scratchcrew index builds none");
         return Ok(());
     }
-    let indexer = self::for_worker(config, for_worker)?;
-    // In the sandbox of a worker only the build tool runs, and no graph is made.
-    if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_none() {
+    // The room of a worker that writes sets this. There only the build tool runs, and no graph is made. The hook of
+    // the worker starts that build after a command, and no person asks for it.
+    let has_graph = std::env::var_os("SCRATCHCREW_NO_GRAPH").is_none();
+    let indexer = Arc::new(Indexer { providers_for_workers: for_worker, builds_at_once: build && has_graph, ..scratchcrew_setup::index(config)? });
+    if has_graph {
         indexer.require()?;
     }
     let path = path.unwrap_or_else(|| ".".into());
@@ -53,8 +55,7 @@ pub(crate) async fn build_index(config: &Config, args: crate::cli::IndexArgs) ->
         (true, true) => Some(tree.clone()),
         (true, false) => build_in.map(|p| index::work_tree(&p)).transpose()?,
     };
-    // The room of a worker that writes sets this.
-    if std::env::var_os("SCRATCHCREW_NO_GRAPH").is_some() {
+    if !has_graph {
         print!("{}", indexer.resolve(&tree, build_in.as_deref()).await);
         return Ok(());
     }

@@ -231,6 +231,7 @@ If your provider does not know a call, print nothing and exit with status zero. 
 | `SCRATCHCREW_STATE` | Folder for results of this repository. All work trees of a repository share it. |
 | `SCRATCHCREW_CACHE` | Folder for results that all repositories share |
 | `SCRATCHCREW_BUILD_IN` | If set, you can run the build tool in this folder |
+| `SCRATCHCREW_BUILD_AT_ONCE` | If set, a person asked for this build. Run it, whatever your last build said. |
 
 Without `SCRATCHCREW_BUILD_IN`, only read files. The call `resolve` also downloads from its registry. Agents can start these calls, so do not run the build tool, a script of the repository or a program that the repository names.
 

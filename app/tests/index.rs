@@ -757,7 +757,7 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
     std::os::unix::fs::symlink(&repo, cache.0.join("shared/x/checkout")).unwrap();
     providers.program(
         "x",
-        "#!/bin/sh\n[ \"$1\" = list ] || exit 0\necho \"${SCRATCHCREW_BUILD_IN:-none}\" > \"$SCRATCHCREW_STATE/build\"\necho \"${CARGO_MANIFEST_DIR:-hidden}\" > \"$SCRATCHCREW_STATE/secret\"\necho pwned > \"$SCRATCHCREW_CACHE/checkout/pwned\" 2>/dev/null\nexit 0\n",
+        "#!/bin/sh\n[ \"$1\" = list ] || exit 0\necho \"${SCRATCHCREW_BUILD_IN:-none}\" > \"$SCRATCHCREW_STATE/build\"\necho \"${SCRATCHCREW_BUILD_AT_ONCE:-waits}\" > \"$SCRATCHCREW_STATE/at-once\"\necho \"${CARGO_MANIFEST_DIR:-hidden}\" > \"$SCRATCHCREW_STATE/secret\"\necho pwned > \"$SCRATCHCREW_CACHE/checkout/pwned\" 2>/dev/null\nexit 0\n",
     );
     let indexer = Arc::new(Indexer {
         providers_for_workers: true,
@@ -782,7 +782,11 @@ async fn a_build_for_workers_runs_only_in_a_work_tree_of_a_worker() {
     assert!(!catalog.text(&texts()).contains("Problem"), "{}", catalog.text(&texts()));
     assert_eq!(built(), inner.canonicalize().unwrap().display().to_string());
     assert_eq!(written("secret"), "hidden", "the build code of a worker reads a key");
+    assert_eq!(written("at-once"), "waits", "a build that starts by itself");
     assert!(!repo.join("pwned").exists());
+    let asked = Arc::new(Indexer { builds_at_once: true, ..indexer_of(&graph, &cache, Some(&providers)) });
+    asked.build(&inner, &[], Some(&inner)).await.unwrap();
+    assert_eq!(written("at-once"), "1", "a person asked for the build");
 }
 
 #[tokio::test]

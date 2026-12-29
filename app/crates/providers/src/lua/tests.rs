@@ -15,7 +15,7 @@ fn install(at: &Folder, name: &str, version: &str, files: &str) {
 }
 
 fn place(at: &Folder) -> Place {
-    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: Cache::at(at.0.join(".cache")), build_in: None, private: None }
+    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: Cache::at(at.0.join(".cache")), build_in: None, at_once: false, private: None }
 }
 
 fn list(at: &Folder) -> Vec<Library> {

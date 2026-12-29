@@ -318,7 +318,7 @@ impl Build<'_> {
             let facts = facts.with(packages);
             return self.keep(answers, facts).map(|facts| (Some(facts), None));
         }
-        if saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {
+        if !self.at.at_once && saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {
             return Ok((saved, None));
         }
         let inputs = saved.as_ref().map(Facts::inputs).unwrap_or_default();
@@ -327,7 +327,7 @@ impl Build<'_> {
         if self.tool.is_none() && !packages::has_manager(self.project) {
             return known.map_or_else(|| Ok((None, None)), |facts| self.keep(answers, facts).map(|facts| (Some(facts), None)));
         }
-        if let Some(why) = build_failure::held(&self.at.state, &self.of_failure(&inputs)?, self.closed) {
+        if let Some(why) = build_failure::held(self.at, &self.of_failure(&inputs)?, self.closed) {
             return Ok((known, Some(why)));
         }
         let (facts, why) = self.run(&stale, known.as_ref())?;

@@ -140,7 +140,14 @@ mod tests {
     use super::*;
 
     fn place(is_private: bool) -> Place {
-        Place { tree: "/t".into(), state: "/s".into(), cache: crate::downloads::Cache::at("/c".into()), build_in: None, private: is_private.then(|| "a test".into()) }
+        Place {
+            tree: "/t".into(),
+            state: "/s".into(),
+            cache: crate::downloads::Cache::at("/c".into()),
+            build_in: None,
+            at_once: false,
+            private: is_private.then(|| "a test".into()),
+        }
     }
 
     #[test]

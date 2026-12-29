@@ -241,7 +241,7 @@ impl Build {
     /// How the last build of the build files of `folder` failed, if that failure still counts for the
     /// toolchain of this computer while the way to the web is `closed` or not.
     pub(crate) fn failed(tool: Tool, folder: &Path, at: &Place, closed: bool) -> Option<String> {
-        build_failure::held(&at.state, &stamp_with_toolchain(tool, folder).ok()?, closed)
+        build_failure::held(at, &stamp_with_toolchain(tool, folder).ok()?, closed)
     }
 
     /// How the last build of the build files of `folder` failed, at whatever time, and the libraries that it wanted.
@@ -715,7 +715,7 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
-        let at = crate::Place { tree: tree.clone(), state, cache: crate::downloads::Cache::at(root.0.join("cache")), build_in: Some(tree.clone()), private: None };
+        let at = crate::Place { tree: tree.clone(), state, cache: crate::downloads::Cache::at(root.0.join("cache")), build_in: Some(tree.clone()), at_once: false, private: None };
         super::Build::keep_failure(super::Tool::Gradle, &tree, &at, &anyhow::anyhow!("the build script fails at line 3"), false);
         assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
@@ -731,7 +731,14 @@ mod tests {
         root.file("tree/settings.gradle.kts", "");
         root.file("tree/gradle/libs.versions.toml", "[libraries]\ncore = \"io.demo:core:1.0\"\n");
         std::fs::create_dir_all(root.0.join("state")).unwrap();
-        let at = crate::Place { tree: tree.clone(), state: root.0.join("state"), cache: crate::downloads::Cache::at(root.0.join("cache")), build_in: None, private: None };
+        let at = crate::Place {
+            tree: tree.clone(),
+            state: root.0.join("state"),
+            cache: crate::downloads::Cache::at(root.0.join("cache")),
+            build_in: None,
+            at_once: false,
+            private: None,
+        };
         let is_private = |name: &str| at.about(&super::super::Jvm, &super::super::Jvm.list(&at).unwrap(), name).is_private();
         assert!(is_private("io.demo:core"), "no build ran");
         for only_public in [true, false] {

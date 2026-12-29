@@ -204,6 +204,8 @@ pub struct Indexer {
     /// of the workers and the build folder, so no link that a command left there leads a write
     /// elsewhere. False in the sandbox of a worker and for `scratchcrew index` by hand.
     pub providers_for_workers: bool,
+    /// A person asked for a build of the index with `--build`: see [`Call::at_once`].
+    pub builds_at_once: bool,
     /// What the documentation index may reach.
     pub online: Online,
     /// The store of documentation. None: an index without documentation.
@@ -283,6 +285,7 @@ impl Indexer {
             answer_by: None,
             graph: Default::default(),
             providers_for_workers: false,
+            builds_at_once: false,
             sandbox: None,
             worktrees: None,
             caches: Default::default(),
@@ -550,6 +553,7 @@ impl Indexer {
             state,
             cache,
             build_in,
+            at_once: self.builds_at_once,
             for_workers,
             root: self.cache.clone(),
             caches: Vec::new(),

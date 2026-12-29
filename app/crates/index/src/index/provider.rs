@@ -233,6 +233,8 @@ pub struct Call<'a> {
     pub cache: PathBuf,
     /// The provider may run the build tool in this folder. This runs project files.
     pub build_in: Option<&'a Path>,
+    /// A person asked for the build, so the provider runs it whatever the last one said.
+    pub at_once: bool,
     /// The work tree of the workers for which scratchcrew runs the provider outside their sandbox, in the
     /// sandbox of a worker that writes there. None for a run as it is, by hand or in such a sandbox.
     pub for_workers: Option<&'a Path>,
@@ -512,10 +514,14 @@ async fn run(provider: &Program, arguments: &[&std::ffi::OsStr], call: &Call<'_>
         .env("SCRATCHCREW_CACHE", &call.cache)
         .env(scratchcrew_base::guard::ALLOWED_VAR, serde_json::to_string(&call.allow_hosts).context("cannot write the allowed hosts")?)
         .env_remove("SCRATCHCREW_BUILD_IN")
+        .env_remove("SCRATCHCREW_BUILD_AT_ONCE")
         .stdin(Stdio::null())
         .kill_on_drop(true);
     if let Some(folder) = call.build_in {
         command.env("SCRATCHCREW_BUILD_IN", folder);
+        if call.at_once {
+            command.env("SCRATCHCREW_BUILD_AT_ONCE", "1");
+        }
     }
     if let Some(closed) = scratchcrew_web::reach::for_child() {
         command.env(scratchcrew_web::reach::CLOSED_VAR, closed);
@@ -787,6 +793,7 @@ mod tests {
             state: folder.join("state"),
             cache: folder.join("shared"),
             build_in: None,
+            at_once: false,
             for_workers: None,
             root: folder.0.clone(),
             caches: Vec::new(),
@@ -819,6 +826,7 @@ mod tests {
             state: root.join("s"),
             cache: root.join("c"),
             build_in: None,
+            at_once: false,
             for_workers: Some(&tree),
             root: root.clone(),
             caches: Vec::new(),

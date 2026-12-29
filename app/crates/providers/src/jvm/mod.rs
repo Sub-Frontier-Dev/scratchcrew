@@ -214,7 +214,7 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
 /// `closed`, the build runs offline, and a build that must download first does not run.
 fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> Result<(Option<Build>, Option<String>)> {
     let Some(tool) = Tool::of(folder) else { return Ok((saved, None)) };
-    if matches!(&saved, Some(build) if build.is_current(folder, closed)?) {
+    if !at.at_once && matches!(&saved, Some(build) if build.is_current(folder, closed)?) {
         return Ok((saved, None));
     }
     let why = match (Build::failed(tool, folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {

@@ -7,6 +7,8 @@ use anyhow::Result;
 use scratchcrew_index::index::source::servers_only;
 use serde::{Deserialize, Serialize};
 
+use crate::Place;
+
 /// How long a failed build counts for the same build files. Each start of a worker asks for the
 /// build, and a build that fails by its build files fails each time in the same way. After this
 /// time a failure with a cause outside of them, such as the network, gets a new try.
@@ -51,9 +53,9 @@ fn read(state: &Path) -> Option<Failure> {
 }
 
 /// How the last build of the build files with `stamp` failed, if that failure still counts while the way
-/// to the web is `closed` or not.
-pub(crate) fn held(state: &Path, stamp: &str, closed: bool) -> Option<String> {
-    read(state).filter(|failure| failure.holds(stamp, now(), closed)).map(|failure| failure.text)
+/// to the web is `closed` or not. It never counts for a person who asks for the build.
+pub(crate) fn held(at: &Place, stamp: &str, closed: bool) -> Option<String> {
+    read(&at.state).filter(|failure| !at.at_once && failure.holds(stamp, now(), closed)).map(|failure| failure.text)
 }
 
 /// How the last build of the build files with `stamp` failed, at whatever time, and the libraries that it wanted.
@@ -126,13 +128,16 @@ mod tests {
     #[test]
     fn the_file_of_a_failure_is_read_back_until_a_build_works() {
         let state = scratchcrew_testing::Folder::new("build-failure");
-        assert_eq!(held(&state.0, "a1", false), None);
+        let cache = crate::downloads::Cache::at(state.0.clone());
+        let at = Place { tree: state.0.clone(), state: state.0.clone(), cache, build_in: Some(state.0.clone()), at_once: false, private: None };
+        assert_eq!(held(&at, "a1", false), None);
         keep(&state.0, "a1".into(), "the build script fails at line 3", vec!["a:b:1".into()], false);
-        assert_eq!(held(&state.0, "a1", false).as_deref(), Some("the build script fails at line 3"));
+        assert_eq!(held(&at, "a1", false).as_deref(), Some("the build script fails at line 3"));
+        assert_eq!(held(&Place { at_once: true, ..at.clone() }, "a1", false), None, "a person asks for the build");
         clear(&state.0).unwrap();
-        assert_eq!(held(&state.0, "a1", false), None);
+        assert_eq!(held(&at, "a1", false), None);
         std::fs::write(file(&state.0), "no json").unwrap();
-        assert_eq!(held(&state.0, "a1", false), None, "a file that cannot be read is no failure");
+        assert_eq!(held(&at, "a1", false), None, "a file that cannot be read is no failure");
     }
 
     #[test]

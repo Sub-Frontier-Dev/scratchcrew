@@ -235,6 +235,8 @@ struct Place {
     cache: Cache,
     /// The build tool may run in this folder.
     build_in: Option<PathBuf>,
+    /// A person asked for that build, so it runs whatever the last one said.
+    at_once: bool,
     /// Why no public registry may learn the name of the library that the call is about, if it is one of the
     /// project that is not known to be public: see [`Place::may_ask`].
     private: Option<String>,
@@ -248,6 +250,7 @@ impl Place {
             state: folder("SCRATCHCREW_STATE")?,
             cache: Cache::at(folder("SCRATCHCREW_CACHE")?),
             build_in: set("SCRATCHCREW_BUILD_IN").map(PathBuf::from),
+            at_once: set("SCRATCHCREW_BUILD_AT_ONCE").is_some(),
             private: None,
         })
     }

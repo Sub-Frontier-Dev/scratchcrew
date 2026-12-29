@@ -294,7 +294,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | PHP | Packages of `composer.lock`, also those for development, and signature files of PHP and its extensions | Packagist |
 | Lua | Rocks of `luarocks.lock`, else the rocks that LuaRocks installed for the project, and signatures of the standard library of Lua or LuaJIT | luarocks.org |
 | Ruby | Installed gems of `Gemfile.lock`, the standard library, the built-in classes from their signatures | rubygems.org |
-| C, C++ | The headers of the compiler and of the C library, libraries that CMake, Meson, Conan or vcpkg downloads, headers of system libraries | None |
+| C, C++ | The headers of the compiler and of the C library, libraries that CMake, Meson, Conan or vcpkg downloads, headers of the packages that xmake installed and of system libraries | None |
 
 If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
 

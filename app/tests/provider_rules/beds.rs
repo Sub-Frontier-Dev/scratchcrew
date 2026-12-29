@@ -245,14 +245,20 @@ fn go_with_copies() -> Bed {
     bed
 }
 
-/// A build folder of CMake with a downloaded library, and a library of the system.
-fn c() -> Bed {
-    let bed = Bed::new("shop/release", |version| format!("shop/release@{version}"));
+/// Gives a project a compiler and `zlib` as a library of the system.
+fn with_system(bed: Bed) -> Bed {
     let at = bed.home.0.display().to_string();
     let compiler = format!("#!/bin/sh\necho 'Target: x-linux-gnu\ngcc version 14.2.0 (Test)\n#include <...> search starts here:\n {at}/usr/include\nEnd of search list.' >&2\n");
     bed.home.program("bin/g++", &compiler);
     bed.home.file("usr/include/zlib.h", "int inflate();\n");
     bed.home.file("usr/lib/pkgconfig/zlib.pc", &format!("prefix={at}/usr\nincludedir=${{prefix}}/include\nURL: https://zlib.net\nVersion: 1.3.1\nCflags: -I${{includedir}}\n"));
+    let (libraries, programs) = (bed.home.join("usr/lib/pkgconfig"), bed.home.join("bin"));
+    bed.with("PKG_CONFIG_LIBDIR", libraries).with("PATH", programs)
+}
+
+/// A build folder of CMake with a downloaded library, and a library of the system.
+fn c() -> Bed {
+    let bed = with_system(Bed::new("shop/release", |version| format!("shop/release@{version}")));
     bed.tree.file("CMakeLists.txt", "FetchContent_Declare(release)\n");
     bed.tree.file("src/main.cpp", "#include <release.h>\n#include <zlib.h>\n");
     bed.tree.file("build/_deps/release-src/release.h", "int release();\n");
@@ -260,8 +266,23 @@ fn c() -> Bed {
     bed.tree.file("build/CMakeFiles/fc-stamp/release/release-urlinfo.txt", "url(s)=https://github.com/shop/release/archive/v2.0.0.tar.gz\n");
     let entry = json!([{"directory": bed.tree.join("build"), "file": bed.tree.join("src/main.cpp"), "command": "g++ -I_deps/release-src -c ../src/main.cpp"}]);
     bed.tree.file("build/compile_commands.json", &entry.to_string());
-    let (libraries, programs) = (bed.home.join("usr/lib/pkgconfig"), bed.home.join("bin"));
-    bed.with("PKG_CONFIG_LIBDIR", libraries).with("PATH", programs)
+    bed
+}
+
+/// A project that xmake builds, with an installed package and one of Conan, whose name only xmake knows.
+fn c_of_xmake() -> Bed {
+    let bed = with_system(Bed::new("release", |version| format!("release@{version}")));
+    bed.tree.file("xmake.lua", "add_requires(\"release\", \"conan::other/1.0\")\n");
+    bed.tree.file("src/main.cpp", "#include <release.h>\n#include <zlib.h>\n");
+    for (name, text) in
+        [("r/release/v2.0.0/a1/manifest.txt", ""), ("r/release/v2.0.0/a1/include/release.h", "int release();\n"), ("other/conaninfo.txt", ""), ("other/include/other.h", "")]
+    {
+        bed.home.file(&format!("packages/{name}"), text);
+    }
+    let includes = ["r/release/v2.0.0/a1", "other"].map(|folder| format!("-I{}/include", bed.home.join("packages").join(folder).display())).join(" ");
+    let entry = json!([{"directory": bed.tree.0, "file": "src/main.cpp", "command": format!("g++ {includes} -c src/main.cpp")}]);
+    bed.tree.file("compile_commands.json", &entry.to_string());
+    bed
 }
 
 /// The projects by their provider.
@@ -279,5 +300,6 @@ pub(crate) fn beds() -> Vec<(&'static str, Bed)> {
         ("go", go()),
         ("go", go_with_copies()),
         ("c", c()),
+        ("c", c_of_xmake()),
     ]
 }

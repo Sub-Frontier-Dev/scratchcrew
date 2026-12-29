@@ -15,14 +15,14 @@ use super::database::{self, Database};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::packages::{self, Packages};
-use super::wraps;
+use super::{wraps, xmake};
 use crate::content;
 use crate::{Place, build_failure, files, set, tool};
 use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "5";
+const FORMAT: &str = "6";
 const LOCK: &str = "build.lock";
 /// The variables with the folder of downloads that all builds of the user share.
 pub(super) const CPM_CACHE: &str = "CPM_SOURCE_CACHE";
@@ -69,8 +69,14 @@ impl Facts {
         let mut foreign: Vec<PathBuf> = fetched.iter().map(|library| library.source.clone()).collect();
         foreign.push(build.join(cmake::DEPS));
         let Database { compiler, includes } = database::of_project(calls, &foreign)?;
-        let includes = includes.into_iter().filter_map(|folder| folder.canonicalize().ok()).collect();
-        Ok(Facts { tree: project.tree.clone(), compiler, includes, fetched, ..Facts::default() })
+        let includes: Vec<PathBuf> = includes.into_iter().filter_map(|folder| folder.canonicalize().ok()).collect();
+        let fetched = packages::joined(fetched, xmake::installed(&includes));
+        // The path of such a package does not hold its name.
+        let is_unnamed = |folder: &PathBuf| packages::is_of_conan(folder) || packages::is_of_vcpkg(folder);
+        let gap = (is_of_xmake(project) && includes.iter().any(is_unnamed)).then(|| {
+            ("xmake also has packages of Conan or vcpkg, and only xmake knows their names".to_string(), Some("run once in the repository: scratchcrew index --build".to_string()))
+        });
+        Ok(Facts { tree: project.tree.clone(), compiler, includes, fetched, gap, ..Facts::default() })
     }
 
     /// The libraries that the build in the folder `build` downloaded.
@@ -137,6 +143,15 @@ impl Answers {
             library.is_stale = !library.inputs.is_current(tree);
         }
         Some(facts)
+    }
+
+    /// The headers of a package that another work tree had, for one that is missing in `library`. The sandbox of a
+    /// worker hides the folder in which the user has the packages.
+    fn lent(&self, library: Fetched) -> Fetched {
+        let is_same = |other: &&Fetched| other.is_package && other.is_fixed && other.missing.is_none() && (&other.name, &other.version) == (&library.name, &library.version);
+        let is_wanted = library.missing.is_some() && library.is_package && library.is_fixed;
+        let other = self.builds.iter().filter(|_| is_wanted).flat_map(|facts| &facts.fetched).filter(is_same).find(|other| other.source.is_dir()).cloned();
+        other.map_or(library.clone(), |other| Fetched { direct: library.direct, ..other })
     }
 
     fn file(state: &Path) -> PathBuf {
@@ -237,7 +252,20 @@ impl Build<'_> {
     fn facts(&self, answers: Answers, own: Option<(Facts, bool)>, saved: Option<Facts>) -> Result<(Option<Facts>, Option<String>)> {
         if let Some((facts, true)) = own {
             // The build of the user has the headers of each package, also of one without sources for scratchcrew.
-            let facts = facts.with(Packages { gaps: Vec::new(), ..self.packages()? });
+            let mut packages = Packages { gaps: Vec::new(), ..self.packages()? };
+            let mut facts = facts;
+            if let Some(tool) = self.tool.as_ref().filter(|tool| tool.kind == Kind::Xmake) {
+                facts.gap = None;
+                match tool.xmake(self.at, self.folder, self.closed) {
+                    Ok(required) => {
+                        // xmake says what is direct, and the build has the headers that xmake calls missing.
+                        let (missing, found) = required.into_iter().partition(|library| library.missing.is_some());
+                        facts.fetched = packages::joined(packages::joined(found, facts.fetched), missing);
+                    }
+                    Err(problem) => packages.gaps.push(format!("the packages of xmake are not known: {}", build_failure::told(&problem, self.folder))),
+                }
+            }
+            let facts = facts.with(packages);
             return self.keep(answers, facts).map(|facts| (Some(facts), None));
         }
         if saved.as_ref().is_some_and(|facts| facts.is_current(&self.stamp, self.closed)) {
@@ -268,7 +296,9 @@ impl Build<'_> {
     fn run(&self, stale: &[String], known: Option<&Facts>) -> Result<(Option<Facts>, Option<String>)> {
         let packages = self.packages()?;
         let built = match &self.tool {
-            Some(tool) => tool.run(self.at, &Downloads { closed: self.closed, changed: stale, patched: cmake::patched(&self.project.cmake_texts()?.cmake) }, &packages),
+            Some(tool) => {
+                tool.run(self.at, self.folder, &Downloads { closed: self.closed, changed: stale, patched: cmake::patched(&self.project.cmake_texts()?.cmake) }, &packages)
+            }
             None => Ok(Facts { tree: self.at.tree.clone(), ..Facts::default() }),
         };
         let facts = match built {
@@ -326,6 +356,7 @@ impl Build<'_> {
     }
 
     fn keep(&self, answers: Answers, mut facts: Facts) -> Result<Facts> {
+        facts.fetched = facts.fetched.into_iter().map(|library| answers.lent(library)).collect();
         let call = facts.compiler.clone().or_else(|| self.project.usual_compiler());
         facts.search = call.and_then(|call| call.search(&self.at.tree, true).inspect_err(|e| eprintln!("{e:#}")).ok());
         facts.stamp.clone_from(&self.stamp);
@@ -333,10 +364,17 @@ impl Build<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// If a folder has the files of two tools, the first one here builds the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     CMake,
     Meson,
+    Xmake,
+}
+
+/// True if xmake builds the project.
+pub(super) fn is_of_xmake(project: &Project) -> bool {
+    Tool::of(project, &project.tree).is_some_and(|tool| tool.kind == Kind::Xmake)
 }
 
 /// How a build gets the downloads of the project.
@@ -360,19 +398,21 @@ impl Tool {
         let kind = |path: &Path| match files::name(path).as_str() {
             "CMakeLists.txt" => Some(Kind::CMake),
             "meson.build" => Some(Kind::Meson),
+            xmake::FILE => Some(Kind::Xmake),
             _ => None,
         };
-        let found = project.build_files.iter().filter_map(|path| kind(path).map(|kind| (path, kind))).min_by_key(|(path, _)| path.components().count());
+        let found = project.build_files.iter().filter_map(|path| kind(path).map(|kind| (path, kind))).min_by_key(|(path, kind)| (path.components().count(), *kind));
         found.and_then(|(path, kind)| Some(Tool { kind, folder: folder.join(path.parent()?.strip_prefix(&project.tree).ok()?).components().collect() }))
     }
 
     /// Configure the project in the state folder. Nothing is compiled, and nothing is written into the
     /// project.
-    fn run(&self, at: &Place, downloads: &Downloads, packages: &Packages) -> Result<Facts> {
+    fn run(&self, at: &Place, folder: &Path, downloads: &Downloads, packages: &Packages) -> Result<Facts> {
         let own = folder_of(&at.tree, &at.state)?;
         let build = own.join(BUILD);
         std::fs::create_dir_all(&build).with_context(|| format!("cannot make {}", build.display()))?;
         let (folder, command) = match self.kind {
+            Kind::Xmake => return Ok(Facts { tree: at.tree.clone(), fetched: self.xmake(at, folder, downloads.closed)?, ..Facts::default() }),
             Kind::CMake => (self.folder.clone(), self.cmake(&build, downloads)?),
             Kind::Meson => meson(&self.folder, &own.join("source"), &build, downloads.closed, packages.unbuilt.is_some())?,
         };
@@ -386,10 +426,7 @@ impl Tool {
         // Without the packages, only the step after the downloads fails.
         let has_downloads = packages.unbuilt.is_some() && lines.iter().any(|line| line.contains(cmake::CONFIGURED));
         if !done.status.success() && !has_downloads {
-            let marks: &[&str] = match self.kind {
-                Kind::CMake => &["CMake Error", "error:"],
-                Kind::Meson => &["ERROR:"],
-            };
+            let marks: &[&str] = if self.kind == Kind::Meson { &["ERROR:"] } else { &["CMake Error", "error:"] };
             bail!("{}", tool::reason(&lines, marks, 8));
         }
         let mut project = Project::of(&folder)?.unwrap_or_default();
@@ -408,6 +445,12 @@ impl Tool {
             library.source = library.source.canonicalize().ok().filter(|real| real.starts_with(&at.tree)).unwrap_or_else(|| library.source.clone());
         }
         Ok(facts)
+    }
+
+    /// The packages that xmake names for the project in `folder`.
+    fn xmake(&self, at: &Place, folder: &Path, closed: bool) -> Result<Vec<Fetched>> {
+        let below = self.folder.strip_prefix(folder).unwrap_or(Path::new(""));
+        xmake::required(&self.folder, &folder_of(&at.tree, &at.state)?, &at.state, below, closed)
     }
 
     fn cmake(&self, build: &Path, downloads: &Downloads) -> Result<Command> {

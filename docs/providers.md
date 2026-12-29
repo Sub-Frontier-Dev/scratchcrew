@@ -90,9 +90,10 @@ The provider gives these libraries:
 - **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library.
 - **Downloaded libraries, with their sources.** CMake downloads them with FetchContent or [CPM](https://github.com/cpm-cmake/CPM.cmake), and Meson with its wrap files. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
 - **Packages of Conan 2 and vcpkg.** A build of the index gets their sources. See [Conan and vcpkg](#conan-and-vcpkg).
+- **Packages of xmake, with their headers only.** They must be installed. See [xmake](#xmake).
 - **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers. Most of these headers only declare their functions, so a function has no entry of its own in the code graph. A lookup names the header, and a text search in it shows the declaration. See the [limits of the code index](code-index.md#limits).
 
-The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write it. For xmake, the command is `xmake project -k compile_commands`. The provider then also finds the headers of the packages that xmake installed. Without this file, it does not list them. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
+The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write it. For xmake, the command is `xmake project -k compile_commands`. See [xmake](#xmake) for its packages. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
 
 Many system libraries share the folder `/usr/include`. The provider uses these rules to find out which header belongs to which library:
 
@@ -106,9 +107,9 @@ In a build of the index, the provider configures the project with `cmake` or `me
 
 If the project has a build folder that is newer than its build files, the provider reads that one and configures nothing. The build folder can have any name. If you configure it again, `scratchcrew` builds the list of libraries again, and a work tree without this folder gets its own list. It finds the downloads of that build also outside the project, for example in the folder that `FETCHCONTENT_BASE_DIR` names, and keeps a copy of them that a worker can read.
 
-CMake, Meson, Conan and vcpkg run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
+CMake, Meson, xmake, Conan and vcpkg run code of the project. So the provider starts them only in a build of the index, and the same holds for a compiler that is not in a folder of `PATH`. A folder of headers in the project counts only if no link leads out of the project.
 
-CMake and Meson are the build tools of the project. The provider starts them with your own settings and logins, as if you start the build by hand. For the packages of Conan and vcpkg, [another rule](#conan-and-vcpkg) holds.
+CMake, Meson and xmake are the build tools of the project. The provider starts them with your own settings and logins, as if you start the build by hand. For the packages of Conan and vcpkg, [another rule](#conan-and-vcpkg) holds.
 
 ### Conan and vcpkg
 
@@ -129,6 +130,20 @@ Git runs without your Git configuration for these packages. If you need a proxy,
 In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 
 If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. This needs CMake 3.15 or newer. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
+
+### xmake
+
+xmake gives a package only after it installed it, and it compiles most packages for that. The provider never starts such an installation. In a build of the index, it asks xmake which packages the project needs:
+
+- For an installed package, the list has its headers. This also holds for a package that xmake gets from Conan or vcpkg.
+- For any other package, the list has an entry without sources. The entry names the command that installs the packages, which is `xmake f -y`.
+- For a package that xmake takes from the system, the rule for system libraries holds.
+
+xmake runs in `SCRATCHCREW_STATE`, in a folder of links to the project. So the project and your folder of installed packages do not change. For the first question, xmake downloads its list of packages. After that, it also answers without the web.
+
+In the sandbox of a worker, your folder of installed packages is hidden. A worker gets the headers that a build of the index in the same repository already found, if the version of the package is the same. A package that the project itself defines is not shared in this way, because its content can differ in each work tree. So install the packages and build the index before you start workers.
+
+If the project has a compile database that xmake wrote, the provider also reads the installed packages from it before a build of the index. If the project has build files of CMake or Meson in the same folder, the provider uses those and does not start xmake.
 
 ### Bazel
 

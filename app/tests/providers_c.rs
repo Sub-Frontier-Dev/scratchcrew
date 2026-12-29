@@ -234,6 +234,43 @@ echo "  * vcpkg-cmake:x64-linux@2024-04-23"
         );
     }
 
+    /// xmake with the package `fmt`, whose version is the content of the build file. It needs `zlib`, which only
+    /// the question in a script names. The packages that the user installed are in `user/packages`.
+    fn xmake(&self) {
+        self.script(
+            "bin/xmake",
+            r#"#!/bin/sh
+echo "$0 $1 $(basename "$PWD")" >> AT/calls
+[ "$2" = core.package.package.installdir ] && { echo '"AT/user/packages"'; exit 0; }
+[ "$1" = g ] && exit 0
+echo "[info] of the build file"
+[ -s xmake.lua ] || exit 0
+[ "$1 $2" = "lua -c" ] && [ -e AT/other-xmake ] && { echo "error: cannot import module" >&2; exit 1; }
+version=$(cat xmake.lua)
+mkdir -p build .xmake && touch build/new .xmake/new
+package() {
+    folder="$XMAKE_PKG_INSTALLDIR/$2/$3/$4/a1"
+    found=
+    [ -e "$folder/manifest.txt" ] && touch "$folder/references.txt" && found=", \"fetchinfo\": {\"sysincludedirs\": [\"$folder/include\"]}"
+    echo "{\"require\": \"$1\", \"version\": \"$4\", \"installdir\": \"$folder\", \"platforms\": [\"all\"]$5$found}"
+}
+[ "$1" = lua ] && echo "[\"fmt $version\",\"cmake\",\"expat\"]"
+echo "["
+[ "$1" = lua ] && package zlib z zlib v1.4 && echo ,
+package "fmt $version" f fmt "v$version" ', "deps": ["zlib"], "repo": {"url": "https://github.com/shop/packages.git"}'
+echo ', {"require": "cmake", "version": "4.0", "installdir": "/", "platforms": ["@linux"]}'
+echo ', {"require": "expat", "version": "2.6", "installdir": "/", "fetchinfo": {"links": ["expat"]}}]'
+"#,
+        );
+    }
+
+    /// Installs a package as the xmake of the user does it. It has a second manifest deep in it.
+    fn install(&self, path: &str, header: &str) {
+        for (name, text) in [("manifest.txt", "{ }"), ("share/manifest.txt", ""), (&format!("include/{header}"), "// installed\n")] {
+            self.root.file(&format!("user/packages/{path}/{name}"), text);
+        }
+    }
+
     fn build_with(&self, tree: &str, environment: &[(&str, &Path)]) -> Vec<Value> {
         let tree = self.at(tree);
         let environment = [&[("SCRATCHCREW_BUILD_IN", tree.as_path())], environment].concat();
@@ -897,4 +934,90 @@ fn a_build_of_the_user_counts_in_each_folder_and_hides_no_project() {
             assert_eq!(build_files(), known, "{case}");
         }
     }
+}
+
+#[test]
+fn a_package_of_xmake_is_missing_until_the_user_installs_it() {
+    let bed = Bed::new();
+    bed.xmake();
+    for (tree, version) in [("one", "11.0"), ("two", "10.0")] {
+        bed.root.file(&format!("{tree}/xmake.lua"), version);
+        bed.root.file(&format!("{tree}/a.cpp"), "#include <fmt.h>\n#include <zlib.h>\n");
+    }
+    let before = bed.of_tree("one", false);
+    assert!(one(&before, "dependencies")["download"].as_str().unwrap().contains("index --build"));
+    let lines = bed.of_tree("one", true);
+    // The library `zlib` of the system is not the one of the build.
+    assert_eq!(names(&lines), ["fmt 11.0", GCC, "zlib 1.4"]);
+    let fmt = one(&lines, "fmt");
+    assert!(fmt["missing"].as_str().unwrap().contains("did not install") && fmt["download"].as_str().unwrap().ends_with("xmake f -y"), "{fmt}");
+    assert_eq!((&fmt["direct"], &one(&lines, "zlib")["direct"]), (&json!(true), &json!(false)));
+
+    // With other settings, the folder has another name. The recipe of `zlib` is in the project and can differ.
+    bed.install("f/fmt/v11.0/b2", "fmt.h");
+    bed.install("z/zlib/v1.4/b2", "zlib.h");
+    bed.root.file("user/xmake.conf", "{ }");
+    std::fs::set_permissions(bed.at("user/xmake.conf"), std::os::unix::fs::PermissionsExt::from_mode(0o400)).unwrap();
+    assert_eq!(names(&bed.of_tree("one", true)), ["fmt 11.0-signatures", GCC, "zlib 1.4"]);
+    bed.install("f/fmt/v11.0/a1", "fmt.h");
+    let (header, text) = bed.header("one", "fmt", true);
+    assert!(header.starts_with(bed.at("state")), "{header:?}");
+    assert_eq!(text, "// installed\n");
+    // Another work tree wants another version, and nobody installed that one.
+    let lines = bed.of_tree("two", true);
+    assert!(names(&lines).contains(&"fmt 10.0".to_string()) && one(&lines, "fmt")["missing"].is_string(), "{lines:?}");
+    bed.install("z/zlib/v1.4/a1", "zlib.h");
+    assert_eq!(names(&bed.of_tree("one", true)), ["fmt 11.0-signatures", GCC, "zlib 1.4-signatures"]);
+
+    // A worker does not see the packages of the user. The index has those whose content the version fixes, and the
+    // project itself defines `zlib`.
+    std::fs::rename(bed.at("user"), bed.at("hidden")).unwrap();
+    bed.root.file("three/xmake.lua", "11.0");
+    bed.root.file("three/a.cpp", "");
+    assert_eq!(names(&bed.of_tree("three", true)), ["fmt 11.0-signatures", GCC, "zlib 1.4"]);
+    std::fs::rename(bed.at("hidden"), bed.at("user")).unwrap();
+
+    let entries = |path: &str| std::fs::read_dir(bed.at(path)).unwrap().count();
+    assert_eq!((entries("one"), entries("user/packages/f/fmt/v11.0/a1"), entries("user/packages/f/fmt/v11.0/a1/share")), (2, 3, 1));
+}
+
+#[test]
+fn xmake_names_each_package_although_one_of_its_answers_is_short_or_empty() {
+    let bed = Bed::new();
+    bed.xmake();
+    bed.root.file("project/xmake.lua", "11.0");
+    bed.root.file("other-xmake", "");
+    let lines = bed.build();
+    assert_eq!(one(&lines, "zlib")["version"], "unknown");
+    assert!(one(&lines, "fmt")["missing"].is_string() && one(&lines, "zlib")["missing"].is_string(), "{lines:?}");
+    bed.root.file("project/xmake.lua", "");
+    assert!(!names(&bed.build()).iter().any(|name| name.starts_with("fmt") || name.starts_with("dependencies")));
+    // The first tool in the list builds a project with the files of two.
+    bed.cmake();
+    bed.root.file("project/xmake.lua", "11.0");
+    bed.root.file("project/CMakeLists.txt", "");
+    bed.calls();
+    bed.build();
+    assert!(!bed.calls().iter().any(|call| call.starts_with("xmake")));
+}
+
+#[test]
+fn a_compile_database_names_the_packages_of_xmake_and_says_that_others_are_not_known() {
+    let bed = Bed::new();
+    bed.xmake();
+    bed.root.file("project/xmake.lua", "11.0");
+    bed.install("f/fmt/v11.0/a1", "fmt.h");
+    let folder = |path: &str| bed.at(path).display().to_string();
+    let of_fmt = format!("g++ -I{}", folder("user/packages/f/fmt/v11.0/a1/include"));
+    bed.database("project", &of_fmt);
+    let lines = bed.list();
+    assert!(names(&lines).contains(&"fmt 11.0-signatures".to_string()) && !lines.iter().any(|line| line["name"] == "dependencies"), "{lines:?}");
+    // The path of a package of Conan does not tell its name.
+    bed.root.file("conan/p/b/expat1/p/conaninfo.txt", "");
+    bed.root.file("conan/p/b/expat1/p/include/expat.h", "");
+    bed.database("project", &format!("{of_fmt} -I{}", folder("conan/p/b/expat1/p/include")));
+    let lines = bed.list();
+    assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("only xmake knows"), "{lines:?}");
+    let lines = bed.build();
+    assert!(!lines.iter().any(|line| line["name"] == "dependencies") && one(&lines, "fmt")["direct"] == true, "{lines:?}");
 }

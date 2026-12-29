@@ -54,6 +54,9 @@ pub(super) struct Fetched {
     /// Why there are no sources, if it is another reason than that no build ran.
     #[serde(default)]
     pub(super) missing: Option<String>,
+    /// What the user can run to get them then.
+    #[serde(default)]
+    pub(super) command: Option<String>,
     /// One of `inputs` changed after the build, so the sources are old.
     #[serde(skip)]
     pub(super) is_stale: bool,
@@ -113,7 +116,7 @@ impl Fetched {
             ..Default::default()
         };
         if let Some(why) = &self.missing {
-            return Library { missing: Some(why.clone()), ..library };
+            return Library { missing: Some(why.clone()), download: self.command.clone(), ..library };
         }
         if self.is_stale || !self.source.is_dir() {
             let why = if self.is_stale { "a file of the project that it is made from changed after the build" } else { "the build did not download it yet" };

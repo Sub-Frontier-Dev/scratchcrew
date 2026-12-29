@@ -21,6 +21,7 @@ mod system;
 mod vcpkg;
 mod versions;
 mod wraps;
+mod xmake;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -66,7 +67,7 @@ const BUILD_FILES: [&str; 22] = [
     "configure.ac",
     "configure.in",
     "Makefile.am",
-    "xmake.lua",
+    xmake::FILE,
     "premake5.lua",
     SHARED[0],
     SHARED[1],
@@ -201,6 +202,9 @@ impl Seen {
         let held: Vec<PathBuf> = self.fetched()?.iter().filter(|library| hidden(library)).filter_map(|library| library.files().ok()).flatten().collect();
         wanted.retain(|include| !held.iter().any(|file| file.ends_with(&include.path)));
         let mut found = System::of(&self.packages(), &shared).used(&wanted, includes, &Distribution::of(Path::new("/")));
+        // The build uses its own package, although nobody installed it yet.
+        let missing: Vec<String> = self.fetched()?.into_iter().filter(|library| library.missing.is_some()).map(|library| library.name).collect();
+        found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| missing.contains(name)));
         if self.facts.is_none() {
             // The build downloads its own version of such a library.
             let calls = cmake::declared(&self.project.cmake_texts()?.cmake);
@@ -233,7 +237,7 @@ impl Seen {
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
             (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
-            (None, None) if !calls.is_empty() || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() => {
+            (None, None) if !calls.is_empty() || build::is_of_xmake(&self.project) || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() => {
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
                 Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
             }

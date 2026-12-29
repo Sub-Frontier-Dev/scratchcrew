@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::fetched::Fetched;
-use super::{Project, build::Kind, conan, vcpkg};
+use super::{Project, build::Kind, conan, vcpkg, xmake};
 use crate::files;
 
 /// Where the package managers of a project run.
@@ -65,12 +65,12 @@ pub(super) fn built(project: &Project) -> String {
         .collect()
 }
 
-/// Both lists. A library with sources replaces its installed headers.
+/// Both lists. A library with sources replaces its installed headers, and one without either replaces nothing.
 pub(super) fn joined(first: Vec<Fetched>, second: Vec<Fetched>) -> Vec<Fetched> {
     let mut all = first;
     for library in second {
         let same = |other: &Fetched| other.name.eq_ignore_ascii_case(&library.name);
-        if library.headers && all.iter().any(same) {
+        if (library.headers || library.missing.is_some()) && all.iter().any(same) {
             continue;
         }
         all.retain(|other| !(other.headers && same(other)));
@@ -89,6 +89,13 @@ pub(super) fn installed(project: &Project, settings: &[(String, String)]) -> Vec
 /// True for the folder of headers of a package manager. The files of pkg-config beside it name no library of
 /// the system.
 pub(super) fn is_of_manager(includes: &Path) -> bool {
-    let above = |levels: usize| includes.ancestors().nth(levels);
-    above(1).is_some_and(|package| package.join("conaninfo.txt").is_file()) || above(2).is_some_and(|installed| installed.join(vcpkg::STATUS).is_file())
+    is_of_conan(includes) || is_of_vcpkg(includes) || xmake::is_package(includes)
+}
+
+pub(super) fn is_of_conan(includes: &Path) -> bool {
+    includes.parent().is_some_and(|package| package.join("conaninfo.txt").is_file())
+}
+
+pub(super) fn is_of_vcpkg(includes: &Path) -> bool {
+    includes.ancestors().nth(2).is_some_and(|installed| installed.join(vcpkg::STATUS).is_file())
 }

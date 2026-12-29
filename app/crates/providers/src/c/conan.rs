@@ -189,7 +189,7 @@ impl Conan {
     fn install(&self, folder: &Path, kind: Option<Kind>) -> Result<Option<Vec<String>>> {
         let (wanted, generators) = match kind {
             Some(Kind::Meson) => ("conan_meson_native.ini", ["MesonToolchain", "PkgConfigDeps"]),
-            Some(Kind::CMake) | None => ("conan_toolchain.cmake", ["CMakeToolchain", "CMakeDeps"]),
+            Some(Kind::CMake | Kind::Xmake) | None => ("conan_toolchain.cmake", ["CMakeToolchain", "CMakeDeps"]),
         };
         let (file, out) = (self.file.to_string_lossy(), folder.to_string_lossy());
         // Conan writes a file with presets for the user into the project, unless the setting is empty.
@@ -210,7 +210,7 @@ impl Conan {
                         let wraps = (!self.closed).then(|| "--wrap-mode=default".to_string());
                         ["--native-file".to_string(), found.to_string()].into_iter().chain(wraps).collect()
                     }
-                    Some(Kind::CMake) | None => vec![format!("-DCMAKE_TOOLCHAIN_FILE={found}"), "-DCMAKE_BUILD_TYPE=Release".into()],
+                    Some(Kind::CMake | Kind::Xmake) | None => vec![format!("-DCMAKE_TOOLCHAIN_FILE={found}"), "-DCMAKE_BUILD_TYPE=Release".into()],
                 }));
             }
         }

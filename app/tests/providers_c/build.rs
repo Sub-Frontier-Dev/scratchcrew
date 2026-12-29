@@ -368,3 +368,14 @@ fn a_build_reads_the_shared_downloads_of_the_user_and_writes_none_there() {
     let (_, caches) = bed.call(&["caches"], &[("CPM_SOURCE_CACHE", &shared), ("MESON_PACKAGE_CACHE_DIR", &tree)]);
     assert_eq!(caches.lines().collect::<Vec<_>>(), [shared.to_str().unwrap(), tree.to_str().unwrap()]);
 }
+
+#[test]
+fn a_download_in_a_comment_is_none() {
+    let bed = Bed::new();
+    for text in ["# FetchContent_Declare(fmt GIT_TAG 1)", "#[==[\nCPMAddPackage(\"gh:a/fmt#1\")\n]==]", "set(X \"\\\"#\") # FetchContent_Declare(fmt)"] {
+        bed.root.file("project/CMakeLists.txt", &format!("project(shop)\n{text}\n"));
+        assert!(!names(&bed.list()).iter().any(|name| name.starts_with("dependencies")), "{text}");
+    }
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt # the (good) one\n GIT_TAG \"a#b\")\n");
+    assert!(names(&bed.list()).iter().any(|name| name.starts_with("dependencies")));
+}

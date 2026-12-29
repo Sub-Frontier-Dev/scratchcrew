@@ -282,6 +282,45 @@ pub(super) fn declared(cmake: &[String]) -> Vec<String> {
 
 /// The calls that change the sources of a library after the download.
 pub(super) fn patched(cmake: &[String]) -> Vec<String> {
+/// The text of a build file without its comments. A `#` in a text in quotes or in brackets starts none.
+pub(super) fn without_comments(text: &str) -> String {
+    // `[[`, `[=[` and so on, with the end that fits.
+    let bracket = |text: &str| {
+        let inside = text.strip_prefix('[')?;
+        let marks = inside.len() - inside.trim_start_matches('=').len();
+        inside.trim_start_matches('=').starts_with('[').then(|| format!("]{}]", "=".repeat(marks)))
+    };
+    let length = |text: &str, end: &str| text.find(end).map_or(text.len(), |at| at + end.len());
+    let (mut kept, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some(first) = rest.chars().next() {
+        let taken = match first {
+            '#' => {
+                let comment = rest.get(1..).unwrap_or_default();
+                // The end of the line stays, as it separates two words.
+                let long = bracket(comment).map_or_else(|| comment.find('\n').unwrap_or(comment.len()), |end| length(comment, &end));
+                rest = comment.get(long..).unwrap_or_default();
+                continue;
+            }
+            '"' => {
+                let mut is_escaped = false;
+                let end = rest.char_indices().skip(1).find(|(_, c)| {
+                    let is_end = *c == '"' && !is_escaped;
+                    is_escaped = *c == '\\' && !is_escaped;
+                    is_end
+                });
+                end.map_or(rest.len(), |(at, _)| at + 1)
+            }
+            '[' => bracket(rest).map_or(1, |end| length(rest, &end)),
+            '\\' => 1 + rest.chars().nth(1).map_or(0, char::len_utf8),
+            other => other.len_utf8(),
+        };
+        let (own, after) = rest.split_at(taken);
+        kept.push_str(own);
+        rest = after;
+    }
+    kept
+}
+
     declared(cmake).into_iter().filter(|call| call.contains("PATCH")).collect()
 }
 
@@ -308,6 +347,24 @@ mod tests {
         root.file("CMakeFiles/fc-stamp/fmt/fmt-gitinfo.txt", "method=git\nrepository=https://github.com/fmtlib/fmt.git\n");
         root.file("_deps/json-src/json.hpp", "");
         root.file(
+    #[test]
+    fn a_comment_ends_at_its_line_or_at_its_bracket() {
+        for (text, wanted) in [
+            ("a # b\nc", "a \nc"),
+            ("a(\"#b\") #c", "a(\"#b\") "),
+            ("a(\"\\\"#b\")#c", "a(\"\\\"#b\")"),
+            ("#[[ b\n]] c", " c"),
+            ("#[=[ b ]] \n]=] c", " c"),
+            ("a([[#b]]) # ä", "a([[#b]]) "),
+            ("a([=[ ]] #b]=])#[c\nd", "a([=[ ]] #b]=])\nd"),
+            ("a\\#b \"open # b", "a\\#b \"open # b"),
+            ("#[[ open", ""),
+            ("list(GET x[1] y)", "list(GET x[1] y)"),
+        ] {
+            assert_eq!(without_comments(text), wanted, "{text}");
+        }
+    }
+
             "_deps/json-subbuild/json-populate-prefix/src/json-populate-stamp/json-populate-urlinfo.txt",
             "url(s)='https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz;https://mirror.example/x'\n",
         );

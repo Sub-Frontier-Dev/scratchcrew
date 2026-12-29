@@ -136,7 +136,7 @@ impl Project {
     fn cmake_texts(&self) -> Result<cmake::Texts> {
         let of_cmake: Vec<&PathBuf> = self.build_files.iter().filter(|path| ["txt", "cmake"].iter().any(|end| path.extension().is_some_and(|own| own == *end))).collect();
         let folders = of_cmake.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
-        Ok(cmake::Texts { tree: self.tree.clone(), folders, cmake: of_cmake.into_iter().map(|path| files::text(path)).collect::<Result<_>>()? })
+        Ok(cmake::Texts { tree: self.tree.clone(), folders, cmake: of_cmake.into_iter().map(|path| Ok(cmake::without_comments(&files::text(path)?))).collect::<Result<_>>()? })
     }
 
     /// The compiler of a project whose build is not known.

@@ -214,7 +214,7 @@ pub(super) fn joined(text: &str) -> Option<String> {
     for (at, _) in text.match_indices(is_quote) {
         let (Some(before), Some(after)) = (text.get(done..at), text.get(at + 1..)) else { continue };
         let between = after.trim_start();
-        let Some(next) = between.trim_start_matches(['+', '.', '\\', '&']).trim_start().strip_prefix(is_quote) else { continue };
+        let Some(next) = between.trim_start_matches(|c: char| ['+', '.', '\\', '&', '(', ')'].contains(&c) || c.is_whitespace()).strip_prefix(is_quote) else { continue };
         if before.ends_with(is_word) && next.starts_with(is_word) {
             found.push_str(before);
             done = text.len() - next.len();
@@ -237,6 +237,7 @@ fn backslash(text: &str) -> Option<(Option<char>, usize)> {
     let digits = match first {
         // `fold` reads it, and the lock files of Composer are full of it.
         '/' if start == 1 => return None,
+        'N' if rest.starts_with("N{") => return named(rest).map(|(c, length)| (Some(c), start + length)),
         'u' => 4,
         'U' => 8,
         'x' => 2,
@@ -251,6 +252,36 @@ fn backslash(text: &str) -> Option<(Option<char>, usize)> {
     };
     read.or(Some((Some('\n'), start + 1)))
 }
+
+/// `N{HYPHEN-MINUS}`, as Python writes a sign by its name. Another sign than those of a name separates two words.
+fn named(text: &str) -> Option<(char, usize)> {
+    let (name, _) = text.strip_prefix("N{")?.split_once('}')?;
+    let of_letter =
+        || name.to_ascii_uppercase().strip_prefix("LATIN SMALL LETTER ").or(name.to_ascii_uppercase().strip_prefix("LATIN CAPITAL LETTER ")).and_then(|letter| letter.parse().ok());
+    let c = SIGNS.iter().find(|(sign, _)| name.eq_ignore_ascii_case(sign)).map(|(_, c)| *c).or_else(of_letter).unwrap_or('\n');
+    Some((c, "N{}".len() + name.len()))
+}
+
+/// The names that Unicode gives the signs and the digits in a name of a library.
+const SIGNS: [(&str, char); 17] = [
+    ("HYPHEN-MINUS", '-'),
+    ("LOW LINE", '_'),
+    ("FULL STOP", '.'),
+    ("SOLIDUS", '/'),
+    ("COLON", ':'),
+    ("COMMERCIAL AT", '@'),
+    ("NUMBER SIGN", '#'),
+    ("DIGIT ZERO", '0'),
+    ("DIGIT ONE", '1'),
+    ("DIGIT TWO", '2'),
+    ("DIGIT THREE", '3'),
+    ("DIGIT FOUR", '4'),
+    ("DIGIT FIVE", '5'),
+    ("DIGIT SIX", '6'),
+    ("DIGIT SEVEN", '7'),
+    ("DIGIT EIGHT", '8'),
+    ("DIGIT NINE", '9'),
+];
 
 /// `%2D`, and `%252D` in an address inside of another one.
 fn percent(text: &str) -> Option<(Option<char>, usize)> {
@@ -322,6 +353,7 @@ mod tests {
             ("a&#45;b&#x2D;c&amp;#45;d&hyphen;e&quot;f", "a-b-c-d-e\nf"),
             ("ö%2D%2Dö", "ö--ö"),
             ("a\\u00zz", "a\0zz"),
+            ("acme\\N{HYPHEN-MINUS}x\\N{low line}\\N{LATIN SMALL LETTER B}\\N{DIGIT TWO}\\N{EM DASH}y", "acme-x_B2\ny"),
         ] {
             assert_eq!(unescaped(text).as_deref(), Some(meant), "{text}");
         }
@@ -329,7 +361,16 @@ mod tests {
 
     #[test]
     fn code_can_put_a_name_together() {
-        for text in ["\"acme-\" \"secret\"", "'acme-'\n    'secret'", "\"acme-\" + \"secret\"", "\"acme-\" ..\n\"secret\"", "'acme-' . 'secret'", "\"acme-\" \\\n \"secret\""] {
+        for text in [
+            "\"acme-\" + (\"secret\")",
+            "('acme-') +\n ('secret')",
+            "\"acme-\" \"secret\"",
+            "'acme-'\n    'secret'",
+            "\"acme-\" + \"secret\"",
+            "\"acme-\" ..\n\"secret\"",
+            "'acme-' . 'secret'",
+            "\"acme-\" \\\n \"secret\"",
+        ] {
             assert!(joined(text).is_some_and(|whole| whole.contains("acme-secret")), "{text}: {:?}", joined(text));
         }
         for text in ["[\"acme-\", \"secret\"]", "{\"acme\": \"secret\"}", "\"\"", "a \"\" b", "it's"] {

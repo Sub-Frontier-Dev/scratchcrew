@@ -17,7 +17,7 @@ use super::database::{self, Database};
 use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::packages::{self, Packages};
-use super::watch::Watch;
+use super::watch::{Program, Watch};
 use super::{external, is_build_file, wraps, xmake};
 use crate::content;
 use crate::{Place, build_failure, files, set, tool};
@@ -546,11 +546,17 @@ impl Tool {
         }
         let is_known = |path: &Path| is_build_file(&files::name(path)) || facts.fetched.iter().any(|library| path.starts_with(&library.source));
         let below = |path: PathBuf| path.strip_prefix(run_in).map(|path| at.tree.join(path)).ok();
-        let opened = opened.map(|opened| opened.of_downloads(run_in, &is_known).into_iter().filter_map(below).collect());
+        let database = build.join(database::NAME);
+        let compiled = if problem.is_none() && database.is_file() { database::calls(&database)?.files() } else { BTreeSet::new() };
+        let program = Program { build_files: &project.build_files, compiled };
+        let opened = opened.map(|opened| opened.of_downloads(run_in, &program, &is_known).into_iter().filter_map(below).collect());
         let read = Read { tree: &at.tree, started, opened };
         facts.fetched.iter_mut().try_for_each(|library| read.add_to(library, &project, downloads))?;
         if problem.is_some() {
-            facts.read_before_failure = Inputs::of(&at.tree, read.opened.unwrap_or_default());
+            facts.read_before_failure = match read.opened {
+                Some(opened) => Inputs::of(&at.tree, opened),
+                None => Inputs::default().and_all(&at.tree, &project.builds),
+            };
         }
         Ok(Ran { facts, problem })
     }

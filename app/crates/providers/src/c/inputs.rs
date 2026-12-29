@@ -77,7 +77,7 @@ impl Inputs {
     /// These files and all others of the project, without its folders with the `builds`.
     pub(super) fn and_all(self, tree: &Path, builds: &[PathBuf]) -> Inputs {
         let is_own = |path: &PathBuf| !super::SKIP.contains(&files::name(path).as_str()) && !builds.iter().any(|build| build.starts_with(path));
-        let all = files::entries(tree, |name| !name.starts_with('.')).into_iter().filter(is_own).collect();
+        let all = files::entries(tree, |name| name != ".git").into_iter().filter(is_own).collect();
         Inputs { is_all: true, ..self }.and(tree, &all)
     }
 
@@ -155,11 +155,11 @@ fn add(files: &Files, tree: &Path, path: &Path, found: &mut BTreeSet<PathBuf>) {
     }
 }
 
-fn is_script(path: &Path) -> bool {
+pub(super) fn is_script(path: &Path) -> bool {
     !path.extension().is_some_and(|end| NO_SCRIPT.iter().any(|no_script| end == *no_script))
 }
 
-fn script(path: &Path) -> Result<String> {
+pub(super) fn script(path: &Path) -> Result<String> {
     let is_long = path.metadata().with_context(|| format!("cannot read {}", path.display()))?.len() > LONGEST;
     if is_long { Ok(String::new()) } else { files::text(path) }
 }

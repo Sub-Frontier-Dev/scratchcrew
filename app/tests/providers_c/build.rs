@@ -406,6 +406,31 @@ fn what_a_command_of_the_project_does_to_a_download_is_made_anew_after_a_change(
     }
 }
 
+/// The kernel reports nothing of a folder whose names the user cannot read, so each file of the project counts.
+#[test]
+fn a_build_that_nobody_can_watch_goes_on_and_each_change_counts() {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\n");
+    bed.root.file("project/after.sh", "read -r value < \"$(dirname \"$0\")/.hidden/value\"; [ \"$value\" != bad ] && echo \"$value\" > fmt-src/own.h");
+    bed.root.file("project/.hidden/value", "first\n");
+    bed.root.file("project/.half/closed", "");
+    let mode = |mode: u32| std::fs::set_permissions(bed.at("project/.half"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o100);
+    let is_administrator = std::fs::read_dir(bed.at("project/.half")).is_ok();
+    let own = |build: bool| std::fs::read_to_string(bed.header("project", "fmt", build).0.with_file_name("own.h")).unwrap();
+    assert_eq!((own(true), own(false)), ("first\n".into(), "first\n".into()));
+    bed.root.file("project/src/main.cpp", "int changed;\n");
+    assert_eq!(one(&bed.list(), "fmt")["missing"].is_string(), !is_administrator);
+    assert_eq!((own(true), own(false)), ("first\n".into(), "first\n".into()));
+    bed.root.file("project/.hidden/value", "bad\n");
+    bed.build();
+    assert!(one(&bed.list(), "dependencies")["missing"].as_str().unwrap().contains("the command failed"));
+    bed.root.file("project/.hidden/value", "second\n");
+    assert_eq!(own(true), "second\n", "a change ends the failure");
+    mode(0o700);
+}
+
 /// Nobody watched a build of the user, so each file of the project can count.
 #[test]
 fn a_changed_download_of_a_build_of_the_user_counts_until_a_file_of_the_project_changes() {

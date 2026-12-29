@@ -128,7 +128,7 @@ impl Bed {
 echo "$0 $*" >> AT/calls
 [ -e AT/broken ] && { echo "CMake Error at $2/CMakeLists.txt:1"; exit 1; }
 case "$*" in
-*TOP_LEVEL_INCLUDES*) without_packages=1 ;;
+*TOP_LEVEL_INCLUDES*CMAKE_PROJECT_INCLUDE=*) without_packages=1 ;;
 *) without_packages= ; [ -e AT/unfound ] && { echo "CMake Error: Could not find a package"; exit 1; } ;;
 esac
 echo 'CMAKE_GENERATOR:INTERNAL=Unix Makefiles' > "$4/CMakeCache.txt"

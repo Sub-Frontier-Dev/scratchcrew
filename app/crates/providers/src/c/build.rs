@@ -376,7 +376,7 @@ impl Tool {
         let mut command = command;
         command.args(&packages.arguments);
         if self.kind == Kind::CMake && packages.unbuilt.is_some() {
-            command.arg(cmake::without_packages(&own, &packages.fetched)?);
+            command.args(cmake::without_packages(&own, &packages.fetched)?);
         }
         let done = tool::run(&mut command)?;
         let lines = tool::lines(&done);

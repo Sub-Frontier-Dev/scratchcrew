@@ -122,7 +122,7 @@ If you have a Conan folder with a profile, the provider takes its settings, its 
 
 In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 
-If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
+If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. This needs CMake 3.15 or newer. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
 
 ### Bazel
 

@@ -232,25 +232,46 @@ pub(super) const CONFIGURED: &str = "Configuring done";
 /// Lets each `find_package` of the project succeed, so that a package that is not built does not stop CMake
 /// before the downloads. A project that then uses the package fails after them. The system can have a package
 /// of the same name, and that is not the one that the project uses.
-const WITHOUT_PACKAGES: &str = r"macro(scratchcrew_find_package method name)
-  string(TOLOWER ${name} scratchcrew_name)
-  list(FIND scratchcrew_unbuilt ${scratchcrew_name} scratchcrew_at)
+///
+/// CMake 3.24 and newer have a call for this. An older one keeps a command that a macro replaces under its name
+/// with a `_` in front, and only once, so the file must count only once.
+const WITHOUT_PACKAGES: &str = r#"get_property(scratchcrew_is_here GLOBAL PROPERTY scratchcrew_is_here)
+if(scratchcrew_is_here)
+  return()
+endif()
+set_property(GLOBAL PROPERTY scratchcrew_is_here TRUE)
+macro(scratchcrew_look name)
+  string(TOLOWER "${name}" scratchcrew_name)
+  list(FIND scratchcrew_unbuilt "${scratchcrew_name}" scratchcrew_at)
   if(scratchcrew_at EQUAL -1)
-    set(scratchcrew_arguments ${ARGN})
-    list(REMOVE_ITEM scratchcrew_arguments REQUIRED)
-    find_package(${name} ${scratchcrew_arguments} QUIET BYPASS_PROVIDER)
+    string(REPLACE "REQUIRED" "" scratchcrew_arguments "${ARGN}")
+    if(CMAKE_VERSION VERSION_LESS 3.24)
+      _find_package(${name} ${scratchcrew_arguments} QUIET)
+    else()
+      find_package(${name} ${scratchcrew_arguments} QUIET BYPASS_PROVIDER)
+    endif()
   endif()
   set(${name}_FOUND TRUE)
 endmacro()
-cmake_language(SET_DEPENDENCY_PROVIDER scratchcrew_find_package SUPPORTED_METHODS FIND_PACKAGE)
-";
+if(CMAKE_VERSION VERSION_LESS 3.24)
+  macro(find_package name)
+    scratchcrew_look(${name} ${ARGN})
+  endmacro()
+else()
+  macro(scratchcrew_find_package method name)
+    scratchcrew_look(${name} ${ARGN})
+  endmacro()
+  cmake_language(SET_DEPENDENCY_PROVIDER scratchcrew_find_package SUPPORTED_METHODS FIND_PACKAGE)
+endif()
+"#;
 
-/// The argument for a project whose `packages` are not built. `own` gets the file that it names.
-pub(super) fn without_packages(own: &Path, packages: &[Fetched]) -> Result<String> {
+/// The arguments for a project whose `packages` are not built, for a new and an older CMake. `own` gets the file
+/// that they name.
+pub(super) fn without_packages(own: &Path, packages: &[Fetched]) -> Result<[String; 2]> {
     let file = own.join("without-packages.cmake");
     let names: Vec<String> = packages.iter().map(|package| package.name.to_lowercase()).filter(|name| is_word(name, "_", "._+-")).collect();
     std::fs::write(&file, format!("set(scratchcrew_unbuilt {})\n{WITHOUT_PACKAGES}", names.join(" "))).with_context(|| format!("cannot write {}", file.display()))?;
-    Ok(format!("-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES={}", file.display()))
+    Ok(["CMAKE_PROJECT_TOP_LEVEL_INCLUDES", "CMAKE_PROJECT_INCLUDE"].map(|name| format!("-D{name}={}", file.display())))
 }
 
 /// The calls in build files of CMake that download a library, each with its arguments.

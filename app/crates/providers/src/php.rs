@@ -144,6 +144,9 @@ struct Code {
     url: String,
     reference: Option<String>,
     shasum: Option<String>,
+    /// The mirrors that Composer asks before the address, also those from the settings of the user.
+    #[serde(deserialize_with = "or_empty")]
+    mirrors: Vec<serde::de::IgnoredAny>,
 }
 
 impl Code {
@@ -169,9 +172,11 @@ impl Package {
         self.version.starts_with("dev-") || self.version.ends_with("-dev")
     }
 
-    /// True if Packagist gave it, so Packagist knows its name. See [`Servers::signed`].
+    /// True if Packagist gave it, so Packagist knows its name. See [`Servers::signed`]. A mirror copies the
+    /// sign of Packagist, but Packagist itself names no mirrors.
     fn is_of_packagist(&self) -> bool {
-        self.notification_url.as_deref() == Some(PACKAGIST)
+        let has_mirror = [&self.dist, &self.source].into_iter().flatten().any(|code| !code.mirrors.is_empty());
+        self.notification_url.as_deref() == Some(PACKAGIST) && !has_mirror
     }
 
     /// The version as the index names it. Only a release of Packagist is the same package in each
@@ -749,6 +754,8 @@ mod tests {
         assert_eq!(version(r#""type":"metapackage""#, "v1.2.0"), "v1.2.0", "it has no code");
         assert_eq!(version(site, "dev-main"), "dev-main#0123456789ab");
         assert_eq!(version(site, "2.x-dev"), "2.x-dev#0123456789ab");
+        let mirror = site.replace(r#""shasum""#, r#""mirrors":[{"url":"http://localhost:8000/%package%/%reference%.%type%","preferred":true}],"shasum""#);
+        assert_eq!(version(&mirror, "v1.2.0"), "v1.2.0#0123456789ab", "a mirror can have another content");
         for (place, url) in [("dist", "artifacts/b.zip"), ("dist", "http://localhost:8000/b.zip"), ("source", "./libs/b")] {
             assert_eq!(version(&format!(r#""{place}":{{"type":"x","url":"{url}","reference":"{sha}"}}"#), "1.0.0"), "1.0.0#0123456789ab", "{url}");
         }

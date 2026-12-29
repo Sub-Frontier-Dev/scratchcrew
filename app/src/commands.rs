@@ -277,8 +277,7 @@ pub(crate) async fn lookup(config: &Config, name: &str, for_worker: bool) -> Res
     let home = index::git_home(&tree)?;
     let texts = scratchcrew_base::prompts::Parts::load(&config.worker_dir, index::Catalog::TEXTS)?;
     let found = indexer.lookup_in(Some(&tree), &home, name, &texts).await?;
-    let projects = indexer.projects_of(&home);
-    Ok(indexer.with_gaps(&config.worker_dir, &projects.iter().map(String::as_str).collect::<Vec<_>>(), None, found).await)
+    Ok(indexer.with_gaps(&config.worker_dir, index::gaps::Asked::Name { name, tree: Some(&tree), home: &home }, found).await)
 }
 
 pub(crate) fn token(dir: &Path, repo: Option<&Path>) -> Result<String> {

@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use scratchcrew_base::guard::Guard;
 use scratchcrew_base::scope::{self, Caller};
 use scratchcrew_config::config::Config;
+use scratchcrew_index::index::gaps::Asked;
 use scratchcrew_index::index::{self, Indexer};
 use scratchcrew_web::browser::{self, Pool};
 use scratchcrew_web::fetch::{self, Fetcher, Outcome, Page, Unread};
@@ -259,7 +260,7 @@ impl App {
         if name == "code_find" && found_nothing(tool, &text) {
             text.push_str(&format!("\n{}", self.texts.say("tool-nothing-in-code-lookup-searches", &[("PROJECT", &code(&project))])));
         }
-        Ok(self.with_gaps(&[&project], tool, &wanted, text).await)
+        Ok(self.with_gaps(&project, tool, &wanted, text).await)
     }
 
     /// A tool of the graph program. A worker names one project of its repository, of its
@@ -270,7 +271,7 @@ impl App {
         let (project, traced) = (argument("project").unwrap_or_default(), argument("function_name").unwrap_or_default());
         let Caller::Repo(home) = caller else {
             let text = self.index.graph_text_in(work, name, Value::Object(arguments)).await.map_err(|e| format!("{e:#}"))?;
-            return Ok(self.with_gaps(&[&project], name, &traced, text).await);
+            return Ok(self.with_gaps(&project, name, &traced, text).await);
         };
         let note = |part: &str, text: &str| scratchcrew_base::prompts::note(&self.worker_dir, part, text).unwrap_or_else(|e| format!("{e:#}"));
         if let Some(answer) = graph_rule(name, &arguments, &self.index.projects_of(home), note) {
@@ -282,7 +283,7 @@ impl App {
             Err(e) => return Err(without_other_projects(&self.failed(caller, e), &self.texts)),
         };
         if !found_nothing(name, &text) {
-            return Ok(self.with_gaps(&[&project], name, &traced, text).await);
+            return Ok(self.with_gaps(&project, name, &traced, text).await);
         }
         let Some(asked) = asked else { return Ok(text) };
         let catalogs = self.index.lookup_catalogs(None, home);
@@ -305,20 +306,21 @@ impl App {
         let input: Input = parse(&self.worker_dir, arguments)?;
         let (tree, home) = repository(caller, input.repo, &self.texts)?;
         let found = self.index.lookup_in(tree.as_deref(), &home, &input.name, &self.catalog_texts).await.map_err(|e| self.failed(caller, e))?;
-        let projects = self.index.projects_of(&home);
-        let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
-        Ok(self.with_gaps(&projects, "search_graph", &input.name, found).await)
+        let asked = Asked::Name { name: &input.name, tree: tree.as_deref(), home: &home };
+        Ok(self.index.with_gaps(&self.worker_dir, asked, found).await)
     }
 
     /// The answer of a graph tool, with a note if it depends on a file that the graph holds only in
     /// part. The graph program says so itself only where it shows the source of such a file.
-    async fn with_gaps(&self, projects: &[&str], tool: &str, name: &str, text: String) -> String {
-        let callers_of = match tool {
-            "search_graph" | "search_code" => None,
-            "trace_path" => Some(name),
+    async fn with_gaps(&self, project: &str, tool: &str, function: &str, text: String) -> String {
+        let asked = match tool {
+            "search_graph" => Asked::Rows { project, is_empty: found_nothing(tool, &text) },
+            // It reads the files themselves, so it finds all of the text.
+            "search_code" => Asked::Rows { project, is_empty: false },
+            "trace_path" => Asked::Callers { project, function },
             _ => return text,
         };
-        self.index.with_gaps(&self.worker_dir, projects, callers_of, text).await
+        self.index.with_gaps(&self.worker_dir, asked, text).await
     }
 
     async fn docs_search(&self, caller: &Caller, code: Option<&str>, arguments: JsonObject) -> Result<String, String> {

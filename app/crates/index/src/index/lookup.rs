@@ -162,7 +162,7 @@ pub struct Scope {
 
 /// The projects of some catalogs of one repository: direct libraries, the repository, the
 /// related libraries, then the standard libraries.
-pub fn scopes(catalogs: &[Catalog]) -> Vec<Scope> {
+pub(super) fn scopes(catalogs: &[Catalog]) -> Vec<Scope> {
     let mut found: BTreeMap<String, Scope> = BTreeMap::new();
     let mut add = |project: &str, rank: u8, entry: Option<&Entry>| {
         let scope = found.entry(project.to_string()).or_insert(Scope { project: project.to_string(), rank, entry: entry.cloned() });
@@ -221,6 +221,25 @@ fn definitions_found(name: &str, hits: &[(u8, usize, &Scope, Row)], is_cut: bool
     }
     out += "Read one with mcp__web__get_code_snippet (project and the qualified name) or code_show.\n";
     out
+}
+
+/// The project and the file of each definition in an answer of [`Indexer::lookup`] that has the name `raw` itself, as
+/// [`describe`] wrote them. Those with the same letters in another case count only if no other one is there.
+pub(super) fn described<'a>(answer: &'a str, raw: &str) -> Vec<(&'a str, &'a str)> {
+    let Some(name) = plain_name(raw) else { return Vec::new() };
+    let read = |line: &'a str| {
+        let (definition, file) = line.strip_prefix("  ")?.rsplit_once(": ")?;
+        let (definition, project) = definition.rsplit_once(" in ")?;
+        let (own, _) = definition.rsplit_once(" (")?;
+        Some((format!(".{}", own.rsplit_once('#').map_or(own, |(plain, _)| plain)), (project, file)))
+    };
+    let rows: Vec<_> = answer.lines().filter_map(read).collect();
+    let with = |name: &str, case: fn(&str) -> String| {
+        let end = format!(".{}", case(name));
+        rows.iter().filter(|(own, _)| case(own).ends_with(&end)).map(|(_, place)| *place).collect::<Vec<_>>()
+    };
+    let forms = [with(&name, str::to_string), with(names::stem(&name), str::to_string), with(names::stem(&name), str::to_lowercase)];
+    forms.into_iter().find(|found| !found.is_empty()).unwrap_or_default()
 }
 
 pub fn describe(scope: &Scope, row: &Row) -> String {

@@ -3,22 +3,22 @@
 //! note about such a file, and writes it. The server and the command line ask it for each answer that lists
 //! definitions, text or callers.
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use scratchcrew_base::prompts;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Indexer, lookup, names};
+use super::{AT_ONCE, Indexer, lookup, names};
 
-/// The most files that one note names.
-const MOST_NAMED: usize = 5;
-/// The most projects of one answer that are asked for their list.
-const MOST_PROJECTS: usize = 8;
+/// The most files or projects that one note names.
+const MOST_NAMED: usize = 3;
 /// The most places with the text of a name whose files are compared with the list. The program gives no more at once.
 const MOST_TEXT_HITS: usize = 500;
-/// The most characters of the line ranges of one file in a note.
-const MOST_RANGES: usize = 60;
+/// The most line ranges of one file in a note.
+const MOST_RANGES: usize = 6;
 
 #[derive(Debug, Default, Deserialize)]
 struct Status {
@@ -59,13 +59,24 @@ struct Gap {
     range_end: usize,
 }
 
-/// What an answer needs to say about partly parsed files.
+/// What an answer needs to say about partly parsed files, each in one line.
 #[derive(Debug, PartialEq)]
 pub enum Note {
-    /// One line for each such file that the answer depends on.
+    /// The files that the answer depends on, with their lines.
     Files(String),
-    /// The program did not list all such files of a project. This many exist.
-    Unlisted(usize),
+    /// How many files of which projects, for an answer that lacks what was asked for.
+    Counts(String),
+}
+
+/// What an answer is about, which says on which files it depends.
+#[derive(Debug, Clone, Copy)]
+pub enum Asked<'a> {
+    /// The definitions of a name in all projects of a work tree or a repository.
+    Name { name: &'a str, tree: Option<&'a Path>, home: &'a Path },
+    /// The definitions or the text that one project has, or nothing.
+    Rows { project: &'a str, is_empty: bool },
+    /// The callers of a function in one project.
+    Callers { project: &'a str, function: &'a str },
 }
 
 /// True if `text` names the file `path`, whole or as the end of a longer path. `bad.rs` is not
@@ -82,30 +93,35 @@ fn names_file(text: &str, path: &str) -> bool {
         })
 }
 
-/// The note for one answer. `text` holds the paths that the answer depends on: the answer itself,
-/// or the files with the text of the name whose callers were asked for.
-fn decide(projects: &[(String, Gaps)], text: &str) -> Option<Note> {
-    let mut lines = Vec::new();
-    for (project, gaps) in projects {
-        for gap in gaps.files.iter().filter(|g| names_file(text, &g.path)) {
-            let ranges: String = gap.error_ranges.chars().take(MOST_RANGES).collect();
-            let more = if ranges.len() < gap.error_ranges.len() { " and more" } else { "" };
-            let of = if projects.len() > 1 { format!(" of {project}") } else { String::new() };
-            lines.push(format!("  {}{of}, lines {ranges}{more}", gap.path));
-        }
-    }
-    let unlisted: Vec<&(String, Gaps)> = projects.iter().filter(|(_, gaps)| gaps.count > gaps.files.len()).collect();
-    if lines.is_empty() {
-        return (!unlisted.is_empty()).then(|| Note::Unlisted(unlisted.iter().map(|(_, gaps)| gaps.count).sum()));
-    }
-    let more = lines.len().saturating_sub(MOST_NAMED);
-    lines.truncate(MOST_NAMED);
-    if more > 0 {
-        lines.push(format!("  and {more} more files"));
-    }
-    // The program lists only a part of a long list, and the answer can also name files of the rest.
-    lines.extend(unlisted.iter().map(|(project, gaps)| format!("  and maybe others of {project}: the list has {} of its {} files", gaps.files.len(), gaps.count)));
-    Some(Note::Files(lines.join("\n")))
+/// The first line ranges of `ranges`, each as short as it can be: `3, 10-14` for `3-3,10-14`.
+fn lines(ranges: &str) -> String {
+    let short = |range: &str| range.split_once('-').filter(|(first, last)| first == last).map_or(range, |(first, _)| first).to_string();
+    cut(ranges.split(',').map(short).collect(), MOST_RANGES, "places")
+}
+
+/// The first `most` of the `parts`, and how many others there are. One other needs no more room than its number.
+fn cut(mut parts: Vec<String>, most: usize, what: &str) -> String {
+    let more = if parts.len() > most + 1 { parts.len() - most } else { 0 };
+    parts.truncate(parts.len() - more);
+    let more = if more > 0 { format!(" and {more} more {what}") } else { String::new() };
+    parts.join(", ") + &more
+}
+
+/// The note for the partly parsed files among those for which `is_shown` is true.
+fn of_files(projects: &[(String, Gaps)], is_shown: impl Fn(&str, &str) -> bool) -> Option<Note> {
+    let of = |project: &str| if projects.len() > 1 { format!(" of {project}") } else { String::new() };
+    let all = projects.iter().flat_map(|(project, gaps)| gaps.files.iter().map(move |gap| (project, gap)));
+    let shown: Vec<String> =
+        all.filter(|(project, gap)| is_shown(project, &gap.path)).map(|(project, gap)| format!("{}{} (lines {})", gap.path, of(project), lines(&gap.error_ranges))).collect();
+    (!shown.is_empty()).then(|| Note::Files(cut(shown, MOST_NAMED, "files")))
+}
+
+/// The note for an answer that found nothing, or not all. The projects with the most such files come first.
+fn of_counts(mut projects: Vec<(String, Gaps)>) -> Option<Note> {
+    projects.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0)));
+    let files = |count: usize| if count == 1 { "1 file".to_string() } else { format!("{count} files") };
+    let shown: Vec<String> = projects.iter().map(|(project, gaps)| format!("{} of {project}", files(gaps.count))).collect();
+    (!shown.is_empty()).then(|| Note::Counts(cut(shown, MOST_NAMED, "projects")))
 }
 
 impl Indexer {
@@ -121,42 +137,62 @@ impl Indexer {
         }
     }
 
-    /// The note for an answer of a graph tool about `projects`. An answer with definitions or text
-    /// depends on the files that it names. An answer with the callers of `callers_of` depends on
-    /// every file that holds this name as text, because a call in lines that did not parse is
-    /// in no graph.
-    pub async fn gap_note(&self, projects: &[&str], callers_of: Option<&str>, answer: &str) -> Option<Note> {
-        let mut asked: Vec<&str> = projects.iter().copied().filter(|p| !p.is_empty() && (projects.len() == 1 || answer.contains(p))).collect();
-        asked.truncate(MOST_PROJECTS);
-        let mut found = Vec::new();
-        for project in asked {
-            let gaps = self.gaps(project).await;
-            if gaps.count > 0 {
-                found.push((project.to_string(), gaps));
+    /// The partly parsed files of each of the `projects` that has some.
+    async fn gaps_of(self: &Arc<Self>, projects: impl IntoIterator<Item = String>) -> Vec<(String, Gaps)> {
+        let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE * 2));
+        let mut running = tokio::task::JoinSet::new();
+        for project in projects.into_iter().filter(|project| !project.is_empty()) {
+            let (me, limit) = (self.clone(), limit.clone());
+            running.spawn(async move {
+                let _turn = limit.acquire().await;
+                let gaps = me.gaps(&project).await;
+                (project, gaps)
+            });
+        }
+        let mut found = running.join_all().await;
+        found.retain(|(_, gaps)| gaps.count > 0);
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    /// The note for the answer `text`. An answer with definitions or text depends on the files that it names. One
+    /// that lacks the name depends on each file that was searched. An answer with callers depends on every file that
+    /// holds the name of the function as text, because a call in lines that did not parse is in no graph.
+    pub async fn gap_note(self: &Arc<Self>, asked: Asked<'_>, text: &str) -> Option<Note> {
+        match asked {
+            Asked::Name { name, tree, home } => {
+                let shown = lookup::described(text, name);
+                if shown.is_empty() {
+                    let searched = lookup::scopes(&self.lookup_catalogs(tree, home)).into_iter().map(|scope| scope.project);
+                    return of_counts(self.gaps_of(searched).await);
+                }
+                let projects: BTreeSet<String> = shown.iter().map(|(project, _)| project.to_string()).collect();
+                of_files(&self.gaps_of(projects).await, |project, file| shown.contains(&(project, file)))
+            }
+            Asked::Rows { project, is_empty } => {
+                let gaps = self.gaps_of([project.to_string()]).await;
+                if is_empty { of_counts(gaps) } else { of_files(&gaps, |_, file| names_file(text, file)) }
+            }
+            Asked::Callers { project, function } => {
+                let gaps = self.gaps_of([project.to_string()]).await;
+                let is_whole = gaps.iter().all(|(_, gaps)| gaps.count == gaps.files.len());
+                let name = lookup::plain_name(function).filter(|_| !gaps.is_empty())?;
+                let input = json!({"project": project, "pattern": names::stem(&name), "limit": MOST_TEXT_HITS, "mode": "files"});
+                let answer = self.graph("search_code", input).await.unwrap_or_default();
+                let files = lookup::text_files(&answer).join("\n");
+                let note = of_files(&gaps, |_, file| names_file(&files, file));
+                // One of the files with the name can be one that a list lacks.
+                let is_known = files.is_empty() || is_whole && !names::is_cut(&answer);
+                note.or_else(|| if is_known { None } else { of_counts(gaps) })
             }
         }
-        if found.is_empty() {
-            return None;
-        }
-        let Some(name) = callers_of else { return decide(&found, answer) };
-        let name = lookup::plain_name(name)?;
-        let name = names::stem(&name);
-        let (mut files, mut is_cut) = (Vec::new(), false);
-        for (project, _) in &found {
-            let input = json!({"project": project, "pattern": name, "limit": MOST_TEXT_HITS, "mode": "files"});
-            let answer = self.graph("search_code", input).await.unwrap_or_default();
-            is_cut |= names::is_cut(&answer);
-            files.extend(lookup::text_files(&answer));
-        }
-        let note = decide(&found, &files.join("\n"));
-        note.or_else(|| is_cut.then(|| Note::Unlisted(found.iter().map(|(_, gaps)| gaps.count).sum())))
     }
 
     /// The answer `text`, with the note of [`Indexer::gap_note`] if it needs one. `worker_dir` has the text of the notes.
-    pub async fn with_gaps(&self, worker_dir: &Path, projects: &[&str], callers_of: Option<&str>, text: String) -> String {
-        let note = match self.gap_note(projects, callers_of, &text).await {
-            Some(Note::Files(lines)) => prompts::note(worker_dir, "graph-gaps", &lines),
-            Some(Note::Unlisted(count)) => prompts::note(worker_dir, "graph-gaps-unlisted", &count.to_string()),
+    pub async fn with_gaps(self: &Arc<Self>, worker_dir: &Path, asked: Asked<'_>, text: String) -> String {
+        let note = match self.gap_note(asked, &text).await {
+            Some(Note::Files(files)) => prompts::note(worker_dir, "graph-gaps", &files),
+            Some(Note::Counts(counts)) => prompts::note(worker_dir, "graph-gaps-counts", &counts),
             None => return text,
         };
         match note {
@@ -201,25 +237,57 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 "#;
 
-    #[tokio::test]
-    async fn a_note_comes_for_the_files_of_an_answer_and_for_the_files_with_the_text_of_a_traced_name() {
+    fn bed() -> (Folder, Arc<Indexer>) {
         let dir = Folder::new("scratchcrew-gaps");
         let tool = dir.join("graph");
         scratchcrew_testing::script(&tool, PROGRAM).unwrap();
-        let indexer = Indexer::plain(tool, dir.join("cache"));
-        let line = Some(Note::Files("  src/bad.rs, lines 3-3".into()));
-        assert_eq!(indexer.gap_note(&["p"], None, "  p.src.bad.after Function src/bad.rs 5-5").await, line);
-        assert_eq!(indexer.gap_note(&["p"], None, "  p.src.fine.fine Function src/fine.rs 1-1").await, None);
-        assert_eq!(indexer.gap_note(&["p"], Some("p.src.fine.hidden"), "callers: 0").await, line, "a call in the lines that did not parse");
-        assert_eq!(indexer.gap_note(&["p"], Some("other"), "callers: 2").await, None);
-        assert_eq!(indexer.gap_note(&["p"], Some("common"), "callers: 2").await, Some(Note::Unlisted(1)), "not all files with the text are known");
-        assert_eq!(indexer.gap_note(&["clean"], None, "src/bad.rs").await, None);
-        assert_eq!(indexer.gap_note(&["broken"], None, "src/bad.rs").await, None, "no list is no reason to fail");
-        assert_eq!(indexer.gap_note(&[""], None, "src/bad.rs").await, None);
-        assert_eq!(indexer.gap_note(&["p-signatures"], None, "src/bad.rs").await, line, "headers can fail to parse too");
-        // Of several projects, only those that the answer names are asked.
-        assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in clean: src/bad.rs").await, None);
-        assert_eq!(indexer.gap_note(&["clean", "p"], None, "x in p: src/bad.rs").await, line);
+        let indexer = Arc::new(Indexer::plain(tool, dir.join("cache")));
+        (dir, indexer)
+    }
+
+    #[tokio::test]
+    async fn a_note_comes_for_the_files_of_an_answer_and_for_the_files_with_the_text_of_a_traced_name() {
+        let (_dir, indexer) = bed();
+        let line = || Some(Note::Files("src/bad.rs (lines 3)".into()));
+        let rows = async |project: &str, text: &str| indexer.gap_note(Asked::Rows { project, is_empty: text.is_empty() }, text).await;
+        assert_eq!(rows("p", "  p.src.bad.after Function src/bad.rs 5-5").await, line());
+        assert_eq!(rows("p", "  p.src.fine.fine Function src/fine.rs 1-1").await, None);
+        assert_eq!(rows("p", "").await, Some(Note::Counts("1 file of p".into())), "the name can be in the lines that did not parse");
+        assert_eq!(rows("p-signatures", "src/bad.rs").await, line(), "headers can fail to parse too");
+        assert_eq!((rows("clean", "src/bad.rs").await, rows("clean", "").await), (None, None));
+        assert_eq!((rows("broken", "src/bad.rs").await, rows("", "src/bad.rs").await), (None, None), "no list is no reason to fail");
+        let callers = async |function: &str| indexer.gap_note(Asked::Callers { project: "p", function }, "callers: 2").await;
+        assert_eq!(callers("p.src.fine.hidden").await, line(), "a call in the lines that did not parse");
+        assert_eq!(callers("other").await, None);
+        assert_eq!(callers("common").await, Some(Note::Counts("1 file of p".into())), "not all files with the text are known");
+    }
+
+    /// A lookup reads all projects, and its note must say no more than what the answer depends on.
+    #[tokio::test]
+    async fn a_lookup_names_the_files_of_its_own_definitions_or_counts_those_of_each_project() {
+        let (dir, indexer) = bed();
+        let tree = dir.join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        let entry = |project: &str| super::super::Entry { name: project.into(), project: Some(project.into()), ..Default::default() };
+        let catalog = super::super::Catalog { root: tree.clone(), project: "p".into(), libraries: ["p-signatures", "clean", "broken"].map(entry).into(), ..Default::default() };
+        super::super::write_json(&indexer.list_file(&tree), &catalog).unwrap();
+        let note = async |text: &str| indexer.gap_note(Asked::Name { name: "Table::fill()", tree: Some(&tree), home: &tree }, text).await;
+        let row = |name: &str, project: &str, file: &str| {
+            let scope = lookup::Scope { project: project.into(), rank: 0, entry: None };
+            lookup::describe(&scope, &lookup::Row { qualified: name.into(), name: String::new(), kind: "Method".into(), file: file.into() })
+        };
+        let found = row("a.Table.fill", "p", "src/bad.rs");
+        assert_eq!(note(&found).await, Some(Note::Files("src/bad.rs (lines 3)".into())));
+        assert_eq!(note(&row("b.Fill#macro", "p", "src/bad.rs")).await, note(&found).await, "the letters alone");
+        assert_eq!(note(&(row("b.Fill", "p", "src/bad.rs") + &row("a.fill", "p", "src/fine.rs"))).await, None, "the name with its own letters is there");
+        let two = found.clone() + &row("b.fill#macro", "p-signatures", "src/bad.rs");
+        assert_eq!(note(&two).await, Some(Note::Files("src/bad.rs of p (lines 3), src/bad.rs of p-signatures (lines 3)".into())));
+        let fine = row("a.Table.fill", "p", "src/fine.rs");
+        assert_eq!(note(&fine).await, None);
+        assert_eq!(note(&(fine + &row("a.refill", "p", "src/bad.rs"))).await, None, "another name");
+        let counts = Some(Note::Counts("1 file of p, 1 file of p-signatures".into()));
+        assert_eq!(note(&row("a.refill", "p", "src/fine.rs")).await, counts, "only other names");
+        assert_eq!(note("Code lookup \"fill\": no definition").await, counts);
     }
 
     fn gaps(files: &[(&str, &str)], count: usize) -> Gaps {
@@ -239,41 +307,30 @@ for line in sys.stdin:
         assert!(names_file("ä src/bäd.rs ö", "src/bäd.rs"));
     }
 
+    fn of_answer(projects: &[(String, Gaps)], answer: &str) -> Option<Note> {
+        of_files(projects, |_, file| names_file(answer, file))
+    }
+
     #[test]
     fn the_program_gives_its_list_in_the_status_of_a_project() {
         let status = json!({"project": "p", "parse_partial": {"files": [{"path": "src/bad.rs", "error_ranges": "3-3"}], "count": 1, "truncated": false}, "parse_unusable": {"files": [{"path": "a/data.h", "whole_file": true, "range_end": 87}], "count": 1}});
         let known = Status::deserialize(&status).unwrap().gaps();
-        assert_eq!(decide(&[("p".into(), known)], "src/bad.rs a/data.h"), Some(Note::Files("  src/bad.rs, lines 3-3\n  a/data.h, lines 1-87".into())));
+        assert_eq!(of_answer(&[("p".into(), known)], "src/bad.rs a/data.h"), Some(Note::Files("src/bad.rs (lines 3), a/data.h (lines 1-87)".into())));
         assert_eq!(Status::deserialize(&json!({"project": "p", "nodes": 3})).unwrap().gaps(), Gaps::default());
     }
 
     #[test]
-    fn an_answer_gets_a_line_for_each_partly_read_file_that_it_names() {
-        let one = [("p".to_string(), gaps(&[("src/bad.rs", "3-3,9-12"), ("gradlew", "178-178")], 2))];
-        assert_eq!(decide(&one, "  p.src.bad.after Function src/bad.rs 5-5 0 1"), Some(Note::Files("  src/bad.rs, lines 3-3,9-12".into())));
-        assert_eq!(decide(&one, "  p.src.fine.fine Function src/fine.rs 1-1 0 0"), None);
-        assert_eq!(decide(&one, ""), None);
-        let two = [("p".to_string(), gaps(&[("src/bad.rs", "3-3")], 1)), ("lib-x".to_string(), gaps(&[("x/Y.java", "7-8")], 1))];
-        assert_eq!(decide(&two, "src/bad.rs\nx/Y.java"), Some(Note::Files("  src/bad.rs of p, lines 3-3\n  x/Y.java of lib-x, lines 7-8".into())));
-    }
-
-    #[test]
-    fn a_long_list_and_long_line_ranges_are_cut() {
+    fn a_note_is_one_line_also_for_many_files_and_projects() {
         let files: Vec<(String, String)> = (0..8).map(|n| (format!("src/f{n}.rs"), "1-2".to_string())).collect();
         let files: Vec<(&str, &str)> = files.iter().map(|(p, r)| (p.as_str(), r.as_str())).collect();
         let answer: String = files.iter().map(|(p, _)| format!("{p}\n")).collect();
-        let Some(Note::Files(lines)) = decide(&[("p".to_string(), gaps(&files, 8))], &answer) else { panic!("no note") };
-        assert_eq!(lines.lines().count(), 6, "{lines}");
-        assert!(lines.ends_with("  and 3 more files"), "{lines}");
-        let long = "1-2,".repeat(40);
-        let Some(Note::Files(line)) = decide(&[("p".to_string(), gaps(&[("a.rs", &long)], 1))], "a.rs") else { panic!("no note") };
-        assert_eq!(line, format!("  a.rs, lines {} and more", long.get(..60).unwrap()));
-    }
-
-    #[test]
-    fn a_project_whose_list_is_not_whole_gets_the_number_of_its_files() {
-        let cut = [("lib".to_string(), gaps(&[("a/B.java", "1-1")], 7674))];
-        assert_eq!(decide(&cut, "c/D.java"), Some(Note::Unlisted(7674)));
-        assert_eq!(decide(&cut, "a/B.java"), Some(Note::Files("  a/B.java, lines 1-1\n  and maybe others of lib: the list has 1 of its 7674 files".into())));
+        let one = [("p".to_string(), gaps(&files, 7674))];
+        assert_eq!(of_answer(&one, &answer), Some(Note::Files("src/f0.rs (lines 1-2), src/f1.rs (lines 1-2), src/f2.rs (lines 1-2) and 5 more files".into())));
+        assert_eq!(of_answer(&one, "src/fine.rs"), None, "a list that is not whole says nothing about another file");
+        let cut = of_answer(&[("p".to_string(), gaps(&[("a.rs", "1-1,3-4,5-5,6-6,7-7,8-8,9-9,10-12")], 1))], "a.rs");
+        assert_eq!(cut, Some(Note::Files("a.rs (lines 1, 3-4, 5, 6, 7, 8 and 2 more places)".into())));
+        let many = [("a", 831), ("b", 7067), ("c", 1), ("d", 1), ("e", 1)].map(|(name, count)| (name.to_string(), gaps(&[], count)));
+        assert_eq!(of_counts(many.into()), Some(Note::Counts("7067 files of b, 831 files of a, 1 file of c and 2 more projects".into())));
+        assert_eq!(of_counts(Vec::new()), None);
     }
 }

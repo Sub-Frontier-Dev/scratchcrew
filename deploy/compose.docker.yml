@@ -1,0 +1,12 @@
+# What the browsers need if Docker starts the containers. "scratchcrew up" adds this file to compose.yml.
+
+x-browser: &browser
+  # A render node often belongs to a group, and the browser user is not in it.
+  group_add: ["${SCRATCHCREW_RENDER_GROUP:?run scratchcrew up}"]
+  # The filter of system calls that Docker sets blocks the namespaces that the sandbox of Chromium needs.
+  # The browser user has no rights of root, and Chromium filters the system calls of each web page itself.
+  security_opt: ["seccomp=unconfined"]
+
+services:
+  browser-1: *browser
+  browser-2: *browser

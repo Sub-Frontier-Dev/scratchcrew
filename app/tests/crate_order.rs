@@ -63,7 +63,7 @@ const GROUPS: [Group; 19] = [
     ),
     ("planning", &["plan_facts", "plan_fixes", "plan_make", "plan_revise"], &["base", "plan", "config", "sandbox", "worker"]),
     ("run", &["run"], &["base", "plan", "config", "sandbox", "index", "setup", "worker"]),
-    ("ops", &["ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "setup", "worker", "run"]),
+    ("ops", &["container_program", "ctl", "dash", "doctor"], &["base", "plan", "config", "webcache", "sandbox", "index", "setup", "worker", "run"]),
     ("skill-eval", &["skill_eval"], &["base", "plan", "config", "worker", "run"]),
     (
         BINARY,

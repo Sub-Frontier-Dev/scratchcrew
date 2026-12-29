@@ -12,7 +12,7 @@ Workers use these tools for research. The same server also gives the [code index
 
 ## Start
 
-1. Install Podman with `podman compose`. Our [container](container.md) has both.
+1. Install Podman or Docker, with its `compose` command. For Podman, this is the package `podman-compose`. Our [container](container.md) has both. If your computer has Podman and Docker, scratchcrew uses Podman. It uses Docker if Podman has no `compose` command.
 2. Run `scratchcrew up`. It picks the graphics card, writes `deploy/.env` and starts the containers: SearXNG and two browsers.
 3. Run `scratchcrew serve`, and keep it running.
 4. Run `scratchcrew doctor`. It tests the setup and says how to fix a problem. `scratchcrew status` shows which parts answer.
@@ -33,11 +33,11 @@ claude -p --allowedTools "Bash,Read,Write,Glob,Grep,Skill,TaskStop,Monitor,mcp__
   --disallowedTools "WebSearch,WebFetch,mcp__scratchcrew__web_search,mcp__scratchcrew__web_fetch" ...
 ```
 
-### Web search without Podman
+### Use your own search server
 
-`scratchcrew up` and `scratchcrew down` run `podman compose`, also if you have Docker. An installation without Podman can still search the web:
+You can also start a SearXNG server yourself. Then you need neither Podman nor Docker for scratchcrew:
 
-1. Start a SearXNG server yourself, for example with Docker. Enable its JSON format, as `deploy/searxng/settings.yml` does.
+1. Start the server. Enable its JSON format, as `deploy/searxng/settings.yml` does.
 2. In `scratchcrew.toml`, set `searxng_url` to the address of the server, and set `browsers = []`.
 3. Run `scratchcrew serve`. Leave out `scratchcrew up`.
 
@@ -76,7 +76,7 @@ A server on `0.0.0.0` is also open to your local network. By default, scratchcre
 
 ### Add a browser
 
-1. Copy the `browser-2` block in `deploy/compose.yml` with new ports, a new network and a new profile volume. `ALLOWED_HOSTS` names the first of the two ports, so change it too.
+1. Copy the `browser-2` block in `deploy/compose.yml` with new ports, a new network and a new profile volume. `ALLOWED_HOSTS` names the first of the two ports, so change it too. Add the name of the new block to `deploy/compose.podman.yml` or `deploy/compose.docker.yml`, for the program that you use.
 2. Add the browser to `scratchcrew.toml`. The list replaces the default list, so name all browsers:
 
    ```toml

@@ -1,15 +1,12 @@
-# Containers that scratchcrew uses. "scratchcrew up" writes the .env file and starts them.
+# Containers that scratchcrew uses. "scratchcrew up" writes the .env file and starts them
+# with Podman or Docker. compose.podman.yml and compose.docker.yml have what only one of the two knows.
 # Every port is open to this computer only.
 
 x-browser: &browser
   build: {context: ./browser, dockerfile: Containerfile}
   image: localhost/scratchcrew-browser:dev
   init: true
-  # Your user on this computer is the browser user in the container (Podman).
-  userns_mode: "keep-id:uid=1000,gid=1000"
   shm_size: 1g
-  # A render node often belongs to a group, and the browser user is not in it. This keeps the groups of your user.
-  group_add: [keep-groups]
   stop_grace_period: 15s
   devices:
     # One render node of the Intel or AMD graphics card that scratchcrew picked.

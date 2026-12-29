@@ -90,8 +90,8 @@ async fn with_settings(task: Task) -> Result<()> {
         Task::Dash(args) => commands::dash(args).await,
         Task::Index(args) => build_index(&config, args).await,
         Task::Graph { action: GraphAction::Install { version, dir } } => out(commands::install_graph(version, dir).await?),
-        Task::Up => ctl::up(&config),
-        Task::Down => ctl::down(&config),
+        Task::Up => ctl::up(&config).await,
+        Task::Down => ctl::down(&config).await,
         Task::Status => ctl::status(&config).await,
         Task::Token { repo } => out(commands::token(&dir, repo.as_deref())? + "\n"),
         Task::Url => {

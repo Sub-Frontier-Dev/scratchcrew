@@ -1,14 +1,17 @@
 //! Start and stop the containers, and pick the graphics card.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use scratchcrew_base::engine::Engine;
 use scratchcrew_base::paths::random_hex;
-use scratchcrew_config::config::{Config, GpuChoice};
+use scratchcrew_config::config::{Config, DEPLOY_FILE, GpuChoice};
+
+use super::container_program;
 
 #[derive(Debug, PartialEq)]
 pub struct Gpu {
@@ -76,7 +79,7 @@ pub fn pick_gpu(choice: &GpuChoice, mut nodes: Vec<Gpu>) -> Result<Gpu> {
 fn check_access(node: &Path) -> Result<()> {
     std::fs::OpenOptions::new().read(true).write(true).open(node).map(drop).with_context(|| {
         format!(
-            "cannot open {}. Your user needs the group that owns it. If scratchcrew runs in a container, that one needs the option --group-add keep-groups too (docs/container.md)",
+            "cannot open {}. Your user needs the group that owns it. If scratchcrew runs in a container, that one needs the group too, with the option --group-add (docs/container.md)",
             node.display()
         )
     })
@@ -90,13 +93,15 @@ fn write_env(config: &Config, gpu: Option<&Gpu>) -> Result<()> {
     let path = config.deploy_dir.join(".env");
     let old = std::fs::read_to_string(&path).unwrap_or_default();
     let secret = old.lines().find_map(|l| l.strip_prefix("SEARXNG_SECRET=")).map_or_else(|| random_hex(32), str::to_string);
+    // Without browsers, no card is needed. Compose still reads the device lines of the
+    // browsers, so they get a harmless device that no container uses.
+    let node = gpu.map_or(Path::new("/dev/null"), |gpu| &gpu.node);
+    let group = std::fs::metadata(node).with_context(|| format!("cannot read {}", node.display()))?.gid();
     let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).with_context(|| format!("cannot write {}", path.display()))?;
     write!(
         file,
-        "SEARXNG_SECRET={secret}\nSCRATCHCREW_RENDER_NODE={}\nTZ={}\nSPOOF_WEBGL={}\nCHROMIUM_SANDBOX={}\nSITE_ISOLATION={}\n",
-        // Without browsers, no card is needed. Compose still reads the device lines of the
-        // browsers, so they get a harmless device that no container uses.
-        gpu.map_or_else(|| "/dev/null".to_string(), |g| g.node.display().to_string()),
+        "SEARXNG_SECRET={secret}\nSCRATCHCREW_RENDER_NODE={}\nTZ={}\nSPOOF_WEBGL={}\nCHROMIUM_SANDBOX={}\nSITE_ISOLATION={}\nSCRATCHCREW_RENDER_GROUP={group}\n",
+        node.display(),
         timezone(),
         u8::from(config.spoof_webgl),
         u8::from(config.browser_sandbox),
@@ -105,39 +110,68 @@ fn write_env(config: &Config, gpu: Option<&Gpu>) -> Result<()> {
     Ok(())
 }
 
-fn compose(config: &Config, args: &[&str]) -> Result<()> {
-    // `podman compose` talks to the Podman service of this user.
-    // Silent: a computer or container without a user systemd prints a bus error, and podman may not need the socket.
-    #[expect(clippy::let_underscore_must_use, reason = "podman may not need the socket, and a computer without a user systemd has none")]
-    let _ = Command::new("systemctl").args(["--user", "start", "podman.socket"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-    // A build mounts an overlay on its context in TMPDIR. The kernel refuses that on another overlay, as
-    // /var/tmp is in a container.
-    let tmp = scratchcrew_base::paths::cache_dir()?.join("build-tmp");
-    std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-    let status = Command::new("podman").arg("compose").args(args).env("TMPDIR", &tmp).current_dir(&config.deploy_dir).status().context("cannot run podman")?;
+async fn engine_with_compose() -> Result<Engine> {
+    container_program::pick(&container_program::look().await)
+        .filter(|program| program.has_compose())
+        .map(|program| program.engine)
+        .context("neither `podman compose` nor `docker compose` runs. `scratchcrew doctor` says what to install")
+}
+
+/// The compose file with what only this program knows.
+fn file_of(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Podman => "compose.podman.yml",
+        Engine::Docker => "compose.docker.yml",
+    }
+}
+
+fn compose(config: &Config, engine: Engine, args: &[&str]) -> Result<()> {
+    let program = engine.program();
+    let mut command = Command::new(program);
+    if engine == Engine::Podman {
+        // `podman compose` talks to the Podman service of this user.
+        // Silent: a computer or container without a user systemd prints a bus error, and podman may not need the socket.
+        #[expect(clippy::let_underscore_must_use, reason = "podman may not need the socket, and a computer without a user systemd has none")]
+        let _ = Command::new("systemctl").args(["--user", "start", "podman.socket"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        // A build mounts an overlay on its context in TMPDIR. The kernel refuses that on another overlay, as
+        // /var/tmp is in a container.
+        let tmp = scratchcrew_base::paths::cache_dir()?.join("build-tmp");
+        std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+        command.env("TMPDIR", &tmp);
+    }
+    let status = command
+        .args(["compose", "--file", DEPLOY_FILE, "--file", file_of(engine)])
+        .args(args)
+        .current_dir(&config.deploy_dir)
+        .status()
+        .with_context(|| format!("cannot run {program}"))?;
     if !status.success() {
-        bail!("podman compose {} failed", args.join(" "));
+        bail!("{program} compose {} failed", args.join(" "));
     }
     Ok(())
 }
 
-pub fn up(config: &Config) -> Result<()> {
+pub async fn up(config: &Config) -> Result<()> {
+    let engine = engine_with_compose().await?;
     // With `browsers = []`, only the search container starts, and a computer without an AMD
     // or Intel card works too. The web tools then read pages without a real browser.
     if config.browsers.is_empty() {
         write_env(config, None)?;
         println!("no browsers in the settings, so only the search container starts");
-        return compose(config, &["up", "--detach", "searxng"]);
+        return compose(config, engine, &["up", "--detach", "searxng"]);
     }
     let gpu = pick_gpu(&config.gpu, render_nodes(Path::new("/sys"), Path::new("/dev")))?;
-    check_access(&gpu.node)?;
+    // The service of Docker opens the node, and the container gets its group. With Podman, all of it runs as this user.
+    if engine == Engine::Podman {
+        check_access(&gpu.node)?;
+    }
     println!("browsers use the {} card at {}", gpu.vendor, gpu.node.display());
     write_env(config, Some(&gpu))?;
-    compose(config, &["up", "--detach", "--build"])
+    compose(config, engine, &["up", "--detach", "--build"])
 }
 
-pub fn down(config: &Config) -> Result<()> {
-    compose(config, &["down"])
+pub async fn down(config: &Config) -> Result<()> {
+    compose(config, engine_with_compose().await?, &["down"])
 }
 
 /// True if a GET of `url` answers with a success status. An error status is no sign of life: a
@@ -263,6 +297,23 @@ mod tests {
         let (_root, _sys, dev) = fake_computer(&[], &["renderD128"]);
         assert!(check_access(&dev.join("dri/renderD128")).is_ok());
         let error = format!("{:#}", check_access(&dev.join("dri/renderD999")).unwrap_err());
-        assert!(error.contains("keep-groups"), "{error}");
+        assert!(error.contains("--group-add"), "{error}");
+    }
+
+    fn services(name: &str) -> std::collections::BTreeMap<String, serde_json::Value> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deploy").join(name);
+        let mut all: std::collections::BTreeMap<String, serde_json::Value> = serde_saphyr::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        serde_json::from_value(all.remove("services").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn each_browser_gets_what_only_podman_or_only_docker_knows() {
+        let browsers: Vec<String> = services(DEPLOY_FILE).into_keys().filter(|name| name.starts_with("browser-")).collect();
+        assert_eq!(browsers.len(), Config::default().browsers.len());
+        for engine in Engine::ORDER {
+            let own = services(file_of(engine));
+            assert_eq!(own.keys().collect::<Vec<_>>(), browsers.iter().collect::<Vec<_>>(), "{}", file_of(engine));
+            assert!(own.values().all(|service| service["group_add"].is_array()), "{}", file_of(engine));
+        }
     }
 }

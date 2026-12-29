@@ -10,10 +10,13 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use scratchcrew_base::engine::Engine;
 use scratchcrew_config::config::Config;
 use scratchcrew_config::roles::{self, Role};
 use scratchcrew_index::index::program::{self, Found};
 use scratchcrew_sandbox::sandbox::View;
+
+use super::container_program::{self, ContainerProgram};
 
 const FAILED: i32 = 1;
 
@@ -67,7 +70,7 @@ impl fmt::Display for Check {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Run {
+pub(crate) enum Run {
     Output(String),
     Missing,
     /// It did not start, ended with an error or took too long. The text says why.
@@ -200,16 +203,17 @@ fn own_network(made: &Result<(), String>) -> Check {
     }
 }
 
-/// Podman starts the web search and the browsers, and only those need it. `compose` is the run of
-/// `podman compose version`, which fails when no compose provider is installed.
-fn containers(podman: &Run, compose: &Run) -> Vec<Check> {
-    let fix = "Install podman: only the web search and the browsers need it.";
-    let mut checks = vec![program_check(Level::Warn, "podman", podman, fix)];
-    if matches!(podman, Run::Output(_)) {
-        let fix = "Install podman-compose or docker-compose: `scratchcrew up` needs one for `podman compose`.";
-        checks.push(program_check(Level::Warn, "compose provider", compose, fix));
-    }
-    checks
+/// `scratchcrew up` needs a container program with `compose`. If none has it, the check names what the first
+/// installed one lacks.
+fn containers(programs: &[ContainerProgram]) -> Vec<Check> {
+    let Some(program) = container_program::pick(programs) else {
+        return vec![Check::warn("podman or docker", "neither runs. Install one of them: only the web search and the browsers need it.")];
+    };
+    let fix = match program.engine {
+        Engine::Podman => "Install podman-compose or docker-compose: `scratchcrew up` needs one for `podman compose`.",
+        Engine::Docker => "Install the compose plugin of Docker: `scratchcrew up` needs `docker compose`.",
+    };
+    vec![program_check(Level::Warn, program.engine.program(), &program.version, ""), program_check(Level::Warn, "compose", &program.compose, fix)]
 }
 
 fn crewhand(program: &str, run: &Run) -> Check {
@@ -361,7 +365,7 @@ fn ends_of(text: &str) -> String {
     }
 }
 
-async fn run(program: &str, args: &[&str]) -> Run {
+pub(crate) async fn run(program: &str, args: &[&str]) -> Run {
     let mut command = tokio::process::Command::new(program);
     command.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
     match tokio::time::timeout(WAIT, command.output()).await {
@@ -429,9 +433,7 @@ async fn programs(report: &mut Report, config: Option<&Config>) {
     probe.push("true");
     report.add(bubblewrap(&run("bwrap", &probe).await));
     report.add(own_network(&tokio::task::spawn_blocking(try_own_network).await.unwrap_or_else(|error| Err(error.to_string()))));
-    let podman = run("podman", &["--version"]).await;
-    let compose = if matches!(podman, Run::Output(_)) { run("podman", &["compose", "version"]).await } else { Run::Missing };
-    report.add_all(containers(&podman, &compose));
+    report.add_all(containers(&container_program::look().await));
     let crewhand_bin = scratchcrew_worker::harness::Switches::from_env().map_or_else(|_| "crewhand".to_string(), |switches| switches.crewhand_bin);
     report.add(crewhand(&crewhand_bin, &run(&crewhand_bin, &["--version"]).await));
 }
@@ -597,12 +599,23 @@ mod tests {
     }
 
     #[test]
-    fn podman_and_its_compose_provider_only_warn() {
-        let missing = containers(&Run::Missing, &Run::Missing);
-        assert_eq!(missing.iter().map(|c| c.level).collect::<Vec<_>>(), [Level::Warn], "no compose check without podman");
-        let no_compose = containers(&output("podman version 5"), &Run::Failed("no provider".into()));
-        assert_eq!(no_compose.iter().map(|c| c.level).collect::<Vec<_>>(), [Level::Ok, Level::Warn]);
-        assert!(containers(&output("podman version 5"), &output("v2")).iter().all(|c| c.level == Level::Ok));
+    fn the_first_container_program_with_compose_counts_and_the_rest_only_warns() {
+        let fails = || Run::Failed("no compose".into());
+        let checks = |podman: [Run; 2], docker: [Run; 2]| {
+            let programs = [(Engine::Podman, podman), (Engine::Docker, docker)].map(|(engine, [version, compose])| ContainerProgram { engine, version, compose });
+            containers(&programs).into_iter().map(|check| (check.name, check.level)).collect::<Vec<_>>()
+        };
+        let line = |name: &str, level| (name.to_string(), level);
+        let none = || [Run::Missing, Run::Missing];
+        let whole = || [output("version 5"), output("v2")];
+        let bare = || [output("version 5"), fails()];
+        assert_eq!(checks(none(), none()), [line("podman or docker", Level::Warn)]);
+        assert_eq!(checks(whole(), whole()), [line("podman", Level::Ok), line("compose", Level::Ok)]);
+        assert_eq!(checks(none(), whole()), [line("docker", Level::Ok), line("compose", Level::Ok)]);
+        assert_eq!(checks(bare(), whole()), [line("docker", Level::Ok), line("compose", Level::Ok)], "podman without compose starts nothing");
+        assert_eq!(checks(bare(), none()), [line("podman", Level::Ok), line("compose", Level::Warn)]);
+        assert_eq!(checks(none(), bare()), [line("docker", Level::Ok), line("compose", Level::Warn)]);
+        assert_eq!(checks([fails(), Run::Missing], none()), [line("podman or docker", Level::Warn)]);
     }
 
     #[test]

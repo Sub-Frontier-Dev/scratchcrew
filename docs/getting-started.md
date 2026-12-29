@@ -10,7 +10,7 @@ You need:
 
 ## Choose a way to install
 
-Both ways work on any Linux distribution. We recommend our container. It has a Fedora base with Podman inside it. It is easy to use, and we tested this setup extensively. You can start it with Docker or Podman, so your computer needs neither Fedora nor Podman.
+Both ways work on any Linux distribution, with Docker or Podman. We recommend our container, because it is easy to use and we tested it extensively.
 
 | | [In a container](container.md) | [Directly on your system](#install-without-a-container) |
 |---|---|---|
@@ -40,9 +40,9 @@ If you take the container, do the steps of [that page](container.md) now. Then c
    | passt | The separate network of each worker. Without it, no worker starts. |
    | git, zstd, Python 3.11 or newer | The copies of your repository for the workers, the session files and the helper scripts |
    | gcc, build-essential or base-devel, and jq | The build in step 3 |
-   | Podman with podman-compose | `scratchcrew up`, which starts the search service and the browsers. Without a search service, workers have no web search. |
+   | Podman with podman-compose, or Docker with its compose plugin | `scratchcrew up`, which starts the search service and the browsers. Without a search service, workers have no web search. |
 
-   You can leave Podman out. If the tests of your project start containers, Docker works for them too. For the web search, see [Web search without Podman](web-tools.md#web-search-without-podman).
+   If you use Docker, leave out `podman` and `podman-compose`. The tests of your project can start containers with either program.
 
    The steps 2 and 3 build both programs. In their place, you can take the built programs of a release. See [Install the programs of a release](#install-the-programs-of-a-release).
 
@@ -138,7 +138,7 @@ The configuration of scratchcrew is the file `~/.config/scratchcrew/scratchcrew.
 
 ## Start the services
 
-The command `scratchcrew up` needs Podman, which our container has inside. In an installation without Podman, leave this command out and see [Web search without Podman](web-tools.md#web-search-without-podman).
+The command `scratchcrew up` needs Podman or Docker with its `compose` command. Our container has Podman inside. Without either of them, leave this command out and [use your own search server](web-tools.md#use-your-own-search-server).
 
 ```bash
 scratchcrew graph install   # once: installs the program that indexes code

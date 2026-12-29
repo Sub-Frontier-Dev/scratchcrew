@@ -1,0 +1,11 @@
+# What the browsers need if Podman starts the containers. "scratchcrew up" adds this file to compose.yml.
+
+x-browser: &browser
+  # Your user on this computer is the browser user in the container.
+  userns_mode: "keep-id:uid=1000,gid=1000"
+  # A render node often belongs to a group, and the browser user is not in it. This keeps the groups of your user.
+  group_add: [keep-groups]
+
+services:
+  browser-1: *browser
+  browser-2: *browser

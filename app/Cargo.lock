@@ -2846,6 +2846,7 @@ dependencies = [
  "scratchcrew-webcache",
  "scratchcrew-worker",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "tokio",
  "tokio-util",

@@ -134,7 +134,7 @@ fn stored(at: &Place, name: &str, version: &str, ending: &str) -> Result<Option<
     let url = address(name, version, ending);
     if !moves_on(version) {
         let file = files::name(&kept(at, name, version, ending));
-        let found = shelf(at).get(&url, &file, None)?;
+        let found = if ending == ROCK { shelf(at).get(&url, &file, None) } else { shelf(at).text(&url, &file, None) }?;
         return found.map(|found| Ok((found.exact(version)?.version, found.file))).transpose();
     }
     let Some(body) = registry::get(&url)? else { return Ok(None) };

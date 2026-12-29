@@ -78,8 +78,24 @@ impl Shelf {
         if self.is_public { Exact::release(version) } else { Exact::of_files(version, digest, false) }
     }
 
-    /// The file `name` from an address that the server names. None if the server has no such file.
+    /// The archive `name` from an address that the server names. None if the server has no such file. Only a checksum
+    /// shows that a transfer did not end too early. Without one, an archive that is not whole gets one new try, and it
+    /// never stays in the cache.
     pub(crate) fn get(&self, url: &Address, name: &str, checksum: Option<&Checksum>) -> Result<Option<Download>> {
+        let mut first = None;
+        loop {
+            let Some(archive) = self.text(url, name, checksum)? else { return Ok(None) };
+            let Err(problem) = checksum.map_or_else(|| registry::is_whole(&archive.file), |_| Ok(())) else { return Ok(Some(archive)) };
+            archive.remove();
+            if first.is_some() {
+                return Err(problem.context(format!("{url} is no whole archive")));
+            }
+            first = Some(problem);
+        }
+    }
+
+    /// Like [`Shelf::get`], for a file that is no archive.
+    pub(crate) fn text(&self, url: &Address, name: &str, checksum: Option<&Checksum>) -> Result<Option<Download>> {
         let file = self.file(name);
         let is_there = registry::download(url, &file, checksum)?;
         Ok(is_there.then(|| Download { file, folder: self.folder.clone(), is_public: self.is_public }))
@@ -99,12 +115,61 @@ impl Download {
     /// Unpacks the archive of a library, with its version. See [`registry::unpack`].
     pub(crate) fn unpack(&self, name: &str, version: &str, strip: usize, largest: u64) -> Result<(Exact, PathBuf)> {
         let exact = self.exact(version)?;
-        let folder = registry::unpack(&self.file, &self.folder.join(place(name, &exact.version)), strip, largest)?;
+        let folder = registry::unpack(&self.file, &self.folder.join(place(name, &exact.version)), strip, largest).inspect_err(|_| self.remove())?;
         Ok((exact, folder))
+    }
+
+    /// The next call gets the file anew.
+    fn remove(&self) {
+        if let Err(error) = scratchcrew_base::shared_files::remove_mark(self.file.clone()) {
+            eprintln!("cannot remove the download {}: {error:#}", self.file.display());
+        }
     }
 }
 
 /// One folder for each name, also for a name with a scope or a path.
 fn place(name: &str, version: &str) -> String {
     format!("{}@{version}", name.replace('/', "+"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scratchcrew_testing::Folder;
+
+    /// A transfer can end too early, and a server can give a web page in place of an archive.
+    #[test]
+    fn an_archive_that_is_not_whole_gets_a_new_try_and_never_stays() {
+        let at = Folder::new("downloads");
+        let zip = {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zip.start_file("lib/a.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, &[7; 300]).unwrap();
+            zip.finish().unwrap().into_inner()
+        };
+        let tar = {
+            let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()));
+            let mut header = tar::Header::new_gnu();
+            header.set_size(300);
+            header.set_cksum();
+            tar.append_data(&mut header, "lib/a.txt", [7; 300].as_slice()).unwrap();
+            tar.into_inner().unwrap().finish().unwrap()
+        };
+        let shelf = Shelf::of(&Cache::at(at.join("cache")), "demo", &Address::new("https://host.example"));
+        for (kind, whole) in [("zip", zip), ("tar", tar)] {
+            for (part, broken) in [("half", whole[..whole.len() / 2].to_vec()), ("none", Vec::new()), ("page", b"<html>sign in</html>".to_vec())] {
+                let name = format!("{kind}-{part}");
+                let source = at.join(&name);
+                let url = Address::new(&format!("file://{}", source.display()));
+                std::fs::write(&source, &broken).unwrap();
+                let problem = shelf.get(&url, &name, None).map(|found| found.is_some()).unwrap_err();
+                assert!(format!("{problem:#}").contains("is no whole archive") && !shelf.file(&name).exists(), "{name}: {problem:#}");
+                std::fs::write(&source, &whole).unwrap();
+                std::fs::write(shelf.file(&name), &broken).unwrap();
+                let archive = shelf.get(&url, &name, None).unwrap().unwrap();
+                let (_, folder) = archive.unpack(&name, "1.0", 1, registry::LARGEST).unwrap();
+                assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), [7; 300], "{name}");
+            }
+        }
+    }
 }

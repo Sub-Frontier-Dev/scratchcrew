@@ -264,6 +264,14 @@ pub(crate) fn paths(archive: &Path) -> Result<Vec<Vec<String>>> {
     Ok(names.iter().map(path).filter(|path: &Vec<String>| path.iter().any(|part| !part.is_empty())).collect())
 }
 
+/// Fails if a file is no archive, or if its end is missing.
+pub(crate) fn is_whole(archive: &Path) -> Result<()> {
+    if paths(archive)?.is_empty() {
+        bail!("{} is empty", archive.display());
+    }
+    Ok(())
+}
+
 /// Unpack the plain files of a zip or tar archive into the folder `target`, which is there and which no
 /// other call uses.
 pub(crate) fn unpack_into(archive: &Path, target: &Path, strip: usize, largest: u64) -> Result<()> {

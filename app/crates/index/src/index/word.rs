@@ -220,7 +220,9 @@ fn code_of<'a>(line: &'a str, in_comment: &mut bool) -> &'a str {
         return code;
     }
     let trimmed = line.trim_start();
-    if ["//", "* ", "--", "%", "\"\"\"", "# "].iter().any(|mark| trimmed.starts_with(mark)) {
+    // C allows spaces between the sign and the word of `#define`. In other languages such a line is a comment.
+    let is_macro = trimmed.strip_prefix("# ").is_some_and(|line| line.trim_start().starts_with("define "));
+    if !is_macro && ["//", "* ", "--", "%", "\"\"\"", "# "].iter().any(|mark| trimmed.starts_with(mark)) {
         return "";
     }
     // A pattern of file names such as `src/*` opens no comment.
@@ -345,6 +347,9 @@ mod tests {
             ("extern void *malloc (size_t __size) __THROW;", "malloc", Role::Function),
             ("extern ssize_t send (int __fd, const void *__buf,", "send", Role::Function),
             ("#define malloc(size) je_malloc(size)", "malloc", Role::Declared),
+            ("# define malloc(size) je_malloc(size)", "malloc", Role::Declared),
+            ("#  define LIMIT 3", "LIMIT", Role::Declared),
+            ("\t#   define LIMIT", "LIMIT", Role::Declared),
             ("  def find_or_create_by(attributes, &block)", "find_or_create_by", Role::Declared),
             ("export const useQuery = (", "useQuery", Role::Declared),
             ("local function trim(s)", "trim", Role::Declared),
@@ -383,6 +388,8 @@ mod tests {
             ("M.load = other", "load", Role::Used),
             ("  Widget one = make();", "Widget", Role::Used),
             ("#define one malloc(1)", "malloc", Role::Used),
+            ("#  define one malloc(1)", "malloc", Role::Used),
+            ("# define the malloc of the arena", "malloc", Role::Used),
             ("  p = malloc(10);", "malloc", Role::Used),
             ("  arena->malloc(10);", "malloc", Role::Used),
             ("static List<String> names(int most)", "names", Role::Function),

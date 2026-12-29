@@ -158,10 +158,10 @@ fn sibling(places: &mut Repositories, at: &Coordinate, near: &str) -> Result<Opt
     }
     let library = Library { near: Some(near.into()), ..entry(at) };
     if let Some(source) = places.file(at, "-sources.jar") {
-        return Ok(Some(Library { source: Some(source.clone()), ..content::downloaded(library, at, &source)? }));
+        return Ok(Some(Library { source: Some(source.clone()), ..content::downloaded(library, at, &source, places.gave_publicly(&source))? }));
     }
     let jar = places.file(at, ".jar").filter(|_| signatures::possible());
-    jar.map(|jar| Ok(signed(content::downloaded(library, at, &jar)?, &jar))).transpose()
+    jar.map(|jar| Ok(signed(content::downloaded(library, at, &jar, places.gave_publicly(&jar))?, &jar))).transpose()
 }
 
 /// A library from the first repository that has it. `hits` are the libraries of the last build with its name.
@@ -169,7 +169,7 @@ fn published(tree: &Path, places: &mut Repositories, wanted: &Coordinate, hits: 
     // A Kotlin multiplatform library can keep its Java code in a second artifact.
     let second = (!wanted.artifact.ends_with("-jvm")).then(|| Coordinate { artifact: format!("{}-jvm", wanted.artifact), ..wanted.clone() });
     if let Some(source) = places.file(wanted, "-sources.jar").or_else(|| second.as_ref().and_then(|s| places.file(s, "-sources.jar"))) {
-        return Ok(Library { source: Some(source.clone()), ..content::downloaded(entry(wanted), wanted, &source)? });
+        return Ok(Library { source: Some(source.clone()), ..content::downloaded(entry(wanted), wanted, &source, places.gave_publicly(&source))? });
     }
     // No sources archive: signatures of the compiled archive, as for `list`.
     let of_build = hits.iter().filter(|h| h.at == *wanted).find_map(|h| h.binary.as_ref()).map(|b| tree.join(b)).filter(|b| b.is_file());
@@ -181,7 +181,8 @@ fn published(tree: &Path, places: &mut Repositories, wanted: &Coordinate, hits: 
         },
     };
     let jar = jar.with_context(|| format!("{wanted} has no sources archive and no compiled archive.{}", places.tried()))?;
-    let library = signed(content::downloaded(entry(wanted), wanted, &jar)?, &jar);
+    let is_public = places.gave_publicly(&jar) || hits.iter().any(|h| h.at == *wanted && h.public);
+    let library = signed(content::downloaded(entry(wanted), wanted, &jar, is_public)?, &jar);
     if !signatures::possible() {
         let (missing, download) = (Some("no sources archive, and no javap to write signatures".into()), Some("install a JDK".into()));
         return Ok(Library { missing, download, fetch: None, signatures: false, ..library });
@@ -461,7 +462,7 @@ impl Provider for Jvm {
         let wanted = Coordinate { group, artifact, version };
         // No repository has an archive of this computer, or it has another one under this name.
         let own = hits.iter().filter(|h| h.at == wanted).map(|h| built(&at.tree, h, false, None)).collect::<Result<Vec<_>>>()?;
-        match own.into_iter().find(|library| library.of_tree) {
+        match own.into_iter().find(|library| library.of_tree || library.source.is_some()) {
             Some(own) => Ok(Some(own)),
             None => published(&at.tree, &mut places, &wanted, &hits).map(Some).map_err(|failure| {
                 let why = hits.iter().filter(|h| h.at == wanted).find_map(|h| h.unresolved.as_ref());

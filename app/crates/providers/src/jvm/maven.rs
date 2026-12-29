@@ -135,7 +135,7 @@ impl Repositories {
         let cache = at.cache.join("maven");
         let (urls, own) = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
             // Nothing says which of these are public.
-            Some(list) => (list.split_whitespace().map(Address::new).collect(), Vec::new()),
+            Some(list) => (list.split_whitespace().map(|url| Address::new(url).public_if(is_public_repository)).collect(), Vec::new()),
             None => {
                 let files = if Tool::of(&at.tree).is_some() { build_files(&at.tree)? } else { Vec::new() };
                 let texts = files.iter().map(|p| files::text(p)).collect::<Result<Vec<_>>>()?;
@@ -187,13 +187,28 @@ impl Repositories {
         std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))
     }
 
+    /// The folder for the files of one repository. Another repository than a public one can have other files under the
+    /// same coordinate.
+    fn store_of(&self, url: &Address) -> PathBuf {
+        if url.is_public() || url.is(is_public_repository) {
+            return self.cache.clone();
+        }
+        self.cache.with_file_name("maven-of-others").join(exact::hash(&url.to_string()))
+    }
+
+    /// True for a file that a public repository gave.
+    pub(crate) fn gave_publicly(&self, file: &Path) -> bool {
+        file.starts_with(&self.cache)
+    }
+
     /// One file of a library, from the first repository that has it, into the cache.
     pub(crate) fn file(&mut self, at: &Coordinate, end: &str) -> Option<PathBuf> {
-        let local = path(&self.cache, at, end);
-        if local.is_file() {
-            return Some(local);
+        let asked = self.asked().to_vec();
+        if let Some(kept) = asked.iter().map(|url| path(&self.store_of(url), at, end)).find(|file| file.is_file()) {
+            return Some(kept);
         }
-        for url in self.asked().to_vec() {
+        for url in asked {
+            let local = path(&self.store_of(&url), at, end);
             let address = url.at(path(Path::new(""), at, end).display());
             if self.memory.as_ref().is_some_and(|memory| memory.skips(&url, &address)) {
                 continue;

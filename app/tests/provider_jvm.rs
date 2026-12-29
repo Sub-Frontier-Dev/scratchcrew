@@ -2,6 +2,7 @@
 //! version for all repositories, and a build tool also takes an archive that a build of this computer
 //! made: from the local repository of Maven, from a folder of the project, or as a snapshot.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -45,7 +46,8 @@ impl Bed {
         match output.status.success() {
             true => {
                 let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-                assert!(lines.iter().all(|library| library.get("public").is_none()), "no file of a build tells Maven Central from another repository: {lines:?}");
+                let told = std::fs::read_to_string(self.home.0.join("state/resolved.json")).unwrap_or_default().contains("\"public\":true");
+                assert!(told || lines.iter().all(|library| library.get("public").is_none()), "no file of a build tells Maven Central from another repository: {lines:?}");
                 Ok(lines)
             }
             false => Err(String::from_utf8_lossy(&output.stderr).into()),
@@ -54,7 +56,12 @@ impl Bed {
 
     /// The last build of the repository, that of `tree`, has the library `io.demo:lib` with these sources.
     fn built(&self, tree: &Folder, version: &str, sources: &Path) {
-        let library = json!({"group": "io.demo", "artifact": "lib", "version": version, "direct": true, "sources": sources});
+        self.built_from(tree, version, sources, false);
+    }
+
+    /// As `built`, and the build says whether the library came from a public repository.
+    fn built_from(&self, tree: &Folder, version: &str, sources: &Path, public: bool) {
+        let library = json!({"group": "io.demo", "artifact": "lib", "version": version, "direct": true, "public": public, "sources": sources});
         self.home.file("state/resolved.json", &json!({"tree": tree.0, "libraries": [library]}).to_string());
     }
 }
@@ -69,23 +76,41 @@ fn lib(lines: &[Value]) -> &Value {
     lines.iter().find(|l| l["name"] == "io.demo.lib").unwrap()
 }
 
+/// What a version names: only itself, the content of its archive, or the archive of one work tree.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Names {
+    Release,
+    Content,
+    Tree,
+}
+
 #[test]
-fn only_a_release_of_a_repository_has_a_version_without_a_mark() {
+fn only_a_release_of_a_public_repository_has_a_version_without_a_mark() {
+    use Names::*;
     let bed = Bed::new();
     let tree = project();
     let mut versions = Vec::new();
-    // The version, the file of the sources, the list of Maven beside it, and whether it is a release.
-    for (version, file, list, release) in [
-        ("1.0", &*format!("{CACHED}/1.0/f00d/lib-1.0-sources.jar"), None, true),
-        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("#NOTE\nlib-1.0-sources.jar>central=\nlib-1.0.pom>central=\n"), true),
-        ("1.0-20240101.120000-1", "m2/io/demo/lib/1.0-SNAPSHOT/lib-1.0-20240101.120000-1-sources.jar", Some("lib-1.0-20240101.120000-1-sources.jar>feed=\n"), true),
+    let sha = "f5c31626260fcb1aba41a84cb59a3e7b6f1e87";
+    let central = Some("#NOTE\nlib-1.0-sources.jar>central=\nlib-1.0.pom>central=\n");
+    let stamped = "m2/io/demo/lib/1.0-SNAPSHOT/lib-1.0-20240101.120000-1-sources.jar";
+    let snapshot = "m2/io/demo/lib/1.0-SNAPSHOT/lib-1.0-SNAPSHOT-sources.jar";
+    // The version, the file of the sources, the list of Maven beside it, if its repository is public, and what the version names.
+    for (version, file, list, public, names) in [
+        ("1.0", &*format!("{CACHED}/1.0/f00d/lib-1.0-sources.jar"), None, true, Release),
+        ("1.0", &format!("{CACHED}/1.0/f00d/lib-1.0-sources.jar"), None, false, Content),
+        ("1.0", &format!("{CACHED}/1.0/{sha}/lib-1.0-sources.jar"), None, false, Content),
+        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", central, true, Release),
+        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", central, false, Content),
+        ("1.0-20240101.120000-1", stamped, Some("lib-1.0-20240101.120000-1-sources.jar>feed=\n"), true, Release),
+        ("1.0-20240101.120000-1", stamped, Some("lib-1.0-20240101.120000-1-sources.jar>feed=\n"), false, Content),
         // `mvn install`, also over a release that Maven downloaded before.
-        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0-sources.jar>=\nlib-1.0.pom>=\n"), false),
-        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0-sources.jar>central=\nlib-1.0-sources.jar>=\n"), false),
-        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0.pom>central=\n"), false),
-        ("1.0", "feed/io/demo/lib/1.0/lib-1.0-sources.jar", None, false),
-        ("1.0-SNAPSHOT", &format!("{CACHED}/1.0-SNAPSHOT/f00d/lib-1.0-sources.jar"), None, false),
-        ("1.0-SNAPSHOT", "m2/io/demo/lib/1.0-SNAPSHOT/lib-1.0-SNAPSHOT-sources.jar", Some("lib-1.0-SNAPSHOT-sources.jar>feed=\n"), false),
+        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0-sources.jar>=\nlib-1.0.pom>=\n"), true, Tree),
+        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0-sources.jar>central=\nlib-1.0-sources.jar>=\n"), true, Tree),
+        ("1.0", "m2/io/demo/lib/1.0/lib-1.0-sources.jar", Some("lib-1.0.pom>central=\n"), false, Tree),
+        ("1.0", "feed/io/demo/lib/1.0/lib-1.0-sources.jar", None, false, Tree),
+        ("1.0-SNAPSHOT", &format!("{CACHED}/1.0-SNAPSHOT/f00d/lib-1.0-sources.jar"), None, true, Tree),
+        ("1.0-SNAPSHOT", snapshot, Some("lib-1.0-SNAPSHOT-sources.jar>feed=\n"), false, Tree),
+        ("1.0-SNAPSHOT", snapshot, Some("lib-1.0-SNAPSHOT-sources.jar>feed=\n"), false, Tree),
     ] {
         let sources = bed.home.file(file, &format!("content {}", versions.len()));
         let origins = sources.with_file_name("_remote.repositories");
@@ -93,13 +118,23 @@ fn only_a_release_of_a_repository_has_a_version_without_a_mark() {
             Some(list) => std::fs::write(&origins, list).unwrap(),
             None => assert!(!origins.exists()),
         }
-        bed.built(&tree, version, &sources);
+        bed.built_from(&tree, version, &sources, public);
         let list = bed.call(&tree, &["list"], None).unwrap();
         let library = lib(&list);
         let named = library["version"].as_str().unwrap();
-        assert_eq!((named == version, library["of_tree"] == true), (release, !release), "{file}: {library}");
+        let found = if library["of_tree"] == true {
+            Tree
+        } else if named == version {
+            Release
+        } else {
+            Content
+        };
+        assert_eq!(found, names, "{file}: {library}");
         assert!(named.starts_with(version) && library["source"] == sources.to_str().unwrap(), "{file}: {library}");
-        if !release {
+        if file.contains(sha) {
+            assert_eq!(named, "1.0#00f5c3162626", "Gradle leaves the zeros at the start of the checksum out");
+        }
+        if names != Release {
             versions.push(named.to_string());
             for asked in ["lib", "io.demo:lib", &format!("io.demo:lib:{version}"), &format!("io.demo:lib:{named}")] {
                 let found = bed.call(&tree, &["resolve", asked], None).unwrap();
@@ -113,6 +148,31 @@ fn only_a_release_of_a_repository_has_a_version_without_a_mark() {
     versions.sort();
     versions.dedup();
     assert_eq!(versions.len(), count, "each content has a version of its own: {versions:?}");
+}
+
+/// Two projects can name the same coordinate on two servers.
+#[test]
+fn an_archive_of_a_repository_that_is_not_public_stays_with_the_repository() {
+    let (bed, tree) = (Bed::new(), project());
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut packed = |text: &str| {
+        archive.start_file("Lib.java", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(text.as_bytes()).unwrap();
+        std::mem::replace(&mut archive, zip::ZipWriter::new(std::io::Cursor::new(Vec::new()))).finish().unwrap().into_inner()
+    };
+    let mut found = Vec::new();
+    for (server, public) in [("one", "0"), ("two", "0"), ("one", "0"), ("three", "1"), ("two", "0")] {
+        let place = bed.home.0.join(server).join("io/demo/lib/1.0/lib-1.0-sources.jar");
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::write(&place, packed(server)).unwrap();
+        let mut command = bed.command(&tree, &["resolve", "io.demo:lib:1.0"]);
+        command.env("SCRATCHCREW_MAVEN_REPOSITORIES", format!("file://{}", bed.home.0.join(server).display())).env("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", public);
+        let output = command.output().unwrap();
+        let library: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+        found.push(library["version"].as_str().unwrap_or_else(|| panic!("{server}: {library}")).to_string());
+    }
+    assert_eq!((&found[0], &found[1], &*found[3]), (&found[2], &found[4], "1.0"), "{found:?}");
+    assert!(found[0].starts_with("1.0#") && found[1].starts_with("1.0#") && found[0] != found[1], "{found:?}");
 }
 
 #[test]

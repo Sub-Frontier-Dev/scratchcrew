@@ -8,6 +8,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::silent::{self, Silent};
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
 use crate::last_build::{Mark, Watch};
 use crate::{Place, build_failure, files, set, tool, xml};
@@ -336,13 +337,18 @@ fn ran(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Res
 /// Run the wrapper of the project, else `program`, and give what it prints.
 fn tell(tool: Tool, folder: &Path, program: PathBuf, arguments: &[String]) -> Result<String> {
     let (program, done) = ran(tool, folder, program, arguments)?;
+    answer(tool, &program, &done)
+}
+
+/// What the build tool prints, or why it failed.
+fn answer(tool: Tool, program: &Path, done: &std::process::Output) -> Result<String> {
     if !done.status.success() {
         let mark = match tool {
             Tool::Gradle => "FAILURE:",
             Tool::Maven => "[ERROR]",
         };
-        let lines = tool::lines(&done);
-        let of_server = lines.iter().find_map(|line| said_of_server(line));
+        let lines = tool::lines(done);
+        let of_server = lines.iter().find_map(|line| silent::said_of_server(line));
         bail!("{} failed:\n{}", program.display(), of_server.unwrap_or_else(|| tool::reason(&lines, &[mark], 12)));
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
@@ -353,12 +359,19 @@ fn gradle(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     let script = state.join("sources.gradle");
     std::fs::write(&script, SCRIPT).with_context(|| format!("cannot write {}", script.display()))?;
     let program = program(Tool::Gradle, folder);
+    let program = wrapper(Tool::Gradle, folder).unwrap_or(program);
     let mut arguments = ["--init-script", &script.display().to_string(), "scratchcrewSources", "--quiet", "--no-configuration-cache"].map(String::from).to_vec();
     if offline {
         arguments.push("--offline".into());
     }
-    let text = tell(Tool::Gradle, folder, program, &arguments)?;
-    let (build, platforms) = told_by_gradle(&text);
+    let (done, silent) = silent::run_without(offline, |silent| {
+        let hosts = silent.hosts().collect::<Vec<_>>().join(",");
+        let without = (!hosts.is_empty()).then(|| format!("-Dscratchcrew.silent={hosts}"));
+        Ok(ran(Tool::Gradle, folder, program.clone(), &[arguments.clone(), without.into_iter().collect()].concat())?.1)
+    })?;
+    let (mut build, platforms) = told_by_gradle(&answer(Tool::Gradle, &program, &done)?);
+    // Without its server, a library only counts as absent.
+    build.libraries.iter_mut().filter_map(|library| library.unresolved.as_mut()).for_each(|why| *why = silent.why().unwrap_or_else(|| why.clone()));
     Ok(build.with_platforms(platforms))
 }
 
@@ -416,19 +429,55 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
 /// version, which has other goals and another form of its answer. This one needs Maven 3.6.3.
 const DEPENDENCY_PLUGIN: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1";
 
-/// What Maven says about a server that did not give a file, without the name of the file.
-fn said_of_server(line: &str) -> Option<String> {
-    line.split_once(" from/to ").map(|(_, server)| format!("no file from {server}"))
-}
-
 /// Why Maven did not get a library. It says it in the lines about the library, in another form in each version.
 fn said_by_maven(lines: &[String], at: &Coordinate) -> String {
     let names = [format!("{}:{}:", at.group, at.artifact), format!("/{}/{}/", at.artifact, at.version)];
     let said: Vec<&str> = lines.iter().filter(|line| names.iter().any(|name| line.contains(name))).map(|line| line.trim_start_matches("[ERROR]").trim()).collect();
-    let of_server = said.iter().find_map(|line| said_of_server(line));
+    let of_server = said.iter().find_map(|line| silent::said_of_server(line));
     let found = of_server.or_else(|| said.iter().find_map(|line| line.find("Could not").and_then(|at| line.get(at..)).map(String::from)));
     let text = found.unwrap_or_else(|| if said.is_empty() { "Maven got no archive of it".into() } else { said.join(" ") });
     servers_only(&text).chars().take(MOST_OF_REASON).collect()
+}
+
+const NO_PROJECT: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>none</artifactId><version>1</version></project>";
+
+fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
+    repositories.addresses().filter_map(silent::host).collect()
+}
+
+/// Lets Maven write the trees of its modules, without the servers that give no answer. Gives the options for the
+/// web that worked, and these servers.
+fn without_silent(
+    offline: bool,
+    write_tree: impl Fn(&[String]) -> Result<(PathBuf, std::process::Output)>,
+    of_settings: impl Fn() -> Result<maven::Sources>,
+    of_project: impl Fn(&[String]) -> Result<maven::Sources>,
+) -> Result<(Vec<String>, Silent)> {
+    let mut web = if offline { vec!["-o".to_string()] } else { Vec::new() };
+    let mut program = PathBuf::new();
+    let (done, silent) = silent::run_without(offline, |silent| {
+        let is_first = silent.why().is_none();
+        let (mut asked, mut done) = (if is_first { BTreeSet::new() } else { hosts(&of_settings()?) }, None);
+        loop {
+            // The file of a library can name one more server, which Maven then lists too.
+            if !is_first {
+                let before = asked.len();
+                asked.extend(hosts(&of_project(&silent.options_of_maven(&asked))?));
+                if let Some(done) = done.take().filter(|_| asked.len() == before) {
+                    return Ok(done);
+                }
+                web = silent.options_of_maven(&asked);
+            }
+            let (by, answer) = write_tree(&web)?;
+            program = by;
+            if is_first || !answer.status.success() {
+                return Ok(answer);
+            }
+            done = Some(answer);
+        }
+    })?;
+    answer(Tool::Maven, &program, &done)?;
+    Ok((web, silent))
 }
 
 /// The most characters of the reason for one library.
@@ -439,36 +488,45 @@ const MOST_OF_REASON: usize = 300;
 fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     let program = program(Tool::Maven, folder);
     let tree = state.join("tree.json");
-    if tree.exists() {
-        std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
-    }
     // Maven gets the repository that the provider reads. Its own choice can be another one: a
     // settings file can name one, and a Maven before 3.9 does not read MAVEN_ARGS.
     let store = maven::store()?;
     let repository = format!("-Dmaven.repo.local={}", store.display());
-    let call = |first: &[&str], goal: &str, options: &[&str]| -> Vec<String> {
-        let offline: &[&str] = if offline { &["-o"] } else { &[] };
+    let call = |web: &[String], first: &[&str], goal: &str, options: &[&str]| -> Vec<String> {
         let goal = format!("{DEPENDENCY_PLUGIN}:{goal}");
         // One thread: the modules write one after the other into the file of the trees.
-        let common = offline.iter().chain(&["-B", "-q", "-T", "1"]).chain(first).copied().chain([repository.as_str()]);
+        let common = web.iter().map(String::as_str).chain(["-B", "-q", "-T", "1"]).chain(first.iter().copied()).chain([repository.as_str()]);
         common.chain([goal.as_str()]).chain(options.iter().copied()).map(String::from).collect()
     };
+    // The goal prints the repositories only without `-q`. Without an answer, no library counts as public.
+    let repositories = |web: &[String], options: &[&str]| -> Result<maven::Sources> {
+        let loud: Vec<String> = call(web, &["--fail-never"], "list-repositories", options).into_iter().filter(|argument| argument != "-q").collect();
+        Ok(maven::Sources::told(&String::from_utf8_lossy(&ran(Tool::Maven, folder, program.clone(), &loud)?.1.stdout)))
+    };
     let file = format!("-DoutputFile={}", tree.display());
-    tell(Tool::Maven, folder, program.clone(), &call(&[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))?;
+    let write_tree = |web: &[String]| {
+        if tree.exists() {
+            std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
+        }
+        ran(Tool::Maven, folder, program.clone(), &call(web, &[], "tree", &["-DoutputType=json", "-DappendOutput=true", &file]))
+    };
+    // Maven gets the parts of its plugin only after the libraries of the project. A project without any brings them.
+    let no_project = state.join("empty.pom.xml");
+    std::fs::write(&no_project, NO_PROJECT).with_context(|| format!("cannot write {}", no_project.display()))?;
+    let place = ["-f", &no_project.display().to_string()];
+    let (web, silent) = without_silent(offline, write_tree, || repositories(&[], &place), |web| repositories(web, &[]))?;
     // Each module writes its tree, also one without libraries.
     let text = files::text(&tree).context("Maven wrote no file with the trees of its modules")?;
     let trees = Trees::read(&text).with_context(|| format!("cannot read {}", tree.display()))?;
-    tell(Tool::Maven, folder, program.clone(), &call(&[], "collect", &["-Dclassifier=sources"]))?;
+    tell(Tool::Maven, folder, program.clone(), &call(&web, &[], "collect", &["-Dclassifier=sources"]))?;
     // Maven resolves the compiled archives of a module only together with the modules that it
     // needs, and it has those only after a build of the project. It downloads the other archives
     // before it fails for such a module. So its status says nothing, and the archives do.
-    let (program, done) = ran(Tool::Maven, folder, program, &call(&["--fail-never"], "resolve", &[]))?;
+    let (_, done) = ran(Tool::Maven, folder, program.clone(), &call(&web, &["--fail-never"], "resolve", &[]))?;
     let file = |at: &Coordinate, end: &str| Some(maven::path(&store, at, end)).filter(|p| p.is_file());
     let lost: BTreeSet<Coordinate> = trees.lost(|at, end| file(at, end).is_some()).into_iter().cloned().collect();
     let lines = tool::lines(&done);
-    // The goal prints the repositories only without `-q`. Without an answer, no library counts as public.
-    let loud: Vec<String> = call(&["--fail-never"], "list-repositories", &[]).into_iter().filter(|argument| argument != "-q").collect();
-    let repositories = maven::Sources::told(&String::from_utf8_lossy(&ran(Tool::Maven, folder, program, &loud)?.1.stdout));
+    let repositories = repositories(&web, &[])?;
     let of = |(at, told): (&Coordinate, &Told)| Artifact {
         direct: told.direct,
         public: repositories.gave(&store, at),
@@ -476,7 +534,7 @@ fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
         binary: file(at, ".jar"),
         at: at.clone(),
         elsewhere: false,
-        unresolved: lost.contains(at).then(|| said_by_maven(&lines, at)),
+        unresolved: lost.contains(at).then(|| silent.why().unwrap_or_else(|| said_by_maven(&lines, at))),
     };
     let libraries = trees.libraries.iter().map(of).collect();
     let platforms = catalog::imported(folder, &store)?;

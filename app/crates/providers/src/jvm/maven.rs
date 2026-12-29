@@ -44,6 +44,10 @@ impl Sources {
         Sources(text.lines().filter_map(of).collect())
     }
 
+    pub(super) fn addresses(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|(_, address)| address.as_str())
+    }
+
     pub(crate) fn are_public(&self) -> bool {
         !self.0.is_empty() && self.0.iter().all(|(_, url)| is_public_repository(url))
     }

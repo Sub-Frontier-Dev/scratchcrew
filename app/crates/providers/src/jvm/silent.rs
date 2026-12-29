@@ -1,0 +1,125 @@
+//! The servers that gave a build no answer, such as those of a company while its VPN is closed. Maven and
+//! Gradle then also give up on libraries that another server has. So the build runs again without them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::Output;
+use std::sync::LazyLock;
+
+use anyhow::Result;
+use regex::Regex;
+use scratchcrew_index::index::source::servers_only;
+use url::Url;
+
+use super::maven::is_public_repository;
+
+/// How `sources.gradle` starts a line about such a server: its address and the reason follow.
+const SILENT: &str = "SCRATCHCREW-SILENT\t";
+
+/// For each host the address of the server without its path, and the reason.
+#[derive(Debug, Default)]
+pub(super) struct Silent(BTreeMap<String, String>);
+
+impl Silent {
+    pub(super) fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    /// Why each library is missing that no other server has. None if each server gave an answer.
+    pub(super) fn why(&self) -> Option<String> {
+        (!self.0.is_empty()).then(|| self.0.values().map(String::as_str).collect::<Vec<_>>().join(", "))
+    }
+
+    /// The options for a Maven that asks only these hosts, and none that gave no answer. Such a server fails the
+    /// whole build, but one that Maven does not ask only lacks its own libraries.
+    pub(super) fn options_of_maven(&self, asked: &BTreeSet<String>) -> Vec<String> {
+        let hosts: Vec<&str> = asked.iter().map(String::as_str).filter(|host| !self.0.contains_key(*host)).collect();
+        vec!["-o".into(), "-Daether.offline.protocols=file".into(), format!("-Daether.offline.hosts={}", hosts.join(","))]
+    }
+
+    /// Adds the servers that the output of a build names. True if one of them is new.
+    fn learn(&mut self, done: &Output) -> bool {
+        let before = self.0.len();
+        let text = [&done.stderr, &done.stdout].map(|text| String::from_utf8_lossy(text).into_owned()).join("\n");
+        for (address, cause) in text.lines().filter_map(|line| line.strip_prefix(SILENT)?.split_once('\t')) {
+            self.add(address, address, cause);
+        }
+        if !done.status.success() {
+            text.lines().flat_map(told_by_maven).for_each(|(server, address, cause)| self.add(server, address, cause));
+            self.told_by_gradle(&text);
+            self.searched_by_gradle(&text);
+        }
+        self.0.len() > before
+    }
+
+    /// `server` is the address, or the name of the server with its address.
+    fn add(&mut self, server: &str, address: &str, cause: &str) {
+        if let Some(host) = host(address) {
+            self.0.entry(host).or_insert_with(|| no_file(server, cause));
+        }
+    }
+
+    /// Gradle gives the cause of a file that it could not get in the lines below, each one deeper than the last.
+    fn told_by_gradle(&mut self, text: &str) {
+        static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Could not (?:get resource|GET|HEAD) '(https?://[^']+)'\.?\s*(.*)").expect("the pattern is valid"));
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            if let Some((_, [address, rest])) = FILE.captures(line).map(|found| found.extract()) {
+                let below = lines.clone().map_while(|line| line.trim_start().strip_prefix("> ")).last();
+                self.add(address, address, below.unwrap_or(rest));
+            }
+        }
+    }
+
+    /// Gradle does not say that a server of plugins gave no answer. It only lists the servers that it asked in
+    /// vain, as `name(https://host/path)`. If the build works without the private ones, they were the cause.
+    fn searched_by_gradle(&mut self, text: &str) {
+        static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+[^(]+\((https?://\S+)\)$").expect("the pattern is valid"));
+        let asked = text.lines().skip_while(|line| !line.contains("Searched in the following repositories:")).skip(1);
+        for line in asked.take_while(|line| line.starts_with("    ")) {
+            if let Some((_, [address])) = SERVER.captures(line).map(|found| found.extract()).filter(|(_, [address])| !is_public_repository(address)) {
+                self.add(address, address, "the build finds its plugins only without this server");
+            }
+        }
+    }
+}
+
+pub(super) fn host(address: &str) -> Option<String> {
+    Url::parse(address).ok()?.host_str().map(String::from)
+}
+
+fn no_file(server: &str, cause: &str) -> String {
+    servers_only(&format!("no file from {server}: {cause}")).into_owned()
+}
+
+/// The servers that did not answer Maven: `name (address)`, the address and the cause. Maven says
+/// `Could not transfer artifact X from/to name (address): cause`, and one line can hold several of them.
+fn told_by_maven(line: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\S+ \((\S+)\)): (.+)").expect("the pattern is valid"));
+    line.split(" from/to ").skip(1).filter_map(|said| {
+        let (_, [server, address, cause]) = SERVER.captures(said)?.extract();
+        let end = [" (additional failures", "; ", " -> [Help"].iter().filter_map(|mark| cause.find(mark)).min().unwrap_or(cause.len());
+        let mut cause = cause.get(..end)?;
+        // The bracket around the additional failures ends behind the last of them.
+        while cause.ends_with(')') && cause.matches(')').count() > cause.matches('(').count() {
+            cause = cause.strip_suffix(')')?;
+        }
+        Some((server, address, cause))
+    })
+}
+
+/// What Maven says about a server that did not give a file, without the name of the file.
+pub(super) fn said_of_server(line: &str) -> Option<String> {
+    told_by_maven(line).next().map(|(server, _, cause)| no_file(server, cause))
+}
+
+/// Runs a build, and again as long as it names one more server that gave no answer. If it fails without
+/// them too, the first output counts, as it names the real cause.
+pub(super) fn run_without(offline: bool, mut run: impl FnMut(&Silent) -> Result<Output>) -> Result<(Output, Silent)> {
+    let mut silent = Silent::default();
+    let first = run(&silent)?;
+    let mut again = None;
+    while !offline && silent.learn(again.as_ref().unwrap_or(&first)) {
+        again = Some(run(&silent)?);
+    }
+    Ok((again.filter(|done| done.status.success()).unwrap_or(first), silent))
+}

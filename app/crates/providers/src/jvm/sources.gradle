@@ -21,6 +21,24 @@ def places = { containers ->
     found
 }
 
+// The servers that gave the last run no answer. Gradle asks the next repository for a library only if the
+// one before it answers.
+def silent = (System.getProperty("scratchcrew.silent") ?: "").split(",").findAll { it }
+def leave = { repositories ->
+    repositories.all { if (it.hasProperty("url") && silent.contains(it.url?.host)) it.content { content -> content.excludeGroupByRegex(".*") } }
+}
+if (silent) {
+    settingsEvaluated { settings ->
+        leave(settings.pluginManagement.repositories)
+        leave(settings.buildscript.repositories)
+        if (settings.hasProperty("dependencyResolutionManagement")) leave(settings.dependencyResolutionManagement.repositories)
+    }
+    allprojects {
+        leave(it.repositories)
+        leave(it.buildscript.repositories)
+    }
+}
+
 allprojects { project ->
     project.tasks.register("scratchcrewSources") {
         doLast {
@@ -71,7 +89,14 @@ allprojects { project ->
                     result.allDependencies.each {
                         if (!(it instanceof UnresolvedDependencyResult) || !(it.attempted instanceof ModuleComponentSelector)) return
                         def cause = it.failure
-                        while (cause.cause != null && cause.cause != cause) cause = cause.cause
+                        def server = null
+                        while (true) {
+                            def file = (cause.message ?: "") =~ /Could not (?:get resource|GET|HEAD) '(https?:[^']+)'/
+                            if (file.find()) server = file.group(1)
+                            if (cause.cause == null || cause.cause == cause) break
+                            cause = cause.cause
+                        }
+                        if (server != null) println(["SCRATCHCREW-SILENT", server, (cause.message ?: "it gave no answer").replaceAll("\\s+", " ")].join("\t"))
                         def at = it.attempted
                         println(["SCRATCHCREW-UNRESOLVED", at.group, at.module, at.version, it.from == result.root ? "direct" : "transitive",
                                  (cause.message ?: it.failure.message ?: "").replaceAll("\\s+", " ")].join("\t"))

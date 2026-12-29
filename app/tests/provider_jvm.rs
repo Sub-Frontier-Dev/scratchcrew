@@ -323,6 +323,7 @@ fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect::<Vec<Value>>()
         };
+        let runs = || std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count();
         let see = "the build did not get it. The entry \"dependencies\" says why";
         for lines in [list(&tree, true), list(&tree, false)] {
             let found = missing(&lines);
@@ -338,8 +339,12 @@ fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_
         other.file("gradle.properties", "x=1\n");
         other.file("pom.xml", &PROJECT.replace("<version>1<", "<version>2<"));
         assert_eq!(missing(&list(&other, false)).iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>(), ["the build did not run"], "{tool}: other build files");
+        let before = runs();
         list(&tree, true);
-        assert_eq!(std::fs::read_to_string(bed.home.join("runs")).unwrap().lines().count(), 1, "{tool}: the same build does not run again at once");
+        assert_eq!(runs(), before, "{tool}: the same build does not run again by itself");
+        let mut asked = bed.command(&tree, &["list"]);
+        assert!(asked.env(tool, bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).env("SCRATCHCREW_BUILD_AT_ONCE", "1").status().unwrap().success());
+        assert!(runs() > before, "{tool}: a person asks for the build");
     }
 }
 
@@ -366,4 +371,55 @@ fn a_library_that_maven_did_not_get_is_in_the_list_with_the_reason() {
     let why = found.iter().find(|(name, _)| name == "io.demo.two 1.0").unwrap_or_else(|| panic!("{found:?} {}", String::from_utf8_lossy(&output.stderr))).1.as_str();
     assert_eq!(why, "the build did not get it: Could not find artifact io.demo:two:jar:1.0 in corp (https://host.example)");
     assert!(found.iter().any(|(name, why)| name.starts_with("io.demo.one 1.0") && !why.contains("did not get")), "{found:?}");
+}
+
+/// A server of a company gives no answer without its VPN. The libraries of the other servers must stay.
+#[test]
+fn a_server_without_an_answer_takes_only_its_own_libraries() {
+    let maven = |node: &dyn Fn(&str) -> Value| {
+        let of_tree = json!({"groupId": "own", "artifactId": "app", "version": "1", "type": "jar", "scope": "", "classifier": "", "optional": "false", "children": [node("one"), node("two")]});
+        // One server after the other fails, and Maven names it. The file of a library names the last one.
+        format!(
+            "case \"$*\" in\n\
+            *list-repositories*' -f '*) touch \"$HOME/plugin\"; echo ' * central (https://repo.maven.apache.org/maven2, default, releases)';;\n\
+            *list-repositories*) [ -f \"$HOME/plugin\" ] || exit 0; echo ' * corp (https://corp.example/m2, default, releases)'; echo ' * beta (https://beta.example/m2, default, releases)'; echo ' * central (https://repo.maven.apache.org/maven2, default, releases)'\n\
+              case \"$*\" in *hosts=repo.maven*) echo ' * late (https://late.example/m2, default, releases)';; esac;;\n\
+            *:tree*) case \"$*\" in\n\
+              '-o '*hosts=*corp*|'-o '*hosts=*beta*) echo '[ERROR] X: Could not transfer artifact io.demo:two:pom:1.0 from/to beta (https://me:word@beta.example/token/m2): no address) -> [Help 1]'; exit 1;;\n\
+              '-o '*) for word; do case \"$word\" in -DoutputFile=*) echo '{of_tree}' > \"${{word#*=}}\";; esac; done;;\n\
+              *) echo '[ERROR] Could not transfer artifact io.demo:two:pom:1.0 from/to corp (https://corp.example/m2): refused (no route) (additional failures: io.demo:two:pom:1.0 from central: absent)'; exit 1;; esac;;\n\
+            *:resolve*) echo '[ERROR] Cannot access corp in offline mode and the artifact io.demo:two:jar:1.0 has not been downloaded';; esac\n"
+        )
+    };
+    let node = |name: &str| json!({"groupId": "io.demo", "artifactId": name, "version": "1.0", "type": "jar", "scope": "compile", "classifier": "", "optional": "false"});
+    let of_gradle = |first: &str, status: u8| {
+        format!(
+            "case \"$*\" in *-Dscratchcrew.silent=corp.example*) printf 'SCRATCHCREW-LIB\\tio.demo\\tone\\t1.0\\tdirect\\t%s\\t\\n' \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\"\n\
+            printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\ttwo\\t1.0\\tdirect\\tCould not find io.demo:two:1.0.\\n';;\n*) printf '{first}'; exit {status};; esac\n"
+        )
+    };
+    let lost = "SCRATCHCREW-SILENT\\thttps://corp.example/token/two.pom\\trefused\\nSCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\trefused\\n";
+    let of_file = "FAILURE: Build failed\\n> Could not resolve io.demo:p:1.\\n   > Could not get resource '\\''https://corp.example/token/p.pom'\\''.\\n      > refused\\n* Try:\\n> Run with --info\\n";
+    let of_plugin = "FAILURE: Plugin [id: '\\''p'\\''] was not found\\n  Searched in the following repositories:\\n    maven(https://corp.example/token/m2)\\n    maven2(https://plugins.gradle.org/m2/)\\n    Gradle Central Plugin Repository\\n";
+    let build = "dependencies {\n  implementation 'io.demo:one:1.0'\n  implementation 'io.demo:two:1.0'\n}\n";
+    for (tool, file, text, program, why) in [
+        ("SCRATCHCREW_MVN", "pom.xml", PROJECT, maven(&node), "no file from beta (https://beta.example): no address, no file from corp (https://corp.example): refused (no route)"),
+        ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(lost, 0), "no file from https://corp.example: refused"),
+        ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(of_file, 1), "no file from https://corp.example: refused"),
+        ("SCRATCHCREW_GRADLE", "build.gradle", build, of_gradle(of_plugin, 1), "no file from https://corp.example: the build finds its plugins only without this server"),
+    ] {
+        let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+        tree.file(file, text);
+        for end in [".jar", ".pom"] {
+            bed.home.file(&format!(".m2/repository/io/demo/one/1.0/one-1.0{end}"), "x");
+        }
+        bed.home.program("tool", &format!("#!/bin/sh\necho \"$*\" >> {}/runs\n{program}", bed.home.0.display()));
+        let output = bed.command(&tree, &["list"]).env(tool, bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+        let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let found = missing(&lines);
+        let seen = || format!("{found:?} {} {}", String::from_utf8_lossy(&output.stderr), std::fs::read_to_string(bed.home.join("runs")).unwrap());
+        let of = |name: &str| found.iter().find(|(own, _)| own.starts_with(name)).map(|(_, why)| why.clone());
+        assert_eq!(of("io.demo.two 1.0").as_deref(), Some(format!("the build did not get it: {why}").as_str()), "{}", seen());
+        assert!(of("io.demo.one 1.0").is_some_and(|why| !why.contains("did not get")), "{}", seen());
+    }
 }

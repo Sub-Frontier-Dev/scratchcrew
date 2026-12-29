@@ -11,6 +11,7 @@ mod declarations;
 mod maven;
 mod plugins;
 mod signatures;
+mod silent;
 mod toolchain;
 
 use std::borrow::Cow;

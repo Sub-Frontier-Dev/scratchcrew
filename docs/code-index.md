@@ -60,7 +60,7 @@ Some projects have versions that only a build tool can tell, such as those of Gr
 
 scratchcrew looks only at the files of the work tree. A project can include a build from another folder, such as with `includeBuild("../rules")` in Gradle. A change there does not ask for a new list. Run `scratchcrew index --build` after such a change.
 
-If Gradle or Maven does not get a library, the list names the library with the reason, for example that no repository has it. A later build of the index tries again. If the build gets no library at all, for example because no server answers, it counts as failed. Other work trees then keep the libraries of the last build that worked.
+If Gradle or Maven does not get a library, the list names the library with the reason, for example that no repository has it. A later build of the index tries again after some minutes, and `scratchcrew index --build` tries again at once. If one server gives no answer, such as the server of a company without its VPN, only the libraries that no other server has are missing. If the build gets no library at all, for example because no server answers, it counts as failed. Other work trees then keep the libraries of the last build that worked.
 
 If the new work tree does not have such a package or rock yet, scratchcrew takes over the other libraries of the earlier list, and only that one is missing. An installation in the work tree changes no build file, so the package stays missing until the next build of the index, such as `scratchcrew index`. A worker can ask for the package by its name before that.
 

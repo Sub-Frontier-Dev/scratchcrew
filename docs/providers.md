@@ -25,15 +25,19 @@ If a project asks for a version that this computer does not have, the provider s
 
 The providers read the files of the managers in the order of mise, and start neither manager. mise refuses many files unless you trust them, and the sandbox of a worker does not show mise what you trust. The files are the same in both places, so the list is the same for you and for a worker. The providers read:
 
-- The files of mise in the folder of the project: `mise.toml`, `mise/config.toml`, the folder `mise/conf.d`, and the same names below `.mise` and `.config`, also with a dot before `mise.toml`.
+- The files of mise in the folder of the project: `mise.toml`, `mise/config.toml`, the folder `mise/conf.d`, and the same names below `.mise` and `.config`, also with a dot before `mise.toml`. If only asdf is on the computer, they do not count.
 - Their local form, such as `mise.local.toml`, which counts before them.
 - The files for an environment, such as `mise.ci.toml`, if `.miserc.toml` names the environment.
-- The lock files of mise, such as `mise.lock`.
+- The lock files of mise, such as `mise.lock`. An entry counts only for the version that it was made for.
 - `.tool-versions` of asdf, which mise reads too. It counts after the files of mise.
 
 If the code of a language is in a subfolder, the nearest folder with a choice counts. For Java, Rust, .NET and Python, only the folder of the repository counts. If a file names only the start of a version, such as `3.4`, the provider takes the version that is installed. If the version is not installed, the list says so. scratchcrew installs no version for a manager, and trusts no file for you.
 
-Some choices come from outside of these files. The providers do not know the global configuration of mise or asdf, a file above the repository, or the variable `MISE_ENV`. Only mise itself can compute a value with a template, such as `{{ vars.ruby }}`. A path or a branch, such as `path:../ruby` or `ref:master`, can lead to any program, and the providers start none of the project. In these cases the list says that the version is not known. A choice such as `system` names no version, so the next place in the table counts. This also holds for `latest` if no version is installed.
+Some choices come from outside of these files. The providers do not know the global configuration of mise or asdf, a file above the repository, or variables such as `MISE_ENV` and `ASDF_RUBY_VERSION`, because these belong to your computer or to one shell.
+
+Some versions are not the name of an installation. Only mise itself can compute a value with a template, such as `{{ vars.ruby }}`. A path or a branch, such as `path:../ruby` or `ref:master`, can lead to any program, and the providers start none of the project. In these cases the list says that the version is not known.
+
+A choice such as `system` names no version, so the next place in the table counts. For Ruby and PHP this is the installed program, and a file such as `.ruby-version` does not count. The same holds for `latest` if no version is installed, and for a tool that the settings of mise turn off. If `PATH` has the shims of a manager, `system` can give the global version of that manager.
 
 ## What the providers need
 

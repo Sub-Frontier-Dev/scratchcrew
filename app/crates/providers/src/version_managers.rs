@@ -16,7 +16,7 @@ use crate::{files, home_or, is_word, numbers, set};
 /// The file of asdf, which mise reads too, after its own ones.
 const TOOL_VERSIONS: &str = ".tool-versions";
 /// The files of mise in a folder of a project, the strongest first: their folder and the start of their name.
-const PLACES: [(&str, &str); 6] = [("", ".mise"), ("", "mise"), ("mise", "config"), (".mise", "config"), (".config", "mise"), (".config/mise", "config")];
+const PLACES: [(&str, &str); 7] = [("", ".mise"), ("", "mise"), ("mise", "config"), (".mise", "config"), (".config", "mise"), (".config/mise", "mise"), (".config/mise", "config")];
 /// The same places in the order that mise has for the files of an environment, such as `mise.ci.toml`.
 const PLACES_OF_ENVIRONMENT: [(&str, &str); 6] = [("", ".mise"), (".mise", "config"), ("", "mise"), ("mise", "config"), (".config", "mise"), (".config/mise", "config")];
 /// The folder of further files beside a file with the name `config.toml`.
@@ -64,20 +64,30 @@ impl Choice {
 /// The choice for the code in `folder`, which is `tree` or lies in it. The nearest folder with a choice counts. `names`
 /// are those of the tool: asdf has another one than mise for some.
 pub(crate) fn chosen(tree: &Path, folder: &Path, names: &[&str]) -> Option<Choice> {
-    chosen_of(tree, folder, names, &installs(names).unwrap_or_default())
+    let has = |manager: Result<PathBuf>| manager.is_ok_and(|folder| folder.is_dir());
+    let is_asdf_alone = has(asdf()) && !has(mise()) && !Path::new(MISE_OF_SYSTEM).is_dir();
+    chosen_of(tree, folder, names, &installs(names).unwrap_or_default(), is_asdf_alone)
 }
 
-/// `installed`: the folders of the installations of the tool.
-fn chosen_of(tree: &Path, folder: &Path, names: &[&str], installed: &[PathBuf]) -> Option<Choice> {
+/// `installed`: the folders of the installations of the tool. `is_asdf_alone`: no mise is here to read its files.
+fn chosen_of(tree: &Path, folder: &Path, names: &[&str], installed: &[PathBuf], is_asdf_alone: bool) -> Option<Choice> {
     let environments = environments(tree, folder);
-    let read: Vec<Read> = inside(tree, folder).flat_map(|above| files_in(above, &environments)).filter_map(Read::of).collect();
-    if read.iter().any(|file| file.disables(names)) {
+    let files = inside(tree, folder).flat_map(|above| files_in(above, &environments));
+    let read: Vec<Read> = files.filter(|file| !is_asdf_alone || file.lock.is_none()).filter_map(Read::of).collect();
+    let is_enabled = read.iter().find_map(|file| file.setting("enable_tools")?.as_array()).is_none_or(|enabled| holds(enabled, names));
+    if !is_enabled || read.iter().any(|file| file.setting("disable_tools").and_then(Value::as_array).is_some_and(|disabled| holds(disabled, names))) {
         return Some(Choice::Open);
     }
+    let has_locks = read.iter().find_map(|file| file.setting("lockfile")?.as_bool()).unwrap_or(true);
     let (file, values) = read.iter().find_map(|file| Some((file, file.values(names)?)))?;
-    let choices: Vec<Choice> = values.iter().map(|value| resolved(&real_name(&read, names, value), &file.locked(names), installed)).collect();
-    // A manager takes the first of several versions that is installed.
-    choices.iter().find(|choice| choice.home().is_some()).or(choices.first()).cloned()
+    let choice = |value: &String| {
+        let value = real_name(&read, names, value);
+        let locked = if has_locks { file.locked(names, &value) } else { Vec::new() };
+        resolved(&value, &locked, installed)
+    };
+    let choices: Vec<Choice> = values.iter().map(choice).collect();
+    // A manager takes the first of several versions that is here, and `system` always is.
+    choices.iter().find(|choice| **choice == Choice::Open || choice.home().is_some()).or(choices.first()).cloned()
 }
 
 /// The files that [`chosen`] asks for the code in `folders`. One that is not there counts too: it can come later.
@@ -103,13 +113,23 @@ fn or_folder(above: &Path, file: PathBuf) -> PathBuf {
     absent.map(Path::to_path_buf).unwrap_or(file)
 }
 
-/// The folders in which the managers install a tool, with one folder for each version.
-pub(crate) fn installs(names: &[&str]) -> Result<Vec<PathBuf>> {
-    let mise = match set("MISE_DATA_DIR") {
+/// The folder of mise for all users of a computer.
+const MISE_OF_SYSTEM: &str = "/usr/local/share/mise";
+
+fn mise() -> Result<PathBuf> {
+    Ok(match set("MISE_DATA_DIR") {
         Some(folder) => folder.into(),
         None => home_or("XDG_DATA_HOME", ".local/share")?.join("mise"),
-    };
-    let managers = [mise, "/usr/local/share/mise".into(), home_or("ASDF_DATA_DIR", ".asdf")?];
+    })
+}
+
+fn asdf() -> Result<PathBuf> {
+    home_or("ASDF_DATA_DIR", ".asdf")
+}
+
+/// The folders in which the managers install a tool, with one folder for each version.
+pub(crate) fn installs(names: &[&str]) -> Result<Vec<PathBuf>> {
+    let managers = [mise()?, MISE_OF_SYSTEM.into(), asdf()?];
     Ok(managers.iter().flat_map(|manager| names.iter().map(|name| manager.join("installs").join(name))).collect())
 }
 
@@ -160,7 +180,7 @@ fn files_in(folder: &Path, environments: &[String]) -> Vec<File> {
     }
     for place in &PLACES {
         found.push(of(place, ""));
-        if with_parts().any(|with| with == place.0) {
+        if place.1 == "config" {
             let parts = files::entries(&folder.join(place.0).join(PARTS), |name| name.ends_with(".toml") && !name.starts_with('.'));
             found.extend(parts.into_iter().rev().map(|path| File { path, lock: Some(folder.join(place.0).join("mise.lock")) }));
         }
@@ -182,10 +202,8 @@ impl Read {
         if files::name(&file.path) == TOOL_VERSIONS { Some(Read::Asdf(text)) } else { Some(Read::Mise(text.parse().ok()?, file.lock)) }
     }
 
-    fn disables(&self, names: &[&str]) -> bool {
-        let Read::Mise(table, _) = self else { return false };
-        let disabled = table.get("settings").and_then(|settings| settings.get("disable_tools")).and_then(Value::as_array);
-        disabled.into_iter().flatten().filter_map(Value::as_str).any(|name| names.contains(&name))
+    fn setting(&self, name: &str) -> Option<&Value> {
+        if let Read::Mise(table, _) = self { table.get("settings")?.get(name) } else { None }
     }
 
     /// The values for a tool as the file writes them, the first choice first.
@@ -205,14 +223,24 @@ impl Read {
         (!values.is_empty()).then_some(values)
     }
 
-    /// The exact versions of a tool in the lock file.
-    fn locked(&self, names: &[&str]) -> Vec<String> {
+    /// The exact versions that the lock file has for `value`. An entry names the values that it was made for, and it
+    /// says nothing about another one. The first form of the file has no such names.
+    fn locked(&self, names: &[&str], value: &str) -> Vec<String> {
         let Read::Mise(_, Some(lock)) = self else { return Vec::new() };
         let lock = files::toml(lock);
+        let is_for_value = |entry: &&Value| {
+            let made_for = entry.get("specifiers").and_then(Value::as_array).filter(|_| lock.contains_key("lockfile_version"));
+            made_for.is_none_or(|made_for| holds(made_for, &[value]))
+        };
         let tools = lock.get("tools").and_then(Value::as_table).into_iter().flatten().filter(|(name, _)| names.contains(&short(name)));
         let entries = tools.flat_map(|(_, entries)| entries.as_array().into_iter().flatten());
-        entries.filter_map(|entry| entry.get("version")?.as_str().map(String::from)).collect()
+        entries.filter(is_for_value).filter_map(|entry| entry.get("version")?.as_str().map(String::from)).collect()
     }
+}
+
+/// True if a list of a file has one of the `names`.
+fn holds(list: &[Value], names: &[&str]) -> bool {
+    list.iter().filter_map(Value::as_str).any(|name| names.contains(&name))
 }
 
 /// The name of a tool without its source, as in `core:ruby`.
@@ -292,12 +320,16 @@ mod tests {
     use super::*;
     use scratchcrew_testing::Folder;
 
-    fn of(at: &Folder, folder: &str) -> Option<String> {
-        chosen_of(&at.0, &at.join(folder), &["ruby"], &[]).map(|choice| match choice {
+    fn text(choice: Choice) -> String {
+        match choice {
             Choice::Open => "open".into(),
             Choice::Unreadable(value) => format!("? {value}"),
             Choice::Version(version, _) => version,
-        })
+        }
+    }
+
+    fn of(at: &Folder, folder: &str) -> Option<String> {
+        chosen_of(&at.0, &at.join(folder), &["ruby"], &[], false).map(text)
     }
 
     #[test]
@@ -316,6 +348,8 @@ mod tests {
             ("mise.toml", &elsewhere, Some("3.4.8")),
             ("mise.toml", "[tools]\nruby = 'latest'\n", Some("open")),
             ("mise.toml", "[tools]\nruby = '3.4.8'\n[settings]\ndisable_tools = ['ruby']\n", Some("open")),
+            ("mise.toml", "[tools]\nruby = '3.4.8'\n[settings]\nenable_tools = ['go']\n", Some("open")),
+            ("mise.toml", "[tools]\nruby = '3.4.8'\n[settings]\nenable_tools = ['go', 'ruby']\n", Some("3.4.8")),
             ("mise.toml", "[tools]\nruby = '{{ vars.ruby }}'\n", Some("? {{ vars.ruby }}")),
             ("mise.toml", "[tools]\nruby = { ref = 'master' }\n", Some("? ref:master")),
             ("mise.toml", "[tools]\n'ubi:some/ruby' = '1'\n", None),
@@ -323,6 +357,7 @@ mod tests {
             ("mise.toml", "no toml", None),
             (".tool-versions", "nodejs 22.1.0\nruby   3.4.1 3.3.0 # ours\n", Some("3.4.1")),
             (".tool-versions", "# ruby 3.3.0\nruby system\n", Some("open")),
+            (".tool-versions", "ruby 3.2.1 system\n", Some("open")),
             (".tool-versions", "ruby path:/opt/ruby\n", Some("? path:/opt/ruby")),
             (".tool-versions", "rubyfmt 1.0\n", None),
         ] {
@@ -348,6 +383,7 @@ mod tests {
             "mise/config.local.toml",
             ".mise/config.local.toml",
             ".config/mise.local.toml",
+            ".config/mise/mise.local.toml",
             ".config/mise/config.local.toml",
             "mise.dev.toml",
             ".mise.ci.toml",
@@ -364,6 +400,7 @@ mod tests {
             ".mise/config.toml",
             ".mise/conf.d/a.toml",
             ".config/mise.toml",
+            ".config/mise/mise.toml",
             ".config/mise/config.toml",
             ".config/mise/conf.d/b.toml",
             ".config/mise/conf.d/a.toml",
@@ -395,6 +432,15 @@ mod tests {
     }
 
     #[test]
+    fn asdf_alone_reads_only_its_own_file() {
+        let at = Folder::new("scratchcrew-managers");
+        at.file("mise.toml", "[tools]\nruby = '3.4.1'\n[settings]\ndisable_tools = ['ruby']\n");
+        assert_eq!(chosen_of(&at.0, &at.0, &["ruby"], &[], true), None);
+        at.file(".tool-versions", "ruby 3.3.1\n");
+        assert_eq!(chosen_of(&at.0, &at.0, &["ruby"], &[], true).map(text).as_deref(), Some("3.3.1"));
+    }
+
+    #[test]
     fn a_lock_file_names_the_exact_version() {
         let lock = |versions: &[&str]| versions.iter().map(|version| format!("[[tools.ruby]]\nversion = '{version}'\n")).collect::<String>();
         for (file, beside) in [
@@ -413,6 +459,26 @@ mod tests {
             at.file(file, "[tools]\nruby = '3.2'\n");
             assert_eq!(of(&at, "").as_deref(), Some("3.2"), "{file}: the lock file is older");
             assert!(reads(&at.0, [at.0.as_path()]).contains(&at.join(beside)));
+        }
+    }
+
+    #[test]
+    fn a_lock_file_counts_only_for_what_it_was_made_for() {
+        let entry = |version: &str, made_for: &str| format!("[[tools.ruby]]\nversion = '{version}'\nspecifiers = ['{made_for}']\n");
+        let lock = format!("lockfile_version = 5\n{}{}", entry("3.4.1", "3.4"), entry("3.3.9", "latest"));
+        for (value, settings, lock, version) in [
+            ("3.4", "", lock.as_str(), "3.4.1"),
+            ("3", "", &lock, "3"),
+            ("latest", "", &lock, "3.3.9"),
+            ("3", "", &entry("3.4.1", "3.4"), "3.4.1"),
+            ("3.4", "[settings]\nlockfile = false\n", &lock, "3.4"),
+            ("3.4", "[settings]\nlockfile = true\n", &lock, "3.4.1"),
+        ] {
+            let at = Folder::new("scratchcrew-managers");
+            at.file("mise.toml", &format!("[tools]\nruby = '{value}'\n"));
+            at.file("mise.local.toml", settings);
+            at.file("mise.lock", lock);
+            assert_eq!(of(&at, "").as_deref(), Some(version), "{value}: {settings}{lock}");
         }
     }
 
@@ -436,7 +502,7 @@ mod tests {
                 if let Some(lock) = &lock {
                     at.file("project/mise.lock", lock);
                 }
-                let choice = chosen_of(&project, &project, &["ruby"], &[at.join("mise")]).unwrap();
+                let choice = chosen_of(&project, &project, &["ruby"], &[at.join("mise")], false).unwrap();
                 assert!(matches!(choice, Choice::Unreadable(_)) && choice.program("ruby").is_none(), "{file}: {text}{lock:?}: {choice:?}");
                 std::fs::remove_file(project.join(file)).unwrap();
             }

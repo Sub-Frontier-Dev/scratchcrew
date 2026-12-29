@@ -48,9 +48,15 @@ impl Source {
         }
     }
 
-    fn of(address: &str, content: Option<String>) -> Source {
+    /// `address` is the one of the archive of the package `name`, or of its registry. A project can give the archive of a
+    /// public package another name, and then the address proves nothing about this name.
+    fn of(name: &str, address: &str, content: Option<String>) -> Source {
         let content = content.filter(|content| !content.is_empty());
-        if is_public_registry(address) { Source::Release } else { Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) } }
+        if is_public_registry(address) && package_in(address).is_none_or(|package| package.eq_ignore_ascii_case(name)) {
+            Source::Release
+        } else {
+            Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) }
+        }
     }
 
     /// True if this source proves that the package `name` came from the public registry.
@@ -130,6 +136,15 @@ fn pinned(address: &str) -> Option<String> {
     address.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().filter(|last| is_digest(last)).map(String::from)
 }
 
+/// The package that an address of a registry names, such as `ms` for `https://registry.npmjs.org/ms/-/ms-2.1.3.tgz`. None for
+/// the address of the registry itself.
+fn package_in(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    let path = url.path().trim_matches('/');
+    let package = path.split_once("/-/").map_or(path, |(package, _)| package);
+    Some(package.replace("%2F", "/").replace("%2f", "/").replace("%40", "@")).filter(|package| !package.is_empty())
+}
+
 fn is_public_registry(address: &str) -> bool {
     is_registry_of(&PUBLIC, address)
 }
@@ -191,7 +206,8 @@ fn npm_packages(file: &Path) -> Option<Vec<Known>> {
     let lock: NpmLock = serde_json::from_str(&files::text(file).ok()?).ok()?;
     let known = |(place, package): (String, NpmPackage)| {
         let name = package.name.unwrap_or(place.rsplit_once("node_modules/")?.1.to_string());
-        Some(Known { name, place: Some(place), version: package.version, source: Source::of(&package.resolved, package.integrity), others: package.others.names() })
+        let source = Source::of(&name, &package.resolved, package.integrity);
+        Some(Known { name, place: Some(place), version: package.version, source, others: package.others.names() })
     };
     Some(lock.packages.into_iter().filter_map(known).collect())
 }
@@ -221,7 +237,7 @@ fn yarn_1_lock(text: &str) -> Vec<Known> {
         if !line.starts_with([' ', '#']) && line.ends_with(':') {
             names = line.trim_end_matches(':').split(", ").filter_map(|pattern| Some(asked(pattern.trim_matches('"'))?.to_string())).collect();
         } else if let Some(address) = line.trim().strip_prefix("resolved \"").and_then(|rest| rest.strip_suffix('"')) {
-            found.extend(names.drain(..).map(|name| Known { place: None, name, version: None, source: Source::of(address, None), others: Vec::new() }));
+            found.extend(names.drain(..).map(|name| Known { place: None, source: Source::of(&name, address, None), name, version: None, others: Vec::new() }));
         }
     }
     found
@@ -297,7 +313,7 @@ impl PnpmLock {
             let address = place.or_else(|| registries.of(name));
             let content = from.integrity.clone().or_else(|| from.commit.clone());
             let source = match (address, patch(name)) {
-                (Some(address), None) => Source::of(address, content),
+                (Some(address), None) => Source::of(name, address, content),
                 (None, None) => Source::Unnamed { content },
                 (_, Some(patch)) => Source::Other { address: address.cloned().unwrap_or_default(), content: content.map(|content| format!("{content} {patch}")) },
             };
@@ -442,8 +458,9 @@ fn yarn_1(root: &Path) -> Option<Vec<Known>> {
     let lock = files::text(&root.join(YARN_LOCK)).unwrap_or_default();
     let named: BTreeSet<&str> = lock.lines().filter_map(|line| line.trim().strip_prefix("resolved \"")?.strip_suffix('"')).collect();
     let known = |(pattern, address): (String, String)| {
-        let source = Source::of(&address, None);
-        Some(Known { place: None, name: asked(&pattern)?.into(), version: None, source: source.checked(named.contains(address.as_str())), others: Vec::new() })
+        let name = asked(&pattern)?;
+        let source = Source::of(name, &address, None);
+        Some(Known { place: None, name: name.into(), version: None, source: source.checked(named.contains(address.as_str())), others: Vec::new() })
     };
     Some(state.lockfile_entries.into_iter().filter_map(known).collect())
 }
@@ -470,7 +487,7 @@ fn bun(root: &Path) -> Option<Vec<Known>> {
             _ if lock.patched_dependencies.contains_key(id) => Source::Other { address: version.into(), content: None },
             Some("") => Source::Release,
             // A registry keeps the archive of a version, so the installed one has this checksum.
-            Some(archive) => Source::of(archive, checksum),
+            Some(archive) => Source::of(name, archive, checksum),
             // The lock file can name a newer archive or commit than the installed one, under the same version.
             None => Source::Other { address: version.into(), content: None },
         };

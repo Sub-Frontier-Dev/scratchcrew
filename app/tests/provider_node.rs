@@ -455,3 +455,31 @@ fn a_name_in_the_manifest_of_a_public_package_is_public() {
         assert_eq!(names, ["known-optional", "known-peer", "known-program", "known-used", "lib"], "{file}: {found:?}");
     }
 }
+
+/// The address of the archive names the public package, and the project gives it a name of its own.
+#[test]
+fn the_address_of_a_public_package_proves_no_other_name() {
+    let of = |name: &str| format!("https://registry.npmjs.org/{name}/-/lib-1.0.0.tgz");
+    let own = of("lib");
+    let npm = |resolved: &str| json!({"packages": {"node_modules/ui": {"version": "1.0.0", "resolved": resolved, "integrity": SUM}}}).to_string();
+    let lock = |resolved: &str| format!("\"ui@{resolved}\":\n  version \"1.0.0\"\n  resolved \"{resolved}\"\n");
+    let state = |resolved: &str| json!({"lockfileEntries": {format!("ui@{resolved}"): resolved}}).to_string();
+    let bun = |resolved: &str| format!("{{\"packages\": {{\"ui\": [\"ui@1.0.0\", \"{resolved}\", {{}}, \"{SUM}\"]}}}}");
+    for (resolved, is_public) in [(own.as_str(), false), (&of("@scope/ui"), false), (&of("ui"), true)] {
+        for (tool, files) in [
+            ("npm", vec![("package-lock.json", npm(resolved)), ("node_modules/.package-lock.json", npm(resolved))]),
+            ("Yarn 1", vec![("yarn.lock", lock(resolved)), ("node_modules/.yarn-integrity", state(resolved))]),
+            ("bun", vec![("bun.lock", bun(resolved))]),
+        ] {
+            let tree = Folder::new("scratchcrew-node");
+            tree.file("package.json", &json!({"dependencies": {"ui": resolved}}).to_string());
+            tree.file("node_modules/ui/package.json", r#"{"name": "ui", "version": "1.0.0"}"#);
+            for (file, text) in &files {
+                tree.file(file, text);
+            }
+            let found = call(&tree.0, &["list"]);
+            let ui = found.iter().find(|library| library["name"] == "ui").unwrap();
+            assert!((ui["public"] == true) == is_public && ui["version"].as_str().unwrap().contains('#') != is_public, "{tool}, {resolved}: {ui}");
+        }
+    }
+}

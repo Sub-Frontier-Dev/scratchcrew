@@ -158,7 +158,7 @@ fn no_public_registry_learns_a_name_that_is_not_known_to_be_public() {
 }
 
 /// For each provider a private name in each kind of file that can hold one, also in forms that no provider reads.
-const FILES: [(&str, &str, &str, &str); 72] = [
+const FILES: [(&str, &str, &str, &str); 92] = [
     ("node", "package.json", r#"{"name": "top", "overrides": {"corp-override": "1"}, "dependencies": {"ui": "npm:@acme/alias@1.0.0"}}"#, "@acme/alias"),
     ("node", "web/package.json", r#"{"dependencies": {"corp-comma": "1",}}"#, "corp-comma"),
     ("node", "merge/package.json", "<<<<<<< ours\n{\"dependencies\": {\"corp-marks\": \"1\"}}\n=======\n", "corp-marks"),
@@ -173,6 +173,11 @@ const FILES: [(&str, &str, &str, &str); 72] = [
     ("node", "old/bun.lockb", "\0\u{1}corp-binary\0", "corp-binary"),
     ("node", ".npmrc", "@scoped:registry=https://npm.example/\n", "@scoped/anything"),
     ("node", ".yarnrc.yml", "npmScopes:\n  yarnscope:\n    npmRegistryServer: https://npm.example\n", "@yarnscope/thing"),
+    ("node", "package.yaml", "dependencies:\n  corp-yaml: '1'\n", "corp-yaml"),
+    ("node", "package.json5", "{dependencies: {'corp-json5': '1'}}\n", "corp-json5"),
+    ("node", "deno.json", r#"{"imports": {"x": "npm:corp-deno@1"}}"#, "corp-deno"),
+    ("node", "tool/deno.jsonc", "{\"imports\": {\"x\": \"npm:@corp/jsonc@^1\"}} // text\n", "@corp/jsonc"),
+    ("node", "deno.lock", r#"{"version": "4", "npm": {"corp-denolock@1.0.0": {}}}"#, "corp-denolock"),
     ("python", "requirements.txt", "-r base.txt\n-rmore/deep.txt\nacme--dashes==1.0\n", "acme-dashes"),
     ("python", "base.txt", "corp-named\n", "corp-named"),
     ("python", "more/deep.txt", "-c ../limits.txt\ncorp-deeper\n", "corp-deeper"),
@@ -199,6 +204,11 @@ const FILES: [(&str, &str, &str, &str); 72] = [
     ("python", "pylock.toml", "[[packages]]\nname = \"corp-pylock\"\n", "corp-pylock"),
     ("python", "Pipfile", "[packages]\ncorp-pipfile = \"*\"\n", "corp-pipfile"),
     ("python", "Pipfile.lock", r#"{"default": {"corp-piplock": {"version": "==1.0"}}}"#, "corp-piplock"),
+    ("python", "pixi.toml", "[pypi-dependencies]\ncorp-pixi = '*'\n", "corp-pixi"),
+    ("python", "pixi.lock", "packages:\n- pypi: https://files.example/corp_pixilock-1.0-py3-none-any.whl\n  name: corp-pixilock\n", "corp-pixilock"),
+    ("python", "conda-lock.yml", "package:\n- name: corp-condalock\n  manager: pip\n", "corp-condalock"),
+    ("python", "requirements/more/y.txt", "corp-below\n", "corp-below"),
+    ("python", "requirements/base.pip", "corp-pip\n", "corp-pip"),
     ("python", "environment.yml", "dependencies:\n  - pip:\n    - corp-conda\n", "corp-conda"),
     (
         "rust",
@@ -241,6 +251,16 @@ const FILES: [(&str, &str, &str, &str); 72] = [
     ("c", "conanfile.py", "class X:\n    requires = ('corppy/1.0',)\n", "corppy"),
     ("c", "conan.lock", r#"{"requires": ["corpconanlock/1.0#x"],}"#, "corpconanlock"),
     ("c", "vcpkg.json", r#"{"dependencies": ["corpbroken",]}"#, "corpbroken"),
+    ("c", "vcpkg/vcpkg.json", r#"{"dependencies": ["fmt"], "overrides": [{"name": "corp-override", "version": "1"}]}"#, "corp-override"),
+    ("c", "cmake/targets.cmake", "target_link_libraries(x PRIVATE\n  corp-target)\nFetchContent_Declare(own GIT_REPOSITORY git@host:acme/corp-repo.git)\n", "corp-target"),
+    ("c", "", "", "corp-repo"),
+    ("c", "subprojects/own.wrap", "[wrap-git]\nurl = git@host:acme/corp-wrapped.git\n[provide]\ncorp-provided = own_dep\nprogram_names = corp-program\n", "corp-provided"),
+    ("c", "", "", "corp-program"),
+    ("c", "", "", "corp-wrapped"),
+    ("c", "xmake.lua", "add_links(\"corp-link\")\nadd_syslinks('corp-syslink')\n", "corp-link"),
+    ("c", "", "", "corp-syslink"),
+    ("c", "app.pro", "CONFIG += link_pkgconfig\nPKGCONFIG += \\\n    corp-pkgconfig\\\n    other\n", "corp-pkgconfig"),
+    ("c", "common.pri", "LIBS += -lcorp-pri\n", "corp-pri"),
 ];
 
 /// A public registry gets no name that stands in a file of the project, whatever the form of the file.

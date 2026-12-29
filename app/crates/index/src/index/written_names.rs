@@ -7,10 +7,12 @@ const MARKS: [char; 3] = ['-', '_', '.'];
 
 /// The endings of archives, packages and compiled files.
 const FILES: &[&str] = &[
-    "7z", "aar", "asc", "br", "bz2", "conda", "crate", "deb", "dll", "dylib", "ear", "egg", "exe", "gem", "git", "gz", "jar", "json", "lib", "lock", "lz4", "md5", "module", "msi",
-    "nupkg", "nuspec", "phar", "pom", "rock", "rockspec", "rpm", "sha1", "sha256", "sha512", "sig", "snupkg", "so", "tar", "tbz", "tgz", "toml", "txz", "war", "whl", "xml", "xz",
-    "yaml", "yml", "z", "zip", "zst",
+    "7z", "a", "aar", "asc", "br", "bz2", "conda", "crate", "deb", "dll", "dylib", "ear", "egg", "exe", "gem", "git", "gz", "jar", "json", "lib", "lock", "lz4", "md5", "module",
+    "msi", "nupkg", "nuspec", "phar", "pom", "rock", "rockspec", "rpm", "sha1", "sha256", "sha512", "sig", "snupkg", "so", "tar", "tbz", "tgz", "toml", "txz", "war", "whl", "xml",
+    "xz", "yaml", "yml", "z", "zip", "zst",
 ];
+/// What a linker and its files write in front of the name of a library, as in `-lname` and `libname.so`.
+const LINKED: [&str; 2] = ["-l", "lib"];
 /// The endings of files with code.
 const CODE: &[&str] = &["cjs", "cs", "css", "go", "h", "hpp", "java", "js", "jsx", "kt", "lua", "mjs", "php", "py", "rb", "rs", "ts", "tsx"];
 /// A word that names a release and no library.
@@ -101,6 +103,9 @@ pub(super) fn bare(name: &str) -> Vec<&str> {
             found.push(short);
         }
     }
+    // `libname.so` is the file of the library `name`. A name of two letters would be in each text.
+    let of_files: Vec<&str> = found.iter().filter_map(|name| name.strip_prefix("lib")).filter(|name| name.len() > 2).collect();
+    found.extend(of_files);
     found
 }
 
@@ -117,6 +122,22 @@ fn without_extras(name: &str, mut is_sure: bool) -> &str {
         rest = rest.get(..at).unwrap_or_default();
     }
     rest
+}
+
+/// True if a name can start after the folded text `before`.
+pub(super) fn starts_after(before: &str) -> bool {
+    is_free(before) || LINKED.iter().any(|linked| before.strip_suffix(linked).is_some_and(is_free))
+}
+
+fn is_free(before: &str) -> bool {
+    let is_part = |c: char| c.is_ascii_alphanumeric();
+    let mut last = before.chars().rev();
+    match (last.next(), last.next()) {
+        (Some('-'), before) => !before.is_some_and(is_part),
+        // The scope of a package is no name of a package.
+        (Some('@'), before) => before.is_some_and(is_part),
+        (last, _) => !last.is_some_and(is_part),
+    }
 }
 
 /// True if a name can end before `after`, a part of a folded text: another name does not go on there.

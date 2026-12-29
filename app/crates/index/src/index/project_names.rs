@@ -10,7 +10,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 
 use super::build_files::all_build_files;
 use super::provider::BuildFiles;
-use super::written_names::{bare, ends_before, fold, joined, unescaped};
+use super::written_names::{bare, ends_before, fold, joined, starts_after, unescaped};
 
 /// The folder or the file by which git knows a work tree.
 const GIT: &str = ".git";
@@ -244,17 +244,9 @@ fn mark_free(name: &str) -> String {
 
 /// What follows each place where the word stands alone in a folded text.
 fn ends<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> {
-    let is_part = |c: char| c.is_ascii_alphanumeric();
     text.match_indices(word).filter_map(move |(at, _)| {
         let (before, after) = (text.get(..at)?, text.get(at + word.len()..)?);
-        let mut last = before.chars().rev();
-        let starts = match (last.next(), last.next()) {
-            (Some('-'), before) => !before.is_some_and(is_part),
-            // The scope of a package is no name of a package.
-            (Some('@'), before) => before.is_some_and(is_part),
-            (last, _) => !last.is_some_and(is_part),
-        };
-        (starts && ends_before(after)).then_some(after)
+        (starts_after(before) && ends_before(after)).then_some(after)
     })
 }
 
@@ -319,12 +311,16 @@ mod tests {
             ("\"@acme/secret\": \"1\"", "@acme/secret-1.0.0.tgz"),
             ("https://host.example/acme-secret-latest.tgz", "acme-secret"),
             ("https://host.example/@acme/secret-next.tgz", "@acme/secret"),
+            ("LIBS += -lacme-secret", "acme-secret"),
+            ("target_link_libraries(x /opt/libacme-secret.a)", "acme-secret"),
+            ("add_links('x', 'acme-secret')", "libacme-secret.so.1"),
         ] {
             assert!(is_in(text, name), "{name} in {text}");
         }
         for (text, name) in [
             ("\"react-dom\": \"18\"", "react"),
             ("\"preact\": \"18\"", "react"),
+            ("\"mylibreact\": \"18\"", "react"),
             ("\"@acme/react\": \"18\"", "@types/react"),
             ("\"@react/core\": \"18\"", "react"),
             ("golang.org/x/net v0.1.0", "golang.org/x/text/language"),

@@ -239,6 +239,11 @@ impl Provider for Node {
             ".npmrc",
             ".yarnrc.yml",
             "bower.json",
+            "package.yaml",
+            "package.json5",
+            "deno.json",
+            "deno.jsonc",
+            "deno.lock",
             installs::PATCHES,
         ]
     }

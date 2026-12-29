@@ -100,8 +100,7 @@ const PIPFILE: &str = "Pipfile";
 
 /// The lists of requirements in the form of pip, by the names that projects give them: `requirements-dev.txt`,
 /// `test-requirements.in` or `requirements/old/base.pip`. [`is_requirements`] knows the same files.
-const REQUIREMENTS: [&str; 6] =
-    ["*requirements*.txt", "*requirements*.in", "*requirements*.pip", "requirements/**/*.txt", "requirements/**/*.in", "requirements/**/*.pip"];
+const REQUIREMENTS: [&str; 6] = ["*requirements*.txt", "*requirements*.in", "*requirements*.pip", "requirements/**/*.txt", "requirements/**/*.in", "requirements/**/*.pip"];
 
 fn is_requirements(tree: &Path, file: &Path) -> bool {
     let below = file.strip_prefix(tree).unwrap_or(file);
@@ -368,6 +367,10 @@ impl Provider for Python {
             "hatch.toml",
             "tox.ini",
             "noxfile.py",
+            "pixi.toml",
+            "pixi.lock",
+            "*conda-lock.yml",
+            "*conda-lock.yaml",
             "environment*.yml",
             "environment*.yaml",
         ]

@@ -83,7 +83,7 @@ The standard library of Ruby comes in two parts:
 
 C and C++ have no registry and no lock file that all projects share. So the `c` provider reads what a build leaves behind.
 
-A project counts as C or C++ if it has code in one of the two languages and a build file of CMake, Meson, Conan, vcpkg, autotools, xmake or premake, or the compile database `compile_commands.json`. A `Makefile`, an `SConstruct` and a project file of qmake count only if they name a C or C++ file or a C compiler, because other languages use such files too. Bazel is not supported. See [Bazel](#bazel).
+A project counts as C or C++ if it has code in one of the two languages and a build file of CMake, Meson, Conan, vcpkg, autotools, xmake or premake, or the compile database `compile_commands.json`. Other languages also use Make, SCons and qmake. So a build file of these tools counts only if it builds C or C++ code. For Make, a command must start a compiler, or a rule must need an object or a program that Make builds from a C or C++ file. A command that only removes or formats such files does not count. The provider reads the build file and runs nothing for this. Bazel is not supported. See [Bazel](#bazel).
 
 The provider gives these libraries:
 

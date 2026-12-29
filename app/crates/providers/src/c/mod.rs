@@ -19,6 +19,7 @@ mod mentions;
 mod names;
 mod packages;
 mod pkgconfig;
+mod proof;
 mod sources;
 mod standard;
 mod system;
@@ -29,10 +30,8 @@ mod xmake;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
-use regex::Regex;
 
 use self::build::Facts;
 use self::compiler::{Invocation, Search};
@@ -54,9 +53,7 @@ const STATES: [&str; 2] = [database::NAME, cmake::CACHE];
 /// Sources lie deeper than the build files that name them.
 const SOURCE_DEPTH: usize = 8;
 
-/// The build files of tools that also build other languages. One counts only if it names C or C++ code.
-const SHARED: [&str; 5] = ["Makefile", "makefile", "GNUmakefile", "SConstruct", "*.pro"];
-const BUILD_FILES: [&str; 22] = [
+const BUILD_FILES: [&str; 25] = [
     "CMakeLists.txt",
     "*.cmake",
     "meson.build",
@@ -73,19 +70,16 @@ const BUILD_FILES: [&str; 22] = [
     "Makefile.am",
     xmake::FILE,
     "premake5.lua",
-    SHARED[0],
-    SHARED[1],
-    SHARED[2],
-    SHARED[3],
-    SHARED[4],
+    proof::SHARED[0],
+    proof::SHARED[1],
+    proof::SHARED[2],
+    proof::SHARED[3],
+    proof::SHARED[4],
+    proof::SHARED[5],
+    proof::SHARED[6],
+    proof::SHARED[7],
     database::NAME,
 ];
-
-/// True if the build file is one of C or C++.
-fn is_of_c(path: &Path) -> bool {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.(c|cc|cpp|cxx|o)\b|\$[({]?(CC|CXX|CFLAGS|CXXFLAGS)\b").expect("the pattern is valid"));
-    !has_name(&SHARED, &files::name(path)) || files::text(path).is_ok_and(|text| CODE.is_match(&text))
-}
 
 fn is_build_file(name: &str) -> bool {
     has_name(&BUILD_FILES, name)
@@ -127,7 +121,8 @@ impl Project {
         let has_build_file = |folder: &Path| found.iter().any(|path| path.parent() == Some(folder) && !STATES.contains(&files::name(path).as_str()));
         foreign.extend(databases.iter().filter_map(|path| path.parent()).filter(|folder| *folder != tree && !has_build_file(folder)).map(Path::to_path_buf));
         let is_own = |path: &PathBuf| !foreign.iter().any(|folder| path.starts_with(folder));
-        let build_files: Vec<PathBuf> = found.iter().filter(|path| is_own(path) && !STATES.contains(&files::name(path).as_str()) && is_of_c(path)).cloned().collect();
+        let written = found.iter().filter(|path| is_own(path) && !STATES.contains(&files::name(path).as_str()));
+        let build_files = proof::of_c(written.cloned().collect())?;
         if build_files.is_empty() && databases.is_empty() {
             return Ok(None);
         }
@@ -293,7 +288,7 @@ impl Provider for C {
     }
 
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
-        let from = files::of_project(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) && !has_name(&SHARED, name) && name != database::NAME)?;
+        let from = files::of_project(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) && !has_name(&proof::SHARED, name) && name != database::NAME)?;
         Ok(reads::named(tree, &from, &reads::anywhere, &reads::is_data))
     }
 

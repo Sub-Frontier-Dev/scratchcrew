@@ -2,6 +2,7 @@
 //! version for all repositories, and a build tool also takes an archive that a build of this computer
 //! made: from the local repository of Maven, from a folder of the project, or as a snapshot.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -339,6 +340,9 @@ fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_
         other.file("gradle.properties", "x=1\n");
         other.file("pom.xml", &PROJECT.replace("<version>1<", "<version>2<"));
         assert_eq!(missing(&list(&other, false)).iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>(), ["the build did not run"], "{tool}: other build files");
+        let calls = std::fs::read_to_string(bed.home.join("runs")).unwrap();
+        let once: BTreeSet<&str> = calls.lines().collect();
+        assert_eq!(once.len(), calls.lines().count(), "{tool}: a build without an answer runs again only without the silent server: {calls}");
         let before = runs();
         list(&tree, true);
         assert_eq!(runs(), before, "{tool}: the same build does not run again by itself");

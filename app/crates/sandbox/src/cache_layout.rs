@@ -26,6 +26,9 @@ impl Copy {
     }
 }
 
+/// The folder of a provider, below the shared one, with the downloads of each package server.
+pub const SERVERS: &str = "servers";
+
 fn folder_id(folder: &Path) -> u64 {
     scratchcrew_base::paths::hash(folder.as_os_str().as_encoded_bytes())
 }
@@ -83,6 +86,15 @@ impl Layout {
     /// The download caches of the providers.
     pub fn shared(&self) -> PathBuf {
         self.root.join("shared")
+    }
+
+    /// The folders of downloads beside `SERVERS`. An earlier version kept them without the server that gave them, so no
+    /// call reads them.
+    pub fn downloads_of_no_server(&self) -> Vec<PathBuf> {
+        let folders = |of: &Path| std::fs::read_dir(of).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir())).map(|e| e.path());
+        let mut found: Vec<PathBuf> = folders(&self.shared()).flat_map(|provider| folders(&provider)).filter(|folder| !folder.ends_with(SERVERS)).collect();
+        found.sort();
+        found
     }
 
     fn folder(&self, copy: Copy) -> PathBuf {

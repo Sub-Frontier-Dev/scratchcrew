@@ -271,7 +271,7 @@ The code of such a package goes only into the index. It does not go into the cac
 
 These variables set the registries. A value of `SCRATCHCREW_MAVEN_REPOSITORIES` replaces the whole list. Put spaces between the addresses. A `file://` address works too.
 
-A server that you name here can have private packages. So a package from it does not count as public, and its name does not go to a service such as [context7](code-index.md#context7). If your servers are copies of the public registries, set `SCRATCHCREW_REGISTRIES_ARE_PUBLIC=1`.
+A server that you name here can have private packages. So a package from it does not count as public, its version gets a mark of its content, and its name does not go to a service such as [context7](code-index.md#context7). scratchcrew keeps the downloads of each server apart. If your servers are copies of the public registries, set `SCRATCHCREW_REGISTRIES_ARE_PUBLIC=1`.
 
 | Variable | Default |
 |---|---|

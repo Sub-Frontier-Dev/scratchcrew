@@ -10,7 +10,6 @@ use scratchcrew_index::index::provider::without_mark;
 use serde::{Deserialize, Serialize};
 
 use super::Place;
-use super::registry::Address;
 
 /// The digits of a SHA-1, which Git uses. A commit or a checksum in hexadecimal digits has at least as many.
 const DIGITS: usize = 40;
@@ -36,11 +35,6 @@ impl Exact {
     /// The version of a release of the public registry, which is the same package everywhere.
     pub(crate) fn release(version: &str) -> Exact {
         Exact { public: true, ..Exact::plain(version) }
-    }
-
-    /// The version of a release that the package registry `server` gave.
-    pub(crate) fn served(version: &str, server: &Address) -> Exact {
-        Exact { public: server.is_public(), ..Exact::plain(version) }
     }
 
     /// A version that needs no mark, of a package whose source no file names, or of no package at all.
@@ -83,7 +77,8 @@ fn without_end(version: &str) -> &str {
     version.strip_suffix(SIGNATURES).unwrap_or(version)
 }
 
-fn mark_of(version: &str) -> Option<&str> {
+/// The mark of the content in a version. None for a version that needs none.
+pub(crate) fn mark_of(version: &str) -> Option<&str> {
     without_end(version).split_once('#').map(|(_, mark)| mark)
 }
 
@@ -145,7 +140,7 @@ mod tests {
     use super::*;
 
     fn place(is_private: bool) -> Place {
-        Place { tree: "/t".into(), state: "/s".into(), cache: "/c".into(), build_in: None, private: is_private.then(|| "a test".into()) }
+        Place { tree: "/t".into(), state: "/s".into(), cache: crate::downloads::Cache::at("/c".into()), build_in: None, private: is_private.then(|| "a test".into()) }
     }
 
     #[test]

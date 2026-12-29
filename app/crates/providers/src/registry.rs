@@ -70,7 +70,13 @@ impl Address {
 
     /// The address of a server that a variable names, which is public if `is_known` or if the user says so.
     pub(crate) fn public_if(self, is_known: impl Fn(&str) -> bool) -> Address {
-        Address { is_public: is_known(&self.url) || set(ARE_PUBLIC).is_some_and(|value| value == "1"), ..self }
+        let is_declared = set(ARE_PUBLIC).is_some_and(|value| value == "1");
+        self.public_only_if(|url| is_known(url) || is_declared)
+    }
+
+    /// For an address that the word of the user does not reach.
+    pub(crate) fn public_only_if(self, is_known: impl Fn(&str) -> bool) -> Address {
+        Address { is_public: is_known(&self.url), ..self }
     }
 
     /// True if the server is a public registry, so each package that it has is public.
@@ -85,6 +91,17 @@ impl Address {
     /// The address of a file below this one.
     pub fn at(&self, path: impl std::fmt::Display) -> Address {
         Address { url: format!("{}/{path}", self.url), ..*self }
+    }
+
+    /// What tells this server from another one. Two users of a server get the same files, so it holds no login.
+    pub(crate) fn identity(&self) -> String {
+        let mut url = self.url.clone();
+        if let Ok(mut parsed) = url::Url::parse(&self.url)
+            && parsed.set_username("").and_then(|()| parsed.set_password(None)).is_ok()
+        {
+            url = parsed.to_string();
+        }
+        url.trim_end_matches('/').to_string()
     }
 
     /// What a rule says about the whole address.
@@ -190,9 +207,10 @@ pub(crate) fn kept_list(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_default()
 }
 
-/// Save an address as `path`, once. False if the registry has no such file.
+/// Save an address as `path`, once. False if the registry has no such file. A file from before stays only if it has the
+/// `checksum`.
 pub(crate) fn download(url: &Address, path: &Path, checksum: Option<&Checksum>) -> Result<bool> {
-    if path.is_file() {
+    if path.is_file() && checksum.is_none_or(|checksum| std::fs::read(path).is_ok_and(|body| checksum.fits(&body))) {
         return Ok(true);
     }
     let Some(body) = get(url)? else { return Ok(false) };

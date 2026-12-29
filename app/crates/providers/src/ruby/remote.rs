@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use scratchcrew_index::index::provider::Origin;
 
+use super::super::downloads::Shelf;
+use super::super::exact::{Exact, has_content, released};
 use super::super::registry::{self, Address, Checksum};
 use super::super::{Place, files, origin};
 use super::is_part;
@@ -54,7 +56,7 @@ impl Published {
     }
 
     fn place(at: &Place) -> PathBuf {
-        at.cache.join(if server().is_public() { "rubygems/names" } else { "rubygems/names-of-another-server" })
+        shelf(at).file("names")
     }
 
     /// True if the server is a public registry and has the gem.
@@ -72,10 +74,21 @@ impl Published {
     }
 }
 
-/// Where the files of a gem lie that a server gave, and beside them what the server said about it.
-pub(super) fn place(at: &Place, name: &str, version: &str) -> (PathBuf, PathBuf) {
-    let folder = at.cache.join("gems").join(name);
-    (folder.join(version), folder.join(format!("{version}.json")))
+fn shelf(at: &Place) -> Shelf {
+    Shelf::of(&at.cache, "rubygems", &server())
+}
+
+/// What the server said about a gem whose files an earlier call got, with the version and the folder of the files.
+fn known(at: &Place, name: &str, version: &str) -> Option<(Release, Exact, PathBuf)> {
+    let shelf = shelf(at);
+    let release: Release = serde_json::from_str(&files::text(&shelf.file(&about(name, released(version)))).ok()?).ok()?;
+    let exact = shelf.exact(released(version), release.sha.as_deref()?);
+    let files = shelf.place(name, &exact.version);
+    (has_content(version, &exact.version) && files.is_dir()).then_some((release, exact, files))
+}
+
+fn about(name: &str, version: &str) -> String {
+    format!("{name}@{version}.json")
 }
 
 /// The gem server of the calls that download.
@@ -83,16 +96,15 @@ pub(super) fn server() -> Address {
     Address::of_registry("SCRATCHCREW_RUBYGEMS_URL", PUBLIC)
 }
 
-/// The folder of a gem that an earlier call got.
-pub(super) fn held(at: &Place, name: &str, version: &str) -> Option<PathBuf> {
-    let (files, about) = place(at, name, version);
-    (files.is_dir() && about.is_file()).then_some(files)
+/// The version and the folder of a gem that an earlier call got.
+pub(super) fn held(at: &Place, name: &str, version: &str) -> Option<(Exact, PathBuf)> {
+    known(at, name, version).map(|(_, exact, files)| (exact, files))
 }
 
 /// The version and the folder of a gem from the gem server. None if the server has no such gem.
-pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Option<(String, PathBuf)>> {
-    if let Some((version, files)) = version.and_then(|version| Some((version, held(at, name, version)?))) {
-        return Ok(Some((version.to_string(), files)));
+pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Option<(Exact, PathBuf)>> {
+    if let Some(held) = version.and_then(|version| held(at, name, version)) {
+        return Ok(Some(held));
     }
     let server = server();
     let Some(release) = ask(&server, name, version)? else { return Ok(None) };
@@ -102,15 +114,14 @@ pub(super) fn fetch(at: &Place, name: &str, version: Option<&str>) -> Result<Opt
     let sha = release.sha.clone().with_context(|| format!("{server} gives no checksum for {name} {}", release.version))?;
     let is_named = release.platform == "ruby" || release.version.contains('-');
     let full = if is_named { format!("{name}-{}", release.version) } else { format!("{name}-{}-{}", release.version, release.platform) };
-    let (target, about) = place(at, name, &release.version);
-    let gem = target.with_file_name(format!("{full}.gem"));
-    if !registry::download(&server.at(format!("gems/{full}.gem")), &gem, Some(&Checksum::Sha256(sha)))? {
-        bail!("{server} has no file of {name} {}", release.version);
-    }
-    let files = unpack_gem(&gem, &target)?;
+    let shelf = shelf(at);
+    let exact = shelf.exact(&release.version, &sha);
+    let gem = shelf.get(&server.at(format!("gems/{full}.gem")), &format!("{full}.gem"), Some(&Checksum::Sha256(sha)))?;
+    let gem = gem.with_context(|| format!("{server} has no file of {name} {}", release.version))?;
+    let files = unpack_gem(&gem.file, &shelf.place(name, &exact.version))?;
     let text = serde_json::to_string(&release).context("cannot write what the gem server said")?;
-    std::fs::write(&about, text).with_context(|| format!("cannot write {}", about.display()))?;
-    Ok(Some((release.version, files)))
+    registry::keep(text.as_bytes(), &shelf.file(&about(name, &release.version)))?;
+    Ok(Some((exact, files)))
 }
 
 /// Unpacks the files of a downloaded gem into `target`, and removes the download.
@@ -131,8 +142,7 @@ pub(super) fn unpack_gem(gem: &Path, target: &Path) -> Result<PathBuf> {
 
 /// The origin of a gem that [`fetch`] got.
 pub(super) fn origin(at: &Place, name: &str, version: &str) -> Option<Origin> {
-    let (_, about) = place(at, name, version);
-    let release: Release = serde_json::from_str(&files::text(&about).ok()?).ok()?;
+    let (release, ..) = known(at, name, version)?;
     Some(origin::of(release.source_code_uri.as_deref(), [release.documentation_uri.as_deref(), release.homepage_uri.as_deref()]))
 }
 

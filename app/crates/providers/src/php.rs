@@ -12,6 +12,7 @@ use scratchcrew_sandbox::sandbox::absolute;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
+use super::downloads::Shelf;
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
@@ -360,15 +361,9 @@ fn projects(tree: &Path) -> Result<Vec<Project>> {
     Ok(found)
 }
 
-/// The place of the unpacked archive of a package. The address of an archive names its commit, so two
-/// sources of one version have two places.
-fn unpacked(at: &Place, package: &Package, archive: &Code) -> PathBuf {
-    let version: String = package.version.chars().map(|c| if c.is_ascii_alphanumeric() || "._".contains(c) { c } else { '-' }).collect();
-    at.cache.join("packages").join(format!("{}@{version}-{}", package.name.replace('/', "+"), mark(&hash(&archive.url))))
-}
-
-fn unpack(archive: &Path, folder: &Path) -> Result<PathBuf> {
-    registry::unpack(archive, folder, archive::tops(archive)?, registry::LARGEST_SOURCE)
+/// A version as a part of the name of a folder.
+fn as_part(version: &str) -> String {
+    version.chars().map(|c| if c.is_ascii_alphanumeric() || "._".contains(c) { c } else { '-' }).collect()
 }
 
 /// The sources of a package of Packagist without a vendor folder: an archive that this provider or Composer
@@ -376,12 +371,14 @@ fn unpack(archive: &Path, folder: &Path) -> Result<PathBuf> {
 /// the same everywhere counts.
 fn downloaded(at: &Place, package: &Package) -> Result<Option<PathBuf>> {
     let Some(dist) = package.dist.as_ref().filter(|dist| dist.kind == "zip" && is_public_site(&dist.url)) else { return Ok(None) };
-    let folder = unpacked(at, package, dist);
+    // The address of the archive names its commit, so two sources of one version have two places.
+    let folder = Shelf::named(&at.cache, "composer", &dist.url).place(&package.name, &as_part(&package.version));
     if folder.is_dir() {
         return Ok(Some(folder));
     }
     let Some(archive) = archive::kept(&package.name, &dist.kind, &dist.url)? else { return Ok(None) };
-    Ok(unpack(&archive, &folder).inspect_err(|e| eprintln!("the archive of {} in the cache of Composer is not read: {e:#}", package.name)).ok())
+    let unpacked = archive::tops(&archive).and_then(|tops| registry::unpack(&archive, &folder, tops, registry::LARGEST_SOURCE));
+    Ok(unpacked.inspect_err(|e| eprintln!("the archive of {} in the cache of Composer is not read: {e:#}", package.name)).ok())
 }
 
 fn bare(name: &str, version: &str) -> Library {
@@ -444,12 +441,8 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(Exact, PathBuf)>> {
             return Ok(Some((package.exact(&at.tree), folder)));
         }
     }
-    // Only releases of Packagist lie here, each in a folder with the name of its version. The folder of an
-    // unpack that is not finished starts with a dot, so its name is not `safe`.
-    let own = at.cache.join("stubs");
-    let kept = files::entries(&own, safe).into_iter().filter(|folder| folder.is_dir());
-    if let Some(newest) = kept.max_by_key(|folder| numbers(&files::name(folder))) {
-        return Ok(Some((Exact::release(&files::name(&newest)), newest)));
+    if let Some(newest) = shelf(at).held(STUBS).into_iter().max_by_key(|(exact, _)| numbers(released(&exact.version))) {
+        return Ok(Some(newest));
     }
     if at.build_in.is_none() {
         return Ok(None);
@@ -459,7 +452,7 @@ fn stubs(at: &Place, projects: &[Project]) -> Result<Option<(Exact, PathBuf)>> {
     if !safe(&newest.version) {
         bail!("Packagist gives {STUBS} a strange version: {}", newest.version);
     }
-    Ok(Some((Exact::release(&newest.version), download(newest, &own.join(&newest.version))?)))
+    download(at, newest, STUBS).map(Some)
 }
 
 /// The entry of what comes with PHP and its extensions. Its version names the PHP of the project and the
@@ -481,8 +474,16 @@ fn standard(at: &Place, projects: &[Project]) -> Library {
     }
 }
 
+fn server() -> Address {
+    Address::of_registry("SCRATCHCREW_PACKAGIST_URL", "https://repo.packagist.org")
+}
+
+fn shelf(at: &Place) -> Shelf {
+    Shelf::of(&at.cache, "packagist", &server())
+}
+
 fn release_list(name: &str) -> Address {
-    Address::of_registry("SCRATCHCREW_PACKAGIST_URL", "https://repo.packagist.org").at(format!("p2/{name}.json"))
+    server().at(format!("p2/{name}.json"))
 }
 
 /// All tagged releases of a package. None if Packagist does not have it.
@@ -543,17 +544,15 @@ fn from_server(projects: &[Project], tree: &Path, name: &str, version: Option<&s
     Ok(Some(Library { fetch: Some(key.text()?), ..library(release, release.exact(tree)) }))
 }
 
-/// The archive of a release of Packagist, unpacked into `folder`.
-fn download(release: &Package, folder: &Path) -> Result<PathBuf> {
+/// The archive of a release of Packagist, unpacked under the name `place`.
+fn download(at: &Place, release: &Package, place: &str) -> Result<(Exact, PathBuf)> {
     let (name, version) = (&release.name, &release.version);
     let dist = zip_of(release)?;
-    let archive = folder.with_file_name(format!("{}.zip", files::name(folder)));
+    let archive = format!("{}@{}.zip", place.replace('/', "+"), as_part(version));
     let checksum = dist.shasum.clone().filter(|sum| !sum.is_empty()).map(Checksum::Sha1);
     let url = Address::new(&dist.url);
-    if !registry::download(&url, &archive, checksum.as_ref())? {
-        bail!("there is no archive of {name} {version}: {url}");
-    }
-    unpack(&archive, folder)
+    let archive = shelf(at).get(&url, &archive, checksum.as_ref())?.with_context(|| format!("there is no archive of {name} {version}: {url}"))?;
+    archive.unpack(place, version, archive::tops(&archive.file)?, registry::LARGEST_SOURCE)
 }
 
 fn zip_of(release: &Package) -> Result<&Code> {
@@ -727,7 +726,10 @@ impl Provider for Php {
         if !safe(&release.version) {
             bail!("Packagist gives {name} a strange version: {}", release.version);
         }
-        Ok(Some(Library { source: Some(download(release, &unpacked(at, release, zip_of(release)?))?), ..library(release, Exact::served(&release.version, &release_list(&name))) }))
+        // Packagist follows a tag that moves, and then the version has another commit, which the address names.
+        let place = format!("{name}-{}", mark(&hash(&zip_of(release)?.url)));
+        let (exact, folder) = download(at, release, &place)?;
+        Ok(Some(Library { source: Some(folder), ..library(release, exact) }))
     }
 }
 

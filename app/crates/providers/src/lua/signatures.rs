@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::files;
 use super::project::Runtime;
+use crate::downloads::{Cache, Shelf};
 use crate::registry::{self, Address, Checksum};
 
 const RELEASE: &str = "3.19.4";
@@ -25,18 +26,18 @@ pub(super) struct Key {
     runtime: Runtime,
 }
 
-fn unpacked(cache: &Path) -> PathBuf {
-    cache.join("luals").join(RELEASE)
+pub(super) fn unpacked(cache: &Cache) -> PathBuf {
+    Shelf::named(cache, "luals", SITE).file(RELEASE)
 }
 
 /// The key for the signatures of a version of Lua. None if the templates are not in the cache.
-pub(super) fn key(cache: &Path, runtime: &Runtime) -> Option<Key> {
+pub(super) fn key(cache: &Cache, runtime: &Runtime) -> Option<Key> {
     let templates = unpacked(cache).join("meta/template");
     templates.is_dir().then(|| Key { templates, runtime: runtime.clone() })
 }
 
 /// Gets the templates into the cache.
-pub(super) fn download(cache: &Path) -> Result<()> {
+pub(super) fn download(cache: &Cache) -> Result<()> {
     let folder = unpacked(cache);
     let archive = folder.with_file_name(ARCHIVE);
     let url = Address::new(SITE).at(format!("{RELEASE}/{ARCHIVE}"));

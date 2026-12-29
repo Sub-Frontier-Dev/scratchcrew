@@ -16,6 +16,7 @@ mod build_image;
 mod c;
 mod content;
 mod dotnet;
+mod downloads;
 mod edited;
 mod exact;
 mod files;
@@ -44,6 +45,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use downloads::Cache;
 
 use owners::Owners;
 use scratchcrew_index::index::project_names::{HELP, Texts};
@@ -229,7 +231,7 @@ struct Place {
     /// Results of this repository, which all its work trees share.
     state: PathBuf,
     /// Results that all repositories share.
-    cache: PathBuf,
+    cache: Cache,
     /// The build tool may run in this folder.
     build_in: Option<PathBuf>,
     /// Why no public registry may learn the name of the library that the call is about, if it is one of the
@@ -243,7 +245,7 @@ impl Place {
         Ok(Place {
             tree: Path::new(tree).canonicalize().with_context(|| format!("cannot open the folder {tree}"))?,
             state: folder("SCRATCHCREW_STATE")?,
-            cache: folder("SCRATCHCREW_CACHE")?,
+            cache: Cache::at(folder("SCRATCHCREW_CACHE")?),
             build_in: set("SCRATCHCREW_BUILD_IN").map(PathBuf::from),
             private: None,
         })

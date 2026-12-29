@@ -10,6 +10,7 @@ use regex::Regex;
 
 use super::build::Coordinate;
 use super::{Tool, build_files, safe};
+use crate::downloads::{Cache, Shelf};
 use crate::registry::Address;
 use crate::{Place, exact, files, origin, registry, set, tool, xml};
 use scratchcrew_index::index::provider::Origin;
@@ -92,7 +93,7 @@ pub(crate) struct Repositories {
     urls: Vec<Address>,
     /// Those of the project itself, which a private library can come from.
     own: Vec<Address>,
-    cache: PathBuf,
+    cache: Cache,
     problems: Vec<String>,
     memory: Option<Memory>,
     is_private: bool,
@@ -132,7 +133,6 @@ impl Repositories {
     /// Maven Central, the repositories that the build files name, then those of Google (Android) and of
     /// the Gradle plugins.
     pub(crate) fn of(at: &Place) -> Result<Repositories> {
-        let cache = at.cache.join("maven");
         let (urls, own) = match set("SCRATCHCREW_MAVEN_REPOSITORIES") {
             // Nothing says which of these are public.
             Some(list) => (list.split_whitespace().map(|url| Address::new(url).public_if(is_public_repository)).collect(), Vec::new()),
@@ -142,6 +142,7 @@ impl Repositories {
                 let mut urls: Vec<Address> = Vec::new();
                 let of_project = texts.iter().flat_map(|text| named(text)).map(|url| Address::of_project(&url));
                 for url in std::iter::once(Address::new(CENTRAL)).chain(of_project).chain([GOOGLE, PLUGINS].map(Address::new)) {
+                    let url = url.public_only_if(is_public_repository);
                     if !urls.iter().any(|known| known.is_same(&url)) {
                         urls.push(url);
                     }
@@ -150,7 +151,7 @@ impl Repositories {
                 (urls, own)
             }
         };
-        Ok(Repositories { urls, own, cache, problems: Vec::new(), memory: None, is_private: at.is_private() })
+        Ok(Repositories { urls, own, cache: at.cache.clone(), problems: Vec::new(), memory: None, is_private: at.is_private() })
     }
 
     /// For a library that is public or not. No public repository learns the name of a private one.
@@ -173,7 +174,7 @@ impl Repositories {
     }
 
     fn absent_file(&self) -> PathBuf {
-        self.cache.with_file_name("maven-absent.json")
+        self.cache.absent_in_maven()
     }
 
     /// Keeps the absent files for the next call of `remembering`.
@@ -187,18 +188,13 @@ impl Repositories {
         std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))
     }
 
-    /// The folder for the files of one repository. Another repository than a public one can have other files under the
-    /// same coordinate.
     fn store_of(&self, url: &Address) -> PathBuf {
-        if url.is_public() || url.is(is_public_repository) {
-            return self.cache.clone();
-        }
-        self.cache.with_file_name("maven-of-others").join(exact::hash(&url.to_string()))
+        Shelf::of(&self.cache, "maven", url).file("")
     }
 
     /// True for a file that a public repository gave.
     pub(crate) fn gave_publicly(&self, file: &Path) -> bool {
-        file.starts_with(&self.cache)
+        self.urls.iter().any(|url| url.is_public() && file.starts_with(self.store_of(url)))
     }
 
     /// One file of a library, from the first repository that has it, into the cache.

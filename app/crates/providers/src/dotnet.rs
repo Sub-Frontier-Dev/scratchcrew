@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::downloads::Shelf;
 use super::exact::{Exact, may_ask_registry, released};
 use super::last_build::{self, Named};
 use super::registry::Address;
@@ -402,32 +403,32 @@ struct Versions {
 /// From nuget.org, during a build, or from the cache of an earlier one. The packs are NuGet packages
 /// like any other.
 fn downloaded_pack(pack: &str, framework: &str, at: &Place) -> Result<Option<Reference>> {
-    let (lower, cache) = (pack.to_lowercase(), at.cache.join("nuget"));
-    let start = format!("{lower}.{framework}.");
-    let mut found: Vec<PathBuf> = files::entries(&cache, |n| n.starts_with(&start)).into_iter().filter(|p| p.is_dir()).collect();
-    found.sort_by_key(|f| std::cmp::Reverse(numbers(&files::name(f))));
+    let (lower, start) = (pack.to_lowercase(), format!("{framework}."));
+    let mut found: Vec<(Exact, PathBuf)> = shelf(at).held(&lower).into_iter().filter(|(exact, _)| exact.version.starts_with(&start)).collect();
+    found.sort_by_key(|(exact, _)| std::cmp::Reverse(numbers(released(&exact.version))));
     if found.is_empty() && at.build_in.is_some() {
         let Versions { versions } = registry::json(&nuget_org().at(format!("{lower}/index.json")))?.with_context(|| format!("nuget.org has no package {pack}"))?;
-        let newest = versions.into_iter().rfind(|v| v.starts_with(&format!("{framework}.")) && safe(v) && !v.contains('-'));
+        let newest = versions.into_iter().rfind(|v| v.starts_with(&start) && safe(v) && !v.contains('-'));
         if let Some(version) = newest {
-            found.extend(package(&lower, &version, &cache)?);
+            found.extend(package(&lower, &version, at)?);
         }
     }
-    let of = |folder: &PathBuf| Reference {
-        version: files::name(folder).get(lower.len() + 1..).unwrap_or_default().to_string(),
+    let of = |(exact, folder): &(Exact, PathBuf)| Reference {
+        version: exact.version.clone(),
         dlls: files::entries(&folder.join("ref").join(format!("net{framework}")), |n| n.ends_with(".dll")),
     };
     Ok(found.iter().map(of).find(|r| !r.dlls.is_empty()))
 }
 
-/// The unpacked folder of a package from nuget.org. None if it does not have the version.
-fn package(lower: &str, version: &str, cache: &Path) -> Result<Option<PathBuf>> {
-    let name = format!("{lower}.{version}");
-    let archive = cache.join(format!("{name}.nupkg"));
-    if !registry::download(&nuget_org().at(format!("{lower}/{version}/{name}.nupkg")), &archive, None)? {
-        return Ok(None);
-    }
-    registry::unpack(&archive, &cache.join(name), 0, registry::LARGEST).map(Some)
+fn shelf(at: &Place) -> Shelf {
+    Shelf::of(&at.cache, "nuget", &nuget_org())
+}
+
+/// The version and the unpacked folder of a package from nuget.org. None if it does not have the version.
+fn package(lower: &str, version: &str, at: &Place) -> Result<Option<(Exact, PathBuf)>> {
+    let name = format!("{lower}.{version}.nupkg");
+    let archive = shelf(at).get(&nuget_org().at(format!("{lower}/{version}/{name}")), &name, None)?;
+    archive.map(|archive| archive.unpack(lower, version, 0, registry::LARGEST)).transpose()
 }
 
 fn entry(ecosystem: &str, name: &str, version: &str) -> Library {
@@ -645,7 +646,7 @@ impl Provider for Dotnet {
         let (name, version) = (library.name.to_lowercase(), released(&library.version).to_lowercase());
         let package = place(&package_folders()?, &Path::new(&name).join(&version));
         // One from nuget.org lies in the cache of this provider.
-        let own = at.cache.join("nuget").join(format!("{name}.{version}"));
+        let own = shelf(at).place(&name, &library.version.to_lowercase());
         let folders = dll.iter().flat_map(|d| d.ancestors().skip(1).take(5)).chain(package.as_deref()).chain([own.as_path()]);
         let description = folders.into_iter().find_map(|f| files::entries(f, |n| n.ends_with(".nuspec")).into_iter().next());
         let text = description.map(|d| files::text(&d)).transpose()?.unwrap_or_default();
@@ -695,8 +696,8 @@ impl Provider for Dotnet {
             }
             None => {
                 may_ask_registry(at, name, asked)?;
-                let downloaded = package(&lower, &number, &at.cache.join("nuget"))?;
-                (downloaded.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?, Exact::served(&version, &nuget_org()))
+                let (exact, folder) = package(&lower, &number, at)?.with_context(|| format!("nuget.org has no package {name} {version}: {address}"))?;
+                (folder, exact)
             }
         };
         let entry = entry_of("nuget", name, &exact);

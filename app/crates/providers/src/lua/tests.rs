@@ -1,6 +1,7 @@
 //! The calls that read a project, on trees with the layout that LuaRocks writes.
 
 use super::*;
+use crate::downloads::Cache;
 use scratchcrew_testing::Folder;
 
 /// The provider on a computer without Lua code for all users.
@@ -14,7 +15,7 @@ fn install(at: &Folder, name: &str, version: &str, files: &str) {
 }
 
 fn place(at: &Folder) -> Place {
-    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: at.0.join(".cache"), build_in: None, private: None }
+    Place { tree: at.0.clone(), state: at.0.join(".state"), cache: Cache::at(at.0.join(".cache")), build_in: None, private: None }
 }
 
 fn list(at: &Folder) -> Vec<Library> {
@@ -235,8 +236,10 @@ fn the_signatures_of_the_standard_library_come_from_the_unpacked_templates() {
     at.file(".luarc.json", r#"{"runtime.version": "Lua 5.4"}"#);
     let without = list(&at);
     assert!(without[0].fetch.is_none() && without[0].download.as_deref().unwrap().contains("scratchcrew index --build"));
-    at.file(".cache/luals/3.19.4/meta/template/table.lua", "---#if VERSION >= 5.2 then\nfunction table.unpack(list) end\n---#end\n");
-    at.file(".cache/luals/3.19.4/meta/template/bit32.lua", "---#if VERSION ~= 5.2 then DISABLE() end\nbit32 = {}\n");
+    let templates = super::signatures::unpacked(&Cache::at(at.0.join(".cache"))).join("meta/template");
+    let template = |name: &str, text: &str| at.file(templates.strip_prefix(&at.0).unwrap().join(name).to_str().unwrap(), text);
+    template("table.lua", "---#if VERSION >= 5.2 then\nfunction table.unpack(list) end\n---#end\n");
+    template("bit32.lua", "---#if VERSION ~= 5.2 then DISABLE() end\nbit32 = {}\n");
     let target = at.0.join("out");
     std::fs::create_dir(&target).unwrap();
     ALONE.fetch(list(&at)[0].fetch.as_deref().unwrap(), &target).unwrap();

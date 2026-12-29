@@ -11,13 +11,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use toml::{Table, Value};
 
 use self::build::Seen;
 use self::installed::Package;
 use self::locks::{LOCKS, Project};
+use super::downloads::Shelf;
 use super::exact::{Exact, is_meant, may_ask_registry};
 use super::last_build::{self, Named};
 use super::registry::{self, Address, Checksum};
@@ -246,9 +247,12 @@ fn about(package: &str, version: Option<&str>) -> Result<(Address, Option<About>
     Ok((url, about))
 }
 
+fn server() -> Address {
+    Address::of_registry("SCRATCHCREW_PYPI_URL", "https://pypi.org")
+}
+
 fn page(package: &str, version: Option<&str>) -> Address {
-    let index = Address::of_registry("SCRATCHCREW_PYPI_URL", "https://pypi.org");
-    index.at(format!("pypi/{package}/{}json", version.map(|v| format!("{v}/")).unwrap_or_default()))
+    server().at(format!("pypi/{package}/{}json", version.map(|v| format!("{v}/")).unwrap_or_default()))
 }
 
 impl Info {
@@ -477,19 +481,17 @@ impl Provider for Python {
         };
         let version = about.info.version;
         let Some(offered) = chosen(&about.urls).filter(|_| safe(&version)) else { bail!("PyPI has no files for {package} {version}: {url}") };
-        let cache = at.cache.join("pypi");
-        let archive = cache.join(&offered.filename);
         let url = Address::new(&offered.url);
-        if !registry::download(&url, &archive, offered.digests.sha256.clone().map(Checksum::Sha256).as_ref())? {
-            bail!("PyPI has no archive of {package} {version}: {url}");
-        }
+        let checksum = offered.digests.sha256.clone().map(Checksum::Sha256);
+        let archive = Shelf::of(&at.cache, "pypi", &server()).get(&url, &offered.filename, checksum.as_ref())?;
+        let archive = archive.with_context(|| format!("PyPI has no archive of {package} {version}: {url}"))?;
         let name = plain(package);
-        let library = Library { exclude: strings(&["tests", "test"]), ..library(&name, &Exact::served(&version, &page(package, None))) };
+        let library = |exact: &Exact| Library { exclude: strings(&["tests", "test"]), ..library(&name, exact) };
         if offered.filename.ends_with(".whl") {
-            return Ok(Some(Library { names: wheel_modules(&archive)?, source: Some(archive), ..library }));
+            return Ok(Some(Library { names: wheel_modules(&archive.file)?, ..library(&archive.exact(&version)?) }).map(|found| Library { source: Some(archive.file), ..found }));
         }
-        let source = registry::unpack(&archive, &cache.join(format!("{name}-{version}")), 1, registry::LARGEST_SOURCE)?;
-        Ok(Some(Library { source: Some(source), ..library }))
+        let (exact, source) = archive.unpack(&name, &version, 1, registry::LARGEST_SOURCE)?;
+        Ok(Some(Library { source: Some(source), ..library(&exact) }))
     }
 }
 

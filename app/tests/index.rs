@@ -673,6 +673,8 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
 
     // A job that stopped left the copy of a library without its graph.
     cache.file("lib/lib-maven-g.h-1.0/B.java", "class B {}");
+    // An earlier version kept the downloads of a provider without their server.
+    let (old, current) = (cache.file("shared/node/npm/ms@2.1.3/index.js", ""), cache.file("shared/node/servers/npm-1/ms@2.1.3/index.js", ""));
     let dry = scratchcrew_index::index::clean::Wanted { unused: true, ..Default::default() };
     let said = indexer.clean(&dry, true).await.unwrap();
     let announced: Vec<String> = said.lines().filter_map(|l| l.strip_prefix("would remove ")).map(String::from).collect();
@@ -683,6 +685,7 @@ async fn clean_removes_unused_libraries_and_gone_trees_and_keeps_everything_else
     let said = indexer.clean(&dry, false).await.unwrap();
     assert_eq!(said.lines().filter_map(|l| l.strip_prefix("removed ")).collect::<Vec<_>>(), announced, "the preview names all that goes");
     assert!(!lib0.join("lib-maven-g.h-1.0").exists());
+    assert!(!old.exists() && current.exists() && announced.iter().any(|line| line.contains("shared/node/npm (")), "{announced:?}");
     assert!(said.contains("removed lib-maven-a.b-0.9 (no repository lists it") && said.contains("removed tree-gone (its folder is gone"), "{said}");
     assert!(!cache.0.join("lib/lib-maven-a.b-0.9").exists() && !cache.0.join("lib/lib-maven-a.b-0.9.done").exists());
     assert!(!cache.0.join("repos/2.json").exists(), "the catalog of the gone tree goes too");

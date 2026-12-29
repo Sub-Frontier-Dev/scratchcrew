@@ -71,7 +71,12 @@ fn dotnet_gets_the_reference_pack_of_an_older_framework_during_a_build() {
             .env("SCRATCHCREW_CACHE", cache.0.join("cache"))
             .env("SCRATCHCREW_STATE", cache.0.join("state"))
             .env_remove("SCRATCHCREW_BUILD_IN");
-        command.env("DOTNET_ROOT", &kit.0).env("SCRATCHCREW_ILSPY", &ilspy).env("SCRATCHCREW_DOTNET", &dotnet).env("SCRATCHCREW_NUGET_URL", feed.url());
+        command
+            .env("DOTNET_ROOT", &kit.0)
+            .env("SCRATCHCREW_ILSPY", &ilspy)
+            .env("SCRATCHCREW_DOTNET", &dotnet)
+            .env("SCRATCHCREW_NUGET_URL", feed.url())
+            .env("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", "1");
         if build {
             command.env("SCRATCHCREW_BUILD_IN", &tree.0);
         }

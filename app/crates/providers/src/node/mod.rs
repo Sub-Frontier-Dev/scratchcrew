@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
+use crate::downloads::Shelf;
 use crate::exact::{Exact, is_meant, may_ask_registry, released};
 use crate::registry::{self, Address, Checksum};
 use crate::{Owners, Place, Provider, add_unlisted, files, is_word, origin, strings};
@@ -398,20 +399,21 @@ impl Provider for Node {
         if !safe(&about.version) {
             bail!("the npm registry gives {name} a strange version: {}", about.version);
         }
-        let folder = at.cache.join("npm").join(format!("{flat}@{}", about.version));
-        let archive = folder.with_file_name(format!("{}.tgz", files::name(&folder)));
         let tarball = Address::new(&about.dist.tarball);
-        if !registry::download(&tarball, &archive, about.dist.checksum()?.as_ref())? {
-            bail!("the npm registry has no archive of {name}: {tarball}");
-        }
-        Ok(Some(library(name, Exact::served(&about.version, &url), &registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?)))
+        let archive = Shelf::of(&at.cache, "npm", &server()).get(&tarball, &format!("{flat}@{}.tgz", about.version), about.dist.checksum()?.as_ref())?;
+        let archive = archive.with_context(|| format!("the npm registry has no archive of {name}: {tarball}"))?;
+        let (exact, folder) = archive.unpack(name, &about.version, 1, registry::LARGEST_SOURCE)?;
+        Ok(Some(library(name, exact, &folder)))
     }
+}
+
+fn server() -> Address {
+    Address::of_registry("SCRATCHCREW_NPM_REGISTRY", "https://registry.npmjs.org")
 }
 
 /// Where the npm registry describes a version of a package.
 fn address(name: &str, version: &str) -> Address {
-    let registry = Address::of_registry("SCRATCHCREW_NPM_REGISTRY", "https://registry.npmjs.org");
-    registry.at(format!("{}/{version}", name.replace('/', "%2f")))
+    server().at(format!("{}/{version}", name.replace('/', "%2f")))
 }
 
 #[cfg(test)]

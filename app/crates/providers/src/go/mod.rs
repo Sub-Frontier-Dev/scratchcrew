@@ -18,7 +18,8 @@ use serde::Deserialize;
 use self::code::Code;
 use self::manifest::{Manifest, VENDORED};
 use self::modules::Modules;
-use super::exact::{may_ask_registry, released};
+use super::downloads::Shelf;
+use super::exact::{Exact, may_ask_registry, released};
 use super::registry::Address;
 use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, registry, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
@@ -118,7 +119,7 @@ const PUBLIC_PROXY: &str = "https://proxy.golang.org";
 fn proxy() -> Address {
     let list = set("GOPROXY").unwrap_or_default();
     let first = list.split([',', '|']).find(|p| ["https://", "http://", "file://"].iter().any(|s| p.starts_with(s)));
-    Address::new(first.unwrap_or(PUBLIC_PROXY))
+    Address::new(first.unwrap_or(PUBLIC_PROXY)).public_only_if(|url| url == PUBLIC_PROXY)
 }
 
 /// True if `module` is `path`, or `path` with a major version at its end, such as `/v2`.
@@ -154,24 +155,21 @@ fn summed(path: &str, sums: &[[String; 3]]) -> (String, Option<String>) {
 
 /// The folder of a module in the module cache, or in the copy of that cache below `at`, where it comes from
 /// the module proxy. None if the proxy does not have it.
-fn downloaded(at: &Place, sums: &[[String; 3]], module: &str, version: &str) -> Result<Option<PathBuf>> {
-    let (base, folder) = (proxy(), cached(module, version));
-    let installed = module_cache()?.join(&folder);
+fn downloaded(at: &Place, sums: &[[String; 3]], module: &str, version: &str) -> Result<Option<(Exact, PathBuf)>> {
+    let installed = module_cache()?.join(cached(module, version));
     if installed.is_dir() {
-        return Ok(Some(installed));
+        return Ok(Some((Exact::plain(version), installed)));
     }
-    let place = at.cache.join("modules").join(&folder);
-    let archive = place.with_file_name(format!("{}.zip", files::name(&place)));
-    if !registry::download(&base.at(format!("{}/@v/{}.zip", escape(module), escape(version))), &archive, None)? {
-        return Ok(None);
-    }
+    let base = proxy();
+    let url = base.at(format!("{}/@v/{}.zip", escape(module), escape(version)));
+    let Some(archive) = Shelf::of(&at.cache, "go", &base).get(&url, &format!("{}@{version}.zip", module.replace('/', "+")), None)? else { return Ok(None) };
     if let Some([_, _, expected]) = sums.iter().find(|[m, v, _]| *m == module && *v == version)
-        && hash1(&archive).with_context(|| format!("cannot read {}", archive.display()))? != *expected
+        && hash1(&archive.file).with_context(|| format!("cannot read {}", archive.file.display()))? != *expected
     {
-        std::fs::remove_file(&archive).with_context(|| format!("cannot remove {}", archive.display()))?;
+        std::fs::remove_file(&archive.file).with_context(|| format!("cannot remove {}", archive.file.display()))?;
         bail!("the zip of {module} {version} does not match go.sum of the project");
     }
-    registry::unpack(&archive, &place, module.split('/').count(), registry::LARGEST_SOURCE).map(Some)
+    archive.unpack(module, version, module.split('/').count(), registry::LARGEST_SOURCE).map(Some)
 }
 
 /// The modules that a path can mean, longest first. A package path names a module with a shorter
@@ -374,8 +372,8 @@ impl Provider for Go {
         let Some((module, version)) = found else {
             bail!("{}", format!("the module proxy {base} has no module for {path} {}", version.unwrap_or_default()).trim());
         };
-        let source = downloaded(at, &modules.sums, &module, &version)?.with_context(|| format!("the module proxy {base} has no zip of {module} {version}"))?;
-        Ok(Some(Library { source: Some(source), ..library(&module, &version) }))
+        let (exact, source) = downloaded(at, &modules.sums, &module, &version)?.with_context(|| format!("the module proxy {base} has no zip of {module} {version}"))?;
+        Ok(Some(Library { source: Some(source), public: exact.public, ..library(&module, &exact.version) }))
     }
 }
 

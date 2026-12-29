@@ -315,7 +315,7 @@ impl Indexer {
         self.docs.as_ref().map_or(Ok(false), |docs| docs.remove(self, id))
     }
 
-    /// Remove the documentation that no repository uses, and what stopped jobs left. Gives a line for each,
+    /// Remove the documentation that no repository uses, the downloads of an earlier version, and what stopped jobs left. Gives a line for each,
     /// with its size unless it stays. With `dry`, nothing is removed.
     fn clean_beside_graphs(self: &Arc<Self>, projects: &[Project], catalogs: &[Catalog], dry: bool) -> Result<Vec<(String, Option<u64>)>> {
         let done = if dry { "would remove" } else { "removed" };
@@ -329,6 +329,13 @@ impl Indexer {
         }
         for (name, bytes) in self.leftovers(projects, dry)? {
             lines.push((format!("{done} {name} (a job that stopped left it without a graph, {})", megabytes(bytes)), Some(bytes)));
+        }
+        for folder in self.layout().downloads_of_no_server() {
+            let bytes = super::copy::folder_bytes(&folder);
+            if !dry {
+                std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
+            }
+            lines.push((format!("{done} the downloads in {} (an earlier version of scratchcrew left them, {})", folder.display(), megabytes(bytes)), Some(bytes)));
         }
         Ok(lines)
     }

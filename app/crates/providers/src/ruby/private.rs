@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use super::super::Place;
+use super::super::downloads::Shelf;
 use super::super::exact::Exact;
 use super::super::named::{self, Answer};
 use super::super::registry::{Address, Checksum, NoAnswer, keep};
 use super::lock::Gem;
-use super::remote::{place, unpack_gem};
+use super::remote::unpack_gem;
 
 /// What came of a try to get a gem.
 pub(super) enum Got {
@@ -39,9 +40,13 @@ pub(super) fn exact(gem: &Gem, addresses: &[String], tree: &Path) -> Exact {
     Exact::marked(&gem.version, sum.map(String::as_str), &addresses.join(" "), tree)
 }
 
+fn place(at: &Place, gem: &Gem, addresses: &[String]) -> PathBuf {
+    Shelf::named(&at.cache, "gems", &addresses.join(" ")).place(&gem.name, &exact(gem, addresses, &at.tree).version)
+}
+
 /// The folder of a gem that an earlier call got.
 pub(super) fn held(at: &Place, gem: &Gem, addresses: &[String]) -> Option<PathBuf> {
-    Some(place(at, &gem.name, &exact(gem, addresses, &at.tree).version).0).filter(|folder| folder.is_dir())
+    Some(place(at, gem, addresses)).filter(|folder| folder.is_dir())
 }
 
 /// Gets the gem from the servers of the lock file. An error is one that another try can solve.
@@ -53,7 +58,7 @@ pub(super) fn fetch(at: &Place, gem: &Gem, addresses: &[String]) -> Result<Got> 
     if addresses.len() > 1 && builds.iter().all(|(_, sum)| sum.is_none()) {
         return Ok(Got::Nothing("the lock file names several gem servers and no checksum, so nothing says which one has the gem".into()));
     }
-    let (target, _) = place(at, &gem.name, &exact(gem, addresses, &at.tree).version);
+    let target = place(at, gem, addresses);
     let mut why = "the gem server does not have it".to_string();
     for (server, (full, sum)) in addresses.iter().map(|address| address.trim_end_matches('/')).flat_map(|server| builds.iter().map(move |build| (server, build))) {
         let body = match named::get(&format!("{server}/gems/{full}.gem")) {

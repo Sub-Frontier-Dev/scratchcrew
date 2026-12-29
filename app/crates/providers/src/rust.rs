@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use super::downloads::{Cache, Shelf};
 use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
 use super::{Owners, Place, Provider, build_image, files, is_word, origin, set, strings, tool};
@@ -434,7 +435,7 @@ fn places(name: &str) -> (Address, String, Address) {
     (index, prefix, address)
 }
 
-fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Library> {
+fn from_registry(name: &str, version: Option<&str>, cache: &Cache) -> Result<Library> {
     let (index, prefix, address) = places(name);
     let Some(lines) = registry::get(&address)? else { bail!("crates.io has no crate {name}: {address}") };
     let releases = String::from_utf8_lossy(&lines)
@@ -453,13 +454,17 @@ fn from_registry(name: &str, version: Option<&str>, cache: &Path) -> Result<Libr
         .iter()
         .fold(template, |url, (mark, value)| url.replace(mark, value));
     let url = Address::new(&url);
-    let folder = cache.join(format!("{}-{}", release.name, release.vers));
-    let archive = cache.join(format!("{}-{}.crate", release.name, release.vers));
     let checksum = (!release.cksum.is_empty()).then(|| Checksum::Sha256(release.cksum.clone()));
-    if !registry::download(&url, &archive, checksum.as_ref())? {
-        bail!("crates.io has no archive of {name} {}: {url}", release.vers);
-    }
-    Ok(Library { source: Some(registry::unpack(&archive, &folder, 1, registry::LARGEST_SOURCE)?), public: index.is_public(), ..library(&release.name, &release.vers) })
+    let archive = Shelf::of(cache, "crates", &index).get(&url, &format!("{}@{}.crate", release.name, release.vers), checksum.as_ref())?;
+    let archive = archive.with_context(|| format!("crates.io has no archive of {name} {}: {url}", release.vers))?;
+    let (Exact { version, public, .. }, folder) = archive.unpack(&release.name, &release.vers, 1, registry::LARGEST_SOURCE)?;
+    Ok(Library { source: Some(folder), public, ..library(&release.name, &version) })
+}
+
+/// The code of a crate that Cargo has only as an archive. Cargo names the folder of the archive after its registry.
+fn unpacked(at: &Place, archive: &Path, name: &str, version: &str) -> Result<PathBuf> {
+    let registry = archive.parent().map(files::name).unwrap_or_default();
+    registry::unpack(archive, &Shelf::named(&at.cache, "cargo", &registry).place(name, version), 1, registry::LARGEST_SOURCE)
 }
 
 impl Provider for Rust {
@@ -547,14 +552,14 @@ impl Provider for Rust {
         let checksum = package.as_ref().map(|p| p.checksum.clone()).unwrap_or_default();
         let asked = version;
         let version = version.map(String::from).or(package.map(|p| p.version));
-        let (cargo_home, cache) = (cargo_home()?, at.cache.join("crates"));
+        let cargo_home = cargo_home()?;
         if let Some(version) = version.as_ref().filter(|version| safe(version)) {
             let folder = format!("{name}-{version}");
             let registry = registry_of(&cargo_home, &folder, &checksum, true);
             let place = |kind: &str, file: &str| registry.as_ref().map(|registry| cargo_home.join("registry").join(kind).join(registry).join(file)).filter(|path| path.exists());
             let source = match place("src", &folder) {
                 Some(source) => Some(source),
-                None => place("cache", &format!("{folder}.crate")).map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE)).transpose()?,
+                None => place("cache", &format!("{folder}.crate")).map(|archive| unpacked(at, &archive, name, version)).transpose()?,
             };
             if source.is_some() {
                 return Ok(Some(Library { source, public: !at.is_private(), ..library(name, version) }));
@@ -564,7 +569,7 @@ impl Provider for Rust {
         if asked.is_some_and(|v| !safe(v)) {
             return Ok(None);
         }
-        from_registry(name, version.as_deref(), &cache).map(Some)
+        from_registry(name, version.as_deref(), &at.cache).map(Some)
     }
 }
 

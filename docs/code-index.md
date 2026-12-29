@@ -277,7 +277,7 @@ scratchcrew clean --source https://github.com/OWNER/REPOSITORY@v1.2.3
 
 Without a version or a ref, `--library` and `--source` mean all of them. A library that a repository still lists stays, unless you add `--force`. The same is true for a source that a repository on this computer indexed. `scratchcrew clean` removes only projects that scratchcrew made. A graph that you made yourself stays.
 
-After you upgrade a framework, run `scratchcrew index` in the repository first. Then `scratchcrew clean --unused` removes the old versions. It also removes documentation that no repository uses.
+After you upgrade a framework, run `scratchcrew index` in the repository first. Then `scratchcrew clean --unused` removes the old versions. It also removes documentation that no repository uses, and downloads that an earlier version of scratchcrew left and that nothing reads any more.
 
 ## During a task
 

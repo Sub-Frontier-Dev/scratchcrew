@@ -7,6 +7,7 @@ mod dotnet;
 mod jvm;
 mod lua;
 mod ruby;
+mod servers;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -317,7 +318,8 @@ fn go_gets_a_module_from_the_proxy() {
     proxy.zip("example.org/lib/v2/@v/v2.0.0.zip", &[("example.org/lib/v2@v2.0.0/lib.go", "package lib // v2")]);
 
     let answer = resolve("go", &tree, &cache, &["example.org/lib"], &environment);
-    assert_eq!((answer.one()["name"].as_str(), answer.one()["version"].as_str()), (Some("example.org/lib"), Some("v1.2.0")));
+    assert_eq!(answer.one()["name"], "example.org/lib");
+    assert!(answer.one()["version"].as_str().unwrap().starts_with("v1.2.0#"), "the proxy is not the public one");
     assert_eq!(answer.read("sub/pkg/p.go"), "package pkg");
     // go.mod of the project decides the version, also of a path with a major version.
     let project = Folder::new("scratchcrew-registry");

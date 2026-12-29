@@ -12,6 +12,7 @@ use serde::de::IgnoredAny;
 use super::rocks::Rockspec;
 use super::version::{Dependency, moves_on, newest, split_revision};
 use super::{code, files, is_version, library, marked, plain};
+use crate::downloads::Shelf;
 use crate::registry::{self, Address};
 use crate::{Place, strings};
 use scratchcrew_index::index::provider::Library;
@@ -31,12 +32,16 @@ struct Manifest {
 
 /// True if the server is a public registry, so each rock that it has is public.
 pub(super) fn is_public() -> bool {
-    folder("").0.is_public()
+    server().is_public()
+}
+
+fn server() -> Address {
+    Address::of_registry("SCRATCHCREW_LUAROCKS_URL", "https://luarocks.org")
 }
 
 /// The folder of the server with a rock: a user of luarocks.org has an own one.
 fn folder(name: &str) -> (Address, &str) {
-    let site = Address::of_registry("SCRATCHCREW_LUAROCKS_URL", "https://luarocks.org");
+    let site = server();
     match name.split_once('/') {
         Some((user, short)) => (site.at(format!("manifests/{user}")), short),
         None => (site, name),
@@ -67,11 +72,11 @@ impl Published {
     }
 
     fn address() -> Address {
-        folder("").0.at("manifest.json")
+        server().at("manifest.json")
     }
 
     fn place(at: &Place) -> PathBuf {
-        at.cache.join(if is_public() { "luarocks/manifest.json" } else { "luarocks/manifest-of-another-server.json" })
+        shelf(at).file("manifest.json")
     }
 
     /// A list that cannot be read has no rock.
@@ -113,18 +118,24 @@ pub(super) fn version(name: &str, wanted: Option<&str>, needed: &[Dependency], l
 const ROCK: &str = ".src.rock";
 const ROCKSPEC: &str = ".rockspec";
 
+fn shelf(at: &Place) -> Shelf {
+    Shelf::of(&at.cache, "luarocks", &server())
+}
+
 /// Where the cache keeps what comes from the server about a version: a file with this ending, or a folder.
 fn kept(at: &Place, name: &str, version: &str, ending: &str) -> PathBuf {
-    at.cache.join("luarocks").join(format!("{}@{version}{ending}", name.replace('/', "+")))
+    shelf(at).place(name, &format!("{version}{ending}"))
 }
 
 /// A file of the server, and the version that says which content it has. The cache keeps the file of a
-/// release for good. A version in development has another file after each upload.
+/// release for good. A version in development has another file after each upload, so it has a mark also on
+/// the public server.
 fn stored(at: &Place, name: &str, version: &str, ending: &str) -> Result<Option<(String, PathBuf)>> {
     let url = address(name, version, ending);
     if !moves_on(version) {
-        let path = kept(at, name, version, ending);
-        return Ok(registry::download(&url, &path, None)?.then(|| (version.into(), path)));
+        let file = files::name(&kept(at, name, version, ending));
+        let found = shelf(at).get(&url, &file, None)?;
+        return found.map(|found| Ok((found.exact(version)?.version, found.file))).transpose();
     }
     let Some(body) = registry::get(&url)? else { return Ok(None) };
     let version = marked(version, &registry::hex(digest(&SHA256, &body).as_ref())).version;

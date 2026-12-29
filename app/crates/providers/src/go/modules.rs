@@ -108,16 +108,18 @@ impl Modules {
                     Code::Own(_) | Code::Outside(_) | Code::Cached { .. } => continue,
                 }
             };
-            let source = match (&library.source, &module.code) {
-                (Some(source), _) => source.clone(),
+            let (version, source) = match (&library.source, &module.code) {
+                (Some(source), _) => (library.version.clone(), source.clone()),
                 (None, Code::Cached { path, version }) => {
                     at.may_ask(path)?;
-                    downloaded(at, &self.sums, path, version)?.with_context(|| format!("the module proxy {} has no zip of {path} {version}", super::proxy()))?
+                    let found = downloaded(at, &self.sums, path, version)?;
+                    let (exact, source) = found.with_context(|| format!("the module proxy {} has no zip of {path} {version}", super::proxy()))?;
+                    (if exact.version == *version { library.version.clone() } else { exact.version }, source)
                 }
                 (None, Code::Outside(_) | Code::Own(_)) => bail!("{} {}: {}", module.name, library.version, library.missing.unwrap_or_default()),
             };
             if has_package(&source) {
-                return Ok(Some(Library { source: Some(source), missing: None, download: None, ..library }));
+                return Ok(Some(Library { version, source: Some(source), missing: None, download: None, ..library }));
             }
         }
         Ok(None)

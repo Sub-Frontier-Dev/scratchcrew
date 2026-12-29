@@ -18,7 +18,7 @@ use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 
 use self::remote::Published;
-use super::exact::{Exact, has_content, is_digest, may_ask_registry, released};
+use super::exact::{Exact, has_content, is_digest, mark_of, may_ask_registry, released};
 use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, reads, registry, strings};
 use engine::Engine;
 use gem::Installed;
@@ -218,10 +218,11 @@ impl<'a> Gems<'a> {
         if !gem.source.is_public() {
             return None;
         }
-        let library = Library { direct: self.is_direct(gem), ..gem_library(&gem.name, Exact::release(&gem.version)) };
-        if let Some(folder) = remote::held(self.at, &gem.name, &gem.version) {
-            return Some(gem::sources_of_server(&folder, library));
+        let library = |exact: Exact| Library { direct: self.is_direct(gem), ..gem_library(&gem.name, exact) };
+        if let Some((exact, folder)) = remote::held(self.at, &gem.name, &gem.version) {
+            return Some(gem::sources_of_server(&folder, library(exact)));
         }
+        let library = library(Exact::release(&gem.version));
         if let Some(found) = gem::find(&self.others, &gem.name, &gem.version, &gem.platforms) {
             return Some(found.sources(library));
         }
@@ -243,10 +244,10 @@ impl<'a> Gems<'a> {
 
 /// One gem from the gem server, or the newest version of it.
 fn from_server(at: &Place, name: &str, version: Option<&str>) -> Result<Library> {
-    let Some((version, folder)) = remote::fetch(at, name, version)? else {
+    let Some((exact, folder)) = remote::fetch(at, name, version)? else {
         bail!("{}", format!("{} has no gem {name} {}", remote::server(), version.unwrap_or_default()).trim());
     };
-    Ok(gem::sources_of_server(&folder, gem_library(name, Exact::served(&version, &remote::server()))))
+    Ok(gem::sources_of_server(&folder, gem_library(name, exact)))
 }
 
 /// Gets gems of rubygems.org that this computer does not have with a known content. These are the
@@ -335,7 +336,10 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
             let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
             let core = part_of_ruby("core", &ruby.label());
             let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
-                (Some(signatures), _) => Library { fetch: Some(signatures.key()?), ..core },
+                (Some((signatures, mark)), _) => {
+                    let version = mark.map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
+                    Library { fetch: Some(signatures.key()?), version, ..core }
+                }
                 (None, Some(_)) => {
                     let download = "run once in the repository: scratchcrew index --build, which gets them from rubygems.org";
                     Library { missing: Some("this Ruby came without its signatures, the gem rbs".into()), download: Some(download.into()), ..core }
@@ -350,13 +354,15 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
 /// The signatures that came with this Ruby: those of the oldest `rbs` in the gem folders of the
 /// installation. A newer one that someone installed there can name methods that this Ruby does not
 /// have. The folders of a user and of a work tree can hold an older one, so they do not count. JRuby and
-/// the packages of some distributions come without the gem, so the copy of rubygems.org counts next.
-fn signatures_of(at: &Place, ruby: &installed::Ruby) -> Option<Signatures> {
+/// the packages of some distributions come without the gem, so the copy of rubygems.org counts next. The second
+/// value is the mark of a copy from another server.
+fn signatures_of(at: &Place, ruby: &installed::Ruby) -> Option<(Signatures, Option<String>)> {
     let is_rbs = |name: &str| name.strip_prefix("rbs-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
     let mut found: Vec<PathBuf> = ruby.own_gems.iter().flat_map(|home| files::entries(&home.join("gems"), is_rbs)).collect();
     found.sort_by_key(|folder| super::numbers(&files::name(folder)));
     let held = public_signatures(ruby).and_then(|version| remote::held(at, "rbs", version));
-    found.iter().chain(&held).find_map(|rbs| Signatures::of(rbs, ruby))
+    let held = held.map(|(exact, folder)| (folder, mark_of(&exact.version).map(String::from)));
+    found.into_iter().map(|folder| (folder, None)).chain(held).find_map(|(rbs, mark)| Some((Signatures::of(&rbs, ruby)?, mark)))
 }
 
 /// The version of the gem `rbs` that the Ruby project ships with each series of the language.

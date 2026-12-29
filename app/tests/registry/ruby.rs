@@ -42,8 +42,9 @@ fn ruby_gets_a_gem_from_a_gem_server() {
     let answer = resolve("ruby", &tree, &cache, &["demo"], &environment);
     assert_eq!((&answer.one()["version"], &answer.one()["ecosystem"], &answer.one()["parts"]), (&"2.1.0".into(), &"rubygems".into(), &serde_json::json!(["lib"])));
     assert_eq!(answer.read("lib/demo.rb"), "module Demo; end");
-    let left: Vec<_> = std::fs::read_dir(cache.0.join("cache/gems/demo")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-    assert!(left.len() == 2 && left.contains(&"2.1.0.json".to_string()), "a download stays: {left:?}");
+    let source = std::path::PathBuf::from(answer.one()["source"].as_str().unwrap());
+    let left: Vec<_> = std::fs::read_dir(source.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert!(left.contains(&"demo@2.1.0.json".to_string()) && !left.iter().any(|name| name.ends_with(".gem") || name.ends_with(".parts")), "a download stays: {left:?}");
     // The version of the lock file counts, and a gem for one platform has the same Ruby files.
     tree.file("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    demo (1.5.0-x86_64-linux-gnu)\n");
     assert_eq!(resolve("ruby", &tree, &cache, &["demo"], &environment).one()["version"], "1.5.0");
@@ -227,4 +228,32 @@ fn a_build_of_the_index_fails_if_the_gem_server_fails_and_still_brings_the_other
     assert!(!answer.ok && names[..3].iter().all(|name| answer.errors.contains(name)) && !answer.errors.contains("d-good"), "{}", answer.errors);
     let answer = list(&address, &[]);
     assert!(answer.ok && answer.lines.iter().any(|l| l["name"] == "d-good" && l["source"].is_string()), "{}", answer.errors);
+}
+
+/// Some installations of Ruby come without the gem `rbs`, and a build of the index brings it.
+#[test]
+fn the_signatures_of_another_server_are_no_public_ones() {
+    let [tree, cache, registry, home] = std::array::from_fn(|_| Folder::new("scratchcrew-registry"));
+    tree.file("Gemfile", "");
+    let at = |path: &str| home.0.join(path).display().to_string();
+    let answer = serde_json::json!({"version": "3.4.1", "engine": "ruby", "engine_version": "3.4.1", "library": at("lib"), "compiled": at("lib/x"), "gems": [], "own_gems": [], "default_gems": at("specifications")});
+    home.file("answer.json", &answer.to_string());
+    home.file("lib/set.rb", "");
+    let ruby = home.program("ruby", &format!("#!/bin/sh\ncat '{}'\n", at("answer.json"))).display().to_string();
+    let about = gem(&registry, "rbs-3.8.0", "3.8.0", "ruby", &[("core/array.rbs", "class Array[T]\nend\n")]);
+    registry.file("api/v2/rubygems/rbs/versions/3.8.0.json", &about.to_string());
+    let (address, own, build_in) = (registry.url(), home.0.display().to_string(), tree.0.display().to_string());
+    for (are_public, is_marked) in [("no", true), ("1", false)] {
+        let environment = [
+            ("SCRATCHCREW_RUBYGEMS_URL", address.as_str()),
+            ("SCRATCHCREW_REGISTRIES_ARE_PUBLIC", are_public),
+            ("HOME", &own),
+            ("SCRATCHCREW_RUBY", &ruby),
+            ("SCRATCHCREW_BUILD_IN", &build_in),
+        ];
+        let answer = call("ruby", "list", &tree, &cache, &[], &environment);
+        let core = answer.lines.iter().find(|line| line["name"] == "core").unwrap_or_else(|| panic!("{} {:?}", answer.errors, answer.lines));
+        assert!(core["fetch"].is_string(), "{core} {}", answer.errors);
+        assert_eq!(core["version"].as_str().unwrap().contains('#'), is_marked, "{core}");
+    }
 }

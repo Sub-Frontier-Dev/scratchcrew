@@ -46,6 +46,8 @@ pub struct Related {
     /// The providers that could not say what a library brings.
     pub problems: Vec<String>,
     pub entries: Vec<Entry>,
+    /// The related libraries above the limit `most`, which the job leaves out.
+    pub over_limit: Vec<Entry>,
     /// Those of `entries` that the job has not reached yet, with the place of their code.
     pub planned: Vec<Library>,
     /// `waiting` and `planned` name each library that the job still indexes.
@@ -229,6 +231,7 @@ impl Indexer {
         catalog.related_pending = running(&file);
         catalog.brought_pending = !related.brought_complete && (catalog.related_pending || self.background.is_some());
         super::brought::add_to(&mut catalog, related.brought);
+        catalog.over_limit = related.over_limit;
         (catalog.related, catalog.job_problems, catalog.related_file) = (related.entries, related.problems, Some(file));
         catalog
     }
@@ -372,13 +375,14 @@ impl Indexer {
         let taken: HashSet<String> = catalog.libraries.iter().filter_map(|e| e.project.clone().or_else(|| e.direct.then(|| library_of(e).project()))).collect();
         found.retain(|l| l.is_library() && !taken.contains(&l.project()));
         let mut found = in_turn(found);
-        found.truncate(most());
+        let over_limit: Vec<Entry> = found.split_off(found.len().min(most())).iter().map(|library| Entry { direct: false, ..entry_of(library) }).collect();
         Related::change(file, |related| {
             // A lookup can have added a library that is not related.
             let is_new = |library: &&Library| !related.entries.iter().any(|entry| entry.project.is_some() && is_of(entry, library));
             let new: Vec<Entry> = found.iter().filter(is_new).map(|library| Entry { direct: false, ..entry_of(library) }).collect();
             related.entries.retain(|entry| entry.project.is_some());
             related.entries.extend(new);
+            related.over_limit = over_limit;
             related.planned = found.iter().filter(|library| entry_of(library).note.is_none()).cloned().collect();
             related.listed = true;
         })?;

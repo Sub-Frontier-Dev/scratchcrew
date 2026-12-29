@@ -121,6 +121,9 @@ pub struct Catalog {
     /// Libraries next to the direct ones, which a job in the background indexes.
     #[serde(skip)]
     pub related: Vec<Entry>,
+    /// The related libraries that the job left out, because the setting `SCRATCHCREW_INDEX_RELATED` limits their number.
+    #[serde(skip)]
+    pub over_limit: Vec<Entry>,
     /// The job for the related libraries has not finished.
     #[serde(skip)]
     pub related_pending: bool,
@@ -143,6 +146,8 @@ enum Cover {
     Searched,
     /// The job in the background has not reached it yet.
     Coming,
+    /// Only the limit of the related libraries keeps it out.
+    OverLimit,
     /// Its index failed, or it has no sources here.
     Gap,
 }
@@ -186,15 +191,18 @@ impl Catalog {
     /// registry in the same version, and then the list has both.
     fn covers(&self) -> Vec<(&Entry, Cover)> {
         let mut found: BTreeMap<(&str, &str, &str), (&Entry, Cover)> = BTreeMap::new();
-        for (entry, is_related) in self.libraries.iter().map(|entry| (entry, false)).chain(self.related.iter().map(|entry| (entry, true))) {
+        let lists = [(&self.libraries, false, false), (&self.related, true, false), (&self.over_limit, true, true)];
+        for (entry, is_related, is_over) in lists.into_iter().flat_map(|(entries, is_related, is_over)| entries.iter().map(move |entry| (entry, is_related, is_over))) {
             let is_pending = if is_related { self.related_pending } else { self.brought_pending && entry.is_brought() };
             let cover = if entry.project.is_some() {
                 Cover::Searched
-            } else if is_pending && entry.note.is_none() {
+            } else if is_pending && !is_over && entry.note.is_none() {
                 Cover::Coming
             } else if entry.resolved || entry.without_code && (is_related || entry.is_brought()) {
                 // The project does not name such a library, so nobody looks for one without code.
                 continue;
+            } else if is_over && entry.note.is_none() {
+                Cover::OverLimit
             } else {
                 Cover::Gap
             };
@@ -205,7 +213,14 @@ impl Catalog {
     }
 
     fn gaps(&self) -> impl Iterator<Item = &Entry> {
-        self.covers().into_iter().filter(|(_, cover)| *cover == Cover::Gap).map(|(entry, _)| entry)
+        self.covers().into_iter().filter(|(_, cover)| matches!(cover, Cover::OverLimit | Cover::Gap)).map(|(entry, _)| entry)
+    }
+
+    /// The sentence for the libraries that only the setting keeps out of the index.
+    fn over_limit_text(catalogs: &[Catalog], texts: &Parts) -> Option<String> {
+        let over = catalogs.iter().flat_map(Catalog::covers).filter(|(_, cover)| *cover == Cover::OverLimit).map(|(e, _)| (&e.ecosystem, &e.name, &e.version));
+        let count = over.collect::<BTreeSet<_>>().len();
+        (count > 0).then(|| texts.say("catalog-over-the-limit", &[("COUNT", &count)]))
     }
 
     /// The libraries that are still on their way into the index.
@@ -234,7 +249,7 @@ impl Catalog {
             Some(_) => Some(texts.say("catalog-not-searched-closed", &count)),
             None => Some(texts.say("catalog-not-searched", &count)),
         };
-        let said: Vec<String> = [coming, left].into_iter().flatten().map(|sentence| sentence + "\n").collect();
+        let said: Vec<String> = [coming, left, Catalog::over_limit_text(catalogs, texts)].into_iter().flatten().map(|sentence| sentence + "\n").collect();
         (!said.is_empty()).then(|| said.concat())
     }
 
@@ -312,6 +327,9 @@ impl Catalog {
         let other = self.gaps().filter(|e| !e.direct || is_beyond(e)).count();
         if other > 0 {
             out += &(texts.say("catalog-libraries-that-other-libraries-use", &[("OTHER", &other)]) + "\n");
+        }
+        if let Some(over) = Catalog::over_limit_text(std::slice::from_ref(self), texts) {
+            out += &(over + "\n");
         }
         if !self.managed.is_empty() {
             out += &(texts.say("catalog-the-platforms-of-this-build", &[("MANAGED", &self.managed.len())]) + "\n");

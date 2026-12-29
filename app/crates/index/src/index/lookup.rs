@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::provider::Library;
 
-use super::{AT_ONCE, Catalog, Entry, Indexer, names};
+use super::{Catalog, Entry, Indexer, names};
 
 const TYPES: [&str; 12] = ["Class", "Interface", "Enum", "Type", "Struct", "Trait", "Annotation", "Record", "Object", "Protocol", "Union", "Typedef"];
 const MOST_HITS: usize = 12;
@@ -358,7 +358,11 @@ impl Indexer {
         });
         let hits: Vec<(u8, usize, &Scope, Row)> = found.into_iter().filter_map(|(q, at, row)| Some((q, at, scopes.get(at)?, row))).collect();
         if !hits.is_empty() {
-            return Ok(definitions_found(&name, &hits, is_cut, scopes.len(), indexed_note.as_deref()));
+            let exact: Vec<(&Scope, &Row)> = hits.iter().filter(|(.., row)| row.name == name).map(|(_, _, scope, row)| (*scope, row)).collect();
+            let word = self.beside(&scopes, &name, &exact).await;
+            let mut answer = definitions_found(&name, &hits, is_cut, scopes.len(), indexed_note.as_deref());
+            answer.text += &word;
+            return Ok(answer);
         }
         let filled = match self.from_a_filled_source(plain, &sources, indexed_note).await {
             Filled::Answer(answer) => return Ok(answer),
@@ -367,7 +371,7 @@ impl Indexer {
                 note
             }
         };
-        let text = self.text_search(&scopes, plain).await;
+        let text = self.word(&scopes, plain, true).await.text();
         Ok(Found::text(only_text_found(&name, &filled, &text, scopes.len()) + &notes))
     }
 
@@ -394,29 +398,6 @@ impl Indexer {
             Some(Err(note)) => Filled::Note(format!("no definition in the indexed projects. {note}\n"), None),
             None => Filled::Note(indexed_note.map(|note| format!("no definition in the indexed projects. {note}\n")).unwrap_or_default(), None),
         }
-    }
-
-    async fn text_search(self: &Arc<Self>, scopes: &[Scope], name: &str) -> String {
-        let limit = Arc::new(tokio::sync::Semaphore::new(AT_ONCE * 2));
-        let mut running = tokio::task::JoinSet::new();
-        for (at, scope) in scopes.iter().enumerate() {
-            let (me, limit, project, name) = (self.clone(), limit.clone(), scope.project.clone(), name.to_string());
-            running.spawn(async move {
-                let _turn = limit.acquire().await;
-                let input = json!({"project": project, "pattern": name, "limit": 3, "mode": "files"});
-                (at, project, me.graph("search_code", input).await.unwrap_or_default())
-            });
-        }
-        let mut answers = running.join_all().await;
-        answers.sort_by_key(|a| a.0);
-        let mut out = String::new();
-        for (_, project, answer) in answers {
-            let files = text_files(&answer);
-            if !files.is_empty() {
-                out += &format!("  {project}: {}\n", files.into_iter().take(3).collect::<Vec<_>>().join(", "));
-            }
-        }
-        out
     }
 
     /// What a lookup searches: the catalog of the work tree `tree` if it has one. Else the
@@ -531,6 +512,7 @@ pub(super) fn type_names(names: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_version_of_the_build_comes_before_another_version_from_a_registry() {

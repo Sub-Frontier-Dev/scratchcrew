@@ -40,6 +40,7 @@ pub mod source;
 pub mod spelled;
 pub mod takeover;
 mod types_in;
+mod word;
 mod written_names;
 
 use answer::{Made, Named, ToolAnswer};
@@ -911,6 +912,7 @@ fn entry_of(library: &Library) -> Entry {
         imports: library.imports.clone(),
         imports_of_names: library.imports_of_names.clone(),
         without_code: library.without_code,
+        signatures: library.signatures,
         provider: library.provider.as_ref().map(Program::name).unwrap_or_default(),
         near: library.near.clone(),
         other_build: library.other_build.clone(),

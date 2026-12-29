@@ -343,7 +343,7 @@ After the way opens again, a provider no longer gets the variable, and its next 
 | `fetch` | No | A key. To get the sources, `scratchcrew` gives it to the call `fetch`. |
 | `missing` | No | Why there are no sources |
 | `download` | No | What brings the sources over the web, such as a command of the build tool. `scratchcrew` adds it to `missing` only while the way to the web is open. |
-| `signatures` | No | `true`: the sources are signature files from compiled code, or headers without the code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. |
+| `signatures` | No | `true`: the sources are signature files from compiled code, or headers without the code. `scratchcrew` then tries `resolve` for the real sources when an agent asks for the library. A lookup also searches the text of these files. |
 | `names` | No | Other names of the library, such as the import names of a Python package |
 | `manages` | No | Names of libraries that a build can add, such as those of a platform, each as `group:artifact:version`. `scratchcrew artifacts` searches them. An entry with this list is no library itself. |
 | `import` | No | The line that imports a name of this library, with the marks below. A lookup shows it for each type. |

@@ -171,3 +171,44 @@ async fn all_waits_of_a_lookup_share_one_limit() {
     let said = bed.lookup_from(&worker, &bed.indexer(Some(Duration::from_millis(2500))), "Deep").await;
     assert!(said.contains("is being indexed now"), "{said}");
 }
+
+/// A header only declares a function, and the graph has no entry for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_name_that_only_other_names_contain_comes_with_the_files_that_hold_the_word() {
+    let bed = Bed::new(&[]);
+    let indexer = bed.indexer(None);
+    bed.indexer(None).build(&bed.tree.0, &[], None).await.unwrap();
+    bed.home.file("graph/answers/search_code-lib-x-core-1", r#"{"files":["a/core.h"]}"#);
+    // Part of a name, and another name in capital letters.
+    for name in ["Dee", "DEEP", "testDeep"] {
+        let said = bed.lookup(&indexer, name).await;
+        assert!(said.contains("a.TestDeep (Class) in lib-x-core-1"), "{said}");
+        assert!(said.contains(&format!("No definition has exactly the name \"{name}\".")) && said.contains("  lib-x-core-1: a/core.h\n"), "{said}");
+    }
+    for name in ["TestDeep", "a.deep"] {
+        let said = bed.lookup(&indexer, name).await;
+        assert!(said.contains("(Class)") && !said.contains("core.h"), "{said}");
+    }
+}
+
+/// The headers of a library declare functions that the graph does not have. A definition with the same name elsewhere,
+/// such as a macro of the project, does not hide them.
+#[tokio::test]
+async fn a_library_that_only_declares_a_name_comes_beside_a_definition_elsewhere() {
+    let bed = Bed::new(&[]);
+    let headers = bed.home.file("cache/shared/fixtures/head/sys/deep.h", "/* deep */\nextern int deep (int one);\n").parent().unwrap().parent().unwrap().to_path_buf();
+    bed.home.file("cache/shared/fixtures/head/use.h", "#define two deep(1)\n");
+    let line = json!({"ecosystem": "x", "name": "head", "version": "1", "direct": true, "source": headers, "signatures": true}).to_string();
+    let list = std::fs::read_to_string(bed.home.join("providers/x")).unwrap().replacen("\nEND\n", &format!("\n{line}\nEND\n"), 1);
+    bed.home.program("providers/x", &list);
+    let indexer = bed.indexer(None);
+    indexer.build(&bed.tree.0, &[], None).await.unwrap();
+    for (project, files) in [("lib-x-head-1", r#"{"files":["use.h","sys/deep.h"]}"#), ("lib-x-core-1", r#"{"files":["a/core.h"]}"#)] {
+        bed.home.file(&format!("graph/answers/search_code-{project}"), files);
+    }
+    let said = bed.lookup(&indexer, "deep").await;
+    assert!(said.contains("a.deep (Method) in lib-x-core-1") && said.contains("  lib-x-head-1: sys/deep.h:2: extern int deep (int one);\n"), "{said}");
+    assert!(!said.contains("use.h") && !said.contains("core.h"), "only a declaration helps beside a definition: {said}");
+    let said = bed.lookup(&indexer, "TestDeep").await;
+    assert!(!said.contains("lib-x-head-1"), "{said}");
+}

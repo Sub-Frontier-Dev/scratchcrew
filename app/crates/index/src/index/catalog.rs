@@ -49,6 +49,10 @@ pub struct Entry {
     /// It has no code of its own. See `super::brought`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without_code: bool,
+    /// See `Library::signatures`. The graph can lack a function that a header only declares, so a lookup searches the
+    /// text of such a library too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signatures: bool,
     /// The name of the provider that listed it. An older scratchcrew wrote none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,

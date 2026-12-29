@@ -114,7 +114,14 @@ fn lua_gets_the_code_from_the_address_in_a_rockspec() {
     let moved = get("tool@scm-1", "tool.lua?raw=1", &allowed);
     assert_eq!((moved.read("tool.lua"), moving.read("tool.lua")), ("-- two".into(), "-- one".into()));
     assert!(moved.one()["version"].as_str().unwrap().starts_with("scm-1#") && moved.one()["version"] != moving.one()["version"]);
-    let origin = call("lua", "origin", &tree, &cache, &[&format!("tool@{}", release.one()["version"].as_str().unwrap())], &[("HOME", server.0.to_str().unwrap())]);
+    let origin = call(
+        "lua",
+        "origin",
+        &tree,
+        &cache,
+        &[&format!("tool@{}", release.one()["version"].as_str().unwrap())],
+        &[("SCRATCHCREW_LUAROCKS_URL", &url), ("HOME", server.0.to_str().unwrap())],
+    );
     assert!(origin.ok, "{}", origin.errors);
 }
 

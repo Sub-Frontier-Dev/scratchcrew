@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::guard::Guard;
-use scratchcrew_index::index::source::{files_of, has_login, without_logins};
+use scratchcrew_index::index::source::{files_of, has_login, servers_only};
 use scratchcrew_web::fetch::{Failure, client, follow};
 
 use super::registry::{Address, LARGEST, NoAnswer};
@@ -76,8 +76,8 @@ async fn ask(guard: &Arc<Guard>, url: &str, shown: &Address) -> Result<Answer> {
     let mut answer = match follow(&client, guard, url, |request| request.timeout(LONGEST)).await {
         Ok((_, answer)) => answer,
         // The reason can name the address itself, or the target of a redirect.
-        Err(Failure::Refused(why) | Failure::Unreachable(why, _)) => bail!("{shown}: {}", without_logins(&why)),
-        Err(Failure::NoAnswer(why, _)) => return Err(NoAnswer::from(shown, &without_logins(&why))),
+        Err(Failure::Refused(why) | Failure::Unreachable(why, _)) => bail!("{shown}: {}", servers_only(&why)),
+        Err(Failure::NoAnswer(why, _)) => return Err(NoAnswer::from(shown, &servers_only(&why))),
     };
     match answer.status().as_u16() {
         200 => {}

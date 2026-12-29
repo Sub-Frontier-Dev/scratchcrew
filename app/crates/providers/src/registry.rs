@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use super::{named, set};
+use scratchcrew_index::index::source::servers_only;
 
 /// A server that sends nothing for this long counts as away. A large archive can still take its time.
 const LONGEST_SILENCE: Duration = Duration::from_secs(30);
@@ -39,8 +40,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The address of a registry or of a file in it. It can hold a user, a password or a query with a key. Its
-/// text leaves them out, because an error reaches the log and the workers. Only a download uses the whole address.
+/// The address of a registry or of a file in it. It can hold a login in each of its parts. Its text shows only the
+/// server, because an error reaches the log and the workers. Only a download uses the whole address.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Address {
     url: String,
@@ -122,14 +123,9 @@ impl Address {
 
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Ok(mut url) = url::Url::parse(&self.url) else { return f.write_str("(a text that is no address)") };
-        if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
-            return f.write_str(&self.url);
-        }
-        url.set_query(None);
-        match url.set_username("").and_then(|()| url.set_password(None)) {
-            Ok(()) => write!(f, "{url}"),
-            Err(()) => f.write_str("(an address with a password)"),
+        match url::Url::parse(&self.url) {
+            Ok(_) => f.write_str(&servers_only(&self.url)),
+            Err(_) => f.write_str("(a text that is no address)"),
         }
     }
 }

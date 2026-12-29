@@ -143,6 +143,24 @@ pub fn without_logins(text: &str) -> Cow<'_, str> {
     LOGIN.replace_all(text, "$1")
 }
 
+/// A text with only the scheme and the host of each address in it. A package server can take a login in the user, in the
+/// path and in the query of its address, so a text about a server shows none of them. A file has no host and stays.
+pub fn servers_only(text: &str) -> Cow<'_, str> {
+    static ADDRESS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*:\\?/\\?/)([^\s"'<>]*[^\s"'<>:,.;)\]}])"#).expect("a pattern in the source code is valid"));
+    static HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]+(:[0-9]+)?$|^\[[0-9A-Fa-f:.]+\](:[0-9]+)?$").expect("a pattern in the source code is valid"));
+    ADDRESS.replace_all(text, |found: &regex::Captures| {
+        let (scheme, rest) = (&found[1], &found[2]);
+        if scheme.to_ascii_lowercase().starts_with("file:") {
+            return found[0].to_string();
+        }
+        let server = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+        let host = server.rsplit('@').next().unwrap_or_default();
+        // A password can have a `/`, and then its first half stands where a host stands.
+        format!("{scheme}{}", if HOST.is_match(host) { host } else { "..." })
+    })
+}
+
 /// The repository path and the ref of a page address, such as `/owner/repo/tree/v1`
 /// (GitHub), `/group/repo/-/tree/v1` (GitLab) or `/owner/repo/src/tag/v1` (Gitea).
 fn split_page<'a>(parts: &[&'a str]) -> Result<(Vec<&'a str>, Option<String>)> {
@@ -697,6 +715,22 @@ mod tests {
             ("host.example/a/b@v1", false),
         ] {
             assert_eq!(has_login(address), login, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_text_about_a_server_shows_only_its_host() {
+        for (text, kept) in [
+            ("error : no index at https://reader:pass-word@host.example/F/key/v3/index.json: 401", "error : no index at https://host.example: 401"),
+            ("(https://host.example:8443/a?token=key).", "(https://host.example:8443)."),
+            ("https://host.example#key, http://b.example/key", "https://host.example, http://b.example"),
+            (r#"{"u":"https:\/\/host.example\/key\/x"}"#, r#"{"u":"https:\/\/host.example"}"#),
+            ("https://reader:pass/word@host.example/x", "https://..."),
+            ("https://[::1]:80/key", "https://[::1]:80"),
+            ("git+ssh://git@host.example/key.git", "git+ssh://host.example"),
+            ("no file:///tmp/feed/a.zip", "no file:///tmp/feed/a.zip"),
+        ] {
+            assert_eq!(servers_only(text), kept);
         }
     }
 

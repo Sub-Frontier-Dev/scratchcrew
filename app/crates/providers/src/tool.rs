@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::child_text::plain;
-use scratchcrew_index::index::source::without_logins;
+use scratchcrew_index::index::source::servers_only;
 
 /// A build can download many archives. The index gives a provider a little longer.
 const LONGEST: Duration = Duration::from_secs(1500);
@@ -70,10 +70,10 @@ pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std
     })
 }
 
-/// The output of a tool as a text for people. The logins leave it here, before anybody cuts the text: the rest of a
-/// login that was cut looks like none.
+/// The output of a tool as a text for people. Only the hosts of its addresses stay, before anybody cuts the text: the
+/// rest of an address that was cut looks like none.
 pub(crate) fn said(output: &[u8]) -> String {
-    without_logins(&plain(output)).into_owned()
+    servers_only(&plain(output)).into_owned()
 }
 
 /// The lines of an output that are not empty: errors first, then the rest.
@@ -120,7 +120,7 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         let output = |errors: &str, text: &str| Output { status: ExitStatus::from_raw(256), stderr: errors.into(), stdout: text.into() };
         let said = lines(&output("no https://user:ZZZ@one.example/a\n\nand ZZZ-free", "git+ssh://ZZZ@two.example/b"));
-        assert_eq!(said, ["no https://one.example/a", "and ZZZ-free", "git+ssh://two.example/b"]);
+        assert_eq!(said, ["no https://one.example", "and ZZZ-free", "git+ssh://two.example"]);
     }
 
     #[test]

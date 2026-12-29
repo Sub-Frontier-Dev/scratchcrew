@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
 use crate::{Place, build_failure, files, set, tool, xml};
-use scratchcrew_index::index::source::without_logins;
+use scratchcrew_index::index::source::servers_only;
 
 /// The script that makes Gradle print its libraries, their archives and its JDK.
 const SCRIPT: &str = include_str!("sources.gradle");
@@ -321,7 +321,7 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
                 let Some(at) = Coordinate::new(group, artifact, version) else { continue };
                 let library = unresolved.entry(at.clone()).or_insert_with(|| Artifact { at, ..Default::default() });
                 library.direct |= direct == "direct";
-                library.unresolved = Some(without_logins(&why.join(" ")).into_owned());
+                library.unresolved = Some(servers_only(&why.join(" ")).into_owned());
             }
             // A plugin marker has no code. The library that it points to has its own line.
             ["SCRATCHCREW-LIB", group, artifact, version, direct, sources, binary] if !artifact.ends_with(".gradle.plugin") => {

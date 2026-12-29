@@ -112,14 +112,14 @@ struct Memory {
 
 impl Memory {
     fn skips(&self, repository: &Address, address: &Address) -> bool {
-        self.silent.contains(repository) || self.absent.contains(&address.to_string())
+        self.silent.contains(repository) || self.absent.contains(&exact::hash(&address.identity()))
     }
 
     fn learn(&mut self, repository: &Address, address: &Address, answer: &Result<bool>) {
         match answer {
             Ok(true) => {}
             Ok(false) => {
-                self.absent.insert(address.to_string());
+                self.absent.insert(exact::hash(&address.identity()));
             }
             Err(e) if e.is::<registry::NoAnswer>() => {
                 self.silent.insert(repository.clone());

@@ -136,7 +136,7 @@ fn answers(status: &'static str) -> (String, Arc<AtomicUsize>) {
 }
 
 #[test]
-fn no_error_of_a_provider_holds_the_password_of_a_registry() {
+fn no_error_of_a_provider_holds_a_login_of_a_registry() {
     for (provider, setting, name) in [
         ("jvm", "SCRATCHCREW_MAVEN_REPOSITORIES", "io.q:left:1.0"),
         ("node", "SCRATCHCREW_NPM_REGISTRY", "left"),
@@ -145,15 +145,19 @@ fn no_error_of_a_provider_holds_the_password_of_a_registry() {
         ("go", "GOPROXY", "example.com/left"),
         ("dotnet", "SCRATCHCREW_NUGET_URL", "left"),
         ("ruby", "SCRATCHCREW_RUBYGEMS_URL", "left"),
+        ("lua", "SCRATCHCREW_LUAROCKS_URL", "left"),
+        ("php", "SCRATCHCREW_PACKAGIST_URL", "left/left"),
     ] {
         for status in ["404 Not Found", "403 Forbidden", "503 Service Unavailable"] {
             let (tree, cache) = (Folder::new("scratchcrew-registry"), Folder::new("scratchcrew-registry"));
             let (url, calls) = answers(status);
-            let address = url.replace("http://", "http://reader:pass-word@");
+            // Some servers take a key in the path of their address.
+            let address = format!("{}/feed/path-key", url.replace("http://", "http://reader:pass-word@"));
             let answer = resolve(provider, &tree, &cache, &[name], &[(setting, &address)]);
             assert!(!answer.ok && calls.load(Ordering::SeqCst) > 0, "{provider}, {status}: {}", answer.errors);
             assert!(answer.errors.contains(&url), "{provider}, {status} does not name the registry: {}", answer.errors);
-            assert!(!answer.errors.contains("reader") && !answer.errors.contains("pass-word"), "{provider}, {status}: {}", answer.errors);
+            let shown = ["reader", "pass-word", "path-key"].into_iter().find(|part| answer.errors.contains(part));
+            assert_eq!(shown, None, "{provider}, {status}: {}", answer.errors);
         }
     }
 }

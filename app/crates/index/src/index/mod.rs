@@ -30,6 +30,7 @@ mod marked;
 pub mod memory;
 mod names;
 pub mod notes;
+mod one_library;
 pub mod program;
 pub mod project_names;
 pub mod provider;
@@ -43,7 +44,7 @@ mod types_in;
 mod word;
 mod written_names;
 
-use answer::{Made, Named, ToolAnswer};
+use answer::{Named, ToolAnswer};
 pub use catalog::{Catalog, Entry};
 use copy::{ALWAYS_OUT, copy_within};
 pub use copy::{big_slot, copy, is_large};
@@ -68,13 +69,6 @@ use provider::{Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
-
-/// A library to index: its place in a list, and whether it is built again.
-struct Job {
-    at: usize,
-    library: Library,
-    again: bool,
-}
 /// Projects that one call of `list_projects` asks for: the most that the graph program gives.
 const PROJECT_PAGE: usize = 500;
 
@@ -439,20 +433,6 @@ impl Indexer {
         }
     }
 
-    async fn index_folder(&self, folder: &Path, name: Option<&str>) -> Result<String> {
-        let input = match name {
-            Some(name) => json!({"repo_path": folder, "mode": "full", "name": name}),
-            None => json!({"repo_path": folder, "mode": "full"}),
-        };
-        // The graph program needs many GB for a large folder, such as a standard library. Several of them
-        // at once can fill the memory, also from several scratchcrew processes, so a large folder waits for a
-        // free slot.
-        let _slot = if is_large(folder) { Some(big_slot(&self.layout().state()).await?) } else { None };
-        let answer = self.graph("index_repository", input).await?;
-        let made = Made::deserialize(&answer).ok().and_then(|made| made.project.0);
-        made.with_context(|| format!("indexing {} failed: {answer}", folder.display()))
-    }
-
     /// The file of the catalog of a work tree.
     pub fn list_file(&self, tree: &Path) -> PathBuf {
         self.layout().catalog(tree)
@@ -614,45 +594,6 @@ impl Indexer {
         (all, problems)
     }
 
-    async fn index_library(&self, tree: &Path, library: &Library, known: &Known, again: bool, reach: &copy::Reach) -> Result<String> {
-        let name = library.project();
-        let layout = self.layout();
-        let folder = layout.copy(cache::Copy::Library, &name);
-        // Two workers can start at the same time.
-        let lock = scratchcrew_base::flock::open(&layout.lock(cache::Copy::Library, &name))?;
-        let lock = tokio::task::spawn_blocking(move || scratchcrew_base::flock::Held::wait(lock)).await??;
-        let done = layout.done(cache::Copy::Library, &name);
-        let stamp = copy::stamp(library);
-        let same = std::fs::read_to_string(&done).is_ok_and(|text| text == stamp);
-        if !again && same && known.has(self, &name).await? {
-            return Ok(name);
-        }
-        scratchcrew_base::shared_files::remove_mark(&done)?;
-        let made = layout.made(&name);
-        let mut from = library.clone();
-        if let Some(key) = &library.fetch {
-            #[expect(clippy::let_underscore_must_use, reason = "the folder is usually not there, and create_dir_all below fails if it cannot be used")]
-            let _ = std::fs::remove_dir_all(&made);
-            std::fs::create_dir_all(&made)?;
-            let provider = library.provider.as_ref().with_context(|| format!("no provider reported {}", library.name))?;
-            provider::fetch(provider, key, &made, &self.call(provider, tree, None).await).await?;
-            from.source = Some(made.clone());
-        }
-        let target = folder.clone();
-        // The sources that the provider fetched lie in the folder of the copies, which no worker sees.
-        let reach = if library.fetch.is_some() { reach.with(&made) } else { reach.clone() };
-        let files = tokio::task::spawn_blocking(move || copy(&from, &target, &reach)).await??;
-        #[expect(clippy::let_underscore_must_use, reason = "a fetched folder that stays is removed before the next fetch")]
-        let _ = std::fs::remove_dir_all(&made);
-        if files == 0 {
-            return Err(brought::NoSources.into());
-        }
-        let project = self.index_folder(&folder, Some(&name)).await?;
-        std::fs::write(&done, stamp)?;
-        drop(lock);
-        Ok(project)
-    }
-
     async fn forget_removed(&self) {
         let Ok(entries) = std::fs::read_dir(self.layout().repos()) else { return };
         for entry in entries.flatten() {
@@ -783,7 +724,7 @@ impl Indexer {
             }
             if (asked || library.direct || library.standard || asks.before.contains(&project)) && entry_of(library).note.is_none() {
                 // A library from a registry does not change, so a done copy stays.
-                jobs.push(Job { at, library: library.clone(), again: asked && !fetched_any.contains(&project) });
+                jobs.push(one_library::Job { at, library: library.clone(), again: asked && !fetched_any.contains(&project) });
             }
         }
         let mut entries: Vec<Entry> = libraries.iter().map(entry_of).collect();
@@ -794,35 +735,6 @@ impl Indexer {
         }
         let here = libraries.iter().map(|library| library.source.as_ref().is_some_and(|source| source.exists())).collect();
         Ok(Indexed { entries, hits, here })
-    }
-
-    /// Index these libraries in their order, several at once. `done` gets each result at once.
-    async fn index_each(
-        self: &Arc<Self>,
-        tree: &Path,
-        jobs: Vec<Job>,
-        known: Known,
-        done: impl Fn(&Library, &Result<String>) -> Result<()>,
-    ) -> Result<Vec<(usize, Result<String>)>> {
-        let (known, reach) = (Arc::new(known), Arc::new(self.reach_for(tree).await?));
-        let mut running = tokio::task::JoinSet::new();
-        let mut results = Vec::new();
-        let mut jobs = jobs.into_iter();
-        loop {
-            for Job { at, library, again } in jobs.by_ref().take(AT_ONCE - running.len()) {
-                let (me, known, tree, reach) = (self.clone(), known.clone(), tree.to_path_buf(), reach.clone());
-                running.spawn(async move {
-                    let indexed = me.index_library(&tree, &library, &known, again, &reach).await;
-                    (at, library, indexed)
-                });
-            }
-            let Some(finished) = running.join_next().await else { break };
-            let (at, library, indexed) = finished?;
-            done(&library, &indexed)?;
-            results.push((at, indexed));
-        }
-        results.sort_by_key(|(at, _)| *at);
-        Ok(results)
     }
 
     /// The library projects of `now` that are new. With an earlier list of the same work tree, these

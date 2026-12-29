@@ -357,7 +357,7 @@ fn an_answer_of_a_graph_tool_reads_in_each_form_that_the_program_gives() {
         let answer = super::ToolAnswer::of(odd.clone());
         assert_eq!((answer.refused(), answer.text()), (false, ""), "{odd}");
     }
-    let made: super::Made = serde::Deserialize::deserialize(&serde_json::json!({"project": "lib-a-1", "status": "indexed", "nodes": 12})).unwrap();
+    let made: super::answer::Made = serde::Deserialize::deserialize(&serde_json::json!({"project": "lib-a-1", "status": "indexed", "nodes": 12})).unwrap();
     assert_eq!(made.project.0.as_deref(), Some("lib-a-1"));
     let named: super::Named = serde::Deserialize::deserialize(&serde_json::json!({"repo_path": "/w/tree", "mode": "full"})).unwrap();
     assert_eq!(named.repo_path.0.as_deref(), Some("/w/tree"));

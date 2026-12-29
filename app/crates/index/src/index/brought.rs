@@ -13,9 +13,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::known::Known;
+use super::one_library::Job;
 use super::provider::{self, Library, Program};
 use super::related::{Related, in_turn, is_of, library_of, note_result};
-use super::{AT_ONCE, Catalog, Entry, Indexer, Job, entry_of, short};
+use super::{AT_ONCE, Catalog, Entry, Indexer, entry_of, short};
 
 /// How many libraries come into the index of a project by itself because of this rule.
 const MOST: usize = 120;

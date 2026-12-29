@@ -149,6 +149,11 @@ fn stamp(root: &Path) -> Result<String> {
     files::digest(&[FORMAT, SCRIPT], &build_files(root)?)
 }
 
+fn stamp_with_toolchain(tool: Tool, folder: &Path) -> Result<String> {
+    let parts = [vec![stamp(folder)?], toolchain::state(tool, folder)?].concat();
+    files::digest(&[&parts.join("\n")], &[])
+}
+
 impl Build {
     fn file(at: &Place) -> PathBuf {
         at.state.join("resolved.json")
@@ -187,15 +192,15 @@ impl Build {
         Ok(is_whole && (closed || !self.offline) && self.fits(root)? && self.libraries.iter().flat_map(|l| l.sources.iter().chain(&l.binary)).all(|p| root.join(p).is_file()))
     }
 
-    /// How the last build of the build files of `folder` failed, if that failure still counts while
-    /// the way to the web is `closed` or not.
-    pub(crate) fn failed(folder: &Path, at: &Place, closed: bool) -> Option<String> {
-        build_failure::held(&at.state, &stamp(folder).ok()?, closed)
+    /// How the last build of the build files of `folder` failed, if that failure still counts for the
+    /// toolchain of this computer while the way to the web is `closed` or not.
+    pub(crate) fn failed(tool: Tool, folder: &Path, at: &Place, closed: bool) -> Option<String> {
+        build_failure::held(&at.state, &stamp_with_toolchain(tool, folder).ok()?, closed)
     }
 
     /// Keeps the failure `text` of a build of the build files of `folder`, which ran `offline` or not.
-    pub(crate) fn keep_failure(folder: &Path, at: &Place, text: &str, offline: bool) {
-        match stamp(folder) {
+    pub(crate) fn keep_failure(tool: Tool, folder: &Path, at: &Place, text: &str, offline: bool) {
+        match stamp_with_toolchain(tool, folder) {
             Ok(stamp) => build_failure::keep(&at.state, stamp, text, offline),
             Err(error) => eprintln!("the failure of the build is not kept: {error:#}"),
         }
@@ -220,11 +225,24 @@ impl Build {
     }
 }
 
+/// The build tool that the settings name.
+pub(super) fn named_program(tool: Tool) -> Option<PathBuf> {
+    let name = match tool {
+        Tool::Gradle => "SCRATCHCREW_GRADLE",
+        Tool::Maven => "SCRATCHCREW_MVN",
+    };
+    set(name).map(PathBuf::from)
+}
+
+fn program(tool: Tool) -> PathBuf {
+    named_program(tool).unwrap_or_else(|| toolchain::program_of(tool))
+}
+
 /// The wrapper of the project that a build in `folder` runs in place of the build tool, if any.
-fn wrapper(tool: Tool, folder: &Path) -> Option<PathBuf> {
+pub(super) fn wrapper(tool: Tool, folder: &Path) -> Option<PathBuf> {
     let name = match tool {
         Tool::Gradle => "gradlew",
-        Tool::Maven if set("SCRATCHCREW_MVN").is_none() => "mvnw",
+        Tool::Maven if named_program(tool).is_none() => "mvnw",
         Tool::Maven => return None,
     };
     Some(folder.join(name)).filter(|w| w.is_file())
@@ -263,7 +281,7 @@ fn gradle(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
     // Written anew for each build, as the sandbox shows the state folder and not this program.
     let script = state.join("sources.gradle");
     std::fs::write(&script, SCRIPT).with_context(|| format!("cannot write {}", script.display()))?;
-    let program = set("SCRATCHCREW_GRADLE").map(PathBuf::from).unwrap_or_else(|| toolchain::program_of("gradle", Tool::Gradle));
+    let program = program(Tool::Gradle);
     let mut arguments = ["--init-script", &script.display().to_string(), "scratchcrewSources", "--quiet", "--no-configuration-cache"].map(String::from).to_vec();
     if offline {
         arguments.push("--offline".into());
@@ -318,7 +336,7 @@ const DEPENDENCY_PLUGIN: &str = "org.apache.maven.plugins:maven-dependency-plugi
 /// The libraries of a Maven build and their archives. No call needs a module of the project that
 /// a build made before: the tree and the sources come from the pom files alone.
 fn maven(folder: &Path, state: &Path, offline: bool) -> Result<Build> {
-    let program = set("SCRATCHCREW_MVN").map(PathBuf::from).unwrap_or_else(|| toolchain::program_of("mvn", Tool::Maven));
+    let program = program(Tool::Maven);
     let tree = state.join("tree.json");
     if tree.exists() {
         std::fs::remove_file(&tree).with_context(|| format!("cannot remove {}", tree.display()))?;
@@ -567,10 +585,10 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
         let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()), is_private: false };
-        super::Build::keep_failure(&tree, &at, "the build script fails at line 3", false);
-        assert_eq!(super::Build::failed(&tree, &at, false).as_deref(), Some("the build script fails at line 3"));
+        super::Build::keep_failure(super::Tool::Gradle, &tree, &at, "the build script fails at line 3", false);
+        assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
-        assert_eq!(super::Build::failed(&tree, &at, false), None, "the build files changed");
+        assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false), None, "the build files changed");
     }
 
     /// No repository ever told anything about such a name, so only the repositories of the build can show that it

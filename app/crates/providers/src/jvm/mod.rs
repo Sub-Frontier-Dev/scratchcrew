@@ -62,6 +62,13 @@ impl Tool {
             Tool::Maven => "maven",
         }
     }
+
+    fn program(self) -> &'static str {
+        match self {
+            Tool::Gradle => "gradle",
+            Tool::Maven => "mvn",
+        }
+    }
 }
 
 /// Java and Kotlin both take this form of an import. The folders of a file are its package.
@@ -166,21 +173,21 @@ fn known(at: &Place, build: Option<&Build>, name: &str) -> Result<Vec<Artifact>>
 /// The build of the repository for a call that may run the build tool in `folder`: the saved one
 /// if it is current, else a new one. A build that fails must not hide the JDK and the build tool,
 /// so the saved build stays, and the second value says why there is no new one. A build that
-/// failed a moment ago for the same build files is not run again. While the way to the web is
+/// failed a moment ago for the same build files and the same toolchain is not run again. While the way to the web is
 /// `closed`, the build runs offline, and a build that must download first does not run.
 fn build_for(saved: Option<Build>, folder: &Path, at: &Place, closed: bool) -> Result<(Option<Build>, Option<String>)> {
     let Some(tool) = Tool::of(folder) else { return Ok((saved, None)) };
     if matches!(&saved, Some(build) if build.is_current(folder, closed)?) {
         return Ok((saved, None));
     }
-    let why = match (Build::failed(folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {
+    let why = match (Build::failed(tool, folder, at, closed), closed.then(|| build::first_download(tool, folder)).transpose()?.flatten()) {
         (Some(kept), _) => format!("the build failed: {kept}"),
         (None, Some(download)) => format!("the build did not run: it downloads {download} first, and the way to the web is closed"),
         (None, None) => match Build::run(tool, folder, at, closed) {
             Ok(made) => return Ok((Some(made), None)),
             Err(problem) => {
                 let text = build_failure::told(&problem, folder);
-                Build::keep_failure(folder, at, &text, closed);
+                Build::keep_failure(tool, folder, at, &text, closed);
                 format!("the build failed: {text}")
             }
         },
@@ -217,12 +224,15 @@ impl Provider for Jvm {
             return Ok(Vec::new());
         }
         let closed = scratchcrew_web::reach::refusal_for_unnamed_site().is_some();
+        // SDKMAN downloads each install, and it has no offline mode.
+        let install = at.build_in.is_some() && !closed;
+        if let (Some(folder), Some(tool), true) = (&at.build_in, tool, install) {
+            toolchain::prepare(tool, folder)?;
+        }
         let (build, failure) = match &at.build_in {
             Some(folder) => build_for(Build::saved(at)?, folder, at, closed)?,
             None => (Build::saved(at)?, None),
         };
-        // SDKMAN downloads each install, and it has no offline mode.
-        let install = at.build_in.is_some() && !closed;
         let mut found = vec![toolchain::standard_library(&at.tree, build.as_ref(), install)?];
         if let Some(tool) = tool {
             found.push(toolchain::distribution(tool, &at.tree, build.as_ref(), install)?);

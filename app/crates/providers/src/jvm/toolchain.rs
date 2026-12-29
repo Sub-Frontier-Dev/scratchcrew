@@ -31,11 +31,32 @@ fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
 }
 
 /// A build tool without wrapper: from PATH, else the current one of SDKMAN.
-pub(crate) fn program_of(name: &str, of: Tool) -> PathBuf {
+pub(crate) fn program_of(of: Tool) -> PathBuf {
+    let name = of.program();
     if tool::which(name).is_some() {
         return name.into();
     }
     installed(of.name(), "current").map_or(name.into(), |home| home.join("bin").join(name))
+}
+
+/// Installs what a build in `folder` needs before it runs: the JDK that the project names, and its build tool
+/// if neither a wrapper nor this computer has it.
+pub(super) fn prepare(of: Tool, folder: &Path) -> Result<()> {
+    standard_library(folder, None, true)?;
+    if !has_program(of, folder) {
+        distribution(of, folder, None, true)?;
+    }
+    Ok(())
+}
+
+fn has_program(of: Tool, folder: &Path) -> bool {
+    super::build::wrapper(of, folder).is_some() || super::build::named_program(of).is_some() || tool::which(of.program()).is_some() || installed(of.name(), "current").is_some()
+}
+
+/// What a build finds of its toolchain on this computer. A build that failed can work with another one.
+pub(super) fn state(of: Tool, folder: &Path) -> Result<Vec<String>> {
+    let homes = java_homes()?.into_iter().map(|home| home.display().to_string());
+    Ok(homes.chain([has_program(of, folder).to_string()]).collect())
 }
 
 /// The version of a JDK.

@@ -8,7 +8,7 @@ Not indexed: {ENTRY} {VERSION} ({YET})
 <!-- part catalog-not-indexed-more-libraries -->
 Not indexed: {MISSING} more libraries
 <!-- part catalog-other-build -->
-The build files changed since the last build, so these libraries can have another version than the project needs: {LIBRARIES}. Only a build tells the versions of the project. If you can run commands, run scratchcrew index --build in the repository, and then do what its answer says.
+The build files or the patches changed since the last build, so these libraries can have another version or other code than the project needs: {LIBRARIES}. Only a build tells what the project uses. If you can run commands, run scratchcrew index --build in the repository, and then do what its answer says.
 <!-- part catalog-version-only -->
 {ENTRY} {VERSION}
 <!-- part catalog-version-and-named -->

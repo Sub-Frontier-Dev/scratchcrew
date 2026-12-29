@@ -71,11 +71,6 @@ pub(super) fn calls(path: &Path) -> Result<Calls> {
 }
 
 impl Calls {
-    /// The files that the project compiles, without links in their paths.
-    pub(super) fn files(&self) -> BTreeSet<PathBuf> {
-        self.entries.iter().filter_map(|entry| self.directory(entry).join(&entry.file).canonicalize().ok()).collect()
-    }
-
     fn directory(&self, entry: &Entry) -> PathBuf {
         plain(&self.path.parent().unwrap_or(Path::new("/")).join(&entry.directory))
     }

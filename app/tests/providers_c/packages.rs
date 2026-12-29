@@ -152,8 +152,10 @@ fn a_port_of_the_project_has_the_content_of_its_work_tree_and_is_old_after_a_cha
         assert!(!names(&lines).iter().any(|name| name.starts_with("vcpkg-cmake")));
     }
     bed.root.file("one/ports/fmt/fmt.h", "// changed\n");
-    assert!(one(&bed.of_tree("one", false), "fmt")["missing"].is_string());
-    assert_eq!(header(&bed.of_tree("two", false)), "// two\n");
+    let old = bed.of_tree("one", false);
+    assert!(header(&old) == "// one\n" && one(&old, "fmt")["other_build"].is_object(), "{old:?}");
+    let other = bed.of_tree("two", false);
+    assert!(header(&other) == "// two\n" && one(&other, "fmt")["other_build"].is_null(), "{other:?}");
     assert_eq!(header(&bed.build_with("one", &environment)), "// changed\n");
     // A server that asks for a login gives nothing, and an installation in the project counts instead.
     bed.script("vcpkg/vcpkg", "#!/bin/sh\necho 'error: fatal: could not read Username: terminal prompts disabled'\nexit 1\n");

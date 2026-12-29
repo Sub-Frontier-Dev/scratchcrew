@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
 
-use super::fetched::{Fetched, Steps};
+use super::fetched::Fetched;
 use super::inputs::Inputs;
 use super::versions::{is_commit, version_in, version_of_archive, version_of_checkout, version_of_revision};
 use crate::{files, is_word};
@@ -12,9 +12,6 @@ use scratchcrew_sandbox::nuget::is_public_site;
 
 /// The folder beside the wrap files with the patches and archives of the project.
 const FILES: &str = "packagefiles";
-
-/// The file that Meson writes into the sources after it unpacked and patched them.
-const DONE: &str = ".meson-subproject-wrap-hash.txt";
 
 /// The first section of a wrap file.
 #[derive(Default)]
@@ -97,9 +94,7 @@ fn of_wrap(path: &Path, tree: &Path) -> Result<Option<Fetched>> {
     let url = wrap.value("url").or_else(|| wrap.value("source_url")).map(String::from);
     let is_fixed = url.as_deref().is_some_and(is_public_site) && wrap.is_pinned();
     // A wrap without an address only names a folder of the project itself.
-    let downloaded = source.join(DONE).metadata().and_then(|about| about.modified()).ok();
-    let steps = Steps { downloaded, patched: downloaded };
-    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, steps, direct, is_fixed, inputs: wrap.inputs(path, tree), ..Fetched::default() }))
+    Ok(url.map(|url| Fetched { name, version, url: Some(url), source, direct, is_fixed, inputs: wrap.inputs(path, tree), ..Fetched::default() }))
 }
 
 /// The libraries of the wrap files of the project `tree`. A library can have wrap files too, and they do not count.

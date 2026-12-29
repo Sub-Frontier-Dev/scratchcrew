@@ -79,11 +79,6 @@ pub(crate) fn find(root: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&st
     Search { skip, marks: &[], states: &[], wanted: &|entry, kind| kind.is_file() && wanted(&name(&entry.path())) }.below(root, depth)
 }
 
-/// True for a folder that a build made.
-pub(crate) fn is_of_build(folder: &Path) -> bool {
-    is_made(&MADE, folder, &entries(folder, |_| true).iter().map(|path| name(path)).collect::<Vec<_>>())
-}
-
 /// Like [`find`], in the folder of a project: the folders that a build made stay out.
 pub(crate) fn of_project(tree: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
     of_project_and_builds(tree, skip, depth, wanted, &[])

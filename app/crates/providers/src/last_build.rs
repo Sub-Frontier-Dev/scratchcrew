@@ -176,7 +176,8 @@ pub(crate) fn told(libraries: Vec<Library>, provider: &dyn Provider, at: &Place)
     Ok(libraries.into_iter().map(|library| if is_of_build(&library) { said(library, &named) } else { library }).collect())
 }
 
-fn said(library: Library, named: &Named) -> Library {
+/// The library with the word that another build gave its version, unless `named` has that version.
+pub(crate) fn said(library: Library, named: &Named) -> Library {
     let named = named.get(&library.name.to_lowercase()).cloned();
     // The build files name the version that the library has.
     if named.as_deref() == Some(released(&library.version)) {

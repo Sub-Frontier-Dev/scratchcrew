@@ -293,6 +293,7 @@ fn c() -> Bed {
     let bed = with_system(Bed::new("shop/release", |version| format!("shop/release@{version}")));
     bed.tree.file("CMakeLists.txt", "FetchContent_Declare(release)\n");
     bed.tree.file("src/main.cpp", "#include <release.h>\n#include <zlib.h>\n");
+    bed.tree.file("fixes/a.patch", "");
     bed.tree.file("build/_deps/release-src/release.h", "int release();\n");
     bed.tree.file("build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_RELEASE:PATH=\n");
     bed.tree.file("build/CMakeFiles/fc-stamp/release/release-urlinfo.txt", "url(s)=https://github.com/shop/release/archive/v2.0.0.tar.gz\n");

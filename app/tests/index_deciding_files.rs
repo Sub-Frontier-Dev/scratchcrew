@@ -17,6 +17,7 @@ type Case = (&'static str, &'static [(&'static str, &'static str)], (&'static st
 const NPM: (&str, &str) = ("package.json", r#"{"dependencies": {"left": "1.0.0"}}"#);
 const NET: (&str, &str) =
     ("app/app.csproj", r#"<Project><Import Project="../eng/Own.settings" /><ItemGroup><PackageReference Include="left" Version="$(Left)" /></ItemGroup></Project>"#);
+const CMAKE: (&str, &str) = ("CMakeLists.txt", "project(own)\n");
 const GRADLE: (&str, &str) = ("build.gradle", "apply from: 'gradle/libs.groovy'\ndependencies { implementation Deps.LEFT }\n");
 const PIP: (&str, &str) = ("requirements.txt", "-r more/base.in\nleft\n");
 const COMPOSER: (&str, &str) = ("composer.json", r#"{"require": {"acme/left": "1.0.0"}, "extra": {"patches": {"acme/left": {"why": "fixes/left.diff"}}}}"#);
@@ -61,6 +62,8 @@ const CASES: &[Case] = &[
     ("dotnet", &[NET], (".tool-versions", "dotnet 8.0.404\n")),
     ("python", &[PIP], ("mise.toml", "[tools]\npython = '3.12'\n")),
     ("rust", &[("Cargo.toml", "[package]\nname = \"own\"\n"), (".cargo/config.toml", "")], (".cargo/config.toml", "[patch.crates-io]\nleft = { path = \"left\" }\n")),
+    ("c", &[CMAKE, ("src/a.c", "int a;\n"), ("fixes/a.patch", "+one\n")], ("fixes/a.patch", "+two\n")),
+    ("c", &[CMAKE, ("src/a.c", "int a;\n"), ("fixes/a.patch", "+one\n")], ("fixes/b.diff", "+two\n")),
 ];
 
 fn git(folder: &Path, arguments: &[&str]) {

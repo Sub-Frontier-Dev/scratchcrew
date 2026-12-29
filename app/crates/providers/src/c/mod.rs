@@ -17,6 +17,7 @@ mod inputs;
 mod logins;
 mod mentions;
 mod packages;
+mod patches;
 mod pkgconfig;
 mod proof;
 mod sources;
@@ -24,7 +25,6 @@ mod standard;
 mod system;
 mod vcpkg;
 mod versions;
-mod watch;
 mod wraps;
 mod xmake;
 
@@ -100,6 +100,7 @@ struct Project {
     build_files: Vec<PathBuf>,
     wraps: Vec<PathBuf>,
     databases: Vec<PathBuf>,
+    patches: Vec<PathBuf>,
     /// The configured build folders of CMake.
     builds: Vec<PathBuf>,
     /// The code and the headers of the project itself.
@@ -136,7 +137,8 @@ impl Project {
             return Ok(None);
         }
         let sources: Vec<PathBuf> = files::of_project(tree, &SKIP, SOURCE_DEPTH, &sources::is_source)?.into_iter().filter(is_own).collect();
-        Ok(Some(Project { tree: tree.to_path_buf(), build_files, wraps, databases, builds, sources }).filter(|project| !project.sources.is_empty()))
+        let patches = patches::of_project(tree)?.into_iter().filter(is_own).collect();
+        Ok(Some(Project { tree: tree.to_path_buf(), build_files, patches, wraps, databases, builds, sources }).filter(|project| !project.sources.is_empty()))
     }
 
     fn cmake_texts(&self) -> Result<cmake::Texts> {
@@ -264,8 +266,7 @@ impl Seen {
         let calls = cmake::declared(&cmake);
         // A build that failed because of a patch works again after a change of it.
         let named = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths;
-        let read = self.facts.iter().flat_map(|facts| facts.read_before_failure.paths.clone());
-        let entry = Library { inputs: named.into_iter().chain(read).collect(), ..entry };
+        let entry = Library { inputs: named.into_iter().collect(), ..entry };
         Ok(match (&self.failure, &self.facts) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
             (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
@@ -299,7 +300,11 @@ impl Provider for C {
 
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
         let from = files::of_project(tree, &SKIP, files::DEPTH, &|name| is_build_file(name) && !has_name(&proof::SHARED, name) && name != database::NAME)?;
-        Ok(reads::named(tree, &from, &reads::anywhere, &reads::is_data))
+        let mut found = reads::named(tree, &from, &reads::anywhere, &reads::is_data);
+        if !from.is_empty() {
+            found.extend(patches::places(tree)?);
+        }
+        Ok(found)
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {

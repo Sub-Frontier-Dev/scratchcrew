@@ -86,7 +86,8 @@ pub struct Library {
     /// a patch. Each is a path below the work tree. A change of one makes the list anew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<PathBuf>,
-    /// The version is that of a build of other build files, as this work tree has no build of its own.
+    /// The version is that of a build of other build files or patches, as this work tree has no build of its own or
+    /// changed after it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other_build: Option<OtherBuild>,
     /// Files and folders of the work tree that decide the list and that no pattern of a build file names, such as

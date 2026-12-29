@@ -343,8 +343,10 @@ fn a_changed_patch_gives_new_sources_though_no_build_file_changed() {
         bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
         bed.root.file(&format!("{tree}/CMakeLists.txt"), "FetchContent_Declare(fmt PATCH_COMMAND patch -i ${CMAKE_SOURCE_DIR}/fixes/a.patch)\n");
         bed.root.file(&format!("{tree}/fixes/a.patch"), &format!("int of_{tree};\n"));
-        // A first build can fail because of the patch.
-        assert_eq!(one(&bed.of_tree(tree, false), "dependencies")["inputs"], json!(["fixes/a.patch"]));
+        if tree == "one" {
+            // A first build can fail because of the patch.
+            assert_eq!(one(&bed.of_tree(tree, false), "dependencies")["inputs"], json!(["fixes/a.patch"]));
+        }
         assert_eq!(patched(tree, true), format!("int of_{tree};\n"));
         assert_eq!(one(&bed.of_tree(tree, false), "fmt")["inputs"], json!(["fixes/a.patch"]));
     }
@@ -354,111 +356,169 @@ fn a_changed_patch_gives_new_sources_though_no_build_file_changed() {
     version(true);
     assert_eq!(runs(), 0, "nothing changed");
     bed.root.file("one/fixes/a.patch", "int next;\n");
-    let old = bed.of_tree("one", false);
-    assert!(one(&old, "fmt")["missing"].as_str().unwrap().contains("changed after the build") && one(&old, "fmt")["source"].is_null(), "old sources are no answer");
+    assert!(patched("one", false) == "int of_one;\n" && is_of_other_build(&bed.of_tree("one", false)), "the sources stay with a hint");
     assert_eq!((patched("one", true), runs()), ("int next;\n".to_string(), 1));
     assert_ne!(version(false), first);
     assert_eq!(patched("two", false), "int of_two;\n");
     // A build that failed because of the patch runs again after the patch changed.
     bed.root.file("one/fixes/a.patch", "bad");
     bed.root.file("broken", "");
-    assert!(one(&bed.of_tree("one", true), "fmt")["source"].is_null() && one(&bed.of_tree("one", true), "fmt")["source"].is_null());
+    assert!(is_of_other_build(&bed.of_tree("one", true)) && is_of_other_build(&bed.of_tree("one", true)));
     assert_eq!(runs(), 1, "the reason stays for the same files");
     std::fs::remove_file(bed.at("broken")).unwrap();
     bed.root.file("one/fixes/a.patch", "int good;\n");
     assert_eq!(patched("one", true), "int good;\n");
 }
 
-/// A project can change a download with any command, and only the run of CMake shows which files count.
+/// True if the list says that the project changed after the build that gave `fmt`.
+fn is_of_other_build(lines: &[Value]) -> bool {
+    one(lines, "fmt")["other_build"].is_object()
+}
+
+/// A project whose build runs `command` in the folder of the downloads, and in which `P` is the project.
+fn with_command(command: &str) -> Bed {
+    let bed = Bed::new();
+    bed.cmake();
+    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\nFetchContent_Declare(json URL x)\n");
+    bed.root.file("project/after.sh", &format!("P=$(dirname \"$0\")\n{command}\n"));
+    for name in ["fixes/a.diff", "fixes/own part.h", ".hidden/value", "beside/a.diff", "beside/test.c", "0.patch"] {
+        bed.root.file(&format!("project/{name}"), "first\n");
+    }
+    bed
+}
+
+/// What the command of the project wrote into `fmt`, in the folder of the build or in the copy for the index.
+fn own(lines: &[Value]) -> String {
+    std::fs::read_to_string(PathBuf::from(one(lines, "fmt")["source"].as_str().unwrap()).join("own.h")).unwrap()
+}
+
+/// A project can apply a patch with any command, and CMake sees no change of a patch.
 #[test]
-fn what_a_command_of_the_project_does_to_a_download_is_made_anew_after_a_change() {
-    for (command, input) in [
-        ("cp \"$(dirname \"$0\")/fixes/own part.h\" fmt-src/own.h", "fixes/own part.h"),
-        ("cat \"$(dirname \"$0\")\"/fixes/*.diff > fmt-src/own.h", "fixes/a.diff"),
-        ("read -r value < \"$(dirname \"$0\")/.hidden/value\"; [ \"$value\" != bad ] && echo \"$value\" > fmt-src/own.h", ".hidden/value"),
-        ("[ -e fmt-src/own.h ] || cp \"$(dirname \"$0\")/fixes/a.diff\" fmt-src/own.h", "fixes/a.diff"),
+fn a_patch_that_changes_or_comes_gives_a_hint_until_the_next_build() {
+    for (command, patch) in [
+        ("cat \"$P\"/fixes/*.diff > fmt-src/own.h", "fixes/a.diff"),
+        ("cat \"$P\"/fixes/*.diff > fmt-src/own.h", "fixes/b.diff"),
+        ("cat \"$P\"/beside/*.diff > fmt-src/own.h", "beside/b.diff"),
+        ("cat \"$P\"/*.patch > fmt-src/own.h", "1.patch"),
+        ("F=\"$P/late/x.patch\"; [ -e \"$F\" ] || F=\"$P/0.patch\"; cat \"$F\" > fmt-src/own.h", "late/x.patch"),
+        ("[ -e fmt-src/own.h ] || cat \"$P\"/fixes/*.diff > fmt-src/own.h", "fixes/a.diff"),
     ] {
-        let bed = Bed::new();
-        bed.cmake();
-        bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\nFetchContent_Declare(json URL x)\n");
-        bed.root.file("project/after.sh", command);
-        for name in ["fixes/own part.h", "fixes/a.diff", ".hidden/value"] {
-            bed.root.file(&format!("project/{name}"), "first\n");
-        }
-        let own = |build: bool| std::fs::read_to_string(bed.header("project", "fmt", build).0.with_file_name("own.h")).unwrap();
-        assert_eq!(own(true), "first\n", "{command}");
-        let lines = bed.list();
-        assert!(one(&lines, "fmt")["inputs"].as_array().unwrap().contains(&json!(input)), "{command}: {}", one(&lines, "fmt"));
-        assert!(one(&lines, "json")["inputs"].is_null(), "a library that no command changed");
+        let bed = with_command(command);
+        assert_eq!(own(&bed.build()), "first\n", "{command}");
         bed.root.file("project/src/main.cpp", "int changed;\n");
-        assert_eq!(own(false), "first\n", "a file that the build did not read");
-        bed.root.file(&format!("project/{input}"), "second\n");
-        assert!(one(&bed.list(), "fmt")["missing"].as_str().unwrap().contains("changed after the build"), "{command}");
-        assert_eq!(own(true), "second\n", "{command}");
-        // A run for another reason does not use the changed sources again.
-        bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\nFetchContent_Declare(json URL x)\n#\n");
-        assert_eq!(own(true), "second\n", "{command}");
-        assert!(one(&bed.list(), "fmt")["inputs"].as_array().unwrap().contains(&json!(input)), "{command}");
-        if input == ".hidden/value" {
-            bed.root.file("project/.hidden/value", "bad\n");
-            bed.build();
-            assert!(one(&bed.list(), "dependencies")["missing"].as_str().unwrap().contains("the command failed"));
-            bed.root.file("project/.hidden/value", "third\n");
-            assert_eq!(own(true), "third\n", "a change ends the failure");
-        }
+        assert!(!is_of_other_build(&bed.list()), "{command}: code is no patch");
+        bed.root.file(&format!("project/{patch}"), "second\n");
+        let old = bed.list();
+        assert!(own(&old) == "first\n" && is_of_other_build(&old), "{command} {patch}: {old:?}");
+        let new = bed.build();
+        assert!(own(&new).ends_with("second\n") && !is_of_other_build(&new), "{command} {patch}: {new:?}");
+        assert_eq!(bed.list(), new, "{command} {patch}");
     }
 }
 
-/// The kernel reports nothing of a folder whose names the user cannot read, so each file of the project counts.
+/// Nothing shows that such a file counts, so only a person who asks for a build gets the new sources.
 #[test]
-fn a_build_that_nobody_can_watch_goes_on_and_each_change_counts() {
-    let bed = Bed::new();
-    bed.cmake();
-    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL x)\n");
-    bed.root.file("project/after.sh", "read -r value < \"$(dirname \"$0\")/.hidden/value\"; [ \"$value\" != bad ] && echo \"$value\" > fmt-src/own.h");
-    bed.root.file("project/.hidden/value", "first\n");
-    bed.root.file("project/.half/closed", "");
-    let mode = |mode: u32| std::fs::set_permissions(bed.at("project/.half"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
-    mode(0o100);
-    let is_administrator = std::fs::read_dir(bed.at("project/.half")).is_ok();
-    let own = |build: bool| std::fs::read_to_string(bed.header("project", "fmt", build).0.with_file_name("own.h")).unwrap();
-    assert_eq!((own(true), own(false)), ("first\n".into(), "first\n".into()));
-    bed.root.file("project/src/main.cpp", "int changed;\n");
-    assert_eq!(one(&bed.list(), "fmt")["missing"].is_string(), !is_administrator);
-    assert_eq!((own(true), own(false)), ("first\n".into(), "first\n".into()));
-    bed.root.file("project/.hidden/value", "bad\n");
-    bed.build();
-    assert!(one(&bed.list(), "dependencies")["missing"].as_str().unwrap().contains("the command failed"));
-    bed.root.file("project/.hidden/value", "second\n");
-    assert_eq!(own(true), "second\n", "a change ends the failure");
-    mode(0o700);
+fn a_build_that_a_person_asks_for_sees_each_change_of_the_project() {
+    for (command, input) in [
+        ("cp \"$P/fixes/own part.h\" fmt-src/own.h", "fixes/own part.h"),
+        ("[ -e fmt-src/own.h ] || cp \"$P/fixes/own part.h\" fmt-src/own.h", "fixes/own part.h"),
+        ("cat \"$P/.hidden/value\" > fmt-src/own.h", ".hidden/value"),
+        ("cat \"$P/src/main.cpp\" > fmt-src/own.h", "src/main.cpp"),
+    ] {
+        let bed = with_command(command);
+        bed.root.file(&format!("project/{input}"), "first\n");
+        let first = bed.build();
+        assert_eq!(own(&first), "first\n", "{command}");
+        bed.root.file(&format!("project/{input}"), "second\n");
+        assert_eq!((bed.list(), bed.build()), (first.clone(), first), "{command}");
+        let asked = bed.build_with("project", &[("SCRATCHCREW_BUILD_AT_ONCE", Path::new("1"))]);
+        assert_eq!(own(&asked), "second\n", "{command}");
+        assert_eq!(bed.list(), asked, "{command}");
+    }
 }
 
-/// Nobody watched a build of the user, so each file of the project can count.
 #[test]
-fn a_changed_download_of_a_build_of_the_user_counts_until_a_file_of_the_project_changes() {
-    let bed = Bed::new();
-    bed.root.file("project/CMakeLists.txt", "FetchContent_Declare(fmt URL https://example.org/fmt-9.1.0.zip)\n");
-    let at = |path: &str| bed.at(path).display().to_string();
+fn a_patch_that_changes_while_the_build_runs_gives_a_hint() {
+    let bed = with_command("cat \"$P/fixes/a.diff\" > fmt-src/own.h; echo second > \"$P/fixes/a.diff\"");
+    for built in [bed.build(), bed.list()] {
+        assert!(own(&built) == "first\n" && is_of_other_build(&built), "{built:?}");
+    }
+    let new = bed.build();
+    assert!(own(&new) == "second\n" && !is_of_other_build(&new));
+}
+
+/// Without the web, no library comes again in its first state.
+#[test]
+fn a_changed_library_stays_with_a_hint_while_the_web_is_closed() {
+    let bed = with_command("[ -e fmt-src/own.h ] || cat \"$P/fixes/a.diff\" > fmt-src/own.h");
+    bed.build();
+    bed.root.file("project/fixes/a.diff", "second\n");
+    for at_once in [false, true] {
+        let mut environment = vec![("SCRATCHCREW_WEB_CLOSED", Path::new("closed"))];
+        environment.extend(at_once.then_some(("SCRATCHCREW_BUILD_AT_ONCE", Path::new("1"))));
+        let closed = bed.build_with("project", &environment);
+        assert!(own(&closed) == "first\n" && is_of_other_build(&closed), "{closed:?}");
+        assert!(!one(&closed, "json")["other_build"].is_object(), "a library that the project did not change");
+    }
+    let open = bed.build();
+    assert!(own(&open) == "second\n" && !is_of_other_build(&open));
+}
+
+#[test]
+fn a_new_work_tree_takes_the_answer_of_another_one_with_a_hint_if_its_patches_differ() {
+    let bed = with_command("[ -e fmt-src/own.h ] || cat \"$P\"/fixes/*.diff > fmt-src/own.h");
+    let built = bed.build();
+    for (tree, patch, differs) in [("same", "first\n", false), ("other", "second\n", true)] {
+        for file in ["CMakeLists.txt", "after.sh", "fixes/a.diff", "beside/a.diff", "0.patch"] {
+            bed.root.file(&format!("{tree}/{file}"), &std::fs::read_to_string(bed.at(&format!("project/{file}"))).unwrap());
+        }
+        bed.root.file(&format!("{tree}/src/main.cpp"), "#include <fmt.h>\n");
+        bed.root.file(&format!("{tree}/fixes/a.diff"), patch);
+        let taken = bed.of_tree(tree, false);
+        assert_eq!((own(&taken), is_of_other_build(&taken)), ("first\n".to_string(), differs), "{tree}");
+        assert_eq!(one(&taken, "fmt")["version"], one(&built, "fmt")["version"], "{tree}");
+        let own_build = bed.of_tree(tree, true);
+        assert_eq!((own(&own_build).as_str(), is_of_other_build(&own_build)), (patch, false), "{tree}");
+    }
+    // Without the web, the answer of the other tree is better than a build with the old sources of the own one.
+    bed.root.file("project/fixes/a.diff", "second\n");
+    let closed = [("SCRATCHCREW_WEB_CLOSED", Path::new("closed")), ("SCRATCHCREW_BUILD_AT_ONCE", Path::new("1"))];
+    for (environment, header, is_old) in [(&closed[..1], "second\n", false), (&closed[..], "first\n", true)] {
+        let lines = bed.build_with("project", environment);
+        assert_eq!((own(&lines).as_str(), is_of_other_build(&lines)), (header, is_old));
+    }
+}
+
+/// A build folder of the user, whose CMake keeps the sources with the old patch.
+#[test]
+fn each_way_that_the_hint_names_ends_it_for_a_build_of_the_user() {
+    let later = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let bed = with_command("cat \"$P/fixes/a.diff\" > fmt-src/own.h");
     let notes = "project/build/CMakeFiles/fc-stamp/fmt/fmt";
-    bed.root.file(&format!("{notes}-urlinfo.txt"), &format!("source_dir={}\nurl(s)=https://example.org/fmt-9.1.0.zip\n", at("project/build/_deps/fmt-src")));
-    bed.root.file(&format!("{notes}-patch-info.txt"), "command=\n");
-    bed.root.file("project/build/_deps/fmt-src/fmt.h", "int plain;\n");
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    bed.root.file(&format!("{notes}-patch"), "");
-    let configured = || bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+    // The clock of files makes steps, so the sources and the notes can have the same time.
+    for (file, text) in [("urlinfo.txt", "url(s)=https://example.org/fmt-9.1.0.zip\n"), ("patch-info.txt", "command=\n"), ("patch", "")] {
+        bed.root.file(&format!("{notes}-{file}"), text);
+    }
+    bed.root.file("project/build/_deps/fmt-src/own.h", "user\n");
+    let configured = || {
+        later();
+        bed.root.file("project/build/CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_FMT:PATH=\n");
+        bed.database("project/build", "g++ -I_deps/fmt-src -c ../src/main.cpp");
+        later();
+    };
     configured();
-    let has_sources = || !one(&bed.list(), "fmt")["source"].is_null();
-    assert!(has_sources() && one(&bed.list(), "fmt")["inputs"].is_null());
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    bed.root.file("project/fixes/any.txt", "1");
-    assert!(has_sources(), "the download is as it came");
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    bed.root.file("project/build/_deps/fmt-src/fmt.h", "int changed;\n");
-    assert!(!has_sources(), "a file of the project is newer than the build");
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let first = bed.list();
+    assert!(own(&first) == "user\n" && !is_of_other_build(&first) && one(&first, "fmt")["inputs"].is_null());
+    bed.root.file("project/new/any.txt", "");
+    assert_eq!(bed.list(), first, "another file of the project");
+    bed.root.file("project/fixes/a.diff", "second\n");
+    assert!(own(&bed.list()) == "user\n" && is_of_other_build(&bed.list()));
+    for lines in [bed.build(), bed.list()] {
+        assert!(own(&lines) == "second\n" && !is_of_other_build(&lines), "a build of the index: {lines:?}");
+    }
+    bed.root.file("project/fixes/a.diff", "third\n");
     configured();
-    assert!(has_sources() && one(&bed.list(), "fmt")["inputs"] == json!(["CMakeLists.txt", "fixes", "src"]), "{:?}", bed.list());
+    assert_eq!(bed.list(), first, "the user configured the folder again");
 }
 
 /// CMake writes no compile database unless a project asks for it, and the downloads can lie anywhere.
@@ -482,9 +542,9 @@ fn a_build_of_the_user_shows_its_downloads_without_a_compile_database() {
     let old = std::fs::File::options().write(true).open(bed.at(&format!("{stamps}/fmt-patch"))).unwrap();
     old.set_modified(std::time::UNIX_EPOCH).unwrap();
     bed.root.file("project/fixes/a.patch", "2");
-    let found = bed.list();
-    assert!(one(&found, "fmt")["missing"].as_str().unwrap().contains("changed after the build"), "{found:?}");
-    assert!(one(&bed.list(), "fmt")["source"].is_null(), "also in the next call");
+    for _ in 0..2 {
+        assert!(bed.header("project", "fmt", false).1 == text && is_of_other_build(&bed.list()), "{:?}", bed.list());
+    }
 }
 
 /// The cache of CPM can be one that a worker can only read.
@@ -531,7 +591,7 @@ fn an_archive_on_this_computer_is_unpacked_again_only_after_a_change() {
     }
     assert_eq!(runs(), 1);
     bed.root.file("archive", "22");
-    assert!(one(&bed.list(), "fmt")["missing"].as_str().unwrap().contains("changed after the build"));
+    assert!(is_of_other_build(&bed.list()));
     bed.build();
     assert_eq!(runs(), 1);
 }

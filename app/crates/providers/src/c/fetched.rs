@@ -12,6 +12,7 @@ use super::inputs::Inputs;
 use super::sources;
 use crate::content;
 use crate::exact::Exact;
+use crate::last_build::{self, Named};
 use crate::{files, origin};
 use scratchcrew_index::index::copy::{self, Reach};
 use scratchcrew_index::index::provider::Library;
@@ -78,20 +79,9 @@ pub(super) struct Fetched {
     /// What the user can run to get them then.
     #[serde(default)]
     pub(super) command: Option<String>,
-    /// One of `inputs` changed after the build, so the sources are old.
-    #[serde(skip)]
+    /// The project changed after the build that gave the sources.
+    #[serde(default)]
     pub(super) is_stale: bool,
-    #[serde(skip)]
-    pub(super) steps: Steps,
-}
-
-/// The times at which the build tool ended the steps of a download, as far as it notes them.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(super) struct Steps {
-    /// It put the sources there. A command of the project that changes them can come after it.
-    pub(super) downloaded: Option<SystemTime>,
-    /// The commands of the download itself ended too.
-    pub(super) patched: Option<SystemTime>,
 }
 
 impl Fetched {
@@ -198,10 +188,9 @@ impl Fetched {
         if let Some(why) = &self.missing {
             return Library { missing: Some(why.clone()), download: self.command.clone(), ..library };
         }
-        if self.is_stale || !self.source.is_dir() {
-            let why = if self.is_stale { "a file of the project that it is made from changed after the build" } else { "the build did not download it yet" };
+        if !self.source.is_dir() {
             let download = "run once in the repository: scratchcrew index --build".to_string();
-            return Library { missing: Some(why.into()), download: Some(download), ..library };
+            return Library { missing: Some("the build did not download it yet".into()), download: Some(download), ..library };
         }
         let (Exact { version, of_tree, .. }, languages) = match self.digest().and_then(|digest| Ok((digest, self.languages()?))) {
             Ok((digest, languages)) => (Exact::of_files(&self.version, &digest, library.of_tree), languages),
@@ -209,6 +198,7 @@ impl Fetched {
         };
         let version = if self.headers { format!("{version}-signatures") } else { version };
         let known = Library { version, of_tree, languages, source: Some(self.source.clone()), signatures: self.headers, ..library.clone() };
+        let known = if self.is_stale { last_build::said(known, &Named::new()) } else { known };
         self.taken(known).unwrap_or_else(|e| Library { missing: Some(format!("{e:#}")), ..library })
     }
 

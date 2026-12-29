@@ -53,7 +53,7 @@ fn library(notes: &Notes, project: &Texts) -> Result<Option<Fetched>> {
         (None, Some(url)) => version_in(url).unwrap_or_else(|| UNKNOWN.into()),
         (None, None) => UNKNOWN.into(),
     };
-    let inputs = notes.inputs_of_compile(&project.tree);
+    let inputs = notes.inputs_of_download(&project.tree);
     Ok(is_word(&notes.name, "_", "._+-").then(|| Fetched {
         name: notes.name.clone(),
         direct: project.cmake.iter().any(|text| names(text, &notes.name)),

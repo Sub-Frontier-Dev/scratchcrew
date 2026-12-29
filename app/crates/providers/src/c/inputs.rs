@@ -25,9 +25,6 @@ pub(super) struct Inputs {
     /// An archive outside the project. Its size and its time stand for its content.
     #[serde(default)]
     archive: Option<PathBuf>,
-    /// Nobody knows which files count, so these are all. Their times stand for their content then.
-    #[serde(default)]
-    is_all: bool,
     pub(super) digest: String,
 }
 
@@ -62,34 +59,6 @@ impl Inputs {
         self.archive = archive.filter(|archive| !archive.starts_with(tree));
         self.digest = self.state(tree);
         self
-    }
-
-    /// These files and those of `more`, which can also lie in a folder of these.
-    pub(super) fn and(mut self, tree: &Path, more: &BTreeSet<PathBuf>) -> Inputs {
-        let is_of_before = self.digest.is_empty() && !self.paths.is_empty();
-        self.paths.extend(Inputs::below(tree, more));
-        if !is_of_before {
-            self.digest = self.state(tree);
-        }
-        self
-    }
-
-    /// These files and all others of the project, without its folders with the `builds`.
-    pub(super) fn and_all(self, tree: &Path, builds: &[PathBuf]) -> Inputs {
-        let is_own = |path: &PathBuf| !super::SKIP.contains(&files::name(path).as_str()) && !builds.iter().any(|build| build.starts_with(path));
-        let all = files::entries(tree, |name| name != ".git").into_iter().filter(is_own).collect();
-        Inputs { is_all: true, ..self }.and(tree, &all)
-    }
-
-    /// These files and the folder of each script among them, as a script often finds the others beside itself.
-    pub(super) fn with_folders_of_scripts(self, tree: &Path) -> Inputs {
-        let folders: BTreeSet<PathBuf> = self.scripts().filter_map(|script| tree.join(script).parent().map(Path::to_path_buf)).collect();
-        self.and(tree, &folders)
-    }
-
-    /// The files that can name others or look for them.
-    pub(super) fn scripts(&self) -> impl Iterator<Item = &PathBuf> {
-        self.paths.iter().filter(|path| is_script(path))
     }
 
     fn below(tree: &Path, paths: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
@@ -133,7 +102,7 @@ impl Inputs {
     /// The state of the files. One that is missing is a state too.
     fn state(&self, tree: &Path) -> String {
         let files = self.files(tree);
-        let of_files = if self.is_all { content::digest_of_state("", &files) } else { content::digest(tree, &files) }.unwrap_or_else(|e| format!("{e:#}"));
+        let of_files = content::digest(tree, &files).unwrap_or_else(|e| format!("{e:#}"));
         let Some(archive) = &self.archive else { return of_files };
         let about = archive.metadata().and_then(|about| Ok((about.len(), about.modified()?)));
         format!("{of_files} {} {about:?}", archive.display())
@@ -155,11 +124,11 @@ fn add(files: &Files, tree: &Path, path: &Path, found: &mut BTreeSet<PathBuf>) {
     }
 }
 
-pub(super) fn is_script(path: &Path) -> bool {
+fn is_script(path: &Path) -> bool {
     !path.extension().is_some_and(|end| NO_SCRIPT.iter().any(|no_script| end == *no_script))
 }
 
-pub(super) fn script(path: &Path) -> Result<String> {
+fn script(path: &Path) -> Result<String> {
     let is_long = path.metadata().with_context(|| format!("cannot read {}", path.display()))?.len() > LONGEST;
     if is_long { Ok(String::new()) } else { files::text(path) }
 }

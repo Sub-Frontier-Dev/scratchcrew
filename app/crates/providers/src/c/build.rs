@@ -296,7 +296,10 @@ impl Build<'_> {
         let gap = match &packages.unbuilt {
             // The packages have their sources, and only the build tool needs more.
             Some(_) if !can_download => None,
-            Some(command) => Some((format!("the build needs packages that are not built on this computer. {why}"), Some(format!("run once in the repository: {command}")))),
+            Some(command) => Some((
+                format!("packages of the project are not built on this computer, and this can be the reason that {why}"),
+                Some(format!("run once in the repository: {command}")),
+            )),
             None => Some((why, None)),
         };
         let facts = Facts { tree: self.at.tree.clone(), fetched: [now, before].concat(), gap, ..Facts::default() };

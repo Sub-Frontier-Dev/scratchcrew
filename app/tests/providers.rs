@@ -663,8 +663,19 @@ fn sdkman_with_java(home: &Folder) -> std::path::PathBuf {
     );
     home.program(
         "gradle-of-test",
-        "#!/bin/sh\n[ -e \"$SDKMAN_DIR/candidates/java/99.0.5-tem\" ] || { echo 'Cannot find a Java installation' >&2; exit 1; }\nprintf 'SCRATCHCREW-LIB\\tio.demo\\tcore\\t1.0\\tdirect\\t\\t\\n'\n",
+        "#!/bin/sh\n[ -e \"$JAVA_HOME/release\" ] || { echo 'Cannot find a Java installation' >&2; exit 1; }\nprintf 'SCRATCHCREW-LIB\\tio.demo\\tcore\\t1.0\\tdirect\\t\\t\\n'\n",
     )
+}
+
+/// A folder for `PATH` with only the programs that a test needs, as the computer can have a Java and a Gradle.
+fn few_programs(home: &Folder) -> std::path::PathBuf {
+    let bin = home.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["bash", "sh", "mkdir", "ln"] {
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|folder| folder.join(name)).find(|path| path.is_file()).unwrap();
+        std::os::unix::fs::symlink(real, bin.join(name)).unwrap();
+    }
+    bin
 }
 
 #[test]
@@ -673,13 +684,7 @@ fn the_first_jvm_build_has_the_jdk_and_the_build_tool_that_sdkman_installs() {
         let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
         project.file("build.gradle.kts", "java { toolchain { languageVersion = JavaLanguageVersion.of(99) } }");
         let gradle = sdkman_with_java(&home);
-        // Only the programs that this test needs, as the computer can have a Gradle.
-        for name in ["bash", "sh", "mkdir", "ln"] {
-            let real = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|folder| folder.join(name)).find(|path| path.is_file()).unwrap();
-            std::fs::create_dir_all(home.0.join("bin")).unwrap();
-            std::os::unix::fs::symlink(real, home.0.join("bin").join(name)).unwrap();
-        }
-        let (sdkman, bin) = (home.0.join("sdkman"), home.0.join("bin"));
+        let (sdkman, bin) = (home.0.join("sdkman"), few_programs(&home));
         let mut environment = vec![("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path()), ("PATH", bin.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())];
         environment.extend(has_gradle.then_some(("SCRATCHCREW_GRADLE", gradle.as_path())));
         let lines = provider("jvm", &project, &environment);
@@ -692,8 +697,14 @@ fn a_failed_jvm_build_runs_again_once_the_computer_has_another_jdk() {
     let (project, home) = (Folder::new("scratchcrew-providers"), Folder::new("scratchcrew-providers"));
     project.file("build.gradle.kts", "plugins { java }");
     let gradle = sdkman_with_java(&home);
-    let sdkman = home.0.join("sdkman");
-    let environment = [("HOME", home.0.as_path()), ("SDKMAN_DIR", sdkman.as_path()), ("SCRATCHCREW_GRADLE", gradle.as_path()), ("SCRATCHCREW_BUILD_IN", project.0.as_path())];
+    let (sdkman, bin) = (home.0.join("sdkman"), few_programs(&home));
+    let environment = [
+        ("HOME", home.0.as_path()),
+        ("SDKMAN_DIR", sdkman.as_path()),
+        ("PATH", bin.as_path()),
+        ("SCRATCHCREW_GRADLE", gradle.as_path()),
+        ("SCRATCHCREW_BUILD_IN", project.0.as_path()),
+    ];
     let lines = provider("jvm", &project, &environment);
     assert!(one(&lines, "dependencies")["missing"].as_str().unwrap().contains("Cannot find a Java installation"));
     home.file("sdkman/candidates/java/99.0.5-tem/release", "JAVA_VERSION=\"99.0.5\"\n");

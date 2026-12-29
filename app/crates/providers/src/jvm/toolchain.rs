@@ -8,7 +8,7 @@ use anyhow::Result;
 use regex::Regex;
 
 use super::build::Build;
-use super::{Tool, build_files, safe, sources};
+use super::{Tool, build_files, java, safe, sources};
 use crate::exact::of_signatures;
 use crate::{files, numbers, registry, set, strings, tool, version_managers};
 use scratchcrew_index::index::provider::Library;
@@ -26,7 +26,7 @@ fn sdk(home: &Path, arguments: &[&str]) -> Result<String> {
 }
 
 /// The folder of one version that SDKMAN installed, or of the current one.
-fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
+pub(super) fn installed(candidate: &str, name: &str) -> Option<PathBuf> {
     sdkman()?.join("candidates").join(candidate).join(name).canonicalize().ok().filter(|p| p.is_dir())
 }
 
@@ -54,6 +54,9 @@ pub(crate) fn program_of(of: Tool, folder: &Path) -> PathBuf {
 /// if neither a wrapper nor this computer has it.
 pub(super) fn prepare(of: Tool, folder: &Path) -> Result<()> {
     standard_library(folder, None, true)?;
+    if let (Some(lacking), Some(home)) = (java::lacking(of, folder)?, sdkman()) {
+        install_java(&home, lacking)?;
+    }
     if !has_program(of, folder) {
         distribution(of, folder, None, true)?;
     }
@@ -75,14 +78,14 @@ pub(super) fn state(of: Tool, folder: &Path) -> Result<Vec<String>> {
 }
 
 /// The version of a JDK.
-fn release(home: &Path) -> Option<String> {
+pub(super) fn release(home: &Path) -> Option<String> {
     let text = files::text(&home.join("release")).ok()?;
     let version = text.lines().find_map(|l| l.strip_prefix("JAVA_VERSION=\"")?.split_once('"')).map(|(version, _)| version.to_string());
     version.filter(|v| safe(v))
 }
 
 /// The Java version of a release: 8 for `1.8.0_392`, 21 for `21.0.2`.
-fn major(version: &str) -> Option<u64> {
+pub(super) fn major(version: &str) -> Option<u64> {
     match numbers(version)[..] {
         [1, second, ..] => Some(second),
         [first, ..] => Some(first),
@@ -99,7 +102,7 @@ fn major_of_choice(choice: &str) -> Option<u64> {
 }
 
 /// The Java version that the files of the project name.
-fn pinned_java(tree: &Path) -> Result<Option<u64>> {
+pub(super) fn pinned_java(tree: &Path) -> Result<Option<u64>> {
     static BUILD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:JavaLanguageVersion\.of\(|jvmToolchain\()\s*(\d+)|<(?:maven\.compiler\.release|maven\.compiler\.source|java\.version|release)>\s*([\d.]+)\s*<")
             .expect("the pattern is valid")
@@ -125,7 +128,7 @@ fn pinned_java(tree: &Path) -> Result<Option<u64>> {
 }
 
 /// The JDKs of this computer. Those of SDKMAN come first.
-fn java_homes() -> Result<Vec<PathBuf>> {
+pub(super) fn java_homes() -> Result<Vec<PathBuf>> {
     let all = |folder: PathBuf| files::entries(&folder, |_| true).into_iter().rev();
     let mut homes: Vec<PathBuf> = sdkman().into_iter().flat_map(|s| all(s.join("candidates/java"))).collect();
     homes.extend(set("JAVA_HOME").map(PathBuf::from));
@@ -151,6 +154,15 @@ fn newest_temurin(list: &str, wanted: u64) -> Option<&str> {
         .max_by_key(|n| numbers(n))
 }
 
+/// False if SDKMAN has no Temurin JDK of this version.
+fn install_java(sdkman: &Path, wanted: u64) -> Result<bool> {
+    let list = sdk(sdkman, &["list", "java"])?;
+    let Some(newest) = newest_temurin(&list, wanted) else { return Ok(false) };
+    eprintln!("installing Java {newest} with SDKMAN");
+    sdk(sdkman, &["install", "java", newest])?;
+    Ok(true)
+}
+
 pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool) -> Result<Library> {
     let standard = |version: String| Library { ecosystem: "jdk".into(), name: "std".into(), version, standard: true, direct: true, ..Default::default() };
     let choice = version_managers::chosen(tree, tree, NAMES);
@@ -168,10 +180,8 @@ pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool
     let mut fits = fitting()?;
     if let (true, Some(wanted), Some(home)) = (install, wanted, sdkman())
         && !fits.iter().any(|h| sources_of(h).is_some())
-        && let Some(newest) = newest_temurin(&sdk(&home, &["list", "java"])?, wanted)
+        && install_java(&home, wanted)?
     {
-        eprintln!("installing Java {newest} with SDKMAN");
-        sdk(&home, &["install", "java", newest])?;
         fits = fitting()?;
     }
     if let Some((home, source)) = fits.iter().find_map(|h| Some((h, sources_of(h)?))) {
@@ -189,7 +199,7 @@ pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool
 }
 
 /// The version of the build tool that the wrapper of the project names.
-fn wrapper_version(tree: &Path, of: Tool) -> Result<Option<String>> {
+pub(super) fn wrapper_version(tree: &Path, of: Tool) -> Result<Option<String>> {
     static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"gradle-([\w.-]+?)-(?:bin|all)\.zip").expect("the pattern is valid"));
     static MAVEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"apache-maven-([\w.-]+?)-bin\.").expect("the pattern is valid"));
     let (file, pattern) = match of {

@@ -28,14 +28,14 @@ fn library(lines: &[Value]) -> Value {
 }
 
 /// The version of the installed package with a mark of its files.
-const OF_FILES: &str = "1.0#60d316a50428";
+const OF_FILES: &str = "1.0#79d2cc5e4940";
 
 /// Puts the package `lib` into a folder of packages, with its `direct_url.json` if it has one.
 fn install(site: &Path, direct: Option<&str>) {
     let info = site.join("lib-1.0.dist-info");
     std::fs::create_dir_all(&info).unwrap();
-    std::fs::write(site.join("lib.py"), format!("# {}\n", site.display())).unwrap();
-    std::fs::write(info.join("RECORD"), "lib.py,sha256=x,1\n").unwrap();
+    std::fs::write(site.join("lib.py"), "# lib\n").unwrap();
+    std::fs::write(info.join("RECORD"), "lib.py,sha256=f98R1M2T4PbmabGt0Die3re49w0FyoIgD3o8OuIHEcQ,6\n").unwrap();
     std::fs::write(info.join("METADATA"), "Name: lib\nVersion: 1.0\n").unwrap();
     if let Some(direct) = direct {
         std::fs::write(info.join("direct_url.json"), direct).unwrap();

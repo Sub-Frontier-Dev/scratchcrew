@@ -168,9 +168,11 @@ fn a_package_of_python_without_one_of_its_files_is_an_edited_one() {
     let (provider, name, files, code) = projects().into_iter().find(|project| project.0 == "python").unwrap();
     let tree = Folder::new("scratchcrew-edited");
     files.iter().for_each(|(file, text)| drop(tree.file(file, text)));
-    assert_eq!(listed(provider, &tree, name)["version"], "1.0.0", "the times of the files say nothing here");
+    let before = listed(provider, &tree, name);
+    assert_ne!(before["of_tree"], true, "the times of the files say nothing here: {before}");
     std::fs::remove_file(tree.join(code)).unwrap();
-    assert_eq!(listed(provider, &tree, name)["of_tree"], true);
+    let after = listed(provider, &tree, name);
+    assert_eq!((&after["of_tree"], after["version"] == before["version"]), (&true.into(), false), "{after}");
 }
 
 /// patch-package changes a package during the installation, so the times of the files do not tell it.

@@ -54,12 +54,30 @@ pub(crate) fn of_project_and_builds(tree: &Path, skip: &[&str], depth: usize, wa
     Search { skip, marks: &MADE, states, wanted: &|entry, kind| kind.is_file() && wanted(&name(&entry.path())) }.below(tree, depth)
 }
 
-/// Like [`find`], with the links to files whose real place lies below `home`.
+/// Like [`find`], with the links to files and folders whose real place lies below `home`. A link inside a linked
+/// folder leads to no further folder, so links in a circle end.
 pub(crate) fn find_linked(root: &Path, home: &Path, skip: &[&str], depth: usize, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
     let home = std::fs::canonicalize(home).with_context(|| format!("cannot find the folder {}", home.display()))?;
-    let leads_home = |link: &Path| std::fs::canonicalize(link).is_ok_and(|target| target.starts_with(&home) && target.is_file());
-    let wanted = |entry: &DirEntry, kind: FileType| wanted(&name(&entry.path())) && (kind.is_file() || kind.is_symlink() && leads_home(&entry.path()));
-    Search { skip, marks: &[], states: &[], wanted: &wanted }.below(root, depth)
+    let at_home = |link: &Path| std::fs::canonicalize(link).ok().filter(|target| target.starts_with(&home));
+    let is_wanted =
+        |entry: &DirEntry, kind: FileType| wanted(&name(&entry.path())) && (kind.is_file() || kind.is_symlink() && at_home(&entry.path()).is_some_and(|target| target.is_file()));
+    let links = std::cell::RefCell::new(Vec::new());
+    let with_links = |entry: &DirEntry, kind: FileType| {
+        if kind.is_symlink() && !is_out(&name(&entry.path()), skip) && at_home(&entry.path()).is_some_and(|target| target.is_dir()) {
+            links.borrow_mut().push(entry.path());
+        }
+        is_wanted(entry, kind)
+    };
+    let mut found = Search { skip, marks: &[], states: &[], wanted: &with_links }.below(root, depth)?;
+    for link in links.into_inner() {
+        found.extend(Search { skip, marks: &[], states: &[], wanted: &is_wanted }.below(&link, depth)?);
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn is_out(name: &str, skip: &[&str]) -> bool {
+    skip.contains(&name) || name.starts_with('.')
 }
 
 struct Search<'a> {
@@ -87,7 +105,7 @@ impl Search<'_> {
             let kind = entry.file_type().with_context(read)?;
             if is_made {
                 found.extend((kind.is_file() && self.states.contains(&name.as_str())).then(|| entry.path()));
-            } else if kind.is_dir() && depth > 0 && !self.skip.contains(&name.as_str()) && !name.starts_with('.') {
+            } else if kind.is_dir() && depth > 0 && !is_out(name, self.skip) {
                 self.enter(root, &entry.path(), depth - 1, found)?;
             } else if (self.wanted)(entry, kind) {
                 found.push(entry.path());

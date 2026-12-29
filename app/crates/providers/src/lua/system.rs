@@ -20,7 +20,8 @@ const DEEPEST: usize = 12;
 pub(super) fn modules(root: &Path, lua: &str) -> Result<Option<Library>> {
     let tree = Tree::at(root, lua);
     let folder = tree.modules();
-    // Debian keeps the files of all versions of Lua in one folder and links them from the others.
+    // Debian and Alpine keep the files of all versions of Lua in one folder. Debian links each file from the
+    // others, and Alpine a whole folder.
     let found = if folder.is_dir() { files::find_linked(&folder, root, &TOOLS, DEEPEST, &|name| name.ends_with(".lua"))? } else { Vec::new() };
     let of_rocks: BTreeSet<PathBuf> = tree.installed().iter().filter_map(|rock| rock.modules().ok()).flat_map(|modules| modules.lua).collect();
     let mut loose: Vec<PathBuf> = found.iter().filter_map(|file| file.strip_prefix(&folder).ok()).map(PathBuf::from).filter(|file| !of_rocks.contains(file)).collect();

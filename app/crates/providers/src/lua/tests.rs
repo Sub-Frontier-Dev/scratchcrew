@@ -274,9 +274,13 @@ fn the_lua_code_of_the_system_counts_with_and_without_the_files_of_luarocks() {
         system.file(&format!("share/lua/5.4/{file}"), "return {}");
     }
     system.file("share/lua/5.3/old.lua", "return {}");
-    // A distribution can link each file from the folder of another version of Lua. A link out of the
-    // folders of the system and one to nothing give no module.
+    // A distribution can link each file or a folder from the folder of another version of Lua. A link out of
+    // the folders of the system and one to nothing give no module.
     at.file("mine.lua", "return {}");
+    system.file("share/lua/common/cq/init.lua", "return {}");
+    for (link, target) in [("cq", "../common/cq"), ("socket/again", "../socket"), ("own", at.0.to_str().unwrap())] {
+        std::os::unix::fs::symlink(target, system.join("share/lua/5.4").join(link)).unwrap();
+    }
     for (link, target) in
         [("ltn12.lua", "../5.3/old.lua"), ("socket/tp.lua", "../../5.3/old.lua"), ("gone.lua", "../5.3/gone.lua"), ("mine.lua", at.join("mine.lua").to_str().unwrap())]
     {
@@ -285,7 +289,10 @@ fn the_lua_code_of_the_system_counts_with_and_without_the_files_of_luarocks() {
     let found = of("'tool', 'luasocket'");
     let (tool, socket, loose) = (one(&found, "tool"), one(&found, "luasocket"), &found[1..].iter().find(|l| l.ecosystem == "lua").unwrap());
     assert_eq!((plain(&tool.version), tool.source.clone()), ("1.0-1", Some(system.join("share/lua/5.4"))));
-    assert_eq!((parts(loose), plain(&loose.version), loose.of_tree), (["ltn12.lua", "pl/init.lua", "socket/http.lua", "socket/tp.lua"].map(String::from).to_vec(), "5.4", false));
+    assert_eq!(
+        (parts(loose), plain(&loose.version), loose.of_tree),
+        (["cq/init.lua", "ltn12.lua", "pl/init.lua", "socket/again/http.lua", "socket/again/tp.lua", "socket/http.lua", "socket/tp.lua"].map(String::from).to_vec(), "5.4", false)
+    );
     assert!(why(socket).contains(&loose.name) && loose.name.starts_with("modules-of-"), "{socket:?}");
     // An update of a package of the system gives another version.
     system.file("share/lua/5.4/pl/init.lua", "return { new = true }");

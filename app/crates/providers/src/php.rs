@@ -16,7 +16,7 @@ use super::exact::{Exact, hash, is_digest, is_meant, mark, only_release, release
 use super::registry::{self, Address, Checksum};
 use super::{Place, Provider, files, is_word, numbers, origin, set, strings};
 use archive::Key;
-use scratchcrew_index::index::provider::{InstallNote, Library, Origin, without_mark};
+use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
 
 mod archive;

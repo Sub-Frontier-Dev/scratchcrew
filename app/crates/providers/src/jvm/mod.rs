@@ -82,9 +82,9 @@ fn signed(library: Library, archive: &Path) -> Library {
 fn built(tree: &Path, artifact: &Artifact, direct: bool, near: Option<&str>) -> Result<Library> {
     let library = Library { direct, near: near.map(String::from), ..entry(&artifact.at) };
     if artifact.elsewhere {
-        let Exact { version, of_tree } = Exact::marked(&artifact.at.version, None, "", tree);
+        let Exact { version, of_tree, public } = Exact::marked(&artifact.at.version, None, "", tree);
         let missing = Some("only the build of another work tree named its archive, which lies beside that work tree".into());
-        return Ok(Library { version, of_tree, missing, download: Some("run: scratchcrew index --build".into()), ..library });
+        return Ok(Library { version, of_tree, public, missing, download: Some("run: scratchcrew index --build".into()), ..library });
     }
     let file = |p: &Option<PathBuf>| p.as_ref().map(|p| tree.join(p)).filter(|p| p.is_file());
     if let Some(source) = file(&artifact.sources) {

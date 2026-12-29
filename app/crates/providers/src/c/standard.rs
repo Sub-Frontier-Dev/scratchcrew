@@ -4,8 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::compiler::{Invocation, Search};
@@ -237,28 +239,75 @@ pub(super) fn library(call: &Invocation, search: &Search, tree: &Path) -> Result
     let fetch = serde_json::to_string(&key).context("a folder of the compiler is not UTF-8")?;
     let Exact { version, of_tree, .. } = version(search, call.is_cpp, &fetch, tree)?;
     // The call `fetch` reports a folder that cannot be read.
-    let headers = placed(of_cpp_library(&key.cpp).unwrap_or_default()).into_iter().map(|(path, _)| path).filter(|path| sources::has_no_ending(path)).collect();
-    Ok(Library { of_tree, fetch: Some(fetch), signatures: true, include: strings(&sources::HEADERS), languages: sources::cpp(headers), ..entry(&version, call.is_cpp) })
+    let headers = key.headers().unwrap_or_default();
+    let languages = sources::cpp(headers.iter().map(|header| header.place.clone()).filter(|path| sources::has_no_ending(path)).collect());
+    let imports = imports(&headers);
+    Ok(Library { of_tree, fetch: Some(fetch), signatures: true, include: strings(&sources::HEADERS), languages, imports, ..entry(&version, call.is_cpp) })
 }
 
 /// Write the headers below `target` for the call `fetch`.
 pub(super) fn write(key: &str, target: &Path) -> Result<()> {
     let key: Key = serde_json::from_str(key).context("cannot read the key of the headers")?;
-    let mut found = of_cpp_library(&key.cpp)?;
-    found.extend(of_c_library(&key.c, key.target.starts_with("arm") || key.target.starts_with("aarch64")));
-    placed(found).iter().try_for_each(|(path, file)| copy(file, &target.join(path)))
+    key.headers()?.iter().try_for_each(|header| copy(&header.file, &target.join(&header.place)))
+}
+
+/// A header of the standard library.
+struct Header {
+    /// Its path in the index.
+    place: PathBuf,
+    /// The path that a program or another header includes.
+    include: PathBuf,
+    file: PathBuf,
+}
+
+impl Key {
+    fn headers(&self) -> Result<Vec<Header>> {
+        let mut found = of_cpp_library(&self.cpp)?;
+        found.extend(of_c_library(&self.c, self.target.starts_with("arm") || self.target.starts_with("aarch64")));
+        Ok(placed(found))
+    }
+}
+
+/// The line that includes each header, as far as it is known. Many headers are only for other headers, and an
+/// include of one of them is an error.
+fn imports(headers: &[Header]) -> BTreeMap<String, Vec<PathBuf>> {
+    let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let named: Vec<Option<String>> = headers.iter().map(|header| header.for_programs()).collect();
+    let is_public = |path: &str| is_name(path) || OF_COMPILER.contains(&path) || OF_ARM.contains(&path) || named.iter().flatten().any(|other| other == path);
+    for (header, other) in headers.iter().zip(&named) {
+        let own = header.include.to_str().filter(|path| is_public(path));
+        if let Some(path) = own.or(other.as_deref()) {
+            found.entry(format!("#include <{path}>")).or_default().push(header.place.clone());
+        }
+    }
+    found
+}
+
+impl Header {
+    /// The header that a program includes in place of this one. The C library and the compilers say it in an error
+    /// for programs that include the wrong one, the C++ library of GCC in a comment, and the one of LLVM in the name of
+    /// the folder.
+    fn for_programs(&self) -> Option<String> {
+        static IN_ERROR: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?mi)^\s*#\s*error\b.*\bdirectly\b(?:.*\\\r?\n)?.*?(?:use|include)\s+<([^<>]+)>").expect("the pattern is valid"));
+        static IN_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@headername\{([^},]+)").expect("the pattern is valid"));
+        let of_folder = || Some(self.include.iter().next()?.to_str()?.strip_prefix("__")?.to_string()).filter(|name| CPP_NAMES.contains(&name.as_str()));
+        let text = files::text(&self.file).ok()?;
+        let said = [&IN_ERROR, &IN_COMMENT].iter().find_map(|form| Some(form.captures(&text)?.get(1)?.as_str().trim().to_string()));
+        said.or_else(of_folder).filter(|path| self.include != Path::new(path))
+    }
 }
 
 /// The headers in the order of the search path, each with its path in the index. The first one with a name has the
 /// path that a program includes. It can be a wrapper that gets the declarations from the next one with
 /// `#include_next`, so each other one is there too, with the end of its folder in front: `usr/include/stdlib.h`.
-fn placed(found: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
-    let mut placed: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+fn placed(found: Vec<(PathBuf, PathBuf)>) -> Vec<Header> {
+    let mut placed: BTreeMap<PathBuf, Header> = BTreeMap::new();
     let mut others = Vec::new();
     for (path, file) in found {
         match placed.get(&path) {
-            None => drop(placed.insert(path, file)),
-            Some(first) if is_same(first, &file) => {}
+            None => drop(placed.insert(path.clone(), Header { place: path.clone(), include: path, file })),
+            Some(first) if is_same(&first.file, &file) => {}
             Some(_) => others.push((path, file)),
         }
     }
@@ -268,12 +317,12 @@ fn placed(found: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
         let parts: Vec<String> =
             folder.components().filter(|part| matches!(part, Component::Normal(_))).map(|part| part.as_os_str().to_string_lossy().trim_start_matches('.').to_string()).collect();
         let longer = (0..=parts.len().saturating_sub(2)).rev().filter_map(|start| parts.get(start..)).map(|end| end.iter().collect::<PathBuf>().join(&path));
-        let free = longer.take_while(|place| placed.get(place).is_none_or(|other| !is_same(other, &file))).find(|place| !placed.contains_key(place));
+        let free = longer.take_while(|place| placed.get(place).is_none_or(|other| !is_same(&other.file, &file))).find(|place| !placed.contains_key(place));
         if let Some(place) = free {
-            placed.insert(place, file);
+            placed.insert(place.clone(), Header { place, include: path, file });
         }
     }
-    placed.into_iter().collect()
+    placed.into_values().collect()
 }
 
 fn is_same(one: &Path, other: &Path) -> bool {
@@ -391,6 +440,47 @@ mod tests {
         let found: Vec<_> = files::find(&target, &[], 9, &|_| true).unwrap().iter().map(|f| f.strip_prefix(&target).unwrap().display().to_string()).collect();
         assert_eq!(found, ["bits/base.h", "bits/kind.h", "bits/near.h", "optional", "stdio.h", "x86/vector.h", "x86intrin.h"]);
         assert!(write("no json", &target).is_err());
+    }
+
+    /// The lines are those of glibc, GCC and LLVM.
+    #[test]
+    fn a_header_has_the_line_that_a_program_writes_for_it_or_none() {
+        let root = scratchcrew_testing::Folder::new("c-imports");
+        let of_c = "#include <bits/one.h>\n#include <bits/two.h>\n#include <bits/three.h>\n#include <bits/four.h>\n#include <bits/five.h>\n#include <types/plain.h>\n#include <immintrin.h>\n#include <avxintrin.h>\n";
+        for (path, text) in [
+            ("cpp/math.h", "#include_next <math.h>\n"),
+            ("cpp/vector", "#include <bits/stl_vector.h>\n"),
+            ("cpp/bits/stl_vector.h", "/** @file bits/stl_vector.h\n *  Do not attempt to use it directly. @headername{vector}\n */\n"),
+            ("cpp/bits/hash.h", "/* Do not attempt to use it directly. @headername{unordered_map,unordered_set} */\n"),
+            ("cpp/__algorithm/sort.h", ""),
+            ("cpp/__config", ""),
+            ("cpp/debug/vector", "// a debug extension\n"),
+            ("usr/include/math.h", of_c),
+            ("usr/include/bits/one.h", "#ifndef _MATH_H\n# error \"Never use <bits/one.h> directly; include <math.h> instead.\"\n#endif\n"),
+            ("usr/include/bits/two.h", "# error \"Never include this file directly.  Use <sys/two.h> instead\"\n"),
+            ("usr/include/bits/three.h", "#error Never include <bits/three.h> directly, include <math.h> instead.\n"),
+            ("usr/include/bits/four.h", "# error \"Never include <bits/four.h> directly;\\\n include <math.h> or <tgmath.h> instead.\"\n"),
+            ("usr/include/bits/five.h", "#error \"This needs a newer compiler\"\n#include <math.h>\n"),
+            ("usr/include/types/plain.h", "typedef int plain;\n"),
+            ("usr/include/immintrin.h", ""),
+            ("usr/include/avxintrin.h", "# error \"Never use <avxintrin.h> directly; include <immintrin.h> instead.\"\n"),
+        ] {
+            root.file(path, text);
+        }
+        let key = Key { format: FORMAT, cpp: vec![root.0.join("cpp")], c: vec![root.0.join("usr/include")], target: String::new(), state: String::new() };
+        let found = imports(&key.headers().unwrap());
+        let shown: Vec<(&str, Vec<&str>)> = found.iter().map(|(line, files)| (line.as_str(), files.iter().map(|file| file.to_str().unwrap()).collect())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("#include <algorithm>", vec!["__algorithm/sort.h"]),
+                ("#include <immintrin.h>", vec!["avxintrin.h", "immintrin.h"]),
+                ("#include <math.h>", vec!["bits/four.h", "bits/one.h", "bits/three.h", "math.h", "usr/include/math.h"]),
+                ("#include <sys/two.h>", vec!["bits/two.h"]),
+                ("#include <unordered_map>", vec!["bits/hash.h"]),
+                ("#include <vector>", vec!["bits/stl_vector.h", "vector"]),
+            ]
+        );
     }
 
     #[test]

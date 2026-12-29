@@ -37,6 +37,9 @@ pub struct Entry {
     pub import: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub import_skip: usize,
+    /// The import lines of its files. See `Library::imports`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports: BTreeMap<String, Vec<PathBuf>>,
     /// It has no code of its own. See `super::brought`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without_code: bool,

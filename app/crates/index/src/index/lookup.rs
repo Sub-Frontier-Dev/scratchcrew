@@ -244,7 +244,11 @@ pub(super) fn described<'a>(answer: &'a str, raw: &str) -> Vec<(&'a str, &'a str
 
 pub fn describe(scope: &Scope, row: &Row) -> String {
     let mut text = format!("  {} ({}) in {}: {}\n", row.qualified, row.kind, scope.project, row.file);
-    if is_type(&row.kind) {
+    let of_file = scope.entry.as_ref().and_then(|entry| entry.imports.iter().find(|(_, files)| files.iter().any(|file| file.as_os_str() == row.file.as_str())));
+    if let Some((line, _)) = of_file {
+        // It brings each name of the file.
+        text += &format!("    {line}\n");
+    } else if is_type(&row.kind) {
         match scope.entry.as_ref().and_then(|e| import_line(e, &row.file, &row.name)) {
             Some(line) => text += &format!("    {line}\n"),
             None if row.qualified != row.name && scope.entry.is_some() => text += &format!("    qualified name: {}\n", row.qualified),
@@ -680,6 +684,17 @@ mod tests {
         }
         assert_eq!(import_line(&entry("use {module=init", 0), "a/init.lua", "X").unwrap(), "use {module=init", "a mark without its end stays");
         assert!(import_line(&Entry::default(), "a/B.java", "B").is_none());
+    }
+
+    #[test]
+    fn a_line_of_a_file_is_shown_for_each_kind_of_name() {
+        let imports = [("#include <math.h>".to_string(), vec!["usr/include/math.h".into(), "bits/calls.h".into()])].into();
+        let scope = Scope { project: "lib-c".into(), rank: 0, entry: Some(Entry { imports, import: Some("use {name}".into()), ..Default::default() }) };
+        let shown = |kind: &str, file: &str| describe(&scope, &Row { qualified: "a.PI".into(), name: "PI".into(), kind: kind.into(), file: file.into() });
+        assert_eq!(shown("Macro", "usr/include/math.h"), "  a.PI (Macro) in lib-c: usr/include/math.h\n    #include <math.h>\n");
+        assert_eq!(shown("Class", "bits/calls.h"), "  a.PI (Class) in lib-c: bits/calls.h\n    #include <math.h>\n");
+        assert_eq!(shown("Class", "bits/other.h"), "  a.PI (Class) in lib-c: bits/other.h\n    use PI\n");
+        assert_eq!(shown("Macro", "bits/other.h"), "  a.PI (Macro) in lib-c: bits/other.h\n");
     }
 
     #[test]

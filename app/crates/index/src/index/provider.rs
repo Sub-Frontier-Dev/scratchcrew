@@ -112,6 +112,10 @@ pub struct Library {
     pub import: Option<String>,
     /// Folders at the start of a file path that are not part of the import path.
     pub import_skip: usize,
+    /// Import lines, each with the files whose names it brings, for files whose path does not say it. Each file is
+    /// a path below `source`, or below the folder of `fetch`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports: BTreeMap<String, Vec<PathBuf>>,
     /// In the answer of `related`: the library that uses this one, or the direct one that it sits next to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,

@@ -43,6 +43,7 @@ static INSTALLED: InstallNote = InstallNote {
     file: Cow::Borrowed("composer/installed.json"),
     packages: Cow::Borrowed("packages"),
     folder: Cow::Borrowed("install-path"),
+    name: Cow::Borrowed("name"),
 };
 
 fn safe(text: &str) -> bool {
@@ -240,11 +241,22 @@ struct Lock {
     packages_dev: Option<Vec<Package>>,
 }
 
-/// The file in which Composer notes what it installed.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Installed {
-    packages: Vec<Package>,
+/// The file in which Composer notes what it installed. Composer 1 writes the list alone and no folder, as it puts each
+/// package into the folder with its name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Installed {
+    WithFolders { packages: Vec<Package> },
+    Plain(Vec<Package>),
+}
+
+impl Installed {
+    fn packages(self) -> Vec<Package> {
+        match self {
+            Installed::WithFolders { packages } => packages,
+            Installed::Plain(packages) => packages.into_iter().map(|package| Package { install_path: Some(Path::new("..").join(&package.name)), ..package }).collect(),
+        }
+    }
 }
 
 /// A JSON file of a project. None if there is none.
@@ -282,8 +294,8 @@ impl Project {
         let lock = or_missing(lock).unwrap_or_default();
         let locked = lock.packages.into_iter().chain(lock.packages_dev.unwrap_or_default()).filter(|p| is_name(&p.name) && !p.version.is_empty());
         let locked = locked.map(|p| servers.signed(p)).collect();
-        let installed: Installed = or_missing(read(&vendor.join(&*INSTALLED.file))).unwrap_or_default();
-        let installed = installed.packages.into_iter().map(|p| (p.name.clone(), servers.signed(p))).collect();
+        let installed = or_missing(read(&vendor.join(&*INSTALLED.file))).map_or(Vec::new(), Installed::packages);
+        let installed = installed.into_iter().map(|p| (p.name.clone(), servers.signed(p))).collect();
         Some(Project { folder: folder.to_path_buf(), manifest, locked, broken_lock, vendor, installed, servers })
     }
 

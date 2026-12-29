@@ -308,10 +308,12 @@ pub struct InstallNote {
     pub usual: Cow<'static, str>,
     /// The place of the note in this folder.
     pub file: Cow<'static, str>,
-    /// The field with the list of the packages.
+    /// The field with the list of the packages. The note can also be the list itself.
     pub packages: Cow<'static, str>,
     /// The field of a package with its folder, from the folder of the file.
     pub folder: Cow<'static, str>,
+    /// The field of a package with its name. This is its folder in that of the packages if the note names none.
+    pub name: Cow<'static, str>,
 }
 
 impl InstallNote {

@@ -189,11 +189,25 @@ fn project(vendor: &str) -> Bed {
     bed
 }
 
+/// The list of the installed packages in the form of Composer 1.
+fn as_of_composer_1(bed: &Bed, vendor: &str) {
+    let file = format!("{vendor}/composer/installed.json");
+    let list: Value = serde_json::from_str(&std::fs::read_to_string(bed.tree.0.join(&file)).unwrap()).unwrap();
+    let mut packages = list["packages"].as_array().unwrap().clone();
+    for package in &mut packages {
+        package.as_object_mut().unwrap().remove("install-path").unwrap();
+    }
+    bed.json(&file, &packages.into());
+}
+
 #[test]
 fn the_list_holds_the_packages_of_the_lock_file_with_their_installed_sources() {
     // The vendor folder can have another name.
-    for vendor in ["vendor", "lib/php"] {
+    for (vendor, is_old) in [("vendor", false), ("lib/php", false), ("vendor", true), ("lib/php", true)] {
         let bed = project(vendor);
+        if is_old {
+            as_of_composer_1(&bed, vendor);
+        }
         let list = bed.call("list", &[]);
         // The package of the path repository is code of the repository, and PHP extensions have no entry.
         assert_eq!(list.names(), ["std", "acme/contracts", "acme/gone", "acme/logger", "acme/tester"], "{vendor}: {}", list.errors);

@@ -233,12 +233,15 @@ fn installed<'a>(found: &[Found], patterns: &'a [BuildFiles]) -> Installed<'a> {
     for note in notes {
         let manifests = found.iter().map(|file| &file.path).filter(|path| path.file_name().is_some_and(|name| name == &*note.manifest));
         for project in manifests.filter_map(|path| path.parent()) {
-            let file = note.packages_of(project).join(&*note.file);
+            let place = note.packages_of(project);
+            let file = place.join(&*note.file);
             let is_usual = std::fs::symlink_metadata(&file).is_ok_and(|about| about.is_file() && about.len() <= MOST_NOTE_BYTES);
             let Some(list) = is_usual.then(|| read_json::<Value>(&file)).flatten() else { continue };
-            let packages = list.get(&*note.packages).and_then(Value::as_array).into_iter().flatten();
+            let packages = list.get(&*note.packages).unwrap_or(&list).as_array().into_iter().flatten();
             let base = file.parent().unwrap_or(project);
-            let folders = packages.filter_map(|package| package.get(&*note.folder)?.as_str()).map(|path| absolute(&base.join(path)));
+            let text = |package: &Value, field: &str| package.get(field).and_then(Value::as_str).map(String::from);
+            let folder = |package: &Value| text(package, &note.folder).map(|path| base.join(path)).or_else(|| Some(place.join(text(package, &note.name)?)));
+            let folders = packages.filter_map(folder).map(|path| absolute(&path));
             installed.entry(note).or_default().extend(folders);
         }
     }
@@ -493,6 +496,7 @@ mod tests {
             file: "tool/list.json".into(),
             packages: "packages".into(),
             folder: "at".into(),
+            name: "name".into(),
         };
         let not_in = ["usual", "skipped"].map(String::from).to_vec();
         let patterns = [BuildFiles { installs: Some(note), not_in, ..BuildFiles::named("own.json") }, BuildFiles::named("other.json")];
@@ -507,7 +511,8 @@ mod tests {
             let at = absolute(&tree.join(folder));
             let up = "../".repeat(at.strip_prefix(&tree).unwrap().components().count());
             let packages = ["../acme/one".to_string(), format!("../{up}web/modules/two"), "../../../outside".to_string()];
-            let list = serde_json::json!({"packages": packages.map(|at| serde_json::json!({"at": at})), "more": 1});
+            let packages = packages.map(|at| serde_json::json!({"at": at, "name": "acme/none"}));
+            let list = serde_json::json!({"packages": packages, "more": 1});
             let write = |text: &str| {
                 std::fs::create_dir_all(at.join("tool")).unwrap();
                 std::fs::write(at.join("tool/list.json"), text).unwrap();
@@ -520,6 +525,9 @@ mod tests {
                 assert!(!any_build_file(&tree, &patterns, [below]), "{folder}: {below}");
             }
             assert_eq!(both(), before, "{folder}: an install changes no build file");
+            write(&serde_json::json!([{"name": "acme/one"}, packages[1]]).to_string());
+            assert_eq!(both(), before, "{folder}: a note without folders, which is the list alone");
+            write(&list.to_string());
             for file in ["web/modules/own.json", "web/modules/two/other.json"] {
                 let before = both();
                 root.file(&format!("tree/{file}"), "x");
